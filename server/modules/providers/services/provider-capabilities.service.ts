@@ -60,6 +60,13 @@ type ProviderCapabilities = {
    * it, so it is the one place the per-provider MCP matrix lives.
    */
   mcp: ProviderMcpCapabilities;
+  /**
+   * Whether a session's context can be cleared: the next message starts a new
+   * provider session while the earlier conversation stays readable as history.
+   * Requires a history reader that can read a transcript the session row no
+   * longer points at, and an indexer that leaves such a transcript alone.
+   */
+  supportsContextClearing: boolean;
 };
 
 /**
@@ -92,6 +99,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // `local` lives in ~/.claude.json under the project path; `.mcp.json` is the
     // project scope. Claude is the only CLI that still speaks SSE.
     mcp: { scopes: ['user', 'local', 'project'], transports: ['stdio', 'http', 'sse'], fields: [] },
+    supportsContextClearing: true,
   },
   cursor: {
     provider: 'cursor',
@@ -109,6 +117,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSideQuestions: false,
     supportsSteering: false,
     mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd'] },
+    supportsContextClearing: false,
   },
   codex: {
     provider: 'codex',
@@ -133,6 +142,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
       transports: ['stdio', 'http'],
       fields: ['cwd', 'envVars', 'bearerTokenEnvVar', 'envHttpHeaders'],
     },
+    supportsContextClearing: false,
   },
   opencode: {
     provider: 'opencode',
@@ -157,6 +167,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSideQuestions: true,
     supportsSteering: true,
     mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: [] },
+    supportsContextClearing: false,
   },
 };
 

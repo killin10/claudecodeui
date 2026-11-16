@@ -244,6 +244,15 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
             </div>
           )}
         </div>
+      ) : message.contextCleared ? (
+        /* Where the context was cleared: the model remembers nothing above this line */
+        <div className="flex w-full items-center gap-3 py-1" role="separator">
+          <span className="h-px flex-1 bg-border" />
+          <span className="text-xs text-muted-foreground">
+            {t('chat:misc.contextCleared', 'Context cleared')}
+          </span>
+          <span className="h-px flex-1 bg-border" />
+        </div>
       ) : message.type === 'system' ? (
         <div role="note" className="w-full whitespace-pre-wrap break-words border-l-2 border-muted pl-3 text-xs text-muted-foreground">
           {message.content}
