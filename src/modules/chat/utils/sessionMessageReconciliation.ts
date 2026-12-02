@@ -103,6 +103,7 @@ export function removeOptimisticUserEchoes(
   const claimedServerIds = new Set<string>();
 
   return realtimeMessages.filter((message) => {
+    if (typeof message.id !== 'string' || !message.id.trim()) return false;
     if (!message.id.startsWith('local_')) {
       return true;
     }

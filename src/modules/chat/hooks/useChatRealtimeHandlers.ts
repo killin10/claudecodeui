@@ -9,6 +9,12 @@ import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { collectRunningBackgroundTasks, listRunningBackgroundLaunches, readBackgroundTaskId, readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
 
+// Only provider transcript rows belong in the cache shared with REST history.
+const TRANSCRIPT_KINDS = new Set<string>([
+  'text', 'thinking', 'tool_use', 'tool_result', 'error', 'stream_delta',
+  'task_notification', 'task_status',
+] satisfies NormalizedMessage['kind'][]);
+
 const isActionablePermissionRequest = (request: { toolName?: unknown } | null | undefined): boolean => {
   return request?.toolName !== 'ExitPlanMode' && request?.toolName !== 'exit_plan_mode';
 };
@@ -280,6 +286,9 @@ export function useChatRealtimeHandlers({
       /*  Provider NormalizedMessage handling                            */
       /* -------------------------------------------------------------- */
 
+      const isTranscriptRow = TRANSCRIPT_KINDS.has(msg.kind)
+        && typeof msg.id === 'string' && msg.id.trim().length > 0;
+
       // --- Streaming: buffer for performance ---
       if (msg.kind === 'stream_delta') {
         const text = (msg.content as string) || '';
@@ -294,7 +303,7 @@ export function useChatRealtimeHandlers({
           }, 100);
         }
         // Also route to store for non-active sessions
-        if (sid && sid !== activeViewSessionId) {
+        if (sid && sid !== activeViewSessionId && isTranscriptRow) {
           sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
         }
         return;
@@ -315,15 +324,7 @@ export function useChatRealtimeHandlers({
         return;
       }
 
-      // --- All other messages: route to store ---
-      const shouldPersist =
-        msg.kind !== 'complete'
-        && msg.kind !== 'status'
-        && msg.kind !== 'permission_request'
-        && msg.kind !== 'permission_resolved'
-        && msg.kind !== 'permission_cancelled';
-
-      if (sid && shouldPersist) {
+      if (sid && isTranscriptRow) {
         sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
       }
 

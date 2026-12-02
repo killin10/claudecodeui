@@ -99,3 +99,14 @@ test('a replacement echo survives a kept turn that repeats its text', () => {
   const persisted = [...kept, userRow('persisted', 'continue', '2026-01-01T00:00:25.000Z')];
   assert.deepEqual(removeOptimisticUserEchoes(persisted, [echo]), []);
 });
+
+test('drops an id-less live notification while preserving valid live rows during history reconciliation', () => {
+  const time = '2026-12-02T16:20:00.000Z';
+  const persisted = createUserMessage('history', time);
+  const live = createUserMessage('reply', time, { role: 'assistant' });
+  const notification = { kind: 'session_submission_changed', sessionId: live.sessionId };
+
+  assert.deepEqual(removeOptimisticUserEchoes([persisted], [
+    notification as unknown as NormalizedMessage, live,
+  ]), [live]);
+});
