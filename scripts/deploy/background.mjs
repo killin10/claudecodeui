@@ -26,6 +26,9 @@ export async function startBackgroundDeployment(p, source, node, args, execute =
   const unit = `cloudcli-deploy-${path.basename(directory).slice(7)}`;
   const status = path.join(directory, 'status.json');
   await fs.writeFile(status, JSON.stringify({ state: 'queued', unit, source, at: new Date().toISOString() }), { mode: 0o600 });
+  const latest = path.join(p.run, 'deployment-latest');
+  await fs.writeFile(`${latest}.${process.pid}.next`, directory, { mode: 0o600 });
+  await fs.rename(`${latest}.${process.pid}.next`, latest);
   const worker = path.join(source, 'scripts/deploy/background-worker.mjs');
   try {
     await execute('/usr/bin/systemd-run', backgroundArguments({ unit, directory, node, worker, source, args, env: process.env }), {

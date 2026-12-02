@@ -12,6 +12,24 @@
 npm run deploy:local
 ```
 
+macOS 默认提交独立的一次性 LaunchAgent，因此可以直接从 CloudCLI 的 Agent 会话或终端发起。部署任务与 `local.cloudcli` 服务分开运行，停服不会终止部署进程。提交命令退出只代表任务已提交，**不代表部署成功**。任务文件位于日志目录，不安装到登录自启动目录；`RunAtLoad=true`、`KeepAlive=false`，成功或失败后都不自动重试。同一任务具有永久执行记录，即使被再次拉起也不会重复部署。
+
+提交后记录输出的 Status、Log 和 Job，查询最近任务：
+
+```bash
+npm run deploy:local -- --status
+# 按提交输出中的实际路径查看日志
+tail -n 100 /absolute/path/to/deploy-XXXXXX/deploy.log
+```
+
+`queued` 表示等待 worker 启动，`running` 表示已开始执行；`succeeded` 表示部署子进程通过检查后退出，`failed` 表示失败。若进程被强制终止，记录可能停留在 `queued` 或 `running`，不能据此认定仍在运行，也不能直接重提。macOS 在前一任务没有终态或存在操作锁时拒绝新的提交。任务失败后先查看日志、服务状态和 `run/activation.json`，按下文恢复流程处理。
+
+Agent 收到“重新部署”时使用上述正式入口。会话恢复后先查询任务状态，检查当前 release、目标 commit 和健康状态；任务已成功时不再次提交。不要用 `launchctl submit`、临时后台 shell 或直接调用 `activate()` 代替部署入口。部署期间不要修改构建工作区。其他活动 Agent 任务、终端和 WebSocket 仍可能因服务重启而中断。
+
+部署在操作锁内比较当前 release 的工作区内容、配置摘要和 Node。相同内容与配置已部署、此前未跳过类型检查且当前服务通过健康检查时，直接成功返回，不重新构建、备份或重启。配置发生变化或旧 release 没有配置摘要时仍会正常部署。需要强制重建时使用 `--clean-install`；`--full-checks` 也会执行一次新的完整部署。只需要让环境配置生效时也可使用独立终端中的 `cloudcli-service restart`。
+
+Linux 保留原有行为：服务内发起时自动交给 systemd 独立任务，也可显式使用 `--background`；普通独立终端默认前台执行。`--status` 查询最近一次后台任务，前台任务以命令退出码和服务验证为准。
+
 安装器优先使用已有 `service.json` 中的 Node；首次安装可使用当前 Node 22/24 LTS，或查找 Homebrew Node 24、`~/.nvm/versions/node/v24.*`。也可以明确指定：
 
 ```bash
@@ -130,6 +148,8 @@ macOS LaunchAgent 在**用户登录后**启动，不保证注销后运行，也�
 
 若进程中断留下 `run/operation.lock`，读取其中 `owner.json` 的 PID，确认操作已不在运行后才手工删除锁。不要在另一个部署运行时强制解锁。
 
+macOS 另有 `run/deployment-submit.lock` 保护任务提交，处理残留锁时同样先检查其中的 PID。`run/deployment-latest` 指向最近任务目录。提交报错时查看该目录的 `submission-error.txt`，因为 bootstrap 超时仍可能已启动任务；提交错误不会覆盖 worker 的执行结果。使用输出的精确 Job 查看 `launchctl print <Job>`，结合 PID、日志和操作锁确认状态。确认任务和部署子进程均已结束后，才可卸载该临时 Job、归档 `deployment-latest` 并重新提交；不要删除任务目录中的 `started.json` 来重跑旧任务。正常结束的临时 Job 不会自动重启或下次登录自启，可在核验后用 `launchctl bootout <Job>` 卸载。数据库备份不受这些任务清理操作影响。
+
 受控启动时，超过 10 MiB 的日志会轮转并保留 3 份；这不是持续的日志大小硬限制。保留最近 3 个成功版本，且不自动删除 `current`、`previous` 指向的版本。备份不随旧版本自动删除，需自行管理容量。
 
 ## 卸载
@@ -155,3 +175,5 @@ systemctl --user status local.cloudcli.service
 首次部署还应人工检查账号登录，以及所使用 provider 的一次实际调用。安装器的 PTY 检查证明终端原生模块可用，不等于所有 CLI 已认证。自动启动需要实际注销登录或重启后确认。
 
 应用原有 Web/CLI 更新入口保持不变，仍可能安装上游 npm 包。**本安装的更新使用仓库里的 `npm run deploy:local`，不要使用应用自带的上游更新按钮。**
+
+部署脚本的回归测试入口为 `npm run test:deploy`。macOS 可用 `CLOUDCLI_TEST_LAUNCHD=1 npm run test:deploy` 额外运行真实 launchd 隔离测试：创建临时模拟服务和假部署程序，验证发起进程停止后任务继续、完成后不自动重启、重复拉起不重复执行。测试不停止真实 CloudCLI 服务，结束后卸载自己的测试 Job。真实应用的停服切换仍需在实际发布时验收。

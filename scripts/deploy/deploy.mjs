@@ -10,6 +10,9 @@ import { activate } from './activation.mjs';
 import { createServiceAdapter } from './service-manager.mjs';
 import { checkSystemdEnvironment, insideService } from './systemd.mjs';
 import { startBackgroundDeployment } from './background.mjs';
+import { startLaunchdDeployment } from './background-launchd.mjs';
+import { isDeploymentWorker, latestDeployment } from './deployment-state.mjs';
+import { checkCurrentDeployment, configurationFingerprint } from './current-deployment.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(scriptDir, '../..');
@@ -18,8 +21,14 @@ async function main() {
   if (!['darwin', 'linux'].includes(process.platform)) throw new Error('Local deployment requires macOS or Linux with systemd');
   if (process.platform === 'linux' && !['arm64', 'x64'].includes(process.arch)) throw new Error('Linux deployment requires a 64-bit OS and Node (arm64 or x64)');
   const args = process.argv.slice(2);
+  if (args.length === 1 && args[0] === '--status') {
+    const p = paths(os.homedir());
+    await assertOwned(p);
+    console.log(JSON.stringify(await latestDeployment(p), null, 2));
+    return;
+  }
   if (args.includes('--help')) {
-    console.log('Usage: npm run deploy:local -- [--node /absolute/path/to/node] [--setup-local] [--skip-typecheck] [--clean-install] [--full-checks] [--background]\n--clean-install reinstalls dependencies even when package-lock.json is unchanged; --full-checks ignores a passed npm run verify.\nExisting server.env and service.json are preserved. Node 22/24 LTS is required.');
+    console.log('Usage: npm run deploy:local -- [--node /absolute/path/to/node] [--setup-local] [--skip-typecheck] [--clean-install] [--full-checks] [--background]\nUse --status alone to read the latest background task. macOS always submits an independent one-shot task.\n--clean-install reinstalls dependencies even when package-lock.json is unchanged; --full-checks ignores a passed npm run verify.\nExisting server.env and service.json are preserved. Node 22/24 LTS is required.');
     return;
   }
   let selected;
@@ -39,7 +48,6 @@ async function main() {
     else if (args[i] === '--background') background = true;
     else throw new Error(`Unknown argument: ${args[i]}`);
   }
-  if (background && process.platform !== 'linux') throw new Error('--background currently requires Linux/systemd; on macOS use an independent SSH/tmux deployment session');
   const p = paths(os.homedir());
   if (p.platform === 'linux') await checkSystemdEnvironment();
   if (await exists(p.root)) await assertOwned(p);
@@ -71,14 +79,22 @@ async function main() {
   // With no existing database, first-run setup stays private until the operator creates an account.
   const firstSetup = !await exists(path.join(p.home, '.cloudcli/auth.db'));
   await initialize(p, runtime, { setupLocal: setupLocal || firstSetup });
+  if (p.platform === 'darwin' && !await isDeploymentWorker()) {
+    return startLaunchdDeployment(p, source, selected, args.filter(arg => arg !== '--background'));
+  }
   if (p.platform === 'linux' && (background || await insideService())) {
     return startBackgroundDeployment(p, source, selected, args.filter(arg => arg !== '--background'));
   }
   await withLock(p, async () => {
     const config = await readConfig(p);
     if (setupLocal && !['127.0.0.1', '::1'].includes(config.host)) throw new Error('--setup-local does not overwrite existing config. Set HOST=127.0.0.1 in server.env first.');
+    if (await checkCurrentDeployment(p, source, config.runtime, { skipTypecheck, cleanInstall, fullChecks })) return;
     if (skipTypecheck) console.warn('WARNING: typecheck explicitly skipped; this exception is recorded in release.json.');
     const release = await stageRelease(source, p, config.runtime, { skipTypecheck, cleanInstall, fullChecks });
+    const metadataFile = path.join(release, 'release.json');
+    const metadata = JSON.parse(await fs.readFile(metadataFile, 'utf8'));
+    metadata.configurationFingerprint = await configurationFingerprint(p);
+    await fs.writeFile(metadataFile, `${JSON.stringify(metadata, null, 2)}\n`);
     // Helpers are installed only after the new release has passed build/native checks.
     await installCommands(p, scriptDir);
     await activate(p, release, await createServiceAdapter(p, release));

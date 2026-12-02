@@ -184,9 +184,10 @@ test('background worker persists success and failure after its child exits', asy
   const worker = fileURLToPath(new URL('../background-worker.mjs', import.meta.url));
   await fs.mkdir(path.join(p.home, 'scripts/deploy'), { recursive: true });
   for (const code of [0, 17]) {
+    const directory = await fs.mkdtemp(path.join(p.run, 'task-'));
     await fs.writeFile(path.join(p.home, 'scripts/deploy/deploy.mjs'), `process.exit(${code})`);
-    const result = spawnSync(process.execPath, [worker, p.run, p.home], { encoding: 'utf8' });
-    const status = JSON.parse(await fs.readFile(path.join(p.run, 'status.json')));
+    const result = spawnSync(process.execPath, [worker, directory, p.home], { encoding: 'utf8' });
+    const status = JSON.parse(await fs.readFile(path.join(directory, 'status.json')));
     assert.equal(status.state, code === 0 ? 'succeeded' : 'failed');
     assert.equal(status.code, code);
     assert.equal(result.status, code === 0 ? 0 : 1);
