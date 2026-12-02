@@ -142,7 +142,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
       transports: ['stdio', 'http'],
       fields: ['cwd', 'envVars', 'bearerTokenEnvVar', 'envHttpHeaders'],
     },
-    supportsContextClearing: false,
+    supportsContextClearing: true,
   },
   opencode: {
     provider: 'opencode',
@@ -167,7 +167,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSideQuestions: true,
     supportsSteering: true,
     mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: [] },
-    supportsContextClearing: false,
+    supportsContextClearing: true,
   },
 };
 

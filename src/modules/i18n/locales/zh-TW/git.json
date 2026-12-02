@@ -132,6 +132,8 @@
     "fileLoadError": "無法載入此差異。"
   },
   "composer": {
+    "generate": "產生提交訊息",
+    "generating": "產生中…",
     "confirmCommit_one": "要用訊息「{{message}}」提交 {{count}} 個檔案嗎？",
     "confirmCommit_other": "要用訊息「{{message}}」提交 {{count}} 個檔案嗎？",
     "commitFiles_one": "提交 {{count}} 個檔案",

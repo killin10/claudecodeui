@@ -219,3 +219,16 @@ export const hasFileCredential = async (credential: OpenCodeFileCredential): Pro
     return false;
   }
 };
+
+/**
+ * Splits a `provider/model` id the way `opencode run --model` does: at the first
+ * slash, so model ids that contain slashes themselves stay whole.
+ */
+export function parseOpenCodeModel(model: string | undefined): { providerID: string; id: string } | undefined {
+  if (!model) return undefined;
+  const separator = model.indexOf('/');
+  if (separator <= 0 || separator === model.length - 1) {
+    throw new Error('OpenCode model must be provider/model.');
+  }
+  return { providerID: model.slice(0, separator), id: model.slice(separator + 1) };
+}

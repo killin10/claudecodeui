@@ -15,6 +15,7 @@ type ProviderCapabilityRow = {
   permissionModes?: string[];
   supportsSessionForking?: boolean;
   supportsSideQuestions?: boolean;
+  supportsContextClearing?: boolean;
 };
 
 /**

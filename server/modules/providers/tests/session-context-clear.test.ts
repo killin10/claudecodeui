@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+
+import Database from 'better-sqlite3';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
@@ -179,14 +181,14 @@ test('clearing context is refused while the session is working', { concurrency: 
 
 test('clearing context is refused for a provider that cannot do it, and for an unknown session', { concurrency: false }, async () => {
   await withIsolatedSessions(async () => {
-    sessionsDb.createAppSession('codex-session', 'codex', PROJECT_PATH);
-    sessionsDb.assignProviderSessionId('codex-session', 'codex-thread');
+    sessionsDb.createAppSession('cursor-session', 'cursor', PROJECT_PATH);
+    sessionsDb.assignProviderSessionId('cursor-session', 'cursor-thread');
 
     await assert.rejects(
-      sessionsService.clearSessionContext('codex-session'),
+      sessionsService.clearSessionContext('cursor-session'),
       isAppError('CONTEXT_CLEAR_NOT_SUPPORTED', 409),
     );
-    assert.equal(sessionsDb.getSessionById('codex-session')?.provider_session_id, 'codex-thread');
+    assert.equal(sessionsDb.getSessionById('cursor-session')?.provider_session_id, 'cursor-thread');
 
     await assert.rejects(sessionsService.clearSessionContext('missing'), isAppError('SESSION_NOT_FOUND', 404));
   });
@@ -209,3 +211,55 @@ test('a session cleared before its transcript was indexed gets its history once 
     assert.deepEqual(history.messages.map((message) => message.content), ['one', 'reply one', 'Context cleared']);
   });
 });
+
+for (const provider of ['codex', 'opencode'] as const) {
+  test(`${provider} keeps historical replies and their own models across a context clear`, async (t) => {
+    await withIsolatedSessions(async (directory) => {
+      const sessionId = `${provider}-conversation`;
+      sessionsDb.createAppSession(sessionId, provider, PROJECT_PATH);
+      t.mock.method(os, 'homedir', () => directory);
+      if (provider === 'opencode') {
+        const nativeDirectory = path.join(directory, '.local/share/opencode');
+        await mkdir(nativeDirectory, { recursive: true });
+        const db = new Database(path.join(nativeDirectory, 'opencode.db'));
+        try {
+          db.exec('CREATE TABLE session_v2 (id TEXT); CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT)');
+          for (const [i, model] of ['first-model', 'second-model', undefined].entries()) {
+            db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?)').run(
+              `msg-${i}`, i ? 'second-native' : 'first-native', 'assistant', i,
+              JSON.stringify({ model: model && { id: model }, content: [{ type: 'text', text: `reply-${i}` }] }),
+            );
+          }
+        } finally {
+          db.close();
+        }
+      }
+
+      async function bind(nativeId: string, first: boolean) {
+        sessionsDb.assignProviderSessionId(sessionId, nativeId);
+        if (provider === 'codex') {
+          const file = path.join(directory, `${nativeId}.jsonl`);
+          const rows = (first ? [0] : [1, 2]).flatMap((i) => [
+            { type: 'event_msg', payload: { type: 'task_started', turn_id: String(i) } },
+            { type: 'turn_context', payload: { turn_id: String(i), model: ['first-model', 'second-model'][i] } },
+            { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `reply-${i}` }] } },
+          ]);
+          await writeFile(file, rows.map((row) => JSON.stringify(row)).join('\n'));
+          const now = new Date().toISOString();
+          sessionsDb.createSession(nativeId, provider, PROJECT_PATH, 'Context test', now, now, file);
+        }
+      }
+
+      await bind('first-native', true);
+      assert.deepEqual(await sessionsService.clearSessionContext(sessionId), { sessionId, cleared: true });
+      assert.equal(sessionsService.resolveProviderSessionId(sessionId), null);
+      assert.deepEqual(await sessionsService.clearSessionContext(sessionId), { sessionId, cleared: false });
+      await bind('second-native', false);
+      const { messages } = await sessionsService.fetchHistory(sessionId);
+      assert.ok(messages.every(row => row.sessionId === sessionId));
+      assert.deepEqual(messages.filter(row => row.kind === 'text').map(row => [row.content, row.model]), [
+        ['reply-0', 'first-model'], ['Context cleared', undefined], ['reply-1', 'second-model'], ['reply-2', undefined],
+      ]);
+    });
+  });
+}

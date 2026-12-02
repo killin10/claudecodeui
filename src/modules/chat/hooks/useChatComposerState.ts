@@ -1192,6 +1192,15 @@ export function useChatComposerState({
       // as a turn. A queued re-dispatch never carries this prefix, so it is
       // skipped.
       if (!queuedSubmission && !submitOptions?.skipCommandInterception) {
+        if (currentInput.trimEnd() === '/clear' && onClearContext) {
+          // A context reset belongs to CloudCLI even before the command menu has loaded.
+          recordSentMessage(currentInput);
+          setInput('');
+          inputValueRef.current = '';
+          resetCommandMenuState();
+          await onClearContext();
+          return;
+        }
         const btwMatch = currentInput.trim().match(/^\/btw(?:\s+([\s\S]*))?$/i);
         if (btwMatch) {
           askSideQuestionAndClear(sessionKey, btwMatch[1] ?? '');
@@ -1494,6 +1503,7 @@ export function useChatComposerState({
       selectedSession,
       askBeforeSendingOverBackgroundWork,
       askSideQuestionAndClear,
+      onClearContext,
       attachedFiles,
       buildSendOptions,
       currentSessionId,

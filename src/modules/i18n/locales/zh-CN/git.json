@@ -132,6 +132,8 @@
     "fileLoadError": "无法加载此差异。"
   },
   "composer": {
+    "generate": "生成提交信息",
+    "generating": "生成中…",
     "confirmCommit_one": "要用信息「{{message}}」提交 {{count}} 个文件吗？",
     "confirmCommit_other": "要用信息「{{message}}」提交 {{count}} 个文件吗？",
     "commitFiles_one": "提交 {{count}} 个文件",

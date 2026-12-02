@@ -126,20 +126,22 @@ export function useProjectSlashCommands(
           name: entry.name, description: entry.description, path: entry.path,
           type: entry.kind === 'skill' ? 'skill' : 'native', namespace: 'opencode',
         }));
+        // CloudCLI owns /clear for providers that can rotate a session's context.
+        const capabilities = await loadCapabilities();
+        const providerCommands = nativeCommands?.filter(command => command.name !== '/clear' || !capabilities[provider]?.supportsContextClearing);
         const skillCommands = dedupeProviderSkills(skillsData?.data?.skills || [])
           .map(mapSkillToSlashCommand);
-        const capabilities = await loadCapabilities();
         const appCommands: SlashCommand[] = capabilities[provider]?.supportsSideQuestions ? [{
           name: '/btw', description: 'Ask a side question without interrupting the current task',
           namespace: 'builtin', type: 'built-in', metadata: { type: 'builtin', inputOnly: true },
         }] : [];
         const allCommands: SlashCommand[] = [
           ...appCommands,
-          ...((data.builtIn || []) as SlashCommand[]).filter((command) => !nativeCommands?.some((entry) => entry.name === command.name)).map((command) => ({
+          ...((data.builtIn || []) as SlashCommand[]).filter((command) => !providerCommands?.some((entry) => entry.name === command.name)).map((command) => ({
             ...command,
             type: 'built-in',
           })),
-          ...(nativeCommands ?? skillCommands),
+          ...(providerCommands ?? skillCommands),
           ...((provider === 'opencode' ? [] : data.custom || []) as SlashCommand[]).map((command) => ({
             ...command,
             type: 'custom',

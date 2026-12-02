@@ -128,6 +128,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
     // itself discovered from disk, whose app id is its original thread id, it
     // would hand the row back to that thread.
     if (sessionsDb.isProviderSessionSuperseded(parsed.sessionId, this.provider)) {
+      sessionsDb.recordSupersededTranscriptPath(parsed.sessionId, this.provider, filePath);
       return null;
     }
 

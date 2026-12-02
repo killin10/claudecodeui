@@ -31,3 +31,5 @@ export {
   MAX_SIDE_QUESTIONS_PER_SESSION,
   sideQuestionsService,
 } from './services/side-questions.service.js';
+
+export { generateProviderCommitMessage } from './services/commit-message.service.js';

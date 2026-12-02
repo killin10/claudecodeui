@@ -132,6 +132,8 @@
     "fileLoadError": "Could not load this diff."
   },
   "composer": {
+    "generate": "Generate message",
+    "generating": "Generating…",
     "confirmCommit_one": "Commit {{count}} file with message: \"{{message}}\"?",
     "confirmCommit_other": "Commit {{count}} files with message: \"{{message}}\"?",
     "commitFiles_one": "Commit {{count}} file",

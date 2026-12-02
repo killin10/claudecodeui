@@ -15,6 +15,7 @@ type GitRouterDependencies = {
   fileSystem: typeof import('node:fs/promises');
   spawnProcess: typeof import('cross-spawn').default;
   resolveProjectPathById(projectId: string): string | null;
+  generateProviderCommitMessage: typeof import('@/modules/providers/index.js').generateProviderCommitMessage;
   queryClaude: ProviderRunFunction;
   queryCursor: ProviderRunFunction;
 };
@@ -1045,15 +1046,15 @@ router.get('/commit-diff', async (req, res) => {
 
 // Generate commit message based on staged changes using AI
 router.post('/generate-commit-message', async (req, res) => {
-  const { project, files, provider = 'claude' } = req.body;
+  const { project, files, provider = 'claude', sessionId, model, stagedOnly } = req.body;
 
   if (!project || !files || files.length === 0) {
     return res.status(400).json({ error: 'Project id and files are required' });
   }
 
   // Validate provider
-  if (!['claude', 'cursor'].includes(provider)) {
-    return res.status(400).json({ error: 'provider must be "claude" or "cursor"' });
+  if (!['claude', 'cursor', 'codex', 'opencode'].includes(provider)) {
+    return res.status(400).json({ error: 'Unsupported commit message provider' });
   }
 
   try {
@@ -1067,7 +1068,7 @@ router.post('/generate-commit-message', async (req, res) => {
       try {
         const { repositoryRelativeFilePath } = await resolveRepositoryFilePath(projectPath, file);
         const { stdout } = await spawnAsync(
-          'git', ['diff', 'HEAD', '--', repositoryRelativeFilePath],
+          'git', ['diff', stagedOnly ? '--cached' : 'HEAD', '--', repositoryRelativeFilePath],
           { cwd: repositoryRootPath }
         );
         if (stdout) {
@@ -1079,6 +1080,7 @@ router.post('/generate-commit-message', async (req, res) => {
     }
 
     // If no diff found, might be untracked files
+    if (stagedOnly && !diffContext.trim()) return res.status(400).json({ error: 'No staged changes for the selected files.' });
     if (!diffContext.trim()) {
       // Try to get content of untracked files
       for (const file of files) {
@@ -1100,7 +1102,7 @@ router.post('/generate-commit-message', async (req, res) => {
     }
 
     // Generate commit message using AI
-    const message = await generateCommitMessageWithAI(files, diffContext, provider, projectPath);
+    const message = await generateCommitMessageWithAI(files, diffContext, provider, projectPath, sessionId, model);
 
     res.json({ message });
   } catch (error) {
@@ -1117,7 +1119,7 @@ router.post('/generate-commit-message', async (req, res) => {
  * @param {string} projectPath - Project directory path
  * @returns {Promise<string>} Generated commit message
  */
-async function generateCommitMessageWithAI(files, diffContext, provider, projectPath) {
+async function generateCommitMessageWithAI(files, diffContext, provider, projectPath, sessionId, model) {
   // Create the prompt
   const prompt = `Generate a conventional commit message for these changes.
 
@@ -1138,6 +1140,16 @@ ${diffContext.substring(0, 4000)}
 
 Generate the commit message:`;
 
+  if (provider === 'codex' || provider === 'opencode') {
+    const text = await dependencies.generateProviderCommitMessage(provider, prompt, projectPath, sessionId, model);
+    // OpenCode sometimes wraps the body in its edit protocol, even for a plain-text draft.
+    const draft = text.replace(/<{7} SEARCH[\s\S]*?^={7}[ \t]*$([\s\S]*?)>{7} REPLACE/gm, '$1')
+      .replace(/<{7} SEARCH([\s\S]*?)>{7} REPLACE/g, '$1');
+    const message = cleanCommitMessage(draft);
+    if (!message) throw new Error('The model returned an empty commit message.');
+    return message;
+  }
+
   try {
     // Create a simple writer that collects the response
     let responseText = '';
@@ -1149,7 +1161,9 @@ Generate the commit message:`;
 
           // Handle different message formats from Claude SDK and Cursor CLI
           // Claude SDK sends: {type: 'claude-response', data: {message: {content: [...]}}}
-          if (parsed.type === 'claude-response' && parsed.data) {
+          if (parsed.kind === 'text' && parsed.role === 'assistant') {
+            responseText += parsed.content ?? '';
+          } else if (parsed.type === 'claude-response' && parsed.data) {
             const message = parsed.data.message || parsed.data;
             console.log('📦 Claude response message:', JSON.stringify(message, null, 2).substring(0, 500));
             if (message.content && Array.isArray(message.content)) {

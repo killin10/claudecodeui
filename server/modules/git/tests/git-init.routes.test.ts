@@ -25,6 +25,7 @@ test('git init does not run when repository validation fails for an execution er
     fileSystem: { access: async () => undefined } as unknown as Parameters<typeof createGitRouter>[0]['fileSystem'],
     spawnProcess,
     resolveProjectPathById: () => '/workspace/repo',
+    generateProviderCommitMessage: unexpectedProvider,
     queryClaude: unexpectedProvider,
     queryCursor: unexpectedProvider,
   });
@@ -74,6 +75,7 @@ test('delete branch parses force and uses Git force deletion', async () => {
     fileSystem: { access: async () => undefined } as unknown as Parameters<typeof createGitRouter>[0]['fileSystem'],
     spawnProcess,
     resolveProjectPathById: () => '/workspace/repo',
+    generateProviderCommitMessage: unexpectedProvider,
     queryClaude: unexpectedProvider,
     queryCursor: unexpectedProvider,
   });
@@ -110,6 +112,7 @@ test('delete branch rejects a non-boolean force value before running Git', async
     fileSystem: { access: async () => undefined } as unknown as Parameters<typeof createGitRouter>[0]['fileSystem'],
     spawnProcess,
     resolveProjectPathById: () => '/workspace/repo',
+    generateProviderCommitMessage: unexpectedProvider,
     queryClaude: unexpectedProvider,
     queryCursor: unexpectedProvider,
   });

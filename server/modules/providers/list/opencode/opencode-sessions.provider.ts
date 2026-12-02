@@ -59,7 +59,7 @@ function messageRows(message: AnyRecord): OpenCodeHistoryRow[] {
     return [];
   }
   const created = message.time?.created ?? 0;
-  const messageInfo = JSON.stringify({ role: message.type, error: message.error });
+  const messageInfo = JSON.stringify({ role: message.type, error: message.error, model: message.model });
   const base = { message_id: message.id, message_time_created: created, message_data: messageInfo };
   if (message.type === 'idle') {
     return message.outcome === 'failed' && message.error
@@ -593,6 +593,7 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
             kind: 'text',
             role: messageRole === 'user' ? 'user' : 'assistant',
             content: parsedFiles.text,
+            model: messageRole === 'assistant' ? readOptionalString(messageInfo?.model?.id) : undefined,
             images: images.length > 0 ? images : undefined,
             files: files.length > 0 ? files : undefined,
             ...(messageRole === 'user' ? { transcriptAnchorId: row.message_id } : {}),

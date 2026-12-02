@@ -413,8 +413,8 @@ export const api = {
     init: (projectId: string) => post('/api/git/init', { project: projectId }),
     revertLocalCommit: (projectId: string) =>
       post('/api/git/revert-local-commit', { project: projectId }),
-    generateCommitMessage: (projectId: string, files: string[], provider: string) =>
-      post('/api/git/generate-commit-message', { project: projectId, files, provider }),
+    generateCommitMessage: (projectId: string, files: string[], provider: string, sessionId?: string, model?: string | null) =>
+      post('/api/git/generate-commit-message', { project: projectId, files, provider, sessionId, model, stagedOnly: true }),
   },
 
   worktrees: {

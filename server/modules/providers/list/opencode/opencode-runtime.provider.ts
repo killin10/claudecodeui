@@ -8,6 +8,7 @@ import type {
   OpenCodeClient as OpencodeClient,
 } from '@opencode/client';
 
+import { parseOpenCodeModel } from '@/modules/providers/list/opencode/opencode-config.js';
 import {
   normalizeAttachmentDescriptors,
 } from '@/shared/image-attachments.js';
@@ -98,19 +99,6 @@ type OpenCodeTurn = {
 
 // A completed foreground turn can retain its server while child sessions run.
 const liveTurns = new Set<OpenCodeTurn>();
-
-/**
- * Splits a `provider/model` id the way `opencode run --model` does: at the first
- * slash, so model ids that contain slashes themselves stay whole.
- */
-function parseOpenCodeModel(model: string | undefined): { providerID: string; id: string } | undefined {
-  if (!model) return undefined;
-  const separator = model.indexOf('/');
-  if (separator <= 0 || separator === model.length - 1) {
-    throw new Error('OpenCode model must be provider/model.');
-  }
-  return { providerID: model.slice(0, separator), id: model.slice(separator + 1) };
-}
 
 /** Reads the latest native context budget for completion/status events. */
 function readOpenCodeTokenUsage(sessionId: string | null) {

@@ -147,7 +147,9 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
     }
 
     const fallbackTitle = 'Untitled OpenCode Session';
-    const appSessionId = readOptionalString(readJsonRecord(row.metadata)?.cloudcliSessionId);
+    const metadata = readJsonRecord(row.metadata);
+    if (metadata?.cloudcliCommitDraft === true) return null;
+    const appSessionId = readOptionalString(metadata?.cloudcliSessionId);
     const pendingAppSession = appSessionId ? sessionsDb.getSessionById(appSessionId) : null;
     if (pendingAppSession?.provider === this.provider
       && pendingAppSession.project_path === projectPath

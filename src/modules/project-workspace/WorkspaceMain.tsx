@@ -203,6 +203,7 @@ function WorkspaceMain({
           {activeTab === 'git' && (
             <div className="h-full overflow-hidden">
               <GitPanel
+                selectedSession={selectedSession}
                 selectedProject={selectedProject}
                 isMobile={isMobile}
                 onFileOpen={handleFileOpen}

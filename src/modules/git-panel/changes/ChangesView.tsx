@@ -23,6 +23,7 @@ type ChangesViewProps = {
   onDeleteFile: (filePath: string) => Promise<void>;
   onStageFiles: (files: string[]) => Promise<boolean>;
   onUnstageFiles: (files: string[]) => Promise<boolean>;
+  onGenerate?: (files: string[]) => Promise<string | null>;
   onCommitChanges: (message: string, files: string[]) => Promise<boolean>;
   onRequestConfirmation: (request: ConfirmationRequest) => void;
   onExpandedFilesChange: (hasExpandedFiles: boolean) => void;
@@ -44,6 +45,7 @@ export default function ChangesView({
   onDeleteFile,
   onStageFiles,
   onUnstageFiles,
+  onGenerate,
   onCommitChanges,
   onRequestConfirmation,
   onExpandedFilesChange,
@@ -167,6 +169,7 @@ export default function ChangesView({
   return (
     <>
       <CommitComposer
+        onGenerate={onGenerate && pendingStageOps === 0 ? () => onGenerate(Array.from(selectedFiles)) : undefined}
         isMobile={isMobile}
         projectPath={projectPath}
         selectedFileCount={selectedFiles.size}

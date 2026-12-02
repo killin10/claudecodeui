@@ -1257,8 +1257,8 @@ const CODEX_COLLABORATION_CONTROL_TOOLS = new Set([
  * Reads one Codex rollout file and produces the compact per-message records
  * `normalizeHistoryEntry` turns into `NormalizedMessage`s.
  */
-async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryResult> {
-  const sessionFilePath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
+async function getCodexSessionMessages(sessionId: string, transcriptPath?: string): Promise<CodexHistoryResult> {
+  const sessionFilePath = transcriptPath ?? sessionsDb.getSessionById(sessionId)?.jsonl_path;
 
   if (!sessionFilePath) {
     console.warn(`Codex session file not found for session ${sessionId}`);
@@ -1299,6 +1299,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
   const turns = createCodexTurnTracker();
   /** Turns whose prompt already carries the anchor, so only the first does. */
   const anchoredTurnIds = new Set<string>();
+  let turnModel: string | undefined;
 
   /** Emits a tool_result row unless the call already produced one. */
   const pushToolResult = (callId: string, timestamp: string, output: string, isError: boolean) => {
@@ -1330,6 +1331,10 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
     // that produce no transcript entry of their own, and each of those
     // branches ends in a `continue`.
     turns.observe(entry.type, payload);
+    if (entry.type === 'event_msg' && ['task_started', 'task_complete', 'turn_aborted', 'thread_rolled_back'].includes(payload.type)) {
+      turnModel = undefined;
+    }
+    if (entry.type === 'turn_context') turnModel = readNonEmptyString(payload.model);
 
     // ── event_msg ──────────────────────────────────────────────────────────
     if (entry.type === 'compacted') {
@@ -1489,6 +1494,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         type: 'assistant',
         timestamp,
         message: { role: 'assistant', content: textContent },
+        model: readNonEmptyString(payload.model) ?? turnModel,
         memoryCitations: cited.memoryCitations,
       });
       continue;
@@ -2100,6 +2106,7 @@ export class CodexSessionsProvider implements IProviderSessions {
         kind: 'text',
         role: 'assistant',
         content,
+        model: raw.model,
         memoryCitations: raw.memoryCitations,
       })];
     }
@@ -2359,7 +2366,7 @@ export class CodexSessionsProvider implements IProviderSessions {
 
     let result: CodexHistoryResult;
     try {
-      result = await getCodexSessionMessages(sessionId);
+      result = await getCodexSessionMessages(sessionId, options.transcriptPath);
     } catch (error) {
       // A broken inherited snapshot must not masquerade as an empty thread.
       if (error instanceof AppError && error.code.startsWith('CODEX_HISTORY_SOURCE_')) {

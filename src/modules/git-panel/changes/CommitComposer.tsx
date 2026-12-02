@@ -12,6 +12,7 @@ type CommitComposerProps = {
   projectPath: string;
   selectedFileCount: number;
   isHidden: boolean;
+  onGenerate?: () => Promise<string | null>;
   onCommit: (message: string) => Promise<boolean>;
   onRequestConfirmation: (request: ConfirmationRequest) => void;
 };
@@ -22,6 +23,7 @@ export default function CommitComposer({
   projectPath,
   selectedFileCount,
   isHidden,
+  onGenerate,
   onCommit,
   onRequestConfirmation,
 }: CommitComposerProps) {
@@ -37,6 +39,8 @@ export default function CommitComposer({
     }
   };
 
+  // Prevent overlapping requests and protect edits while generation is in flight.
+  const [generating, setGenerating] = useState(false);
   const [isCommitting, setIsCommitting] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(isMobile);
 
@@ -105,6 +109,7 @@ export default function CommitComposer({
           )}
 
           <textarea
+            readOnly={generating}
             value={commitMessage}
             onChange={(event) => setCommitMessage(event.target.value)}
             placeholder={t('git:composer.placeholder')}
@@ -122,6 +127,21 @@ export default function CommitComposer({
             <span className="text-sm text-muted-foreground">
               {t('git:composer.filesSelected', { count: selectedFileCount })}
             </span>
+            {onGenerate && (
+              <button type="button" disabled={generating || isCommitting || !selectedFileCount || Boolean(commitMessage.trim())}
+                onClick={async () => {
+                  setGenerating(true);
+                  try {
+                    const draft = await onGenerate();
+                    if (draft) setCommitMessage(draft);
+                  } finally {
+                    setGenerating(false);
+                  }
+                }}
+                className="text-sm text-primary disabled:opacity-50">
+                {t(generating ? 'git:composer.generating' : 'git:composer.generate')}
+              </button>
+            )}
             <button
               onClick={requestCommitConfirmation}
               disabled={!commitMessage.trim() || selectedFileCount === 0 || isCommitting}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project } from '@/shared/types';
+import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project, ProjectSession } from '@/shared/types';
 import { getAllChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
 import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
 
@@ -10,6 +10,7 @@ const DEFAULT_BRANCH = 'main';
 const RECENT_COMMITS_LIMIT = 50;
 
 type UseGitPanelControllerOptions = {
+  selectedSession?: ProjectSession | null;
   selectedProject: Project | null;
   activeView: GitPanelView;
   onFileOpen?: FileOpenHandler;
@@ -99,6 +100,7 @@ async function readJson<T>(response: Response, signal?: AbortSignal): Promise<T>
 }
 
 export function useGitPanelController({
+  selectedSession,
   selectedProject,
   activeView,
   onFileOpen,
@@ -139,7 +141,8 @@ export function useGitPanelController({
     selectedProjectIdRef.current = selectedProject?.projectId ?? null;
   }, [selectedProject]);
 
-  const provider = useSelectedProvider();
+  const defaultProvider = useSelectedProvider();
+  const provider = selectedSession?.__provider ?? defaultProvider;
 
   const fetchFileDiff = useCallback(
     async (filePath: string, signal?: AbortSignal) => {
@@ -621,11 +624,14 @@ export function useGitPanelController({
         return null;
       }
 
+      setOperationError(null);
       try {
         const response = await api.git.generateCommitMessage(
           selectedProject.projectId,
           files,
           provider,
+          selectedSession?.id,
+          localStorage.getItem(`${provider}-model`),
         );
 
         const data = await readJson<GitGenerateMessageResponse>(response);
@@ -633,14 +639,14 @@ export function useGitPanelController({
           return data.message;
         }
 
-        console.error('Failed to generate commit message:', data.error);
+        setOperationError(data.error ?? 'Commit message generation failed');
         return null;
       } catch (error) {
-        console.error('Error generating commit message:', error);
+        setOperationError(error instanceof Error ? error.message : 'Commit message generation failed');
         return null;
       }
     },
-    [provider, selectedProject],
+    [provider, selectedProject, selectedSession?.id],
   );
 
   const commitChanges = useCallback(

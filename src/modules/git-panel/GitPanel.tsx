@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useGitPanelController } from '@/modules/git-panel/hooks/useGitPanelController';
 import { useRevertLocalCommit } from '@/modules/git-panel/hooks/useRevertLocalCommit';
-import type { ConfirmationRequest, FileOpenHandler, GitPanelView, Project } from '@/shared/types';
+import type { ConfirmationRequest, FileOpenHandler, GitPanelView, Project, ProjectSession } from '@/shared/types';
 import { getChangedFileCount } from '@/modules/git-panel/utils/gitPanelUtils';
 import ChangesView from '@/modules/git-panel/changes/ChangesView';
 import CompareView from '@/modules/git-panel/compare/CompareView';
@@ -16,6 +16,7 @@ import GitViewTabs from '@/modules/git-panel/GitViewTabs';
 import ConfirmActionModal from '@/modules/git-panel/modals/ConfirmActionModal';
 
 type GitPanelProps = {
+  selectedSession?: ProjectSession | null;
   selectedProject: Project | null;
   isMobile?: boolean;
   onFileOpen?: FileOpenHandler;
@@ -27,6 +28,7 @@ type GitPanelProps = {
 
 /** Exported through the git-panel barrel; the project-workspace module renders it as the source-control sidebar tab. */
 export default function GitPanel({
+  selectedSession,
   selectedProject,
   isMobile = false,
   onFileOpen,
@@ -74,11 +76,13 @@ export default function GitPanel({
     stageFiles,
     unstageFiles,
     fetchCommitDiff,
+    generateCommitMessage,
     commitChanges,
     createInitialCommit,
     initRepository,
     openFile,
   } = useGitPanelController({
+    selectedSession,
     selectedProject,
     activeView,
     onFileOpen,
@@ -185,6 +189,7 @@ export default function GitPanel({
               onDeleteFile={deleteUntrackedFile}
               onStageFiles={stageFiles}
               onUnstageFiles={unstageFiles}
+              onGenerate={generateCommitMessage}
               onCommitChanges={commitChanges}
               onRequestConfirmation={setConfirmAction}
               onExpandedFilesChange={setHasExpandedFiles}
