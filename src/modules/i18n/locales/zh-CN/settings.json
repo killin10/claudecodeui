@@ -39,6 +39,14 @@
     "username": "用户名",
     "email": "邮箱",
     "profile": "个人资料",
+    "currentPassword": "当前密码",
+    "newPassword": "新密码",
+    "confirmPassword": "确认新密码",
+    "mismatch": "两次输入的新密码不一致",
+    "passwordChanged": "登录密码已更新",
+    "incorrect": "当前密码不正确",
+    "passwordLength": "新密码至少 6 个字符，UTF-8 编码最多 72 字节",
+    "passwordFailed": "修改密码失败",
     "changePassword": "修改密码"
   },
   "mcp": {

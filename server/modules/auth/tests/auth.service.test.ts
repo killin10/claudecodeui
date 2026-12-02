@@ -10,6 +10,7 @@ type AuthDependencies = Parameters<typeof createAuthService>[0];
 function createDependencies(overrides: Partial<AuthDependencies> = {}): AuthDependencies {
   return {
     users: {
+      changePasswordHash: () => false,
       hasUsers: () => false,
       createUser: (username, passwordHash) => ({ id: 1, username, password_hash: passwordHash }),
       getUserByUsername: () => undefined,
@@ -40,6 +41,7 @@ test('register hashes credentials and commits through injected dependencies', as
       return 'hash';
     },
     users: {
+      changePasswordHash: () => false,
       hasUsers: () => false,
       createUser: (username, passwordHash) => {
         operations.push(`create:${username}:${passwordHash}`);
@@ -60,6 +62,7 @@ test('login rejects an invalid password without issuing a token', async () => {
   let tokenIssued = false;
   const service = createAuthService(createDependencies({
     users: {
+      changePasswordHash: () => false,
       hasUsers: () => true,
       createUser: () => { throw new Error('unused'); },
       getUserByUsername: () => ({ id: 1, username: 'alice', password_hash: 'hash' }),
@@ -92,4 +95,24 @@ test('refreshSession issues a replacement token for the authenticated user', () 
 
   assert.deepEqual(result, { token: 'replacement-token' });
   assert.deepEqual(tokenUser, { id: 7, username: 'alice' });
+});
+
+test('changePassword verifies the old password and conditionally replaces its hash', async () => {
+  const deps = createDependencies();
+  let hash = 'hash:original';
+  deps.hashPassword = async password => 'hash:' + password;
+  deps.comparePassword = async (password, expected) => 'hash:' + password === expected;
+  deps.users.getUserByUsername = username => ({ id: 1, username, password_hash: hash });
+  deps.users.changePasswordHash = (id, expected, updated) => {
+    if (id !== 1 || expected !== hash) return false;
+    hash = updated;
+    return true;
+  };
+  const service = createAuthService(deps);
+  await assert.rejects(service.changePassword('alice', 'incorrect', 'updated'), { code: 'AUTH_PASSWORD_INCORRECT' });
+  await assert.rejects(service.changePassword('alice', 'original', '短'.repeat(25)), { code: 'AUTH_PASSWORD_LENGTH' });
+  assert.equal(hash, 'hash:original');
+  await service.changePassword('alice', 'original', 'updated');
+  await assert.rejects(service.login('alice', 'original'), { code: 'AUTH_INVALID_CREDENTIALS' });
+  assert.equal((await service.login('alice', 'updated')).success, true);
 });

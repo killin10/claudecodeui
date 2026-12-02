@@ -1,6 +1,8 @@
 import express from 'express';
 import type { RequestHandler } from 'express';
 
+import { IS_PLATFORM } from '@/shared/utils.js';
+
 import type { createAuthService } from './auth.service.js';
 
 type AuthenticatedRequest = express.Request & { user?: unknown };
@@ -44,6 +46,17 @@ export function createAuthRouter(
   router.get('/user', authenticateToken, (req, res) => {
     res.json(service.getCurrentUser((req as AuthenticatedRequest).user));
   });
+
+  if (!IS_PLATFORM) {
+    router.post('/password', authenticateToken, async (req, res, next) => {
+      try {
+        const { username } = (req as express.Request & { user: { username: string } }).user;
+        res.json(await service.changePassword(username, req.body?.currentPassword, req.body?.newPassword));
+      } catch (error) {
+        next(error);
+      }
+    });
+  }
 
   router.post('/refresh', authenticateToken, (req, res) => {
     res.json(service.refreshSession((req as AuthenticatedRequest).user));

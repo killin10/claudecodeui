@@ -9,6 +9,7 @@ type AuthLoginUser = AuthUser & { password_hash: string };
 
 type AuthDependencies = {
   users: {
+    changePasswordHash(id: number, previousHash: string, newHash: string): boolean;
     hasUsers(): boolean;
     createUser(username: string, passwordHash: string): AuthUser;
     getUserByUsername(username: string): AuthLoginUser | undefined;
@@ -95,6 +96,23 @@ export function createAuthService(dependencies: AuthDependencies) {
         }
         throw error;
       }
+    },
+
+    async changePassword(username: string, current: unknown, next: unknown) {
+      if (typeof next !== 'string' || next.length < 6 || Buffer.byteLength(next) > 72) {
+        throw new AppError('Use at least 6 characters and at most 72 UTF-8 bytes', {
+          code: 'AUTH_PASSWORD_LENGTH', statusCode: 400,
+        });
+      }
+      const user = dependencies.users.getUserByUsername(username);
+      if (!user || typeof current !== 'string' || !await dependencies.comparePassword(current, user.password_hash)) {
+        throw new AppError('Current password is incorrect', { code: 'AUTH_PASSWORD_INCORRECT', statusCode: 403 });
+      }
+      const hash = await dependencies.hashPassword(next);
+      if (!dependencies.users.changePasswordHash(Number(user.id), user.password_hash, hash)) {
+        throw new AppError('Password changed concurrently. Please retry.', { code: 'AUTH_PASSWORD_CONFLICT', statusCode: 409 });
+      }
+      return { success: true };
     },
 
     async login(usernameInput: unknown, passwordInput: unknown) {

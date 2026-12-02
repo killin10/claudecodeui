@@ -38,6 +38,14 @@
     "username": "Username",
     "email": "Email",
     "profile": "Profile",
+    "currentPassword": "Current password",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm new password",
+    "mismatch": "Passwords do not match",
+    "passwordChanged": "Password updated",
+    "incorrect": "Current password is incorrect",
+    "passwordLength": "Use at least 6 characters and at most 72 UTF-8 bytes",
+    "passwordFailed": "Unable to change password",
     "changePassword": "Change Password"
   },
   "mcp": {

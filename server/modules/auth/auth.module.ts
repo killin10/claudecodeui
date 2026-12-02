@@ -19,6 +19,7 @@ const databaseConnection = getConnection();
 
 const authService = createAuthService({
   users: {
+    changePasswordHash: userDb.changePasswordHash,
     hasUsers: () => userDb.hasUsers(),
     createUser: (username, passwordHash) => userDb.createUser(username, passwordHash),
     getUserByUsername: (username) => userDb.getUserByUsername(username),

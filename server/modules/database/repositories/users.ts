@@ -66,6 +66,12 @@ export const userDb = {
       .get(username) as UserRow | undefined;
   },
 
+  changePasswordHash(id: number, previousHash: string, newHash: string): boolean {
+    return getConnection().prepare(
+      'UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ? AND is_active = 1'
+    ).run(newHash, id, previousHash).changes === 1;
+  },
+
   /** Updates the last_login timestamp. Non-fatal — logs but does not throw. */
   updateLastLogin(userId: number): void {
     try {
