@@ -3,6 +3,7 @@ import type { NavigateFunction } from 'react-router-dom';
 
 import { api } from '@/shared/api';
 import { fetchSessionListPrefix } from '@/shared/utils';
+import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
 import type { ServerEvent,
   AppTab,
   LLMProvider,
@@ -438,6 +439,15 @@ export function useProjectsState({
   projectsRef.current = projects;
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+
+  // Chat holds only the viewed session, so the spoken session names read this
+  // list to name the run end of any loaded session. Withdrawn on unmount, so a
+  // later user never hears an earlier user's session names.
+  useEffect(() => {
+    setProjectsForSpokenNames(projects);
+    return () => setProjectsForSpokenNames([]);
+  }, [projects]);
+
   /** URL session id whose backend lookup already ran (or is in flight) — one attempt per id. */
   const sessionLookupRef = useRef<string | null>(null);
   /**
@@ -1098,7 +1108,7 @@ export function useProjectsState({
     (sessionIdToDelete: string) => {
       clearSessionAttention(sessionIdToDelete);
 
-      if (selectedSession?.id === sessionIdToDelete) {
+      if (selectedSessionRef.current?.id === sessionIdToDelete) {
         setSelectedSession(null);
         if (isSessionViewVisible) navigate('/');
       }
@@ -1190,9 +1200,11 @@ export function useProjectsState({
 
   // `projectId` is the DB identifier passed from the sidebar's delete flow
   // after the migration away from folder-derived project names.
+  // Both delete handlers compare against the selection *now* (refs), not the one they were created with: callers such
+  // as plugin UIs may hold a callback across an await and even outlive their own mount.
   const handleProjectDelete = useCallback(
     (projectId: string) => {
-      if (selectedProject?.projectId === projectId) {
+      if (selectedProjectRef.current?.projectId === projectId) {
         setSelectedProject(null);
         setSelectedSession(null);
         if (isSessionViewVisible) navigate('/');

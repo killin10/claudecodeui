@@ -10,6 +10,7 @@ vi.mock('@/shared/api', () => ({ api: {
   user: { savePreferences: () => response() },
   providers: {
     models: () => response(), capabilities: () => response(), sessionActiveModel: () => response(),
+    setSessionActivePermissionMode: () => response(),
   },
 } }));
 

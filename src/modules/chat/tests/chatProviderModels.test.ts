@@ -36,6 +36,7 @@ vi.mock('@/shared/api', () => ({
       sessionActiveModel: mocks.session,
       setSessionActiveModel: () => okJson({ success: true, data: null }),
       setSessionActiveEffort: () => okJson({ success: true, data: null }),
+      setSessionActivePermissionMode: () => okJson({ success: true, data: null }),
       createModel: mocks.mutation,
       updateModel: mocks.mutation,
       deleteModel: mocks.mutation,

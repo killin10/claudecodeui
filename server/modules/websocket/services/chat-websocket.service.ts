@@ -317,6 +317,17 @@ async function dispatchRun(
 
   let failure: string | null = null;
   try {
+    // Record what this turn runs with so reopening the session later restores the
+    // same model, reasoning effort and permission mode, and so the resume path
+    // has a session-scoped model answer to use. A failed write only costs that
+    // restore, so it never fails the turn.
+    try {
+      if (settingsPolicy === 'persist') {
+        providerModelsService.recordSessionSelection(provider, sessionId, clientOptions);
+      }
+    } catch (error) {
+      console.error('Failed to record the session selection:', error);
+    }
     // Runs only now that the session is reserved, because an edit rewinds the
     // conversation here and a rewind for a run that was never admitted cannot
     // be taken back. Inside the try so a rewind that throws still releases the
