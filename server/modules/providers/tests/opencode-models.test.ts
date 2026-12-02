@@ -78,6 +78,15 @@ test('native catalog controls the default and can legitimately be empty', async 
   assert.deepEqual(await empty.getSupportedModels(), { OPTIONS: [], DEFAULT: '' });
 });
 
+test('an empty native response does not hide models on the next lookup', async () => {
+  let calls = 0;
+  const adapter = new OpenCodeProviderModels(async () => ({
+    models: ++calls === 1 ? [] : [nativeModel('ready')],
+  }));
+  assert.deepEqual((await adapter.getSupportedModels('/project')).OPTIONS, []);
+  assert.equal((await adapter.getSupportedModels('/project')).DEFAULT, 'custom/ready');
+});
+
 test('catalog cache coalesces concurrent reads and stays isolated by workspace', async () => {
   let now = 0;
   const calls: string[] = [];
