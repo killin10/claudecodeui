@@ -36,6 +36,26 @@ const runChatCodexCli = async (args: string[]): Promise<string> => {
   }
 };
 
+test('lists GPT-6.2 Astra with reasoning metadata matching the bundled Codex CLI', async () => {
+  const astra = findCodexModel('gpt-6.2-astra');
+  assert.ok(astra);
+  assert.equal(astra.label, 'GPT-6.2 Astra');
+  const { models } = JSON.parse(await runChatCodexCli(['debug', 'models', '--bundled'])) as {
+    models: Array<{
+      slug: string;
+      default_reasoning_level: string;
+      supported_reasoning_levels: Array<{ effort: string }>;
+    }>;
+  };
+  const native = models.find((model) => model.slug === astra.value);
+  assert.ok(native, 'Bundled Codex must include exact GPT-6.2 Astra metadata');
+  assert.equal(astra.effort?.default, native.default_reasoning_level);
+  assert.deepEqual(
+    astra.effort?.values.map((effort) => effort.value),
+    native.supported_reasoning_levels.map((level) => level.effort),
+  );
+});
+
 test('lists GPT-6 Sol and GPT-6 Luna with the effort levels the Codex CLI accepts', () => {
   const sol = findCodexModel('gpt-6-sol');
   assert.equal(sol?.label, 'GPT-6 Sol');

@@ -25,6 +25,22 @@ export const CODEX_PREDEFINED_MODELS: ProviderModelsDefinition = {
   // catalog's exact slugs, which codex-models.test.ts checks.
   OPTIONS: [
     {
+      value: 'gpt-6.2-astra',
+      label: 'GPT-6.2 Astra',
+      description: 'Our most capable model for complex coding and professional work.',
+      effort: {
+        default: 'low',
+        values: [
+          { value: 'low' },
+          { value: 'medium' },
+          { value: 'high' },
+          { value: 'xhigh' },
+          { value: 'max' },
+          { value: 'ultra' },
+        ],
+      },
+    },
+    {
       value: 'gpt-6-astra',
       label: 'GPT-6 Astra',
       description: 'Our most capable model for complex, demanding work.',
