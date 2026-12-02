@@ -81,6 +81,34 @@ const createOpenCodeDatabase = async (homeDir: string, workspacePath: string): P
   }
 };
 
+test('history preserves inline messages and restores split parts in ordinal order', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'opencode-split-history-'));
+  const restore = patchHomeDir(root);
+  try {
+    await createOpenCodeDatabase(root, root);
+    const db = new Database(path.join(root, '.local/share/opencode/opencode.db'));
+    try {
+      db.exec('CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INTEGER, data TEXT)');
+      db.prepare('INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)')
+        .run('split', 'open-session-1', 'assistant', 3, JSON.stringify({ time: { created: 1700000004000 }, content: [] }));
+      const insert = db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?)');
+      insert.run('open-session-1', 'split', 2, JSON.stringify({ type: 'text', text: 'Final answer' }));
+      insert.run('open-session-1', 'split', 0, JSON.stringify({ type: 'reasoning', text: 'Thinking' }));
+      insert.run('open-session-1', 'split', 1, JSON.stringify({ type: 'text', text: 'First answer' }));
+    } finally {
+      db.close();
+    }
+    const { messages } = await new OpenCodeSessionsProvider().fetchHistory('open-session-1');
+    assert.deepEqual(messages.filter(row => row.kind === 'text' || row.kind === 'thinking').map(row => row.content), [
+      'Build the OpenCode integration.', 'I will inspect the provider shape first.', 'The provider is wired.',
+      'Thinking', 'First answer', 'Final answer',
+    ]);
+  } finally {
+    restore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('native compaction history remains readable without persisted timing metrics', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'opencode-compaction-metrics-'));
   const restore = patchHomeDir(root);

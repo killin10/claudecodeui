@@ -156,14 +156,24 @@ function normalizeSpecialMessage(part: AnyRecord, base: Pick<NormalizedMessage, 
 }
 
 function readHistoryRows(db: Database.Database, sessionId: string): OpenCodeHistoryRow[] {
-  const rows = db.prepare(
-    'SELECT id, type, data FROM session_message WHERE session_id = ? ORDER BY seq',
-  ).all(sessionId) as Array<{ id: string; type: string; data: string }>;
+  // Older databases store parts inline and may predate the session_part table.
+  const hasPartTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part'").get();
+  const partsColumn = hasPartTable ? `(
+    SELECT json_group_array(json(p.data) ORDER BY p.ordinal)
+    FROM session_part p WHERE p.session_id = m.session_id AND p.message_id = m.id
+  )` : 'NULL';
+  const rows = db.prepare(`
+    SELECT m.id, m.type, m.data, ${partsColumn} AS parts
+    FROM session_message m WHERE m.session_id = ? ORDER BY m.seq
+  `).all(sessionId) as Array<{ id: string; type: string; data: string; parts: string | null }>;
   // Execution failures may repeat the last assistant error in an idle record.
   // Deduplicate only within one turn; the same error on a later turn must remain visible.
   const turnErrors = new Set<string>();
   return rows.flatMap((row) => {
     const message = { ...JSON.parse(row.data), id: row.id, type: row.type };
+    if (row.type === 'assistant' && row.parts && row.parts !== '[]') {
+      message.content = JSON.parse(row.parts);
+    }
     if (row.type === 'user') turnErrors.clear();
     const error = message.error ? readEventError(message.error) ?? formatToolContent(message.error) : undefined;
     if (row.type === 'idle' && error && turnErrors.has(error)) delete message.error;
