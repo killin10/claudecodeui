@@ -31,6 +31,18 @@ export function createSessionControlRouter(dispatcher = submissionDispatcher) {
     res.locals.sessionControlUserId = account.id;
     next();
   });
+  // The CLI router is mounted directly, outside the browser routes' body parsers.
+  // One million UTF-16 units may take six JSON bytes each when escaped.
+  const parseJson = express.json({ limit: '6mb' });
+  router.use((req, res, next) => {
+    parseJson(req, res, (error) => {
+      if (!error) return next();
+      const status = error.status ?? 400;
+      next(new AppError(status === 413 ? 'Request body is too large.' : 'Invalid JSON request body.', {
+        code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_ARGUMENT', statusCode: status,
+      }));
+    });
+  });
   router.get('/sessions', asyncHandler(async (req, res) => {
     const input = fields(req.query, ['provider', 'projectPath', 'search', 'archiveState', 'executionState', 'maxItems', 'startingToken']);
     res.json(await sessionControlService.list(user(res), input));

@@ -186,7 +186,7 @@ test('real CLI talks to authenticated HTTP API without bootstrapping server envi
   assert.ok(session);
   const key = apiKeysDb.createApiKey(userId, 'fixture').apiKey;
   const dispatcher = createSubmissionDispatcher(fakeRuntime());
-  const app = express().use(express.json()).use('/api/session-control/v1', createSessionControlRouter(dispatcher));
+  const app = express().use('/api/session-control/v1', createSessionControlRouter(dispatcher));
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -195,6 +195,18 @@ test('real CLI talks to authenticated HTTP API without bootstrapping server envi
   const endpoint = `http://127.0.0.1:${address.port}`;
   const unauth = await fetch(endpoint + '/api/session-control/v1/sessions');
   assert.equal(unauth.status, 401);
+  const sessionsUrl = endpoint + '/api/session-control/v1/sessions';
+  const postJson = (body: string, apiKey: string) => fetch(sessionsUrl, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey }, body,
+  });
+  assert.equal((await postJson('{', '')).status, 401);
+  assert.equal((await postJson('{', key)).status, 400);
+  assert.equal((await postJson(JSON.stringify('x'.repeat(6 * 1024 * 1024)), key)).status, 413);
+  const largeMessage = await fetch(sessionsUrl + '/missing/messages', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': key },
+    body: JSON.stringify({ message: '中'.repeat(1000000) }),
+  });
+  assert.equal(largeMessage.status, 404);
   const call = (args: string[]) => new Promise<{
     code: number | null;
     out: string;
