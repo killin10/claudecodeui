@@ -19,9 +19,10 @@ export default function ProjectEffects({
 
   const location = useLocation();
   const isSchedules = Boolean(useMatch('/schedules'));
+  const isAssistant = Boolean(useMatch('/assistant/*'));
   useEffect(() => {
-    if (isSchedules) setSidebarOpen(false);
-  }, [isSchedules, location.search, setSidebarOpen]);
+    if (isSchedules || isAssistant) setSidebarOpen(false);
+  }, [isSchedules, isAssistant, location.pathname, location.search, setSidebarOpen]);
 
   usePaletteOpsRegister({
     openSettings,

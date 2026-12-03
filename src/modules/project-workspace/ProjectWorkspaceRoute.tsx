@@ -28,6 +28,7 @@ export default function ProjectWorkspaceRoute() {
 function ProjectWorkspaceRouteContent() {
   const navigate = useNavigate();
   const isSchedules = Boolean(useMatch('/schedules'));
+  const isAssistant = Boolean(useMatch('/assistant/*'));
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage, subscribe } = useWebSocket();
@@ -38,7 +39,7 @@ function ProjectWorkspaceRouteContent() {
   return (
     <ProjectsStateProvider
       sessionId={sessionId}
-      isSessionViewVisible={!isSchedules}
+      isSessionViewVisible={!isSchedules && !isAssistant}
       navigate={navigate}
       subscribe={subscribe}
       isMobile={isMobile}

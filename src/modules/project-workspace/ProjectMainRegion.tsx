@@ -2,6 +2,7 @@ import { memo, useCallback } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
 
 import { SchedulesPage } from '@/modules/schedules';
+import { AssistantPage } from '@/modules/personal-agent';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
@@ -17,6 +18,7 @@ function ProjectMainRegion({
 }: ProjectWorkspaceShellProps) {
   const location = useLocation();
   const isSchedules = Boolean(useMatch('/schedules'));
+  const isAssistant = Boolean(useMatch('/assistant/*'));
   const {
     selectedProject,
     selectedSession,
@@ -54,6 +56,8 @@ function ProjectMainRegion({
   const handleProjectsRefresh = useCallback(() => {
     void refreshProjectsSilently();
   }, [refreshProjectsSilently]);
+
+  if (isAssistant) return <AssistantPage mobileMenu={isMobile ? <MobileMenuButton onMenuClick={handleOpenSidebar} /> : undefined}/>;
 
   if (isSchedules) {
     return (

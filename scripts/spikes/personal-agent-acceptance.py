@@ -1,0 +1,99 @@
+"""Exercise the product API with a disposable database, cloud credentials and native session history."""
+import json
+import os
+import runpy
+import secrets
+import socket
+import subprocess
+import sqlite3
+import tempfile
+import time
+from pathlib import Path
+
+spike = runpy.run_path(str(Path(__file__).with_name("personal-agent.py")))
+request = spike["request"]
+
+
+def wait_for(root, check, seconds=170):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        with sqlite3.connect(root / "auth.db") as db:
+            failed = db.execute("select task, revision, state,error from agent_runs where state in ('failed','interrupted')").fetchone()
+            if failed:
+                raise AssertionError(failed)
+        time.sleep(1)
+    raise TimeoutError(check.__name__)
+
+
+def exercise(root, env, base):
+    api = base + "/api/personal-agent"
+    with spike["server"](env, base):
+        auth = request(base + "/api/auth/register", dict(username="acceptance", password=secrets.token_urlsafe()))
+        header = {"Authorization": "Bearer " + auth["token"]}
+        request(base + "/api/user/complete-onboarding", {}, header)
+        def post(route, **body):
+            return request(api + route, dict(requestId=secrets.token_hex(12), **body), header)
+        def get(route):
+            return request(api + route, headers=header)
+        model = spike["MODELS"][0]
+        post("/settings", model=model)
+        instruction = "请为我创建一项任务，为 KITE-47 写一句中文设备标签，颜色是琥珀色。先交给我初稿，等我确认后才能定稿。"
+        def browser(phase, **details):
+            subprocess.run(["node", str(Path(__file__).with_name("personal-agent-browser.mjs"))],
+                           input=json.dumps(dict(base=base,token=auth["token"],phase=phase,**details)),
+                           text=True, check=True)
+        if os.environ.get("PLAYWRIGHT_MODULE"):
+            browser("create", instruction=instruction)
+        else:
+            post("/messages", body=instruction)
+        task_id = wait_for(root, lambda: next((t["id"] for t in get("/tasks")), None))
+        route = "/tasks/" + task_id
+        wait_for(root, lambda: get(route)["task"]["status"] == "waiting")
+        wait_for(root, lambda: any(m["role"] == "assistant" and m["body"] for m in get("/messages")))
+        draft = get(route)
+        assert draft["artifacts"] and "KITE-47" in draft["artifacts"][0]["body"]
+        print("draft",task_id,draft["runs"][0]["session"],flush=True)
+    with spike["server"](env, base):
+        if os.environ.get("PLAYWRIGHT_MODULE"):
+            browser("revise", taskId=task_id)
+        else:
+            post(route + "/replies", revision=draft["task"]["revision"], questionId=draft["task"]["question"],
+                 body="先修改初稿，加上库位 RIVER-19。改完继续等我确认。")
+        wait_for(root, lambda: get(route)["task"]["status"] == "waiting" and len(get(route)["artifacts"]) >= 2)
+        final = get(route)
+        assert "RIVER-19" in final["artifacts"][0]["body"]
+        assert len({r["session"] for r in final["runs"]}) == 1
+        assert len({r["submission"] for r in final["runs"]}) == 2
+        print("PASS resumed after restart with a new submission and artifact",flush=True)
+        post(route + "/commands", action="model", model=spike["MODELS"][1], revision=final["task"]["revision"])
+        post("/messages", body="请用 list_tasks 找到 KITE-47 任务，get_task 和 read_artifact 读取最新版。现在我确认定稿，请通过 reply_to_task 把这个决定传给任务，要求加上批次 CLOUD-92。")
+        wait_for(root, lambda: get(route)["task"]["status"] == "completed",240)
+        finished = get(route)
+        assert finished["runs"][0]["model"] == spike["MODELS"][1]
+        assert len({r["session"] for r in finished["runs"]}) == 2
+        assert all(s in finished["artifacts"][0]["body"] for s in ["CLOUD-92","KITE-47","RIVER-19"])
+        print("PASS cross-provider final artifact and main-session MCP reply",flush=True)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="cloudcli-assistant-acceptance-") as directory:
+        root = Path(directory)
+        (root / "auth.db").touch()
+        env = {**os.environ, "HOME":directory, "HOST":"127.0.0.1", "DATABASE_PATH":str(root / "auth.db")}
+        for key in ["DATA","CONFIG","STATE","CACHE"]:
+            env["XDG_" + key + "_HOME"] = str(root / key.lower())
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            port = sock.getsockname()[1]
+        env["SERVER_PORT"] = str(port)
+        env = spike["provision_model"](env,root,spike["MODELS"][0])
+        with subprocess.Popen(["opencode","auth","export","openai"], stdout=subprocess.PIPE) as source:
+            subprocess.run(["opencode","--standalone","auth","import"],stdin=source.stdout,
+                           stdout=subprocess.DEVNULL,env=env,check=True,cwd=root)
+            if source.wait():
+                raise RuntimeError("OpenAI cloud integration unavailable")
+        exercise(root,env,f"http://127.0.0.1:{port}")

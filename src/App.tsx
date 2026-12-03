@@ -122,6 +122,7 @@ export default function App() {
                   <Router basename={routerBasename}>
                     <Routes>
                       <Route path="/schedules" element={<ProjectWorkspaceRoute />} />
+                      <Route path="/assistant/*" element={<ProjectWorkspaceRoute />} />
                       <Route path="/" element={<ProjectWorkspaceRoute />} />
                       <Route path="/session/:sessionId" element={<ProjectWorkspaceRoute />} />
                     </Routes>
