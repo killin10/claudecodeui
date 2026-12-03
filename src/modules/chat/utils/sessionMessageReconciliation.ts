@@ -64,7 +64,7 @@ function findServerEchoForLocalUser(
 
   for (let index = firstEligibleIndex; index < serverMessages.length; index++) {
     const serverMessage = serverMessages[index];
-    if (claimedServerIds.has(serverMessage.id)) {
+    if (claimedServerIds.has(serverMessage.id) || serverMessage.steerMessageId || serverMessage.parentToolUseId) {
       continue;
     }
 
@@ -99,8 +99,9 @@ function findServerEchoForLocalUser(
 export function removeOptimisticUserEchoes(
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
+  knownIds: Iterable<string> = [],
 ): NormalizedMessage[] {
-  const claimedServerIds = new Set<string>();
+  const claimedServerIds = new Set(knownIds);
 
   return realtimeMessages.filter((message) => {
     if (typeof message.id !== 'string' || !message.id.trim()) return false;

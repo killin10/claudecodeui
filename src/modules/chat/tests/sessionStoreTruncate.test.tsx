@@ -237,6 +237,38 @@ it('replaces V2 snapshots in place, including a row previously loaded from histo
   assert.equal(messages[1].content, 'Complete reply');
 });
 
+it('shows one user bubble per OpenCode send across inbox delivery, replay and history refresh', async () => {
+  const { result } = await loadedStore();
+  const userRow = (id: string, seconds: number): NormalizedMessage => ({
+    ...row(id, 'repeat this'), provider: 'opencode', role: 'user',
+    timestamp: new Date(Date.UTC(2026, 0, 1, 11, 12, seconds)).toISOString(),
+  });
+  const first = userRow('msg_first_0', 32);
+  const second = userRow('msg_second_0', 35);
+  const append = (message: NormalizedMessage) => act(() => result.current.appendRealtime('session-1', message));
+  const ids = () => result.current.getMessages('session-1')
+    .filter((message) => message.content === 'repeat this').map((message) => message.id);
+  const refresh = async (messages: NormalizedMessage[]) => {
+    const history = [...HISTORY, ...messages];
+    sessionMessages.mockResolvedValue({
+      ok: true, json: async () => ({ data: { messages: history, total: history.length, hasMore: false } }),
+    });
+    await act(async () => { await result.current.fetchFromServer('session-1', { limit: 20, offset: 0 }); });
+  };
+
+  append(userRow('local_first', 30));
+  append(first);
+  assert.deepEqual(ids(), [first.id]);
+  append(userRow('local_second', 33));
+  append(first);
+  await refresh([first]);
+  assert.deepEqual(ids(), [first.id, 'local_second']);
+  append(second);
+  assert.deepEqual(ids(), [first.id, second.id]);
+  await refresh([first, second]);
+  assert.deepEqual(ids(), [first.id, second.id]);
+});
+
 describe('Codex progressive events', () => {
   it('replaces the same native item instead of appending each text delta', async () => {
     const { result } = await loadedStore();

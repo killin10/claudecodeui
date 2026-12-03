@@ -302,6 +302,7 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
  * flashes the empty "Continue your conversation" state.
  */
 function pruneRealtimeSupersededByServer(
+  previousServerMessages: NormalizedMessage[],
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
 ): NormalizedMessage[] {
@@ -310,7 +311,12 @@ function pruneRealtimeSupersededByServer(
   }
 
   const serverIds = new Set(serverMessages.map((message) => message.id));
-  const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
+  // A previously seen native row must not acknowledge a second send of the same text.
+  const knownIds = new Set(previousServerMessages.map((message) => message.id));
+  for (const message of realtimeMessages) {
+    if (message.provider === 'opencode' && message.role === 'user') knownIds.add(message.id);
+  }
+  const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages, knownIds);
 
   return reconciledRealtimeMessages.filter((message) => {
     if (serverIds.has(message.id)) {
@@ -356,13 +362,7 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
   const liveSnapshots = new Map(realtime.filter((message) => message.provider === 'opencode').map((message) => [message.id, message]));
   server = server.map((message) => liveSnapshots.get(message.id) ?? message);
   const serverIds = new Set(server.map((message) => message.id));
-  const reconciledRealtime = removeOptimisticUserEchoes(server, realtime);
-  const extra = reconciledRealtime.filter((message) => {
-    if (serverIds.has(message.id)) {
-      return false;
-    }
-    return true;
-  });
+  const extra = realtime.filter((message) => !serverIds.has(message.id));
 
   if (extra.length === 0) {
     return dedupeAdjacentAssistantEchoes(server);
@@ -542,6 +542,7 @@ async function refreshLatestSlotFromServer(
   slot.hasMore = nextHasMore;
   slot.fetchedAt = Date.now();
   slot.realtimeMessages = pruneRealtimeSupersededByServer(
+    previousServerMessages,
     slot.serverMessages,
     slot.realtimeMessages,
   );
@@ -612,6 +613,7 @@ export function useSessionStore() {
 
       try {
         const data = await requestSessionHistoryPage(sessionId, requestOptions);
+        const previousServerMessages = slot.serverMessages;
         slot.serverMessages = data.messages;
         slot.total = data.total;
         slot.hasMore = data.hasMore;
@@ -619,6 +621,7 @@ export function useSessionStore() {
         slot.fetchedAt = Date.now();
         slot.status = 'idle';
         slot.realtimeMessages = pruneRealtimeSupersededByServer(
+          previousServerMessages,
           slot.serverMessages,
           slot.realtimeMessages,
         );
@@ -688,6 +691,7 @@ export function useSessionStore() {
             continue;
           }
 
+          slot.realtimeMessages = pruneRealtimeSupersededByServer(cachedMessages, olderMerge.messages, slot.realtimeMessages);
           slot.serverMessages = olderMerge.messages;
           slot.hasMore = data.hasMore;
           slot.total = data.total;
@@ -770,7 +774,17 @@ export function useSessionStore() {
       : -1;
     let updated = [...slot.realtimeMessages];
     if (previous >= 0) updated[previous] = normalizedMessage;
-    else updated.push(normalizedMessage);
+    else {
+      if (normalizedMessage.provider === 'opencode' && normalizedMessage.kind === 'text'
+        && normalizedMessage.role === 'user' && !normalizedMessage.id.startsWith('local_')
+        && !slot.serverMessages.some((row) => row.id === normalizedMessage.id)) {
+        // Inbox delivery can arrive before the history refresh. Reconcile just
+        // this new row, while respecting an edited turn's history boundary.
+        updated = removeOptimisticUserEchoes([...slot.serverMessages, normalizedMessage], updated,
+          slot.serverMessages.map((row) => row.id));
+      }
+      updated.push(normalizedMessage);
+    }
     if (updated.length > MAX_REALTIME_MESSAGES) {
       updated = updated.slice(-MAX_REALTIME_MESSAGES);
     }
