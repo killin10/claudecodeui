@@ -1,11 +1,21 @@
 import express from 'express';
+
 import { providerModelsService } from '@/modules/providers/index.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
+
 import { agentService, bounded, command } from './agent.service.js';
+import { agentResources } from './agent-resources.js';
 
 /** Mounted by the composition root after authentication and bounded JSON parsing. */
 export function agentRouter() {
   const router = express.Router();
+  const positive = (value: unknown, fallback: number, maximum = Number.MAX_SAFE_INTEGER) => {
+    if (value === undefined) return fallback;
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > maximum)
+      throw new AppError('Invalid page range.', { statusCode: 400 });
+    return parsed;
+  };
   const owner = (req: express.Request) => {
     const id = (req as express.Request & { user?: { id: number } }).user?.id;
     if (!Number.isSafeInteger(id)) throw new AppError('Login required.', { statusCode: 401 });
@@ -18,10 +28,34 @@ export function agentRouter() {
     asyncHandler(async (_req, res) => res.json(await providerModelsService.getProviderModels('opencode'))),
   );
   router.get('/settings', (req, res) => res.json(agentService.settings(owner(req))));
+  router.get('/resources', (req, res) => res.json(agentResources.list(owner(req))));
+  router.post('/resources', (req, res) =>
+    res
+      .status(201)
+      .json(
+        mutate(req, () =>
+          agentResources.add(
+            owner(req),
+            bounded(req.body.name, 'name', 200),
+            bounded(req.body.body, 'text', 48000),
+          ),
+        ),
+      ),
+  );
   router.post('/settings', (req, res) =>
     res.json(mutate(req, () => agentService.saveSettings(owner(req), req.body))),
   );
-  router.get('/messages', (req, res) => res.json(agentService.messages(owner(req))));
+  router.get('/messages', (req, res) =>
+    res.json(
+      agentService.messages(
+        owner(req),
+        '',
+        positive(req.query.before, Number.MAX_SAFE_INTEGER),
+        positive(req.query.limit, 200, 200),
+      ),
+    ),
+  );
+  router.get('/conversation', (req, res) => res.json(agentService.conversation(owner(req))));
   router.post(
     '/messages',
     asyncHandler(async (req, res) => {
@@ -33,12 +67,26 @@ export function agentRouter() {
         .status(202)
         .json(
           mutate(req, () =>
-            agentService.message(user, bounded(req.body.body, 'body'), bounded(model, 'cloud model', 256)),
+            agentService.message(
+              user,
+              bounded(req.body.body, 'body'),
+              bounded(model, 'cloud model', 256),
+              req.body.resourceIds,
+            ),
           ),
         );
     }),
   );
-  router.get('/tasks', (req, res) => res.json(agentService.list(owner(req))));
+  router.get('/tasks', (req, res) =>
+    res.json(
+      agentService.list(
+        owner(req),
+        req.query,
+        positive(req.query.offset, 0),
+        positive(req.query.limit, 200, 200),
+      ),
+    ),
+  );
   router.get('/tasks/:id', (req, res) => res.json(agentService.detail(owner(req), String(req.params.id))));
   router.get('/tasks/:id/artifacts/:artifactId', (req, res) => {
     const artifact = agentService

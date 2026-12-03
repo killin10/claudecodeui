@@ -1,6 +1,6 @@
-import { createClientToken } from '@/shared/utils';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Paperclip } from 'lucide-react';
+import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import type { AgentTask } from '@shared/personal-agent';
 
@@ -10,9 +10,17 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
   const [text, setText] = useState(() => sessionStorage.getItem(key) ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const pending = useRef<{ fingerprint: string; requestId: string }>();
+  const [notice, setNotice] = useState('');
+  const pending = useRef<{ fingerprint: string; payload: Record<string, unknown> }>();
   const revision = useRef(task?.revision);
   const picker = useRef<HTMLInputElement>(null);
+  const [resources, setResources] = useState<{ id: string; name: string }[]>([]);
+  const [selected, select] = useState<string[]>([]);
+  useEffect(() => {
+    void assistantApi<typeof resources>('/resources')
+      .then(setResources)
+      .catch((err) => setError(err.message));
+  }, []);
   const update = (value: string) => {
     if (!text) revision.current = task?.revision;
     setText(value);
@@ -24,27 +32,31 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
     if (!body) return;
     setBusy(true);
     setError('');
+    setNotice('');
     const args = {
       body,
+      resourceIds: selected,
       ...(task
         ? { revision: text ? revision.current : task.revision, questionId: task.question, approve }
         : {}),
     };
-    const fingerprint = JSON.stringify(args);
+    const fingerprint = JSON.stringify([body, selected, approve]);
     if (pending.current?.fingerprint !== fingerprint)
-      pending.current = { fingerprint, requestId: createClientToken() };
+      pending.current = { fingerprint, payload: { ...args, requestId: createClientToken() } };
     try {
-      await assistantApi(task ? '/tasks/' + task.id + '/replies' : '/messages', {
-        ...args,
-        requestId: pending.current.requestId,
-      });
+      await assistantApi(task ? '/tasks/' + task.id + '/replies' : '/messages', pending.current.payload);
       update('');
+      select([]);
       pending.current = undefined;
+      if (task) setNotice(task.status === 'running' ? '已收到，本轮结束后处理。' : '已收到回复。');
       await refresh();
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err));
       await refresh();
-      revision.current = undefined;
+      if ((err as { status?: number }).status === 409) {
+        pending.current = undefined;
+        revision.current = undefined;
+      }
     } finally {
       setBusy(false);
     }
@@ -61,6 +73,11 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {notice}
         </p>
       )}
       <textarea
@@ -85,12 +102,17 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
               setError('请选择 48 KB 以内的文本资料。');
               return;
             }
-            const next = text + '\n\n' + file.name + '\n' + (await file.text());
-            if (next.length > 50000) {
-              setError('消息和资料合计超过 50000 字符。');
-              return;
+            try {
+              const resource = await assistantApi<{ id: string; name: string }>('/resources', {
+                requestId: createClientToken(),
+                name: file.name,
+                body: await file.text(),
+              });
+              setResources((current) => [resource, ...current]);
+              select((current) => [...current, resource.id]);
+            } catch (err) {
+              setError((err as Error).message);
             }
-            update(next);
           }}
         />
         <button
@@ -99,7 +121,7 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
           className="flex items-center gap-1 text-sm text-muted-foreground"
           onClick={() => picker.current?.click()}
         >
-          <Paperclip size={16} /> 附文本资料
+          <Paperclip size={16} /> 授权文本资料
         </button>
         <div className="flex-1" />
         {task?.approval === 1 && task.question && (
@@ -120,6 +142,25 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
           发送
         </button>
       </div>
+      {resources.length > 0 && (
+        <details className="text-sm">
+          <summary>引用已授权资料{selected.length ? ' · ' + selected.length : ''}</summary>
+          {resources.map((item) => (
+            <label key={item.id} className="flex items-center gap-2 py-1">
+              <input
+                type="checkbox"
+                checked={selected.includes(item.id)}
+                onChange={(event) =>
+                  select((current) =>
+                    event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id),
+                  )
+                }
+              />
+              {item.name}
+            </label>
+          ))}
+        </details>
+      )}
     </form>
   );
 }

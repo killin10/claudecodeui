@@ -1,11 +1,14 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { getConnection } from '@/modules/database/index.js';
-import { providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
+
+import { getConnection, sessionsDb } from '@/modules/database/index.js';
+import { openCodeHistoryExists, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
-import type { NormalizedMessage } from '@/shared/types.js';
-import type { AgentRun, AgentStatus } from '../../../shared/personal-agent.js';
-import { agentService, bounded } from './agent.service.js';
+
+import type { AgentRun } from '../../../shared/personal-agent.js';
+
+import { agentService } from './agent.service.js';
+import { assistantText, settle } from './agent-results.js';
 
 const db = getConnection;
 const busy = new Set<string>();
@@ -25,8 +28,21 @@ function eligible() {
 
 function claim(run: AgentRun) {
   if (run.state === 'active') return;
-  const latest = run.task ? agentService.detail(run.owner, run.task).artifacts.slice(0, 1) : [];
-  run.input = JSON.stringify({ ...JSON.parse(run.input), latestArtifacts: latest });
+  const context = JSON.parse(run.input);
+  if (run.task) {
+    context.latestArtifacts = db()
+      .prepare(
+        `SELECT title,body,version FROM agent_artifacts WHERE run=(
+      SELECT run FROM agent_artifacts WHERE task=? ORDER BY version DESC LIMIT 1) ORDER BY version`,
+      )
+      .all(run.task);
+  } else {
+    context.history = agentService
+      .messages(run.owner)
+      .filter((item) => item.role !== 'user' || item.id < run.revision)
+      .slice(-16);
+  }
+  run.input = JSON.stringify(context);
   db()
     .prepare("UPDATE agent_runs SET state='active',input=?,capability=? WHERE id=? AND state='queued'")
     .run(run.input, run.task ? '' : randomBytes(32).toString('hex'), run.id);
@@ -34,9 +50,17 @@ function claim(run: AgentRun) {
 }
 
 async function submit(run: AgentRun) {
+  if (run.input.length > 1000000) throw new Error('本轮文本超过 100 万字符，请减少引用资料。');
   const binding = db()
     .prepare('SELECT directory,session FROM agent_bindings WHERE id=?')
     .get(run.binding) as { directory: string; session: string };
+  if (binding.session) {
+    const session = sessionsDb.getSessionById(binding.session);
+    if (!session || (session.provider_session_id && !openCodeHistoryExists(session.provider_session_id))) {
+      agentService.replaceBinding(run);
+      return;
+    }
+  }
   if (!binding.session) {
     await mkdir(binding.directory, { recursive: true, mode: 0o700 });
     const created = await sessionControlService.create(run.owner, {
@@ -58,83 +82,6 @@ async function submit(run: AgentRun) {
     if (run.task && agentService.task(run.owner, run.task).status === 'stopping') return;
     const ack = sessionControlService.enqueue(run.owner, run.session, run.input);
     db().prepare('UPDATE agent_runs SET submission=? WHERE id=?').run(ack.submissionId, run.id);
-  })();
-}
-
-/** OpenCode emits cumulative snapshots per native part. Replace snapshots and preserve part order. */
-export function assistantText(events: NormalizedMessage[]) {
-  if (events.some((item) => item.kind === 'history_truncated'))
-    throw new Error('Execution output was truncated.');
-  const parts = new Map<string, string>();
-  for (const item of events) {
-    if (item.kind === 'text' && item.role === 'assistant' && !item.parentToolUseId)
-      parts.set(item.id, item.content ?? '');
-  }
-  return bounded([...parts.values()].join('\n'), 'assistant output', 180000);
-}
-
-function archive(run: AgentRun, output: string): { status: AgentStatus; summary: string; question: string } {
-  const result = JSON.parse(output.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, ''));
-  if (
-    !['waiting', 'completed'].includes(result.outcome) ||
-    !Array.isArray(result.artifacts) ||
-    result.artifacts.length > 10
-  ) {
-    throw new Error('Invalid task result format.');
-  }
-  const summary = bounded(result.summary, 'summary', 8000);
-  if (result.outcome === 'completed' && !result.artifacts.length)
-    throw new Error('Completed result has no artifact.');
-  const current = agentService.task(run.owner, run.task);
-  const approved = current.approval === 0 && JSON.parse(run.input).task.approval === 0;
-  const waiting = result.outcome === 'waiting' || !approved;
-  const question = waiting ? bounded(result.question || '请确认草稿或补充修改意见。', 'question', 8000) : '';
-  for (const entry of result.artifacts) {
-    const title = bounded(entry.title, 'artifact title', 300);
-    const body = bounded(entry.body, 'artifact', 120000);
-    db()
-      .prepare(
-        `INSERT INTO agent_artifacts(id,task,run,version,title,body) SELECT ?,?,?,COALESCE(MAX(version),0)+1,?,?
-      FROM agent_artifacts WHERE task=?`,
-      )
-      .run(randomUUID(), run.task, run.id, title, body, run.task);
-  }
-  return { status: waiting ? 'waiting' : 'completed', summary, question };
-}
-
-function settle(run: AgentRun, state: string, output: string) {
-  db().transaction(() => {
-    const ok = state === 'succeeded';
-    const changed = db()
-      .prepare("UPDATE agent_runs SET state=?,capability='',error=? WHERE id=? AND state='active'")
-      .run(state, ok ? '' : output, run.id);
-    if (!changed.changes) return;
-    if (!run.task) {
-      agentService.addMessage(run.owner, '', ok ? 'assistant' : 'error', output);
-      return;
-    }
-    const current = agentService.task(run.owner, run.task);
-    let status: AgentStatus = state === 'interrupted' ? 'interrupted' : 'failed';
-    let summary = output;
-    let question = '';
-    if (current.status === 'stopping') {
-      status =
-        state === 'interrupted' ? 'interrupted' : run.error === 'end_requested' ? 'completed' : 'stopped';
-    } else if (ok) {
-      ({ status, summary, question } = archive(run, output));
-    }
-    const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
-    if (queued && ok) {
-      status = 'queued';
-      question = '';
-    }
-    if (current.status === 'paused') status = 'paused';
-    db()
-      .prepare(
-        'UPDATE agent_tasks SET status=?,question=?,summary=?,updated=?,revision=revision+1 WHERE id=?',
-      )
-      .run(status, question, summary, Date.now(), run.task);
-    agentService.addMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);
   })();
 }
 

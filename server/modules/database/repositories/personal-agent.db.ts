@@ -10,6 +10,13 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
  summary TEXT NOT NULL DEFAULT '', question TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS agent_task_list ON agent_tasks(owner,updated DESC);
+CREATE TABLE IF NOT EXISTS agent_resources (
+ id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, body TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_task_resources (
+ task TEXT NOT NULL REFERENCES agent_tasks(id), resource TEXT NOT NULL REFERENCES agent_resources(id),
+ PRIMARY KEY(task,resource)
+);
 CREATE TABLE IF NOT EXISTS agent_messages (
  id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id), task TEXT NOT NULL,
  role TEXT NOT NULL, body TEXT NOT NULL, card TEXT NOT NULL DEFAULT ''

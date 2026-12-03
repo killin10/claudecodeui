@@ -1,5 +1,5 @@
-import { createClientToken } from '@/shared/utils';
 import { useEffect, useState } from 'react';
+import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import type { AgentSettings } from '@shared/personal-agent';
 

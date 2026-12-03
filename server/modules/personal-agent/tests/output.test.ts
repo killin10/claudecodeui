@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
 import type { NormalizedMessage } from '@/shared/types.js';
-import { assistantText } from '../agent-worker.js';
+
+import { assistantText } from '../agent-results.js';
 
 test('output uses the final snapshot of each native assistant part', () => {
   const part = (id: string, content: string) =>

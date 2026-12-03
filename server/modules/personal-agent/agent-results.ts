@@ -1,0 +1,91 @@
+import { randomUUID } from 'node:crypto';
+
+import { getConnection } from '@/modules/database/index.js';
+import type { NormalizedMessage } from '@/shared/types.js';
+
+import type { AgentRun, AgentStatus } from '../../../shared/personal-agent.js';
+
+import { agentService, bounded } from './agent.service.js';
+
+const db = getConnection;
+
+/** OpenCode emits cumulative snapshots per native part. Replace snapshots and preserve part order. */
+export function assistantText(events: NormalizedMessage[]) {
+  if (events.some((item) => item.kind === 'history_truncated'))
+    throw new Error('Execution output was truncated.');
+  const parts = new Map<string, string>();
+  for (const item of events) {
+    if (item.kind === 'text' && item.role === 'assistant' && !item.parentToolUseId)
+      parts.set(item.id, item.content ?? '');
+  }
+  return bounded([...parts.values()].join('\n'), 'assistant output', 180000);
+}
+
+function archive(run: AgentRun, output: string): { status: AgentStatus; summary: string; question: string } {
+  const result = JSON.parse(output.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, ''));
+  if (
+    !['waiting', 'completed'].includes(result.outcome) ||
+    !Array.isArray(result.artifacts) ||
+    result.artifacts.length > 10
+  ) {
+    throw new Error('Invalid task result format.');
+  }
+  const summary = bounded(result.summary, 'summary', 8000);
+  if (result.outcome === 'completed' && !result.artifacts.length)
+    throw new Error('Completed result has no artifact.');
+  const current = agentService.task(run.owner, run.task);
+  const input = JSON.parse(run.input);
+  const approved =
+    (current.approval === 0 && input.task.approval === 0) ||
+    (Boolean(input.approvalQuestion) && result.approvalDecision === 'approved');
+  const waiting = result.outcome === 'waiting' || !approved;
+  const question = waiting ? bounded(result.question || '请确认草稿或补充修改意见。', 'question', 8000) : '';
+  for (const entry of result.artifacts) {
+    const title = bounded(entry.title, 'artifact title', 300);
+    const body = bounded(entry.body, 'artifact', 120000);
+    db()
+      .prepare(
+        `INSERT INTO agent_artifacts(id,task,run,version,title,body) SELECT ?,?,?,COALESCE(MAX(version),0)+1,?,?
+      FROM agent_artifacts WHERE task=?`,
+      )
+      .run(randomUUID(), run.task, run.id, title, body, run.task);
+  }
+  return { status: waiting ? 'waiting' : 'completed', summary, question };
+}
+
+/** The worker reconciles each durable submission exactly once, including after a process restart. */
+export function settle(run: AgentRun, state: string, output: string) {
+  db().transaction(() => {
+    const ok = state === 'succeeded';
+    const ending = db().prepare("SELECT 1 FROM agent_runs WHERE id=? AND error='end_requested'").get(run.id);
+    const changed = db()
+      .prepare("UPDATE agent_runs SET state=?,capability='',error=? WHERE id=? AND state='active'")
+      .run(state, ok ? '' : output, run.id);
+    if (!changed.changes) return;
+    if (!run.task) {
+      agentService.addMessage(run.owner, '', ok ? 'assistant' : 'error', output);
+      return;
+    }
+    const current = agentService.task(run.owner, run.task);
+    let status: AgentStatus = state === 'interrupted' ? 'interrupted' : 'failed';
+    let summary = output;
+    let question = '';
+    if (current.status === 'stopping') {
+      status = state === 'interrupted' ? 'interrupted' : ending ? 'completed' : 'stopped';
+    } else if (ok) {
+      ({ status, summary, question } = archive(run, output));
+    }
+    const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
+    if (queued && ok) {
+      status = 'queued';
+      question = '';
+    }
+    if (current.status === 'paused') status = 'paused';
+    db()
+      .prepare(
+        'UPDATE agent_tasks SET status=?,question=?,summary=?,updated=?,revision=revision+1 WHERE id=?',
+      )
+      .run(status, question, summary, Date.now(), run.task);
+    agentService.addMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);
+  })();
+}

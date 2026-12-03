@@ -3,8 +3,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, test } from 'node:test';
+
 import { closeConnection, getConnection, initializeDatabase } from '@/modules/database/index.js';
+
 import { agentService, command } from '../agent.service.js';
+import { settle } from '../agent-results.js';
+import { agentResources } from '../agent-resources.js';
+import type { AgentRun } from '../../../../shared/personal-agent.js';
 
 let root: string;
 before(async () => {
@@ -61,4 +66,59 @@ test('stopping a queued task cancels its turns and prohibits later replies', () 
   assert.equal(result.task.status, 'stopped');
   assert.equal(result.runs[0].state, 'cancelled');
   assert.throws(() => agentService.reply(1, task.id, { revision: 2, body: 'again' }), /closed/);
+});
+
+test('an in-flight supplement survives duplicate reconciliation and provider handoff', () => {
+  const source = agentResources.add(1, 'Reference', 'Original source body');
+  const task = agentService.create(1, 'A', {
+    title: 'Revisions',
+    requirement: 'Deliver a label',
+    criteria: 'Text',
+    requiresApproval: true,
+    resourceIds: [source.id],
+  });
+  const active = getConnection()
+    .prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *")
+    .get(task.id) as AgentRun;
+  const changed = agentService.change(1, task.id, { action: 'model', revision: 1, model: 'B' });
+  agentService.reply(1, task.id, { revision: changed.revision, body: 'Include the updated location' });
+  const output = JSON.stringify({
+    outcome: 'completed',
+    summary: 'Draft ready',
+    artifacts: [{ title: 'Draft', body: 'Original draft' }],
+  });
+  settle(active, 'succeeded', output);
+  settle(active, 'succeeded', output);
+  const saved = agentService.detail(1, task.id);
+  assert.equal(saved.artifacts.length, 1);
+  assert.equal(saved.runs.length, 2);
+  assert.equal(saved.task.status, 'queued');
+  const next = getConnection()
+    .prepare("SELECT model,input FROM agent_runs WHERE task=? AND state='queued'")
+    .get(task.id) as AgentRun;
+  assert.equal(next.model, 'B');
+  assert.deepEqual(JSON.parse(next.input).resources, [{ ...source, body: 'Original source body' }]);
+  assert.throws(() => agentResources.snapshot(2, '', [source.id]), /not found/);
+});
+
+test('a late foreground result honors end, while unverified cancellation stays interrupted', () => {
+  for (const [state, expected] of [
+    ['succeeded', 'completed'],
+    ['interrupted', 'interrupted'],
+  ]) {
+    const task = agentService.create(1, 'A', {
+      title: 'End',
+      requirement: 'Write',
+      criteria: 'Draft',
+      requiresApproval: false,
+    });
+    const run = getConnection()
+      .prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *")
+      .get(task.id) as AgentRun;
+    agentService.change(1, task.id, { action: 'end', revision: 1 });
+    settle(run, state, 'Stopped');
+    const result = agentService.detail(1, task.id);
+    assert.equal(result.task.status, expected);
+    assert.equal(result.artifacts.length, 0);
+  }
 });

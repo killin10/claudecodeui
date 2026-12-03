@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { getConnection, getDatabasePath } from '@/modules/database/index.js';
 import { AppError } from '@/shared/utils.js';
+
 import type {
   AgentArtifact,
   AgentDetail,
@@ -10,6 +11,7 @@ import type {
   AgentSettings,
   AgentTask,
 } from '../../../shared/personal-agent.js';
+import { agentResources } from './agent-resources.js';
 
 const defaults: AgentSettings = { model: '', instructions: '', profile: '', memory: '' };
 const db = getConnection;
@@ -61,13 +63,13 @@ function task(owner: number, id: string): AgentTask {
   return row ?? invalid('Task not found.', 404);
 }
 
-function messages(owner: number, id = '') {
+function messages(owner: number, id = '', before = Number.MAX_SAFE_INTEGER, limit = 200) {
   return (
     db()
       .prepare(
-        'SELECT id,task,role,body,card FROM agent_messages WHERE owner=? AND task=? ORDER BY id DESC LIMIT 200',
+        'SELECT id,task,role,body,card FROM agent_messages WHERE owner=? AND task=? AND id<? ORDER BY id DESC LIMIT ?',
       )
-      .all(owner, id) as AgentMessage[]
+      .all(owner, id, before, limit) as AgentMessage[]
   ).reverse();
 }
 
@@ -79,11 +81,13 @@ function addMessage(owner: number, id: string, role: string, body: string, card 
   );
 }
 
-function binding(owner: number, id: string, model: string) {
+function binding(owner: number, id: string, model: string, replace = false) {
   const previous = db()
-    .prepare('SELECT id,model FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1')
+    .prepare(
+      'SELECT binding AS id,model FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
+    )
     .get(owner, id) as { id: string; model: string } | undefined;
-  if (previous?.model === model) return previous.id;
+  if (!replace && previous?.model === model) return previous.id;
   const key = randomUUID();
   const directory = path.join(path.dirname(getDatabasePath()), 'assistant-workspaces', key);
   db()
@@ -92,7 +96,15 @@ function binding(owner: number, id: string, model: string) {
   return key;
 }
 
-function schedule(owner: number, id: string, model: string, revision: number, body: string) {
+function schedule(
+  owner: number,
+  id: string,
+  model: string,
+  revision: number,
+  body: string,
+  resources: unknown = [],
+  approvalQuestion = '',
+) {
   const run = randomUUID();
   const context = settings(owner);
   const input = JSON.stringify({
@@ -100,6 +112,8 @@ function schedule(owner: number, id: string, model: string, revision: number, bo
     profile: context.profile,
     memory: context.memory,
     request: body,
+    approvalQuestion,
+    resources: agentResources.snapshot(owner, id, resources),
     ...(id ? { task: task(owner, id) } : {}),
     history: messages(owner, id).slice(-16),
   });
@@ -109,10 +123,29 @@ function schedule(owner: number, id: string, model: string, revision: number, bo
   return { run };
 }
 
-function list(owner: number) {
+function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, limit = 200) {
+  const query = bounded(filters.query, 'query', 200, true);
+  const status = bounded(filters.status, 'status', 32, true);
+  const timestamp = (key: string, fallback: number) => {
+    if (!filters[key]) return fallback;
+    const value = Date.parse(bounded(filters[key], key, 48));
+    return Number.isFinite(value) ? value : invalid('Invalid ' + key);
+  };
   return db()
-    .prepare('SELECT * FROM agent_tasks WHERE owner=? ORDER BY updated DESC,rowid DESC LIMIT 200')
-    .all(owner) as AgentTask[];
+    .prepare(
+      `SELECT * FROM agent_tasks WHERE owner=? AND instr(lower(title),lower(?))>0 AND (?='' OR status=?)
+      AND updated BETWEEN ? AND ? ORDER BY updated DESC,rowid DESC LIMIT ? OFFSET ?`,
+    )
+    .all(
+      owner,
+      query,
+      status,
+      status,
+      timestamp('since', 0),
+      timestamp('until', Number.MAX_SAFE_INTEGER),
+      limit,
+      offset,
+    ) as AgentTask[];
 }
 
 function detail(owner: number, id: string): AgentDetail {
@@ -142,6 +175,27 @@ export const agentService = {
   detail,
   task,
   addMessage,
+  conversation(owner: number) {
+    const pending = Boolean(
+      db()
+        .prepare(
+          "SELECT 1 FROM agent_runs WHERE owner=? AND task='' AND state IN ('queued','active') LIMIT 1",
+        )
+        .get(owner),
+    );
+    return { messages: messages(owner), pending };
+  },
+  replaceBinding(run: { owner: number; task: string; model: string; binding: string }) {
+    return db().transaction(() => {
+      const fresh = binding(run.owner, run.task, run.model, true);
+      db()
+        .prepare(
+          "UPDATE agent_runs SET binding=?,session='' WHERE binding=? AND submission='' AND state IN ('queued','active')",
+        )
+        .run(fresh, run.binding);
+      return fresh;
+    })();
+  },
   saveSettings(owner: number, input: Record<string, unknown>) {
     const value = {
       model: bounded(input.model, 'model', 256, true),
@@ -152,9 +206,9 @@ export const agentService = {
     db().prepare('INSERT OR REPLACE INTO agent_settings VALUES (?,?)').run(owner, JSON.stringify(value));
     return value;
   },
-  message(owner: number, body: string, model: string) {
+  message(owner: number, body: string, model: string, resources?: unknown) {
     const message = addMessage(owner, '', 'user', body);
-    return schedule(owner, '', model, message, body);
+    return { message, ...schedule(owner, '', model, message, body, resources) };
   },
   create(owner: number, model: string, args: Record<string, unknown>) {
     const id = randomUUID();
@@ -169,7 +223,7 @@ export const agentService = {
       .run(id, owner, title, requirement, criteria, Number(args.requiresApproval), model, Date.now());
     addMessage(owner, '', 'assistant', '', id);
     addMessage(owner, id, 'user', requirement);
-    schedule(owner, id, model, 1, requirement);
+    schedule(owner, id, model, 1, requirement, args.resourceIds);
     return task(owner, id);
   },
   reply(owner: number, id: string, input: Record<string, unknown>) {
@@ -179,8 +233,10 @@ export const agentService = {
     if (input.questionId && input.questionId !== item.question)
       invalid('This question has already been handled.', 409);
     const body = bounded(input.body, 'body');
+    const pendingDraft =
+      item.question && db().prepare('SELECT 1 FROM agent_artifacts WHERE task=? LIMIT 1').get(id);
     if (input.approve === true) {
-      if (!item.question || !item.approval) invalid('There is no pending draft to approve.', 409);
+      if (!pendingDraft || !item.approval) invalid('There is no pending draft to approve.', 409);
       db().prepare('UPDATE agent_tasks SET approval=0 WHERE id=?').run(id);
     }
     addMessage(owner, id, 'user', body);
@@ -188,7 +244,15 @@ export const agentService = {
     db()
       .prepare(`UPDATE agent_tasks SET revision=revision+1, status=?, question='', updated=? WHERE id=?`)
       .run(status, Date.now(), id);
-    return schedule(owner, id, item.model, item.revision + 1, body);
+    return schedule(
+      owner,
+      id,
+      item.model,
+      item.revision + 1,
+      body,
+      input.resourceIds,
+      pendingDraft ? item.question : '',
+    );
   },
   change(owner: number, id: string, input: Record<string, unknown>) {
     const item = checkRevision(owner, id, input.revision);
@@ -207,6 +271,12 @@ export const agentService = {
     else if (action === 'resume' && item.status === 'paused') {
       const pending = db().prepare("SELECT id FROM agent_runs WHERE task=? AND state='queued'").get(id);
       status = active ? 'running' : pending ? 'queued' : item.question ? 'waiting' : 'completed';
+      if (status === 'completed') {
+        const last = db()
+          .prepare('SELECT state FROM agent_runs WHERE task=? ORDER BY rowid DESC LIMIT 1')
+          .get(id) as { state: string };
+        if (last.state !== 'succeeded') status = last.state === 'interrupted' ? 'interrupted' : 'failed';
+      }
     } else if ((action === 'stop' || action === 'end') && item.status !== 'completed') {
       db().prepare("UPDATE agent_runs SET state='cancelled' WHERE task=? AND state='queued'").run(id);
       status = active ? 'stopping' : action === 'end' ? 'completed' : 'stopped';

@@ -1,9 +1,9 @@
-import { createClientToken } from '@/shared/utils';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useLocation, useMatch } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import { ChevronRight, ListChecks, MessageCircle, Settings2 } from 'lucide-react';
+import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import { AssistantComposer } from '@/modules/personal-agent/AssistantComposer';
 import { AssistantSettings, ModelSelect } from '@/modules/personal-agent/AssistantSettings';
@@ -143,6 +143,7 @@ export function AssistantPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
   const { pathname } = useLocation();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [pending, setPending] = useState(false);
   const [detail, setDetail] = useState<AgentDetail>();
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -152,12 +153,15 @@ export function AssistantPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
     try {
       const [items, history, current] = await Promise.all([
         assistantApi<AgentTask[]>('/tasks'),
-        !id && !list && !settings ? assistantApi<AgentMessage[]>('/messages') : [],
+        !id && !list && !settings
+          ? assistantApi<{ messages: AgentMessage[]; pending: boolean }>('/conversation')
+          : undefined,
         id ? assistantApi<AgentDetail>('/tasks/' + id) : undefined,
       ]);
       if (ticket.current !== seq) return;
       setTasks(items);
-      setMessages(history);
+      setMessages(history?.messages ?? []);
+      setPending(Boolean(history?.pending));
       setDetail(current);
       setLoaded(true);
       setError('');
@@ -240,6 +244,11 @@ export function AssistantPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
               )}
               {!messages.length && <h2 className="mt-6 text-xl font-medium">有什么需要我帮忙？</h2>}
               <Transcript messages={messages} tasks={tasks} />
+              {pending && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  助理正在处理…
+                </p>
+              )}
               <AssistantComposer refresh={refresh} />
             </>
           )}

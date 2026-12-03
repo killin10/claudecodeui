@@ -1,7 +1,9 @@
 import express from 'express';
+
 import { getConnection } from '@/modules/database/index.js';
-import { agentService, bounded, command } from './agent.service.js';
+
 import type { AgentRun } from '../../../shared/personal-agent.js';
+import { agentService, bounded, command } from './agent.service.js';
 
 const text = { type: 'string' };
 function tool(
@@ -25,16 +27,34 @@ const tools = [
       requirement: text,
       criteria: text,
       requiresApproval: { type: 'boolean' },
+      resourceIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional IDs of authorized source texts.',
+      },
     },
+    ['title', 'requirement', 'criteria', 'requiresApproval'],
   ),
-  tool('list_tasks', 'Find recent tasks. Filter by title and status.', { query: text, status: text }, []),
+  tool(
+    'list_tasks',
+    'Find tasks by title, status or ISO date range.',
+    { query: text, status: text, since: text, until: text },
+    [],
+  ),
   tool('get_task', 'Read task progress, pending question, revision and available artifact IDs.', {
     taskId: text,
   }),
-  tool('read_artifact', 'Read the content of a specific immutable artifact version.', {
-    taskId: text,
-    artifactId: text,
-  }),
+  tool(
+    'read_artifact',
+    'Read a specific immutable artifact or a character range.',
+    {
+      taskId: text,
+      artifactId: text,
+      offset: { type: 'integer', minimum: 0 },
+      length: { type: 'integer', minimum: 1 },
+    },
+    ['taskId', 'artifactId'],
+  ),
   tool(
     'reply_to_task',
     'Deliver the user’s actual answer or new instructions to an existing task.',
@@ -52,21 +72,37 @@ const tools = [
 function invoke(run: AgentRun, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
   if (name === 'list_tasks') {
-    const query = bounded(args.query, 'query', 200, true).toLowerCase();
     return agentService
-      .list(owner)
-      .filter(
-        (item) => item.title.toLowerCase().includes(query) && (!args.status || item.status === args.status),
-      );
+      .list(owner, args, 0, 50)
+      .map(({ id, title, revision, status, summary, question }) => ({
+        id,
+        title,
+        revision,
+        status,
+        summary,
+        question,
+      }));
   }
   if (name === 'create_task') {
     return command(owner, run.id + ':create:' + bounded(args.title, 'title', 200), args, () =>
-      agentService.create(owner, run.model, args),
+      agentService.create(owner, run.model, {
+        ...args,
+        resourceIds: args.resourceIds ?? JSON.parse(run.input).resources?.map((r: { id: string }) => r.id),
+      }),
     );
   }
   const id = bounded(args.taskId, 'taskId', 80);
-  if (name === 'reply_to_task')
+  if (name === 'reply_to_task') {
+    // A newly assigned task can only receive a follow-up from a later user message.
+    const createdNow = getConnection()
+      .prepare(
+        `SELECT 1 FROM agent_commands WHERE owner=? AND id LIKE ?
+      AND json_extract(result,'$.id')=? LIMIT 1`,
+      )
+      .get(owner, run.id + ':create:%', id);
+    if (createdNow) throw new Error('This task was just accepted. Wait for a new user reply.');
     return command(owner, run.id + ':reply:' + id, args, () => agentService.reply(owner, id, args));
+  }
   const detail = agentService.detail(owner, id);
   if (name === 'get_task')
     return {
@@ -76,7 +112,11 @@ function invoke(run: AgentRun, name: string, args: Record<string, unknown>) {
   if (name === 'read_artifact') {
     const artifact = detail.artifacts.find((item) => item.id === args.artifactId);
     if (!artifact) throw new Error('Artifact not found.');
-    return artifact;
+    const offset = Number(args.offset ?? 0),
+      length = Number(args.length ?? 120000);
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1)
+      throw new Error('Invalid text range.');
+    return { ...artifact, total: artifact.body.length, body: artifact.body.slice(offset, offset + length) };
   }
   throw new Error('Unknown tool.');
 }

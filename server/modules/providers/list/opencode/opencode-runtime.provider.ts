@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 import Database from 'better-sqlite3';
 import { activeAssistantBinding } from '@/modules/database/index.js';
-import { assistantHostConfig } from './assistant-host.provider.js';
+import { assistantHostConfig, verifyAssistantHost } from './assistant-host.provider.js';
 import type {
   OpenCodeClient as OpencodeClient,
 } from '@opencode/client';
@@ -516,10 +516,16 @@ class OpenCodeRun {
       permissionMode: this.options.permissionMode, permissionModeExplicit: this.options.permissionModeExplicit === true, model,
     }, signal);
     this.projectId = nativeSession.projectID;
+    const assistant = activeAssistantBinding(this.directory, this.appSessionId);
+    if (assistant) await verifyAssistantHost(client, this.directory, nativeSession.agent, assistant, signal);
     if (!this.turn.providerSessionId) this.registerSession(nativeSession.id);
     signal.throwIfAborted();
     await recordOpenCodeContextWindows(client, this.turn.providerSessionId!, this.directory, signal)
       .catch((error) => console.warn('[OpenCode] Could not record model context windows:', error));
+    if (assistant) {
+      await client.session.prompt({ sessionID:this.turn.providerSessionId!,text },{signal});
+      return;
+    }
     await sendOpenCodeInput(client, this.directory, {
       sessionID: this.turn.providerSessionId!, text, ...(files.length ? { files } : {}),
     }, signal);

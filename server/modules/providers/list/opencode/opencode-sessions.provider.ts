@@ -192,6 +192,17 @@ const openOpenCodeDatabase = (): Database.Database | null => {
   return new Database(dbPath, { readonly: true, fileMustExist: true });
 };
 
+/** Assistant handoff only replaces a binding after a successful native history lookup. */
+export function openCodeHistoryExists(sessionId: string): boolean {
+  const db = openOpenCodeDatabase();
+  if (!db) throw new Error('OpenCode history store unavailable. Retry after it is accessible.');
+  try {
+    return Boolean(db.prepare('SELECT 1 FROM session_v2 WHERE id=?').get(sessionId));
+  } finally {
+    db.close();
+  }
+}
+
 const formatToolContent = (value: unknown): string => {
   if (value === undefined || value === null) {
     return '';

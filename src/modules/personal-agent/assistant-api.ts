@@ -7,6 +7,9 @@ export async function assistantApi<T>(path: string, body?: Record<string, unknow
     body ? { method: 'POST', body: JSON.stringify(body) } : {},
   );
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error?.message ?? result.message ?? String(response.status));
+  if (!response.ok)
+    throw Object.assign(new Error(result.error?.message ?? result.message ?? String(response.status)), {
+      status: response.status,
+    });
   return result;
 }
