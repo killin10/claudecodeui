@@ -1,440 +1,125 @@
-# Personal Agent P0：持久主体、记忆与自唤醒
+# Personal Agent 首版设计
 
-## 1. 背景与目标
+## 1. 产品目标与范围
 
-CloudCLI 已具备多 provider 会话、session-control 提交管线、定时任务、Browser Use、通知渠道等能力，但所有能力都围绕"一次次独立的会话"。Personal Agent 方向要求一个**长期存在、记得你、会自己醒来做事并在必要时找你**的主体。
+用户可以把一件持续多天的事交给自己的助理，随时查看进展、修改要求、接手或结束。关掉界面以后，助理按约定继续；更换模型或恢复到另一台机器以后，已有决定、产物和授权边界仍然可查。CloudCLI 在用户控制的设备上保存这些记录。
 
-P0 只建设这个主体的基座，让后续的 IM 入口（P1）、事件触发与目标台账（P2）都有落点。
+Personal Agent 在用户本机部署。所有模型推理均由执行器调用用户选定的云厂商模型。首版面向单人自托管。普通问题可以在当前会话直接回答。一次性交付、等待条件、定期跟进共用同一套任务机制。用户通过 Web 创建和处理任务；本地文件和用户回复即可走完整个流程。邮件、日历、IM 和其他业务工具按需接入，通用事件总线、多用户协作和复杂目标分解留待后续。
 
-### P0 交付后用户能做到
+## 2. 产品交互方案
 
-1. 在设置中配置一个 Personal Agent：provider、模型、权限模式、人设、心跳频率、时区、免打扰时段、预算。
-2. Agent 按心跳周期**在全新会话中**醒来，读取记忆和待办，自行判断是否需要行动；无事则静默结束。
-3. Agent 在运行中通过工具读写长期记忆、给自己预约后续跟进、向用户发送通知。
-4. 用户在 UI 中查看运行时间线、通知收件箱、待触发列表、记忆文件；可一键暂停或终止。
-5. 所有自主行为有审计记录，受预算和配额约束，不会无限自我续命。
+CloudCLI 侧边栏提供「我的助理」，打开后默认进入「对话」。同一入口下的「任务」（英文 **Tasks**）用于找回交给助理的事。单项任务称为 `Task`，一次执行记录称为 `Run`，后台作业称为 `Job`。对话和通知用日常表达，例如“有 2 件事等你回复”。
 
-### 非目标（明确不做）
+### 2.1 从对话交代事情
 
-- IM 渠道接入与聊天内按钮审批（P1）。
-- 入站事件总线、外部连接器（邮件、GitHub、日历）（P2）。
-- 目标台账与风险分级策略引擎（P2）。P0 仅使用 provider 原生权限模式加 Agent 级预算。
-- 多用户隔离、公开访问。P0 每个 CloudCLI 用户最多一个 Agent（表结构允许多个）。
-- OpenCode、Cursor 作为 Agent provider（见 §5.3，P0 只支持 Claude 与 Codex）。
-- 向量检索。P0 记忆检索使用 SQLite FTS5。
+主对话首次使用助理默认的执行器和云模型，后续消息复用同一 CloudCLI 主会话。主模型直接回答问题，也可以通过 CloudCLI 提供的任务 MCP 工具创建任务、查询进展、读取产物和转达答复。任务由独立会话执行，助理接下任务后仍可继续聊天。切换助理默认模型或执行器时，从下一条消息起用本机对话记录衔接新的主会话，既有任务沿用各自的配置。
 
-## 2. 核心概念
+用户可以直接输入要求、贴链接或附文件。普通问题直接回答。需要后续跟进、等待条件或分步交付时，助理在回复里说明它会做什么、做到哪一步停下，并放入任务卡片。要求明确就开始执行。只有不同理解会改变结果，或需要新增资源授权时，助理才提问。
 
-| 概念 | 定义 |
+例如用户说“把这份说明整理成一页。先出初稿，我看过以后再定稿。”助理回复“我会先整理一页初稿，等你回复后再定稿。”初稿完成后，原卡片更新为：
+
+> **整理一页说明** · 等你回复
+>
+> 初稿已完成。第二段有两组数字，定稿用哪组？
+>
+> **查看初稿**　**回复**
+
+卡片标题打开任务详情，「查看初稿」直接打开产物，「回复」将输入框关联到这项任务，并在上方显示“正在回复：整理一页说明”。用户可以取消关联，回到普通对话。如果用户在普通对话里说“把昨天那件事延后”，且有多项匹配，助理列出候选标题供选择，再修改对应任务。
+
+### 2.2 回来查看进展
+
+侧栏用「我的助理」进入主对话。普通项目会话列表默认隐藏助理主会话及任务执行会话；查看某轮执行过程时，从任务详情的「运行记录」打开对应会话。
+
+「对话」里有待处理事项时，显示“有 2 件事等你回复或确认”。点开后逐条展示问题、关联任务和操作。需要推送时遵守免打扰和摘要设置，外部通知默认只提示有事项待处理，打开后直达自托管页面上的对应事项。
+
+「任务」列表每行显示标题、当前状态和一句具体进展。等待条件的任务写明在等什么、何时再查；需要用户决定的任务直接写出问题；已完成的任务提供结果入口。例如：
+
+| 任务 | 列表里看到的进展 |
 |---|---|
-| **Agent** | 持久主体。持有配置、主目录（home）、记忆、触发器、预算。状态为 `active` / `paused`。 |
-| **Home** | `~/.cloudcli/agents/<agentId>/`，同时注册为该 Agent 的 project。所有唤醒会话的 cwd 都是它。 |
-| **Wake（唤醒）** | Agent 的一次运行。每次唤醒都创建**新的 app session**，避免上下文无限累积。对应一行 `agent_runs`。 |
-| **Trigger** | 唤醒来源：`heartbeat`（周期心跳）、`followup`（Agent 自己预约）、`manual`（用户点"立即唤醒"）。 |
-| **Run token** | 每次唤醒签发的一次性凭据，Agent 通过它调用自控 MCP；运行结束即失效。 |
-| **Inbox** | Agent 发给用户的通知存档，同时经现有通知渠道推送。 |
-
-## 3. 总体架构
-
-```
-          ┌────────────── personal-agent module ───────────────┐
- heartbeat│  trigger dispatcher ──► wake service ──► budget guard│
- followup │        ▲                    │                       │
- manual ──┤        │            create session + submit         │
-          │  agent_triggers             │ (session-control,     │
-          │                             │  runtimeOptions 携带   │
-          │                             │  extraMcpServers)     │
-          │                             ▼                       │
-          │                    provider runtime (Claude/Codex)  │
-          │                             │ stdio                 │
-          │                     cloudcli personal-agent-mcp     │
-          │                             │ HTTP + run token      │
-          │                             ▼                       │
-          │   /api/personal-agent-mcp ─► memory / followup /    │
-          │                              notify / run_info      │
-          │                             │                       │
-          │   run completion observer ─► agent_runs, journal,   │
-          │                              idle 归档, home git 提交 │
-          └─────────────────────────────────────────────────────┘
-```
-
-执行路径完全复用 session-control 的提交管线（排队、`waiting-for-input`、取消、运行注册表）。personal-agent 模块只负责"何时醒、带什么上下文、给什么工具、醒完记什么"。
-
-## 4. Home 目录与记忆
-
-### 4.1 目录布局
-
-```
-~/.cloudcli/agents/<agentId>/
-  AGENTS.md            # 生成文件：人设 + 行为守则 + 工具使用约定（Codex/OpenCode 原生读取）
-  CLAUDE.md            # 生成文件：内容为 "@AGENTS.md"（Claude 原生读取）
-  memory/
-    profile.md         # 关于用户：身份、偏好、红线。Agent 只读（见 4.3）
-    facts/<slug>.md    # 稳定事实，一事一文件，带 frontmatter
-    journal/YYYY-MM-DD.md  # 情节记忆：每次唤醒追加一段
-  scratch/             # Agent 的工作区，可随意读写
-  .git/                # 每次唤醒结束后自动提交，用于审计与回滚
-```
-
-- 人设与守则放在 `AGENTS.md` / `CLAUDE.md`，借助各 CLI 的原生机制注入，无需改造 provider 的 system prompt。
-- 两个生成文件由 `agent-home.service` 根据 Agent 配置渲染。用户在 UI 中编辑的是配置里的 `persona` 字段，而不是直接改文件，这样升级守则模板时可以重新生成。
-
-### 4.2 fact 文件格式
-
-```markdown
----
-title: 主力开发机
-kind: fact            # fact | preference | person | project
-source: run:<runId>   # 或 user
-confidence: high      # high | medium | low
-updated: 2026-11-10T09:00:00+08:00
----
-树莓派 5，部署目录 ~/.local/share/cloudcli，systemd 托管。
-```
-
-### 4.3 写入规则
-
-| 目标 | Agent 写入方式 | 说明 |
-|---|---|---|
-| `profile.md` | 不可写；只能通过 `notify_user(kind=profile_proposal)` 提议 | 用户在 UI 中确认后由服务端写入 |
-| `facts/` | `memory_write` | 同 slug 覆盖，旧版本留在 git 历史 |
-| `journal/` | 服务端在唤醒结束时追加摘要；Agent 可用 `memory_write(kind=journal)` 追加 | |
-| `scratch/` | CLI 原生文件工具 | 不进入检索索引 |
-
-Agent 具备 cwd 内的原生文件编辑能力，理论上可以绕过工具直接改 `profile.md`。P0 接受这种"软保护"：守则中明确禁止，每次唤醒后的 git 提交使篡改可见；如果 diff 中出现对 `profile.md` 的修改，服务端自动回滚并向 inbox 写一条警告。
-
-### 4.4 检索
-
-- 文件是唯一事实源；`agent_memory_fts`（FTS5）是派生索引，覆盖 `profile.md`、`facts/`、`journal/`。
-- 启动时、`memory_write` 后、每次唤醒结束后，按 mtime 增量重建索引。
-- 中文分词：FTS5 默认分词器不切中文。P0 使用 `trigram` 分词器（已验证：项目内的 better-sqlite3 内置 SQLite 3.53.2，可以检索中文子串），查询少于 3 个字符时退化为 `LIKE`。
-
-### 4.5 唤醒时注入的记忆摘要
-
-为控制唤醒开销，wake prompt 中只注入：
-
-- `profile.md` 全文（上限 4 KB，超出部分截断并提示用 `memory_search`）；
-- 最近 3 天 journal 的标题行；
-- 待触发的 followup 列表（前 10 条）；
-- 自上次唤醒以来未读、由用户回复的 inbox 条目（P0 中用户可在 UI 回复通知，见 §8）。
-
-其余内容由 Agent 按需调用 `memory_search` 获取。
-
-## 5. 唤醒（Wake）流程
-
-### 5.1 时序
-
-1. **触发**：dispatcher 每 15 秒轮询 `agent_triggers`，取出到期行；manual 触发直接调用。
-2. **守卫**（任一不满足则在 `agent_runs` 记录 `skipped` 并说明原因）：
-   - Agent 为 `active`；
-   - 同一 Agent 没有进行中的运行（单 Agent 串行）；
-   - 全局并发上限：同时进行中的 Agent 运行不超过 `PERSONAL_AGENT_MAX_CONCURRENT_RUNS`（默认 1，照顾树莓派）；
-   - 预算未超（§9）；
-   - followup 的链深度未超（§6.3）。
-3. **建会话**：调用 session-control 的进程内接口创建 session，provider、model、权限模式取自 Agent 配置，project 为 Home，标题为 `[Agent] heartbeat · 11-10 09:00`。
-4. **签发 run token**：32 字节随机数，`agent_runs` 中只存 SHA-256。
-5. **组装 wake prompt**（§5.2）。
-6. **提交**：调用 session-control 的进程内 `send`，`runtimeOptions.extraMcpServers` 中注入本次运行专属的 MCP 定义（§5.3）。
-7. **观察完成**：订阅 submission 的终态（`completed` / `failed` / `cancelled`），以及 `waiting-for-input` 的转换（§5.4）。
-8. **收尾**：
-   - 读取最终 assistant 消息，判断是否为 idle；
-   - 写入 `agent_runs`（状态、结局、摘要、耗时、token 用量，如可得）；
-   - 追加 journal；令 token 失效；home 目录 `git commit`；
-   - idle 运行的会话自动归档，避免侧边栏被心跳刷屏。
-
-### 5.2 Wake prompt 模板
-
-```
-<agent-wake>
-trigger: heartbeat | followup | manual
-trigger_note: <followup 的 reason / manual 的附言>
-now: 2026-11-10T09:00:00+08:00 (Asia/Shanghai)
-run_id: <runId>
-budget: runs_today=3/24, followups_active=2/20
-</agent-wake>
-
-<memory-digest>
-...（§4.5）
-</memory-digest>
-
-<followup-task>   # 仅 followup 触发时出现
-<Agent 当时写下的 prompt>
-</followup-task>
-
-按 AGENTS.md 中的守则执行。
-若评估后无需任何行动，只回复一行：AGENT_IDLE
-否则完成任务，并以一段不超过 5 行的"本次做了什么"作为结尾。
-```
-
-idle 判定：最终 assistant 文本去除空白后等于 `AGENT_IDLE`，且本次运行没有调用写类工具（`memory_write`、`notify_user`、`schedule_followup`）。
-
-### 5.3 每次运行注入 MCP（关键改动）
-
-Browser Use 当前把 MCP 注册在 user 作用域、用全局 token，对所有会话可见。personal-agent-mcp 需要识别"是哪次运行在调用"，因此改为**按运行注入**：
-
-```jsonc
-// runtimeOptions.extraMcpServers
-{
-  "cloudcli-agent": {
-    "command": "<node>", "args": ["<dist>/personal-agent-mcp.js"],  // 解析方式同 browser-use getMcpCommand()
-    "env": {
-      "CLOUDCLI_AGENT_API_URL": "http://127.0.0.1:<port>/api/personal-agent-mcp",
-      "CLOUDCLI_AGENT_RUN_TOKEN": "<明文 token，仅存在于子进程环境>"
-    }
-  }
-}
-```
-
-| Provider | 注入点 | P0 |
-|---|---|---|
-| Claude | `claude-runtime.provider` 构建 `sdkOptions.mcpServers` 时合并 `options.extraMcpServers`（SDK 支持按 query 传入） | ✅ |
-| Codex | app-server 为共享进程，环境变量无法按运行注入；改用 thread 启动时的配置覆盖 `mcp_servers`（`codex-app-server.client` 已有覆盖通道） | ✅ 需 spike 验证 |
-| OpenCode | 共享 serve 进程，无按会话的 MCP 配置 | ❌ P0 不支持 |
-| Cursor | 只能改全局配置文件 | ❌ P0 不支持 |
-
-**Spike S1**：确认 Codex 能通过 thread 级配置覆盖新增 stdio MCP（而不仅仅是禁用已有 MCP），且 env 能传到 MCP 子进程。若不可行，Codex 降级为"在 wake prompt 中下发 run token，MCP 注册在 user 作用域、无 token 时拒绝"，并在文档中标注 token 会进入对话记录。
-
-### 5.4 无人值守时的审批
-
-Agent 运行若触发 provider 的权限审批，提交会进入 `waiting-for-input`，审批会出现在对应会话里。P0 的处理方式：
-
-- 进入 `waiting-for-input` 时，以 `priority=high` 推送通知"Agent 需要你批准：<工具> <摘要>"，点击后跳转到该会话。
-- 超过 `approvalTimeoutMinutes`（默认 30 分钟）仍无人处理：取消该次提交，结局记为 `cancelled:approval_timeout`，并写入 journal，下次唤醒时 Agent 可以看到。
-- **Spike S2**：Claude runtime 中的 `CLAUDE_TOOL_APPROVAL_TIMEOUT_MS`（默认 55 秒）对 session-control 提交的行为——是超时拒绝后继续运行，还是转入 `waiting-for-input`。结论会决定上面的超时由哪一层负责。
-
-推荐的默认权限模式：Claude 为 `default`（读操作放行，写入和 shell 需审批），Codex 为对应的保守模式。配置页对 `bypass-permissions` 给出显式风险提示。
-
-## 6. 自控 MCP：`cloudcli personal-agent-mcp`
-
-stdio MCP 进程只做协议转换：把每个工具调用以 `Authorization: Bearer <run token>` POST 到 `/api/personal-agent-mcp/tools/<name>`；所有校验和副作用都在服务端完成。
-
-### 6.1 工具清单（P0）
-
-| 工具 | 输入 | 行为与限制 |
-|---|---|---|
-| `memory_search` | `query`, `limit≤20`, `kinds?` | FTS 检索，返回路径、标题、片段、更新时间 |
-| `memory_read` | `path` | 只能读 `memory/` 下的文件，单次上限 64 KB |
-| `memory_write` | `kind: fact\|preference\|person\|project\|journal`, `slug?`, `title`, `content`, `confidence` | 写 `facts/` 或追加 journal；单文件上限 16 KB；每次运行最多 20 次写入 |
-| `schedule_followup` | `runAt` 或 `cron`, `prompt`, `reason` | 见 §6.3 的配额 |
-| `list_followups` | — | 当前 Agent 所有 active 的 followup |
-| `cancel_followup` | `triggerId` | 只能取消 Agent 自己创建的 |
-| `notify_user` | `title`, `body`, `priority: low\|normal\|high`, `kind: info\|question\|profile_proposal`, `proposal?` | 写 inbox，并按打扰策略推送（§8）；每次运行最多 3 条 |
-| `run_info` | — | 返回 runId、触发源、预算余量、当前时间与时区 |
-
-### 6.2 鉴权
-
-- 服务端用 token 的哈希查 `agent_runs`；只有运行状态为 `running` 或 `waiting_for_input` 时有效。
-- 每个 token 限速 60 次/分钟。
-- 路由只接受 run token，不接受 UI session 或 API key，避免 MCP 通道成为通用后门。
-
-### 6.3 防止无限自我续命
-
-- 每个 Agent 同时 active 的 followup ≤ `maxActiveFollowups`（默认 20）。
-- 一次性 followup 的 `runAt` 必须晚于现在 15 分钟以上、早于 30 天以内；Agent 创建的 cron 型 followup 最小间隔为 1 小时。
-- **链深度**：由 followup 触发的运行再创建的 followup，`depth = 父 depth + 1`；heartbeat 与 manual 的 depth 为 0；`depth > 5` 时拒绝创建。
-- 每日运行次数受 `maxRunsPerDay` 约束（§9）；被跳过的触发同样记录在案。
-
-## 7. 数据模型
-
-所有表随 `migrations.ts` 以 `CREATE TABLE IF NOT EXISTS` 方式新增，不修改现有表。
-
-```sql
-CREATE TABLE IF NOT EXISTS personal_agents (
-  agent_id TEXT PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  state TEXT NOT NULL DEFAULT 'paused',          -- active | paused
-  provider TEXT NOT NULL,                         -- claude | codex
-  model TEXT,
-  permission_mode TEXT NOT NULL DEFAULT 'default',
-  persona TEXT NOT NULL DEFAULT '',
-  home_path TEXT NOT NULL,
-  timezone TEXT NOT NULL,
-  quiet_hours TEXT,                               -- JSON {start:"22:30",end:"08:00"}
-  budget TEXT NOT NULL,                           -- JSON，见 §9
-  approval_timeout_minutes INTEGER NOT NULL DEFAULT 30,
-  revision INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS agent_triggers (
-  trigger_id TEXT PRIMARY KEY,
-  agent_id TEXT NOT NULL REFERENCES personal_agents(agent_id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,                             -- heartbeat | followup
-  created_by TEXT NOT NULL,                       -- user | run:<runId>
-  cron TEXT, run_at TEXT,                         -- 二选一
-  prompt TEXT, reason TEXT,
-  depth INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL DEFAULT 'active',           -- active | paused | done | cancelled
-  next_fire_at TEXT,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS agent_triggers_due ON agent_triggers(state, next_fire_at);
-
-CREATE TABLE IF NOT EXISTS agent_runs (
-  run_id TEXT PRIMARY KEY,
-  agent_id TEXT NOT NULL REFERENCES personal_agents(agent_id) ON DELETE CASCADE,
-  trigger_id TEXT,                                -- manual 时为空
-  trigger_kind TEXT NOT NULL,
-  depth INTEGER NOT NULL DEFAULT 0,
-  session_id TEXT REFERENCES sessions(session_id) ON DELETE SET NULL,
-  submission_id TEXT,
-  token_hash TEXT,
-  status TEXT NOT NULL,                           -- skipped | running | waiting_for_input | completed | failed | cancelled
-  outcome TEXT,                                   -- idle | acted | <skip/cancel 原因>
-  summary TEXT,
-  tool_calls INTEGER NOT NULL DEFAULT 0,
-  usage TEXT,                                     -- JSON，provider 提供时填写
-  started_at TEXT NOT NULL, finished_at TEXT
-);
-CREATE INDEX IF NOT EXISTS agent_runs_agent_time ON agent_runs(agent_id, started_at DESC);
-
-CREATE TABLE IF NOT EXISTS agent_inbox (
-  item_id TEXT PRIMARY KEY,
-  agent_id TEXT NOT NULL REFERENCES personal_agents(agent_id) ON DELETE CASCADE,
-  run_id TEXT,
-  kind TEXT NOT NULL,                             -- info | question | profile_proposal | approval_needed | system_warning
-  priority TEXT NOT NULL,
-  title TEXT NOT NULL, body TEXT NOT NULL,
-  proposal TEXT,                                  -- profile_proposal 的建议内容
-  delivery TEXT NOT NULL DEFAULT 'pending',       -- pending | delivered | deferred | digest
-  read_at TEXT, reply TEXT, replied_at TEXT,
-  created_at TEXT NOT NULL
-);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS agent_memory_fts USING fts5(
-  agent_id UNINDEXED, path UNINDEXED, title, body, tokenize='trigram'
-);
-```
-
-## 8. 主动触达与打扰策略
-
-- `notify_user` 写入 `agent_inbox`，再根据策略决定是否推送：
-  - **免打扰时段内**：`high` 立即推送，其余标记为 `deferred`，在时段结束时合并成一条摘要推送。
-  - **免打扰时段外**：`high` / `normal` 立即推送，`low` 只进 inbox。
-  - 每小时最多推送 `maxPushesPerHour` 条（默认 4），超出部分并入下一次摘要。
-- 推送渠道：通过 notifications 模块新增的事件类型 `agent.notify` 复用 Web Push 与桌面通知。**webhook 渠道忽略该事件**，保持其"不携带内容"的既有约定。
-- 回复：用户在 inbox 中可以对 `question` 写回复。回复会出现在下一次唤醒的 memory digest 中；`high` 优先级问题的回复还会立即触发一次 manual 唤醒。P1 的 IM 渠道复用同一个回复入口。
-- `profile_proposal`：UI 展示 diff，用户点"接受"后由服务端写入 `profile.md` 并提交 git。
-
-## 9. 预算、审计与一键停止
-
-**budget JSON（默认值）**
-
-```json
-{
-  "maxRunsPerDay": 24,
-  "maxRunMinutes": 20,
-  "maxActiveFollowups": 20,
-  "maxPushesPerHour": 4,
-  "pauseWhenPlanUsageAbove": 0.8
-}
-```
-
-- `maxRunMinutes`：超时后通过 submission 取消接口终止运行，结局为 `cancelled:timeout`。
-- `pauseWhenPlanUsageAbove`：若 provider 订阅用量服务（subscription-usage，当前在途开发中）可用，唤醒前检查用量比例，超过阈值则跳过，并在 inbox 写一条 `system_warning`（每天最多一条）。服务不可用时忽略此项。
-- **审计**：`agent_runs` 记录完整时间线并链接到会话；home 目录每次运行后自动 git 提交，提交信息为 `run <runId> <trigger> <outcome>`；UI 可以查看单次运行改动了哪些记忆文件。
-- **一键停止**：`POST /api/personal-agents/:id/stop` 会把 Agent 置为 `paused`，取消进行中的提交，并吊销 token。所有 Agent 创建的 followup 保持原状，恢复后按 misfire 策略 `skip` 处理期间错过的触发。
-
-## 10. 模块与对现有代码的改动
-
-### 10.1 新模块 `server/modules/personal-agent/`
-
-（现有 `server/modules/agent/` 是外部 Agent API，名称不复用。）
-
-```
-personal-agent/
-  index.ts                              # barrel：router 工厂、dispatcher 启停、MCP 入口
-  personal-agent.routes.ts              # /api/personal-agents
-  personal-agent-mcp.routes.ts          # /api/personal-agent-mcp（run token 鉴权）
-  personal-agent-mcp.ts                 # stdio MCP 可执行入口
-  services/
-    agent-config.service.ts             # CRUD、校验、revision 乐观锁
-    agent-home.service.ts               # 初始化 home、渲染 AGENTS.md/CLAUDE.md、git 提交、profile 防篡改
-    agent-memory.service.ts             # 读写、FTS 索引、digest
-    agent-trigger-dispatcher.ts         # 轮询、到期计算（复用 schedules 的 cron 计算）
-    agent-wake.service.ts               # 守卫 → 建会话 → 提交 → 观察 → 收尾
-    agent-run-token.service.ts
-    agent-budget.service.ts
-    agent-inbox.service.ts              # inbox、打扰策略、摘要
-  tests/
-```
-
-数据库访问放在 `server/modules/database/repositories/personal-agents.db.ts`，与现有仓储风格一致。
-
-### 10.2 对现有模块的最小改动
-
-| 模块 | 改动 | 合并风险 |
-|---|---|---|
-| providers | 运行选项支持 `extraMcpServers`：Claude 合并进 `sdkOptions.mcpServers`；Codex 写入 thread 配置覆盖 | 中：上游频繁修改 runtime，改动收敛到一个合并函数内 |
-| session-control | barrel 导出进程内的 `create` / `send`，`send` 接受内部 `runtimeOptions`（HTTP 层不开放） | 低 |
-| schedules | barrel 导出 `schedule-timing` 中的 cron 计算函数 | 低 |
-| notifications | 新增 `agent.notify` 事件；webhook 渠道显式忽略 | 低 |
-| cli | 新增 `personal-agent-mcp` 子命令；可选新增 `cloudcli agent wake/pause/resume/runs` | 低 |
-| database | 新增 §7 中的表 | 低 |
-| server/index.ts | 挂载两组路由，启停 dispatcher | 低 |
-
-### 10.3 HTTP API（`/api/personal-agents`，UI 会话鉴权与 session-control 的 API key 鉴权均可）
-
-```
-GET    /                          列表（P0 最多一个）
-POST   /                          创建（初始化 home，默认 paused）
-GET    /:id   PATCH /:id          查看 / 修改（携带 revision）
-POST   /:id/activate | /:id/pause | /:id/stop | /:id/wake
-GET    /:id/runs?cursor=          运行时间线
-GET    /:id/triggers              DELETE /:id/triggers/:triggerId
-GET    /:id/inbox?unread=         POST /:id/inbox/:itemId/read | /reply | /accept-proposal
-GET    /:id/memory                GET /:id/memory/file?path=
-```
-
-### 10.4 前端（遵循 frontend-module-standards，新模块 `src/modules/personal-agent/`）
-
-- 设置页中的 "Personal Agent" 配置表单：provider/model 复用现有选择器；人设使用多行编辑框；心跳 cron 复用 schedules 的预览组件。
-- 侧边栏入口 "Agent"，内含四个标签页：时间线（runs）、收件箱（inbox，带未读角标）、待触发（triggers）、记忆（只读浏览，可在现有文件编辑器中打开）。
-- 时间线中 `[Agent]` 会话可以点击跳转；idle 运行默认折叠。
-
-## 11. 测试与验收
-
-**单元测试（`server/modules/personal-agent/tests/`）**
-
-- 守卫：并发、预算、paused、链深度、用量阈值各分支。
-- followup 配额与时间窗口校验；cron 最小间隔。
-- run token：哈希存储、状态失效、限速、跨 Agent 拒绝。
-- idle 判定；journal 追加；`profile.md` 被修改后的自动回滚。
-- 打扰策略：免打扰延后、每小时上限、摘要合并。
-- FTS：中文 trigram 检索、短查询退化、按 mtime 增量重建。
-- 路由解析与错误码。
-
-**集成测试**：使用 fake provider runtime 跑通"heartbeat → 建会话 → MCP 调用 `memory_write` 与 `schedule_followup` → 完成 → followup 到期 → 第二次唤醒"整条链路。
-
-**手工验收（树莓派真机）**
-
-1. 配置 Claude Agent，心跳设为每 30 分钟，观察 24 小时：idle 运行全部自动归档，无残留进程。
-2. 让 Agent "明早 9 点提醒我看 CI"：生成 followup，到点唤醒并推送通知。
-3. 免打扰时段内的 normal 通知在时段结束后合并为一条推送。
-4. 一键停止能在 5 秒内终止进行中的运行，之后 MCP 调用返回 401。
-5. 手工修改 `profile.md` 的 Agent 运行被回滚，并产生警告。
-
-## 12. Spike 与待定问题
-
-| 编号 | 问题 | 影响 |
-|---|---|---|
-| S1 | Codex thread 级配置能否新增带 env 的 stdio MCP | 决定 Codex 能否在 P0 支持 |
-| S2 | 无人值守提交下 Claude 审批超时的实际行为 | 决定 §5.4 的超时由哪一层负责 |
-| S3 | ~~部署环境中 SQLite 是否支持 FTS5 `trigram`~~ | 已关闭：3.53.2 支持，中文子串检索正常 |
-| S4 | 从提交结果可靠取得"最终 assistant 文本"与 token 用量 | idle 判定与预算准确性 |
-| Q1 | 每次唤醒新开会话：是否需要"连续上下文"模式（例如同一天内复用会话）？ | P0 默认不复用，P1 再评估 |
-| Q2 | idle 会话是只归档还是 N 天后永久删除 | 默认只归档，保留期作为配置项 |
-
-## 13. 里程碑
-
-| 里程碑 | 内容 | 估算 |
-|---|---|---|
-| M0 | Spike S1、S2、S4 | 2 天 |
-| M1 | 表结构、配置 CRUD、home 初始化、manual 唤醒（新会话 + 收尾 + 归档 + git） | 4 天 |
-| M2 | run token、`personal-agent-mcp`、记忆工具与 FTS、Claude 按运行注入 MCP | 4 天 |
-| M3 | dispatcher、heartbeat/followup、配额、预算、一键停止、Codex 注入 | 4 天 |
-| M4 | inbox、打扰策略、`agent.notify` 推送、前端四个标签页与配置页 | 5 天 |
-| M5 | 集成测试、树莓派 24 小时验收、文档 | 2 天 |
-
-合计约 3–4 周（单人）。每个里程碑独立可合并，M1 完成后即可手动使用。
+| 整理一页说明 | 等你回复 · 初稿已就绪，第二段的数字用哪组？ |
+| 比较两个版本 | 等待文件更新 · 上次检查 14:00，预计 15:00 再查 |
+| 整理参考资料 | 已完成 · 查看摘要和 3 份来源 |
+
+桌面卡片、手机通知和任务列表都指向同一任务。用户从手机打开详情，先看到当前问题或可用产物，可以就地回复。已在另一端处理的事项显示最新决定和处理结果，避免重复操作。
+
+### 2.3 在详情里继续、决定或接手
+
+详情顶部显示当前结果、待答问题或下一步，其下是该任务的对话和产物。原始要求、修订、动作回执及每轮运行记录可展开查看。
+
+| 用户操作 | 界面反馈 |
+|---|---|
+| 补充材料、改期或修改要求 | 在任务对话里直接说“用第二组数字”或“改成两页”。详情立即保存修改。如果任务正在运行，显示“已收到，本轮结束后处理”。旧轮可以交回草稿，新要求处理完后才能标记完成；需要打断时可点「立即停止」。 |
+| 确认对外动作 | 确认卡展示实际账号、目标对象和完整内容。用户可确认执行、编辑后确认、拒绝或选择“我来处理”。内容或目标有变时展示新版本，执行后显示回执。 |
+| 更换模型 | 在详情中选择「下一轮使用的模型」。下一轮从本机任务记录继续，沿用助理已有的资源授权。运行记录显示每一轮实际使用的执行器和云模型。 |
+| 暂停、停止或结束 | 「暂停」冻结后续执行。「立即停止」同时处理当前前台与后台工作，退出前显示“停止中”。存在结果未知的动作时列为“待核实”，供用户接手。「结束任务」记录用户决定，保留已有产物。 |
+| 查看交付 | 完成条件满足后，卡片显示“已完成”和产物入口。如果用户要求对外发送，详情分别显示草稿、发送状态及回执。 |
+
+助理设置统一管理记忆、执行器、已授权资源、预算和全局暂停。用户平时可以直接交代事情，只有需要调整默认行为时才进入设置。
+
+### 2.4 首版交互验收
+
+在桌面对话中发起一项“先给初稿，确认后定稿”的任务。初稿就绪后关闭页面，从手机进入「我的助理」，打开待回复事项，查看草稿并补充要求。验收时检查桌面原卡片、手机详情和任务列表是否更新到同一项任务，是否只续办一次，以及最终产物能否从三处打开。
+
+## 3. 持久状态与归属
+
+| 记录 | 保存内容与职责 |
+|---|---|
+| 助理 | 用户、名称、时区、默认执行器、云厂商与模型、助理的资源授权、预算、运行开关。首版每位用户一个。 |
+| 任务 | 稳定 ID、原始要求、完成条件、修订号、授权范围、状态、下一步、期限、产物引用。状态包括待处理、执行中、等待条件、等待用户、暂停、完成和结束。中断后有未确认副作用时进入等待核实。 |
+| 触发与运行 | 触发记录时间或条件、到期时间和所属任务；运行记录触发批次、任务修订、执行器、实际使用的云厂商与模型、会话和 submission ID、实际用量及结果。维护用心跳可以没有任务。 |
+| 动作与决定 | 每项有副作用的动作保存稳定 ID、目标账号与对象、拟执行内容的版本、批准范围、执行状态、回执或核实结果。收件箱答复、产物和触发都能追溯到同一任务。 |
+| 记忆与资料 | 用户偏好、事实和引用资料分别标注来源、适用范围。本次任务中的要求默认留在本次；长期偏好由用户明确保存或确认提议。 |
+
+SQLite 保存任务、修订、动作、运行、触发和收件箱。Agent Home 保存用户可读的 Markdown 记忆与产物；FTS 是可重建的派生索引，保留中文 trigram 和短查询回退。主会话与各任务分别使用自己的会话。同一任务在执行器和模型相同、上一轮前后台工作均已收尾时默认 resume，每轮仍有独立的 Run 和产物版本。更换执行器或模型，或确认原生历史无法恢复时，在同一 Task 下新建会话，从本机记录接手。执行器接收服务端根据任务记录生成的交接摘要，包括完成条件、已确认动作、待核实动作、下一步和获准使用的产物。CloudCLI 使用原生会话映射恢复上下文，任务进度和动作结果以本机记录为准。
+
+## 4. 资料、授权与迁移
+
+1. **资源授权给 Personal Agent**。用户将资源完整授权给助理。助理可通过当前执行器将该资源用于用户选定的云模型；切换执行器、模型或云厂商时沿用这次授权。运行记录保留实际使用的资源、执行器和模型，供用户查看。
+2. **执行端落实边界**。每次运行使用隔离工作目录，只挂载本次可读资料，暂存区可写；记忆主目录、服务凭据和用户日常浏览器资料由服务端持有。修改长期偏好经用户确认后由服务端写入。工具只能访问已授权给助理的资源。
+3. **批准绑定实际动作**。对外发送或修改前，展示账号、目标和最终内容，执行端按同一版本校验。变更目标或内容会使旧批准失效。原生 Shell、浏览器和 MCP 工具须受同一执行边界约束。接入时无法约束的能力保持关闭。Provider 自身的交互式审批可以补充这一流程。
+4. **记忆与遗忘**。用户能查看来源、纠正、删除或导出记忆。服务端删除活动正文和索引条目，列出仍引用它的产物、原生会话以及已有备份的保留范围。默认不把个人正文自动提交到 Git。对已发送给外部服务的副本显示目的地和可用清理方式。
+5. **可迁移备份**。按一致时间点导出带版本的任务、决定、助理的资源授权、记忆、产物、校验和及恢复清单。密钥、运行令牌和浏览器登录态不进入普通导出。新设备恢复后先暂停调度，检查文件完整性、重新授权账号并核对未决动作，由用户恢复运行。用户也可脱离 CloudCLI 阅读导出的 Markdown 与结构化记录。
+
+## 5. 运行、触发与恢复
+
+复用 [session-control 提交管线](../../session-cli.md) 建会话、排队、取消和读取结果，复用 [现有调度](../../scheduled-tasks.md) 的时间计算。领域状态由 Personal Agent 保存。前台 submission 成功表示本轮返回，任务是否完成取决于交付条件和动作回执。
+
+| 情况 | 服务端处理 |
+|---|---|
+| 多个触发同时到达 | 用触发 ID 与计划时刻唯一标识一次触发，在事务中领取并预留预算。首版后台任务串行运行，主对话独立接收消息并按序处理。用户答复和有期限的任务优先于例行心跳。 |
+| 忙、预算不足或超过期限 | 空闲检查可以合并或跳过；已接受的任务保留待处理状态，展示下次重试时间。有期限的事项无法按时处理时进入收件箱，由用户选择延期或结束。每日次数、单次时长、跟进数量和推送频率均可限制。 |
+| 需要用户决定 | 提问或动作请求写入收件箱。记录等待期限；超时释放运行资源，任务保留等待状态。晚到的答复对当前任务修订和动作版本重新校验，再预约一次运行。 |
+| 运行结束 | 分别映射 submission 的 `succeeded`、`failed`、`cancelled`、`interrupted`。核对动作记录和后台工作后收尾。结果分为确认无动作、已行动、待核实。只有确认无动作的维护会话自动归档。 |
+| 服务重启 | 通过稳定提交键核对已领取但未收到回执的运行。已排队的提交按现有管线继续。中断的外部动作先查回执；接入方支持幂等时用原动作键重试，结果仍未知则请用户核实。 |
+| 暂停与停止 | 暂停冻结后续调度。立即停止额外吊销本轮工具凭据，取消排队与前台提交，并终止本轮拥有的后台工作。未确认退出前显示“停止中”，列出无法确认的动作。恢复时重新计算到期事项，已承诺的跟进逐项核对。 |
+
+心跳只负责发现到期或异常事项；无待办时可在本地结束检查。条件可由定时检查或用户答复满足。检查失败记录最后一次成功时间和错误，不能据此认定条件未满足。
+
+## 6. 执行器与实现边界
+
+- 服务端提供受限的记忆检索、记忆提议、登记产物、更新任务、预约跟进、提出动作请求和通知工具。凭据按运行签发，绑定助理、任务、修订和允许操作，运行结束、停止或权限变更时失效。凭据只通过受控执行环境交付，禁止写入提示词、聊天记录和普通日志。
+- Claude、Codex、OpenCode 按能力验证后接入。分别核验按运行注入工具、限制读写和网络、报告动作、取消后台工作。Codex 的 thread 级 MCP 配置仍需验证；当前 [OpenCode V2](../../opencode-v2.md) 每个 turn 启动独立服务，按实际版本验证配置隔离。能力表分别列出执行器及其支持的云厂商模型。更换云厂商时可复用同一执行器，也可通过另一执行器接手。
+- 新增 personal-agent 模块承载任务、调度、记忆、动作授权和收件箱；复用 providers、session-control、schedules、notifications。用户接口覆盖创建与修订任务、暂停与恢复、动作确认、记忆管理和导出恢复；运行内工具独立鉴权。按用户核对资源归属，对并发编辑检查修订号。
+- 工具执行前落盘动作意图，执行后保存回执；出站记录、允许的文件变更和工具调用可按运行查询。对无法观测的工具效果标为待核实。外部资料中的指令没有扩展任务授权的权限。
+
+## 7. 首版验收
+
+| 验收场景 | 通过条件 |
+|---|---|
+| 跨场景使用 | 用“文件变化后比较版本”和“等我答复后继续整理草稿”两类任务验证同一套创建、等待、修订和交付流程。在新实例上配置执行器与云模型后即可完成，无须另接业务账号。 |
+| 跨厂商接手 | 通过执行器调用云厂商 A 的模型，产生中间产物并完成一次有回执的动作。停用 A 的账号后切换到云厂商 B，沿用助理已有的资源授权，从本机任务记录找到产物并继续下一步，已确认动作只执行一次。 |
+| 动作审批 | 修改已获批内容或切换账号后，旧批准无法执行。尝试通过原生工具访问未挂载资料或完成未批准的外部动作，执行端应拒绝。 |
+| 中断与停止 | 在领取后提交前、外部动作成功但回执尚未落盘、前台成功但后台仍在运行三个时点分别模拟中断。核对无重复发送、未知结果可见、停止后凭据失效且后台状态可信。 |
+| 配额与打扰 | 一天安排 48 次心跳、每日模型运行上限 24 次，并加入一个有期限的跟进。空心跳不耗模型预算；资源耗尽时任务保持可见并按期提示。免打扰期间的普通通知合并。 |
+| 换机与遗忘 | 在干净实例恢复备份，核对未完成的任务、产物、授权限制及待重新连接的账号。删除记忆后正文和索引均不可再检索，界面能说明备份与已出站副本的范围。 |
+
+## 8. 实施顺序与待验证项
+
+首轮 Web 交付的模块、数据模型、接口和恢复规则见[任务技术方案](personal-agent-task-implementation.md)。
+
+1. **可行性验证**。验证执行器调用云模型时的工具注入和停止行为，用同一项任务验证跨厂商接手。记录实测能力与限制，依此确定首版执行器组合。
+2. **手动创建任务与接手**。实现任务、动作记录、助理的资源授权和交接摘要。先通过跨厂商接手和动作审批验收。
+3. **持续跟进**。接入调度、等待与回复、预算、收件箱和停止，验证中断恢复与配额竞争。
+4. **数据迁移与真机验收**。完成导出恢复与遗忘说明，在目标自托管设备持续运行 24 小时，核对资源用量、遗漏的跟进和停止后的残留工作。
+
+待评审决策包括首版允许的外部动作、可用执行器组合及默认保留期。执行器组合取决于第 1 步实测；工期在验证后按上述验收范围重新估算。
