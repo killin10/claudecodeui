@@ -273,6 +273,8 @@
     },
     "loading": {
       "olderMessages": "Loading older messages...",
+      "waitingHistory": "Waiting for session messages…",
+      "retryHistory": "Reload conversation",
       "sessionMessages": "Loading session messages..."
     },
     "messages": {

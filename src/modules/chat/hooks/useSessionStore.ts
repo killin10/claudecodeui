@@ -98,9 +98,11 @@ function enqueueHistoryMutation<T>(
 async function requestSessionHistoryPage(
   sessionId: string,
   options: SessionMessagesRequestOptions,
+  signal?: AbortSignal,
 ): Promise<SessionHistoryPage> {
+  const deadline = AbortSignal.timeout(SESSION_HISTORY_REQUEST_TIMEOUT_MS);
   const response = await api.providers.sessionMessages(sessionId, options, {
-    signal: AbortSignal.timeout(SESSION_HISTORY_REQUEST_TIMEOUT_MS),
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
@@ -597,6 +599,7 @@ export function useSessionStore() {
       limit?: number | null;
       offset?: number;
       canRequest?: CanRequestHistory;
+      signal?: AbortSignal;
     } = {},
   ) => {
     const slot = getSlot(sessionId);
@@ -604,15 +607,16 @@ export function useSessionStore() {
     notify(sessionId);
 
     return enqueueHistoryMutation(slot, async () => {
-      const { canRequest = () => true, ...requestOptions } = opts;
-      if (!canRequest()) {
+      const { canRequest = () => true, signal, ...requestOptions } = opts;
+      if (signal?.aborted || !canRequest()) {
         slot.status = 'idle';
         notify(sessionId);
         return null;
       }
 
       try {
-        const data = await requestSessionHistoryPage(sessionId, requestOptions);
+        const data = await requestSessionHistoryPage(sessionId, requestOptions, signal);
+        signal?.throwIfAborted();
         const previousServerMessages = slot.serverMessages;
         slot.serverMessages = data.messages;
         slot.total = data.total;
@@ -633,6 +637,11 @@ export function useSessionStore() {
         notify(sessionId);
         return slot;
       } catch (error) {
+        if (opts.signal?.aborted) {
+          slot.status = 'idle';
+          notify(sessionId);
+          return null;
+        }
         console.error(`[SessionStore] fetch failed for ${sessionId}:`, error);
         slot.status = 'error';
         notify(sessionId);

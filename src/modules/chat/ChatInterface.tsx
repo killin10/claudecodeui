@@ -112,6 +112,7 @@ function ChatInterface({
     currentSessionId,
     setCurrentSessionId,
     isLoadingSessionMessages,
+    onRetryHistory,
     isLoadingMoreMessages,
     hasMoreMessages,
     totalMessages,
@@ -527,6 +528,7 @@ function ChatInterface({
               // then the only way to reach the top pager or the "load all" overlay.
               onWheel={handleScroll}
               onTouchMove={handleScroll}
+              onRetryHistory={onRetryHistory}
               isLoadingSessionMessages={isLoadingSessionMessages}
               isProcessing={isProcessing}
               hasActivityIndicator={hasActivityIndicator}

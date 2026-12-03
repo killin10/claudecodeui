@@ -201,6 +201,8 @@
     },
     "loading": {
       "olderMessages": "正在載入較早的訊息...",
+      "waitingHistory": "正在等候工作階段訊息…",
+      "retryHistory": "重新載入對話",
       "sessionMessages": "正在載入工作階段訊息..."
     },
     "messages": {

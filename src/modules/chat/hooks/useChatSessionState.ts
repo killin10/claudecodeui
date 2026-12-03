@@ -704,6 +704,31 @@ export function useChatSessionState({
     });
   }, [lastSeqRef, selectedProject, selectedSession, sendMessage, statusCheckSentAtRef, ws]);
 
+  const [retrySession, setRetrySession] = useState<string | null>(null);
+  const [reloadCount, setReloadCount] = useState(0);
+  const reloadHistory = useCallback(() => {
+    lastLoadedSessionKeyRef.current = null;
+    setRetrySession(null);
+    setReloadCount((count) => count + 1);
+  }, []);
+
+  const loadFirstPage = useCallback(async (sessionId: string, signal: AbortSignal) => {
+    const slot = await sessionStore.fetchFromServer(sessionId, {
+      limit: SESSION_MESSAGES_PAGE_SIZE, offset: 0, signal,
+      canRequest: () => isActiveRef.current && activeSessionIdRef.current === sessionId,
+    });
+    if (!slot || signal.aborted || activeSessionIdRef.current !== sessionId) return;
+    setRetrySession(slot.status === 'error' ? sessionId : null);
+    setHasMoreMessages(slot.hasMore);
+    setTotalMessages(slot.total);
+    messagesOffsetRef.current = slot.offset;
+    if (slot.tokenUsage !== undefined) setTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
+    return slot;
+  }, [sessionStore]);
+
+  const resetForSelection = useRef(resetStreamingState);
+  resetForSelection.current = resetStreamingState;
+
   // Main session loading effect — store-based.
   //
   // The dependency list is deliberately narrower than the values the body
@@ -726,7 +751,8 @@ export function useChatSessionState({
         return;
       }
 
-      resetStreamingState();
+      resetForSelection.current();
+      setIsLoadingSessionMessages(false);
       setCurrentSessionId(null);
       messagesOffsetRef.current = 0;
       setHasMoreMessages(false);
@@ -752,6 +778,7 @@ export function useChatSessionState({
     // Returning from another tab must not reset pagination or scroll. Refresh
     // a stale hydrated session through the bounded tail path instead.
     if (isCurrentHydratedSession) {
+      setIsLoadingSessionMessages(false);
       if (sessionStore.isStale(selectedSessionId)) {
         void requestLatestMessages(selectedSessionId);
       }
@@ -760,7 +787,7 @@ export function useChatSessionState({
 
     const sessionChanged = currentSessionId !== null && currentSessionId !== selectedSessionId;
     if (sessionChanged) {
-      resetStreamingState();
+      resetForSelection.current();
     }
 
     // Reset pagination/scroll state
@@ -787,34 +814,54 @@ export function useChatSessionState({
 
     // Fetch from server → store updates → chatMessages re-derives automatically
     setIsLoadingSessionMessages(true);
-    sessionStore.fetchFromServer(selectedSessionId, {
-      limit: SESSION_MESSAGES_PAGE_SIZE,
-      offset: 0,
-      canRequest: () => (
-        isActiveRef.current
-        && activeSessionIdRef.current === selectedSessionId
-      ),
-    }).then(slot => {
-      if (slot) {
-        setHasMoreMessages(slot.hasMore);
-        setTotalMessages(slot.total);
-        messagesOffsetRef.current = slot.offset;
-        if (slot.tokenUsage !== undefined) {
-          setTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
-        }
-      }
-      setIsLoadingSessionMessages(false);
-    }).catch(() => {
-      setIsLoadingSessionMessages(false);
+    const controller = new AbortController();
+    void loadFirstPage(selectedSessionId, controller.signal).finally(() => {
+      if (!controller.signal.aborted) setIsLoadingSessionMessages(false);
     });
+    return () => controller.abort();
   }, [
+    reloadCount,
+    loadFirstPage,
     isActive,
-    resetStreamingState,
     requestLatestMessages,
-    selectedProject,
+    selectedProject?.projectId,
     selectedSession?.id,
     sessionStore,
   ]);
+
+  const waitingSession = useRef<string | null>(null);
+  const viewedSession = isActive ? selectedSession?.id : undefined;
+  const hasRows = chatMessages.length > 0;
+  useEffect(() => {
+    const wasWaiting = viewedSession !== undefined && waitingSession.current === viewedSession;
+    waitingSession.current = null;
+    if (!viewedSession) return;
+    const controller = new AbortController();
+    if (!isProcessing || hasRows) {
+      if (wasWaiting && !sessionStore.getSessionSlot(viewedSession)?.serverMessages?.length) {
+        void loadFirstPage(viewedSession, controller.signal);
+      }
+      return () => controller.abort();
+    }
+
+    waitingSession.current = viewedSession;
+    let timer: ReturnType<typeof setTimeout>;
+    // A CLI-created session can precede the native transcript by over 90s.
+    const delays = [2000, 4000, 8000, 16000, 20000, 20000, 20000, 20000, 20000];
+    const schedule = (attempt: number) => {
+      timer = setTimeout(async () => {
+        const slot = await loadFirstPage(viewedSession, controller.signal);
+        if (!slot || controller.signal.aborted || slot.status === 'error' || slot.merged?.length) return;
+        if (attempt + 1 === delays.length) setRetrySession(viewedSession);
+        else schedule(attempt + 1);
+      }, delays[attempt]);
+    };
+    schedule(0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [viewedSession, isProcessing, hasRows, reloadCount, loadFirstPage, sessionStore]);
 
   // Hidden refresh signals are coalesced. An initial page load supersedes a
   // pending latest refresh for an unhydrated/loading slot; otherwise activation
@@ -1194,6 +1241,7 @@ export function useChatSessionState({
     currentSessionId,
     setCurrentSessionId,
     isLoadingSessionMessages,
+    onRetryHistory: retrySession && retrySession === viewedSession ? reloadHistory : undefined,
     isLoadingMoreMessages,
     hasMoreMessages,
     totalMessages,

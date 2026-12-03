@@ -32,6 +32,7 @@ type ChatMessagesPaneProps = {
   onWheel: () => void;
   onTouchMove: () => void;
   isLoadingSessionMessages: boolean;
+  onRetryHistory?: () => void;
   /** True while the viewed session has an active provider run in flight. */
   isProcessing?: boolean;
   /** True while ChatComposer's floating activity/stop tab is rendered above the input. */
@@ -103,6 +104,7 @@ function ChatMessagesPane({
   onWheel,
   onTouchMove,
   isLoadingSessionMessages,
+  onRetryHistory,
   isProcessing = false,
   hasActivityIndicator = false,
   chatMessages,
@@ -220,11 +222,15 @@ function ChatMessagesPane({
         </div>
       )}
       <div className="mx-auto w-full chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4">
-      {(isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 ? (
+      {onRetryHistory && !isLoadingSessionMessages && chatMessages.length === 0 ? (
+        <div className="mt-8 text-center">
+          <button type="button" className="underline" onClick={onRetryHistory}>{t('session.loading.retryHistory')}</button>
+        </div>
+      ) : (isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 ? (
         <div className="mt-8 text-center text-gray-500 dark:text-gray-400">
           <div className="flex items-center justify-center space-x-2">
             <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-gray-400" />
-            <p>{t('session.loading.sessionMessages')}</p>
+            <p>{t(isProcessing ? 'session.loading.waitingHistory' : 'session.loading.sessionMessages')}</p>
           </div>
         </div>
       ) : chatMessages.length === 0 ? (
