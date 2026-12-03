@@ -45,7 +45,7 @@ def server(env, base):
                 time.sleep(0.2)
         else:
             raise TimeoutError("Test server readiness")
-        yield
+        yield process
     finally:
         if process.poll() is None:
             process.terminate()

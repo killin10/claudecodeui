@@ -3,6 +3,7 @@ import json
 import os
 import runpy
 import secrets
+import signal
 import socket
 import subprocess
 import sqlite3
@@ -40,7 +41,8 @@ def exercise(root, env, base):
             return request(api + route, headers=header)
         model = spike["MODELS"][0]
         post("/settings", model=model)
-        instruction = "请为我创建一项任务，为 KITE-47 写一句中文设备标签，颜色是琥珀色。先交给我初稿，等我确认后才能定稿。"
+        resource = post("/resources", name="设备资料.txt",body="设备 KITE-47，颜色琥珀色。")
+        instruction = "请为我创建一项任务，用已附设备资料写一句保留设备编号和颜色的中文标签。先交给我初稿，等我确认后才能定稿。"
         def browser(phase, **details):
             subprocess.run(["node", str(Path(__file__).with_name("personal-agent-browser.mjs"))],
                            input=json.dumps(dict(base=base,token=auth["token"],phase=phase,**details)),
@@ -48,7 +50,7 @@ def exercise(root, env, base):
         if os.environ.get("PLAYWRIGHT_MODULE"):
             browser("create", instruction=instruction)
         else:
-            post("/messages", body=instruction)
+            post("/messages", body=instruction,resourceIds=[resource["id"]])
         task_id = wait_for(root, lambda: next((t["id"] for t in get("/tasks")), None))
         route = "/tasks/" + task_id
         wait_for(root, lambda: get(route)["task"]["status"] == "waiting")
@@ -56,7 +58,7 @@ def exercise(root, env, base):
         draft = get(route)
         assert draft["artifacts"] and "KITE-47" in draft["artifacts"][0]["body"]
         print("draft",task_id,draft["runs"][0]["session"],flush=True)
-    with spike["server"](env, base):
+    with spike["server"](env, base) as process:
         if os.environ.get("PLAYWRIGHT_MODULE"):
             browser("revise", taskId=task_id)
         else:
@@ -66,7 +68,7 @@ def exercise(root, env, base):
         final = get(route)
         assert "RIVER-19" in final["artifacts"][0]["body"]
         assert len({r["session"] for r in final["runs"]}) == 1
-        assert len({r["submission"] for r in final["runs"]}) == 2
+        assert len({r["submission"] for r in final["runs"]}) == 2, [(r["revision"],r["state"],r["submission"]) for r in final["runs"]]
         print("PASS resumed after restart with a new submission and artifact",flush=True)
         post(route + "/commands", action="model", model=spike["MODELS"][1], revision=final["task"]["revision"])
         post("/messages", body="请用 list_tasks 找到 KITE-47 任务，get_task 和 read_artifact 读取最新版。现在我确认定稿，请通过 reply_to_task 把这个决定传给任务，要求加上批次 CLOUD-92。")
@@ -76,6 +78,32 @@ def exercise(root, env, base):
         assert len({r["session"] for r in finished["runs"]}) == 2
         assert all(s in finished["artifacts"][0]["body"] for s in ["CLOUD-92","KITE-47","RIVER-19"])
         print("PASS cross-provider final artifact and main-session MCP reply",flush=True)
+        with sqlite3.connect(root / "auth.db") as db:
+            snapshots = db.execute("select input from agent_runs where task=?", (task_id,)).fetchall()
+            assert all(resource["id"] in [r["id"] for r in json.loads(s[0])["resources"]] for s in snapshots)
+        # Wait for the previous main turn's final answer so the crash targets a distinct submission.
+        def main_idle():
+            with sqlite3.connect(root / "auth.db") as db:
+                return not db.execute("select 1 from agent_runs where task='' and state in ('active','queued')").fetchone()
+        wait_for(root,main_idle)
+        direct = post("/messages",body="直接回答 17 加 25 的结果。")
+        wait_for(root,main_idle)
+        assert "42" in get("/messages")[-1]["body"]
+        interrupted = post("/messages",body="请直接解释什么是质数，用三个例子说明。")
+        def in_flight():
+            with sqlite3.connect(root / "auth.db") as db:
+                return db.execute("select s.id from session_submissions s join agent_runs r on r.submission=s.id where r.id=? and s.state='running'",(interrupted["run"],)).fetchone()
+        spike["until"](in_flight)
+        # This process group contains only the disposable API server and its owned cloud executor.
+        os.killpg(process.pid,signal.SIGKILL)
+        process.wait()
+    with spike["server"](env,base):
+        spike["until"](main_idle)
+        with sqlite3.connect(root / "auth.db") as db:
+            state = db.execute("select state from agent_runs where id=?",(interrupted["run"],)).fetchone()
+            assert state == ("interrupted",), state
+            assert db.execute("select count(*) from agent_runs where task='' and rowid>(select rowid from agent_runs where id=?)",(direct["run"],)).fetchone() == (1,)
+        print("PASS direct answer and interrupted execution recovered without replay",flush=True)
 
 
 if __name__ == "__main__":
