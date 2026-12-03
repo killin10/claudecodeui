@@ -48,11 +48,11 @@ export function createSessionControlRouter(dispatcher = submissionDispatcher) {
     res.json(await sessionControlService.list(user(res), input));
   }));
   router.post('/sessions', asyncHandler(async (req, res) => {
-    res.status(201).json(await sessionControlService.create(user(res), body(req, ['provider', 'projectPath', 'model', 'title', 'permissionMode', 'clientToken'])));
+    res.status(201).json(await sessionControlService.create(user(res), body(req, ['provider', 'projectPath', 'model', 'effort', 'title', 'permissionMode', 'clientToken'])));
   }));
   router.get('/sessions/:sessionId', asyncHandler(async (req, res) => res.json(await sessionControlService.show(user(res), id(req)))));
   router.post('/sessions/:sessionId/messages', asyncHandler(async (req, res) => {
-    res.status(202).json(await sessionControlService.send(user(res), id(req), body(req, ['message', 'ifBusy', 'clientToken'])));
+    res.status(202).json(await sessionControlService.send(user(res), id(req), body(req, ['message', 'effort', 'ifBusy', 'clientToken'])));
     void dispatcher.poll().catch((error) => console.error('[SessionControl] Dispatch failed', error));
   }));
   router.get('/sessions/:sessionId/messages', asyncHandler(async (req, res) => {

@@ -15,8 +15,8 @@ const COMMANDS: Record<string, {
 }> = {
   list: { options: ['provider', 'project-path', 'search', 'archive-state', 'execution-state', 'max-items', 'starting-token'], description: 'List sessions (automatically follows pagination unless max-items is set).' },
   show: { options: ['session-id'], required: ['session-id'], description: 'Show one CloudCLI session.' },
-  create: { options: ['provider', 'project-path', 'model', 'title', 'permission-mode', 'client-token'], required: ['provider', 'project-path'], description: 'Create an empty session without starting a model.' },
-  send: { options: ['session-id', ...MESSAGE, 'if-busy', 'client-token'], required: ['session-id'], description: 'Accept a durable message submission; return without waiting for execution.' },
+  create: { options: ['provider', 'project-path', 'model', 'effort', 'title', 'permission-mode', 'client-token'], required: ['provider', 'project-path'], description: 'Create an empty session without starting a model.' },
+  send: { options: ['session-id', ...MESSAGE, 'effort', 'if-busy', 'client-token'], required: ['session-id'], description: 'Accept a durable message submission; return without waiting for execution.' },
   archive: { options: ['session-id'], required: ['session-id'], description: 'Archive an idle session without deleting its native data.' },
   restore: { options: ['session-id'], required: ['session-id'], description: 'Restore an archived session.' },
   delete: { options: ['session-id', 'permanent'], required: ['session-id', 'permanent'], description: 'Permanently delete the app session and native provider data.' },
@@ -105,6 +105,7 @@ export function sessionHelp(command: string, family: 'session' | 'schedule' = 's
       'Updates require --revision from show. Use --inherit-model/--inherit-permission-mode to clear overrides.',
       'Pause/delete only stop future triggers; use run cancel to stop an existing execution.',
     ] : [
+      'create: --effort sets the session reasoning level. send: --effort overrides it for one submission.',
       'send: --if-busy queue|reject (default queue). --client-token deduplicates create/send requests.',
       'wait: --timeout-seconds defaults to 1800; timeout or Ctrl-C never cancels the server job.',
     ]),

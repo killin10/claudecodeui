@@ -121,9 +121,9 @@ async function execute(command: string, options: SessionCliOptions) {
   switch (command) {
     case 'list': return list(request, '/sessions', options);
     case 'show': return request('GET', session);
-    case 'create': return request('POST', '/sessions', Object.fromEntries(['provider', 'project-path', 'model', 'title', 'permission-mode', 'client-token']
+    case 'create': return request('POST', '/sessions', Object.fromEntries(['provider', 'project-path', 'model', 'effort', 'title', 'permission-mode', 'client-token']
       .filter((key) => options[key] !== undefined).map((key) => [key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()), options[key]])));
-    case 'send': return request('POST', session + '/messages', { message: await message(options), ifBusy: options['if-busy'] ?? 'queue', clientToken: options['client-token'] });
+    case 'send': return request('POST', session + '/messages', { message: await message(options), effort: options.effort, ifBusy: options['if-busy'] ?? 'queue', clientToken: options['client-token'] });
     case 'archive':
     case 'restore': return request('POST', session + '/' + command, {});
     case 'delete': return request('DELETE', session + '?permanent=true');

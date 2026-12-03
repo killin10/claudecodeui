@@ -24,7 +24,7 @@ cloudcli session list --project-path /absolute/server/project --execution-state 
 cloudcli session show --session-id SESSION_ID
 
 cloudcli session create --provider codex --project-path /absolute/server/project \
-  --model MODEL_ID --title "Daily review" --permission-mode bypass-permissions \
+  --model MODEL_ID --effort high --title "Daily review" --permission-mode bypass-permissions \
   --client-token daily-review-session-2026-11-03
 
 cloudcli session send --session-id SESSION_ID --message "Review today's changes" \
@@ -46,7 +46,9 @@ Use the stable CloudCLI session ID. Provider-native IDs are returned as metadata
 
 Creating a session does not run a model. Provider and project path are required. Model and permission mode default to the server's settings and the response reports the selected configuration. Permission values are `default`, `auto`, `accept-edits`, `bypass-permissions` and `plan`, subject to provider capabilities. Unsupported models and modes fail validation.
 
-A send snapshots the current stored model and permission mode. UI runs also record their explicitly supplied permission mode for subsequent CLI sends. A browser-only selection that has not been sent is not yet server state. Queued submissions retain their captured settings.
+Use `session create --effort high` to set the session’s reasoning level. The server validates the level against the selected model in the project catalog. `session show` reports the stored `effort`.
+
+A send snapshots the stored model, effort and permission mode when it enters the queue. Use `session send --effort high` to override the level for one submission, including a follow-up in an existing session. UI runs also record their explicitly supplied permission mode for subsequent CLI sends. A browser-only selection that has not been sent is not yet server state. Queued submissions retain their captured settings.
 
 ## Submission lifecycle
 

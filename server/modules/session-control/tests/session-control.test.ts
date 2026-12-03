@@ -27,7 +27,7 @@ async function fixture(t: test.TestContext) {
   const userId = Number(userDb.createUser('test', 'hash').id);
   const models = providerModelsService.getProviderModels;
   const running = sessionsService.listRunningSessions;
-  providerModelsService.getProviderModels = async () => ({ DEFAULT: 'test-model', OPTIONS: [{ value: 'test-model', label: 'Test' }] });
+  providerModelsService.getProviderModels = async () => ({ DEFAULT: 'test-model', OPTIONS: [{ value: 'test-model', label: 'Test', effort: { values: [{ value: 'high' }, { value: 'low' }] } }] });
   sessionsService.listRunningSessions = async () => chatRunRegistry.listRunningRuns();
   t.after(async () => {
     providerModelsService.getProviderModels = models;
@@ -73,6 +73,7 @@ test('create uses named settings, rejects bad models, and deduplicates even afte
   const { create, userId, root } = await fixture(t);
   await assert.rejects(create({ model: 'missing' }), /catalog/);
   await assert.rejects(create({ projectPath: 'relative' }), /absolute/);
+  await assert.rejects(create({ effort: 'ultra' }), /does not support effort/);
   const a = await create({ clientToken: 'create-1', title: 'Full custom title stays intact', permissionMode: 'bypass-permissions' });
   assert.ok(a);
   const b = await create({ clientToken: 'create-1', title: 'Full custom title stays intact', permissionMode: 'bypass-permissions' });
@@ -87,6 +88,21 @@ test('create uses named settings, rejects bad models, and deduplicates even afte
   await assert.rejects(create({ clientToken: 'create-1', title: a.title, permissionMode: 'bypass-permissions' }), /permanently deleted/);
   assert.equal(sessionControlDb.receipt(userId, 'create', 'create-1')?.response.includes(a.title!), false);
   assert.equal((await sessionControlService.list(userId, { projectPath: root })).items.length, 0);
+});
+
+test('send validates effort against the model and binds it to the idempotency receipt', async (t) => {
+  const { create, userId } = await fixture(t);
+  const session = await create({ effort: 'high', clientToken: 'create-high' });
+  await assert.rejects(create({ effort: 'low', clientToken: 'create-high' }), /different input/);
+  const send = (effort: string) => sessionControlService.send(userId, session.sessionId, {
+    message: 'review', effort, clientToken: 'send-low',
+  });
+  await assert.rejects(send('unknown'), /does not support effort/);
+  const accepted = await send('low');
+  assert.deepEqual(await send('low'), accepted);
+  await assert.rejects(send('high'), /different input/);
+  assert.equal(sessionControlDb.get(accepted.submissionId, userId)?.options.effort, 'low');
+  assert.equal((await sessionControlService.show(userId, session.sessionId)).effort, 'high');
 });
 
 test('listing paginates within filters and rejects reuse with another filter', async (t) => {
@@ -227,12 +243,16 @@ test('real CLI talks to authenticated HTTP API without bootstrapping server envi
   const bad = await call(['show', session.sessionId]);
   assert.equal(bad.code, 2);
   assert.equal(bad.out, '');
+  const created = await call(['create', '--provider', 'opencode', '--project-path', root, '--effort', 'high']);
+  assert.equal(created.code, 0, created.err);
+  assert.equal(JSON.parse(created.out).effort, 'high');
   await writeFile(path.join(root, 'message.txt'), 'hello');
-  const sent = await call(['send', '--session-id', session.sessionId, '--message-file', path.join(root, 'message.txt'), '--client-token', 'http-send']);
+  const sent = await call(['send', '--session-id', session.sessionId, '--message-file', path.join(root, 'message.txt'), '--client-token', 'http-send', '--effort', 'low']);
   assert.equal(sent.code, 0, sent.err);
   const submissionId = JSON.parse(sent.out).submissionId;
   const waited = await call(['submission', 'wait', '--session-id', session.sessionId, '--submission-id', submissionId, '--timeout-seconds', '2']);
   assert.equal(waited.code, 0, waited.err);
+  assert.equal(JSON.parse(waited.out).options.effort, 'low');
   assert.equal(JSON.parse(waited.out).result[0].content, 'reply: hello');
   const archived = await call(['archive', '--session-id', session.sessionId]);
   assert.equal(archived.code, 0, archived.err);
@@ -261,20 +281,22 @@ test('mutation reservations prevent a new UI run from starting during native del
   assert.equal(chatRunRegistry.isMutationReserved(session.sessionId), false);
 });
 
-test('queue preserves FIFO order for multiple submissions and snapshots permission mode', async (t) => {
+test('queue preserves FIFO order for multiple submissions and snapshots permission mode and effort', async (t) => {
   const { create, userId } = await fixture(t);
-  const session = await create({ permissionMode: 'bypass-permissions' });
+  const session = await create({ permissionMode: 'bypass-permissions', effort: 'high' });
   assert.ok(session);
   const order: string[] = [];
   const base = fakeRuntime();
   const dispatcher = createSubmissionDispatcher(fakeRuntime({ run: async (...args) => {
       order.push(args[1]);
       assert.equal(args[2].permissionMode, 'bypassPermissions');
+      assert.equal(args[2].effort, 'high');
       return base.run(...args);
     } }));
   const a = await sessionControlService.send(userId, session.sessionId, { message: 'first' });
   const b = await sessionControlService.send(userId, session.sessionId, { message: 'second' });
   sessionsDb.setPermissionMode(session.sessionId, 'default');
+  sessionsDb.setSessionEffort(session.sessionId, 'low');
   await dispatcher.poll();
   await eventually(() => sessionControlDb.get(a.submissionId, userId)?.state === 'succeeded');
   await dispatcher.poll();
@@ -311,6 +333,7 @@ test('temporary submission overrides execute without changing session defaults',
   const dispatcher = createSubmissionDispatcher(fakeRuntime({ run: async (...args) => {
     assert.equal(args[2].permissionMode, 'plan');
     assert.equal(args[2].model, 'temporary-model');
+    assert.equal(args[2].effort, undefined);
     return base.run(...args);
   } }));
   const submission = sessionControlService.enqueue(userId, session.sessionId, 'temporary run', {
@@ -324,6 +347,6 @@ test('temporary submission overrides execute without changing session defaults',
   assert.equal(saved.effort, 'high');
   const next = sessionControlService.enqueue(userId, session.sessionId, 'inherit');
   assert.deepEqual(sessionControlDb.get(next.submissionId, userId)?.options, {
-    permissionMode: 'default', model: 'test-model',
+    permissionMode: 'default', model: 'test-model', effort: 'high',
   });
 });

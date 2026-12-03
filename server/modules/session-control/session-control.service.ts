@@ -19,6 +19,17 @@ function session(id: string) {
   return sessionsDb.getSessionById(id) ?? invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
 }
 
+async function validatedModel(provider: LLMProvider, projectPath: string | undefined, requested?: string | null, effort?: string) {
+  const catalog = await providerModelsService.getProviderModels(provider, projectPath);
+  const model = requested ?? catalog.DEFAULT;
+  const option = catalog.OPTIONS.find((entry) => entry.value === model);
+  if (!option) return invalid('Model is not in the provider catalog.', 'INVALID_MODEL');
+  if (effort && effort !== 'default' && !option.effort?.values.some((level) => level.value === effort)) {
+    invalid(`Model ${model} does not support effort ${effort}.`, 'INVALID_EFFORT');
+  }
+  return model;
+}
+
 function permission(userId: number, provider: LLMProvider, id?: string, preferences = userPreferencesDb.getPreferences(userId)): string {
   const stored = id ? sessionsDb.getPermissionMode(id) : null;
   const settings = preferences[`${provider}Permissions`] as {
@@ -61,7 +72,7 @@ function describe(id: string, userId: number, running: Set<string>, row = sessio
   const nativeMode = permission(userId, row.provider as LLMProvider, id, preferences);
   return {
     sessionId: id, providerSessionId: row.provider_session_id, provider: row.provider,
-    title: row.custom_name, projectPath: row.project_path, model: row.model,
+    title: row.custom_name, projectPath: row.project_path, model: row.model, effort: row.effort,
     permissionMode: Object.entries(MODES).find(([, native]) => native === nativeMode)?.[0] ?? 'default',
     archiveState: row.isArchived ? 'archived' : 'active',
     executionState: running.has(id) ? 'running' : 'idle',
@@ -110,9 +121,10 @@ export const sessionControlService = {
     }
     const title = stringField(input.title, 'title');
     const requestedModel = stringField(input.model, 'model');
+    const effort = stringField(input.effort, 'effort')?.trim();
     const mode = input.permissionMode === undefined ? undefined : enumField(input.permissionMode, 'permissionMode', Object.keys(MODES));
     const token = stringField(input.clientToken, 'clientToken');
-    const request = { provider, projectPath: path.resolve(projectPath), title, model: requestedModel, permissionMode: mode };
+    const request = { provider, projectPath: path.resolve(projectPath), title, model: requestedModel, effort, permissionMode: mode };
     // Check receipts before filesystem/catalog probes: retries must retain the original result even after deletion.
     const saved = token ? sessionControlDb.receipt(userId, 'create', token) : undefined;
     if (saved) {
@@ -124,11 +136,7 @@ export const sessionControlService = {
     if (!providerRuntimeService.hasRuntime(provider)) {
       invalid('Provider runtime is unavailable.');
     }
-    const catalog = await providerModelsService.getProviderModels(provider, projectPath);
-    const model = requestedModel ?? catalog.DEFAULT;
-    if (!catalog.OPTIONS.some((option) => option.value === model)) {
-      invalid('Model is not in the provider catalog.', 'INVALID_MODEL');
-    }
+    const model = await validatedModel(provider, projectPath, requestedModel, effort);
     const nativeMode = mode ? MODES[mode] : permission(userId, provider);
     if (!providerCapabilitiesService.getProviderCapabilities(provider).permissionModes.includes(nativeMode)) {
       invalid('Permission mode is not supported by the provider.');
@@ -139,6 +147,7 @@ export const sessionControlService = {
         sessionsService.renameSessionById(created.sessionId, title);
       }
       providerModelsService.setSessionModel(provider, created.sessionId, model);
+      if (effort) providerModelsService.setSessionEffort(provider, created.sessionId, effort);
       sessionsDb.setPermissionMode(created.sessionId, nativeMode);
       return describe(created.sessionId, userId, new Set());
     })());
@@ -152,9 +161,17 @@ export const sessionControlService = {
     }
     const ifBusy = enumField(input.ifBusy, 'ifBusy', ['queue', 'reject'], 'queue');
     const token = stringField(input.clientToken, 'clientToken');
-    const request = { sessionId: id, content, ifBusy };
+    const effort = stringField(input.effort, 'effort')?.trim();
+    const request = { sessionId: id, content, ifBusy, effort };
     if (token && sessionControlDb.receipt(userId, 'send', token)) {
       return receipt<SubmissionAcknowledgement>(userId, 'send', token, request, () => invalid('Unreachable'));
+    }
+    let model: string | undefined;
+    if (effort) {
+      const row = session(id);
+      const provider = row.provider as LLMProvider;
+      const current = row.model ?? (await providerModelsService.resolveSessionModel(provider, { sessionId: id })).model;
+      model = await validatedModel(provider, row.project_path ?? undefined, current, effort);
     }
     const running = await busyIds();
     if (chatRunRegistry.isMutationReserved(id)) {
@@ -168,7 +185,7 @@ export const sessionControlService = {
       if (ifBusy === 'reject' && (running.has(id) || chatRunRegistry.isProcessing(id) || sessionControlDb.pending(id) || sessionControlDb.hasOtherPending(id))) {
         invalid('Session is busy.', 'SESSION_BUSY', 409);
       }
-      return this.enqueue(userId, id, content);
+      return this.enqueue(userId, id, content, { model, effort });
     });
   },
   /** Scheduler calls this inside its SQLite transaction; options are validated before storing a task. */
@@ -176,17 +193,18 @@ export const sessionControlService = {
    * `recordResult: false` (schedules) keeps only the submission's state and
    * error; the reply stays in the session transcript instead of a second copy.
    */
-  enqueue(userId: number, id: string, content: string, overrides: { model?: string | null; permissionMode?: string | null; recordResult?: boolean } = {}): SubmissionAcknowledgement {
+  enqueue(userId: number, id: string, content: string, overrides: { model?: string | null; effort?: string; permissionMode?: string | null; recordResult?: boolean } = {}): SubmissionAcknowledgement {
     const row = session(id);
     if (row.isArchived) invalid('Restore the archived session before sending.', 'SESSION_ARCHIVED', 409);
     if (chatRunRegistry.isMutationReserved(id)) invalid('Session is being modified.', 'SESSION_BUSY', 409);
     const now = new Date().toISOString();
     const model = overrides.model ?? row.model;
+    const effort = overrides.effort ?? (model === row.model ? row.effort : null);
     const mode = overrides.permissionMode ? MODES[overrides.permissionMode] : permission(userId, row.provider as LLMProvider, id);
     if (!mode) invalid('Unsupported permission mode.');
     const submission: SessionSubmission = {
       submissionId: randomUUID(), sessionId: id, userId, content,
-      options: { ...(model ? { model } : {}), permissionMode: mode, ...(overrides.recordResult === false ? { recordResult: false } : {}) },
+      options: { ...(model ? { model } : {}), ...(effort ? { effort } : {}), permissionMode: mode, ...(overrides.recordResult === false ? { recordResult: false } : {}) },
       state: 'queued', result: [], error: null, createdAt: now, updatedAt: now,
     };
     sessionControlDb.insert(submission);
@@ -201,8 +219,7 @@ export const sessionControlService = {
       invalid('Permission mode is not supported by the provider.');
     }
     if (model) {
-      const catalog = await providerModelsService.getProviderModels(provider, row.project_path ?? undefined);
-      if (!catalog.OPTIONS.some((option) => option.value === model)) invalid('Model is not in the provider catalog.', 'INVALID_MODEL');
+      await validatedModel(provider, row.project_path ?? undefined, model);
     }
   },
   async change(userId: number, id: string, action: 'archive' | 'restore' | 'delete') {
