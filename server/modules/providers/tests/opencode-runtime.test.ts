@@ -213,6 +213,29 @@ test('native variant IDs reach the selected model without a static effort whitel
   assert.equal(findRequest(turn.requests, 'POST', /^\/api\/session$/)?.body.model.variant, 'deep');
 });
 
+test('cold catalog retries preserve the selected variant and send one prompt', async () => {
+  const turn = await runTurn({ effort: 'high', scenario: {
+    steps: [], emptyModelReads: 1,
+    models: [{ id: 'gpt-5.6-terra', providerID: 'github-copilot', enabled: true, variants: [{ id: 'high' }] }],
+  } });
+  assert.equal(turn.error, null);
+  assert.equal(findRequest(turn.requests, 'POST', /^\/api\/session$/)?.body.model.variant, 'high');
+  assert.equal(turn.requests.filter((entry) => entry.path.endsWith('/prompt')).length, 1);
+});
+
+test('failed catalog validation reports the reason before dispatch', async () => {
+  const native = { id: 'gpt-5.6-terra', providerID: 'github-copilot', variants: [{ id: 'low' }] };
+  for (const { models, expected } of [
+    { models: [], expected: /catalog is empty/ },
+    { models: [{ ...native, enabled: false }], expected: /unavailable in this project/ },
+    { models: [{ ...native, enabled: true }], expected: /does not support variant high.*Available: low/ },
+  ]) {
+    const turn = await runTurn({ effort: 'high', scenario: { steps: [], models } });
+    assert.match(turn.error?.message ?? '', expected);
+    assert.ok(!turn.requests.some((entry) => entry.path.endsWith('/prompt')));
+  }
+});
+
 test('native model discovery reads project location and variants through the V2 client', async () => {
   const { OpenCodeProviderModels } = await import('@/modules/providers/list/opencode/opencode-models.provider.js');
   const logPath = path.join(tempRoot, 'native-models.jsonl');

@@ -45,6 +45,7 @@ type Scenario = {
   skills?: unknown[];
   commands?: unknown[];
   models?: unknown[];
+  emptyModelReads?: number;
   /** Answered with a status instead of 204, as OpenCode does for a bad prompt. */
   promptStatus?: number;
   steering?: 'normal' | 'stranded';
@@ -91,6 +92,7 @@ const streams = new Set<http.ServerResponse>();
 const sessions = new Map(Object.entries(scenario.sessions ?? {}));
 const waiting = new Map<string, (reply: { kind: 'permission' | 'question'; value: unknown }) => void>();
 let catalogReady = false;
+let modelReads = 0;
 let eventCounter = 0;
 let partCounter = 0;
 let turnAborted: (() => void) | null = null;
@@ -459,7 +461,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && ['/model', '/skill', '/command'].includes(path)) {
-    if (path === '/model') catalogReady = true;
+    if (path === '/model') catalogReady = ++modelReads > (scenario.emptyModelReads ?? 0);
     if (!catalogReady) {
       sendJson(res, 200, { location: { directory: directoryHeader }, data: [] });
       return;

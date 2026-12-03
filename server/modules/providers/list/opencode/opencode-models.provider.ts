@@ -1,6 +1,5 @@
 import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import Database from 'better-sqlite3';
 import type { ModelInfo } from '@opencode/client';
@@ -15,6 +14,7 @@ import {
   buildDefaultProviderCurrentActiveModel,
   getOpenCodeDatabasePath,
   readObjectRecord,
+  readOpenCodeModelCatalog,
   readOptionalString,
 } from '@/shared/utils.js';
 
@@ -31,17 +31,10 @@ async function readNativeCatalog(directory: string): Promise<NativeCatalog> {
   const { client, server } = await startOpenCodeServer(signal);
   try {
     const location = { directory };
-    let catalog = await client.model.list({ location }, { signal });
-    // OpenCode can answer server.info before the project's model catalog is populated.
-    // Poll the same server; spawning another would restart initialization.
-    for (const waitMs of [100, 250, 500, 1000, 2000]) {
-      if (catalog.data.length > 0) break;
-      await delay(waitMs, undefined, { signal });
-      catalog = await client.model.list({ location }, { signal });
-    }
+    const models = await readOpenCodeModelCatalog(client, directory, signal);
     const selected = await client.model.default({ location }, { signal });
     return {
-      models: catalog.data,
+      models,
       defaultId: selected.data ? `${selected.data.providerID}/${selected.data.id}` : undefined,
     };
   } finally {

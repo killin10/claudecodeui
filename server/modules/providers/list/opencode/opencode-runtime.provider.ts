@@ -23,6 +23,7 @@ import {
   createNormalizedMessage,
   getOpenCodeDatabasePath,
   readOpenCodeErrorMessage,
+  readOpenCodeModelCatalog,
 } from '@/shared/utils.js';
 import type {
   AnyRecord,
@@ -434,12 +435,16 @@ class OpenCodeRun {
     const reference = parseOpenCodeModel(model);
     if (!reference || !this.options.effort) return reference;
     if (this.options.effort === 'default') return { ...reference, variant: 'default' };
-    const catalog = await client.model.list({ location: { directory: this.directory } }, {
-      signal: AbortSignal.any([this.turn.abortController.signal, AbortSignal.timeout(60_000)]),
-    });
-    const native = catalog.data.find((entry) => entry.enabled && entry.providerID === reference.providerID && entry.id === reference.id);
-    const variant = native?.variants.find((entry) => entry.id === this.options.effort)?.id;
-    if (!variant) throw new Error(`OpenCode model ${model} does not support variant ${this.options.effort}.`);
+    const signal = AbortSignal.any([this.turn.abortController.signal, AbortSignal.timeout(60_000)]);
+    const models = await readOpenCodeModelCatalog(client, this.directory, signal);
+    if (!models.length) throw new Error('OpenCode model catalog is empty after startup. Please retry.');
+    const native = models.find((entry) => entry.enabled && entry.providerID === reference.providerID && entry.id === reference.id);
+    if (!native) throw new Error(`OpenCode model ${model} is unavailable in this project.`);
+    const variant = this.options.effort;
+    const variants = native.variants.map((entry) => entry.id);
+    if (!variants.includes(variant)) {
+      throw new Error(`OpenCode model ${model} does not support variant ${variant}. Available: ${variants.join(', ') || 'default only'}.`);
+    }
     return { ...reference, variant };
   }
 

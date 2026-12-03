@@ -14,8 +14,10 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+import type { OpenCodeClient } from '@opencode/client';
 import spawn from 'cross-spawn';
 import Database from 'better-sqlite3';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
@@ -1098,6 +1100,24 @@ export function readJsonRecord(value: unknown): AnyRecord | null {
   } catch {
     return null;
   }
+}
+
+// ---------------------------
+//----------------- OPENCODE MODEL DISCOVERY ------------
+/**
+ * The OpenCode picker and turn runtime can reach a new server before its project
+ * catalog is populated. Poll only empty results on the same client, respecting
+ * the caller's deadline and cancellation. Return the final list even if empty.
+ */
+export async function readOpenCodeModelCatalog(client: OpenCodeClient, directory: string, signal: AbortSignal) {
+  const location = { directory };
+  let catalog = await client.model.list({ location }, { signal });
+  for (const waitMs of [100, 250, 500, 1000, 2000]) {
+    if (catalog.data.length > 0) break;
+    await delay(waitMs, undefined, { signal });
+    catalog = await client.model.list({ location }, { signal });
+  }
+  return catalog.data;
 }
 
 // ---------------------------
