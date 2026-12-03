@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Load environment variables before other imports execute.
 import './load-env.js';
+import { agentRouter, agentMcpRouter, agentWorker } from './modules/personal-agent/index.js';
 import fs, { promises as fsPromises } from 'fs';
 import path from 'path';
 import os from 'os';
@@ -168,6 +169,7 @@ app.get('/health', (req, res) => {
 
 // Session automation authenticates a per-user UI API key, independently of the legacy API_KEY gate.
 app.use('/api/session-control/v1/schedules', createSchedulesRouter());
+app.use('/api/personal-agent-mcp', parsePublicBody, agentMcpRouter());
 app.use('/api/session-control/v1', createSessionControlRouter());
 
 // Optional API key validation (if configured)
@@ -220,6 +222,7 @@ app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUs
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
 app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, scheduledMessagesRoutes);
 app.use('/api/schedules', authenticateToken, parseAuthenticatedBody, createSchedulesRouter(true));
+app.use('/api/personal-agent', authenticateToken, parsePublicBody, agentRouter());
 
 // Agent API Routes (uses API key authentication)
 app.use('/api/agent', parsePublicBody, agentRoutes);
@@ -436,6 +439,7 @@ async function startServer() {
                 initializeScheduledMessageDispatcher(providerRuntimeService);
                 submissionDispatcher.start();
                 startScheduleDispatcher();
+                agentWorker.start();
 
                 // Start server-side plugin processes for enabled plugins
                 startEnabledPluginServers().catch(err => {
@@ -455,6 +459,7 @@ async function startServer() {
             closeScheduledMessageDispatcher();
             submissionDispatcher.close();
             closeScheduleDispatcher();
+            agentWorker.close();
             try {
                 await stopSessionsForRestart(providerRuntimeService);
                 await closeSessionsWatcher();

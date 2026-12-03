@@ -92,6 +92,7 @@ export const projectsDb = {
             SELECT project_id, project_path, custom_project_name, isStarred, isArchived
             FROM projects
             WHERE isArchived = 0
+              AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.directory=projects.project_path)
         `).all() as ProjectRepositoryRow[];
     },
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, test } from 'node:test';
@@ -10,6 +10,7 @@ let root: string;
 before(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'cloudcli-agent-db-'));
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  await writeFile(process.env.DATABASE_PATH, '');
   await initializeDatabase();
   await initializeDatabase();
   getConnection().prepare("INSERT INTO users(username,password_hash) VALUES ('test','unused')").run();

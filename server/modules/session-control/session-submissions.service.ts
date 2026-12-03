@@ -1,4 +1,4 @@
-import { sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
+import { dispatchIdentity, sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
@@ -30,13 +30,13 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
         if (run) {
           owned.set(row.submissionId, run);
         }
-        return runtime.run(provider, command, options, {
+        return dispatchIdentity.run(row.submissionId, () => runtime.run(provider, command, options, {
           ...writer,
           userId: writer.userId,
           isWebSocketWriter: writer.isWebSocketWriter,
           setSessionId: writer.setSessionId?.bind(writer),
           send: (event) => { writer.send(event); resultTracker.observe(event); },
-        });
+        }));
       },
     };
     try {

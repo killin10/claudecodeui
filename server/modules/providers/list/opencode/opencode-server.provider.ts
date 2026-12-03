@@ -20,7 +20,7 @@ function reservePort(): Promise<number> {
   });
 }
 
-function spawnTurnServer(port: number, signal: AbortSignal, cwd?: string) {
+function spawnTurnServer(port: number, signal: AbortSignal, cwd?: string, config?: string) {
   const password = crypto.randomBytes(24).toString('base64url');
   const url = `http://127.0.0.1:${port}`;
   const child = spawn('opencode', ['serve', '--hostname=127.0.0.1', `--port=${port}`], {
@@ -28,6 +28,7 @@ function spawnTurnServer(port: number, signal: AbortSignal, cwd?: string) {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      ...(config ? { OPENCODE_CONFIG_CONTENT: config } : {}),
       OPENCODE_PASSWORD: password,
       OPENCODE_SERVER_PASSWORD: password,
       CLOUDCLI_OPENCODE_OWNER_PID: String(process.pid),
@@ -88,11 +89,11 @@ async function awaitReady(running: ReturnType<typeof spawnTurnServer>, signal: A
 }
 
 /** Used by the OpenCode runtime and sessions adapter to own an authenticated V2 server. */
-export async function startOpenCodeServer(signal: AbortSignal, cwd?: string) {
+export async function startOpenCodeServer(signal: AbortSignal, cwd?: string, config?: string) {
   signal.throwIfAborted();
   const port = await reservePort();
   signal.throwIfAborted();
-  const running = spawnTurnServer(port, signal, cwd);
+  const running = spawnTurnServer(port, signal, cwd, config);
   try {
     await awaitReady(running, signal);
     return { server: running.server, client: running.client };

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import Database from 'better-sqlite3';
+import { activeAssistantBinding } from '@/modules/database/index.js';
+import { assistantHostConfig } from './assistant-host.provider.js';
 import type {
   OpenCodeClient as OpencodeClient,
 } from '@opencode/client';
@@ -450,12 +452,14 @@ class OpenCodeRun {
 
   private async startHost(): Promise<OpencodeClient> {
     this.turn.abortController.signal.throwIfAborted();
+    const binding = activeAssistantBinding(this.directory, this.appSessionId);
+    const config = binding ? assistantHostConfig(binding) : undefined;
     let started: Awaited<ReturnType<typeof startOpenCodeServer>>;
     try {
-      started = await startOpenCodeServer(this.turn.abortController.signal);
+      started = await startOpenCodeServer(this.turn.abortController.signal, undefined, config);
     } catch (error) {
       if (this.turn.aborted || !isRetryableStartFailure(error)) throw error;
-      started = await startOpenCodeServer(this.turn.abortController.signal);
+      started = await startOpenCodeServer(this.turn.abortController.signal, undefined, config);
     }
     this.turn.server = started.server;
     this.turn.client = started.client;
