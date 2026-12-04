@@ -7,7 +7,7 @@ import { createSubmissionResult, sessionControlService } from '@/modules/session
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeWriter, SessionSubmission } from '@/shared/types.js';
 
-import type { AgentExecution } from '../../../shared/personal-agent.js';
+import type { AgentExecution, AgentRun } from '../../../shared/personal-agent.js';
 
 import { taskContext, referencedEvent } from './agent-events.js';
 import { agentService } from './agent.service.js';
@@ -111,6 +111,41 @@ async function openSession(owner: number) {
     sessionsDb.setPermissionMode(sessionId, selection.permissionMode);
   // Preserve user renames while allowing the workspace to translate the generated session title live.
   return { sessionId, execution: selection, initialTitle: initialSessionTitle(owner, id) };
+}
+
+/** Session restart recovery calls this inside the transaction that consumes the native session marker. */
+export function resumeAssistantRun(session: string, instruction: string) {
+  const db = getConnection();
+  const run = db.prepare(`
+    SELECT r.* FROM agent_runs r
+    JOIN agent_bindings b ON b.id=r.binding AND b.session=r.session AND b.owner=r.owner AND b.task=r.task
+    JOIN session_submissions s ON s.id=r.submission AND s.session_id=r.session AND s.user_id=r.owner
+    JOIN users u ON u.id=r.owner
+    LEFT JOIN agent_tasks t ON t.id=r.task AND t.owner=r.owner
+    WHERE r.session=? AND r.state='active' AND r.reported=0
+      AND s.state IN ('running','interrupted','failed','cancelled')
+      AND (r.task='' OR (t.status IN ('running','queued') AND t.deletion=0))
+      AND r.rowid=(SELECT max(rowid) FROM agent_runs WHERE session=r.session AND submission<>'')
+  `).get(session) as AgentRun | undefined;
+  if (!run) return;
+
+  const { owner } = run;
+  // User instructions already waiting on this task take over on the worker's next tick.
+  const queued = db.prepare("SELECT 1 FROM agent_runs WHERE owner=? AND task=? AND state='queued'").get(owner, run.task);
+  if (queued || (!run.task && sessionControlDb.hasReadyFollowup(session))) {
+    db.prepare("UPDATE agent_runs SET state='interrupted', capability='' WHERE id=?").run(run.id);
+    return;
+  }
+
+  // Keep the same logical run (including its MCP command receipts) and resume the native history.
+  const next = sessionControlService.enqueue(owner, session, instruction, {
+    model: run.model,
+    effort: run.effort,
+    permissionMode: sessionControlService.permissionOption(run.permissionMode),
+  });
+  // Interactive main sessions supply input as native context, so include the instruction there too.
+  db.prepare("UPDATE agent_runs SET submission=?, capability=?, input=json_set(input,'$.restartInstruction',?) WHERE id=?")
+    .run(next.submissionId, randomBytes(32).toString('hex'), instruction, run.id);
 }
 
 /** Records a native chat turn under the owning assistant and scopes MCP access to its running submission. */

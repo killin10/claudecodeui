@@ -11,7 +11,7 @@ const RESUME_MESSAGE = '上一轮执行因 CloudCLI 服务重启中断。请根�
 export async function resumeSessionsAfterRestart(): Promise<void> {
   for (const session of sessionsDb.listRestartSessions()) {
     try {
-      if (assistantSession(session.session_id) || session.isArchived || !session.provider_session_id) {
+      if (session.isArchived || !session.provider_session_id) {
         console.info('[SessionRestart] Skipping archived or uninitialized session', session.session_id);
         sessionsDb.setResumeAfterRestart(session.session_id, false);
         continue;
@@ -22,10 +22,15 @@ export async function resumeSessionsAfterRestart(): Promise<void> {
         sessionsDb.setResumeAfterRestart(session.session_id, false);
         continue;
       }
+      const assistant = assistantSession(session.session_id)
+        ? await import('@/modules/personal-agent/index.js')
+        : null;
       getConnection().transaction(() => {
         const current = sessionsDb.getSessionById(session.session_id);
         if (!current?.resume_after_restart) return;
-        if (!current.isArchived && !sessionControlDb.hasReadyFollowup(current.session_id)) {
+        if (!current.isArchived && assistant) {
+          assistant.resumeAssistantRun(current.session_id, RESUME_MESSAGE);
+        } else if (!current.isArchived && !sessionControlDb.hasReadyFollowup(current.session_id)) {
           if (current.user_id === null || !userDb.getUserById(current.user_id)) {
             throw new Error('Session has no active owner');
           }

@@ -465,3 +465,87 @@ test('deleting a task drains its run and keeps its conversation, reported files 
   await processTaskDeletions();
   assert.equal(taskEvents(owner, 0).length, 1);
 });
+
+test('restart continues an unfinished task once with its original session, execution settings and reporting tools', async t => {
+  const { activeAssistantBinding, dispatchIdentity, sessionControlDb } = await import('@/modules/database/index.js');
+  const { sessionsService } = await import('@/modules/providers/index.js');
+  const { resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
+  t.mock.method(sessionsService, 'fetchHistory', async () => ({ messages: [{ kind: 'text', content: 'work started' }] }));
+  const db = getConnection();
+  const selection = { ...execution('restart-model'), effort: 'high' };
+  function activeTask(status = 'running', reported = false) {
+    const task = agentService.create(1, selection, {
+      title: 'Restart probe', requirement: 'Finish once', criteria: 'Deliver', requiresApproval: false,
+    });
+    const session = 'app-' + task.id;
+    const run = db.prepare('SELECT * FROM agent_runs WHERE task=?').get(task.id) as AgentRun;
+    sessionsDb.createAppSession(session, 'opencode', root);
+    sessionsDb.assignProviderSessionId(session, 'native-' + task.id);
+    const prior = sessionControlService.enqueue(1, session, 'Original request');
+    sessionControlDb.transition(prior.submissionId, ['queued'], 'failed', null, 'Provider did not complete successfully.');
+    db.prepare('UPDATE agent_tasks SET status=? WHERE id=?').run(status, task.id);
+    db.prepare('UPDATE agent_bindings SET session=?, cwd=? WHERE id=?').run(session, root, run.binding);
+    db.prepare(`UPDATE agent_runs SET session=?, submission=?, state='active', reported=?,
+      input=json_set(input,'$.reporting','tools') WHERE id=?`)
+      .run(session, prior.submissionId, Number(reported), run.id);
+    sessionsDb.setResumeAfterRestart(session, true);
+    return { task, session, run, prior };
+  }
+
+  const active = activeTask();
+  const followup = activeTask();
+  agentService.reply(1, followup.task.id, { body: 'Continue using the revised instructions', revision: 1 });
+  const skipped = [activeTask('paused'), activeTask('waiting', true), activeTask('completed', true), activeTask('stopping')];
+  const unrelated = activeTask();
+  sessionsDb.setResumeAfterRestart(unrelated.session, false);
+  await resumeSessionsAfterRestart();
+  await resumeSessionsAfterRestart();
+  const submissions = sessionControlDb.queued().filter(row => row.sessionId === active.session);
+  assert.equal(submissions.length, 1);
+  const [resume] = submissions;
+  assert.match(resume.content, /服务重启中断/);
+  assert.equal(resume.options.model, selection.model);
+  assert.equal(resume.options.effort, selection.effort);
+  assert.equal(resume.options.permissionMode, selection.permissionMode);
+  const detail = agentService.detail(1, active.task.id);
+  assert.equal(detail.task.status, 'running');
+  assert.equal(detail.runs.length, 1);
+  assert.equal(detail.runs[0].id, active.run.id);
+  assert.equal(detail.runs[0].submission, resume.submissionId);
+  const binding = dispatchIdentity.run(resume.submissionId, () => activeAssistantBinding(root, active.session));
+  assert.equal(binding?.task, active.task.id);
+  assert.ok(binding?.capability);
+  assert.equal(sessionControlDb.get(active.prior.submissionId, 1)?.state, 'failed');
+  assert.deepEqual(agentService.detail(1, followup.task.id).runs.map(run => run.state).sort(), ['interrupted', 'queued']);
+  for (const item of [followup, unrelated, ...skipped]) {
+    assert.equal(sessionControlDb.queued().some(row => row.sessionId === item.session), false);
+  }
+});
+
+test('restart reattaches a main conversation to its existing context and tool receipts', async t => {
+  const { activeAssistantBinding, dispatchIdentity, sessionControlDb } = await import('@/modules/database/index.js');
+  const { sessionsService } = await import('@/modules/providers/index.js');
+  const { resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
+  t.mock.method(sessionsService, 'fetchHistory', async () => ({ messages: [{ kind: 'text', content: 'Original question' }] }));
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('restart-main','unused')").run().lastInsertRowid);
+  const session = 'restart-main-session';
+  const { run } = agentService.message(owner, 'Original question', execution('restart-main'));
+  sessionsDb.createAppSession(session, 'opencode', root);
+  sessionsDb.assignProviderSessionId(session, 'native-main');
+  const original = sessionControlService.enqueue(owner, session, 'Original question');
+  sessionControlDb.transition(original.submissionId, ['queued'], 'interrupted');
+  db.prepare('UPDATE agent_bindings SET session=?, cwd=? WHERE owner=?').run(session, root, owner);
+  db.prepare(`UPDATE agent_runs SET state='active', session=?, submission=?,
+    input=json_set(input,'$.authorizedSources',json('[]')) WHERE id=?`).run(session, original.submissionId, run);
+  sessionsDb.setResumeAfterRestart(session, true);
+  await resumeSessionsAfterRestart();
+  const [next] = sessionControlDb.queued().filter(row => row.sessionId === session);
+  assert.equal(next.userId, owner);
+  const binding = dispatchIdentity.run(next.submissionId, () => activeAssistantBinding(root, session));
+  assert.ok(binding?.capability);
+  const context = JSON.parse(binding.context!);
+  assert.equal(context.request, 'Original question');
+  assert.equal(context.restartInstruction, next.content);
+  assert.equal(sessionControlDb.get(original.submissionId, owner)?.state, 'interrupted');
+});

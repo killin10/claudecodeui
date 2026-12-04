@@ -22,7 +22,8 @@ function eligible() {
   return db()
     .prepare(
       `SELECT r.* FROM agent_runs r LEFT JOIN agent_tasks t ON t.id=r.task
-    WHERE r.state='active' OR (r.state='queued' AND (r.task='' OR t.status IN ('queued','running'))
+    WHERE (r.state='active' AND NOT EXISTS (SELECT 1 FROM sessions s
+      WHERE s.session_id=r.session AND s.resume_after_restart=1)) OR (r.state='queued' AND (r.task='' OR t.status IN ('queued','running'))
       AND NOT EXISTS(SELECT 1 FROM agent_runs earlier WHERE earlier.owner=r.owner AND earlier.task=r.task
         AND earlier.rowid<r.rowid AND earlier.state IN ('active','queued')))
     ORDER BY r.rowid`,
