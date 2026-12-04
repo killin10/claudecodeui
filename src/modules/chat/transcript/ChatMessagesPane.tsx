@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import type { BackgroundTaskSummary,
@@ -10,6 +10,7 @@ import type { BackgroundTaskSummary,
   ProviderModelActions,
   ProviderModelsDefinition } from '@/shared/types';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
+import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 import { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
 import LazyMessageRow from '@/modules/chat/transcript/LazyMessageRow';
@@ -155,6 +156,20 @@ function ChatMessagesPane({
     [visibleMessages, showThinking],
   );
 
+  // Mount an ordinary prepended page at its real height before scroll restoration.
+  // Bulk history stays virtualized so loading all does not mount the entire transcript.
+  const firstKey = visibleMessages.length ? getIntrinsicMessageKey(visibleMessages[0]) : null;
+  const previousFirstKey = useRef(firstKey);
+  let prependedMessages: Set<ChatMessage> | undefined;
+  if (previousFirstKey.current !== null && previousFirstKey.current !== firstKey) {
+    const page = visibleMessages.slice(0, SESSION_MESSAGES_PAGE_SIZE + 1);
+    const boundary = page.findIndex(message => getIntrinsicMessageKey(message) === previousFirstKey.current);
+    if (boundary > 0) prependedMessages = new Set(page.slice(0, boundary));
+  }
+  useLayoutEffect(() => {
+    previousFirstKey.current = firstKey;
+  }, [firstKey]);
+
   // Stable, deterministic keys for the messages rendered this pass.
   //
   // A server refresh can replace source records with equivalent new objects, so
@@ -198,6 +213,13 @@ function ChatMessagesPane({
     >
       {chatMessages.length > 0 && (
         <div className="pointer-events-none sticky right-4 top-3 z-10 mb-2 flex items-start justify-between gap-2 sm:px-4">
+          <LoadAllMessagesOverlay
+            showLoadAllOverlay={showLoadAllOverlay}
+            isLoadingAllMessages={isLoadingAllMessages}
+            loadAllJustFinished={loadAllJustFinished}
+            totalMessages={totalMessages}
+            onLoadAllMessages={loadAllMessages}
+          />
           {/* Running background work stays in view while the transcript scrolls under it. */}
           <div className="pointer-events-auto min-w-0 pl-4 sm:pl-0">
             <BackgroundTasksStrip
@@ -252,21 +274,11 @@ function ChatMessagesPane({
         />
       ) : (
         <>
-          {/* Loading indicator for older messages (hide when load-all is active) */}
-          {isLoadingMoreMessages && !isLoadingAllMessages && !allMessagesLoaded && (
-            <div className="py-3 text-center text-gray-500 dark:text-gray-400">
-              <div className="flex items-center justify-center space-x-2">
-                <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-gray-400" />
-                <p className="text-sm">{t('session.loading.olderMessages')}</p>
-              </div>
-            </div>
-          )}
-
           {/* Indicator showing there are more messages to load (hide when all loaded) */}
-          {hasMoreMessages && !isLoadingMoreMessages && !allMessagesLoaded && (
-            <div className="border-b border-gray-200 py-2 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
+          {hasMoreMessages && !allMessagesLoaded && (
+            <div className="relative border-b border-gray-200 py-2 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
               {totalMessages > 0 && (
-                <span>
+                <span className={isLoadingMoreMessages ? 'invisible' : undefined}>
                   {t('session.messages.showingOf', { shown: sessionMessagesCount, total: totalMessages })}{' '}
                   <span className="text-xs">{t('session.messages.scrollToLoad')}</span>
                   <button type="button" className="ml-2 text-blue-600 underline hover:text-blue-700" onClick={loadEarlierMessages}>
@@ -274,16 +286,13 @@ function ChatMessagesPane({
                   </button>
                 </span>
               )}
+              {isLoadingMoreMessages && !isLoadingAllMessages && (
+                <span role="status" className="absolute inset-0 flex items-center justify-center">
+                  {t('session.loading.olderMessages')}
+                </span>
+              )}
             </div>
           )}
-
-          <LoadAllMessagesOverlay
-            showLoadAllOverlay={showLoadAllOverlay}
-            isLoadingAllMessages={isLoadingAllMessages}
-            loadAllJustFinished={loadAllJustFinished}
-            totalMessages={totalMessages}
-            onLoadAllMessages={loadAllMessages}
-          />
 
           {/* Legacy message count indicator (for non-paginated view) */}
           {!hasMoreMessages && chatMessages.length > visibleMessageCount && (
@@ -308,9 +317,11 @@ function ChatMessagesPane({
 
             return groupedVisibleMessages.map((item, index) => {
               // Rows near the tail mount their content on first commit so the
-              // initial scroll-to-bottom measures real heights; older rows
-              // start as placeholders and mount when scrolled toward.
-              const initiallyNearViewport = index >= rowCount - INITIAL_MOUNTED_TAIL_ROWS;
+              // initial scroll-to-bottom measures real heights. Ordinary prepends
+              // also need one real measurement before anchoring the old page.
+              const firstMessage = isToolGroupItem(item) ? item.messages[0] : item;
+              const initiallyNearViewport = index >= rowCount - INITIAL_MOUNTED_TAIL_ROWS
+                || prependedMessages?.has(firstMessage) === true;
 
               if (isToolGroupItem(item)) {
                 const groupPrevMessage = prevMessage;

@@ -639,7 +639,16 @@
       @apply min-h-[44px] min-w-[44px];
     }
     
+    .chat-messages-pane {
+      overscroll-behavior-y: none;
+    }
+
     /* Chat message improvements */
+    /* LazyMessageRow measures mounted content to preserve the reading position. */
+    .chat-messages-pane .chat-message {
+      content-visibility: visible;
+    }
+
     .chat-message.user {
       @apply justify-end;
     }
