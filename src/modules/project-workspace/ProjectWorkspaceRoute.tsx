@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { useMatch, useNavigate, useParams } from 'react-router-dom';
 
+import { useAssistantSession } from '@/modules/personal-agent';
 import { PaletteOpsProvider } from '@/modules/command-palette';
 import { ProjectsStateProvider } from '@/modules/project-workspace/context/ProjectsStateContext';
 import {
@@ -29,6 +30,8 @@ function ProjectWorkspaceRouteContent() {
   const navigate = useNavigate();
   const isSchedules = Boolean(useMatch('/schedules'));
   const isAssistant = Boolean(useMatch('/assistant/*'));
+  const conversation = Boolean(useMatch('/assistant'));
+  const assistant = useAssistantSession(conversation);
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage, subscribe } = useWebSocket();
@@ -38,14 +41,15 @@ function ProjectWorkspaceRouteContent() {
 
   return (
     <ProjectsStateProvider
-      sessionId={sessionId}
-      isSessionViewVisible={!isSchedules && !isAssistant}
+      sessionId={isAssistant ? assistant.id || undefined : sessionId}
+      isSessionViewVisible={conversation || (!isSchedules && !isAssistant)}
       navigate={navigate}
       subscribe={subscribe}
       isMobile={isMobile}
       isSessionProcessing={isSessionProcessing}
     >
       <ProjectWorkspaceShell
+        assistant={isAssistant ? assistant : undefined}
         isMobile={isMobile}
         ws={ws}
         sendMessage={sendMessage}

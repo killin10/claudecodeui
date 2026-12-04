@@ -2,7 +2,7 @@ import { Clock, Settings, ArrowUpCircle, AlertTriangle } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ScheduleLink } from '@/modules/schedules';
-import { ListChecks, MessageCircle } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
 
 import { IS_PLATFORM } from '@/shared/utils';
 import type { ReleaseInfo } from '@/shared/types';
@@ -36,7 +36,6 @@ export default function SidebarFooter({
       <a href="/assistant" className="m-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
         <MessageCircle className="h-4 w-4" /> 我的助理
       </a>
-      <a href="/assistant/tasks" className="m-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"><ListChecks className="h-4 w-4" /> 助理任务与设置</a>
       <ScheduleLink className="m-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
         <Clock className="h-4 w-4" />
         {t('common:schedules.title')}

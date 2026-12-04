@@ -9,11 +9,12 @@ import ProjectSidebarRegion from '@/modules/project-workspace/ProjectSidebarRegi
 
 /** Rendered by ProjectWorkspaceRoute to lay out the workspace sidebar, main region and global overlays. */
 function ProjectWorkspaceShell({
+  assistant,
   isMobile,
   ws,
   sendMessage,
   navigate,
-}: ProjectWorkspaceShellProps) {
+}: ProjectWorkspaceShellProps & Pick<React.ComponentProps<typeof ProjectMainRegion>, 'assistant'>) {
   return (
     <div
       className="fixed inset-0 flex bg-background"
@@ -24,6 +25,7 @@ function ProjectWorkspaceShell({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <ProjectMainRegion
+          assistant={assistant}
           isMobile={isMobile}
           ws={ws}
           sendMessage={sendMessage}

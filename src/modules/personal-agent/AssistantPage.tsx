@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { NavLink, Link, useMatch } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import { ChevronRight, ListChecks, MessageCircle, Settings2 } from 'lucide-react';
 
@@ -132,51 +132,56 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
   );
 }
 
-// Resolve the durable main binding, then let the ordinary session route own the whole page.
-function AssistantSessionEntry() {
-  const navigate = useNavigate();
-  const [error, setError] = useState('');
-  const [attempt, retry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    void assistantApi<{ sessionId: string }>('/session', {})
-      .then(({ sessionId }) => {
-        if (active) navigate('/session/' + sessionId, { replace: true });
-      })
-      .catch((err: Error) => {
-        if (active) setError(err.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [navigate, attempt]);
-  return error ? (
-    <div role="alert">
-      {error}{' '}
-      <button
-        onClick={() => {
-          setError('');
-          retry((n) => n + 1);
-        }}
-      >
-        重试
-      </button>
-    </div>
-  ) : (
-    <p role="status">正在打开助理会话…</p>
+/** Keeps navigation visible while the conversation uses the standard workspace and session binding. */
+export function AssistantPage({ mobileMenu, children }: { mobileMenu?: ReactNode; children: ReactNode }) {
+  const main = Boolean(useMatch('/assistant'));
+  const settings = Boolean(useMatch('/assistant/settings'));
+  return (
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
+      <header className="flex items-center gap-3 border-b px-4 py-3">
+        {mobileMenu}
+        <h1 className="font-semibold">我的助理</h1>
+      </header>
+      <nav aria-label="我的助理" className="flex gap-1 border-b px-4 py-2">
+        {[
+          ['/assistant', '对话', MessageCircle],
+          ['/assistant/tasks', '任务', ListChecks],
+          ['/assistant/settings', '设置', Settings2],
+        ].map((entry) => {
+          const [url, label, Icon] = entry as [string, string, typeof MessageCircle];
+          return (
+            <NavLink
+              end={url === '/assistant'}
+              key={url}
+              to={url}
+              className={({ isActive }) =>
+                'inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm ' +
+                (isActive ? 'bg-muted font-semibold' : 'text-muted-foreground')
+              }
+            >
+              <Icon size={15} />
+              {label}
+            </NavLink>
+          );
+        })}
+      </nav>
+      <div className={main ? 'min-h-0 flex-1' : 'hidden'}>{children}</div>
+      {!main &&
+        (settings ? (
+          <div className="flex-1 overflow-y-auto">
+            <div className="mx-auto max-w-3xl px-4 py-5">
+              <AssistantSettings />
+            </div>
+          </div>
+        ) : (
+          <AssistantTasks />
+        ))}
+    </main>
   );
 }
 
-/** Rendered in the normal workspace shell for assistant conversation, task list and stable task URLs. */
-export function AssistantPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
-  const main = useMatch('/assistant');
-  return main ? <AssistantSessionEntry /> : <AssistantTaskPage mobileMenu={mobileMenu} />;
-}
-
-function AssistantTaskPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
+function AssistantTasks() {
   const id = useMatch('/assistant/tasks/:id')?.params.id;
-  const settings = Boolean(useMatch('/assistant/settings'));
-  const { pathname } = useLocation();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [detail, setDetail] = useState<AgentDetail>();
   const [error, setError] = useState('');
@@ -213,59 +218,26 @@ function AssistantTaskPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
     };
   }, [refresh]);
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className="flex items-center gap-3 border-b px-4 py-3">
-        {mobileMenu}
-        <h1 className="font-semibold">我的助理</h1>
-      </header>
-      <nav aria-label="我的助理" className="flex gap-1 border-b px-4 py-2">
-        {[
-          ['/assistant', '对话', MessageCircle],
-          ['/assistant/tasks', '任务', ListChecks],
-          ['/assistant/settings', '设置', Settings2],
-        ].map((entry) => {
-          const [url, label, Icon] = entry as [string, string, typeof MessageCircle];
-          return (
-            <Link
-              key={url}
-              to={url}
-              aria-current={pathname === url ? 'page' : undefined}
-              className={
-                'inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm ' +
-                ((id && label === '任务') || pathname === url
-                  ? 'bg-muted font-semibold'
-                  : 'text-muted-foreground')
-              }
-            >
-              <Icon size={15} />
-              {label}
-            </Link>
-          );
-        })}
-      </nav>
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-4 px-4 py-5">
-          {error && (
-            <p role="alert" className="text-destructive">
-              {error}
-            </p>
-          )}
-          {settings ? (
-            <AssistantSettings />
-          ) : !loaded ? (
-            <p role="status">载入中…</p>
-          ) : id ? (
-            detail && <TaskView key={id} detail={detail} refresh={refresh} />
-          ) : (
-            <>
-              {!tasks.length && <p className="text-muted-foreground">还没有任务。</p>}
-              {tasks.map((task) => (
-                <TaskLink key={task.id} task={task} />
-              ))}
-            </>
-          )}
-        </div>
+    <div className="flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-3xl space-y-4 px-4 py-5">
+        {error && (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        )}
+        {!loaded ? (
+          <p role="status">载入中…</p>
+        ) : id ? (
+          detail && <TaskView key={id} detail={detail} refresh={refresh} />
+        ) : (
+          <>
+            {!tasks.length && <p className="text-muted-foreground">还没有任务。</p>}
+            {tasks.map((task) => (
+              <TaskLink key={task.id} task={task} />
+            ))}
+          </>
+        )}
       </div>
-    </main>
+    </div>
   );
 }

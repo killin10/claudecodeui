@@ -1,24 +1,32 @@
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
 
 import { SchedulesPage } from '@/modules/schedules';
-import { AssistantPage } from '@/modules/personal-agent';
+import { AssistantPage, type useAssistantSession } from '@/modules/personal-agent';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
-import type { SessionEstablishedContext, SessionNavigationOptions,ProjectWorkspaceShellProps } from '@/shared/types';
+import type {
+  AppTab,
+  SessionEstablishedContext,
+  SessionNavigationOptions,
+  ProjectWorkspaceShellProps,
+} from '@/shared/types';
 import WorkspaceMain from '@/modules/project-workspace/WorkspaceMain';
 
 /** Rendered by ProjectWorkspaceShell to bind this module's project state to WorkspaceMain. */
 function ProjectMainRegion({
+  assistant,
   isMobile,
   ws,
   sendMessage,
   navigate,
-}: ProjectWorkspaceShellProps) {
+}: ProjectWorkspaceShellProps & { assistant?: ReturnType<typeof useAssistantSession> }) {
   const location = useLocation();
   const isSchedules = Boolean(useMatch('/schedules'));
-  const isAssistant = Boolean(useMatch('/assistant/*'));
+  const conversation = Boolean(useMatch('/assistant'));
+  // The embedded workspace opens on chat independently of the last project tab.
+  const [assistantTab, setAssistantTab] = useState<AppTab>('chat');
   const {
     selectedProject,
     selectedSession,
@@ -39,25 +47,24 @@ function ProjectMainRegion({
     setSidebarOpen(true);
   }, [setSidebarOpen]);
 
-  const handleNavigateToSession = useCallback((
-    targetSessionId: string,
-    options?: SessionNavigationOptions,
-  ) => {
-    navigate(`/session/${targetSessionId}`, { replace: Boolean(options?.replace) });
-  }, [navigate]);
+  const handleNavigateToSession = useCallback(
+    (targetSessionId: string, options?: SessionNavigationOptions) => {
+      if (assistant?.id === targetSessionId) return;
+      navigate(`/session/${targetSessionId}`, { replace: Boolean(options?.replace) });
+    },
+    [assistant?.id, navigate],
+  );
 
-  const handleSessionEstablished = useCallback((
-    targetSessionId: string,
-    context: SessionEstablishedContext,
-  ) => {
-    registerOptimisticSession({ sessionId: targetSessionId, ...context });
-  }, [registerOptimisticSession]);
+  const handleSessionEstablished = useCallback(
+    (targetSessionId: string, context: SessionEstablishedContext) => {
+      registerOptimisticSession({ sessionId: targetSessionId, ...context });
+    },
+    [registerOptimisticSession],
+  );
 
   const handleProjectsRefresh = useCallback(() => {
     void refreshProjectsSilently();
   }, [refreshProjectsSilently]);
-
-  if (isAssistant) return <AssistantPage mobileMenu={isMobile ? <MobileMenuButton onMenuClick={handleOpenSidebar} /> : undefined}/>;
 
   if (isSchedules) {
     return (
@@ -68,12 +75,13 @@ function ProjectMainRegion({
     );
   }
 
-  return (
+  const workspace = (
     <WorkspaceMain
       selectedProject={selectedProject}
       selectedSession={selectedSession}
-      activeTab={activeTab}
-      setActiveTab={setActiveTab}
+      isVisible={!assistant || (conversation && assistant.ready)}
+      activeTab={assistant ? assistantTab : activeTab}
+      setActiveTab={assistant ? setAssistantTab : setActiveTab}
       ws={ws}
       sendMessage={sendMessage}
       isMobile={isMobile}
@@ -88,6 +96,28 @@ function ProjectMainRegion({
       onProjectsRefresh={handleProjectsRefresh}
       onRenameSession={renameSession}
     />
+  );
+  if (!assistant) return workspace;
+  const hasSession = Boolean(
+    assistant.id &&
+      selectedSession?.id === assistant.id &&
+      selectedProject &&
+      selectedProject.projectId === selectedSession.__projectId,
+  );
+  const ready = hasSession && assistant.ready;
+  // The native workspace provides its own mobile sidebar button when visible.
+  const showMenu = isMobile && !(conversation && ready);
+  return (
+    <AssistantPage mobileMenu={showMenu && <MobileMenuButton onMenuClick={handleOpenSidebar} />}>
+      {hasSession && <div className={ready ? 'h-full' : 'hidden'}>{workspace}</div>}
+      {assistant.error ? (
+        <div role="alert">
+          {assistant.error} <button onClick={assistant.retry}>重试</button>
+        </div>
+      ) : (
+        !ready && <p role="status">正在打开助理会话…</p>
+      )}
+    </AssistantPage>
   );
 }
 
