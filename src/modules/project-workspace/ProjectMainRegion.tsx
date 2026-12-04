@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { Bot, CircleAlert } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
 import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
@@ -114,12 +115,29 @@ function ProjectMainRegion({
           <div className={ready ? 'h-full' : 'hidden'}>{workspace}</div>
         </AssistantExecutionContext.Provider>
       )}
-      {assistant.error ? (
-        <div role="alert">
-          {assistant.error} <button onClick={assistant.retry}>{t('common:buttons.retry')}</button>
+      {!ready && (
+        <div className="flex h-full flex-col items-center justify-center gap-4 px-6 pb-[8vh] text-center">
+          {assistant.error ? (
+            <div role="alert" className="flex max-w-sm flex-col items-center gap-3">
+              <CircleAlert aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">{assistant.error}</p>
+              <button
+                onClick={assistant.retry}
+                className="rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {t('common:buttons.retry')}
+              </button>
+            </div>
+          ) : (
+            <div role="status" className="flex flex-col items-center gap-4 motion-safe:animate-[settings-fade-in_180ms_ease-out_150ms_both]">
+              <span aria-hidden="true" className="relative grid h-14 w-14 place-items-center rounded-full bg-primary/5 text-primary">
+                <span className="absolute inset-0 rounded-full border-2 border-primary/10 border-t-primary/70 motion-safe:animate-[spin_1.6s_linear_infinite]" />
+                <Bot className="h-6 w-6" strokeWidth={1.6} />
+              </span>
+              <span className="text-sm font-medium text-muted-foreground">{t('openConversation')}</span>
+            </div>
+          )}
         </div>
-      ) : (
-        !ready && <p role="status">{t('openConversation')}</p>
       )}
     </AssistantPage>
   );
