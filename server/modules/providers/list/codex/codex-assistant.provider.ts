@@ -1,4 +1,4 @@
-import { activeAssistantBinding } from '@/modules/database/index.js';
+import { activeAssistantBinding, assistantStrings } from '@/modules/database/index.js';
 
 import type { AnyRecord } from '@/shared/types.js';
 import { assistantInstructions } from '../../assistant-instructions.js';
@@ -15,7 +15,7 @@ export class CodexAssistantHost {
 
   private async mcp(method: string, params: AnyRecord = {}) {
     if (this.binding.task || !this.binding.capability)
-      throw new Error('Task sessions have no assistant tools.');
+      throw new Error(assistantStrings(this.binding.owner).taskToolsDenied);
     const response = await fetch(
       'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp',
       {
@@ -26,9 +26,9 @@ export class CodexAssistantHost {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       },
     );
-    if (!response.ok) throw new Error('CloudCLI task tools are unavailable.');
+    if (!response.ok) throw new Error(assistantStrings(this.binding.owner).toolsOffline);
     const reply = (await response.json()) as { error?: unknown; result?: AnyRecord };
-    if (reply.error || !reply.result) throw new Error('CloudCLI task tool request failed.');
+    if (reply.error || !reply.result) throw new Error(assistantStrings(this.binding.owner).toolFailed);
     return reply.result;
   }
 
@@ -81,7 +81,7 @@ export class CodexAssistantHost {
   }
 
   async toolCall(params: AnyRecord) {
-    if (!params.tool?.startsWith('assistant_')) throw new Error('Unknown assistant tool.');
+    if (!params.tool?.startsWith('assistant_')) throw new Error(assistantStrings(this.binding.owner).unknownTool);
     const result = await this.mcp('tools/call', {
       name: params.tool.slice('assistant_'.length),
       arguments: params.arguments,

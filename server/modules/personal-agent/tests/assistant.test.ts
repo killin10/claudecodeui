@@ -4,10 +4,11 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, test } from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { assistantStrings, closeConnection, getConnection, initializeDatabase, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
 import { agentService, command } from '../agent.service.js';
+import { AssistantError } from '../agent-i18n.js';
 import { settle } from '../agent-results.js';
 import { agentResources } from '../agent-resources.js';
 import type { AgentExecution, AgentRun } from '../../../../shared/personal-agent.js';
@@ -25,6 +26,17 @@ before(async () => {
 after(async () => {
   closeConnection();
   await rm(root, { recursive: true, force: true });
+});
+
+test('system messages use the owner’s current language and fall back for unknown preferences', (t) => {
+  t.after(() => userPreferencesDb.savePreferences(1, { userLanguage: undefined }));
+  userPreferencesDb.savePreferences(1, { userLanguage: 'zh-TW' });
+  assert.equal(assistantStrings(1).title, '我的助理');
+  const error = new AssistantError('invalidField', 400, { name: 'memory', max: 16000 });
+  assert.match(error.messageFor(1), /記憶.*16000/);
+  assert.match(error.messageFor(2), /Saved memories.*16000/);
+  userPreferencesDb.savePreferences(1, { userLanguage: 'unknown' });
+  assert.equal(assistantStrings(1).title, 'My assistant');
 });
 
 test('a main conversation previews only its running submission and replaces repeated text parts', async (t) => {
@@ -189,7 +201,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   const sessionId = 'bound-native-chat';
   sessionsDb.createAppSession(sessionId, 'opencode', directory);
   db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(sessionId, id);
-  assert.deepEqual(await openAssistantSession(1), { sessionId, execution: execution('test-chat-model') });
+  assert.deepEqual(await openAssistantSession(1), { sessionId, execution: execution('test-chat-model'), initialTitle: undefined });
   assert.equal(canAccessAssistantSession(sessionId, 2), false);
   const writer = { userId: 1, send() {} };
   await assert.rejects(runAssistantChat(sessionId, 2, 'private', writer, async () => {}));

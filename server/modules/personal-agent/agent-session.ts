@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 
-import { dispatchIdentity, getConnection, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
+import { assistantStrings, dispatchIdentity, getConnection, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
 import { providerModelsService, openCodeHistoryExists } from '@/modules/providers/index.js';
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
@@ -12,6 +12,11 @@ import type { AgentExecution } from '../../../shared/personal-agent.js';
 import { agentService } from './agent.service.js';
 import { agentResources } from './agent-resources.js';
 
+function initialSessionTitle(owner: number, bindingId: string): string | undefined {
+  const receipt = sessionControlDb.receipt(owner, 'create', 'assistant.' + bindingId);
+  return receipt ? JSON.parse(receipt.response).title : undefined;
+}
+
 /** Worker and interactive entry share an idempotent allocation per assistant binding. */
 export async function ensureBindingSession(owner: number, id: string) {
   const db = getConnection();
@@ -20,14 +25,17 @@ export async function ensureBindingSession(owner: number, id: string) {
     .get(owner, id) as AgentExecution & { directory: string; session: string; task: string };
   if (binding.session) return binding.session;
   await mkdir(binding.directory, { recursive: true, mode: 0o700 });
+  const token = 'assistant.' + id;
+  // A retry must use the original creation title even if the owner has since changed languages.
+  const title = initialSessionTitle(owner, id) ?? assistantStrings(owner)[binding.task ? 'taskSession' : 'title'];
   const created = await sessionControlService.create(owner, {
     provider: binding.provider,
     effort: binding.effort || undefined,
     model: binding.model || undefined,
     projectPath: binding.directory,
-    title: binding.task ? 'Assistant task' : '我的助理',
+    title,
     permissionMode: 'default',
-    clientToken: 'assistant.' + id,
+    clientToken: token,
   });
   db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(created.sessionId, id);
   return created.sessionId;
@@ -69,7 +77,8 @@ export async function openAssistantSession(owner: number) {
   const row = sessionsDb.getSessionById(sessionId);
   if (row && (row.effort || '') !== selection.effort)
     sessionsDb.setSessionEffort(sessionId, selection.effort);
-  return { sessionId, execution: selection };
+  // Preserve user renames while allowing the workspace to translate the generated session title live.
+  return { sessionId, execution: selection, initialTitle: initialSessionTitle(owner, id) };
 }
 
 /** Records a native chat turn under the owning assistant and scopes MCP access to its running submission. */
@@ -84,7 +93,7 @@ export async function runAssistantChat(
   const submitted = dispatchIdentity.getStore();
   const existing = submitted ? sessionControlDb.get(submitted, owner) : null;
   if (submitted && (existing?.sessionId !== sessionId || existing.state !== 'running')) {
-    throw new Error('Invalid assistant submission.');
+    throw new Error(assistantStrings(owner).badSubmission);
   }
   if (existing) {
     const snapshot = db
@@ -97,10 +106,10 @@ export async function runAssistantChat(
   const binding = db
     .prepare("SELECT id,provider,model FROM agent_bindings WHERE session=? AND owner=? AND task=''")
     .get(sessionId, owner) as (AgentExecution & { id: string }) | undefined;
-  if (!binding) throw new Error('This assistant session cannot be used by this account.');
+  if (!binding) throw new Error(assistantStrings(owner).denied);
   const selection = await defaultExecution(owner);
   if (selection.provider !== binding.provider || selection.model !== binding.model)
-    throw new Error('助理的默认执行器或模型已变更，请重新打开「我的助理」后发送。');
+    throw new Error(assistantStrings(owner).defaultsChanged);
   const { model, provider, effort } = selection;
   const now = new Date().toISOString();
   const row: SessionSubmission = existing ?? {

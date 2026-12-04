@@ -1,5 +1,7 @@
 import type { OpenCodeClient } from '@opencode/client';
 
+import { assistantStrings } from '@/modules/database/index.js';
+
 import { assistantInstructions } from '../../assistant-instructions.js';
 
 /** OpenCode launches a private host for each assistant run. Its tool policy and capability expire with that run. */
@@ -51,11 +53,11 @@ export async function verifyAssistantHost(
   client: OpenCodeClient,
   directory: string,
   agent: string | undefined,
-  binding: { task: string; capability: string },
+  binding: { owner: number; task: string; capability: string },
   signal: AbortSignal,
 ) {
   if (agent !== 'cloudcli-assistant')
-    throw new Error('OpenCode did not activate the restricted assistant agent.');
+    throw new Error(assistantStrings(binding.owner).restrictedAgent);
   if (binding.task) return;
   // V2 creates its native MCP registry lazily during prompt execution. Check its effective config
   // and exercise the scoped endpoint before sending; the model uses the native transport afterwards.
@@ -69,7 +71,7 @@ export async function verifyAssistantHost(
     .at(-1);
   const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
   if (server?.type !== 'remote' || server.url !== url)
-    throw new Error('The assistant task server is missing from the native configuration.');
+    throw new Error(assistantStrings(binding.owner).taskServer);
   const response = await fetch(url, {
     method: 'POST',
     redirect: 'error',
@@ -79,6 +81,6 @@ export async function verifyAssistantHost(
   });
   const reply = (await response.json()) as { result?: { tools?: unknown[] } };
   if (!response.ok || reply.result?.tools?.length !== 5) {
-    throw new Error('CloudCLI task tools could not connect.');
+    throw new Error(assistantStrings(binding.owner).toolsOffline);
   }
 }

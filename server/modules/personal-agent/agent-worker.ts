@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 
-import { getConnection, sessionsDb } from '@/modules/database/index.js';
+import { assistantStrings, getConnection, sessionsDb } from '@/modules/database/index.js';
 import { openCodeHistoryExists, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 
 import type { AgentRun } from '../../../shared/personal-agent.js';
 
+import { AssistantError } from './agent-i18n.js';
 import { ensureBindingSession } from './agent-session.js';
 import { agentService } from './agent.service.js';
 import { assistantText, settle } from './agent-results.js';
@@ -50,7 +51,7 @@ function claim(run: AgentRun) {
 }
 
 async function submit(run: AgentRun) {
-  if (run.input.length > 1000000) throw new Error('本轮文本超过 100 万字符，请减少引用资料。');
+  if (run.input.length > 1000000) throw new AssistantError('inputLimit');
   const binding = db().prepare('SELECT session FROM agent_bindings WHERE id=?').get(run.binding) as {
     session: string;
   };
@@ -88,7 +89,7 @@ async function quiescent({ session, provider }: AgentRun, stop: boolean) {
   if (stop) {
     for (const task of running.tasks ?? []) {
       if (!(await providerRuntimeService.stopBackgroundTask(provider, session, task.taskId)))
-        throw new Error('Could not verify background cancellation.');
+        throw new AssistantError('cancelUnverified');
     }
   }
   return false;
@@ -97,7 +98,7 @@ async function quiescent({ session, provider }: AgentRun, stop: boolean) {
 async function processRun(run: AgentRun) {
   const stop = Boolean(run.task && agentService.task(run.owner, run.task).status === 'stopping');
   if (!run.submission) {
-    if (stop) settle(run, 'cancelled', '已停止');
+    if (stop) settle(run, 'cancelled', assistantStrings(run.owner).stopped);
     else await submit(run);
     return;
   }
@@ -107,10 +108,13 @@ async function processRun(run: AgentRun) {
     return;
   }
   if (!(await quiescent(run, stop))) return;
-  if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? '需要核实运行记录。');
-  else if (stop) settle(run, 'cancelled', '已停止');
+  if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? assistantStrings(run.owner).reviewRun);
+  else if (stop) settle(run, 'cancelled', assistantStrings(run.owner).stopped);
   else if (row.state === 'succeeded') settle(run, row.state, assistantText(row.result));
-  else settle(run, row.state, row.error ?? row.state);
+  else {
+    const fallback = row.state === 'cancelled' ? 'cancelled' : 'failed';
+    settle(run, row.state, row.error ?? assistantStrings(run.owner)[fallback]);
+  }
 }
 
 function tick() {
@@ -124,7 +128,8 @@ function tick() {
         settle(
           run,
           stopping ? 'interrupted' : 'failed',
-          error instanceof Error ? error.message : 'Execution failed.',
+          error instanceof AssistantError ? error.messageFor(run.owner) :
+            error instanceof Error ? error.message : assistantStrings(run.owner).failed,
         );
       })
       .finally(() => busy.delete(run.id));

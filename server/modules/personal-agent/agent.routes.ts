@@ -1,10 +1,12 @@
 import express from 'express';
 
+import { assistantStrings } from '@/modules/database/index.js';
 import { providerModelsService } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
 
+import { AssistantError } from './agent-i18n.js';
 import { agentService, bounded, command, parseExecution } from './agent.service.js';
 import { defaultExecution, openAssistantSession } from './agent-session.js';
 import { getAgentConversation } from './agent-conversation.js';
@@ -17,12 +19,12 @@ export function agentRouter() {
     if (value === undefined) return fallback;
     const parsed = Number(value);
     if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > maximum)
-      throw new AppError('Invalid page range.', { statusCode: 400 });
+      throw new AssistantError('badRange', 400);
     return parsed;
   };
   const owner = (req: express.Request) => {
     const id = (req as express.Request & { user?: { id: number } }).user?.id;
-    if (!Number.isSafeInteger(id)) throw new AppError('Login required.', { statusCode: 401 });
+    if (!Number.isSafeInteger(id)) throw new AssistantError('loginRequired', 401);
     return id!;
   };
   const mutate = (req: express.Request, apply: () => unknown) =>
@@ -112,7 +114,7 @@ export function agentRouter() {
     const artifact = agentService
       .detail(owner(req), String(req.params.id))
       .artifacts.find((item) => item.id === req.params.artifactId);
-    if (!artifact) throw new AppError('Artifact not found.', { statusCode: 404 });
+    if (!artifact) throw new AssistantError('missingArtifactId', 404);
     res.json(artifact);
   });
   router.post('/tasks/:id/replies', (req, res) =>
@@ -137,5 +139,14 @@ export function agentRouter() {
       res.json(mutate(req, () => agentService.change(user, task, input)));
     }),
   );
+  router.use((error: unknown, req: express.Request, _res: express.Response, next: express.NextFunction) => {
+    if (error instanceof AppError) {
+      const userId = (req as express.Request & { user?: { id: number } }).user?.id;
+      if (error instanceof AssistantError) error.message = error.messageFor(userId);
+      else if (error.code === 'INVALID_MODEL') error.message = assistantStrings(userId).invalidModel;
+      else if (error.code === 'INVALID_EFFORT') error.message = assistantStrings(userId).invalidEffort;
+    }
+    next(error);
+  });
   return router;
 }

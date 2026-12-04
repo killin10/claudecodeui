@@ -12,7 +12,7 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     id: string;
     ready: boolean;
     error: string;
-    execution?: AgentExecution;
+    execution?: AgentExecution & { initialTitle?: string };
   }>({ id: '', ready: false, error: '' });
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
@@ -22,9 +22,9 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     );
     if (!open) return;
     let current = true;
-    void assistantApi<{ sessionId: string; execution: AgentExecution }>('/session', {})
-      .then(({ sessionId, execution }) => {
-        if (current) setBinding({ id: sessionId, execution, ready: true, error: '' });
+    void assistantApi<{ sessionId: string; execution: AgentExecution; initialTitle?: string }>('/session', {})
+      .then(({ sessionId, execution, initialTitle }) => {
+        if (current) setBinding({ id: sessionId, execution: { ...execution, initialTitle }, ready: true, error: '' });
       })
       .catch((cause: Error) => {
         if (current) setBinding((previous) => ({ ...previous, error: cause.message }));

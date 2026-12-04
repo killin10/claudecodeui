@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import { getConnection } from '@/modules/database/index.js';
+import { assistantStrings, getConnection } from '@/modules/database/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 import type { AgentRun, AgentStatus } from '../../../shared/personal-agent.js';
 
+import { AssistantError } from './agent-i18n.js';
 import { agentService, bounded } from './agent.service.js';
 
 const db = getConnection;
@@ -22,29 +23,34 @@ export function collectAssistantText(events: NormalizedMessage[]) {
 /** The worker requires complete, nonempty text before persisting a final answer. */
 export function assistantText(events: NormalizedMessage[]) {
   if (events.some((item) => item.kind === 'history_truncated'))
-    throw new Error('Execution output was truncated.');
+    throw new AssistantError('truncated');
   return bounded(collectAssistantText(events), 'assistant output', 180000);
 }
 
 function archive(run: AgentRun, output: string): { status: AgentStatus; summary: string; question: string } {
-  const result = JSON.parse(output.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, ''));
+  let result;
+  try {
+    result = JSON.parse(output.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, ''));
+  } catch {
+    throw new AssistantError('invalidResult');
+  }
   if (
-    !['waiting', 'completed'].includes(result.outcome) ||
+    !result || !['waiting', 'completed'].includes(result.outcome) ||
     !Array.isArray(result.artifacts) ||
     result.artifacts.length > 10
   ) {
-    throw new Error('Invalid task result format.');
+    throw new AssistantError('invalidResult');
   }
   const summary = bounded(result.summary, 'summary', 8000);
   if (result.outcome === 'completed' && !result.artifacts.length)
-    throw new Error('Completed result has no artifact.');
+    throw new AssistantError('missingArtifact');
   const current = agentService.task(run.owner, run.task);
   const input = JSON.parse(run.input);
   const approved =
     (current.approval === 0 && input.task.approval === 0) ||
     (Boolean(input.approvalQuestion) && result.approvalDecision === 'approved');
   const waiting = result.outcome === 'waiting' || !approved;
-  const question = waiting ? bounded(result.question || '请确认草稿或补充修改意见。', 'question', 8000) : '';
+  const question = waiting ? bounded(result.question || assistantStrings(run.owner).reviewDraft, 'question', 8000) : '';
   for (const entry of result.artifacts) {
     const title = bounded(entry.title, 'artifact title', 300);
     const body = bounded(entry.body, 'artifact', 120000);

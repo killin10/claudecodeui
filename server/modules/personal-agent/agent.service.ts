@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { getConnection, getDatabasePath } from '@/modules/database/index.js';
-import { AppError } from '@/shared/utils.js';
 
+import type { AssistantTextKey } from '../../../shared/i18n/personal-agent/index.js';
 import { assistantProviders } from '../../../shared/personal-agent.js';
 import type {
   AgentArtifact,
@@ -14,6 +14,7 @@ import type {
   AgentTask,
 } from '../../../shared/personal-agent.js';
 
+import { AssistantError } from './agent-i18n.js';
 import { agentResources } from './agent-resources.js';
 
 const defaults: AgentSettings = {
@@ -26,15 +27,15 @@ const defaults: AgentSettings = {
 };
 const db = getConnection;
 
-function invalid(message: string, statusCode = 400): never {
-  throw new AppError(message, { statusCode, code: 'AGENT_' + statusCode });
+function invalid(key: AssistantTextKey, statusCode = 400): never {
+  throw new AssistantError(key, statusCode);
 }
 
 /** Transport and tool schemas both enforce bounded plain text. */
 export function bounded(value: unknown, name: string, max = 50000, optional = false): string {
   if (value == null && optional) return '';
   if (typeof value !== 'string' || value.length > max || (!optional && !value.trim())) {
-    invalid('Invalid ' + name + ' (maximum ' + max + ' characters).');
+    throw new AssistantError('invalidField', 400, { name, max });
   }
   return value.trim();
 }
@@ -43,7 +44,7 @@ export function bounded(value: unknown, name: string, max = 50000, optional = fa
 export function parseExecution(input: Record<string, unknown>, previous: AgentExecution): AgentExecution {
   const provider = input.provider ?? previous.provider;
   if (typeof provider !== 'string' || !Object.hasOwn(assistantProviders, provider))
-    invalid('Unsupported assistant executor.');
+    invalid('unsupported');
   const model = bounded(
     input.model ?? (provider === previous.provider ? previous.model : ''),
     'model',
@@ -67,7 +68,7 @@ export function command<T>(owner: number, key: string, args: unknown, apply: () 
       .get(owner, key) as { fingerprint: string; result: string } | undefined;
     if (prior) {
       if (prior.fingerprint !== fingerprint)
-        invalid('Request already accepted with different arguments.', 409);
+        invalid('replayMismatch', 409);
       return JSON.parse(prior.result) as T;
     }
     const result = apply();
@@ -89,7 +90,7 @@ function task(owner: number, id: string): AgentTask {
   const row = db().prepare('SELECT * FROM agent_tasks WHERE id=? AND owner=?').get(id, owner) as
     | AgentTask
     | undefined;
-  return row ?? invalid('Task not found.', 404);
+  return row ?? invalid('taskMissing', 404);
 }
 
 function messages(owner: number, id = '', before = Number.MAX_SAFE_INTEGER, limit = 200) {
@@ -173,7 +174,7 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
   const timestamp = (key: string, fallback: number) => {
     if (!filters[key]) return fallback;
     const value = Date.parse(bounded(filters[key], key, 48));
-    return Number.isFinite(value) ? value : invalid('Invalid ' + key);
+    return Number.isFinite(value) ? value : invalid('invalidDate');
   };
   return db()
     .prepare(
@@ -207,7 +208,7 @@ function detail(owner: number, id: string): AgentDetail {
 
 function checkRevision(owner: number, id: string, revision: unknown) {
   const item = task(owner, id);
-  if (item.revision !== revision) invalid('Task changed. Review the latest version and send again.', 409);
+  if (item.revision !== revision) invalid('taskChanged', 409);
   return item;
 }
 
@@ -251,7 +252,7 @@ export const agentService = {
     const title = bounded(args.title, 'title', 200);
     const requirement = bounded(args.requirement, 'requirement');
     const criteria = bounded(args.criteria, 'criteria', 8000);
-    if (typeof args.requiresApproval !== 'boolean') invalid('Specify requiresApproval.');
+    if (typeof args.requiresApproval !== 'boolean') invalid('requiresApproval');
     db()
       .prepare(
         `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort) VALUES (?,?,?,?,?,?,?,?,?,?)`,
@@ -276,14 +277,14 @@ export const agentService = {
   reply(owner: number, id: string, input: Record<string, unknown>) {
     const item = checkRevision(owner, id, input.revision);
     if (['completed', 'stopped', 'stopping'].includes(item.status))
-      invalid('Task is closed or stopping.', 409);
+      invalid('taskClosed', 409);
     if (input.questionId && input.questionId !== item.question)
-      invalid('This question has already been handled.', 409);
+      invalid('alreadyAnswered', 409);
     const body = bounded(input.body, 'body');
     const pendingDraft =
       item.question && db().prepare('SELECT 1 FROM agent_artifacts WHERE task=? LIMIT 1').get(id);
     if (input.approve === true) {
-      if (!pendingDraft || !item.approval) invalid('There is no pending draft to approve.', 409);
+      if (!pendingDraft || !item.approval) invalid('noDraft', 409);
       db().prepare('UPDATE agent_tasks SET approval=0 WHERE id=?').run(id);
     }
     addMessage(owner, id, 'user', body);
@@ -303,7 +304,7 @@ export const agentService = {
   },
   change(owner: number, id: string, input: Record<string, unknown>) {
     const item = checkRevision(owner, id, input.revision);
-    if (item.status === 'stopping') invalid('Wait for the active run to stop.', 409);
+    if (item.status === 'stopping') invalid('waitStop', 409);
     const action = input.action;
     if (action === 'model' || action === 'execution') {
       const { provider, model, effort } = parseExecution(input, item);
@@ -331,7 +332,7 @@ export const agentService = {
       status = active ? 'stopping' : action === 'end' ? 'completed' : 'stopped';
       if (active && action === 'end')
         db().prepare("UPDATE agent_runs SET error='end_requested' WHERE task=? AND state='active'").run(id);
-    } else return invalid('Action unavailable for the current task state.', 409);
+    } else return invalid('actionUnavailable', 409);
     db()
       .prepare('UPDATE agent_tasks SET status=?,revision=revision+1,updated=? WHERE id=?')
       .run(status, Date.now(), id);
