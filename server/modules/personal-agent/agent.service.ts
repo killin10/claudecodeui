@@ -222,7 +222,11 @@ function detail(owner: number, id: string): AgentDetail {
     .all(owner, id) as AgentDetail['runs'];
   const event = db().prepare(`SELECT id FROM agent_messages WHERE owner=? AND card=? AND eventTime>0
     ORDER BY (role='question' AND eventRun=?) DESC,id DESC LIMIT 1`).get(owner, id, item.questionId) as { id: number } | undefined;
-  return { conversationEvent: event?.id, task: item, messages: messages(owner, id), artifacts, runs };
+  // Progress and delivery already have task-local summaries. Questions are posted to the main conversation.
+  const questions = db().prepare(`SELECT id,task,role,body,card FROM agent_messages
+    WHERE owner=? AND card=? AND role='question' AND eventTime>0 ORDER BY id DESC LIMIT 200`)
+    .all(owner, id) as AgentMessage[];
+  return { conversationEvent: event?.id, task: item, messages: messages(owner, id), questions, artifacts, runs };
 }
 
 function checkRevision(owner: number, id: string, revision: unknown) {

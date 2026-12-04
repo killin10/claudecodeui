@@ -44,6 +44,7 @@ export type AgentRun = AgentExecution & {
 };
 export type AgentDetail = {
   conversationEvent?: number;
+  questions?: AgentMessage[];
   task: AgentTask;
   messages: AgentMessage[];
   artifacts: AgentArtifact[];
