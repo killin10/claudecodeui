@@ -10,6 +10,7 @@ import { AssistantError } from './agent-i18n.js';
 import { agentService, bounded, command, parseExecution } from './agent.service.js';
 import { defaultExecution, openAssistantSession } from './agent-session.js';
 import { getAgentConversation } from './agent-conversation.js';
+import { taskEvents } from './agent-events.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { agentResources } from './agent-resources.js';
 
@@ -40,6 +41,7 @@ export function agentRouter() {
       res.json(await providerModelsService.getProviderModels(provider));
     }),
   );
+  router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0))));
   router.get('/workspace', (req, res) => res.json(agentWorkspace.status(owner(req))));
   router.post('/workspace/preview', asyncHandler(async (req, res) =>
     res.json(await agentWorkspace.preview(owner(req), req.body.target))));

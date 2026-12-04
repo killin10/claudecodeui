@@ -333,3 +333,51 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(await fs.readFile(path.join(second,'.cloudcli-assistant/profile.md'),'utf8'),'hello');
   assert.equal(await read('copied.md'),'old notes');
 });
+
+test('an obsolete Codex tool schema rotates once and preserves the old binding', () => {
+  const selection = { ...execution('codex-tools'), provider: 'codex' as const };
+  const old = agentService.binding(1, '', selection);
+  getConnection().prepare('UPDATE agent_bindings SET legacyTools=1 WHERE id=?').run(old);
+  const fresh = agentService.binding(1, '', selection);
+  assert.notEqual(fresh, old);
+  assert.equal(agentService.binding(1, '', selection), fresh);
+  assert.ok(getConnection().prepare('SELECT id FROM agent_bindings WHERE id=?').get(old));
+});
+
+test('task questions survive supplements, validate references, and deliver a text-only answer once', async () => {
+  const { taskEvents, referencedEvent, taskContext } = await import('../agent-events.js');
+  const db = getConnection();
+  const item = agentService.create(1, execution('events'), {
+    title: 'Delivery', requirement: 'Find a fact', criteria: 'Answer in chat', requiresApproval: false,
+  });
+  const claim = () => db.prepare("UPDATE agent_runs SET state='active' WHERE id=(SELECT id FROM agent_runs WHERE task=? AND state='queued' ORDER BY rowid LIMIT 1) RETURNING *")
+    .get(item.id) as AgentRun;
+  const waiting = JSON.stringify({ outcome: 'waiting', question: 'Which version?', summary: 'Need version', artifacts: [] });
+  const first = claim();
+  settle(first, 'succeeded', waiting);
+  const pending = agentService.task(1, item.id);
+  const question = taskEvents(1, 0).find(event => event.task === item.id)!;
+  assert.equal(question.run, pending.questionId);
+  assert.equal(question.body, pending.question);
+  const quote = '[Delivery](/assistant#assistant-event-' + question.id + ') keep it';
+  assert.equal(referencedEvent(1, quote)?.reference, first.id);
+  assert.equal(referencedEvent(2, quote), undefined);
+  agentService.reply(1, item.id, { revision: pending.revision, body: 'Keep it short' });
+  assert.equal(agentService.task(1, item.id).questionId, first.id);
+  assert.ok(taskContext(1).questions.length);
+  const second = claim();
+  settle(second, 'succeeded', waiting);
+  const revised = agentService.task(1, item.id);
+  assert.notEqual(revised.questionId, first.id);
+  assert.throws(() => agentService.reply(1, item.id, { revision: revised.revision, questionId: first.id, body: 'v2' }));
+  agentService.reply(1, item.id, { revision: revised.revision, questionId: second.id, body: 'v2' });
+  const final = claim();
+  const output = 'Update sent.\n{"outcome":"completed","summary":"42","artifacts":[]}';
+  settle(final, 'succeeded', output);
+  settle(final, 'succeeded', output);
+  assert.equal(agentService.task(1, item.id).status, 'completed');
+  const deliveries = taskEvents(1, question.id).filter(event => event.task === item.id && event.kind === 'delivery');
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].body, '42');
+  assert.deepEqual(taskEvents(2, 0), []);
+});

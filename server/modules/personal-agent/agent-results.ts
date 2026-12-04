@@ -5,6 +5,7 @@ import type { NormalizedMessage } from '@/shared/types.js';
 
 import type { AgentRun, AgentStatus } from '../../../shared/personal-agent.js';
 
+import { recordTaskEvent } from './agent-events.js';
 import { AssistantError } from './agent-i18n.js';
 import { agentService, bounded } from './agent.service.js';
 
@@ -33,14 +34,17 @@ export function assistantText(events: NormalizedMessage[], taskResult = false) {
   // Tool-using turns can announce a file read before returning the structured deliverable.
   // Only the final native assistant part can supersede the combined output as a result.
   const final = parts.at(-1)?.trim();
-  const output = taskResult && final && /^(?:```(?:json)?\s*)?\{/.test(final) ? final : parts.join('\n');
+  const output = taskResult && final ? final : parts.join('\n');
   return bounded(output, 'assistant output', 180000);
 }
 
 function archive(run: AgentRun, output: string): { status: AgentStatus; summary: string; question: string } {
   let result;
   try {
-    result = JSON.parse(output.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, ''));
+    // A provider may put a progress preamble ahead of its final JSON object.
+    const start = output.search(/^\s*\{/m);
+    if (start < 0) throw new Error('Missing result object');
+    result = JSON.parse(output.slice(start).replace(/\s*```\s*$/, ''));
   } catch {
     throw new AssistantError('invalidResult');
   }
@@ -52,8 +56,6 @@ function archive(run: AgentRun, output: string): { status: AgentStatus; summary:
     throw new AssistantError('invalidResult');
   }
   const summary = bounded(result.summary, 'summary', 8000);
-  if (result.outcome === 'completed' && !result.artifacts.length)
-    throw new AssistantError('missingArtifact');
   const current = agentService.task(run.owner, run.task);
   const input = JSON.parse(run.input);
   const approved =
@@ -97,16 +99,17 @@ export function settle(run: AgentRun, state: string, output: string) {
       ({ status, summary, question } = archive(run, output));
     }
     const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
-    if (queued && ok) {
-      status = 'queued';
-      question = '';
-    }
+    const outcome = status;
+    if (queued && ok && current.status !== 'stopping') status = 'queued';
     if (current.status === 'paused') status = 'paused';
     db()
       .prepare(
-        'UPDATE agent_tasks SET status=?,question=?,summary=?,updated=?,revision=revision+1 WHERE id=?',
+        'UPDATE agent_tasks SET status=?,question=?,questionId=?,summary=?,updated=?,revision=revision+1 WHERE id=?',
       )
-      .run(status, question, summary, Date.now(), run.task);
+      .run(status, question, question ? run.id : '', summary, Date.now(), run.task);
+    if (question) recordTaskEvent(run, 'question', question);
+    else if (outcome === 'completed' && !queued && current.status !== 'stopping') recordTaskEvent(run, 'delivery', summary);
+    else if (['failed', 'interrupted'].includes(outcome)) recordTaskEvent(run, 'issue', summary);
     agentService.addMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);
   })();
 }

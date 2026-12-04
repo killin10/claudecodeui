@@ -103,5 +103,11 @@
   "editDestination": "Изменить назначение",
   "sourceDirectories": "Исходные папки",
   "workspaceEntries": "Файлы и папки для копирования",
-  "renameConflicts": "Задайте новые имена совпадающим элементам"
+  "renameConflicts": "Задайте новые имена совпадающим элементам",
+  "inConversation": "Открыть в беседе",
+  "outputs": "Результаты",
+  "requirements": "Требования задачи",
+  "activity": "История действий",
+  "inProgress": "В работе",
+  "closedTasks": "Закрытые"
 }

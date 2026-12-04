@@ -54,6 +54,16 @@ CREATE TABLE IF NOT EXISTS agent_commands (
 export function initializePersonalAgent(db: Database) {
   db.transaction(() => {
     db.exec(PERSONAL_AGENT_SCHEMA);
+    const messageColumns = db.pragma('table_info(agent_messages)') as { name: string }[];
+    if (!messageColumns.some(column => column.name === 'eventRun')) {
+      db.exec(`ALTER TABLE agent_messages ADD COLUMN eventRun TEXT NOT NULL DEFAULT '';
+        ALTER TABLE agent_messages ADD COLUMN eventTime INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE agent_tasks ADD COLUMN questionId TEXT NOT NULL DEFAULT '';
+        UPDATE agent_tasks SET questionId=lower(hex(randomblob(16))) WHERE question<>'';
+        INSERT INTO agent_messages(owner,task,role,body,card,eventRun,eventTime)
+        SELECT owner,'','question',question,id,questionId,updated FROM agent_tasks WHERE question<>'';
+        CREATE INDEX agent_task_events ON agent_messages(owner,id) WHERE eventTime>0;`);
+    }
     for (const table of ['agent_tasks', 'agent_bindings']) {
       const columns = db.pragma('table_info(' + table + ')') as { name: string }[];
       if (!columns.some(column => column.name === 'cwd'))
@@ -84,6 +94,13 @@ export function initializePersonalAgent(db: Database) {
         db.exec('ALTER TABLE ' + table + " ADD COLUMN permissionMode TEXT NOT NULL DEFAULT 'default'");
       if (!columns.some(({ name }) => name === 'effort'))
         db.exec('ALTER TABLE ' + table + " ADD COLUMN effort TEXT NOT NULL DEFAULT ''");
+    }
+    const bindings = db.pragma('table_info(agent_bindings)') as { name: string }[];
+    if (!bindings.some(column => column.name === 'legacyTools')) {
+      // Codex persists dynamic tool schemas when it creates a native thread.
+      db.exec(`ALTER TABLE agent_bindings ADD COLUMN legacyTools INTEGER NOT NULL DEFAULT 0;
+        UPDATE agent_bindings SET legacyTools=1 WHERE provider='codex' AND session IN
+          (SELECT session_id FROM sessions WHERE provider_session_id <> '');`);
     }
   })();
 }

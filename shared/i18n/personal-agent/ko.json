@@ -103,5 +103,11 @@
   "editDestination": "대상 변경",
   "sourceDirectories": "원본 디렉터리",
   "workspaceEntries": "복사할 파일 및 폴더",
-  "renameConflicts": "이름이 겹치는 항목의 이름 변경"
+  "renameConflicts": "이름이 겹치는 항목의 이름 변경",
+  "inConversation": "대화에서 보기",
+  "outputs": "결과 및 산출물",
+  "requirements": "작업 요구사항",
+  "activity": "활동 기록",
+  "inProgress": "진행 중",
+  "closedTasks": "종료됨"
 }

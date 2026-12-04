@@ -103,5 +103,11 @@
   "editDestination": "Ubah tujuan",
   "sourceDirectories": "Direktori sumber",
   "workspaceEntries": "Berkas dan folder yang akan disalin",
-  "renameConflicts": "Ubah nama item yang bentrok"
+  "renameConflicts": "Ubah nama item yang bentrok",
+  "inConversation": "Lihat di percakapan",
+  "outputs": "Hasil",
+  "requirements": "Persyaratan tugas",
+  "activity": "Aktivitas",
+  "inProgress": "Berlangsung",
+  "closedTasks": "Selesai"
 }

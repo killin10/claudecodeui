@@ -103,5 +103,11 @@
   "editDestination": "Ziel ändern",
   "sourceDirectories": "Quellverzeichnisse",
   "workspaceEntries": "Zu kopierende Dateien und Ordner",
-  "renameConflicts": "Namenskonflikte durch Umbenennen lösen"
+  "renameConflicts": "Namenskonflikte durch Umbenennen lösen",
+  "inConversation": "Im Gespräch öffnen",
+  "outputs": "Ergebnisse",
+  "requirements": "Aufgabenanforderungen",
+  "activity": "Verlauf",
+  "inProgress": "In Arbeit",
+  "closedTasks": "Abgeschlossen"
 }

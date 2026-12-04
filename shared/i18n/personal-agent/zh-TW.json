@@ -103,5 +103,11 @@
   "editDestination": "返回修改",
   "sourceDirectories": "查看來源目錄",
   "workspaceEntries": "查看待複製的檔案與資料夾",
-  "renameConflicts": "請為同名項目設定新名稱"
+  "renameConflicts": "請為同名項目設定新名稱",
+  "inConversation": "在對話中查看",
+  "outputs": "結果與產物",
+  "requirements": "任務要求",
+  "activity": "活動紀錄",
+  "inProgress": "進行中",
+  "closedTasks": "已結束"
 }

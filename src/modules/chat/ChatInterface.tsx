@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
+import { useTaskEvents } from '@/modules/personal-agent';
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
@@ -498,6 +499,23 @@ function ChatInterface({
             ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
           : t('messageTypes.claude');
 
+  const events = useTaskEvents();
+  const timeline = useMemo(() => {
+    if (!events.length) return visibleMessages;
+    const rows: ChatMessage[] = [];
+    let index = 0;
+    const pushEvent = () => {
+      const event = events[index++];
+      rows.push({ type: 'assistant', timestamp: event.time, content: event.body, assistantTaskEvent: event });
+    };
+    for (const message of visibleMessages) {
+      while (index < events.length && events[index].time <= new Date(message.timestamp).getTime()) pushEvent();
+      rows.push(message);
+    }
+    while (index < events.length) pushEvent();
+    return rows;
+  }, [events, visibleMessages]);
+
   if (!selectedProject) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -532,7 +550,7 @@ function ChatInterface({
               isLoadingSessionMessages={isLoadingSessionMessages}
               isProcessing={isProcessing}
               hasActivityIndicator={hasActivityIndicator}
-              chatMessages={chatMessages}
+              chatMessages={chatMessages.length ? chatMessages : timeline}
               selectedSession={selectedSession}
               currentSessionId={currentSessionId}
               provider={provider}
@@ -552,7 +570,7 @@ function ChatInterface({
               totalMessages={totalMessages}
               sessionMessagesCount={chatMessages.length}
               visibleMessageCount={visibleMessageCount}
-              visibleMessages={visibleMessages}
+              visibleMessages={timeline}
               loadEarlierMessages={loadEarlierMessages}
               revealMessage={revealMessage}
               backgroundTasks={sessionActivity?.tasks}

@@ -7,7 +7,6 @@ import { Bot, ChevronRight, ListChecks, MessageCircle, Settings2 } from 'lucide-
 
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
-import { AssistantComposer } from '@/modules/personal-agent/AssistantComposer';
 import { AssistantSettings, ExecutionSelect } from '@/modules/personal-agent/AssistantSettings';
 import { assistantProviders } from '@shared/personal-agent';
 import type {
@@ -42,7 +41,7 @@ function TaskLink({ task }: { task: AgentTask }) {
   return (
     <Link
       to={'/assistant/tasks/' + task.id}
-      className="my-2 flex items-center gap-3 rounded-xl border bg-card px-4 py-3 hover:border-primary/50"
+      className="flex items-center gap-3 px-3 py-3 hover:bg-muted/50"
     >
       <ListChecks className="shrink-0 text-muted-foreground" size={18} />
       <div className="min-w-0 flex-1">
@@ -52,6 +51,7 @@ function TaskLink({ task }: { task: AgentTask }) {
           {task.question || task.summary ? ' · ' + (task.question || task.summary) : ''}
         </p>
       </div>
+      <time className="shrink-0 text-xs text-muted-foreground">{new Date(task.updated).toLocaleDateString()}</time>
       <ChevronRight size={16} />
     </Link>
   );
@@ -98,11 +98,27 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
   }
   return (
     <>
-      <p className="text-sm text-muted-foreground">{t(statusKeys[task.status])}</p>
-      <h2 className="break-words text-xl font-semibold">{task.title}</h2>
-      <p className="whitespace-pre-wrap">{task.question || task.summary || task.requirement}</p>
+      <Link to="/assistant/tasks" className="text-sm text-muted-foreground hover:underline">‹ {t('common:tabs.tasks')}</Link>
+      <header className="space-y-1">
+        <h2 className="break-words text-xl font-semibold">{task.title}</h2>
+        <p className="text-sm text-muted-foreground">{t(statusKeys[task.status])} · {new Date(task.updated).toLocaleString()}</p>
+      </header>
+      {(task.question || task.summary) && (
+        <section className="space-y-2 rounded-lg border bg-muted/35 p-4">
+          <p className="whitespace-pre-wrap break-words">{task.question || task.summary}</p>
+          {detail.conversationEvent && <Link className="text-sm text-primary hover:underline"
+            to={'/assistant#assistant-event-' + detail.conversationEvent}>{t('inConversation')} →</Link>}
+        </section>
+      )}
+      {artifacts.length > 0 && <h3 className="font-medium">{t('outputs')}</h3>}
       {artifacts.map((artifact, index) => (
-        <details key={artifact.id} open={index === 0} className="rounded-xl border bg-card p-4">
+        <details id={'artifact-' + artifact.id} key={artifact.id} open={location.hash ? location.hash === '#artifact-' + artifact.id : index === 0}
+          ref={node => {
+            if (node && location.hash === '#' + node.id && !node.dataset.located) {
+              node.dataset.located = 'true';
+              node.scrollIntoView({ block: 'center' });
+            }
+          }} className="rounded-xl border bg-card p-4">
           <summary className="cursor-pointer font-medium">
             {artifact.title} · v{artifact.version}
           </summary>
@@ -114,11 +130,32 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
           </article>
         </details>
       ))}
-      <details>
-        <summary className="cursor-pointer text-sm">{t('history')}</summary>
+      <details className="border-t pt-3">
+        <summary className="cursor-pointer font-medium">{t('requirements')}</summary>
+        <p className="mt-2 whitespace-pre-wrap">{task.requirement}</p>
+        {task.criteria && <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{task.criteria}</p>}
+      </details>
+      <details className="border-t pt-3">
+        <summary className="cursor-pointer font-medium">{t('activity')}</summary>
         <div className="space-y-3 py-3 text-sm">
-          <p>{task.requirement}</p>
-          <p>{task.criteria}</p>
+          <TaskTranscript messages={detail.messages} />
+          {runs.map((run) => (
+            <div key={run.id}>
+              {t(runKeys[run.state] ?? run.state, { defaultValue: run.state })} · {assistantProviders[run.provider]} · {run.model || t('defaultModel')}
+              {run.effort && ' · ' + run.effort} · {t('chat:codex.modes.' + run.permissionMode)}{' '}
+              {run.session && (
+                <Link className="underline" to={'/session/' + run.session}>
+                  {t('openSession')}
+                </Link>
+              )}{' '}
+              {run.error === 'end_requested' ? t('stopping') : run.error}
+            </div>
+          ))}
+        </div>
+      </details>
+      <details className="border-t pt-3">
+        <summary className="cursor-pointer text-sm text-muted-foreground">{t('common:schedules.more')}</summary>
+        <div className="space-y-3 py-3 text-sm">
           <ExecutionSelect key={(draft ?? task).provider} value={draft ?? task} change={setDraft} />
           <label className="grid gap-1 text-sm">
             {t('workDirectory')}
@@ -133,18 +170,6 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
               {t('saveExecution')}
             </button>
           )}
-          {runs.map((run) => (
-            <div key={run.id}>
-              {t(runKeys[run.state] ?? run.state, { defaultValue: run.state })} · {assistantProviders[run.provider]} · {run.model || t('defaultModel')}
-              {run.effort && ' · ' + run.effort} · {t('chat:codex.modes.' + run.permissionMode)}{' '}
-              {run.session && (
-                <Link className="underline" to={'/session/' + run.session}>
-                  {t('openSession')}
-                </Link>
-              )}{' '}
-              {run.error === 'end_requested' ? t('stopping') : run.error}
-            </div>
-          ))}
           <div className="flex flex-wrap gap-3">
             {['waiting', 'running', 'queued'].includes(task.status) && (
               <button onClick={() => void change('pause')}>{t('pause')}</button>
@@ -157,13 +182,9 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
               <button onClick={() => void change('end')}>{t('end')}</button>
             )}
           </div>
-          <TaskTranscript messages={detail.messages} />
         </div>
       </details>
       {error && <p role="alert">{error}</p>}
-      {!['stopping', 'completed', 'stopped'].includes(task.status) && (
-        <AssistantComposer task={task} refresh={refresh} />
-      )}
     </>
   );
 }
@@ -224,6 +245,8 @@ function AssistantTasks() {
   const [detail, setDetail] = useState<AgentDetail>();
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
+  // Remember the selected list scope while polling updates.
+  const [scope, setScope] = useState('all');
   const ticket = useRef(0);
   const refresh = useCallback(async () => {
     const seq = ++ticket.current;
@@ -255,6 +278,13 @@ function AssistantTasks() {
       window.removeEventListener('focus', visible);
     };
   }, [refresh]);
+  const visibleTasks = tasks.filter(task => {
+    if (scope === 'all') return true;
+    const closed = task.status === 'completed' || task.status === 'stopped';
+    if (scope === 'closed') return closed;
+    if (scope === 'waiting') return Boolean(task.question) && !closed;
+    return !closed && !task.question;
+  });
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-5">
@@ -269,10 +299,20 @@ function AssistantTasks() {
           detail && <TaskView key={id} detail={detail} refresh={refresh} />
         ) : (
           <>
-            {!tasks.length && <p className="text-muted-foreground">{t('empty')}</p>}
-            {tasks.map((task) => (
+            <nav className="flex flex-wrap gap-1" aria-label={t('common:tabs.tasks')}>
+              {(['all', 'active', 'waiting', 'closed'] as const).map((value, index) => (
+                <button key={value} type="button" aria-pressed={scope === value} onClick={() => setScope(value)}
+                  className={'rounded-md px-3 py-1.5 text-sm ' + (scope === value ? 'bg-muted font-medium' : 'text-muted-foreground')}>
+                  {t(['common:schedules.filters.all', 'inProgress', 'waiting', 'closedTasks'][index])}
+                </button>
+              ))}
+            </nav>
+            <div className="divide-y rounded-lg border bg-card">
+            {!visibleTasks.length && <p className="text-muted-foreground">{t('empty')}</p>}
+            {visibleTasks.map((task) => (
               <TaskLink key={task.id} task={task} />
             ))}
+            </div>
           </>
         )}
       </div>

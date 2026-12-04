@@ -103,5 +103,11 @@
   "editDestination": "Změnit cíl",
   "sourceDirectories": "Zdrojové adresáře",
   "workspaceEntries": "Soubory a složky ke kopírování",
-  "renameConflicts": "Přejmenujte konfliktní položky"
+  "renameConflicts": "Přejmenujte konfliktní položky",
+  "inConversation": "Otevřít v konverzaci",
+  "outputs": "Výsledky",
+  "requirements": "Požadavky úlohy",
+  "activity": "Průběh",
+  "inProgress": "Probíhá",
+  "closedTasks": "Uzavřené"
 }

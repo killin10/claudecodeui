@@ -8,7 +8,7 @@ import { parseOpenCodeJsonc } from './opencode-config.js';
 
 /** OpenCode launches a private host for each assistant run. The task MCP capability expires with that run. */
 export function assistantHostConfig(binding: { task: string; capability: string }) {
-  if (binding.task) return undefined;
+  if (!binding.capability) return undefined;
   const inline = parseOpenCodeJsonc(process.env.OPENCODE_CONFIG_CONTENT || '{}');
   if (!inline) throw new Error('Invalid OPENCODE_CONFIG_CONTENT');
   const nativeMcp = readObjectRecord(inline.mcp);
@@ -43,7 +43,7 @@ export async function prepareAssistantHost(
     key: 'cloudcli-assistant',
     value: assistantInstructions(binding.task),
   }, { signal });
-  if (binding.task) return;
+  if (!binding.capability) return;
   // V2 creates its native MCP registry lazily during prompt execution. Check its effective config
   // and exercise the scoped endpoint before sending; the model uses the native transport afterwards.
   const entries = await client.config.get({ location: { directory } }, { signal });
@@ -65,7 +65,7 @@ export async function prepareAssistantHost(
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
   });
   const reply = (await response.json()) as { result?: { tools?: unknown[] } };
-  if (!response.ok || reply.result?.tools?.length !== 5) {
+  if (!response.ok || reply.result?.tools?.length !== (binding.task ? 1 : 5)) {
     throw new Error(assistantStrings(binding.owner).toolsOffline);
   }
 }

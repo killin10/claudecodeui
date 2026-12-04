@@ -103,5 +103,11 @@
   "editDestination": "שינוי היעד",
   "sourceDirectories": "תיקיות המקור",
   "workspaceEntries": "קבצים ותיקיות להעתקה",
-  "renameConflicts": "יש לבחור שמות חדשים לפריטים בעלי שם זהה"
+  "renameConflicts": "יש לבחור שמות חדשים לפריטים בעלי שם זהה",
+  "inConversation": "הצגה בשיחה",
+  "outputs": "תוצאות",
+  "requirements": "דרישות המשימה",
+  "activity": "פעילות",
+  "inProgress": "בביצוע",
+  "closedTasks": "הסתיימו"
 }

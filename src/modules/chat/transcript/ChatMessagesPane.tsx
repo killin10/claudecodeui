@@ -340,6 +340,27 @@ function ChatMessagesPane({
                 );
               }
 
+              const event = item.assistantTaskEvent;
+              if (event) {
+                const anchor = 'assistant-event-' + event.id;
+                return (
+                  <section id={anchor} key={anchor} ref={node => {
+                    if (node && location.hash === '#' + anchor && !node.dataset.located) {
+                      node.dataset.located = 'true';
+                      node.scrollIntoView({ block: 'center' });
+                    }
+                  }} className="mx-auto w-full max-w-3xl space-y-2 border-s-2 border-primary/40 ps-3 text-sm">
+                    <a href={'/assistant/tasks/' + event.task} className="font-medium text-muted-foreground hover:underline">{event.title}</a>
+                    <p className="whitespace-pre-wrap break-words">{event.body}</p>
+                    {event.artifacts.map(artifact => <a key={artifact.id} className="block text-primary underline"
+                      href={'/assistant/tasks/' + event.task + '#artifact-' + artifact.id}>{artifact.title}</a>)}
+                    <button className="text-xs text-primary hover:underline" onClick={() => {
+                      setInput(value => '[' + event.title + '](/assistant#' + anchor + ') ' + value);
+                      textareaRef.current?.focus();
+                    }}>{t('assistant:reply')}</button>
+                  </section>
+                );
+              }
               const messagePrevMessage = prevMessage;
               prevMessage = item;
 

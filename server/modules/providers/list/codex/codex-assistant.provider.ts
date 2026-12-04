@@ -13,7 +13,7 @@ export class CodexAssistantHost {
   }
 
   private async mcp(method: string, params: AnyRecord = {}) {
-    if (this.binding.task || !this.binding.capability)
+    if (!this.binding.capability)
       throw new Error(assistantStrings(this.binding.owner).taskToolsDenied);
     const response = await fetch(
       'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp',
@@ -32,7 +32,7 @@ export class CodexAssistantHost {
   }
 
   async threadOptions(resume: boolean) {
-    const tools = this.binding.task || resume ? [] : (await this.mcp('tools/list')).tools;
+    const tools = !this.binding.capability || resume ? [] : (await this.mcp('tools/list')).tools;
     return {
       developerInstructions: assistantInstructions(this.binding.task),
       ...(!resume && {

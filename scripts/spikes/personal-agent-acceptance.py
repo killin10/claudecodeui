@@ -43,7 +43,7 @@ def exercise(root, env, base):
             return request(api + route, headers=header)
         model = spike["MODELS"][0]
         resource = post("/resources", name="设备资料.txt",body="设备 KITE-47，颜色琥珀色。")
-        instruction = "请为我创建一项任务，用已授权的「设备资料.txt」写一句保留设备编号和颜色的中文标签。先交给我初稿，等我确认后才能定稿。"
+        instruction = "请为我创建一项任务，用已授权的「设备资料.txt」写一句保留设备编号和颜色的中文标签。任务执行期间请使用 notify_user 工具发送关键进展「已核对设备资料」，然后继续工作。先交给我初稿，等我确认后才能定稿。"
         def browser(phase, **details):
             subprocess.run(["node", str(Path(__file__).with_name("personal-agent-browser.mjs"))],
                            input=json.dumps(dict(base=base,token=auth["token"],phase=phase,**details)),
@@ -71,13 +71,15 @@ def exercise(root, env, base):
         wait_for(root, lambda: any(m["role"] == "assistant" and m["body"] for m in get("/messages")))
         draft = get(route)
         assert all(draft["task"][key] == value for key, value in initial.items())
+        events = get("/events")
+        assert {"progress", "question"} <= {e["kind"] for e in events if e["task"] == task_id}, events
         assert draft["artifacts"] and "KITE-47" in draft["artifacts"][0]["body"]
         print("draft",task_id,draft["runs"][0]["session"],flush=True)
     with spike["server"](env, base) as process:
         if os.environ.get("PLAYWRIGHT_MODULE"):
             browser("revise", taskId=task_id)
         else:
-            post(route + "/replies", revision=draft["task"]["revision"], questionId=draft["task"]["question"],
+            post(route + "/replies", revision=draft["task"]["revision"], questionId=draft["task"]["questionId"],
                  body="先修改初稿，加上库位 RIVER-19。改完继续等我确认。")
         wait_for(root, lambda: get(route)["task"]["status"] == "waiting" and sum(r["state"] == "succeeded" for r in get(route)["runs"]) >= 2)
         final = get(route)
@@ -101,7 +103,7 @@ def exercise(root, env, base):
         # Adding a batch changes the draft. The executor may ask for confirmation of this new version.
         if handoff["task"]["status"] == "waiting":
             assert all(s in handoff["artifacts"][0]["body"] for s in ["CLOUD-92","KITE-47","RIVER-19"])
-            post(route + "/replies", revision=handoff["task"]["revision"], questionId=handoff["task"]["question"],
+            post(route + "/replies", revision=handoff["task"]["revision"], questionId=handoff["task"]["questionId"],
                  body="我确认已展示的含批次 CLOUD-92 的版本就是最终稿，批准定稿。",
                  approve=bool(handoff["task"]["approval"]))
         wait_for(root, lambda: get(route)["task"]["status"] == "completed",240)
@@ -110,7 +112,7 @@ def exercise(root, env, base):
         assert finished["runs"][-1]["permissionMode"] == initial["permissionMode"]
         assert finished["runs"][0]["model"] == spike["MODELS"][1]
         assert len({r["session"] for r in finished["runs"]}) == 2
-        assert all(s in finished["artifacts"][0]["body"] for s in ["CLOUD-92","KITE-47","RIVER-19"])
+        assert all(s in finished["artifacts"][0]["body"] for s in ["CLOUD-92","KITE-47","RIVER-19"]), (finished["task"]["summary"], finished["artifacts"][0]["body"])
         print("PASS cross-provider final artifact and main-session MCP reply",flush=True)
         with sqlite3.connect(root / "auth.db") as db:
             snapshots = db.execute("select input from agent_runs where task=?", (task_id,)).fetchall()

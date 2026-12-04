@@ -103,5 +103,11 @@
   "editDestination": "Hedefi değiştir",
   "sourceDirectories": "Kaynak dizinler",
   "workspaceEntries": "Kopyalanacak dosya ve klasörler",
-  "renameConflicts": "Çakışan öğeleri yeniden adlandırın"
+  "renameConflicts": "Çakışan öğeleri yeniden adlandırın",
+  "inConversation": "Sohbette görüntüle",
+  "outputs": "Sonuçlar",
+  "requirements": "Görev gereksinimleri",
+  "activity": "Etkinlik",
+  "inProgress": "Devam eden",
+  "closedTasks": "Kapanan"
 }

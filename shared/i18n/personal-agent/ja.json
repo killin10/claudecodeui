@@ -103,5 +103,11 @@
   "editDestination": "移行先を変更",
   "sourceDirectories": "移行元ディレクトリ",
   "workspaceEntries": "コピーするファイルとフォルダー",
-  "renameConflicts": "同名の項目に新しい名前を指定"
+  "renameConflicts": "同名の項目に新しい名前を指定",
+  "inConversation": "会話で見る",
+  "outputs": "結果と成果物",
+  "requirements": "タスクの要件",
+  "activity": "活動履歴",
+  "inProgress": "進行中",
+  "closedTasks": "終了"
 }

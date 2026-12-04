@@ -103,5 +103,11 @@
   "editDestination": "Edit destination",
   "sourceDirectories": "Source directories",
   "workspaceEntries": "Files and folders to copy",
-  "renameConflicts": "Rename conflicting items"
+  "renameConflicts": "Rename conflicting items",
+  "inConversation": "Open in conversation",
+  "outputs": "Results",
+  "requirements": "Task requirements",
+  "activity": "Activity",
+  "inProgress": "In progress",
+  "closedTasks": "Closed"
 }

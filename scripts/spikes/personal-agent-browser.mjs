@@ -17,7 +17,7 @@ try {
   const desktop = await device(1280);
   if (phase === 'configure') {
     if (taskId) {
-      await desktop.getByText('任务记录与设置', { exact: true }).click();
+      await desktop.getByText('更多操作', { exact: true }).click();
     } else {
       await desktop.getByRole('link', { name: '设置', exact: true }).click();
     }
@@ -83,19 +83,19 @@ try {
       await page.locator('article').first().waitFor();
       assert.match(await page.locator('article').first().innerText(), /KITE-47/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await page
-        .getByRole('textbox', { name: '回复任务' })
-        .fill('先修改初稿，加上库位 RIVER-19。改完继续等我确认。');
+      await page.getByRole('link', {name: /在对话中查看/}).click();
+      await page.waitForURL('**/assistant#assistant-event-*');
+      const notification = page.locator(new URL(page.url()).hash);
+      await notification.waitFor();
+      assert.match(await notification.innerText(), /KITE|确认|初稿/);
     }
-    const sends = pages.map((page) =>
-      page.waitForResponse((response) => response.url().endsWith('/replies')),
-    );
-    await Promise.all(pages.map((page) => page.getByRole('button', { name: '发送', exact: true }).click()));
-    const statuses = (await Promise.all(sends)).map((response) => response.status()).sort();
-    assert.deepEqual(statuses, [202, 409]);
-    const stale = (await sends[0]).status() === 409 ? desktop : mobile;
-    assert.match(await stale.getByRole('textbox', { name: '回复任务' }).inputValue(), /RIVER-19/);
-    console.log('PASS desktop and phone submitted the same revision; one accepted, one retained draft');
+    await desktop.locator(new URL(desktop.url()).hash).getByRole('button').click();
+    const input = desktop.locator('[data-slot="prompt-input-textarea"]');
+    const quote = await input.inputValue();
+    assert.ok(quote.includes('#assistant-event-'));
+    await input.fill(quote + '先修改初稿，加上库位 RIVER-19。改完继续等我确认。');
+    await input.press('Control+Enter');
+    console.log('PASS task detail opens the exact main-conversation message on desktop and phone; revision sent through the native composer');
   }
 } finally {
   await browser.close();

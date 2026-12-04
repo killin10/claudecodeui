@@ -103,5 +103,11 @@
   "editDestination": "返回修改",
   "sourceDirectories": "查看来源目录",
   "workspaceEntries": "查看待复制的文件与文件夹",
-  "renameConflicts": "请为同名项设置新名称"
+  "renameConflicts": "请为同名项设置新名称",
+  "inConversation": "在对话中查看",
+  "outputs": "结果与产物",
+  "requirements": "任务要求",
+  "activity": "活动记录",
+  "inProgress": "进行中",
+  "closedTasks": "已结束"
 }

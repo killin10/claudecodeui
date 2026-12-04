@@ -103,5 +103,11 @@
   "editDestination": "Cambiar destino",
   "sourceDirectories": "Directorios de origen",
   "workspaceEntries": "Archivos y carpetas que se copiarán",
-  "renameConflicts": "Cambia el nombre de los elementos en conflicto"
+  "renameConflicts": "Cambia el nombre de los elementos en conflicto",
+  "inConversation": "Ver en la conversación",
+  "outputs": "Resultados",
+  "requirements": "Requisitos de la tarea",
+  "activity": "Actividad",
+  "inProgress": "En curso",
+  "closedTasks": "Cerradas"
 }

@@ -9,6 +9,7 @@ import type { AgentRun } from '../../../shared/personal-agent.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError } from './agent-i18n.js';
 import { ensureBindingSession } from './agent-session.js';
+import { taskContext, referencedEvent } from './agent-events.js';
 import { agentService } from './agent.service.js';
 import { assistantText, settle } from './agent-results.js';
 
@@ -32,6 +33,9 @@ function claim(run: AgentRun) {
   if (run.state === 'active') return;
   const context = JSON.parse(run.input);
   if (run.task) {
+    const current = agentService.task(run.owner, run.task);
+    context.task.question = current.question;
+    context.task.questionId = current.questionId;
     context.latestArtifacts = db()
       .prepare(
         `SELECT title,body,version FROM agent_artifacts WHERE run=(
@@ -39,6 +43,8 @@ function claim(run: AgentRun) {
       )
       .all(run.task);
   } else {
+    context.quotedEvent = referencedEvent(run.owner, context.request);
+    context.taskUpdates = taskContext(run.owner);
     context.history = agentService
       .messages(run.owner)
       .filter((item) => item.role !== 'user' || item.id < run.revision)
@@ -47,19 +53,20 @@ function claim(run: AgentRun) {
   run.input = JSON.stringify(context);
   db()
     .prepare("UPDATE agent_runs SET state='active',input=?,capability=? WHERE id=? AND state='queued'")
-    .run(run.input, run.task ? '' : randomBytes(32).toString('hex'), run.id);
+    .run(run.input, randomBytes(32).toString('hex'), run.id);
   if (run.task) db().prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(run.task);
 }
 
 async function submit(run: AgentRun) {
   if (run.input.length > 1000000) throw new AssistantError('inputLimit');
-  const binding = db().prepare('SELECT session FROM agent_bindings WHERE id=?').get(run.binding) as {
+  const binding = db().prepare('SELECT session,legacyTools FROM agent_bindings WHERE id=?').get(run.binding) as {
     session: string;
+    legacyTools: number;
   };
   if (binding.session) {
     const session = sessionsDb.getSessionById(binding.session);
     if (
-      !session ||
+      binding.legacyTools || !session ||
       session.isArchived ||
       (session.provider === 'opencode' &&
         session.provider_session_id &&

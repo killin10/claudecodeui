@@ -9,6 +9,7 @@ import type { ProviderRuntimeWriter, SessionSubmission } from '@/shared/types.js
 
 import type { AgentExecution } from '../../../shared/personal-agent.js';
 
+import { taskContext, referencedEvent } from './agent-events.js';
 import { agentService } from './agent.service.js';
 import { agentResources } from './agent-resources.js';
 
@@ -171,6 +172,8 @@ export async function runAssistantChat(
       profile,
       memory,
       history,
+      taskUpdates: taskContext(owner),
+      quotedEvent: referencedEvent(owner, content),
       authorizedSources: sources,
       request: content,
       resources,

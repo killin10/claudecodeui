@@ -25,6 +25,8 @@ export type AgentTask = AgentExecution & {
   status: AgentStatus;
   summary: string;
   question: string;
+  questionId: string;
+  updated: number;
 };
 export type AgentMessage = { id: number; role: string; body: string; task: string; card: string };
 export type AgentArtifact = { path?: string; id: string; version: number; title: string; body: string };
@@ -41,6 +43,7 @@ export type AgentRun = AgentExecution & {
   error: string;
 };
 export type AgentDetail = {
+  conversationEvent?: number;
   task: AgentTask;
   messages: AgentMessage[];
   artifacts: AgentArtifact[];
@@ -48,4 +51,10 @@ export type AgentDetail = {
     AgentRun,
     'id' | 'state' | 'model' | 'provider' | 'effort' | 'permissionMode' | 'revision' | 'session' | 'submission' | 'error'
   >[];
+};
+
+/** Durable messages from background work shown in the assistant conversation. */
+export type AgentTaskEvent = {
+  id: number; task: string; title: string; run: string; kind: string; body: string; time: number;
+  artifacts: { id: string; title: string }[];
 };

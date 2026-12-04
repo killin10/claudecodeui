@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import express from 'express';
 
 import { getConnection } from '@/modules/database/index.js';
@@ -5,6 +7,7 @@ import { sessionControlService } from '@/modules/session-control/index.js';
 
 import { assistantProviders, type AgentRun } from '../../../shared/personal-agent.js';
 
+import { recordTaskEvent, referencedEvent } from './agent-events.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { agentService, bounded, command, parseExecution } from './agent.service.js';
 
@@ -85,16 +88,22 @@ const tools = [
 
 async function invoke(run: AgentRun & { capability: string }, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
+  if (run.task) {
+    if (name !== 'notify_user') throw new Error('Unknown task tool.');
+    const message = bounded(args.message, 'message', 8000);
+    const key = createHash('sha256').update(message).digest('hex');
+    return command(owner, run.id + ':notify:' + key, message, () => ({ eventId: recordTaskEvent(run, 'progress', message) }));
+  }
   if (name === 'list_tasks') {
     return agentService
       .list(owner, args, 0, 50)
-      .map(({ id, title, revision, status, summary, question }) => ({
+      .map(({ id, title, revision, status, summary, question, questionId }) => ({
         id,
         title,
         revision,
         status,
         summary,
-        question,
+        question, questionId,
       }));
   }
   if (name === 'create_task') {
@@ -121,6 +130,9 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
   const id = bounded(args.taskId, 'taskId', 80);
   if (name === 'reply_to_task') {
     // A newly assigned task can only receive a follow-up from a later user message.
+    const quote = referencedEvent(owner, JSON.parse(run.input).request);
+    if (quote && (quote.taskId !== id || (quote.kind === 'question' && args.questionId !== quote.reference)))
+      throw new Error('The reply must target the quoted task and its original question. Check its current state.');
     const createdNow = getConnection()
       .prepare(
         `SELECT 1 FROM agent_commands WHERE owner=? AND id LIKE ?
@@ -128,7 +140,10 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
       )
       .get(owner, run.id + ':create:%', id);
     if (createdNow) throw new Error('This task was just accepted. Wait for a new user reply.');
-    return command(owner, run.id + ':reply:' + id, args, () => agentService.reply(owner, id, args));
+    return command(owner, run.id + ':reply:' + id, args, () => {
+      agentService.reply(owner, id, args);
+      return { taskId: id, accepted: true, status: agentService.task(owner, id).status, effective: 'next_run' };
+    });
   }
   const detail = agentService.detail(owner, id);
   if (name === 'get_task')
@@ -152,12 +167,12 @@ function liveRun(capability: string) {
   return getConnection()
     .prepare(
       `SELECT r.* FROM agent_runs r JOIN session_submissions s ON s.id=r.submission
-     WHERE r.capability=? AND r.task='' AND r.state='active' AND s.state='running'`,
+     WHERE r.capability=? AND s.user_id=r.owner AND s.session_id=r.session AND r.state='active' AND s.state='running'`,
     )
     .get(capability) as (AgentRun & { capability: string }) | undefined;
 }
 
-/** Streamable HTTP endpoint for the current main run only. Terminal runs immediately lose access. */
+/** A live submission can invoke the tools assigned to its main or task session. */
 export function agentMcpRouter() {
   const router = express.Router();
   router.post('/', async (req, res) => {
@@ -179,7 +194,7 @@ export function agentMcpRouter() {
         capabilities: { tools: {} },
         serverInfo: { name: 'cloudcli-assistant', version: '1' },
       });
-    else if (method === 'tools/list') send({ tools });
+    else if (method === 'tools/list') send({ tools: run.task ? [tool('notify_user', 'Send an important update to the user and continue working.', { message: text })] : tools });
     else if (method === 'ping') send({});
     else if (method === 'tools/call') {
       try {

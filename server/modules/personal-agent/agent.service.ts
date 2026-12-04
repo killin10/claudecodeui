@@ -127,10 +127,10 @@ function binding(owner: number, id: string, selection: AgentExecution, replace =
   const cwd = directoryOverride ?? ((id && task(owner, id).cwd) || workspacePath(owner));
   const previous = db()
     .prepare(
-      'SELECT id,provider,model,cwd FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
+      'SELECT id,provider,model,cwd,legacyTools FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
     )
-    .get(owner, id) as (AgentExecution & { id: string; cwd: string }) | undefined;
-  if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd)
+    .get(owner, id) as (AgentExecution & { id: string; cwd: string; legacyTools: number }) | undefined;
+  if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
     return previous.id;
   const key = randomUUID();
   const directory = path.join(path.dirname(getDatabasePath()), 'assistant-workspaces', key);
@@ -220,7 +220,9 @@ function detail(owner: number, id: string): AgentDetail {
       'SELECT id,state,provider,model,effort,permissionMode,revision,session,submission,error FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC',
     )
     .all(owner, id) as AgentDetail['runs'];
-  return { task: item, messages: messages(owner, id), artifacts, runs };
+  const event = db().prepare(`SELECT id FROM agent_messages WHERE owner=? AND card=? AND eventTime>0
+    ORDER BY (role='question' AND eventRun=?) DESC,id DESC LIMIT 1`).get(owner, id, item.questionId) as { id: number } | undefined;
+  return { conversationEvent: event?.id, task: item, messages: messages(owner, id), artifacts, runs };
 }
 
 function checkRevision(owner: number, id: string, revision: unknown) {
@@ -300,20 +302,18 @@ export const agentService = {
     const item = checkRevision(owner, id, input.revision);
     if (['completed', 'stopped', 'stopping'].includes(item.status))
       invalid('taskClosed', 409);
-    if (input.questionId && input.questionId !== item.question)
+    if (input.questionId && input.questionId !== item.questionId)
       invalid('alreadyAnswered', 409);
     const body = bounded(input.body, 'body');
-    const pendingDraft =
-      item.question && db().prepare('SELECT 1 FROM agent_artifacts WHERE task=? LIMIT 1').get(id);
     if (input.approve === true) {
-      if (!pendingDraft || !item.approval) invalid('noDraft', 409);
+      if (!input.questionId || !item.question || !item.approval) invalid('noDraft', 409);
       db().prepare('UPDATE agent_tasks SET approval=0 WHERE id=?').run(id);
     }
     addMessage(owner, id, 'user', body);
     const status = ['paused', 'running'].includes(item.status) ? item.status : 'queued';
     db()
-      .prepare(`UPDATE agent_tasks SET revision=revision+1, status=?, question='', updated=? WHERE id=?`)
-      .run(status, Date.now(), id);
+      .prepare(`UPDATE agent_tasks SET revision=revision+1, status=?, question=?, questionId=?, updated=? WHERE id=?`)
+      .run(status, input.questionId ? '' : item.question, input.questionId ? '' : item.questionId, Date.now(), id);
     return schedule(
       owner,
       id,
@@ -321,7 +321,7 @@ export const agentService = {
       item.revision + 1,
       body,
       input.resourceIds,
-      pendingDraft ? item.question : '',
+      input.questionId ? item.question : '',
     );
   },
   change(owner: number, id: string, input: Record<string, unknown>) {
