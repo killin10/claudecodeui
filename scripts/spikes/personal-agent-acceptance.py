@@ -72,6 +72,18 @@ def exercise(root, env, base):
         print("PASS resumed after restart with a new submission and artifact",flush=True)
         post(route + "/commands", action="model", model=spike["MODELS"][1], revision=final["task"]["revision"])
         post("/messages", body="请用 list_tasks 找到 KITE-47 任务，get_task 和 read_artifact 读取最新版。现在我确认定稿，请通过 reply_to_task 把这个决定传给任务，要求加上批次 CLOUD-92。")
+        def handed_off():
+            current = get(route)
+            if current["task"]["status"] not in ("waiting", "completed"):
+                return None
+            if current["runs"][0]["model"] == spike["MODELS"][1] and current["runs"][0]["state"] == "succeeded":
+                return current
+        handoff = wait_for(root, handed_off, 240)
+        # Adding a batch changes the draft. The executor may ask for confirmation of this new version.
+        if handoff["task"]["status"] == "waiting":
+            assert all(s in handoff["artifacts"][0]["body"] for s in ["CLOUD-92","KITE-47","RIVER-19"])
+            post(route + "/replies", revision=handoff["task"]["revision"], questionId=handoff["task"]["question"],
+                 body="我确认已展示的含批次 CLOUD-92 的版本就是最终稿，批准定稿。", approve=True)
         wait_for(root, lambda: get(route)["task"]["status"] == "completed",240)
         finished = get(route)
         assert finished["runs"][0]["model"] == spike["MODELS"][1]
