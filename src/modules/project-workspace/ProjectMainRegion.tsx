@@ -87,7 +87,7 @@ function ProjectMainRegion({
       ws={ws}
       sendMessage={sendMessage}
       isMobile={isMobile}
-      onMenuClick={handleOpenSidebar}
+      onMenuClick={assistant ? undefined : handleOpenSidebar}
       isLoading={!assistant && isLoadingProjects}
       onNavigateToSession={handleNavigateToSession}
       onSessionEstablished={handleSessionEstablished}
@@ -107,10 +107,8 @@ function ProjectMainRegion({
       selectedProject.projectId === selectedSession.__projectId,
   );
   const ready = hasSession && assistant.ready;
-  // The native workspace provides its own mobile sidebar button when visible.
-  const showMenu = isMobile && !(conversation && ready);
   return (
-    <AssistantPage mobileMenu={showMenu && <MobileMenuButton onMenuClick={handleOpenSidebar} />}>
+    <AssistantPage mobileMenu={isMobile && <MobileMenuButton onMenuClick={handleOpenSidebar} />}>
       {hasSession && (
         <AssistantExecutionContext.Provider value={assistant.execution}>
           <div className={ready ? 'h-full' : 'hidden'}>{workspace}</div>

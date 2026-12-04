@@ -25,7 +25,7 @@ type WorkspaceMainProps = {
   ws: WebSocket | null;
   sendMessage: (message: unknown) => void;
   isMobile: boolean;
-  onMenuClick: () => void;
+  onMenuClick?: () => void;
   isLoading: boolean;
   onNavigateToSession: (targetSessionId: string, options?: SessionNavigationOptions) => void;
   onSessionEstablished: (sessionId: string, context: SessionEstablishedContext) => void;
