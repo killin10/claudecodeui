@@ -96,5 +96,12 @@
   "previewMove": "Vorschau",
   "workspacePath": "Absoluten Serverpfad wählen.",
   "workspaceOverlap": "Ein separates Zielverzeichnis wählen.",
-  "workspaceBusy": "Ein Umzug steht aus."
+  "workspaceBusy": "Ein Umzug steht aus.",
+  "currentDirectory": "Aktuelles Verzeichnis",
+  "newDirectory": "Neues Arbeitsverzeichnis",
+  "confirmMove": "Umzug bestätigen",
+  "editDestination": "Ziel ändern",
+  "sourceDirectories": "Quellverzeichnisse",
+  "workspaceEntries": "Zu kopierende Dateien und Ordner",
+  "renameConflicts": "Namenskonflikte durch Umbenennen lösen"
 }

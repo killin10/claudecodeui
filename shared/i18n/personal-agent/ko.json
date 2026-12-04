@@ -96,5 +96,12 @@
   "previewMove": "이동 미리 보기",
   "workspacePath": "서버의 절대 경로를 선택하세요.",
   "workspaceOverlap": "별도의 디렉터리를 선택하세요.",
-  "workspaceBusy": "이동이 대기 중입니다."
+  "workspaceBusy": "이동이 대기 중입니다.",
+  "currentDirectory": "현재 디렉터리",
+  "newDirectory": "새 작업 디렉터리",
+  "confirmMove": "이동 확인",
+  "editDestination": "대상 변경",
+  "sourceDirectories": "원본 디렉터리",
+  "workspaceEntries": "복사할 파일 및 폴더",
+  "renameConflicts": "이름이 겹치는 항목의 이름 변경"
 }

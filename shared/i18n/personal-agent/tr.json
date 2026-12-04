@@ -96,5 +96,12 @@
   "previewMove": "Önizleme",
   "workspacePath": "Sunucuda mutlak bir yol seçin.",
   "workspaceOverlap": "Ayrı bir dizin seçin.",
-  "workspaceBusy": "Taşıma bekliyor."
+  "workspaceBusy": "Taşıma bekliyor.",
+  "currentDirectory": "Geçerli dizin",
+  "newDirectory": "Yeni çalışma dizini",
+  "confirmMove": "Taşımayı onayla",
+  "editDestination": "Hedefi değiştir",
+  "sourceDirectories": "Kaynak dizinler",
+  "workspaceEntries": "Kopyalanacak dosya ve klasörler",
+  "renameConflicts": "Çakışan öğeleri yeniden adlandırın"
 }

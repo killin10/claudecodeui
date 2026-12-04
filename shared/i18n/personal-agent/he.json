@@ -96,5 +96,12 @@
   "previewMove": "תצוגה מקדימה",
   "workspacePath": "יש לבחור נתיב מוחלט בשרת.",
   "workspaceOverlap": "יש לבחור תיקייה נפרדת.",
-  "workspaceBusy": "ההעברה ממתינה."
+  "workspaceBusy": "ההעברה ממתינה.",
+  "currentDirectory": "התיקייה הנוכחית",
+  "newDirectory": "תיקיית העבודה החדשה",
+  "confirmMove": "אישור ההעברה",
+  "editDestination": "שינוי היעד",
+  "sourceDirectories": "תיקיות המקור",
+  "workspaceEntries": "קבצים ותיקיות להעתקה",
+  "renameConflicts": "יש לבחור שמות חדשים לפריטים בעלי שם זהה"
 }

@@ -90,11 +90,18 @@
   "inheritDirectory": "使用助理目录",
   "managedDirectory": "CloudCLI 管理的会话目录",
   "movePending": "当前运行结束后迁移",
-  "moveContents": "将复制设置、历史、任务、资料、产物和下列文件，保留原目录。",
+  "moveContents": "将复制设置、对话历史、任务、资料和产物，原目录会保留。",
   "moveConflicts": "目标已有同名条目。相同文件可复用，内容不同请改名或另选目录。",
   "moveDirectory": "迁移助理",
   "previewMove": "预览迁移",
   "workspacePath": "请输入服务器上的绝对目录路径。",
   "workspaceOverlap": "请选择与来源及 CloudCLI 数据目录分开的目录。",
-  "workspaceBusy": "正在迁移目录，请在完成后重试。"
+  "workspaceBusy": "正在迁移目录，请在完成后重试。",
+  "currentDirectory": "当前目录",
+  "newDirectory": "新工作目录",
+  "confirmMove": "确认迁移",
+  "editDestination": "返回修改",
+  "sourceDirectories": "查看来源目录",
+  "workspaceEntries": "查看待复制的文件与文件夹",
+  "renameConflicts": "请为同名项设置新名称"
 }

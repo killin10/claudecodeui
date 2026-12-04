@@ -96,5 +96,12 @@
   "previewMove": "Vista previa",
   "workspacePath": "Selecciona una ruta absoluta del servidor.",
   "workspaceOverlap": "Elige un directorio separado.",
-  "workspaceBusy": "Hay un traslado pendiente."
+  "workspaceBusy": "Hay un traslado pendiente.",
+  "currentDirectory": "Directorio actual",
+  "newDirectory": "Nuevo directorio de trabajo",
+  "confirmMove": "Confirmar traslado",
+  "editDestination": "Cambiar destino",
+  "sourceDirectories": "Directorios de origen",
+  "workspaceEntries": "Archivos y carpetas que se copiarán",
+  "renameConflicts": "Cambia el nombre de los elementos en conflicto"
 }

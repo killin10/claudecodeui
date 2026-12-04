@@ -96,5 +96,12 @@
   "previewMove": "Pratinjau",
   "workspacePath": "Pilih jalur absolut di server.",
   "workspaceOverlap": "Pilih direktori terpisah.",
-  "workspaceBusy": "Pemindahan sedang menunggu."
+  "workspaceBusy": "Pemindahan sedang menunggu.",
+  "currentDirectory": "Direktori saat ini",
+  "newDirectory": "Direktori kerja baru",
+  "confirmMove": "Konfirmasi pemindahan",
+  "editDestination": "Ubah tujuan",
+  "sourceDirectories": "Direktori sumber",
+  "workspaceEntries": "Berkas dan folder yang akan disalin",
+  "renameConflicts": "Ubah nama item yang bentrok"
 }

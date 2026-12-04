@@ -90,11 +90,18 @@
   "inheritDirectory": "アシスタントのディレクトリを使用",
   "managedDirectory": "CloudCLI 管理のディレクトリ",
   "movePending": "実行中の処理が完了してから移行",
-  "moveContents": "設定、履歴、タスク、資料、成果物と以下のファイルをコピーします。元のディレクトリは保持します。",
+  "moveContents": "設定、会話履歴、タスク、資料、成果物をコピーします。元のディレクトリは保持されます。",
   "moveConflicts": "同じ内容のファイルは再利用します。異なる場合は名前か移行先を変更してください。",
   "moveDirectory": "アシスタントを移行",
   "previewMove": "移行のプレビュー",
   "workspacePath": "サーバー上の絶対パスを指定してください。",
   "workspaceOverlap": "独立した移行先を選択してください。",
-  "workspaceBusy": "移行が完了するまでお待ちください。"
+  "workspaceBusy": "移行が完了するまでお待ちください。",
+  "currentDirectory": "現在のディレクトリ",
+  "newDirectory": "新しい作業ディレクトリ",
+  "confirmMove": "移行を確定",
+  "editDestination": "移行先を変更",
+  "sourceDirectories": "移行元ディレクトリ",
+  "workspaceEntries": "コピーするファイルとフォルダー",
+  "renameConflicts": "同名の項目に新しい名前を指定"
 }

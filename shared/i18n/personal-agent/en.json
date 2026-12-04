@@ -90,11 +90,18 @@
   "inheritDirectory": "Use assistant directory",
   "managedDirectory": "CloudCLI-managed directories",
   "movePending": "Moving after active runs finish",
-  "moveContents": "Includes settings, history, tasks, resources, artifacts and the files below. The original directory is retained.",
+  "moveContents": "Settings, conversation history, tasks, resources and artifacts will be copied. The original directories will be kept.",
   "moveConflicts": "Existing names. Identical files can be reused. For differing files, rename them or choose another destination.",
   "moveDirectory": "Move assistant",
   "previewMove": "Preview move",
   "workspacePath": "Choose an absolute directory path on the server.",
   "workspaceOverlap": "Choose a separate directory outside the source and CloudCLI data directories.",
-  "workspaceBusy": "A directory move is pending. Try again after it finishes."
+  "workspaceBusy": "A directory move is pending. Try again after it finishes.",
+  "currentDirectory": "Current directory",
+  "newDirectory": "New working directory",
+  "confirmMove": "Confirm move",
+  "editDestination": "Edit destination",
+  "sourceDirectories": "Source directories",
+  "workspaceEntries": "Files and folders to copy",
+  "renameConflicts": "Rename conflicting items"
 }

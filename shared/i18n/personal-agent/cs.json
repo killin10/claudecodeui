@@ -96,5 +96,12 @@
   "previewMove": "Náhled přesunu",
   "workspacePath": "Vyberte absolutní cestu na serveru.",
   "workspaceOverlap": "Vyberte samostatný adresář.",
-  "workspaceBusy": "Čeká se na přesun."
+  "workspaceBusy": "Čeká se na přesun.",
+  "currentDirectory": "Aktuální adresář",
+  "newDirectory": "Nový pracovní adresář",
+  "confirmMove": "Potvrdit přesun",
+  "editDestination": "Změnit cíl",
+  "sourceDirectories": "Zdrojové adresáře",
+  "workspaceEntries": "Soubory a složky ke kopírování",
+  "renameConflicts": "Přejmenujte konfliktní položky"
 }

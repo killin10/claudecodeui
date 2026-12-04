@@ -96,5 +96,12 @@
   "previewMove": "Anteprima",
   "workspacePath": "Scegli un percorso assoluto sul server.",
   "workspaceOverlap": "Scegli una directory separata.",
-  "workspaceBusy": "Spostamento in attesa."
+  "workspaceBusy": "Spostamento in attesa.",
+  "currentDirectory": "Directory attuale",
+  "newDirectory": "Nuova directory di lavoro",
+  "confirmMove": "Conferma spostamento",
+  "editDestination": "Modifica destinazione",
+  "sourceDirectories": "Directory di origine",
+  "workspaceEntries": "File e cartelle da copiare",
+  "renameConflicts": "Rinomina gli elementi in conflitto"
 }

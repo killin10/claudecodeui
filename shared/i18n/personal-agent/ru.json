@@ -96,5 +96,12 @@
   "previewMove": "Предпросмотр",
   "workspacePath": "Выберите абсолютный путь на сервере.",
   "workspaceOverlap": "Выберите отдельную папку.",
-  "workspaceBusy": "Перенос ожидает завершения."
+  "workspaceBusy": "Перенос ожидает завершения.",
+  "currentDirectory": "Текущая папка",
+  "newDirectory": "Новая рабочая папка",
+  "confirmMove": "Подтвердить перенос",
+  "editDestination": "Изменить назначение",
+  "sourceDirectories": "Исходные папки",
+  "workspaceEntries": "Файлы и папки для копирования",
+  "renameConflicts": "Задайте новые имена совпадающим элементам"
 }

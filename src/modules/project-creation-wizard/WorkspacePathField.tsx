@@ -9,6 +9,7 @@ import type { FolderSuggestion } from '@/shared/types';
 import FolderBrowserModal from '@/modules/project-creation-wizard/FolderBrowserModal';
 
 type WorkspacePathFieldProps = {
+  inputId?: string;
   value: string;
   disabled?: boolean;
   onChange: (path: string) => void;
@@ -17,6 +18,7 @@ type WorkspacePathFieldProps = {
 
 /** Rendered by StepConfiguration to enter the workspace path with folder autocompletion and a browse button. */
 export default function WorkspacePathField({
+  inputId,
   value,
   disabled = false,
   onChange,
@@ -99,6 +101,7 @@ export default function WorkspacePathField({
           }}
         >
           <Input
+            id={inputId}
             type="text"
             value={value}
             onChange={(event) => {
