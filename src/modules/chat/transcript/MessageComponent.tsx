@@ -20,6 +20,7 @@ import { OpenCodePermissionRecovery } from '@/modules/chat/modals/OpenCodePermis
 import { useDismissSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
 
 type MessageComponentProps = {
+  children?: React.ReactNode;
   message: ChatMessage;
   prevMessage: ChatMessage | null;
   createDiff: (oldStr: string, newStr: string) => DiffLine[];
@@ -64,7 +65,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage }: MessageComponentProps) => {
+const MessageComponent = memo(({ children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   // A side question never groups with its neighbours: it is drawn as its own
   // tinted aside regardless of what came before or after it.
@@ -310,7 +311,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                 </div>
               ) : (
                 <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full p-1 text-sm text-foreground">
-                  <LLMProviderLogo provider={provider} className="h-full w-full" />
+                  {message.assistantTaskEvent && !provider ? <Bot className="h-full w-full" /> : <LLMProviderLogo provider={provider} className="h-full w-full" />}
                 </div>
               )}
               <div className="text-sm font-medium text-gray-900 dark:text-white">
@@ -318,6 +319,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                   ? t('messageTypes.error')
                   : message.type === 'tool'
                     ? t('messageTypes.tool')
+                    : message.assistantTaskEvent && !provider ? t('assistant:title')
                     : (provider === 'cursor'
                         ? t('messageTypes.cursor')
                         : provider === 'codex'
@@ -331,7 +333,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
 
           <div className="w-full">
 
-            {message.isToolUse && message.toolName === 'Workflow' ? (
+            {children ?? (message.isToolUse && message.toolName === 'Workflow' ? (
               /* A workflow launch owns its whole card too. The anchor is what
                  the background-tasks strip scrolls to. */
               <div id={`tool-result-${message.toolId}`} className="scroll-mt-4">
@@ -502,7 +504,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                   );
                 })()}
               </div>
-            )}
+            ))}
 
             {/* Outside the branches on purpose: a provider can cite memory on a
                 plain reply or on the plan card it turned that reply into. */}

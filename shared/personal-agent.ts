@@ -56,5 +56,6 @@ export type AgentDetail = {
 /** Durable messages from background work shown in the assistant conversation. */
 export type AgentTaskEvent = {
   id: number; task: string; title: string; run: string; kind: string; body: string; time: number;
+  provider?: AgentExecution['provider'] | null; model?: string | null;
   artifacts: { id: string; title: string }[];
 };

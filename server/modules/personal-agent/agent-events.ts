@@ -22,8 +22,10 @@ export function recordTaskEvent(run: AgentRun, kind: string, body: string) {
 /** The native chat fetches events in id order and can catch up after a disconnect. */
 export function taskEvents(owner: number, after: number) {
   const db = getConnection();
-  const rows = db.prepare(`SELECT m.id,m.card AS task,t.title,m.role AS kind,m.body,m.eventTime AS time,m.eventRun AS run
+  const rows = db.prepare(`SELECT m.id,m.card AS task,t.title,m.role AS kind,m.body,m.eventTime AS time,m.eventRun AS run,r.provider,r.model
     FROM agent_messages m JOIN agent_tasks t ON t.id=m.card AND t.owner=m.owner
+    LEFT JOIN agent_runs r ON r.owner=m.owner AND r.task=m.card AND r.id=
+      CASE WHEN instr(m.eventRun,':')>0 THEN substr(m.eventRun,1,instr(m.eventRun,':')-1) ELSE m.eventRun END
     WHERE m.owner=? AND m.eventTime>0 AND m.id>? ORDER BY m.id LIMIT 100`).all(owner, after) as AgentTaskEvent[];
   const artifacts = db.prepare('SELECT id,title FROM agent_artifacts WHERE task=? AND run=? ORDER BY version');
   for (const row of rows) row.artifacts = ['question','delivery'].includes(row.kind)

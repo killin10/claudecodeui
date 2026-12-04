@@ -506,7 +506,7 @@ function ChatInterface({
     let index = 0;
     const pushEvent = () => {
       const event = events[index++];
-      rows.push({ type: 'assistant', timestamp: event.time, content: event.body, assistantTaskEvent: event });
+      rows.push({ type: 'assistant', timestamp: event.time, content: event.body, model: event.model ?? undefined, assistantTaskEvent: event });
     };
     for (const message of visibleMessages) {
       while (index < events.length && events[index].time <= new Date(message.timestamp).getTime()) pushEvent();

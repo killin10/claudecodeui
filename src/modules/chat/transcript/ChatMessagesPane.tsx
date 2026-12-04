@@ -342,6 +342,7 @@ function ChatMessagesPane({
 
               const event = item.assistantTaskEvent;
               if (event) {
+                prevMessage = null;
                 const anchor = 'assistant-event-' + event.id;
                 return (
                   <section id={anchor} key={anchor} ref={node => {
@@ -349,15 +350,19 @@ function ChatMessagesPane({
                       node.dataset.located = 'true';
                       node.scrollIntoView({ block: 'center' });
                     }
-                  }} className="mx-3 space-y-2 border-s-2 border-primary/40 ps-3 text-sm sm:mx-0">
-                    <a href={'/assistant/tasks/' + event.task} className="font-medium text-muted-foreground hover:underline">{event.title}</a>
-                    <p className="whitespace-pre-wrap break-words">{event.body}</p>
-                    {event.artifacts.map(artifact => <a key={artifact.id} className="block text-primary underline"
-                      href={'/assistant/tasks/' + event.task + '#artifact-' + artifact.id}>{artifact.title}</a>)}
-                    <button className="text-xs text-primary hover:underline" onClick={() => {
-                      setInput(value => '[' + event.title + '](/assistant#' + anchor + ') ' + value);
-                      textareaRef.current?.focus();
-                    }}>{t('assistant:reply')}</button>
+                  }}>
+                    <MessageComponent message={item} prevMessage={null} provider={event.provider ?? ''} createDiff={createDiff}>
+                      <div className="space-y-2 border-s-2 border-primary/40 ps-3 text-sm">
+                        <a href={'/assistant/tasks/' + event.task} className="font-medium text-muted-foreground hover:underline">{event.title}</a>
+                        <p className="whitespace-pre-wrap break-words">{event.body}</p>
+                        {event.artifacts.map(artifact => <a key={artifact.id} className="block text-primary underline"
+                          href={'/assistant/tasks/' + event.task + '#artifact-' + artifact.id}>{artifact.title}</a>)}
+                        <button className="text-xs text-primary hover:underline" onClick={() => {
+                          setInput(value => '[' + event.title + '](/assistant#' + anchor + ') ' + value);
+                          textareaRef.current?.focus();
+                        }}>{t('assistant:reply')}</button>
+                      </div>
+                    </MessageComponent>
                   </section>
                 );
               }

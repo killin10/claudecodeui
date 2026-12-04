@@ -95,7 +95,7 @@ try {
       await notification.waitFor();
       assert.match(await notification.innerText(), /KITE|确认|初稿/);
     }
-    await desktop.locator(new URL(desktop.url()).hash).getByRole('button').click();
+    await desktop.locator(new URL(desktop.url()).hash).getByRole('button', { name: '回复任务', exact: true }).click();
     const input = desktop.locator('[data-slot="prompt-input-textarea"]');
     const quote = await input.inputValue();
     assert.ok(quote.includes('#assistant-event-'));
