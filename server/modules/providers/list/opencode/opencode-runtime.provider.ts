@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import Database from 'better-sqlite3';
-import { activeAssistantBinding } from '@/modules/database/index.js';
+import { activeAssistantBinding, assistantWorkspace, sessionsDb } from '@/modules/database/index.js';
 import { assistantHostConfig, verifyAssistantHost } from './assistant-host.provider.js';
 import type {
   OpenCodeClient as OpencodeClient,
@@ -523,7 +523,7 @@ class OpenCodeRun {
     await recordOpenCodeContextWindows(client, this.turn.providerSessionId!, this.directory, signal)
       .catch((error) => console.warn('[OpenCode] Could not record model context windows:', error));
     if (assistant) {
-      await client.session.prompt({ sessionID:this.turn.providerSessionId!,text },{signal});
+      await client.session.prompt({ sessionID: this.turn.providerSessionId!, text: assistant.context ?? text, ...(files.length ? { files } : {}) },{signal});
       return;
     }
     await sendOpenCodeInput(client, this.directory, {
@@ -567,8 +567,18 @@ class OpenCodeRun {
 }
 
 /** Runtime dispatcher entry point; the run instance owns setup, execution and cleanup. */
-function runOpenCodeTurn(command: string, options: AnyRecord = {}, writer: ProviderRuntimeWriter, context: ProviderRuntimeContext): Promise<void> {
-  return new OpenCodeRun(command, options, writer, context).run();
+async function runOpenCodeTurn(command: string, options: AnyRecord = {}, writer: ProviderRuntimeWriter, context: ProviderRuntimeContext): Promise<void> {
+  if (!assistantWorkspace(options.projectPath) || !options.sessionId) {
+    return new OpenCodeRun(command, options, writer, context).run();
+  }
+  const session = sessionsDb.getSessionById(options.sessionId);
+  if (!session?.project_path || !assistantWorkspace(session.project_path)) {
+    throw new Error('Assistant session not found.');
+  }
+  const scopedOptions = { ...options, cwd: session.project_path, projectPath: session.project_path };
+  const run = (output: ProviderRuntimeWriter) => new OpenCodeRun(command, scopedOptions, output, context).run();
+  const { runAssistantChat } = await import('@/modules/personal-agent/index.js');
+  return runAssistantChat(options.sessionId, Number(writer.userId), options.model || session.model || '', command, writer, run);
 }
 
 /**

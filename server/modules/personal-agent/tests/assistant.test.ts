@@ -173,3 +173,43 @@ test('a late foreground result honors end, while unverified cancellation stays i
     assert.equal(result.artifacts.length, 0);
   }
 });
+
+test('opening a bound chat reuses its session and native sends use an owner-scoped MCP capability', async () => {
+  const { openAssistantSession, runAssistantChat } = await import('../agent-session.js');
+  const { activeAssistantBinding, canAccessAssistantSession, sessionControlDb } = await import(
+    '@/modules/database/index.js'
+  );
+  agentService.saveSettings(1, { model: 'test-chat-model', profile: 'test profile' });
+  const id = agentService.binding(1, '', 'test-chat-model');
+  const db = getConnection();
+  const { directory } = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(id) as {
+    directory: string;
+  };
+  const sessionId = 'bound-native-chat';
+  sessionsDb.createAppSession(sessionId, 'opencode', directory);
+  db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(sessionId, id);
+  assert.deepEqual(await openAssistantSession(1), { sessionId });
+  assert.equal(canAccessAssistantSession(sessionId, 2), false);
+  const writer = { userId: 1, send() {} };
+  await assert.rejects(runAssistantChat(sessionId, 2, 'test-chat-model', 'private', writer, async () => {}));
+  await runAssistantChat(sessionId, 1, 'test-chat-model', 'Hello', writer, async (output) => {
+    const binding = activeAssistantBinding(directory, sessionId);
+    assert.equal(JSON.parse(binding!.context!).profile, 'test profile');
+    assert.match(binding!.capability, /^[a-f0-9]{64}$/);
+    output.send(
+      createNormalizedMessage({
+        sessionId,
+        provider: 'opencode',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Welcome',
+      }),
+    );
+    output.send(createNormalizedMessage({ sessionId, provider: 'opencode', kind: 'complete', exitCode: 0 }));
+  });
+  const row = db.prepare('SELECT submission FROM agent_runs WHERE session=?').get(sessionId) as {
+    submission: string;
+  };
+  assert.equal(sessionControlDb.get(row.submission, 1)?.state, 'succeeded');
+  assert.throws(() => activeAssistantBinding(directory, sessionId));
+});

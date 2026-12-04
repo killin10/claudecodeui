@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
 
 import { getConnection, sessionsDb } from '@/modules/database/index.js';
 import { openCodeHistoryExists, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
@@ -7,6 +6,7 @@ import { sessionControlService, submissionDispatcher } from '@/modules/session-c
 
 import type { AgentRun } from '../../../shared/personal-agent.js';
 
+import { ensureBindingSession } from './agent-session.js';
 import { agentService } from './agent.service.js';
 import { assistantText, settle } from './agent-results.js';
 
@@ -52,8 +52,8 @@ function claim(run: AgentRun) {
 async function submit(run: AgentRun) {
   if (run.input.length > 1000000) throw new Error('本轮文本超过 100 万字符，请减少引用资料。');
   const binding = db()
-    .prepare('SELECT directory,session FROM agent_bindings WHERE id=?')
-    .get(run.binding) as { directory: string; session: string };
+    .prepare('SELECT session FROM agent_bindings WHERE id=?')
+    .get(run.binding) as { session: string };
   if (binding.session) {
     const session = sessionsDb.getSessionById(binding.session);
     if (!session || (session.provider_session_id && !openCodeHistoryExists(session.provider_session_id))) {
@@ -61,20 +61,7 @@ async function submit(run: AgentRun) {
       return;
     }
   }
-  if (!binding.session) {
-    await mkdir(binding.directory, { recursive: true, mode: 0o700 });
-    const created = await sessionControlService.create(run.owner, {
-      provider: 'opencode',
-      model: run.model || undefined,
-      projectPath: binding.directory,
-      title: run.task ? 'Assistant task' : 'My Assistant',
-      permissionMode: 'default',
-      clientToken: 'assistant.' + run.binding,
-    });
-    binding.session = created.sessionId;
-    db().prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(binding.session, run.binding);
-  }
-  run.session = binding.session;
+  run.session = await ensureBindingSession(run.owner, run.binding);
   if (!timer) return;
   db().prepare('UPDATE agent_runs SET session=? WHERE id=?').run(run.session, run.id);
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.

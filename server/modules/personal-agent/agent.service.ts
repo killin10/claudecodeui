@@ -84,7 +84,7 @@ function addMessage(owner: number, id: string, role: string, body: string, card 
 function binding(owner: number, id: string, model: string, replace = false) {
   const previous = db()
     .prepare(
-      'SELECT binding AS id,model FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
+      'SELECT id,model FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
     )
     .get(owner, id) as { id: string; model: string } | undefined;
   if (!replace && previous?.model === model) return previous.id;
@@ -170,6 +170,7 @@ function checkRevision(owner: number, id: string, revision: unknown) {
 /** Used by authenticated HTTP routes, MCP handlers and the dispatcher. Mutations run in a command transaction. */
 export const agentService = {
   settings,
+  binding,
   messages,
   list,
   detail,

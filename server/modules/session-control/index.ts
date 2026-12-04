@@ -7,3 +7,4 @@ export { createSubmissionDispatcher } from './session-submissions.service.js';
 
 // Server lifecycle snapshots owned sessions and enqueues restart continuations.
 export { resumeSessionsAfterRestart, stopSessionsForRestart } from './session-restart.service.js';
+export { createSubmissionResult } from './submission-result.js';

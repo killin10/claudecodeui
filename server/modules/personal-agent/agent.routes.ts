@@ -4,6 +4,7 @@ import { providerModelsService } from '@/modules/providers/index.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
 
 import { agentService, bounded, command } from './agent.service.js';
+import { openAssistantSession } from './agent-session.js';
 import { getAgentConversation } from './agent-conversation.js';
 import { agentResources } from './agent-resources.js';
 
@@ -56,6 +57,7 @@ export function agentRouter() {
       ),
     ),
   );
+  router.post('/session', asyncHandler(async (req, res) => res.json(await openAssistantSession(owner(req)))));
   router.get('/conversation', (req, res) => res.json(getAgentConversation(owner(req))));
   router.post(
     '/messages',

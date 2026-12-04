@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { canAccessAssistantSession, sessionsDb } from '@/modules/database/index.js';
 import {
   MAX_CONCURRENT_SIDE_QUESTIONS_PER_SESSION,
   providerCapabilitiesService,
@@ -982,6 +982,10 @@ export function handleChatConnection(
 
       if (!chatRunRegistry.isAcceptingRuns() && ['chat.send', 'chat.edit-send'].includes(messageType)) {
         sendProtocolError(ws, 'SERVER_RESTARTING', 'Server is restarting. Please retry after reconnecting.', data.sessionId);
+        return;
+      }
+      if (typeof data.sessionId === 'string' && !canAccessAssistantSession(data.sessionId, userId)) {
+        sendProtocolError(ws, 'SESSION_NOT_FOUND', 'Session not found.', data.sessionId);
         return;
       }
       switch (messageType) {

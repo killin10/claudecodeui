@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+import { canAccessAssistantSession } from '@/modules/database/index.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
 import { opencodeSettingsPermissionsService } from '@/modules/providers/services/opencode-settings-permissions.service.js';
@@ -28,6 +29,14 @@ import type {
 import { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATTERN } from '@/shared/index.js';
 
 const router = express.Router();
+
+router.param('sessionId', (req, res, next, id: string) => {
+  if (!canAccessAssistantSession(id, (req as Request & {user?: {id:number}}).user?.id)) {
+    res.sendStatus(404);
+    return;
+  }
+  next();
+});
 
 router.get(
   '/subscription-usage',

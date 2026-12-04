@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { isSessionNotFoundError } from '@opencode/client';
 
+import { assistantHistoryRequest } from '@/modules/database/index.js';
 import { readOpenCodeUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 import { OpenCodeForkProvider } from '@/modules/providers/list/opencode/opencode-fork.provider.js';
 import { isOpenCodeSessionActive } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
@@ -603,7 +604,7 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
             provider: PROVIDER,
             kind: 'text',
             role: messageRole === 'user' ? 'user' : 'assistant',
-            content: parsedFiles.text,
+            content: messageRole === 'user' ? assistantHistoryRequest(sessionId, parsedFiles.text) : parsedFiles.text,
             model: messageRole === 'assistant' ? readOptionalString(messageInfo?.model?.id) : undefined,
             images: images.length > 0 ? images : undefined,
             files: files.length > 0 ? files : undefined,
