@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { memo, useCallback, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
 import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
@@ -22,6 +23,7 @@ function ProjectMainRegion({
   sendMessage,
   navigate,
 }: ProjectWorkspaceShellProps & { assistant?: ReturnType<typeof useAssistantSession> }) {
+  const { t } = useTranslation('assistant');
   const location = useLocation();
   const isSchedules = Boolean(useMatch('/schedules'));
   const conversation = Boolean(useMatch('/assistant'));
@@ -116,10 +118,10 @@ function ProjectMainRegion({
       )}
       {assistant.error ? (
         <div role="alert">
-          {assistant.error} <button onClick={assistant.retry}>重试</button>
+          {assistant.error} <button onClick={assistant.retry}>{t('common:buttons.retry')}</button>
         </div>
       ) : (
-        !ready && <p role="status">正在打开助理会话…</p>
+        !ready && <p role="status">{t('openConversation')}</p>
       )}
     </AssistantPage>
   );

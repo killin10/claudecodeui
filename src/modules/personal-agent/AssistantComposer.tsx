@@ -1,15 +1,18 @@
+import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Paperclip } from 'lucide-react';
+
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import type { AgentTask } from '@shared/personal-agent';
 
 /** AssistantPage binds the reply form to a specific task revision. */
 export function AssistantComposer({ task, refresh }: { task: AgentTask; refresh: () => Promise<void> }) {
+  const { t } = useTranslation('assistant');
   const key = 'assistant-draft-' + task.id;
   const [text, setText] = useState(() => sessionStorage.getItem(key) ?? '');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | { key: 'fileLimit' }>('');
   const [notice, setNotice] = useState('');
   const pending = useRef<{ fingerprint: string; payload: Record<string, unknown> }>();
   const revision = useRef<number | undefined>(task.revision);
@@ -28,7 +31,7 @@ export function AssistantComposer({ task, refresh }: { task: AgentTask; refresh:
   };
   async function send(approve: boolean) {
     if (busy) return;
-    const body = text.trim() || (approve ? '确认当前草稿，请定稿。' : '');
+    const body = text.trim() || (approve ? t('approveBody') : '');
     if (!body) return;
     setBusy(true);
     setError('');
@@ -40,7 +43,8 @@ export function AssistantComposer({ task, refresh }: { task: AgentTask; refresh:
       questionId: task.question,
       approve,
     };
-    const fingerprint = JSON.stringify([body, selected, approve]);
+    // Retry the same intent even if the generated approval text now has a different display language.
+    const fingerprint = JSON.stringify([text.trim(), selected, approve]);
     if (pending.current?.fingerprint !== fingerprint)
       pending.current = { fingerprint, payload: { ...args, requestId: createClientToken() } };
     try {
@@ -48,7 +52,7 @@ export function AssistantComposer({ task, refresh }: { task: AgentTask; refresh:
       update('');
       select([]);
       pending.current = undefined;
-      setNotice(task.status === 'running' ? '已收到，本轮结束后处理。' : '已收到回复。');
+      setNotice(task.status === 'running' ? 'queuedReply' : 'received');
       await refresh();
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err));
@@ -72,20 +76,20 @@ export function AssistantComposer({ task, refresh }: { task: AgentTask; refresh:
     >
       {error && (
         <p role="alert" className="text-sm text-destructive">
-          {error}
+          {typeof error === 'string' ? error : t(error.key)}
         </p>
       )}
       {notice && (
         <p role="status" className="text-sm text-muted-foreground">
-          {notice}
+          {t(notice)}
         </p>
       )}
       <textarea
-        aria-label="回复任务"
+        aria-label={t('reply')}
         value={text}
         maxLength={50000}
         onChange={(event) => update(event.target.value)}
-        placeholder="补充要求或回复这个任务…"
+        placeholder={t('replyHint')}
         className="min-h-20 w-full resize-y rounded-xl border bg-background p-3 text-sm"
       />
       <div className="flex items-center gap-2">
@@ -99,7 +103,7 @@ export function AssistantComposer({ task, refresh }: { task: AgentTask; refresh:
             event.target.value = '';
             if (!file) return;
             if (file.size > 48000) {
-              setError('请选择 48 KB 以内的文本资料。');
+              setError({ key: 'fileLimit' });
               return;
             }
             try {
@@ -121,7 +125,7 @@ export function AssistantComposer({ task, refresh }: { task: AgentTask; refresh:
           className="flex items-center gap-1 text-sm text-muted-foreground"
           onClick={() => picker.current?.click()}
         >
-          <Paperclip size={16} /> 授权文本资料
+          <Paperclip size={16} /> {t('grant')}
         </button>
         <div className="flex-1" />
         {task.approval === 1 && task.question && (
@@ -131,7 +135,7 @@ export function AssistantComposer({ task, refresh }: { task: AgentTask; refresh:
             className="rounded-lg border px-3 py-2 text-sm"
             onClick={() => void send(true)}
           >
-            确认定稿
+            {t('approve')}
           </button>
         )}
         <button
@@ -139,12 +143,12 @@ export function AssistantComposer({ task, refresh }: { task: AgentTask; refresh:
           className="flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50"
         >
           <ArrowUp size={16} />
-          发送
+          {t('chat:input.send')}
         </button>
       </div>
       {resources.length > 0 && (
         <details className="text-sm">
-          <summary>引用已授权资料{selected.length ? ' · ' + selected.length : ''}</summary>
+          <summary>{t('reference')}{selected.length ? ' · ' + selected.length : ''}</summary>
           {resources.map((item) => (
             <label key={item.id} className="flex items-center gap-2 py-1">
               <input

@@ -21,9 +21,9 @@ REQUEST = "Draft a short English equipment label. Include asset KITE-47 and colo
 REVISION = "Keep the asset and color. Add storage bin RIVER-19."
 
 
-def request(url, body=None, headers=None):
+def request(url, body=None, headers=None, method=None):
     data = None if body is None else json.dumps(body).encode()
-    query = urllib.request.Request(url, data, {"Content-Type": "application/json", **(headers or {})})
+    query = urllib.request.Request(url, data, {"Content-Type": "application/json", **(headers or {})}, method=method)
     with urllib.request.urlopen(query, timeout=90) as response:
         return json.load(response)
 

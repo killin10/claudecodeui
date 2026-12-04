@@ -12,6 +12,7 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
+import { assistantLocales } from '@shared/i18n/personal-agent';
 // Import translation resources
 import enCommon from '@/modules/i18n/locales/en/common.json';
 import enSettings from '@/modules/i18n/locales/en/settings.json';
@@ -189,6 +190,7 @@ i18n
     // Resources containing all translations
     resources: {
       en: {
+        assistant: assistantLocales['en'],
         common: enCommon,
         settings: enSettings,
         auth: enAuth,
@@ -199,6 +201,7 @@ i18n
 git: enGit,
       },
       fr: {
+        assistant: assistantLocales['fr'],
         common: frCommon,
         settings: frSettings,
         auth: frAuth,
@@ -208,6 +211,7 @@ git: enGit,
         tasks: frTasks,
       },
       es: {
+        assistant: assistantLocales['es'],
         common: esCommon,
         settings: esSettings,
         auth: esAuth,
@@ -218,6 +222,7 @@ git: enGit,
         git: esGit,
       },
       ko: {
+        assistant: assistantLocales['ko'],
         common: koCommon,
         settings: koSettings,
         auth: koAuth,
@@ -227,6 +232,7 @@ git: enGit,
         tasks: koTasks,
       },
       'zh-CN': {
+        assistant: assistantLocales['zh-CN'],
         common: zhCommon,
         settings: zhSettings,
         auth: zhAuth,
@@ -237,6 +243,7 @@ git: enGit,
         git: zhGit,
       },
       ja: {
+        assistant: assistantLocales['ja'],
         common: jaCommon,
         settings: jaSettings,
         auth: jaAuth,
@@ -246,6 +253,7 @@ git: enGit,
         tasks: jaTasks,
       },
       ru: {
+        assistant: assistantLocales['ru'],
         common: ruCommon,
         settings: ruSettings,
         auth: ruAuth,
@@ -255,6 +263,7 @@ git: enGit,
         tasks: ruTasks,
       },
       de: {
+        assistant: assistantLocales['de'],
         common: deCommon,
         settings: deSettings,
         auth: deAuth,
@@ -264,6 +273,7 @@ git: enGit,
         tasks: deTasks,
       },
       tr: {
+        assistant: assistantLocales['tr'],
         common: trCommon,
         settings: trSettings,
         auth: trAuth,
@@ -274,6 +284,7 @@ git: enGit,
         git: trGit,
       },
       it: {
+        assistant: assistantLocales['it'],
         common: itCommon,
         settings: itSettings,
         auth: itAuth,
@@ -283,6 +294,7 @@ git: enGit,
         tasks: itTasks,
       },
       id: {
+        assistant: assistantLocales['id'],
         common: idCommon,
         settings: idSettings,
         auth: idAuth,
@@ -293,6 +305,7 @@ git: enGit,
         git: idGit,
       },
       cs: {
+        assistant: assistantLocales['cs'],
         common: csCommon,
         settings: csSettings,
         auth: csAuth,
@@ -303,6 +316,7 @@ git: enGit,
         git: csGit,
       },
       he: {
+        assistant: assistantLocales['he'],
         common: heCommon,
         settings: heSettings,
         auth: heAuth,
@@ -313,6 +327,7 @@ git: enGit,
         git: heGit,
       },
       'zh-TW': {
+        assistant: assistantLocales['zh-TW'],
         common: zhTWCommon,
         settings: zhTWSettings,
         auth: zhTWAuth,
@@ -323,6 +338,7 @@ git: enGit,
         git: zhTWGit,
       },
       'pt-BR': {
+        assistant: assistantLocales['pt-BR'],
         common: ptBRCommon,
         settings: ptBRSettings,
         auth: ptBRAuth,
@@ -344,7 +360,7 @@ git: enGit,
     debug: false,
 
     // Namespaces - load only what's needed
-    ns: ['common', 'settings', 'auth', 'sidebar', 'chat', 'codeEditor', 'tasks', 'git'],
+    ns: ['assistant', 'common', 'settings', 'auth', 'sidebar', 'chat', 'codeEditor', 'tasks', 'git'],
     defaultNS: 'common',
 
     // Key separator for nested keys (default: '.')

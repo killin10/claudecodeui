@@ -35,7 +35,7 @@ export default function SidebarCollapsed({
       </button>
 
       <div className="nav-divider my-1 w-6" />
-      <a href="/assistant" title="我的助理" aria-label="我的助理" className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-accent">
+      <a href="/assistant" title={t('assistant:title')} aria-label={t('assistant:title')} className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-accent">
         <MessageCircle className="h-4 w-4" />
       </a>
 

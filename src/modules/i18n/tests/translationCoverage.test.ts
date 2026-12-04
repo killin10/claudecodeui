@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 
 import { i18n } from '@/modules/i18n';
+import { languages } from '@/modules/i18n/languages';
 import zhCNGit from '@/modules/i18n/locales/zh-CN/git.json';
 import zhTWGit from '@/modules/i18n/locales/zh-TW/git.json';
 
@@ -186,7 +187,8 @@ describe('locale bundles on disk match what i18n registers', () => {
       .filter(namespace => i18n.hasResourceBundle(locale, namespace))
       .sort();
 
-    expect(namespaces).toEqual(onDisk);
+    // Assistant messages are shared with the server so worker notifications use the same catalog.
+    expect(namespaces).toEqual([...onDisk, 'assistant'].sort());
   });
 
   test('the git bundle is committed for both Chinese locales', () => {
@@ -195,6 +197,21 @@ describe('locale bundles on disk match what i18n registers', () => {
         fs.existsSync(path.join(LOCALES_DIR, locale, 'git.json')),
         `${locale}/git.json is missing`,
       ).toBe(true);
+    }
+  });
+});
+
+
+describe('assistant translations', () => {
+  test.each(languages.map(({ value }) => value))('%s registers every message and interpolation', locale => {
+    const source = flatten(i18n.getResourceBundle('en', 'assistant'));
+    const actual = flatten(i18n.getResourceBundle(locale, 'assistant'));
+    expect(source.has('title')).toBe(true);
+    expect([...actual.keys()].sort()).toEqual([...source.keys()].sort());
+    for (const [key, template] of source) {
+      const value = actual.get(key)!;
+      expect(value.trim(), key).not.toBe('');
+      expect(placeholdersOf(value).sort(), key).toEqual(placeholdersOf(template).sort());
     }
   });
 });

@@ -559,7 +559,7 @@ export default function ChatComposer({
             />
 
             {assistant ? (
-              <Link to="/assistant/settings" title="更改助理默认执行设置"
+              <Link to="/assistant/settings" title={t('assistant:changeDefaults')}
                 className="max-w-32 truncate text-xs text-muted-foreground hover:underline sm:max-w-64">
                 {providerLabel} · {assistant.model}{assistant.effort && ' · ' + assistant.effort}
               </Link>

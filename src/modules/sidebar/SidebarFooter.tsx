@@ -34,7 +34,7 @@ export default function SidebarFooter({
   return (
     <div className="flex-shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0)' }}>
       <a href="/assistant" className="m-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
-        <MessageCircle className="h-4 w-4" /> 我的助理
+        <MessageCircle className="h-4 w-4" /> {t('assistant:title')}
       </a>
       <ScheduleLink className="m-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
         <Clock className="h-4 w-4" />

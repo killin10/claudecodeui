@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
 import { Button, SettingsCard, SettingsRow, SettingsSection } from '@/shared/ui';
@@ -48,6 +49,7 @@ export function ExecutionSelect({
   value: AgentExecution;
   change: (value: AgentExecution) => void;
 }) {
+  const { t } = useTranslation('assistant');
   const id = useId();
   const [catalog, setCatalog] = useState<ProviderModelsDefinition>();
   const [error, setError] = useState('');
@@ -68,7 +70,7 @@ export function ExecutionSelect({
   const efforts = model?.effort?.values.filter((level) => level.value !== 'default') ?? [];
   return (
     <div className={compact ? 'grid gap-3 text-sm sm:grid-cols-3' : 'divide-y divide-border'}>
-      <ExecutionField id={id + 'provider'} label="执行器" compact={compact}>
+      <ExecutionField id={id + 'provider'} label={t('executor')} compact={compact}>
         <select
           id={id + 'provider'}
           className={FIELD_STYLE}
@@ -88,7 +90,7 @@ export function ExecutionSelect({
           ))}
         </select>
       </ExecutionField>
-      <ExecutionField id={id + 'model'} label="模型" compact={compact}>
+      <ExecutionField id={id + 'model'} label={t('model')} compact={compact}>
         <select
           id={id + 'model'}
           className={FIELD_STYLE}
@@ -97,7 +99,7 @@ export function ExecutionSelect({
           onChange={(event) => change({ provider: value.provider, model: event.target.value, effort: '' })}
         >
           <option value="">
-            {catalog ? '执行器默认 · ' + catalog.DEFAULT : error ? '模型列表不可用' : '正在加载模型…'}
+            {catalog ? t('executorDefault', { model: catalog.DEFAULT }) : error ? t('noModels') : t('loadingModels')}
           </option>
           {value.model && !catalog?.OPTIONS.some((item) => item.value === value.model) && (
             <option>{value.model}</option>
@@ -109,7 +111,7 @@ export function ExecutionSelect({
           ))}
         </select>
       </ExecutionField>
-      <ExecutionField id={id + 'effort'} label="推理强度（effort）" compact={compact}>
+      <ExecutionField id={id + 'effort'} label={t('effort')} compact={compact}>
         <select
           id={id + 'effort'}
           className={FIELD_STYLE}
@@ -119,7 +121,7 @@ export function ExecutionSelect({
             change({ provider: value.provider, model: value.model, effort: event.target.value })
           }
         >
-          <option value="">使用模型默认</option>
+          <option value="">{t('modelDefault')}</option>
           {value.effort && !efforts.some((level) => level.value === value.effort) && (
             <option>{value.effort}</option>
           )}
@@ -138,19 +140,20 @@ export function ExecutionSelect({
 }
 
 const PERSONAL_FIELDS = [
-  { key: 'instructions', label: '全局提示词', hint: '希望助理怎样回答问题、处理任务？', rows: 3 },
-  { key: 'profile', label: '个人资料', hint: '例如，你的称呼、工作领域或常用语言。', rows: 2 },
-  { key: 'memory', label: '已保存的记忆', hint: '希望助理在以后对话中记住的偏好或约定。', rows: 2 },
+  { key: 'instructions', rows: 3 },
+  { key: 'profile', rows: 2 },
+  { key: 'memory', rows: 2 },
 ] as const;
 
 /** Edits the owner's defaults and preferences together in the assistant's Settings tab. */
 export function AssistantSettings() {
+  const { t } = useTranslation('assistant');
   // Compare edits with the last server-confirmed settings, including server normalization.
   const [saved, setSaved] = useState<AgentSettings>();
   const [draft, setDraft] = useState<AgentSettings>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [justSaved, setJustSaved] = useState(false);
   useEffect(() => {
     let active = true;
     void assistantApi<AgentSettings>('/settings')
@@ -174,7 +177,7 @@ export function AssistantSettings() {
       </p>
     ) : (
       <p role="status" className="text-sm text-muted-foreground">
-        正在加载助理设置…
+        {t('common:status.loading')}
       </p>
     );
 
@@ -182,7 +185,7 @@ export function AssistantSettings() {
   function edit(patch: Partial<AgentSettings>) {
     setDraft((previous) => previous && { ...previous, ...patch });
     setError('');
-    setNotice('');
+    setJustSaved(false);
   }
   async function submit() {
     if (!dirty || saving) return;
@@ -195,7 +198,7 @@ export function AssistantSettings() {
       });
       setSaved(result);
       setDraft(result);
-      setNotice('设置已保存');
+      setJustSaved(true);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -210,20 +213,20 @@ export function AssistantSettings() {
       }}
     >
       <fieldset disabled={saving} className="min-w-0 space-y-8">
-        <SettingsSection title="默认执行" description="用于主对话的下一轮和新建任务。">
+        <SettingsSection title={t('defaults')} description={t('defaultsHint')}>
           <SettingsCard>
             <ExecutionSelect key={draft.provider} value={draft} change={edit} compact={false} />
           </SettingsCard>
         </SettingsSection>
-        <SettingsSection title="个性化">
+        <SettingsSection title={t('personalization')}>
           <SettingsCard divided>
-            {PERSONAL_FIELDS.map(({ key, label, hint, rows }) => (
+            {PERSONAL_FIELDS.map(({ key, rows }) => (
               <label key={key} className="block space-y-2 px-4 py-4">
-                <span className="text-sm font-medium">{label}</span>
+                <span className="text-sm font-medium">{t(key)}</span>
                 <textarea
                   className={FIELD_STYLE + ' resize-y placeholder:text-muted-foreground'}
                   rows={rows}
-                  placeholder={hint}
+                  placeholder={t(key + 'Hint')}
                   value={draft[key]}
                   onChange={(event) => edit({ [key]: event.target.value })}
                 />
@@ -238,11 +241,11 @@ export function AssistantSettings() {
             </p>
           ) : (
             <p role="status" className="text-sm text-muted-foreground">
-              {notice}
+              {justSaved && t('common:messages.savedSuccessfully')}
             </p>
           )}
           <Button type="submit" disabled={!dirty || saving}>
-            {saving ? '保存中…' : '保存设置'}
+            {saving ? t('saving') : t('saveSettings')}
           </Button>
         </div>
       </fieldset>

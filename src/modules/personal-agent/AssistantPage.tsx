@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, Link, useMatch } from 'react-router-dom';
@@ -8,6 +9,7 @@ import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import { AssistantComposer } from '@/modules/personal-agent/AssistantComposer';
 import { AssistantSettings, ExecutionSelect } from '@/modules/personal-agent/AssistantSettings';
+import { assistantProviders } from '@shared/personal-agent';
 import type {
   AgentDetail,
   AgentExecution,
@@ -16,19 +18,27 @@ import type {
   AgentTask,
 } from '@shared/personal-agent';
 
-const labels: Record<AgentStatus, string> = {
-  queued: '待处理',
-  running: '执行中',
-  waiting: '等你回复',
-  paused: '已暂停',
-  stopping: '停止中',
-  stopped: '已停止',
-  completed: '已完成',
-  failed: '失败',
-  interrupted: '待核实',
+const statusKeys: Record<AgentStatus, string> = {
+  queued: 'queued',
+  running: 'running',
+  waiting: 'waiting',
+  paused: 'paused',
+  stopping: 'stopping',
+  stopped: 'stopped',
+  completed: 'common:status.completed',
+  failed: 'common:status.failed',
+  interrupted: 'needsReview',
+};
+
+const runKeys: Record<string, string> = {
+  ...statusKeys,
+  active: 'running',
+  succeeded: 'succeeded',
+  cancelled: 'cancelled',
 };
 
 function TaskLink({ task }: { task: AgentTask }) {
+  const { t } = useTranslation('assistant');
   return (
     <Link
       to={'/assistant/tasks/' + task.id}
@@ -38,7 +48,7 @@ function TaskLink({ task }: { task: AgentTask }) {
       <div className="min-w-0 flex-1">
         <strong className="break-words">{task.title}</strong>
         <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-          {labels[task.status]}
+          {t(statusKeys[task.status])}
           {task.question || task.summary ? ' · ' + (task.question || task.summary) : ''}
         </p>
       </div>
@@ -65,6 +75,7 @@ function TaskTranscript({ messages }: { messages: AgentMessage[] }) {
 }
 
 function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Promise<void> }) {
+  const { t } = useTranslation('assistant');
   const { task, artifacts, runs } = detail;
   const [error, setError] = useState('');
   const [draft, setDraft] = useState<AgentExecution>();
@@ -85,7 +96,7 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
   }
   return (
     <>
-      <p className="text-sm text-muted-foreground">{labels[task.status]}</p>
+      <p className="text-sm text-muted-foreground">{t(statusKeys[task.status])}</p>
       <h2 className="break-words text-xl font-semibold">{task.title}</h2>
       <p className="whitespace-pre-wrap">{task.question || task.summary || task.requirement}</p>
       {artifacts.map((artifact, index) => (
@@ -101,38 +112,38 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
         </details>
       ))}
       <details>
-        <summary className="cursor-pointer text-sm">任务记录与设置</summary>
+        <summary className="cursor-pointer text-sm">{t('history')}</summary>
         <div className="space-y-3 py-3 text-sm">
           <p>{task.requirement}</p>
           <p>{task.criteria}</p>
           <ExecutionSelect key={(draft ?? task).provider} value={draft ?? task} change={setDraft} />
           {draft && (
             <button className="rounded-lg border px-3 py-2" onClick={() => void change('execution', draft)}>
-              保存任务执行设置
+              {t('saveExecution')}
             </button>
           )}
           {runs.map((run) => (
             <div key={run.id}>
-              {run.state} · {run.provider} · {run.model || '默认模型'}
+              {t(runKeys[run.state] ?? run.state, { defaultValue: run.state })} · {assistantProviders[run.provider]} · {run.model || t('defaultModel')}
               {run.effort && ' · ' + run.effort}{' '}
               {run.session && (
                 <Link className="underline" to={'/session/' + run.session}>
-                  查看会话
+                  {t('openSession')}
                 </Link>
               )}{' '}
-              {run.error}
+              {run.error === 'end_requested' ? t('stopping') : run.error}
             </div>
           ))}
           <div className="flex flex-wrap gap-3">
             {['waiting', 'running', 'queued'].includes(task.status) && (
-              <button onClick={() => void change('pause')}>暂停</button>
+              <button onClick={() => void change('pause')}>{t('pause')}</button>
             )}
-            {task.status === 'paused' && <button onClick={() => void change('resume')}>恢复</button>}
+            {task.status === 'paused' && <button onClick={() => void change('resume')}>{t('resume')}</button>}
             {!['stopping', 'completed', 'stopped'].includes(task.status) && (
-              <button onClick={() => void change('stop')}>立即停止</button>
+              <button onClick={() => void change('stop')}>{t('stop')}</button>
             )}
             {!['stopping', 'completed'].includes(task.status) && (
-              <button onClick={() => void change('end')}>结束任务</button>
+              <button onClick={() => void change('end')}>{t('end')}</button>
             )}
           </div>
           <TaskTranscript messages={detail.messages} />
@@ -148,19 +159,20 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
 
 /** Keeps navigation visible while the conversation uses the standard workspace and session binding. */
 export function AssistantPage({ mobileMenu, children }: { mobileMenu?: ReactNode; children: ReactNode }) {
+  const { t } = useTranslation('assistant');
   const main = Boolean(useMatch('/assistant'));
   const settings = Boolean(useMatch('/assistant/settings'));
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
       <header className="flex items-center gap-3 border-b px-4 py-3">
         {mobileMenu}
-        <h1 className="font-semibold">我的助理</h1>
+        <h1 className="font-semibold">{t('title')}</h1>
       </header>
-      <nav aria-label="我的助理" className="flex gap-1 border-b px-4 py-2">
+      <nav aria-label={t('title')} className="flex gap-1 border-b px-4 py-2">
         {[
-          ['/assistant', '对话', MessageCircle],
-          ['/assistant/tasks', '任务', ListChecks],
-          ['/assistant/settings', '设置', Settings2],
+          ['/assistant', t('conversation'), MessageCircle],
+          ['/assistant/tasks', t('common:tabs.tasks'), ListChecks],
+          ['/assistant/settings', t('common:navigation.settings'), Settings2],
         ].map((entry) => {
           const [url, label, Icon] = entry as [string, string, typeof MessageCircle];
           return (
@@ -195,6 +207,7 @@ export function AssistantPage({ mobileMenu, children }: { mobileMenu?: ReactNode
 }
 
 function AssistantTasks() {
+  const { t } = useTranslation('assistant');
   const id = useMatch('/assistant/tasks/:id')?.params.id;
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [detail, setDetail] = useState<AgentDetail>();
@@ -240,12 +253,12 @@ function AssistantTasks() {
           </p>
         )}
         {!loaded ? (
-          <p role="status">载入中…</p>
+          <p role="status">{t('common:status.loading')}</p>
         ) : id ? (
           detail && <TaskView key={id} detail={detail} refresh={refresh} />
         ) : (
           <>
-            {!tasks.length && <p className="text-muted-foreground">还没有任务。</p>}
+            {!tasks.length && <p className="text-muted-foreground">{t('empty')}</p>}
             {tasks.map((task) => (
               <TaskLink key={task.id} task={task} />
             ))}

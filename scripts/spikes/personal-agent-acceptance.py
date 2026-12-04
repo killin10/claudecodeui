@@ -36,6 +36,7 @@ def exercise(root, env, base):
         auth = request(base + "/api/auth/register", dict(username="acceptance", password=secrets.token_urlsafe()))
         header = {"Authorization": "Bearer " + auth["token"]}
         request(base + "/api/user/complete-onboarding", {}, header)
+        request(base + "/api/user/preferences", {"userLanguage": "zh-CN"}, header, method="PATCH")
         def post(route, **body):
             return request(api + route, dict(requestId=secrets.token_hex(12), **body), header)
         def get(route):
