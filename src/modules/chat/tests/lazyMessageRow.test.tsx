@@ -125,6 +125,28 @@ describe('LazyMessageRow', () => {
     expect((wrapper as HTMLElement).style.height).not.toBe('');
   });
 
+  it.each([0, 180, 380])('preserves the reading position when native anchoring absorbs %i px', (absorbed) => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    render(<Harness initiallyNearViewport={false} />);
+    const observer = StubIntersectionObserver.instances[0];
+    const placeholder = observer.observed[0] as HTMLElement;
+    const pane = placeholder.parentElement!;
+    const readingRow = document.createElement('div');
+    pane.appendChild(readingRow);
+    pane.scrollTop = 200;
+    placeholder.getBoundingClientRect = () => new DOMRect(0, -120, 370, 100);
+    readingRow.getBoundingClientRect = () => {
+      const expanded = placeholder.childElementCount > 0;
+      const unabsorbed = expanded ? 380 - absorbed : 0;
+      return new DOMRect(0, 180 + unabsorbed - pane.scrollTop, 370, 480);
+    };
+
+    const previousTop = readingRow.getBoundingClientRect().top;
+    fireIntersection(observer, placeholder, true);
+    expect(placeholder.childElementCount).toBe(1);
+    expect(readingRow.getBoundingClientRect().top).toBe(previousTop);
+  });
+
   it('unmounts to a placeholder of the measured height and remounts when near again', () => {
     vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
 

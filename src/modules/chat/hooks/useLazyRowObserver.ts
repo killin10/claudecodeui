@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
+import { flushSync } from 'react-dom';
 
 /** How far beyond the viewport a transcript row keeps (or gains) its mounted content. */
 const LAZY_ROW_VIEWPORT_MARGIN_PX = 1200;
@@ -11,6 +12,44 @@ export type LazyRowObserver = {
     onNearViewportChange: (isNearViewport: boolean) => void,
   ) => () => void;
 };
+
+/** Keep the row after the lowest expanding offscreen placeholder at its screen position. */
+function updateRowsAtReadingPosition(
+  container: HTMLDivElement | null,
+  entries: IntersectionObserverEntry[],
+  update: () => void,
+) {
+  if (!container || container.scrollTop <= 0) {
+    update();
+    return;
+  }
+
+  const viewportTop = container.getBoundingClientRect().top;
+  let lowestBottom = -Infinity;
+  let anchor: Element | null = null;
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !container.contains(target)) continue;
+    const bottom = target.getBoundingClientRect().bottom;
+    if (bottom <= viewportTop && bottom >= lowestBottom) {
+      lowestBottom = bottom;
+      anchor = target.nextElementSibling;
+    }
+  }
+
+  if (!anchor) {
+    update();
+    return;
+  }
+
+  // Keep measurement and commit in one observer callback so a later scroll
+  // gesture cannot be mistaken for a layout shift. Native anchoring may have
+  // already absorbed some or all of the difference.
+  const previousTop = anchor.getBoundingClientRect().top;
+  flushSync(update);
+  if (!container.contains(anchor)) return;
+  const shift = anchor.getBoundingClientRect().top - previousTop;
+  if (shift) container.scrollTop += shift;
+}
 
 /**
  * One shared IntersectionObserver for every LazyMessageRow of a transcript,
@@ -30,22 +69,26 @@ export function useLazyRowObserver(
     observerRef.current = null;
   }, []);
 
+  const notifyRows = useCallback((observerEntries: IntersectionObserverEntry[]) => {
+    for (const entry of observerEntries) {
+      // A zero-sized rect means the row is inside a display:none subtree
+      // (the Chat tab is hidden), not that the user scrolled away — keep
+      // the row's state, and its recorded height, intact.
+      if (
+        !entry.isIntersecting
+        && entry.boundingClientRect.width === 0
+        && entry.boundingClientRect.height === 0
+      ) {
+        continue;
+      }
+      callbacksRef.current.get(entry.target)?.(entry.isIntersecting);
+    }
+  }, []);
+
   const observe = useCallback<LazyRowObserver['observe']>((element, onNearViewportChange) => {
     if (!observerRef.current) {
       observerRef.current = new IntersectionObserver((observerEntries) => {
-        for (const entry of observerEntries) {
-          // A zero-sized rect means the row is inside a display:none subtree
-          // (the Chat tab is hidden), not that the user scrolled away — keep
-          // the row's state, and its recorded height, intact.
-          if (
-            !entry.isIntersecting
-            && entry.boundingClientRect.width === 0
-            && entry.boundingClientRect.height === 0
-          ) {
-            continue;
-          }
-          callbacksRef.current.get(entry.target)?.(entry.isIntersecting);
-        }
+        updateRowsAtReadingPosition(scrollContainerRef.current, observerEntries, () => notifyRows(observerEntries));
       }, {
         root: scrollContainerRef.current,
         rootMargin: `${LAZY_ROW_VIEWPORT_MARGIN_PX}px 0px`,
@@ -58,7 +101,7 @@ export function useLazyRowObserver(
       callbacksRef.current.delete(element);
       observerRef.current?.unobserve(element);
     };
-  }, [scrollContainerRef]);
+  }, [notifyRows, scrollContainerRef]);
 
   // Identity-stable so each row's observe effect runs once, not per render.
   return useMemo(() => (isSupported ? { observe } : null), [isSupported, observe]);

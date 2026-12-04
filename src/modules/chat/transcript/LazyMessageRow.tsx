@@ -17,8 +17,8 @@ import type { LazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
  *
  * The placeholder reuses the row's last measured height, so scrolling back
  * through previously seen content changes no scroll geometry at all; rows
- * never yet measured use an estimate and rely on browser scroll anchoring
- * while they settle.
+ * never yet measured use an estimate. The shared observer preserves the
+ * reading position when those placeholders expand above the viewport.
  */
 
 /** Placeholder height for rows that have never been measured. */
