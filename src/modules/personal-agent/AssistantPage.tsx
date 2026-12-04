@@ -7,8 +7,14 @@ import { ChevronRight, ListChecks, MessageCircle, Settings2 } from 'lucide-react
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import { AssistantComposer } from '@/modules/personal-agent/AssistantComposer';
-import { AssistantSettings, ModelSelect } from '@/modules/personal-agent/AssistantSettings';
-import type { AgentDetail, AgentMessage, AgentStatus, AgentTask } from '@shared/personal-agent';
+import { AssistantSettings, ExecutionSelect } from '@/modules/personal-agent/AssistantSettings';
+import type {
+  AgentDetail,
+  AgentExecution,
+  AgentMessage,
+  AgentStatus,
+  AgentTask,
+} from '@shared/personal-agent';
 
 const labels: Record<AgentStatus, string> = {
   queued: '待处理',
@@ -61,14 +67,16 @@ function TaskTranscript({ messages }: { messages: AgentMessage[] }) {
 function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Promise<void> }) {
   const { task, artifacts, runs } = detail;
   const [error, setError] = useState('');
-  async function change(action: string, model?: string) {
+  const [draft, setDraft] = useState<AgentExecution>();
+  async function change(action: string, selection?: AgentExecution) {
     try {
       await assistantApi('/tasks/' + task.id + '/commands', {
         requestId: createClientToken(),
         revision: task.revision,
         action,
-        model,
+        ...selection,
       });
+      if (selection) setDraft(undefined);
       setError('');
     } catch (err) {
       setError((err as Error).message);
@@ -97,10 +105,16 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
         <div className="space-y-3 py-3 text-sm">
           <p>{task.requirement}</p>
           <p>{task.criteria}</p>
-          <ModelSelect value={task.model} change={(model) => void change('model', model)} />
+          <ExecutionSelect key={(draft ?? task).provider} value={draft ?? task} change={setDraft} />
+          {draft && (
+            <button className="rounded-lg border px-3 py-2" onClick={() => void change('execution', draft)}>
+              保存任务执行设置
+            </button>
+          )}
           {runs.map((run) => (
             <div key={run.id}>
-              {run.state} · {run.model || '默认模型'}{' '}
+              {run.state} · {run.provider} · {run.model || '默认模型'}
+              {run.effort && ' · ' + run.effort}{' '}
               {run.session && (
                 <Link className="underline" to={'/session/' + run.session}>
                   查看会话

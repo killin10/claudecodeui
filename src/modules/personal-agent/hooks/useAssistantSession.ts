@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import type { ServerEvent } from '@/shared/types';
+import type { AgentExecution } from '@shared/personal-agent';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 
 /** Supplies the workspace with the assistant binding without replacing the active tab URL. */
-export function useAssistantSession(open: boolean) {
+export function useAssistantSession(open: boolean, subscribe: (listener: (event: ServerEvent) => void) => () => void) {
   // Keep the last id mounted while another tab is open. Recheck it before enabling input
   // on return, since a model change in Settings may have allocated a different binding.
-  const [binding, setBinding] = useState({ id: '', ready: false, error: '' });
+  const [binding, setBinding] = useState<{
+    id: string;
+    ready: boolean;
+    error: string;
+    execution?: AgentExecution;
+  }>({ id: '', ready: false, error: '' });
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   useEffect(() => {
@@ -15,9 +22,9 @@ export function useAssistantSession(open: boolean) {
     );
     if (!open) return;
     let current = true;
-    void assistantApi<{ sessionId: string }>('/session', {})
-      .then(({ sessionId }) => {
-        if (current) setBinding({ id: sessionId, ready: true, error: '' });
+    void assistantApi<{ sessionId: string; execution: AgentExecution }>('/session', {})
+      .then(({ sessionId, execution }) => {
+        if (current) setBinding({ id: sessionId, execution, ready: true, error: '' });
       })
       .catch((cause: Error) => {
         if (current) setBinding((previous) => ({ ...previous, error: cause.message }));
@@ -26,5 +33,16 @@ export function useAssistantSession(open: boolean) {
       current = false;
     };
   }, [open, attempt]);
+  useEffect(() => {
+    if (!open) return;
+    const unsubscribe = subscribe((event) => {
+      if (event.kind === 'assistant_settings_changed') retry();
+    });
+    window.addEventListener('focus', retry);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', retry);
+    };
+  }, [open, retry, subscribe]);
   return { ...binding, retry };
 }

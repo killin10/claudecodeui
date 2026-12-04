@@ -31,10 +31,10 @@ function ProjectWorkspaceRouteContent() {
   const isSchedules = Boolean(useMatch('/schedules'));
   const isAssistant = Boolean(useMatch('/assistant/*'));
   const conversation = Boolean(useMatch('/assistant'));
-  const assistant = useAssistantSession(conversation);
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage, subscribe } = useWebSocket();
+  const assistant = useAssistantSession(conversation, subscribe);
   const { isSessionProcessing } = useSessionProtectionActions();
 
   useVisualViewportKeyboardOffset();

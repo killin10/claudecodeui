@@ -1,10 +1,10 @@
 import { memo, useCallback, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
+import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
 
 import { SchedulesPage } from '@/modules/schedules';
 import { AssistantPage, type useAssistantSession } from '@/modules/personal-agent';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
-
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type {
   AppTab,
@@ -109,7 +109,11 @@ function ProjectMainRegion({
   const showMenu = isMobile && !(conversation && ready);
   return (
     <AssistantPage mobileMenu={showMenu && <MobileMenuButton onMenuClick={handleOpenSidebar} />}>
-      {hasSession && <div className={ready ? 'h-full' : 'hidden'}>{workspace}</div>}
+      {hasSession && (
+        <AssistantExecutionContext.Provider value={assistant.execution}>
+          <div className={ready ? 'h-full' : 'hidden'}>{workspace}</div>
+        </AssistantExecutionContext.Provider>
+      )}
       {assistant.error ? (
         <div role="alert">
           {assistant.error} <button onClick={assistant.retry}>重试</button>

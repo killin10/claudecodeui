@@ -1,5 +1,7 @@
+import { Link } from 'react-router-dom';
+import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
 import { useTranslation } from 'react-i18next';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -222,6 +224,7 @@ export default function ChatComposer({
   sendByCtrlEnter,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
+  const assistant = useContext(AssistantExecutionContext);
   const fileDropdownRef = useRef<HTMLDivElement | null>(null);
   const selectedFileRef = useRef<HTMLDivElement | null>(null);
   const commandMenuPosition = useMemo(() => {
@@ -555,15 +558,22 @@ export default function ChatComposer({
               onSchedule={onScheduleMessage}
             />
 
-            <ComposerModelMenu
-              effort={effort}
-              effortOptions={availableEffortOptions}
-              onSelectEffort={onSelectEffort}
-              model={model}
-              modelOptions={availableModelOptions}
-              onSelectModel={onSelectModel}
-              modelsLoading={modelsLoading}
-            />
+            {assistant ? (
+              <Link to="/assistant/settings" title="更改助理默认执行设置"
+                className="max-w-32 truncate text-xs text-muted-foreground hover:underline sm:max-w-64">
+                {providerLabel} · {assistant.model}{assistant.effort && ' · ' + assistant.effort}
+              </Link>
+            ) : (
+              <ComposerModelMenu
+                effort={effort}
+                effortOptions={availableEffortOptions}
+                onSelectEffort={onSelectEffort}
+                model={model}
+                modelOptions={availableModelOptions}
+                onSelectModel={onSelectModel}
+                modelsLoading={modelsLoading}
+              />
+            )}
 
             <ComposerPermissionMenu
               permissionMode={permissionMode}
