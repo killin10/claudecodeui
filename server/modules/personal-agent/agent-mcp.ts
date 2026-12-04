@@ -7,6 +7,7 @@ import { sessionControlService } from '@/modules/session-control/index.js';
 
 import { assistantProviders, type AgentRun } from '../../../shared/personal-agent.js';
 
+import { reportResult } from './agent-results.js';
 import { recordTaskEvent, referencedEvent } from './agent-events.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { agentService, bounded, command, parseExecution } from './agent.service.js';
@@ -86,14 +87,35 @@ const tools = [
   ),
 ];
 
+const reportFields = {
+  eventKey: { type: 'string', description: 'Stable identifier for this occurrence. Reuse it when retrying.' },
+  summary: text,
+  artifacts: { type: 'array', items: { type: 'object', properties: { title: text, body: text }, required: ['title','body'] } },
+};
+const taskTools = [
+  tool('notify_user', 'Report progress to the main conversation while continuing the task.', { message: text, eventKey: reportFields.eventKey }, ['message','eventKey']),
+  tool('ask_user', 'Ask the user a question and wait for feedback in the main conversation.', { ...reportFields, question: text }, ['eventKey','summary','question']),
+  tool('deliver_result', 'Send the finished result to the main conversation and complete the task.', { ...reportFields, approvalDecision: text }, ['eventKey','summary']),
+];
+
+function report(run: AgentRun, name: string, args: Record<string, unknown>) {
+  if (!taskTools.some(entry => entry.name === name)) throw new Error('Unknown task tool.');
+  const message = name === 'notify_user' ? bounded(args.message, 'message', 8000) : '';
+  const key = bounded(args.eventKey ?? (message || undefined), 'eventKey', args.eventKey ? 300 : 8000);
+  const id = createHash('sha256').update(JSON.stringify([run.binding, args.eventKey ? null : run.id, name, key])).digest('hex');
+  return command(run.owner, 'report:' + id, args, () => {
+    const task = agentService.task(run.owner, run.task);
+    if (task.status !== 'running') throw new Error('This task is no longer running. Read its current state.');
+    if (name === 'notify_user') return { eventId: recordTaskEvent(run, 'progress', message) };
+    const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
+    return reportResult(run, id, { ...args, artifacts: args.artifacts ?? [],
+      outcome: question ? 'waiting' : 'completed', question });
+  });
+}
+
 async function invoke(run: AgentRun & { capability: string }, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
-  if (run.task) {
-    if (name !== 'notify_user') throw new Error('Unknown task tool.');
-    const message = bounded(args.message, 'message', 8000);
-    const key = createHash('sha256').update(message).digest('hex');
-    return command(owner, run.id + ':notify:' + key, message, () => ({ eventId: recordTaskEvent(run, 'progress', message) }));
-  }
+  if (run.task) return report(run, name, args);
   if (name === 'list_tasks') {
     return agentService
       .list(owner, args, 0, 50)
@@ -172,12 +194,21 @@ function liveRun(capability: string) {
     .get(capability) as (AgentRun & { capability: string }) | undefined;
 }
 
+/** Resolve background reports only for the most recent binding of this task. */
+function reportingRun(token: string) {
+  return getConnection().prepare(`SELECT r.*,b.reportToken AS capability FROM agent_bindings b
+    JOIN agent_runs r ON r.binding=b.id AND r.session=b.session AND r.owner=b.owner AND r.task=b.task
+    WHERE b.reportToken=? AND b.task<>'' AND b.session<>'' AND r.state IN ('active','succeeded')
+    AND b.rowid=(SELECT max(rowid) FROM agent_bindings WHERE owner=b.owner AND task=b.task)
+    ORDER BY r.rowid DESC LIMIT 1`).get(token) as (AgentRun & { capability: string }) | undefined;
+}
+
 /** A live submission can invoke the tools assigned to its main or task session. */
 export function agentMcpRouter() {
   const router = express.Router();
   router.post('/', async (req, res) => {
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.get('Authorization') ?? '');
-    const run = bearer && liveRun(bearer[1]);
+    const run = bearer && (liveRun(bearer[1]) ?? reportingRun(bearer[1]));
     if (!run) {
       res.sendStatus(401);
       return;
@@ -194,10 +225,13 @@ export function agentMcpRouter() {
         capabilities: { tools: {} },
         serverInfo: { name: 'cloudcli-assistant', version: '1' },
       });
-    else if (method === 'tools/list') send({ tools: run.task ? [tool('notify_user', 'Send an important update to the user and continue working.', { message: text })] : tools });
+    else if (method === 'tools/list') send({ tools: run.task ? taskTools : tools });
     else if (method === 'ping') send({});
     else if (method === 'tools/call') {
       try {
+        const nativeSession = params?._meta?.['ai.opencode/sessionID'];
+        if (nativeSession && !getConnection().prepare('SELECT 1 FROM sessions WHERE session_id=? AND provider_session_id=?').get(run.session, nativeSession))
+          throw new Error('This tool belongs to another session.');
         const result = await invoke(run, params.name, params.arguments ?? {});
         send({ content: [{ type: 'text', text: JSON.stringify(result) }] });
       } catch (err) {

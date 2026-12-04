@@ -1,15 +1,16 @@
 import { activeAssistantBinding, assistantStrings } from '@/modules/database/index.js';
 import type { AnyRecord } from '@/shared/types.js';
 
+import { backgroundReportInstructions } from '../../assistant-report.js';
 import { assistantInstructions } from '../../assistant-instructions.js';
 
 /** Adds assistant instructions and task tools to a native Codex thread and forwards its dynamic tools to the live submission's MCP endpoint. */
 export class CodexAssistantHost {
-  private constructor(private binding: NonNullable<ReturnType<typeof activeAssistantBinding>>) {}
+  private constructor(private binding: NonNullable<ReturnType<typeof activeAssistantBinding>>, private session: string) {}
 
   static forSession(cwd: string, session: string) {
     const binding = activeAssistantBinding(cwd, session);
-    return binding ? new CodexAssistantHost(binding) : null;
+    return binding ? new CodexAssistantHost(binding, session) : null;
   }
 
   private async mcp(method: string, params: AnyRecord = {}) {
@@ -34,7 +35,9 @@ export class CodexAssistantHost {
   async threadOptions(resume: boolean) {
     const tools = !this.binding.capability || resume ? [] : (await this.mcp('tools/list')).tools;
     return {
-      developerInstructions: assistantInstructions(this.binding.task),
+      developerInstructions: [assistantInstructions(this.binding.task),
+        this.binding.task && this.binding.capability ? await backgroundReportInstructions(this.session, this.binding.capability) : '',
+      ].filter(Boolean).join(' '),
       ...(!resume && {
         dynamicTools: tools.map((tool: AnyRecord) => ({
           type: 'function',

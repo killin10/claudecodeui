@@ -69,6 +69,8 @@ def exercise(root, env, base):
         route = "/tasks/" + task_id
         wait_for(root, lambda: get(route)["task"]["status"] == "waiting")
         wait_for(root, lambda: any(m["role"] == "assistant" and m["body"] for m in get("/messages")))
+        # Task reports are visible before the executor finishes its own turn.
+        wait_for(root, lambda: get(route)["runs"][0]["state"] == "succeeded")
         draft = get(route)
         assert all(draft["task"][key] == value for key, value in initial.items())
         events = get("/events")
@@ -148,6 +150,44 @@ def exercise(root, env, base):
         print("PASS direct answer and interrupted execution recovered without replay",flush=True)
 
 
+def exercise_reminder(root, env, base):
+    api = base+'/api/personal-agent'
+    with spike["server"](env,base):
+        auth=request(base+'/api/auth/register',dict(username='minute',password=secrets.token_urlsafe()))
+        header={'Authorization':'Bearer '+auth['token']}
+        post=lambda route,**args:request(api+route,dict(requestId=secrets.token_hex(12),**args),header)
+        get=lambda route:request(api+route,headers=header)
+        request(base+'/api/user/complete-onboarding',{},header)
+        post('/settings',provider='opencode',model='openai/gpt-6.2-astra',effort='',permissionMode='bypassPermissions')
+        post('/messages',body='1 分钟后提醒我，在新任务中执行。请让任务安排到期后再唤起自己的会话，由届时的模型告诉我「一分钟到了」。')
+        task=wait_for(root,lambda:next(iter(get('/tasks')),None))
+        route='/tasks/'+task['id']
+        wait_for(root,lambda:get(route)['runs'][0]['state']=='succeeded')
+        assert get(route)['task']['status']=='running',get(route)['task']
+        with sqlite3.connect(root / 'auth.db') as db:
+            native, = db.execute('select provider_session_id from sessions where session_id=?',
+                                 (get(route)['runs'][0]['session'],)).fetchone()
+        store = Path(env['XDG_DATA_HOME']) / 'opencode' / 'opencode.db'
+        with sqlite3.connect(store) as db:
+            alarm, due = db.execute("select id,next_due_at from automation where session_id=? and json_extract(action,'$.type')='prompt' and status='active'",(native,)).fetchone()
+        wait_for(root, lambda: any(m["role"]=="assistant" and m["body"] for m in get('/messages')))
+        print('PASS setup turn finished with task still running',flush=True)
+    with spike["server"](env,base):
+        deliveries=lambda:[e for e in get('/events') if e['task']==task['id'] and e['kind']=='delivery']
+        result=wait_for(root,deliveries,210)
+        assert len(result)==1 and '一分钟到了' in result[0]['body'],result
+        assert get(route)['task']['status']=='completed'
+        assert result[0]['time'] >= due, (result[0]['time'], due)
+        with sqlite3.connect(store) as db:
+            assert db.execute('select run_count,last_outcome from automation where id=?',(alarm,)).fetchone() == (1,'fired')
+        if os.environ.get("PLAYWRIGHT_MODULE"):
+            subprocess.run(["node", str(Path(__file__).with_name("personal-agent-browser.mjs"))],
+                           input=json.dumps(dict(base=base, token=auth["token"], phase="reminder",
+                                                 eventId=result[0]['id'], instruction=result[0]['body'])),
+                           text=True, check=True)
+        print('PASS autonomous reminder after service restart delivered to main conversation:',result[0]['body'],flush=True)
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="cloudcli-assistant-acceptance-") as directory:
@@ -171,4 +211,5 @@ if __name__ == "__main__":
             codex_home.mkdir(mode=0o700)
             shutil.copyfile(credential, codex_home / "auth.json")
             env["CODEX_HOME"] = str(codex_home)
-        exercise(root,env,f"http://127.0.0.1:{port}")
+        scenario = exercise_reminder if os.environ.get("CLOUDCLI_TEST_MINUTE_REMINDER") else exercise
+        scenario(root,env,f"http://127.0.0.1:{port}")

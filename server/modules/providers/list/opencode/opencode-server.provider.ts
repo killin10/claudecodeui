@@ -60,7 +60,8 @@ function spawnTurnServer(port: number, signal: AbortSignal, cwd?: string, config
     baseUrl: url,
     headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
   });
-  return { server: { url, close }, client, failure: () => failure, output: () => output };
+  const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
+  return { server: { url, close, closed }, client, failure: () => failure, output: () => output };
 }
 
 async function awaitReady(running: ReturnType<typeof spawnTurnServer>, signal: AbortSignal): Promise<void> {

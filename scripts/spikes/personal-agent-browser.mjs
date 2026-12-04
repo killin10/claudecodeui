@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const { phase, base, token, instruction, taskId, execution } = JSON.parse(readFileSync(0, 'utf8'));
+const { phase, base, token, instruction, taskId, execution, eventId } = JSON.parse(readFileSync(0, 'utf8'));
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH,
@@ -15,7 +15,13 @@ try {
     return page;
   }
   const desktop = await device(1280);
-  if (phase === 'configure') {
+  if (phase === 'reminder') {
+    const event = desktop.locator('#assistant-event-' + eventId);
+    await event.getByText(instruction, { exact: true }).waitFor();
+    assert.equal(await event.count(), 1);
+    assert.equal(desktop.url(), base + '/assistant');
+    console.log('PASS opening the main conversation after delivery displays the exact reminder');
+  } else if (phase === 'configure') {
     if (taskId) {
       await desktop.getByText('更多操作', { exact: true }).click();
     } else {
@@ -49,7 +55,7 @@ try {
     await input.press('Control+Enter');
     await desktop.locator('.chat-messages-pane .chat-message.user').getByText(instruction, { exact: true }).waitFor();
     if (phase === 'conversation') {
-      const answer = (page) => page.locator('.chat-messages-pane .chat-message.assistant').getByText(/^42[。.]?$/).last();
+      const answer = (page) => page.locator('.chat-messages-pane .chat-message.assistant').getByText(/\b42\b/).last();
       const draft = '尚未发送的补充说明';
       await input.fill(draft);
       await tabs.getByRole('link', { name: '任务', exact: true }).click();

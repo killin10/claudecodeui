@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { providerCapabilitiesService } from '@/modules/providers/index.js';
@@ -136,9 +136,9 @@ function binding(owner: number, id: string, selection: AgentExecution, replace =
   const directory = path.join(path.dirname(getDatabasePath()), 'assistant-workspaces', key);
   db()
     .prepare(
-      'INSERT INTO agent_bindings(id,owner,task,model,directory,provider,effort,permissionMode,cwd) VALUES (?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO agent_bindings(id,owner,task,model,directory,provider,effort,permissionMode,cwd,reportToken) VALUES (?,?,?,?,?,?,?,?,?,?)',
     )
-    .run(key, owner, id, selection.model, directory, selection.provider, selection.effort, selection.permissionMode, cwd);
+    .run(key, owner, id, selection.model, directory, selection.provider, selection.effort, selection.permissionMode, cwd, id ? randomBytes(32).toString('hex') : '');
   return key;
 }
 
@@ -352,6 +352,8 @@ export const agentService = {
         const last = db()
           .prepare('SELECT state FROM agent_runs WHERE task=? ORDER BY rowid DESC LIMIT 1')
           .get(id) as { state: string };
+        const reporting = db().prepare("SELECT json_extract(input,'$.reporting') AS protocol FROM agent_runs WHERE task=? ORDER BY rowid DESC LIMIT 1").get(id) as { protocol: string };
+        if (last.state === 'succeeded' && reporting.protocol === 'tools') status = 'running';
         if (last.state !== 'succeeded') status = last.state === 'interrupted' ? 'interrupted' : 'failed';
       }
     } else if ((action === 'stop' || action === 'end') && item.status !== 'completed') {

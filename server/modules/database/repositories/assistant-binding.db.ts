@@ -31,7 +31,7 @@ export function activeAssistantBinding(directory: string, session: string | null
   if (!assistantWorkspace(directory) && !assistantSession(session)) return null;
   const row = getConnection()
     .prepare(
-      `SELECT r.owner,r.task,r.capability,CASE WHEN json_type(r.input,'$.authorizedSources')='array' THEN r.input END AS context FROM agent_runs r JOIN agent_bindings b ON b.id=r.binding
+      `SELECT r.owner,r.task,CASE WHEN r.task<>'' AND json_extract(r.input,'$.reporting')='tools' THEN b.reportToken ELSE r.capability END AS capability,CASE WHEN json_type(r.input,'$.authorizedSources')='array' THEN r.input END AS context FROM agent_runs r JOIN agent_bindings b ON b.id=r.binding
     WHERE COALESCE(NULLIF(b.cwd,''),b.directory)=? AND b.session=? AND r.submission=? AND r.state='active' AND r.session=b.session`,
     )
     .get(directory, session, dispatchIdentity.getStore() ?? '') as

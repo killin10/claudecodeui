@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { assistantStrings, getConnection, sessionsDb } from '@/modules/database/index.js';
-import { openCodeHistoryExists, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
+import { maintainOpenCodeBackgroundHost, openCodeHistoryExists, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 
 import type { AgentRun } from '../../../shared/personal-agent.js';
@@ -33,6 +33,9 @@ function claim(run: AgentRun) {
   if (run.state === 'active') return;
   const context = JSON.parse(run.input);
   if (run.task) {
+    context.reporting = 'tools';
+    db().prepare("UPDATE agent_bindings SET reportToken=? WHERE id=? AND reportToken=''")
+      .run(randomBytes(32).toString('hex'), run.binding);
     const current = agentService.task(run.owner, run.task);
     context.task.question = current.question;
     context.task.questionId = current.questionId;
@@ -120,7 +123,7 @@ async function processRun(run: AgentRun) {
   if (!(await quiescent(run, stop))) return;
   if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? assistantStrings(run.owner).reviewRun);
   else if (stop) settle(run, 'cancelled', assistantStrings(run.owner).stopped);
-  else if (row.state === 'succeeded') settle(run, row.state, assistantText(row.result, Boolean(run.task)));
+  else if (row.state === 'succeeded') settle(run, row.state, run.task && JSON.parse(run.input).reporting === 'tools' ? '' : assistantText(row.result, Boolean(run.task)));
   else {
     const fallback = row.state === 'cancelled' ? 'cancelled' : 'failed';
     settle(run, row.state, row.error ?? assistantStrings(run.owner)[fallback]);
@@ -129,6 +132,10 @@ async function processRun(run: AgentRun) {
 
 function tick() {
   agentWorkspace.tick();
+  const background = db().prepare(`SELECT 1 FROM agent_tasks t WHERE t.status='running' AND EXISTS (
+    SELECT 1 FROM agent_runs r WHERE r.task=t.id AND r.provider='opencode' AND r.state='succeeded'
+    AND json_extract(r.input,'$.reporting')='tools' AND r.rowid=(SELECT max(rowid) FROM agent_runs WHERE task=t.id)) LIMIT 1`).get();
+  maintainOpenCodeBackgroundHost(Boolean(background));
   for (const run of eligible()) {
     if (run.state === 'queued' && agentService.moving(run.owner)) continue;
     if (busy.has(run.id)) continue;
@@ -155,6 +162,7 @@ export const agentWorker = {
     timer.unref();
   },
   close() {
+    maintainOpenCodeBackgroundHost(false, true);
     clearInterval(timer);
     timer = undefined;
   },

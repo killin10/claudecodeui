@@ -381,3 +381,50 @@ test('task questions survive supplements, validate references, and deliver a tex
   assert.equal(deliveries[0].body, '42');
   assert.deepEqual(taskEvents(2, 0), []);
 });
+
+test('a bound task can report after its submission ends and retry a delivered occurrence', async () => {
+  const { default: express } = await import('express');
+  const { randomBytes } = await import('node:crypto');
+  const { agentMcpRouter } = await import('../agent-mcp.js');
+  const { taskEvents } = await import('../agent-events.js');
+  const row = agentService.create(1, execution('background'), {
+    title: 'Background task', requirement: 'Check later', criteria: 'Notify', requiresApproval: false,
+  });
+  const db = getConnection();
+  const run = db.prepare("UPDATE agent_runs SET state='active',session='background',input=json_set(input,'$.reporting','tools') WHERE task=? RETURNING *").get(row.id) as AgentRun;
+  const capability = randomBytes(32).toString('hex');
+  db.prepare("UPDATE agent_bindings SET session='background',reportToken=? WHERE id=?").run(capability, run.binding);
+  db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(row.id);
+  settle(run, 'succeeded', '{"outcome":"completed","summary":"only setup","artifacts":[]}');
+  const events = () => taskEvents(1, 0).filter(e => e.task === row.id);
+  assert.equal(events().length, 0);
+  assert.equal(agentService.task(1,row.id).status,'running');
+  const app = express();
+  app.use(express.json(), agentMcpRouter());
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const call = async (name: string, args: object) => {
+      const response = await fetch('http://127.0.0.1:' + address.port, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + capability },
+        body: JSON.stringify({ jsonrpc:'2.0', id:1, method:'tools/call', params:{name, arguments:args} }),
+      });
+      return (await response.json() as { result: { isError?: boolean } }).result;
+    };
+    assert.ok((await call('list_tasks', {})).isError);
+    const progress = {eventKey:'observed-1',message:'still monitoring'};
+    await call('notify_user', progress);
+    await call('notify_user', progress);
+    const result = {eventKey:'alarm-1',summary:'Time is up'};
+    const receipt = await call('deliver_result', result);
+    assert.ok(!receipt.isError);
+    assert.deepEqual(await call('deliver_result', result), receipt);
+    assert.ok((await call('notify_user', {message:'late'})).isError);
+    assert.deepEqual(events().map(e=>e.kind), ['progress','delivery']);
+    assert.equal(agentService.task(1,row.id).status,'completed');
+  } finally {
+    server.close();
+  }
+});

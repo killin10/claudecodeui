@@ -96,11 +96,21 @@ export function initializePersonalAgent(db: Database) {
         db.exec('ALTER TABLE ' + table + " ADD COLUMN effort TEXT NOT NULL DEFAULT ''");
     }
     const bindings = db.pragma('table_info(agent_bindings)') as { name: string }[];
+    const runs = db.pragma('table_info(agent_runs)') as { name: string }[];
+    if (!runs.some(column => column.name === 'reported')) db.exec('ALTER TABLE agent_runs ADD COLUMN reported INTEGER NOT NULL DEFAULT 0');
+    db.exec('CREATE INDEX IF NOT EXISTS agent_runs_by_task ON agent_runs(task)');
+    if (!bindings.some(column => column.name === 'reportToken')) {
+      db.exec("ALTER TABLE agent_bindings ADD COLUMN reportToken TEXT NOT NULL DEFAULT ''");
+      db.exec("CREATE UNIQUE INDEX agent_reporting_binding ON agent_bindings(reportToken) WHERE reportToken<>''");
+    }
     if (!bindings.some(column => column.name === 'legacyTools')) {
       // Codex persists dynamic tool schemas when it creates a native thread.
       db.exec(`ALTER TABLE agent_bindings ADD COLUMN legacyTools INTEGER NOT NULL DEFAULT 0;
         UPDATE agent_bindings SET legacyTools=1 WHERE provider='codex' AND session IN
           (SELECT session_id FROM sessions WHERE provider_session_id <> '');`);
+    }
+    if (!bindings.some(column => column.name === 'reportToken')) {
+      db.exec("UPDATE agent_bindings SET legacyTools=1 WHERE provider='codex' AND task<>'' AND session<>''");
     }
   })();
 }

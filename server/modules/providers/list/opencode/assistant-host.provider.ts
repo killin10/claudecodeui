@@ -4,9 +4,10 @@ import { assistantStrings } from '@/modules/database/index.js';
 import { readObjectRecord } from '@/shared/utils.js';
 
 import { assistantInstructions } from '../../assistant-instructions.js';
+import { backgroundReportInstructions } from '../../assistant-report.js';
 import { parseOpenCodeJsonc } from './opencode-config.js';
 
-/** OpenCode launches a private host for each assistant run. The task MCP capability expires with that run. */
+/** OpenCode launches a private host for each assistant run. Task reporting is bound to the execution session. */
 export function assistantHostConfig(binding: { task: string; capability: string }) {
   if (!binding.capability) return undefined;
   const inline = parseOpenCodeJsonc(process.env.OPENCODE_CONFIG_CONTENT || '{}');
@@ -38,10 +39,11 @@ export async function prepareAssistantHost(
   binding: { owner: number; task: string; capability: string },
   signal: AbortSignal,
 ) {
+  const background = binding.task && binding.capability ? await backgroundReportInstructions(sessionID, binding.capability) : '';
   await client.session.instructions.entry.put({
     sessionID,
     key: 'cloudcli-assistant',
-    value: assistantInstructions(binding.task),
+    value: [assistantInstructions(binding.task), background].filter(Boolean).join(' '),
   }, { signal });
   if (!binding.capability) return;
   // V2 creates its native MCP registry lazily during prompt execution. Check its effective config
@@ -65,7 +67,7 @@ export async function prepareAssistantHost(
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
   });
   const reply = (await response.json()) as { result?: { tools?: unknown[] } };
-  if (!response.ok || reply.result?.tools?.length !== (binding.task ? 1 : 5)) {
+  if (!response.ok || reply.result?.tools?.length !== (binding.task ? 3 : 5)) {
     throw new Error(assistantStrings(binding.owner).toolsOffline);
   }
 }

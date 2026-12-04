@@ -38,7 +38,7 @@ export function assistantText(events: NormalizedMessage[], taskResult = false) {
   return bounded(output, 'assistant output', 180000);
 }
 
-function archive(run: AgentRun, output: string): { status: AgentStatus; summary: string; question: string } {
+function legacyResult(output: string) {
   let result;
   try {
     // A provider may put a progress preamble ahead of its final JSON object.
@@ -48,6 +48,10 @@ function archive(run: AgentRun, output: string): { status: AgentStatus; summary:
   } catch {
     throw new AssistantError('invalidResult');
   }
+  return result;
+}
+
+function archive(run: AgentRun, result: ReturnType<typeof legacyResult>): { status: AgentStatus; summary: string; question: string } {
   if (
     !result || !['waiting', 'completed'].includes(result.outcome) ||
     !Array.isArray(result.artifacts) ||
@@ -76,6 +80,21 @@ function archive(run: AgentRun, output: string): { status: AgentStatus; summary:
   return { status: waiting ? 'waiting' : 'completed', summary, question };
 }
 
+/** Apply a model's explicit task report in the MCP command receipt transaction. */
+export function reportResult(origin: AgentRun, reportId: string, result: Record<string, unknown>) {
+  const run = { ...origin, id: origin.id + ':' + reportId };
+  const { status, summary, question } = archive(run, result);
+  db().prepare('UPDATE agent_runs SET reported=1 WHERE id=?').run(origin.id);
+  const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
+  const next = queued ? 'queued' : status;
+  db().prepare('UPDATE agent_tasks SET status=?,question=?,questionId=?,summary=?,updated=?,revision=revision+1 WHERE id=?')
+    .run(next, question, question ? run.id : '', summary, Date.now(), run.task);
+  if (queued && !question) return { eventId: recordTaskEvent(run, 'progress', summary), status: next };
+  agentService.addMessage(run.owner, run.task, 'assistant', summary);
+  const eventId = recordTaskEvent(run, question ? 'question' : 'delivery', question || summary);
+  return { eventId, status: next };
+}
+
 /** The worker reconciles each durable submission exactly once, including after a process restart. */
 export function settle(run: AgentRun, state: string, output: string) {
   db().transaction(() => {
@@ -90,13 +109,16 @@ export function settle(run: AgentRun, state: string, output: string) {
       return;
     }
     const current = agentService.task(run.owner, run.task);
+    const reported = db().prepare('SELECT reported FROM agent_runs WHERE id=?').get(run.id) as { reported: number };
+    if (reported.reported && current.status !== 'stopping') return;
     let status: AgentStatus = state === 'interrupted' ? 'interrupted' : 'failed';
     let summary = output;
     let question = '';
     if (current.status === 'stopping') {
       status = state === 'interrupted' ? 'interrupted' : ending ? 'completed' : 'stopped';
     } else if (ok) {
-      ({ status, summary, question } = archive(run, output));
+      if (JSON.parse(run.input).reporting === 'tools') return;
+      ({ status, summary, question } = archive(run, legacyResult(output)));
     }
     const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
     const outcome = status;

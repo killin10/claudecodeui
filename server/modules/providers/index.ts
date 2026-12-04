@@ -36,3 +36,5 @@ export {
 export { generateProviderCommitMessage } from './services/commit-message.service.js';
 
 export { relocateAssistantThread } from './services/assistant-directory.service.js';
+
+export { maintainOpenCodeBackgroundHost } from './list/opencode/opencode-report-host.provider.js';
