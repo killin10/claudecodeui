@@ -1,4 +1,4 @@
-import { assistantWorkspace, getConnection, sessionsDb, sessionControlDb, userDb } from '@/modules/database/index.js';
+import { assistantSession, getConnection, sessionsDb, sessionControlDb, userDb } from '@/modules/database/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
@@ -11,7 +11,7 @@ const RESUME_MESSAGE = '上一轮执行因 CloudCLI 服务重启中断。请根�
 export async function resumeSessionsAfterRestart(): Promise<void> {
   for (const session of sessionsDb.listRestartSessions()) {
     try {
-      if (assistantWorkspace(session.project_path) || session.isArchived || !session.provider_session_id) {
+      if (assistantSession(session.session_id) || session.isArchived || !session.provider_session_id) {
         console.info('[SessionRestart] Skipping archived or uninitialized session', session.session_id);
         sessionsDb.setResumeAfterRestart(session.session_id, false);
         continue;

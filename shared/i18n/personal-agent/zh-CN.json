@@ -85,5 +85,16 @@
   "taskToolsDenied": "任务会话无法使用助理工具。",
   "toolFailed": "助理工具请求失败。",
   "unknownTool": "未知的助理工具。",
-  "invalidPermissionMode": "该执行器不支持此权限模式。"
+  "invalidPermissionMode": "该执行器不支持此权限模式。",
+  "workDirectory": "工作目录",
+  "inheritDirectory": "使用助理目录",
+  "managedDirectory": "CloudCLI 管理的会话目录",
+  "movePending": "当前运行结束后迁移",
+  "moveContents": "将复制设置、历史、任务、资料、产物和下列文件，保留原目录。",
+  "moveConflicts": "目标已有同名条目。相同文件可复用，内容不同请改名或另选目录。",
+  "moveDirectory": "迁移助理",
+  "previewMove": "预览迁移",
+  "workspacePath": "请输入服务器上的绝对目录路径。",
+  "workspaceOverlap": "请选择与来源及 CloudCLI 数据目录分开的目录。",
+  "workspaceBusy": "正在迁移目录，请在完成后重试。"
 }

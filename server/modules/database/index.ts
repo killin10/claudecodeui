@@ -32,4 +32,4 @@ export { sessionControlDb } from './repositories/session-control.db.js';
 
 // Used by the built-in schedule service for task and trigger persistence.
 export { schedulesDb } from './repositories/schedules.db.js';
-export { assistantHistoryRequest, canAccessAssistantSession, activeAssistantBinding, assistantWorkspace, dispatchIdentity } from './repositories/assistant-binding.db.js';
+export { assistantHistoryRequest, canAccessAssistantSession, activeAssistantBinding, assistantSession, assistantWorkspace, dispatchIdentity } from './repositories/assistant-binding.db.js';

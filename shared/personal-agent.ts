@@ -15,6 +15,7 @@ export type AgentStatus =
   | 'failed'
   | 'interrupted';
 export type AgentTask = AgentExecution & {
+  cwd: string;
   id: string;
   title: string;
   requirement: string;
@@ -26,7 +27,7 @@ export type AgentTask = AgentExecution & {
   question: string;
 };
 export type AgentMessage = { id: number; role: string; body: string; task: string; card: string };
-export type AgentArtifact = { id: string; version: number; title: string; body: string };
+export type AgentArtifact = { path?: string; id: string; version: number; title: string; body: string };
 export type AgentRun = AgentExecution & {
   id: string;
   owner: number;

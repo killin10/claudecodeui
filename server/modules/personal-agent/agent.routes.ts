@@ -10,6 +10,7 @@ import { AssistantError } from './agent-i18n.js';
 import { agentService, bounded, command, parseExecution } from './agent.service.js';
 import { defaultExecution, openAssistantSession } from './agent-session.js';
 import { getAgentConversation } from './agent-conversation.js';
+import { agentWorkspace } from './agent-workspace.js';
 import { agentResources } from './agent-resources.js';
 
 /** Mounted by the composition root after authentication and bounded JSON parsing. */
@@ -39,6 +40,11 @@ export function agentRouter() {
       res.json(await providerModelsService.getProviderModels(provider));
     }),
   );
+  router.get('/workspace', (req, res) => res.json(agentWorkspace.status(owner(req))));
+  router.post('/workspace/preview', asyncHandler(async (req, res) =>
+    res.json(await agentWorkspace.preview(owner(req), req.body.target))));
+  router.post('/workspace/move', asyncHandler(async (req, res) =>
+    res.json(await agentWorkspace.request(owner(req), req.body.target, req.body.source, req.body.renames))));
   router.get('/settings', (req, res) => res.json(agentService.settings(owner(req))));
   router.get('/resources', (req, res) => res.json(agentResources.list(owner(req))));
   router.post('/resources', (req, res) =>
@@ -126,6 +132,9 @@ export function agentRouter() {
       const user = owner(req);
       const task = String(req.params.id);
       let input = req.body;
+      if (input.action === 'directory') {
+        input = { ...input, cwd: input.cwd === '' ? '' : await agentWorkspace.resolveDirectory(input.cwd, false) };
+      }
       if (['model', 'execution'].includes(req.body.action)) {
         const selection = parseExecution(req.body, agentService.task(user, task));
         const model = await sessionControlService.validateModel(

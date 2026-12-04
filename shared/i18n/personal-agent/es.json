@@ -85,5 +85,16 @@
   "taskToolsDenied": "Las sesiones de tareas no pueden usar las herramientas del asistente.",
   "toolFailed": "Falló la solicitud a la herramienta del asistente.",
   "unknownTool": "Herramienta del asistente desconocida.",
-  "invalidPermissionMode": "Este ejecutor no admite ese modo de permisos."
+  "invalidPermissionMode": "Este ejecutor no admite ese modo de permisos.",
+  "workDirectory": "Directorio de trabajo",
+  "inheritDirectory": "Usar el directorio del asistente",
+  "managedDirectory": "Directorios gestionados por CloudCLI",
+  "movePending": "Se moverá al terminar las ejecuciones activas",
+  "moveContents": "Se copiarán ajustes, historial, tareas, recursos, resultados y archivos. Se conservará el origen.",
+  "moveConflicts": "Se reutilizan los archivos idénticos. Cambia el nombre de los distintos o elige otro destino.",
+  "moveDirectory": "Mover asistente",
+  "previewMove": "Vista previa",
+  "workspacePath": "Selecciona una ruta absoluta del servidor.",
+  "workspaceOverlap": "Elige un directorio separado.",
+  "workspaceBusy": "Hay un traslado pendiente."
 }

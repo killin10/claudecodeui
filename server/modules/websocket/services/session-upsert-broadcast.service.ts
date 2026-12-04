@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { assistantWorkspace, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { assistantSession, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { generateDisplayName } from '@/modules/projects/index.js';
 import { connectedClients, broadcastToConnectedClients } from '@/modules/websocket/services/websocket-state.service.js';
 import type { SessionUpsertedEvent } from '@/shared/types.js';
@@ -27,7 +27,7 @@ async function buildSessionUpsertedEvent(
   // existed — both lookups land on the same row anyway.
   let row = sessionsDb.getSessionByProviderSessionId(sessionIdOrProviderSessionId)
     ?? sessionsDb.getSessionById(sessionIdOrProviderSessionId);
-  if (!row || row.isArchived || assistantWorkspace(row.project_path)) {
+  if (!row || row.isArchived || assistantSession(row.session_id)) {
     return null;
   }
 

@@ -85,5 +85,16 @@
   "taskToolsDenied": "Task sessions cannot use assistant tools.",
   "toolFailed": "The assistant tool request failed.",
   "unknownTool": "Unknown assistant tool.",
-  "invalidPermissionMode": "This executor does not support that permission mode."
+  "invalidPermissionMode": "This executor does not support that permission mode.",
+  "workDirectory": "Working directory",
+  "inheritDirectory": "Use assistant directory",
+  "managedDirectory": "CloudCLI-managed directories",
+  "movePending": "Moving after active runs finish",
+  "moveContents": "Includes settings, history, tasks, resources, artifacts and the files below. The original directory is retained.",
+  "moveConflicts": "Existing names. Identical files can be reused. For differing files, rename them or choose another destination.",
+  "moveDirectory": "Move assistant",
+  "previewMove": "Preview move",
+  "workspacePath": "Choose an absolute directory path on the server.",
+  "workspaceOverlap": "Choose a separate directory outside the source and CloudCLI data directories.",
+  "workspaceBusy": "A directory move is pending. Try again after it finishes."
 }

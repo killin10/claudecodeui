@@ -6,6 +6,7 @@ import { sessionControlService, submissionDispatcher } from '@/modules/session-c
 
 import type { AgentRun } from '../../../shared/personal-agent.js';
 
+import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError } from './agent-i18n.js';
 import { ensureBindingSession } from './agent-session.js';
 import { agentService } from './agent.service.js';
@@ -112,7 +113,7 @@ async function processRun(run: AgentRun) {
   if (!(await quiescent(run, stop))) return;
   if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? assistantStrings(run.owner).reviewRun);
   else if (stop) settle(run, 'cancelled', assistantStrings(run.owner).stopped);
-  else if (row.state === 'succeeded') settle(run, row.state, assistantText(row.result));
+  else if (row.state === 'succeeded') settle(run, row.state, assistantText(row.result, Boolean(run.task)));
   else {
     const fallback = row.state === 'cancelled' ? 'cancelled' : 'failed';
     settle(run, row.state, row.error ?? assistantStrings(run.owner)[fallback]);
@@ -120,7 +121,9 @@ async function processRun(run: AgentRun) {
 }
 
 function tick() {
+  agentWorkspace.tick();
   for (const run of eligible()) {
+    if (run.state === 'queued' && agentService.moving(run.owner)) continue;
     if (busy.has(run.id)) continue;
     db().transaction(() => claim(run))();
     busy.add(run.id);

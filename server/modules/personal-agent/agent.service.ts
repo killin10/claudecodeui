@@ -118,21 +118,27 @@ function addMessage(owner: number, id: string, role: string, body: string, card 
   );
 }
 
-function binding(owner: number, id: string, selection: AgentExecution, replace = false) {
+function workspacePath(owner: number) {
+  const row = db().prepare('SELECT directory FROM agent_workspaces WHERE owner=?').get(owner) as {directory: string} | undefined;
+  return row?.directory ?? '';
+}
+
+function binding(owner: number, id: string, selection: AgentExecution, replace = false, directoryOverride?: string) {
+  const cwd = directoryOverride ?? ((id && task(owner, id).cwd) || workspacePath(owner));
   const previous = db()
     .prepare(
-      'SELECT id,provider,model FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
+      'SELECT id,provider,model,cwd FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
     )
-    .get(owner, id) as (AgentExecution & { id: string }) | undefined;
-  if (!replace && previous?.model === selection.model && previous.provider === selection.provider)
+    .get(owner, id) as (AgentExecution & { id: string; cwd: string }) | undefined;
+  if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd)
     return previous.id;
   const key = randomUUID();
   const directory = path.join(path.dirname(getDatabasePath()), 'assistant-workspaces', key);
   db()
     .prepare(
-      'INSERT INTO agent_bindings(id,owner,task,model,directory,provider,effort,permissionMode) VALUES (?,?,?,?,?,?,?,?)',
+      'INSERT INTO agent_bindings(id,owner,task,model,directory,provider,effort,permissionMode,cwd) VALUES (?,?,?,?,?,?,?,?,?)',
     )
-    .run(key, owner, id, selection.model, directory, selection.provider, selection.effort, selection.permissionMode);
+    .run(key, owner, id, selection.model, directory, selection.provider, selection.effort, selection.permissionMode, cwd);
   return key;
 }
 
@@ -206,6 +212,9 @@ function detail(owner: number, id: string): AgentDetail {
   const artifacts = db()
     .prepare('SELECT id,version,title,body FROM agent_artifacts WHERE task=? ORDER BY version DESC')
     .all(id) as AgentArtifact[];
+  if (workspacePath(owner)) {
+    for (const artifact of artifacts) artifact.path = '.cloudcli-assistant/artifacts/' + id + '/' + artifact.version + '.md';
+  }
   const runs = db()
     .prepare(
       'SELECT id,state,provider,model,effort,permissionMode,revision,session,submission,error FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC',
@@ -223,6 +232,9 @@ function checkRevision(owner: number, id: string, revision: unknown) {
 /** Used by authenticated HTTP routes, MCP handlers and the dispatcher. Mutations run in a command transaction. */
 export const agentService = {
   settings,
+  moving(owner: number) {
+    return Boolean(db().prepare("SELECT 1 FROM agent_workspaces WHERE owner=? AND target<>''").get(owner));
+  },
   binding,
   messages,
   list,
@@ -263,7 +275,7 @@ export const agentService = {
     if (typeof args.requiresApproval !== 'boolean') invalid('requiresApproval');
     db()
       .prepare(
-        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort,permissionMode) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort,permissionMode,cwd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         id,
@@ -277,6 +289,7 @@ export const agentService = {
         selection.provider,
         selection.effort,
         selection.permissionMode,
+        bounded(args.cwd, 'cwd', 4096, true),
       );
     addMessage(owner, '', 'assistant', '', id);
     addMessage(owner, id, 'user', requirement);
@@ -315,6 +328,11 @@ export const agentService = {
     const item = checkRevision(owner, id, input.revision);
     if (item.status === 'stopping') invalid('waitStop', 409);
     const action = input.action;
+    if (action === 'directory') {
+      db().prepare('UPDATE agent_tasks SET cwd=?,revision=revision+1,updated=? WHERE id=?')
+        .run(bounded(input.cwd, 'cwd', 4096, true), Date.now(), id);
+      return task(owner, id);
+    }
     if (action === 'model' || action === 'execution') {
       const { provider, model, effort, permissionMode } = parseExecution(input, item);
       db()

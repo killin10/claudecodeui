@@ -85,5 +85,16 @@
   "taskToolsDenied": "Görev oturumları asistan araçlarını kullanamaz.",
   "toolFailed": "Asistan aracı isteği başarısız oldu.",
   "unknownTool": "Bilinmeyen asistan aracı.",
-  "invalidPermissionMode": "Bu yürütücü bu izin modunu desteklemiyor."
+  "invalidPermissionMode": "Bu yürütücü bu izin modunu desteklemiyor.",
+  "workDirectory": "Çalışma dizini",
+  "inheritDirectory": "Asistan dizinini kullan",
+  "managedDirectory": "CloudCLI tarafından yönetilen dizinler",
+  "movePending": "Etkin çalışmalar bitince taşınacak",
+  "moveContents": "Ayarlar, geçmiş, görevler, kaynaklar, çıktılar ve dosyalar kopyalanır. Kaynak dizin korunur.",
+  "moveConflicts": "Aynı dosyalar yeniden kullanılır. Farklı dosyaları yeniden adlandırın veya başka bir hedef seçin.",
+  "moveDirectory": "Asistanı taşı",
+  "previewMove": "Önizleme",
+  "workspacePath": "Sunucuda mutlak bir yol seçin.",
+  "workspaceOverlap": "Ayrı bir dizin seçin.",
+  "workspaceBusy": "Taşıma bekliyor."
 }

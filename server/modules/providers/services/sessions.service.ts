@@ -499,6 +499,7 @@ export const sessionsService = {
     provider: LLMProvider,
     projectPath: string,
     initialMessage: string,
+    beforeAnnouncement?: (sessionId: string) => void,
   ): CreateAppSessionResult {
     const normalizedProjectPath = projectPath.trim();
     if (!normalizedProjectPath) {
@@ -511,6 +512,7 @@ export const sessionsService = {
     const sessionId = randomUUID();
     const sessionName = buildCloudCliSessionName(initialMessage);
     sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName);
+    beforeAnnouncement?.(sessionId);
     void broadcastSessionUpserted(sessionId, true).catch(error => console.error('[Sidebar] Failed to announce session creation', error));
 
     return {

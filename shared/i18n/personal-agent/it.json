@@ -85,5 +85,16 @@
   "taskToolsDenied": "Le sessioni delle attività non possono usare gli strumenti dell’assistente.",
   "toolFailed": "La richiesta allo strumento dell’assistente non è riuscita.",
   "unknownTool": "Strumento dell’assistente sconosciuto.",
-  "invalidPermissionMode": "Questa modalità di autorizzazione non è supportata."
+  "invalidPermissionMode": "Questa modalità di autorizzazione non è supportata.",
+  "workDirectory": "Directory di lavoro",
+  "inheritDirectory": "Usa la directory dell’assistente",
+  "managedDirectory": "Directory gestite da CloudCLI",
+  "movePending": "Spostamento al termine delle esecuzioni",
+  "moveContents": "Si copiano impostazioni, cronologia, attività, risorse, risultati e file. La sorgente viene conservata.",
+  "moveConflicts": "I file identici vengono riutilizzati. Rinomina quelli diversi o scegli un’altra destinazione.",
+  "moveDirectory": "Sposta assistente",
+  "previewMove": "Anteprima",
+  "workspacePath": "Scegli un percorso assoluto sul server.",
+  "workspaceOverlap": "Scegli una directory separata.",
+  "workspaceBusy": "Spostamento in attesa."
 }

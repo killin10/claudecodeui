@@ -742,7 +742,7 @@ export const sessionsDb = {
     const db = getConnection();
     const visibilityClause = `
       sessions.isArchived = 0
-      AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.directory=sessions.project_path)
+      AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session=sessions.session_id)
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
     `;
     const rows = db

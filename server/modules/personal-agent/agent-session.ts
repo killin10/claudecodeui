@@ -21,13 +21,16 @@ function initialSessionTitle(owner: number, bindingId: string): string | undefin
 export async function ensureBindingSession(owner: number, id: string) {
   const db = getConnection();
   const binding = db
-    .prepare('SELECT directory,provider,model,effort,permissionMode,session,task FROM agent_bindings WHERE owner=? AND id=?')
+    .prepare('SELECT coalesce(nullif(cwd,\'\'),directory) AS directory,provider,model,effort,permissionMode,session,task FROM agent_bindings WHERE owner=? AND id=?')
     .get(owner, id) as AgentExecution & { directory: string; session: string; task: string };
   if (binding.session) return binding.session;
   await mkdir(binding.directory, { recursive: true, mode: 0o700 });
   const token = 'assistant.' + id;
   // A retry must use the original creation title even if the owner has since changed languages.
-  const title = initialSessionTitle(owner, id) ?? assistantStrings(owner)[binding.task ? 'taskSession' : 'title'];
+  const previousTitle = initialSessionTitle(owner, id);
+  const title = previousTitle ?? assistantStrings(owner)[binding.task ? 'taskSession' : 'title'];
+  // Persist ownership before the session service can publish a sidebar event in a shared project.
+  const bind = (sessionId:string) => db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(sessionId,id);
   const created = await sessionControlService.create(owner, {
     provider: binding.provider,
     effort: binding.effort || undefined,
@@ -36,8 +39,8 @@ export async function ensureBindingSession(owner: number, id: string) {
     title,
     permissionMode: sessionControlService.permissionOption(binding.permissionMode),
     clientToken: token,
-  });
-  db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(created.sessionId, id);
+  }, bind);
+  if (previousTitle !== undefined) bind(created.sessionId);
   return created.sessionId;
 }
 
@@ -52,9 +55,34 @@ export async function defaultExecution(owner: number): Promise<AgentExecution> {
   };
 }
 
+const opening = new Map<number,number>();
+
+/** The migrator waits for session creation to finish publishing its binding before switching cwd. */
+export function openingAssistantSession(owner: number) {
+  return opening.has(owner);
+}
+
 /** Opens the current executor binding, including sessions created by earlier releases. */
-export async function openAssistantSession(owner: number) {
+export async function openAssistantSession(owner:number) {
+  opening.set(owner,(opening.get(owner) ?? 0) + 1);
+  try { return await openSession(owner); }
+  finally {
+    const remaining = opening.get(owner)! - 1;
+    if (remaining) opening.set(owner,remaining);
+    else opening.delete(owner);
+  }
+}
+
+async function openSession(owner: number) {
   const selection = await defaultExecution(owner);
+  if (agentService.moving(owner)) {
+    const active = getConnection().prepare(`SELECT session,binding,provider,model,effort,permissionMode
+      FROM agent_runs WHERE owner=? AND task='' AND state='active' AND session<>'' ORDER BY rowid DESC LIMIT 1`)
+      .get(owner) as (AgentExecution & {session:string; binding:string}) | undefined;
+    if (!active) throw new Error(assistantStrings(owner).workspaceBusy);
+    const { session, binding, ...execution } = active;
+    return { sessionId: session, initialTitle: initialSessionTitle(owner,binding), execution };
+  }
   const id = getConnection().transaction(() => {
     let key = agentService.binding(owner, '', selection);
     const row = getConnection().prepare('SELECT session FROM agent_bindings WHERE id=?').get(key) as {
@@ -111,6 +139,8 @@ export async function runAssistantChat(
     .get(sessionId, owner) as (AgentExecution & { id: string }) | undefined;
   if (!binding) throw new Error(assistantStrings(owner).denied);
   const selection = await defaultExecution(owner);
+  if (agentService.moving(owner) || agentService.binding(owner, '', selection) !== binding.id)
+    throw new Error(assistantStrings(owner).defaultsChanged);
   if (selection.provider !== binding.provider || selection.model !== binding.model)
     throw new Error(assistantStrings(owner).defaultsChanged);
   const { model, provider, effort } = selection;

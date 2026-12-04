@@ -85,5 +85,16 @@
   "taskToolsDenied": "Les sessions de tâches ne peuvent pas utiliser les outils de l’assistant.",
   "toolFailed": "La demande à l’outil de l’assistant a échoué.",
   "unknownTool": "Outil de l’assistant inconnu.",
-  "invalidPermissionMode": "Cet agent ne prend pas en charge ce mode d’autorisation."
+  "invalidPermissionMode": "Cet agent ne prend pas en charge ce mode d’autorisation.",
+  "workDirectory": "Répertoire de travail",
+  "inheritDirectory": "Utiliser le répertoire de l’assistant",
+  "managedDirectory": "Répertoires gérés par CloudCLI",
+  "movePending": "Déplacement après les exécutions en cours",
+  "moveContents": "Les préférences, conversations, tâches, ressources, résultats et fichiers seront copiés. La source sera conservée.",
+  "moveConflicts": "Les fichiers identiques sont réutilisés. Renommez les fichiers différents ou choisissez une autre destination.",
+  "moveDirectory": "Déplacer l’assistant",
+  "previewMove": "Aperçu du déplacement",
+  "workspacePath": "Choisissez un chemin absolu sur le serveur.",
+  "workspaceOverlap": "Choisissez un répertoire distinct.",
+  "workspaceBusy": "Un déplacement est en attente."
 }

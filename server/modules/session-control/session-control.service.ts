@@ -120,7 +120,7 @@ export const sessionControlService = {
     session(id);
     return describe(id, userId, await busyIds());
   },
-  async create(userId: number, input: Record<string, unknown>) {
+  async create(userId: number, input: Record<string, unknown>, beforeAnnouncement?: (sessionId:string) => void) {
     const provider = enumField(input.provider, 'provider', PROVIDERS);
     const projectPath = stringField(input.projectPath, 'projectPath', true)!;
     if (!path.isAbsolute(projectPath)) {
@@ -149,7 +149,7 @@ export const sessionControlService = {
       invalid('Permission mode is not supported by the provider.');
     }
     const result = receipt(userId, 'create', token, request, () => getConnection().transaction(() => {
-      const created = sessionsService.createAppSession(provider, request.projectPath, title ?? 'New session');
+      const created = sessionsService.createAppSession(provider, request.projectPath, title ?? 'New session', beforeAnnouncement);
       if (title) {
         sessionsService.renameSessionById(created.sessionId, title);
       }

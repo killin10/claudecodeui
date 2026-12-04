@@ -85,5 +85,16 @@
   "taskToolsDenied": "Aufgabensitzungen können keine Assistentenwerkzeuge verwenden.",
   "toolFailed": "Die Anfrage an das Assistentenwerkzeug ist fehlgeschlagen.",
   "unknownTool": "Unbekanntes Assistentenwerkzeug.",
-  "invalidPermissionMode": "Dieser Agent unterstützt diesen Berechtigungsmodus nicht."
+  "invalidPermissionMode": "Dieser Agent unterstützt diesen Berechtigungsmodus nicht.",
+  "workDirectory": "Arbeitsverzeichnis",
+  "inheritDirectory": "Assistentenverzeichnis verwenden",
+  "managedDirectory": "Von CloudCLI verwaltete Verzeichnisse",
+  "movePending": "Umzug nach laufenden Aufgaben",
+  "moveContents": "Einstellungen, Verlauf, Aufgaben, Ressourcen, Ergebnisse und Dateien werden kopiert. Die Quelle bleibt erhalten.",
+  "moveConflicts": "Gleiche Dateien werden wiederverwendet. Abweichende Dateien umbenennen oder ein anderes Ziel wählen.",
+  "moveDirectory": "Assistenten verschieben",
+  "previewMove": "Vorschau",
+  "workspacePath": "Absoluten Serverpfad wählen.",
+  "workspaceOverlap": "Ein separates Zielverzeichnis wählen.",
+  "workspaceBusy": "Ein Umzug steht aus."
 }

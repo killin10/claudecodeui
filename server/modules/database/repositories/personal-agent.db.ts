@@ -2,6 +2,11 @@ import type { Database } from 'better-sqlite3';
 
 /** Initialized additively on both fresh installs and upgrades. Binding paths are stable across restarts. */
 const PERSONAL_AGENT_SCHEMA = `
+CREATE TABLE IF NOT EXISTS agent_workspaces (
+ owner INTEGER PRIMARY KEY REFERENCES users(id), directory TEXT NOT NULL DEFAULT '',
+ target TEXT NOT NULL DEFAULT '', renames TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1,
+ saved INTEGER NOT NULL DEFAULT 0, identity TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agent_settings (
  owner INTEGER PRIMARY KEY REFERENCES users(id), settings TEXT NOT NULL
 );
@@ -49,6 +54,28 @@ CREATE TABLE IF NOT EXISTS agent_commands (
 export function initializePersonalAgent(db: Database) {
   db.transaction(() => {
     db.exec(PERSONAL_AGENT_SCHEMA);
+    for (const table of ['agent_tasks', 'agent_bindings']) {
+      const columns = db.pragma('table_info(' + table + ')') as { name: string }[];
+      if (!columns.some(column => column.name === 'cwd'))
+        db.exec('ALTER TABLE ' + table + " ADD COLUMN cwd TEXT NOT NULL DEFAULT ''");
+    }
+    db.exec("CREATE INDEX IF NOT EXISTS agent_bound_session ON agent_bindings(session)");
+    // Native transcripts can retain the directory recorded at thread creation. Indexing one must
+    // preserve the live, verified cwd of the bound app session after a workspace move.
+    db.exec(`CREATE TRIGGER IF NOT EXISTS agent_session_directory AFTER UPDATE OF project_path ON sessions
+      WHEN EXISTS(SELECT 1 FROM agent_bindings WHERE session=NEW.session_id AND cwd<>'' AND cwd<>NEW.project_path)
+      BEGIN UPDATE sessions SET project_path=(SELECT cwd FROM agent_bindings WHERE session=NEW.session_id)
+        WHERE session_id=NEW.session_id; END`);
+    // Every user-visible change schedules a fresh portable snapshot, in the same transaction.
+    for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
+      for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
+        const row = event === 'DELETE' ? 'OLD' : 'NEW';
+        const owner = ['artifacts', 'task_resources'].includes(table)
+          ? '(SELECT owner FROM agent_tasks WHERE id=' + row + '.task)' : row + '.owner';
+        db.exec(`CREATE TRIGGER IF NOT EXISTS agent_sync_${table}_${event} AFTER ${event} ON agent_${table}
+          BEGIN UPDATE agent_workspaces SET revision=revision+1 WHERE owner=${owner}; END`);
+      }
+    }
     for (const table of ['agent_tasks', 'agent_runs', 'agent_bindings']) {
       const columns = db.pragma('table_info(' + table + ')') as { name: string }[];
       if (!columns.some(({ name }) => name === 'provider'))

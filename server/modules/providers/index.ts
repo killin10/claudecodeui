@@ -34,3 +34,5 @@ export {
 } from './services/side-questions.service.js';
 
 export { generateProviderCommitMessage } from './services/commit-message.service.js';
+
+export { relocateAssistantThread } from './services/assistant-directory.service.js';

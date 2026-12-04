@@ -5,6 +5,7 @@ import { sessionControlService } from '@/modules/session-control/index.js';
 
 import { assistantProviders, type AgentRun } from '../../../shared/personal-agent.js';
 
+import { agentWorkspace } from './agent-workspace.js';
 import { agentService, bounded, command, parseExecution } from './agent.service.js';
 
 const text = { type: 'string' };
@@ -28,6 +29,7 @@ const tools = [
       title: text,
       requirement: text,
       criteria: text,
+      cwd: { type: 'string', description: 'Optional server directory explicitly requested for this task.' },
       requiresApproval: { type: 'boolean' },
       provider: {
         type: 'string',
@@ -106,9 +108,12 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
       );
       if (!liveRun(run.capability)) throw new Error('Assistant turn has ended.');
     }
+    const cwd = args.cwd ? await agentWorkspace.resolveDirectory(args.cwd, false) : '';
+    if (!liveRun(run.capability)) throw new Error('Assistant turn has ended.');
     return command(owner, run.id + ':create:' + bounded(args.title, 'title', 200), args, () =>
       agentService.create(owner, selection, {
         ...args,
+        cwd,
         resourceIds: args.resourceIds ?? JSON.parse(run.input).resources?.map((r: { id: string }) => r.id),
       }),
     );

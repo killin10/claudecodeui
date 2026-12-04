@@ -17,19 +17,28 @@ export function assistantWorkspace(directory: string | null | undefined) {
   );
 }
 
+/** Shared project directories can contain ordinary and assistant sessions side by side. */
+export function assistantSession(session: string | null | undefined) {
+  if (!session) return false;
+  const db = getConnection();
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_bindings'").get()) return false;
+  return Boolean(db.prepare(`SELECT 1 FROM agent_bindings WHERE session=? OR session=(
+    SELECT session_id FROM sessions WHERE provider_session_id=? LIMIT 1)`).get(session,session));
+}
+
 /** Only a dispatched run may activate tools for a managed assistant session. */
 export function activeAssistantBinding(directory: string, session: string | null) {
-  if (!assistantWorkspace(directory)) return null;
+  if (!assistantWorkspace(directory) && !assistantSession(session)) return null;
   const row = getConnection()
     .prepare(
       `SELECT r.owner,r.task,r.capability,CASE WHEN json_type(r.input,'$.authorizedSources')='array' THEN r.input END AS context FROM agent_runs r JOIN agent_bindings b ON b.id=r.binding
-    WHERE b.directory=? AND b.session=? AND r.submission=? AND r.state='active' AND r.session=b.session`,
+    WHERE COALESCE(NULLIF(b.cwd,''),b.directory)=? AND b.session=? AND r.submission=? AND r.state='active' AND r.session=b.session`,
     )
     .get(directory, session, dispatchIdentity.getStore() ?? '') as
     | { owner: number; task: string; capability: string; context: string | null }
     | undefined;
   if (!row) {
-    const binding = getConnection().prepare('SELECT owner FROM agent_bindings WHERE directory=?').get(directory) as
+    const binding = getConnection().prepare('SELECT owner FROM agent_bindings WHERE session=?').get(session) as
       | { owner: number } | undefined;
     throw new Error(assistantStrings(binding?.owner).openFromAssistant);
   }
@@ -41,7 +50,7 @@ export function canAccessAssistantSession(session: string, owner: unknown) {
   const row = getConnection()
     .prepare(
       `SELECT b.owner FROM sessions s JOIN agent_bindings b
-    ON b.directory=s.project_path WHERE s.session_id=? OR s.provider_session_id=? LIMIT 1`,
+    ON b.session=s.session_id WHERE s.session_id=? OR s.provider_session_id=? LIMIT 1`,
     )
     .get(session, session) as { owner: number } | undefined;
   return !row || row.owner === Number(owner);

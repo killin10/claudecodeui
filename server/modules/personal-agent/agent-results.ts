@@ -11,20 +11,30 @@ import { agentService, bounded } from './agent.service.js';
 const db = getConnection;
 
 /** OpenCode emits cumulative snapshots per native part. Replace snapshots and preserve part order. */
-export function collectAssistantText(events: NormalizedMessage[]) {
+function assistantParts(events: NormalizedMessage[]) {
   const parts = new Map<string, string>();
   for (const item of events) {
     if (item.kind === 'text' && item.role === 'assistant' && !item.parentToolUseId)
       parts.set(item.id, item.content ?? '');
   }
-  return [...parts.values()].join('\n');
+  return [...parts.values()];
+}
+
+/** The conversation view displays all user-visible assistant text parts. */
+export function collectAssistantText(events: NormalizedMessage[]) {
+  return assistantParts(events).join('\n');
 }
 
 /** The worker requires complete, nonempty text before persisting a final answer. */
-export function assistantText(events: NormalizedMessage[]) {
+export function assistantText(events: NormalizedMessage[], taskResult = false) {
   if (events.some((item) => item.kind === 'history_truncated'))
     throw new AssistantError('truncated');
-  return bounded(collectAssistantText(events), 'assistant output', 180000);
+  const parts = assistantParts(events);
+  // Tool-using turns can announce a file read before returning the structured deliverable.
+  // Only the final native assistant part can supersede the combined output as a result.
+  const final = parts.at(-1)?.trim();
+  const output = taskResult && final && /^(?:```(?:json)?\s*)?\{/.test(final) ? final : parts.join('\n');
+  return bounded(output, 'assistant output', 180000);
 }
 
 function archive(run: AgentRun, output: string): { status: AgentStatus; summary: string; question: string } {

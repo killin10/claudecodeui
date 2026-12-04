@@ -1,4 +1,4 @@
-import { assistantWorkspace, sessionsDb } from '@/modules/database/index.js';
+import { assistantSession, assistantWorkspace, sessionsDb } from '@/modules/database/index.js';
 import { errorMessage } from '@/shared/utils.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
@@ -81,10 +81,10 @@ export function createProviderRuntimeService(
     writer: ProviderRuntimeWriter,
   ): Promise<unknown> => {
     const provider = dependencies.resolveProvider(providerName);
-    if (!assistantWorkspace(options.projectPath) && !assistantWorkspace(options.cwd))
+    if (!assistantSession(options.sessionId) && !assistantWorkspace(options.projectPath) && !assistantWorkspace(options.cwd))
       return provider.runtime.run(command, options, writer, createRuntimeContext(provider, options));
     const session = options.sessionId && sessionsDb.getSessionById(options.sessionId);
-    if (!session || !assistantWorkspace(session.project_path) || session.provider !== providerName)
+    if (!session || !assistantSession(session.session_id) || session.provider !== providerName)
       throw new Error('Assistant session not found.');
     const { runAssistantChat } = await import('@/modules/personal-agent/index.js');
     return runAssistantChat(session.session_id, Number(writer.userId), command, writer, (output, selection) => {

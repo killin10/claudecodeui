@@ -85,5 +85,16 @@
   "taskToolsDenied": "Relace úloh nemohou používat nástroje asistenta.",
   "toolFailed": "Požadavek na nástroj asistenta selhal.",
   "unknownTool": "Neznámý nástroj asistenta.",
-  "invalidPermissionMode": "Tento vykonavatel nepodporuje tento režim oprávnění."
+  "invalidPermissionMode": "Tento vykonavatel nepodporuje tento režim oprávnění.",
+  "workDirectory": "Pracovní adresář",
+  "inheritDirectory": "Použít adresář asistenta",
+  "managedDirectory": "Adresáře spravované CloudCLI",
+  "movePending": "Přesun po dokončení běžících úloh",
+  "moveContents": "Zkopíruje se nastavení, historie, úlohy, zdroje, výstupy a soubory. Původní adresář zůstane zachován.",
+  "moveConflicts": "Shodné soubory lze použít znovu. Odlišné přejmenujte nebo vyberte jiný cíl.",
+  "moveDirectory": "Přesunout asistenta",
+  "previewMove": "Náhled přesunu",
+  "workspacePath": "Vyberte absolutní cestu na serveru.",
+  "workspaceOverlap": "Vyberte samostatný adresář.",
+  "workspaceBusy": "Čeká se na přesun."
 }

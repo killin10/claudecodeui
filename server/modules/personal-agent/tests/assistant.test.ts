@@ -264,3 +264,72 @@ test('executor switches preserve earlier run settings while effort changes resum
   assert.equal(runs[0].binding, runs[1].binding);
   assert.notEqual(runs[1].binding, runs[2].binding);
 });
+
+test('workspace migration drains runs, preserves conflicts and task files, and snapshots subsequent changes', async t => {
+  const fs = await import('node:fs/promises');
+  const { agentWorkspace } = await import('../agent-workspace.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('workspace-owner','unused')").run().lastInsertRowid);
+  const destination = await fs.realpath(await mkdtemp(path.join(tmpdir(),'assistant-destination-')));
+  t.after(() => rm(destination,{recursive:true,force:true}));
+  const initial = execution('native-model');
+  const main = agentService.binding(owner,'',initial);
+  const { directory } = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(main) as {directory:string};
+  sessionsDb.createAppSession('workspace-move-main','opencode',directory);
+  db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run('workspace-move-main',main);
+  await fs.mkdir(directory,{recursive:true});
+  await fs.writeFile(path.join(directory,'notes.md'),'old notes');
+  await fs.writeFile(path.join(destination,'notes.md'),'keep mine');
+  const {run} = agentService.message(owner,'work in progress',initial);
+  db.prepare("UPDATE agent_runs SET state='active' WHERE id=?").run(run);
+  const job = agentService.create(owner,initial,{title:'Inherited',requirement:'Draft',criteria:'Text',requiresApproval:false});
+  const external = agentService.create(owner,initial,{title:'External',requirement:'Draft',criteria:'Text',requiresApproval:false,cwd:root});
+  assert.deepEqual((await agentWorkspace.preview(owner,destination)).conflicts,['notes.md']);
+  await assert.rejects(agentWorkspace.request(owner,destination,''));
+  await agentWorkspace.request(owner,destination,'',{'notes.md':'copied.md'});
+  agentWorkspace.tick();
+  await new Promise(resolve=>setTimeout(resolve,25));
+  assert.equal(agentWorkspace.status(owner).directory,'');
+  assert.equal(agentWorkspace.status(owner).target,destination);
+  db.prepare("UPDATE agent_runs SET state='succeeded' WHERE id=?").run(run);
+  async function flush() {
+    for (let i=0; i<200; i++) {
+      agentWorkspace.tick();
+      await new Promise(resolve=>setTimeout(resolve,10));
+      const state=agentWorkspace.status(owner);
+      assert.equal(state.error,'');
+      if (state.directory && !state.target && state.saved===state.revision) return;
+    }
+    assert.fail('workspace did not finish syncing');
+  }
+  await flush();
+  // The native session indexer may rediscover the transcript's original project after a resume.
+  db.prepare('UPDATE sessions SET project_path=? WHERE session_id=?').run(directory,'workspace-move-main');
+  assert.equal(sessionsDb.getSessionById('workspace-move-main')?.project_path,destination);
+  const read = (name:string) => fs.readFile(path.join(destination,name),'utf8');
+  assert.equal(await read('notes.md'),'keep mine');
+  assert.equal(await read('copied.md'),'old notes');
+  assert.equal(await fs.readFile(path.join(directory,'notes.md'),'utf8'),'old notes');
+  const bindingPath = (task:string) => (db.prepare('SELECT b.cwd FROM agent_runs r JOIN agent_bindings b ON b.id=r.binding WHERE r.task=?').get(task) as {cwd:string}).cwd;
+  assert.equal(bindingPath(job.id),destination);
+  assert.equal(bindingPath(external.id),root);
+  agentService.saveSettings(owner,{profile:'hello'});
+  await flush();
+  assert.equal(await read('.cloudcli-assistant/profile.md'),'hello');
+  const snapshot = JSON.parse(await read('.cloudcli-assistant/assistant.json'));
+  assert.equal(snapshot.tasks.length,2);
+  assert.ok(snapshot.messages.some((message:{body:string})=>message.body==='work in progress'));
+  assert.ok(snapshot.runs.every((entry:Record<string,unknown>)=>!('capability' in entry)));
+  await assert.rejects(agentWorkspace.preview(owner,path.join(destination,'child')),AssistantError);
+  const second = await fs.realpath(await mkdtemp(path.join(tmpdir(),'assistant-next-')));
+  t.after(() => rm(second,{recursive:true,force:true}));
+  await agentWorkspace.request(owner,second,destination);
+  closeConnection();
+  await initializeDatabase();
+  assert.equal(agentWorkspace.status(owner).target,second);
+  await flush();
+  assert.equal(agentWorkspace.status(owner).directory,second);
+  assert.equal(await fs.readFile(path.join(second,'copied.md'),'utf8'),'old notes');
+  assert.equal(await fs.readFile(path.join(second,'.cloudcli-assistant/profile.md'),'utf8'),'hello');
+  assert.equal(await read('copied.md'),'old notes');
+});

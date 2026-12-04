@@ -85,5 +85,16 @@
   "taskToolsDenied": "Sesi tugas tidak dapat menggunakan alat asisten.",
   "toolFailed": "Permintaan ke alat asisten gagal.",
   "unknownTool": "Alat asisten tidak dikenal.",
-  "invalidPermissionMode": "Pelaksana ini tidak mendukung mode izin tersebut."
+  "invalidPermissionMode": "Pelaksana ini tidak mendukung mode izin tersebut.",
+  "workDirectory": "Direktori kerja",
+  "inheritDirectory": "Gunakan direktori asisten",
+  "managedDirectory": "Direktori yang dikelola CloudCLI",
+  "movePending": "Pindah setelah proses aktif selesai",
+  "moveContents": "Pengaturan, riwayat, tugas, sumber, hasil, dan berkas akan disalin. Direktori asal tetap ada.",
+  "moveConflicts": "Berkas identik digunakan kembali. Ubah nama berkas yang berbeda atau pilih tujuan lain.",
+  "moveDirectory": "Pindahkan asisten",
+  "previewMove": "Pratinjau",
+  "workspacePath": "Pilih jalur absolut di server.",
+  "workspaceOverlap": "Pilih direktori terpisah.",
+  "workspaceBusy": "Pemindahan sedang menunggu."
 }

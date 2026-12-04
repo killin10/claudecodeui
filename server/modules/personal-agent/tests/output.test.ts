@@ -9,5 +9,7 @@ test('output uses the final snapshot of each native assistant part', () => {
   const part = (id: string, content: string) =>
     ({ id, content, role: 'assistant', kind: 'text' }) as NormalizedMessage;
   assert.equal(assistantText([part('one', 'H'), part('one', 'Hello'), part('two', 'world')]), 'Hello\nworld');
+  const result = '{"outcome":"completed","summary":"Read the file","artifacts":[]}';
+  assert.equal(assistantText([part('before', 'Reading label.txt'), part('final', result)], true), result);
   assert.throws(() => assistantText([{ kind: 'history_truncated' } as NormalizedMessage]), /truncated/);
 });

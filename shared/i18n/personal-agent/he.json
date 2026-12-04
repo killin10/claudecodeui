@@ -85,5 +85,16 @@
   "taskToolsDenied": "הפעלות משימה אינן יכולות להשתמש בכלי העוזר.",
   "toolFailed": "הבקשה לכלי העוזר נכשלה.",
   "unknownTool": "כלי העוזר אינו מוכר.",
-  "invalidPermissionMode": "הסוכן אינו תומך במצב הרשאות זה."
+  "invalidPermissionMode": "הסוכן אינו תומך במצב הרשאות זה.",
+  "workDirectory": "תיקיית עבודה",
+  "inheritDirectory": "שימוש בתיקיית העוזר",
+  "managedDirectory": "תיקיות בניהול CloudCLI",
+  "movePending": "העברה לאחר סיום הפעולות",
+  "moveContents": "ההגדרות, ההיסטוריה, המשימות, המשאבים, התוצרים והקבצים יועתקו. תיקיית המקור תישמר.",
+  "moveConflicts": "קבצים זהים יישארו במקומם. לקבצים שונים יש לשנות שם או לבחור יעד אחר.",
+  "moveDirectory": "העברת העוזר",
+  "previewMove": "תצוגה מקדימה",
+  "workspacePath": "יש לבחור נתיב מוחלט בשרת.",
+  "workspaceOverlap": "יש לבחור תיקייה נפרדת.",
+  "workspaceBusy": "ההעברה ממתינה."
 }

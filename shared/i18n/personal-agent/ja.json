@@ -85,5 +85,16 @@
   "taskToolsDenied": "タスクセッションではアシスタントのツールを使用できません。",
   "toolFailed": "アシスタントのツールへのリクエストに失敗しました。",
   "unknownTool": "不明なアシスタントツールです。",
-  "invalidPermissionMode": "この実行エージェントはこの権限モードに対応していません。"
+  "invalidPermissionMode": "この実行エージェントはこの権限モードに対応していません。",
+  "workDirectory": "作業ディレクトリ",
+  "inheritDirectory": "アシスタントのディレクトリを使用",
+  "managedDirectory": "CloudCLI 管理のディレクトリ",
+  "movePending": "実行中の処理が完了してから移行",
+  "moveContents": "設定、履歴、タスク、資料、成果物と以下のファイルをコピーします。元のディレクトリは保持します。",
+  "moveConflicts": "同じ内容のファイルは再利用します。異なる場合は名前か移行先を変更してください。",
+  "moveDirectory": "アシスタントを移行",
+  "previewMove": "移行のプレビュー",
+  "workspacePath": "サーバー上の絶対パスを指定してください。",
+  "workspaceOverlap": "独立した移行先を選択してください。",
+  "workspaceBusy": "移行が完了するまでお待ちください。"
 }
