@@ -29,8 +29,9 @@ const formatTokenCount = (value: number) => {
 };
 
 const readUsageNumber = (value: unknown) => {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return null;
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 };
 
 /**
@@ -45,22 +46,28 @@ function TokenUsageSummary({ usage, onClick }: TokenUsageSummaryProps) {
       : null;
   const inputTokens = readUsageNumber(usage?.inputTokens ?? breakdown?.input);
   const outputTokens = readUsageNumber(usage?.outputTokens ?? breakdown?.output);
-  const usedTokens = readUsageNumber(usage?.used) || inputTokens + outputTokens;
+  const breakdownUsed = inputTokens === null && outputTokens === null ? null : (inputTokens ?? 0) + (outputTokens ?? 0);
+  const used = usage?.contextUnavailable ? null : readUsageNumber(usage?.used) ?? breakdownUsed;
+  const capacity = readUsageNumber(usage?.total);
+  const windowSize = capacity !== null && capacity > 0 ? capacity : null;
+  const percent = used !== null && windowSize !== null ? Number((100 * used / windowSize).toFixed(1)) : null;
+  const ratio = percent === null ? '' : ` (${percent}%)`;
+  const detail = `${used?.toLocaleString() ?? '—'} / ${windowSize?.toLocaleString() ?? '—'}${ratio}`;
 
   return (
     <button
       type="button"
       onClick={onClick}
       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-2 text-xs text-muted-foreground shadow-sm transition-colors hover:border-primary/25 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:gap-2 sm:px-2.5"
-      title={usage?.contextUnavailable ? 'Context usage is available after the next model request' : t('chat:misc.tokensUsed', { count: usedTokens })}
+      title={detail}
+      aria-description={detail}
       aria-label={t('chat:misc.showTokenUsage')}
     >
       <span className="hidden h-5 w-5 place-items-center rounded-md bg-primary/10 text-primary sm:grid">
         <ActivityIcon className="h-3.5 w-3.5" />
       </span>
-      <span className="font-medium text-foreground">{usage?.contextUnavailable ? '—' : formatTokenCount(usedTokens)}</span>
-      <span className="hidden text-muted-foreground/70 sm:inline">
-        {t('chat:misc.tokensLabel', { count: usedTokens })}
+      <span className="whitespace-nowrap font-medium tabular-nums text-foreground">
+        {used === null ? '—' : formatTokenCount(used)} / {windowSize === null ? '—' : formatTokenCount(windowSize)}{ratio}
       </span>
     </button>
   );
