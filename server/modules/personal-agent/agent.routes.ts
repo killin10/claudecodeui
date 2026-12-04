@@ -4,6 +4,7 @@ import { providerModelsService } from '@/modules/providers/index.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
 
 import { agentService, bounded, command } from './agent.service.js';
+import { getAgentConversation } from './agent-conversation.js';
 import { agentResources } from './agent-resources.js';
 
 /** Mounted by the composition root after authentication and bounded JSON parsing. */
@@ -55,7 +56,7 @@ export function agentRouter() {
       ),
     ),
   );
-  router.get('/conversation', (req, res) => res.json(agentService.conversation(owner(req))));
+  router.get('/conversation', (req, res) => res.json(getAgentConversation(owner(req))));
   router.post(
     '/messages',
     asyncHandler(async (req, res) => {

@@ -175,16 +175,6 @@ export const agentService = {
   detail,
   task,
   addMessage,
-  conversation(owner: number) {
-    const pending = Boolean(
-      db()
-        .prepare(
-          "SELECT 1 FROM agent_runs WHERE owner=? AND task='' AND state IN ('queued','active') LIMIT 1",
-        )
-        .get(owner),
-    );
-    return { messages: messages(owner), pending };
-  },
   replaceBinding(run: { owner: number; task: string; model: string; binding: string }) {
     return db().transaction(() => {
       const fresh = binding(run.owner, run.task, run.model, true);

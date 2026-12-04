@@ -10,15 +10,20 @@ import { agentService, bounded } from './agent.service.js';
 const db = getConnection;
 
 /** OpenCode emits cumulative snapshots per native part. Replace snapshots and preserve part order. */
-export function assistantText(events: NormalizedMessage[]) {
-  if (events.some((item) => item.kind === 'history_truncated'))
-    throw new Error('Execution output was truncated.');
+export function collectAssistantText(events: NormalizedMessage[]) {
   const parts = new Map<string, string>();
   for (const item of events) {
     if (item.kind === 'text' && item.role === 'assistant' && !item.parentToolUseId)
       parts.set(item.id, item.content ?? '');
   }
-  return bounded([...parts.values()].join('\n'), 'assistant output', 180000);
+  return [...parts.values()].join('\n');
+}
+
+/** The worker requires complete, nonempty text before persisting a final answer. */
+export function assistantText(events: NormalizedMessage[]) {
+  if (events.some((item) => item.kind === 'history_truncated'))
+    throw new Error('Execution output was truncated.');
+  return bounded(collectAssistantText(events), 'assistant output', 180000);
 }
 
 function archive(run: AgentRun, output: string): { status: AgentStatus; summary: string; question: string } {

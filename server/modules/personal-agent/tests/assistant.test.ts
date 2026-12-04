@@ -4,7 +4,8 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, test } from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { createNormalizedMessage } from '@/shared/utils.js';
 
 import { agentService, command } from '../agent.service.js';
 import { settle } from '../agent-results.js';
@@ -23,6 +24,56 @@ before(async () => {
 after(async () => {
   closeConnection();
   await rm(root, { recursive: true, force: true });
+});
+
+test('a main conversation previews only its running submission and replaces repeated text parts', async (t) => {
+  const { getAgentConversation } = await import('../agent-conversation.js');
+  const { chatRunRegistry } = await import('@/modules/websocket/index.js');
+  const sessionId = 'preview-session';
+  const submissionId = 'preview-submission';
+  const { run } = agentService.message(1, 'Preview question', 'test-model');
+  sessionsDb.createAppSession(sessionId, 'opencode', root);
+  const db = getConnection();
+  db.prepare(
+    `INSERT INTO session_submissions (id, session_id, user_id, content, options, state, created_at, updated_at)
+    VALUES (?, ?, 1, 'Preview question', '{}', 'running', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+  ).run(submissionId, sessionId);
+  db.prepare("UPDATE agent_runs SET session=?, submission=?, state='active' WHERE id=?").run(
+    sessionId,
+    submissionId,
+    run,
+  );
+  const live = chatRunRegistry.startRun({
+    appSessionId: sessionId,
+    providerSessionId: null,
+    provider: 'opencode',
+    connection: null,
+    userId: 1,
+  });
+  assert.ok(live);
+  t.after(() => chatRunRegistry.clearAll());
+  for (const [id, content] of [
+    ['a', 'Hel'],
+    ['a', 'Hello'],
+    ['b', 'world'],
+  ]) {
+    live.writer.send(
+      createNormalizedMessage({
+        id,
+        content,
+        sessionId,
+        provider: 'opencode',
+        kind: 'text',
+        role: 'assistant',
+      }),
+    );
+  }
+  assert.equal(getAgentConversation(1).reply, 'Hello\nworld');
+  assert.equal(getAgentConversation(2).reply, '');
+  db.prepare("UPDATE session_submissions SET state='succeeded' WHERE id=?").run(submissionId);
+  assert.equal(getAgentConversation(1).reply, '');
+  db.prepare("UPDATE agent_runs SET state='succeeded' WHERE id=?").run(run);
+  assert.equal(getAgentConversation(1).pending, false);
 });
 
 test('replay returns one task and only the owner can read or revise it', () => {
