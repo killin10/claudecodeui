@@ -4,9 +4,9 @@ import { Download, Loader2 } from 'lucide-react';
 
 import { Button } from '@/shared/ui';
 import { api, readApiJson, ApiRequestError } from '@/shared/api';
-import SettingsCard from '@/modules/settings/SettingsCard';
-import SettingsRow from '@/modules/settings/SettingsRow';
-import SettingsSection from '@/modules/settings/SettingsSection';
+import SettingsCard from '@/shared/ui/SettingsCard';
+import SettingsRow from '@/shared/ui/SettingsRow';
+import SettingsSection from '@/shared/ui/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 
 type BrowserUseSettings = {
