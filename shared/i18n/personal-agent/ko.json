@@ -114,5 +114,10 @@
   "latestUpdate": "최근 업데이트",
   "replyInChat": "대화에서 답장",
   "runHistory": "실행 기록",
-  "taskManagement": "작업 관리"
+  "taskManagement": "작업 관리",
+  "deleteConfirm": "‘{{title}}’을 삭제할까요? 향후 실행을 중지하고 작업 기록을 삭제합니다. 파일과 결과물은 보존됩니다.",
+  "deletedTask": "삭제된 작업",
+  "created": "생성됨",
+  "modified": "수정됨",
+  "noDeliveredFiles": "전달된 파일 없음"
 }

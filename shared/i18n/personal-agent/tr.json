@@ -114,5 +114,10 @@
   "latestUpdate": "Son güncelleme",
   "replyInChat": "Sohbette yanıtla",
   "runHistory": "Çalıştırma geçmişi",
-  "taskManagement": "Görevi yönet"
+  "taskManagement": "Görevi yönet",
+  "deleteConfirm": "“{{title}}” silinsin mi? Gelecekteki çalışmalar durdurulacak ve görev kaydı silinecek. Dosyalar ve çıktılar korunacak.",
+  "deletedTask": "Görev silindi",
+  "created": "Oluşturuldu",
+  "modified": "Değiştirildi",
+  "noDeliveredFiles": "Dosya teslim edilmedi"
 }

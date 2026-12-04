@@ -114,5 +114,10 @@
   "latestUpdate": "Poslední aktualizace",
   "replyInChat": "Odpovědět v konverzaci",
   "runHistory": "Historie spuštění",
-  "taskManagement": "Správa úlohy"
+  "taskManagement": "Správa úlohy",
+  "deleteConfirm": "Smazat úlohu „{{title}}“? Další spuštění se zastaví a záznam úlohy se odstraní. Soubory a výstupy zůstanou zachovány.",
+  "deletedTask": "Smazaná úloha",
+  "created": "Vytvořeno",
+  "modified": "Změněno",
+  "noDeliveredFiles": "Žádné předané soubory"
 }

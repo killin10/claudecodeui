@@ -114,5 +114,10 @@
   "latestUpdate": "Letztes Update",
   "replyInChat": "Im Gespräch antworten",
   "runHistory": "Ausführungsverlauf",
-  "taskManagement": "Aufgabe verwalten"
+  "taskManagement": "Aufgabe verwalten",
+  "deleteConfirm": "„{{title}}“ löschen? Weitere Ausführungen werden gestoppt und der Aufgabeneintrag entfernt. Dateien und Ergebnisse bleiben erhalten.",
+  "deletedTask": "Aufgabe gelöscht",
+  "created": "Erstellt",
+  "modified": "Geändert",
+  "noDeliveredFiles": "Keine Dateien geliefert"
 }

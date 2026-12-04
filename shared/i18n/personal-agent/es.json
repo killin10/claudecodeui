@@ -114,5 +114,10 @@
   "latestUpdate": "Última actualización",
   "replyInChat": "Responder en la conversación",
   "runHistory": "Historial de ejecuciones",
-  "taskManagement": "Gestionar tarea"
+  "taskManagement": "Gestionar tarea",
+  "deleteConfirm": "¿Eliminar «{{title}}»? Se detendrán las ejecuciones futuras y se eliminará el registro de la tarea. Se conservarán los archivos y los resultados.",
+  "deletedTask": "Tarea eliminada",
+  "created": "Creado",
+  "modified": "Modificado",
+  "noDeliveredFiles": "Sin archivos entregados"
 }

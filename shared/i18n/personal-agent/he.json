@@ -114,5 +114,10 @@
   "latestUpdate": "עדכון אחרון",
   "replyInChat": "מענה בשיחה",
   "runHistory": "היסטוריית הרצות",
-  "taskManagement": "ניהול משימה"
+  "taskManagement": "ניהול משימה",
+  "deleteConfirm": "למחוק את המשימה „{{title}}“? הרצות עתידיות יופסקו ורשומת המשימה תימחק. הקבצים והתוצרים יישמרו.",
+  "deletedTask": "המשימה נמחקה",
+  "created": "נוצר",
+  "modified": "שונה",
+  "noDeliveredFiles": "לא נמסרו קבצים"
 }

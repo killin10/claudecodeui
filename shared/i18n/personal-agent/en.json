@@ -114,5 +114,10 @@
   "latestUpdate": "Latest update",
   "replyInChat": "Reply in conversation",
   "runHistory": "Run history",
-  "taskManagement": "Task management"
+  "taskManagement": "Task management",
+  "deleteConfirm": "Delete “{{title}}”? This stops future work and removes the task record. Delivered files and artifacts are kept.",
+  "deletedTask": "Task deleted",
+  "created": "Created",
+  "modified": "Modified",
+  "noDeliveredFiles": "No files delivered"
 }

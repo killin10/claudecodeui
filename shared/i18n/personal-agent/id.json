@@ -114,5 +114,10 @@
   "latestUpdate": "Pembaruan terakhir",
   "replyInChat": "Balas di percakapan",
   "runHistory": "Riwayat eksekusi",
-  "taskManagement": "Kelola tugas"
+  "taskManagement": "Kelola tugas",
+  "deleteConfirm": "Hapus “{{title}}”? Eksekusi berikutnya akan dihentikan dan catatan tugas dihapus. Berkas dan hasil tetap disimpan.",
+  "deletedTask": "Tugas dihapus",
+  "created": "Dibuat",
+  "modified": "Diubah",
+  "noDeliveredFiles": "Tidak ada berkas yang diserahkan"
 }

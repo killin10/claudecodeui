@@ -9,6 +9,7 @@ import type { BackgroundTaskSummary,
   LLMProvider,
   ProviderModelActions,
   ProviderModelsDefinition } from '@/shared/types';
+import { copyTextToClipboard } from '@/shared/utils';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
@@ -364,14 +365,24 @@ function ChatMessagesPane({
                   }}>
                     <MessageComponent message={item} prevMessage={null} provider={event.provider ?? ''} createDiff={createDiff}>
                       <div className="space-y-2 border-s-2 border-primary/40 ps-3 text-sm">
-                        <a href={'/assistant/tasks/' + event.task} className="font-medium text-muted-foreground hover:underline">{event.title}</a>
+                        {event.deleted ? <span className="font-medium text-muted-foreground">{event.title} · {t('assistant:deletedTask')}</span> :
+                        <a href={'/assistant/tasks/' + event.task} className="font-medium text-muted-foreground hover:underline">{event.title}</a>}
                         <p className="whitespace-pre-wrap break-words">{event.body}</p>
-                        {event.artifacts.map(artifact => <a key={artifact.id} className="block text-primary underline"
-                          href={'/assistant/tasks/' + event.task + '#artifact-' + artifact.id}>{artifact.title}</a>)}
-                        <button className="text-xs text-primary hover:underline" onClick={() => {
+                        {event.artifacts.map(artifact => <div key={artifact.id}>
+                          {artifact.path && onFileOpen ? <button className="text-start text-primary underline" onClick={() => onFileOpen(artifact.path!)}>{artifact.title}<code className="block break-all text-xs">{artifact.path}</code></button>
+                            : !event.deleted && <a href={'/assistant/tasks/' + event.task + '#artifact-' + artifact.id}>{artifact.title}</a>}
+                        </div>)}
+                        {Boolean(event.filesReported) && !event.files?.length && !event.artifacts.length &&
+                          <span className="text-xs text-muted-foreground">{t('assistant:noDeliveredFiles')}</span>}
+                        {event.files?.map(file => <div key={file.path} className="flex flex-wrap items-center gap-2">
+                          <span>{t('assistant:' + file.change)}</span>
+                          <button className="break-all text-start text-primary underline" onClick={() => onFileOpen?.(file.path)}>{file.path}</button>
+                          <button onClick={() => void copyTextToClipboard(file.path)}>{t('common:fileOperations.copyPath')}</button>
+                        </div>)}
+                        {!event.deleted && <button className="text-xs text-primary hover:underline" onClick={() => {
                           setInput(value => '[' + event.title + '](/assistant#' + anchor + ') ' + value);
                           textareaRef.current?.focus();
-                        }}>{t('assistant:reply')}</button>
+                        }}>{t('assistant:reply')}</button>}
                       </div>
                     </MessageComponent>
                   </section>

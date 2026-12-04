@@ -114,5 +114,10 @@
   "latestUpdate": "Última atualização",
   "replyInChat": "Responder na conversa",
   "runHistory": "Histórico de execuções",
-  "taskManagement": "Gerenciar tarefa"
+  "taskManagement": "Gerenciar tarefa",
+  "deleteConfirm": "Excluir “{{title}}”? As execuções futuras serão interrompidas e o registro da tarefa será removido. Os arquivos e resultados serão mantidos.",
+  "deletedTask": "Tarefa excluída",
+  "created": "Criado",
+  "modified": "Modificado",
+  "noDeliveredFiles": "Nenhum arquivo entregue"
 }

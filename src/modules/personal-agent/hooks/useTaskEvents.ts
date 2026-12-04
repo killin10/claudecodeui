@@ -11,6 +11,8 @@ export function useTaskEvents() {
   const { subscribe, isConnected } = useWebSocket();
   // The cursor and displayed events advance together, including when multiple socket frames arrive.
   const [events, setEvents] = useState<AgentTaskEvent[]>([]);
+  // Reload historical links and file locations when a task is removed on any device.
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
@@ -39,7 +41,10 @@ export function useTaskEvents() {
       }
     }
     void refresh();
-    const unsubscribe = subscribe(event => { if (event.kind === 'assistant_task_event') void refresh(); });
+    const unsubscribe = subscribe(event => {
+      if (event.kind === 'assistant_task_event') void refresh();
+      if (event.kind === 'assistant_task_deleted') setRevision(value => value + 1);
+    });
     const focus = () => void refresh();
     window.addEventListener('focus', focus);
     const retry = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
@@ -49,6 +54,6 @@ export function useTaskEvents() {
       clearInterval(retry);
       window.removeEventListener('focus', focus);
     };
-  }, [enabled, isConnected, subscribe]);
+  }, [enabled, isConnected, subscribe, revision]);
   return enabled ? events : [];
 }

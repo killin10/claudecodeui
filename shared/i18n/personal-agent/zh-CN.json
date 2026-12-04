@@ -114,5 +114,10 @@
   "latestUpdate": "最新进展",
   "replyInChat": "在对话中回复",
   "runHistory": "执行记录",
-  "taskManagement": "任务管理"
+  "taskManagement": "任务管理",
+  "deleteConfirm": "删除“{{title}}”？后续执行将停止，任务记录会移除，交付文件和产物会保留。",
+  "deletedTask": "任务已删除",
+  "created": "新建",
+  "modified": "已修改",
+  "noDeliveredFiles": "本次无文件交付"
 }

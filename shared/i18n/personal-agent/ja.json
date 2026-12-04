@@ -114,5 +114,10 @@
   "latestUpdate": "最新の進捗",
   "replyInChat": "会話で返信",
   "runHistory": "実行履歴",
-  "taskManagement": "タスク管理"
+  "taskManagement": "タスク管理",
+  "deleteConfirm": "「{{title}}」を削除しますか？今後の実行を停止し、タスク記録を削除します。ファイルと成果物は保持されます。",
+  "deletedTask": "削除済みのタスク",
+  "created": "作成",
+  "modified": "変更",
+  "noDeliveredFiles": "ファイルの納品はありません"
 }

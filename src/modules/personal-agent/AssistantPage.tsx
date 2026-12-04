@@ -1,11 +1,11 @@
 import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { NavLink, Link, useLocation, useMatch } from 'react-router-dom';
+import { NavLink, Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import { Activity, AlertCircle, ArrowLeft, Bot, CheckCircle2, ChevronRight, Clock, FileText, History, ListChecks, MessageCircle, PauseCircle, Settings2, Square } from 'lucide-react';
 
-import { createClientToken } from '@/shared/utils';
+import { copyTextToClipboard, createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import { AssistantSettings, ExecutionSelect } from '@/modules/personal-agent/AssistantSettings';
 import { assistantProviders } from '@shared/personal-agent';
@@ -109,6 +109,7 @@ function TaskList({ tasks, showClosed, setShowClosed }: {
 function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Promise<void> }) {
   const { t, i18n } = useTranslation('assistant');
   const { task, artifacts, runs } = detail;
+  const navigate = useNavigate();
   const [error, setError] = useState('');
   const [draft, setDraft] = useState<AgentExecution>();
   // Only mount the execution editor when the reader opens task management.
@@ -122,6 +123,10 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
         action,
         ...selection,
       });
+      if (action === 'delete') {
+        navigate('/assistant/tasks', { replace: true });
+        return;
+      }
       if (action === 'execution') setDraft(undefined);
       if (action === 'directory') setCwd(undefined);
       setError('');
@@ -171,6 +176,9 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
             {!['stopping', 'completed'].includes(task.status) && (
               <button onClick={() => void change('end')}>{t('end')}</button>
             )}
+            <button className="text-destructive" disabled={Boolean(task.deletion)} onClick={() => {
+              if (window.confirm(t('deleteConfirm', { title: task.title }))) void change('delete');
+            }}>{t('common:buttons.delete')}</button>
           </div>
       </section>}
       <header className="space-y-2">
@@ -187,6 +195,10 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
             to={'/assistant#assistant-event-' + detail.conversationEvent}><MessageCircle size={14} />{t(question ? 'replyInChat' : 'inConversation')}</Link>}
         </section>
       )}
+      {detail.files?.map((file,index) => <div key={file.path + index} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
+        <FileText size={15} /><span>{t(file.change)}</span><Link to="/assistant" state={{ assistantOutputPath: file.path }} className="flex-1 break-all text-primary underline">{file.path}</Link>
+        <button onClick={() => void copyTextToClipboard(file.path)}>{t('common:fileOperations.copyPath')}</button>
+      </div>)}
       {artifacts.length > 0 && <h3 className="font-medium">{t('outputs')}</h3>}
       {artifacts.map((artifact) => (
         <details id={'artifact-' + artifact.id} key={artifact.id} open={hash === '#artifact-' + artifact.id}
@@ -202,7 +214,10 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
               {artifact.body.split('\n').find(line => line.trim() && line.replace(/^#+\s*/, '').trim() !== artifact.title)?.replace(/^#+\s*/, '')}
             </span>
           </summary>
-          {artifact.path && <code className="break-all text-xs text-muted-foreground">{artifact.path}</code>}
+          {artifact.path && <div className="flex items-center gap-2 text-xs">
+            <Link to="/assistant" state={{ assistantOutputPath: artifact.path }} className="break-all text-primary underline">{artifact.path}</Link>
+            <button onClick={() => void copyTextToClipboard(artifact.path!)}>{t('common:fileOperations.copyPath')}</button>
+          </div>}
           <article className="prose prose-sm mt-3 max-w-none break-words dark:prose-invert">
             <ReactMarkdown skipHtml disallowedElements={['img']}>
               {artifact.body}

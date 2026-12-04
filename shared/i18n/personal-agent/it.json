@@ -114,5 +114,10 @@
   "latestUpdate": "Ultimo aggiornamento",
   "replyInChat": "Rispondi nella conversazione",
   "runHistory": "Cronologia esecuzioni",
-  "taskManagement": "Gestisci attività"
+  "taskManagement": "Gestisci attività",
+  "deleteConfirm": "Eliminare «{{title}}»? Le esecuzioni future verranno interrotte e la voce rimossa. I file e i risultati verranno conservati.",
+  "deletedTask": "Attività eliminata",
+  "created": "Creato",
+  "modified": "Modificato",
+  "noDeliveredFiles": "Nessun file consegnato"
 }

@@ -114,5 +114,10 @@
   "latestUpdate": "Dernière mise à jour",
   "replyInChat": "Répondre dans la conversation",
   "runHistory": "Historique des exécutions",
-  "taskManagement": "Gestion de la tâche"
+  "taskManagement": "Gestion de la tâche",
+  "deleteConfirm": "Supprimer « {{title}} » ? Les exécutions futures seront arrêtées et la tâche supprimée. Les fichiers et les livrables seront conservés.",
+  "deletedTask": "Tâche supprimée",
+  "created": "Créé",
+  "modified": "Modifié",
+  "noDeliveredFiles": "Aucun fichier livré"
 }
