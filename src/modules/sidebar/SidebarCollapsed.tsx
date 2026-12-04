@@ -2,7 +2,7 @@ import { Clock, Settings, Sparkles, PanelLeftOpen, AlertTriangle } from 'lucide-
 import type { TFunction } from 'i18next';
 
 import { ScheduleLink } from '@/modules/schedules';
-import { MessageCircle } from 'lucide-react';
+import { ListChecks, MessageCircle } from 'lucide-react';
 
 type SidebarCollapsedProps = {
   onExpand: () => void;
@@ -38,6 +38,7 @@ export default function SidebarCollapsed({
       <a href="/assistant" title="我的助理" aria-label="我的助理" className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-accent">
         <MessageCircle className="h-4 w-4" />
       </a>
+      <a href="/assistant/tasks" title="助理任务与设置" aria-label="助理任务与设置" className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-accent"><ListChecks className="h-4 w-4" /></a>
 
       <ScheduleLink
         title={t('common:schedules.title')}

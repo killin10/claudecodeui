@@ -29,7 +29,6 @@ import {
   useSessionProtectionActions,
 } from '@/shared/context/SessionProtectionContext';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
-import { SessionChatLayout, ManagedSessionChat, type ManagedSessionChatProps } from '@/modules/chat/SessionChatLayout';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 
@@ -57,7 +56,7 @@ type ChatInterfaceProps = {
  * project session's chat tab; it owns the session, provider, realtime and
  * composer state that ChatMessagesPane and ChatComposer render.
  */
-function ProjectChatInterface({
+function ChatInterface({
   isActive,
   selectedProject,
   selectedSession,
@@ -517,7 +516,7 @@ function ProjectChatInterface({
 
   return (
     <PermissionContext.Provider value={permissionContextValue}>
-      <SessionChatLayout>
+      <div className="flex h-full min-h-0 flex-col">
         <MarkdownWorkspaceContext.Provider value={markdownWorkspaceValue}>
           <TranscriptSessionContext.Provider value={transcriptSessionValue}>
             <ChatMessagesPane
@@ -676,7 +675,7 @@ function ProjectChatInterface({
           supportsSideQuestions={supportsSideQuestions}
         />
         </div>
-      </SessionChatLayout>
+      </div>
 
       <CommandResultModal
         payload={commandModalPayload}
@@ -690,10 +689,6 @@ function ProjectChatInterface({
       />
     </PermissionContext.Provider>
   );
-}
-
-function ChatInterface(props: ChatInterfaceProps | ManagedSessionChatProps) {
-  return 'conversation' in props ? <ManagedSessionChat {...props} /> : <ProjectChatInterface {...props} />;
 }
 
 export default React.memo(ChatInterface);

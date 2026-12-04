@@ -42,7 +42,7 @@ def exercise(root, env, base):
         model = spike["MODELS"][0]
         post("/settings", model=model)
         resource = post("/resources", name="设备资料.txt",body="设备 KITE-47，颜色琥珀色。")
-        instruction = "请为我创建一项任务，用已附设备资料写一句保留设备编号和颜色的中文标签。先交给我初稿，等我确认后才能定稿。"
+        instruction = "请为我创建一项任务，用已授权的「设备资料.txt」写一句保留设备编号和颜色的中文标签。先交给我初稿，等我确认后才能定稿。"
         def browser(phase, **details):
             subprocess.run(["node", str(Path(__file__).with_name("personal-agent-browser.mjs"))],
                            input=json.dumps(dict(base=base,token=auth["token"],phase=phase,**details)),
@@ -64,7 +64,7 @@ def exercise(root, env, base):
         else:
             post(route + "/replies", revision=draft["task"]["revision"], questionId=draft["task"]["question"],
                  body="先修改初稿，加上库位 RIVER-19。改完继续等我确认。")
-        wait_for(root, lambda: get(route)["task"]["status"] == "waiting" and len(get(route)["artifacts"]) >= 2)
+        wait_for(root, lambda: get(route)["task"]["status"] == "waiting" and sum(r["state"] == "succeeded" for r in get(route)["runs"]) >= 2)
         final = get(route)
         assert "RIVER-19" in final["artifacts"][0]["body"]
         assert len({r["session"] for r in final["runs"]}) == 1

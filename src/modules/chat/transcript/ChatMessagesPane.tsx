@@ -17,7 +17,6 @@ import MessageComponent from '@/modules/chat/transcript/MessageComponent';
 import ProviderSelectionEmptyState from '@/modules/chat/transcript/ProviderSelectionEmptyState';
 import ToolGroupContainer from '@/modules/chat/transcript/ToolGroupContainer';
 import LoadAllMessagesOverlay from '@/modules/chat/transcript/LoadAllMessagesOverlay';
-import { TranscriptViewport } from '@/modules/chat/transcript/TranscriptViewport';
 import ChatExportMenu from '@/modules/chat/transcript/ChatExportMenu';
 import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
 
@@ -189,14 +188,15 @@ function ChatMessagesPane({
   );
 
   return (
-    <TranscriptViewport
-      viewportRef={scrollContainerRef}
+    <div
+      ref={scrollContainerRef}
       onWheel={onWheel}
       onTouchMove={onTouchMove}
-      className={`${
+      className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
         hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
       }`}
-      toolbar={chatMessages.length > 0 && (
+    >
+      {chatMessages.length > 0 && (
         <div className="pointer-events-none sticky right-4 top-3 z-10 mb-2 flex items-start justify-between gap-2 sm:px-4">
           {/* Running background work stays in view while the transcript scrolls under it. */}
           <div className="pointer-events-auto min-w-0 pl-4 sm:pl-0">
@@ -221,7 +221,7 @@ function ChatMessagesPane({
           </div>
         </div>
       )}
-    >
+      <div className="mx-auto w-full chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4">
       {onRetryHistory && !isLoadingSessionMessages && chatMessages.length === 0 ? (
         <div className="mt-8 text-center">
           <button type="button" className="underline" onClick={onRetryHistory}>{t('session.loading.retryHistory')}</button>
@@ -373,7 +373,8 @@ function ChatMessagesPane({
           })()}
         </>
       )}
-    </TranscriptViewport>
+      </div>
+    </div>
   );
 }
 
