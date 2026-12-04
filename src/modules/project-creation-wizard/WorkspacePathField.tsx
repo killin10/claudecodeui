@@ -24,21 +24,21 @@ export default function WorkspacePathField({
 }: WorkspacePathFieldProps) {
   const { t } = useTranslation();
   const [pathSuggestions, setPathSuggestions] = useState<FolderSuggestion[]>([]);
-  const [showPathDropdown, setShowPathDropdown] = useState(false);
+  const [typedPath, setTypedPath] = useState<string | null>(null);
   const [showFolderBrowser, setShowFolderBrowser] = useState(false);
 
   useEffect(() => {
-    if (value.trim().length <= 2) {
-      setPathSuggestions([]);
-      setShowPathDropdown(false);
+    if (disabled || typedPath !== value || value.trim().length <= 2) {
       return;
     }
 
     // Debounce path lookup to avoid firing a request for every keystroke.
+    let active = true;
     const timerId = window.setTimeout(async () => {
       try {
         const directoryPath = getSuggestionRootPath(value);
         const result = await browseFilesystemFolders(directoryPath);
+        if (!active) return;
         const normalizedInput = value.toLowerCase();
 
         const matchingSuggestions = result.suggestions
@@ -52,21 +52,21 @@ export default function WorkspacePathField({
           .slice(0, 5);
 
         setPathSuggestions(matchingSuggestions);
-        setShowPathDropdown(matchingSuggestions.length > 0);
       } catch (error) {
         console.error('Failed to load path suggestions:', error);
       }
     }, 200);
 
     return () => {
+      active = false;
       window.clearTimeout(timerId);
     };
-  }, [value]);
+  }, [disabled, typedPath, value]);
 
   const handleSuggestionSelect = useCallback(
     (suggestion: FolderSuggestion) => {
       onChange(suggestion.path);
-      setShowPathDropdown(false);
+      setTypedPath(null);
     },
     [onChange],
   );
@@ -85,21 +85,38 @@ export default function WorkspacePathField({
   return (
     <>
       <div className="relative flex gap-2">
-        <div className="relative flex-1">
+        <div
+          className="relative flex-1"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setTypedPath(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && typedPath !== null) {
+              event.preventDefault();
+              event.stopPropagation();
+              setTypedPath(null);
+            }
+          }}
+        >
           <Input
             type="text"
             value={value}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              setPathSuggestions([]);
+              setTypedPath(event.target.value);
+              onChange(event.target.value);
+            }}
             placeholder="/path/to/project/workspace"
             className="w-full"
             disabled={disabled}
           />
 
-          {showPathDropdown && pathSuggestions.length > 0 && (
+          {!disabled && typedPath === value && pathSuggestions.length > 0 && (
             <div className="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-800">
               {pathSuggestions.map((suggestion) => (
                 <button type="button"
                   key={suggestion.path}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => handleSuggestionSelect(suggestion)}
                   className="w-full px-4 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700"
                 >
@@ -114,7 +131,10 @@ export default function WorkspacePathField({
         <Button
           type="button"
           variant="outline"
-          onClick={() => setShowFolderBrowser(true)}
+          onClick={() => {
+            setTypedPath(null);
+            setShowFolderBrowser(true);
+          }}
           className="px-3"
           title={t('common:misc.browseFolders')}
           disabled={disabled}
