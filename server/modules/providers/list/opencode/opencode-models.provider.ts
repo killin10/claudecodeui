@@ -12,6 +12,7 @@ import type {
 } from '@/shared/types.js';
 import {
   buildDefaultProviderCurrentActiveModel,
+  openCodeContextWindows,
   getOpenCodeDatabasePath,
   readObjectRecord,
   readOpenCodeModelCatalog,
@@ -22,7 +23,7 @@ import { startOpenCodeServer } from './opencode-server.provider.js';
 
 /** Only native catalog fields used by the model picker; credentials remain in OpenCode. */
 type NativeCatalog = {
-  models: Pick<ModelInfo, 'id' | 'providerID' | 'name' | 'variants' | 'enabled'>[];
+  models: (Pick<ModelInfo, 'id' | 'providerID' | 'name' | 'variants' | 'enabled'> & Partial<Pick<ModelInfo, 'limit'>>)[];
   defaultId?: string;
 };
 
@@ -99,13 +100,20 @@ const parseOpenCodeSessionModelValue = (rawModel: unknown): ProviderCurrentActiv
 /** Provider registry model adapter for OpenCode native project models and session metadata. */
 export class OpenCodeProviderModels implements IProviderModels {
   // Successful catalogs are bounded and isolated by project; failed refreshes propagate.
-  private readonly catalogs = new Map<string, { value: ProviderModelsDefinition; expiresAt: number }>();
+  private readonly catalogs = new Map<string, { value: ProviderModelsDefinition; windows: Record<string, number>; expiresAt: number }>();
   private readonly pending = new Map<string, Promise<ProviderModelsDefinition>>();
 
   constructor(
     private readonly readModels = readNativeCatalog,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** History pages can reuse a resolved window without starting or waiting for a model server. */
+  getCachedContextWindow(directory: string, model: string): number | undefined {
+    const catalog = this.catalogs.get(path.resolve(directory));
+    if (!catalog || catalog.expiresAt <= this.now()) return undefined;
+    return catalog.windows[model];
+  }
 
   async getSupportedModels(workspacePath?: string): Promise<ProviderModelsDefinition> {
     const directory = path.resolve(workspacePath || os.homedir());
@@ -118,7 +126,7 @@ export class OpenCodeProviderModels implements IProviderModels {
       // A still-empty native response cannot distinguish slow startup from a genuinely empty project.
       if (native.models.length === 0) return value;
       this.catalogs.delete(directory);
-      this.catalogs.set(directory, { value, expiresAt: this.now() + 60_000 });
+      this.catalogs.set(directory, { value, windows: openCodeContextWindows(native.models), expiresAt: this.now() + 60_000 });
       if (this.catalogs.size > 64) this.catalogs.delete(this.catalogs.keys().next().value!);
       return value;
     }).finally(() => this.pending.delete(directory));
@@ -178,3 +186,6 @@ export class OpenCodeProviderModels implements IProviderModels {
     };
   }
 }
+
+/** Shared project-scoped native catalog for the picker and historical usage. */
+export const openCodeModels = new OpenCodeProviderModels();

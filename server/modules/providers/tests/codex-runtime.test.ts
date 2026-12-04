@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
+import { appConfigDb } from '@/modules/database/index.js';
 import { CodexAssistantHost } from '@/modules/providers/list/codex/codex-assistant.provider.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
@@ -10,6 +11,7 @@ import type { AnyRecord, ProviderRuntimeContext } from '@/shared/types.js';
 
 function fixture(t: TestContext, script?: (rpc: ReturnType<typeof fakeConnection>) => void, resumed = false) {
   const rpc = fakeConnection(script);
+  t.mock.method(appConfigDb, 'set', () => {});
   t.mock.method(codexAppServer, 'connect', async () => rpc as any);
   const messages: AnyRecord[] = [];
   const context: ProviderRuntimeContext = {
@@ -36,6 +38,7 @@ function fakeConnection(script?: (rpc: ReturnType<typeof fakeConnection>) => voi
     async call(method: string, params: AnyRecord) {
       calls.push({ method, params });
       if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: 'native-thread' } };
+      if (method === 'config/read') return { config: { model_context_window: 272000 } };
       if (method === 'thread/backgroundTerminals/list') return { data: rpc.terminals, nextCursor: null };
       if (method === 'thread/backgroundTerminals/terminate') { rpc.terminals = []; return { terminated: true }; }
       if (method === 'turn/start') {
@@ -62,11 +65,11 @@ for (const resumed of [false, true]) {
       assert.equal(start.params.sandbox, permissionMode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write');
       assert.equal(start.params.approvalPolicy, permissionMode === 'bypassPermissions' ? 'never' : 'on-request');
       assert.equal(start.params.approvalsReviewer, permissionMode === 'auto' ? 'auto_review' : 'user');
-      const turn = rpc.calls[1].params;
+      const turn = rpc.calls.find(call => call.method === 'turn/start')!.params;
       assert.equal(turn.approvalPolicy, start.params.approvalPolicy);
       assert.equal(turn.approvalsReviewer, start.params.approvalsReviewer);
       assert.equal(turn.sandboxPolicy.type, permissionMode === 'bypassPermissions' ? 'dangerFullAccess' : 'workspaceWrite');
-      assert.equal(rpc.calls[1].params.collaborationMode.mode, permissionMode === 'plan' ? 'plan' : 'default');
+      assert.equal(turn.collaborationMode.mode, permissionMode === 'plan' ? 'plan' : 'default');
       assert.ok(messages.some(message => message.kind === 'complete' && message.exitCode === 0));
       assert.equal(rpc.closed, true);
     });
@@ -78,7 +81,7 @@ for (const text of ['', '  \n\t']) {
     const { run, rpc } = fixture(t);
     const imagePath = path.join(process.cwd(), 'public', 'favicon.png');
     await run({ images: [{ path: imagePath, mimeType: 'image/png' }] }, text);
-    assert.deepEqual(rpc.calls[1].params.input, [
+    assert.deepEqual(rpc.calls.find(call => call.method === 'turn/start')!.params.input, [
       { type: 'text', text: 'Please analyze the attached image(s).', text_elements: [] },
       { type: 'localImage', path: imagePath },
     ]);
@@ -98,8 +101,8 @@ test('a resumed assistant thread uses native approvals and preserves configured 
   assert.equal(rpc.calls[0].params.config, undefined);
   assert.equal(rpc.calls[0].params.environments, undefined);
   assert.equal(rpc.calls[0].params.sandbox, 'workspace-write');
-  assert.equal(rpc.calls[1].params.sandboxPolicy.type, 'workspaceWrite');
-  assert.equal(rpc.calls[1].params.approvalPolicy, 'on-request');
+  assert.equal(rpc.calls.find(call => call.method === 'turn/start')!.params.sandboxPolicy.type, 'workspaceWrite');
+  assert.equal(rpc.calls.find(call => call.method === 'turn/start')!.params.approvalPolicy, 'on-request');
   codexRuntime.permissions.resolve(request.requestId, { allow: false });
   assert.deepEqual(rpc.replies[0], { id: 12, result: { decision: 'decline' } });
   rpc.complete();
@@ -167,7 +170,9 @@ test('native text deltas reuse one id and context usage uses last rather than cu
   await run();
   assert.equal(messages.filter(message => message.kind === 'text').at(-1)?.content, 'Hello world');
   assert.equal(new Set(messages.filter(message => message.kind === 'text').map(message => message.id)).size, 1);
-  assert.equal(messages.find(message => message.tokenBudget)?.tokenBudget.used, 31000);
+  const budget = messages.find(message => message.tokenBudget)?.tokenBudget;
+  assert.equal(budget.used, 31000);
+  assert.equal(budget.total, 272000);
 });
 
 test('background agent keeps parent alive and can be stopped independently', async t => {

@@ -1,5 +1,8 @@
 import type { AnyRecord, BackgroundTaskSummary, NormalizedMessage, ProviderRuntimeContext, ProviderRuntimeWriter, SubagentInfo } from '@/shared/types.js';
 import { createCompactionMessage, createNormalizedMessage, readCompactionDuration, readCodexContextUsage, unifiedDiffToTexts } from '@/shared/utils.js';
+
+import { rememberCodexWindow } from './codex-window.provider.js';
+
 /** Translates native app-server events into the same cards and task lifecycle used by Claude. */
 export class CodexRunEvents {
   readonly terminals = new Map<string, {
@@ -12,6 +15,8 @@ export class CodexRunEvents {
   private readonly pendingChildMessages = new Map<string, Map<string, NormalizedMessage>>();
   private readonly items = new Map<string, AnyRecord>();
   private readonly compactions = new Map<string, AnyRecord>();
+  model?: string;
+  contextWindow?: number;
   hadChildren = false;
   proposedPlan?: string;
   constructor(private readonly writer: ProviderRuntimeWriter, private readonly context: ProviderRuntimeContext, private readonly sessionId: () => string, private readonly rootThread: () => string) {
@@ -35,7 +40,10 @@ export class CodexRunEvents {
       }
     }
     if (method === 'thread/tokenUsage/updated' && threadId === this.rootThread()) {
-      this.emit({ kind: 'status', text: 'token_budget', tokenBudget: readCodexContextUsage(params.tokenUsage) });
+      if (this.model && this.contextWindow && params.tokenUsage) {
+        rememberCodexWindow(threadId, this.model, params.tokenUsage, this.contextWindow);
+      }
+      this.emit({ kind: 'status', text: 'token_budget', tokenBudget: readCodexContextUsage(params.tokenUsage, this.contextWindow) });
     }
     if (method === 'thread/status/changed' && threadId !== this.rootThread()) {
       const status = params.status?.type;

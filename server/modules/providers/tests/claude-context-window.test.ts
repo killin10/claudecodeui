@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before, mock } from 'node:test';
 
+import { appConfigDb } from '@/modules/database/index.js';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
 import { queryClaudeSDK } from '@/modules/providers/list/claude/claude-runtime.provider.js';
@@ -17,6 +18,13 @@ import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.j
  * 200K/1M variant of it — a session runs. CONTEXT_WINDOW stays the fallback for
  * runs that report no window.
  */
+
+const settings = new Map<string, string>();
+before(() => {
+  mock.method(appConfigDb, 'get', (key: string) => settings.get(key) ?? null);
+  mock.method(appConfigDb, 'set', (key: string, value: string) => settings.set(key, value));
+});
+after(() => mock.restoreAll());
 
 type Emitted = Record<string, unknown>;
 
@@ -55,7 +63,7 @@ async function runScripted(
 const tokenBudgets = (sent: NormalizedMessage[]) =>
   sent
     .filter((message) => message.kind === 'status' && message.text === 'token_budget')
-    .map((message) => message.tokenBudget as { used: number; total: number });
+    .map((message) => message.tokenBudget as { used: number; total: number; contextUnavailable?: boolean });
 
 const usage = { input_tokens: 12, cache_read_input_tokens: 40_000, cache_creation_input_tokens: 2_000, output_tokens: 500 };
 
@@ -212,7 +220,7 @@ test('the history-derived usage keeps the window the run reported', async () => 
         }) as never,
         isProviderSessionSuperseded: () => false,
       });
-      assert.equal((await otherService.getSessionTokenUsage('app-other')).total, 160_000);
+      assert.equal((await otherService.getSessionTokenUsage('app-other')).total, 0);
     } finally {
       await rm(tempDirectory, { recursive: true, force: true });
     }
@@ -238,4 +246,14 @@ test('a resumed session measures its first reading against the window it last re
     // No 160000 flash before the turn ends, and nothing re-sent when the window did not change.
     assert.deepEqual(budgets.map((budget) => budget.total), [1_000_000]);
   });
+});
+
+test('a result with billing only can report capacity but cannot measure current context', async () => {
+  const sessionId = 'native-bill-only';
+  const sent = await runScripted('app-bill-only', [
+    result(sessionId, { 'claude-local': modelUsageEntry(200_000) }),
+  ]);
+  const budget = tokenBudgets(sent).at(-1);
+  assert.equal(budget?.total, 200_000);
+  assert.equal(budget?.contextUnavailable, true);
 });

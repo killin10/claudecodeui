@@ -13,7 +13,7 @@ test('OpenCode current context is the last request, with compaction invalidation
       CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, data TEXT);`);
     db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, 1000, 200, 30, 400, 50, 0.25)').run('ses_test',
       JSON.stringify({ providerID: 'test', id: 'large' }),
-      JSON.stringify({ cloudcliModelContextWindows: { 'test/large': 256000, 'test/small': 32000 } }));
+      JSON.stringify({ cloudcliModelContextWindows: { 'test/small': 400000 }, cloudcliModelInputWindows: { 'test/large': 256000, 'test/small': 32000 } }));
     assert.equal(readOpenCodeUsage(db, 'ses_missing'), undefined);
     const insert = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?)');
     insert.run('ses_test', 'assistant', 1, JSON.stringify({ tokens: { input: 500, output: 50 } }));

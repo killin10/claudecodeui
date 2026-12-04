@@ -115,6 +115,7 @@ type TokenBudget = {
   total: number;
   inputTokens: number;
   outputTokens: number;
+  contextUnavailable?: boolean;
   cacheReadTokens?: number;
   cacheCreationTokens?: number;
   cacheTokens?: number;
@@ -657,7 +658,8 @@ function resolveContextWindow(reportedContextWindow?: number | null): number {
   if (typeof reportedContextWindow === 'number' && Number.isFinite(reportedContextWindow) && reportedContextWindow > 0) {
     return reportedContextWindow;
   }
-  return parseInt(process.env.CONTEXT_WINDOW ?? '', 10) || 160000;
+  const configured = Number(process.env.CONTEXT_WINDOW);
+  return Number.isSafeInteger(configured) && configured > 0 ? configured : 0;
 }
 
 /**
@@ -729,7 +731,7 @@ function buildTokenBudget(messageUsage: AnyRecord, reportedContextWindow?: numbe
  *
  * Only assistant messages describe the context window: each one reports the
  * prompt its own request carried. The turn-ending `result` is deliberately not
- * a source here — see `extractCumulativeTokenBudget`.
+ * a source of current occupancy because it sums multiple requests.
  * @param {Object} sdkMessage - SDK stream message
  * @param {number|null} [reportedContextWindow] - SDK-reported window for the session's model
  * @returns {TokenBudget|null} Token budget object or null
@@ -761,62 +763,6 @@ function extractTokenBudget(sdkMessage: unknown, reportedContextWindow?: number 
   }
 
   return buildTokenBudget(messageUsage, reportedContextWindow);
-}
-
-/**
- * Last-resort budget read from a turn's `result` message.
- *
- * `result.usage` and `result.modelUsage` are the turn's *bill*: every request
- * the turn made, summed, including each subagent's. A turn that made four
- * requests therefore reports roughly four times the context the conversation
- * actually holds, so publishing it made the counter leap at the end of a turn
- * and fall back on the next assistant message — worst with subagents running,
- * whose requests inflate the sum without ever entering this session's context.
- *
- * It is still the only usage an SDK build that reports none per assistant
- * message ever emits, so it stays available for the caller to use when a turn
- * produced no assistant budget at all.
- * @param {Object} sdkMessage - SDK stream message
- * @param {number|null} [reportedContextWindow] - SDK-reported window for the session's model
- * @returns {TokenBudget|null} Token budget object or null
- */
-function extractCumulativeTokenBudget(rawMessage: unknown, reportedContextWindow?: number | null): TokenBudget | null {
-  const sdkMessage = rawMessage as AnyRecord | null;
-  if (!sdkMessage || typeof sdkMessage !== 'object' || sdkMessage.type !== 'result') {
-    return null;
-  }
-
-  if (sdkMessage.usage && typeof sdkMessage.usage === 'object') {
-    return buildTokenBudget(sdkMessage.usage, reportedContextWindow);
-  }
-
-  if (!sdkMessage.modelUsage || typeof sdkMessage.modelUsage !== 'object') {
-    return null;
-  }
-
-  // Fallback for older SDK messages with only modelUsage
-  const modelKey = Object.keys(sdkMessage.modelUsage)[0];
-  const modelData = sdkMessage.modelUsage[modelKey];
-
-  if (!modelData || typeof modelData !== 'object') {
-    return null;
-  }
-
-  const inputTokens = readNumber(modelData.cumulativeInputTokens ?? modelData.inputTokens);
-  const outputTokens = readNumber(modelData.cumulativeOutputTokens ?? modelData.outputTokens);
-  const totalUsed = inputTokens + outputTokens;
-  const contextWindow = resolveContextWindow(reportedContextWindow);
-
-  return {
-    used: totalUsed,
-    total: contextWindow,
-    inputTokens,
-    outputTokens,
-    breakdown: {
-      input: inputTokens,
-      output: outputTokens,
-    },
-  };
 }
 
 // Tool calls that leave work running past the end of a turn. Bash and Agent only
@@ -1212,7 +1158,6 @@ async function queryClaudeSDK(
   let heldForBackgroundWork = false;
   // Set once a turn publishes a budget read from an assistant message, so the
   // turn-ending `result` is only mined for usage when nothing better arrived.
-  let assistantBudgetSent = false;
   // The window the SDK reported for this session's model (a resumed session
   // starts from the one its last run reported), the model the main thread's
   // assistant rows name, and the budget last published — re-sent with the
@@ -1713,24 +1658,15 @@ async function queryClaudeSDK(
         }
       }
 
-      // Extract and send token budget updates from assistant usage payloads,
-      // falling back to the turn's cumulative bill only for SDK builds that
-      // report no per-assistant usage at all.
-      let tokenBudgetData = extractTokenBudget(message, reportedContextWindow)
-        || (assistantBudgetSent ? null : extractCumulativeTokenBudget(message, reportedContextWindow));
-      if (
-        !tokenBudgetData
-        && turnContextWindow
-        && lastSentTokenBudget
-        && lastSentTokenBudget.total !== turnContextWindow
-      ) {
-        // The reading stands; only the window it is measured against was wrong.
+      let tokenBudgetData = extractTokenBudget(message, reportedContextWindow);
+      if (message.type === 'result' && !lastSentTokenBudget) {
+        // A result only reports cumulative billing. Keep the capacity, and wait
+        // for an actual main-thread measurement before showing occupancy.
+        tokenBudgetData = { ...buildTokenBudget({}, reportedContextWindow), contextUnavailable: true };
+      } else if (turnContextWindow && lastSentTokenBudget && lastSentTokenBudget.total !== turnContextWindow) {
         tokenBudgetData = { ...(lastSentTokenBudget as TokenBudget), total: turnContextWindow };
       }
       if (tokenBudgetData) {
-        if (message.type === 'assistant') {
-          assistantBudgetSent = true;
-        }
         lastSentTokenBudget = tokenBudgetData;
         ws.send(createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget: tokenBudgetData, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
       }
@@ -2235,6 +2171,5 @@ export {
   resolveToolApproval,
   getPendingApprovalsForSession,
   reconnectSessionWriter,
-  extractTokenBudget,
-  extractCumulativeTokenBudget
+  extractTokenBudget
 };

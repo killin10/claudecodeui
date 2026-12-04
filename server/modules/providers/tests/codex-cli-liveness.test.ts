@@ -32,5 +32,6 @@ test('Codex context snapshot never uses cumulative billing as occupancy or inven
   });
   const snapshot = readCodexContextUsage({ model_context_window: 1000000, total_token_usage: { total_tokens: 900000 }, last_token_usage: { input_tokens: 30000, output_tokens: 1000, total_tokens: 31000 } });
   assert.equal(snapshot?.used, 31000);
-  assert.equal(snapshot?.total, 1000000);
+  assert.equal(snapshot?.total, undefined);
+  assert.equal(readCodexContextUsage({ model_context_window: 258400 }, 272000)?.total, 272000);
 });

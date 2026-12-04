@@ -1037,21 +1037,23 @@ export function useChatSessionState({
       setTokenBudget(null);
       return;
     }
+    let cancelled = false;
     const fetchInitialTokenUsage = async () => {
       try {
         // The provider module resolves storage and provider details from the session id.
         const response = await api.providers.sessionTokenUsage(selectedSession.id);
         if (response.ok) {
           const payload = await response.json();
-          setTokenBudget(payload.data ?? null);
-        } else {
+          if (!cancelled) setTokenBudget(payload.data ?? null);
+        } else if (!cancelled) {
           setTokenBudget(null);
         }
       } catch (error) {
         console.error('Failed to fetch initial token usage:', error);
       }
     };
-    fetchInitialTokenUsage();
+    void fetchInitialTokenUsage();
+    return () => { cancelled = true; };
   }, [selectedSession?.id]);
 
   // Appending live rows must not evict the older rows the reader is viewing.

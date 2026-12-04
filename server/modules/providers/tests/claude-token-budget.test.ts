@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  extractCumulativeTokenBudget,
   extractTokenBudget,
 } from '@/modules/providers/list/claude/claude-runtime.provider.js';
 
@@ -71,34 +70,4 @@ test('a turn-ending result emits no budget', () => {
   });
 
   assert.equal(budget, null);
-});
-
-test('the cumulative reader stays available for SDK builds with no assistant usage', () => {
-  const fromUsage = extractCumulativeTokenBudget({
-    type: 'result',
-    usage: { input_tokens: 18, cache_read_input_tokens: 40_460, output_tokens: 166 },
-  });
-
-  assert.ok(fromUsage);
-  assert.equal(fromUsage.used, 40_644);
-
-  const fromModelUsage = extractCumulativeTokenBudget({
-    type: 'result',
-    modelUsage: {
-      'claude-sonnet-5': { cumulativeInputTokens: 1_000, cumulativeOutputTokens: 200 },
-    },
-  });
-
-  assert.ok(fromModelUsage);
-  assert.equal(fromModelUsage.used, 1_200);
-});
-
-test('the cumulative reader ignores anything that is not a result', () => {
-  assert.equal(
-    extractCumulativeTokenBudget({
-      type: 'assistant',
-      message: { usage: { input_tokens: 10, output_tokens: 2 } },
-    }),
-    null,
-  );
 });

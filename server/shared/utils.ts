@@ -1105,6 +1105,21 @@ export function readJsonRecord(value: unknown): AnyRecord | null {
 // ---------------------------
 //----------------- OPENCODE MODEL DISCOVERY ------------
 /**
+ * Builds the model-to-window lookup used by OpenCode live sessions and history.
+ * A model's input cap takes precedence over its combined context capacity.
+ */
+export function openCodeContextWindows(models: ReadonlyArray<{
+  id: string; providerID: string; limit?: { input?: number; context: number };
+}>): Record<string, number> {
+  const windows: Record<string, number> = {};
+  for (const { providerID, id, limit } of models) {
+    const capacity = limit?.input && limit.input > 0 ? limit.input : limit?.context;
+    if (capacity && Number.isSafeInteger(capacity) && capacity > 0) windows[`${providerID}/${id}`] = capacity;
+  }
+  return windows;
+}
+
+/**
  * The OpenCode picker and turn runtime can reach a new server before its project
  * catalog is populated. Poll only empty results on the same client, respecting
  * the caller's deadline and cancellation. Return the final list even if empty.
@@ -1717,7 +1732,7 @@ export function isOpenCodeNotFoundError(error: unknown): boolean {
  * describes context occupancy; `total` is cumulative billing and must never
  * be substituted. Older rollouts without a snapshot explicitly report unknown.
  */
-export function readCodexContextUsage(value: unknown) {
+export function readCodexContextUsage(value: unknown, rawWindow?: number) {
   const info = readObjectRecord(value);
   if (!info) {
     return null;
@@ -1726,7 +1741,7 @@ export function readCodexContextUsage(value: unknown) {
   const number = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
   const inputTokens = number(usage?.input_tokens ?? usage?.inputTokens);
   const outputTokens = number(usage?.output_tokens ?? usage?.outputTokens);
-  const total = number(info.model_context_window ?? info.modelContextWindow);
+  const total = number(rawWindow);
   return {
     used: number(usage?.total_tokens ?? usage?.totalTokens) || inputTokens + outputTokens,
     ...(total > 0 ? { total } : {}),

@@ -827,6 +827,7 @@ export type ModelCommandData = {
 /** Result payload of the chat `/cost` slash command, carrying the session's token usage totals and input/output breakdown for the command modal's usage view. */
 export type CostCommandData = {
   tokenUsage?: {
+    unsupported?: boolean;
     contextUnavailable?: boolean;
     cumulative?: { used: number; cost?: number };
     used?: number;

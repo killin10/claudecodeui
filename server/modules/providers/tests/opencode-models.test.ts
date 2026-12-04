@@ -60,13 +60,14 @@ const nativeModel = (id: string, variants: string[] = [], enabled = true) => ({
 
 test('native models and variants survive without credential or static-catalog filtering', async () => {
   const adapter = new OpenCodeProviderModels(async () => ({
-    models: [nativeModel('reasoner', ['low', 'high', 'custom-depth']), nativeModel('disabled', [], false)],
+    models: [{ ...nativeModel('reasoner', ['low', 'high', 'custom-depth']), limit: { input: 272000, context: 400000, output: 128000 } }, nativeModel('disabled', [], false)],
     defaultId: 'custom/reasoner',
   }));
   const catalog = await adapter.getSupportedModels('/project');
   assert.deepEqual(catalog.OPTIONS, [{ value: 'custom/reasoner', label: 'reasoner', description: 'custom',
     effort: { values: [{ value: 'low' }, { value: 'high' }, { value: 'custom-depth' }] } }]);
   assert.equal(catalog.DEFAULT, 'custom/reasoner');
+  assert.equal(adapter.getCachedContextWindow('/project', 'custom/reasoner'), 272000);
 });
 
 test('native catalog controls the default and can legitimately be empty', async () => {

@@ -430,7 +430,7 @@ function CostContent({ data }: { data: CostCommandData }) {
     typeof data.tokenBreakdown?.input === 'number' ||
     typeof data.tokenBreakdown?.output === 'number';
   const usageRows = [
-    { label: 'Current context tokens', value: data.tokenUsage?.contextUnavailable ? 'Awaiting next model request' : formatNumber(used), icon: Activity },
+    { label: 'Current context tokens', value: data.tokenUsage?.unsupported ? 'Unavailable' : data.tokenUsage?.contextUnavailable ? 'Awaiting next model request' : formatNumber(used), icon: Activity },
     ...(data.tokenUsage?.cumulative ? [{ label: 'Session cumulative tokens', value: formatNumber(data.tokenUsage.cumulative.used), icon: Coins }] : []),
     ...(hasBreakdown
       ? [
@@ -452,14 +452,7 @@ function CostContent({ data }: { data: CostCommandData }) {
             icon: TerminalSquare,
           },
         ]),
-    // Only when it is consistent with what was actually used. Claude reports
-    // the window its model has once a turn completes, but until then (and for
-    // providers that report none) it is the CONTEXT_WINDOW setting, which cannot
-    // know whether a session runs a 200K or a 1M variant of the same model —
-    // and a row reading "used 404,009 / window 160,000" is worse than no row.
-    ...(total > used
-      ? [{ label: 'Context window', value: formatNumber(total), icon: Gauge }]
-      : []),
+    { label: 'Context window', value: total > 0 ? formatNumber(total) : '—', icon: Gauge },
   ];
 
   return (

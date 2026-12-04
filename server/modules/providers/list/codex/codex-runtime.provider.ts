@@ -1,3 +1,4 @@
+import { codexContextWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import { codexAppServer, type CodexRpcConnection } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { CodexRunEvents } from '@/modules/providers/list/codex/codex-events.provider.js';
 import { codexPermissions, CodexRunPermissions } from '@/modules/providers/list/codex/codex-permissions.provider.js';
@@ -235,6 +236,9 @@ class CodexRun {
       throw new Error('Codex returned no thread id');
     }
     this.threadId = result.thread.id;
+    const settings = await this.connection!.call('config/read', { cwd }).catch(() => undefined);
+    this.events.model = selectedModel;
+    this.events.contextWindow = await codexContextWindow(selectedModel, cwd, settings?.config);
     active.set(this.sessionId, this);
     this.writer.setSessionId?.(this.threadId);
     if (!providerSessionId) {

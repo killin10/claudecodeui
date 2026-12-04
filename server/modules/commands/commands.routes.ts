@@ -347,7 +347,8 @@ Custom commands can be created in:
       action: "cost",
       data: {
         tokenUsage: {
-          ...(tokenUsage.contextUnavailable !== undefined ? { contextUnavailable: tokenUsage.contextUnavailable } : {}),
+          ...((tokenUsage.contextUnavailable || tokenUsage.unsupported || Object.keys(tokenUsage).length === 0) ? { contextUnavailable: true } : {}),
+          ...(provider === 'cursor' ? { unsupported: true } : {}),
           ...(tokenUsage.cumulative ? { cumulative: tokenUsage.cumulative } : {}),
           used,
           total,

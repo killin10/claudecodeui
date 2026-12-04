@@ -6,6 +6,7 @@ import readline from 'node:readline';
 import { sessionsDb } from '@/modules/database/index.js';
 import { readCodexOwnedThreadIds } from '@/modules/providers/services/codex-cli-liveness.service.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import { CodexCompactionHistory } from '@/modules/providers/list/codex/codex-compaction.provider.js';
 import { parseFilesInputTag, toImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
@@ -1257,7 +1258,7 @@ const CODEX_COLLABORATION_CONTROL_TOOLS = new Set([
  * Reads one Codex rollout file and produces the compact per-message records
  * `normalizeHistoryEntry` turns into `NormalizedMessage`s.
  */
-async function getCodexSessionMessages(sessionId: string, transcriptPath?: string): Promise<CodexHistoryResult> {
+async function getCodexSessionMessages(sessionId: string, transcriptPath?: string, nativeId = sessionId): Promise<CodexHistoryResult> {
   const sessionFilePath = transcriptPath ?? sessionsDb.getSessionById(sessionId)?.jsonl_path;
 
   if (!sessionFilePath) {
@@ -1266,7 +1267,11 @@ async function getCodexSessionMessages(sessionId: string, transcriptPath?: strin
   }
 
   const messages: AnyRecord[] = [];
-  let tokenUsage: AnyRecord | null = null;
+  let tokenInfo: AnyRecord | undefined;
+  let usageModel: string | undefined;
+  let usageDirectory: string | undefined;
+  let usageTurnModel: string | undefined;
+  let turnDirectory: string | undefined;
   const compactions = new CodexCompactionHistory(messages);
 
   /** Call ids whose orchestration wrapper must never reach the transcript. */
@@ -1334,7 +1339,15 @@ async function getCodexSessionMessages(sessionId: string, transcriptPath?: strin
     if (entry.type === 'event_msg' && ['task_started', 'task_complete', 'turn_aborted', 'thread_rolled_back'].includes(payload.type)) {
       turnModel = undefined;
     }
-    if (entry.type === 'turn_context') turnModel = readNonEmptyString(payload.model);
+    if (entry.type === 'event_msg' && payload.type === 'task_started') {
+      usageTurnModel = undefined;
+      turnDirectory = undefined;
+    }
+    if (entry.type === 'turn_context') {
+      turnModel = readNonEmptyString(payload.model);
+      usageTurnModel = turnModel;
+      turnDirectory = readNonEmptyString(payload.cwd);
+    }
 
     // ── event_msg ──────────────────────────────────────────────────────────
     if (entry.type === 'compacted') {
@@ -1345,7 +1358,9 @@ async function getCodexSessionMessages(sessionId: string, transcriptPath?: strin
       if (compactions.observe(payload, timestamp, turns.getCurrentTurnId())) continue;
       if (payload.type === 'token_count' && payload.info) {
         const info = payload.info as AnyRecord;
-        tokenUsage = readCodexContextUsage(info);
+        tokenInfo = info;
+        usageModel = usageTurnModel;
+        usageDirectory = turnDirectory;
         continue;
       }
 
@@ -1871,6 +1886,7 @@ async function getCodexSessionMessages(sessionId: string, transcriptPath?: strin
   }
 
   messages.sort((a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime());
+  const tokenUsage = tokenInfo ? readCodexContextUsage(tokenInfo, await historicalCodexWindow(nativeId, usageModel, usageDirectory, tokenInfo)) : undefined;
   return { messages, tokenUsage: tokenUsage ?? undefined };
 }
 
@@ -2366,7 +2382,7 @@ export class CodexSessionsProvider implements IProviderSessions {
 
     let result: CodexHistoryResult;
     try {
-      result = await getCodexSessionMessages(sessionId, options.transcriptPath);
+      result = await getCodexSessionMessages(sessionId, options.transcriptPath, options.providerSessionId ?? sessionId);
     } catch (error) {
       // A broken inherited snapshot must not masquerade as an empty thread.
       if (error instanceof AppError && error.code.startsWith('CODEX_HISTORY_SOURCE_')) {

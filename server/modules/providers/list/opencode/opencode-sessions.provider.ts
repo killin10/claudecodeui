@@ -508,7 +508,7 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
       const rows = readHistoryRows(db, providerSessionId);
 
       const normalized = this.normalizeHistoryRows(rows, sessionId, db);
-      const tokenUsage = readOpenCodeUsage(db, providerSessionId);
+      const tokenUsage = readOpenCodeUsage(db, providerSessionId, true);
 
       const normalizedOffset = Math.max(0, offset);
       const normalizedLimit = limit === null ? null : Math.max(0, limit);

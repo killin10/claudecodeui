@@ -5,8 +5,9 @@ import path from 'node:path';
 
 import Database from 'better-sqlite3';
 
-import { readOpenCodeUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
-import { sessionsDb } from '@/modules/database/index.js';
+import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
+import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
+import { appConfigDb, sessionsDb } from '@/modules/database/index.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { AppError, getOpenCodeDatabasePath, readCodexContextUsage } from '@/shared/utils.js';
 
@@ -103,8 +104,7 @@ const defaultDependencies: ProviderTokenUsageServiceDependencies = {
  * model id at most, and an id cannot tell a 200K from a 1M variant, nor what a
  * self-hosted model behind ANTHROPIC_BASE_URL allows. Remembering the reported
  * value lets the history-derived usage show the same window the live counter
- * did. It is process memory on purpose: after a restart the counter falls back
- * to CONTEXT_WINDOW until the session's next turn reports again.
+ * did. Persist changes for history reads after restart.
  */
 const reportedClaudeContextWindows = new Map<string, number>();
 
@@ -121,6 +121,12 @@ export function rememberClaudeContextWindow(providerSessionId: string, contextWi
     return;
   }
 
+  if (reportedClaudeContextWindows.get(providerSessionId) === contextWindow) return;
+  try {
+    appConfigDb.set(`claude-window:${providerSessionId}`, String(contextWindow));
+  } catch (error) {
+    console.warn('[Claude] Could not save the session context window:', error);
+  }
   // Re-insert so the most recently reported sessions are the last evicted.
   reportedClaudeContextWindows.delete(providerSessionId);
   reportedClaudeContextWindows.set(providerSessionId, contextWindow);
@@ -138,7 +144,9 @@ export function rememberClaudeContextWindow(providerSessionId: string, contextWi
  * lookup. Returns undefined when no run has reported a window for the session.
  */
 export function getReportedClaudeContextWindow(providerSessionId: string | null | undefined): number | undefined {
-  return providerSessionId ? reportedClaudeContextWindows.get(providerSessionId) : undefined;
+  if (!providerSessionId) return undefined;
+  const window = reportedClaudeContextWindows.get(providerSessionId) ?? Number(appConfigDb.get(`claude-window:${providerSessionId}`));
+  return window > 0 ? window : undefined;
 }
 
 function readUsageNumber(value: unknown): number {
@@ -179,30 +187,29 @@ async function findCodexSessionFile(
 }
 
 /** Newest `token_count` snapshot in the given JSONL text, or null when it has none. */
-function findCodexTokenUsage(fileContent: string): TokenUsageResult | null {
+async function findCodexTokenUsage(fileContent: string, thread: string, complete: boolean): Promise<TokenUsageResult | null> {
   const lines = fileContent.trim().split('\n');
 
+  let info: AnyRecord | undefined;
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     try {
       const entry = JSON.parse(lines[index]) as AnyRecord;
-      const tokenInfo = entry.type === 'event_msg' && entry.payload?.type === 'token_count'
-        ? entry.payload.info
-        : null;
-      if (!tokenInfo) {
-        continue;
+      if (!info && entry.type === 'event_msg' && entry.payload?.type === 'token_count') {
+        info = entry.payload.info ?? undefined;
       }
-
-      return readCodexContextUsage(tokenInfo);
-    } catch {
-      // A provider may be writing the last JSONL line while this read happens.
-    }
+      if (info && entry.type === 'turn_context') {
+        return readCodexContextUsage(info, await historicalCodexWindow(thread, entry.payload.model, entry.payload.cwd, info));
+      }
+      if (info && entry.type === 'event_msg' && entry.payload?.type === 'task_started') break;
+    } catch { /* Skip partial JSONL rows. */ }
   }
-
+  if (info && complete) return readCodexContextUsage(info);
   return null;
 }
 
 function emptyCodexTokenUsage(): TokenUsageResult {
   return {
+    contextUnavailable: true,
     used: 0,
     inputTokens: 0,
     outputTokens: 0,
@@ -277,15 +284,15 @@ export function summarizeClaudeTokenUsage(
     break;
   }
 
-  const parsedContextWindow = Number.parseInt(configuredContextWindow ?? '', 10);
-  const configuredOrDefaultContextWindow = Number.isFinite(parsedContextWindow) ? parsedContextWindow : 160_000;
+  const configured = Number(configuredContextWindow);
   const contextWindow = reportedContextWindow && reportedContextWindow > 0
     ? reportedContextWindow
-    : configuredOrDefaultContextWindow;
+    : Number.isSafeInteger(configured) && configured > 0 ? configured : 0;
   const cacheTokens = cacheReadTokens + cacheCreationTokens;
 
   return {
     used: inputTokens + outputTokens,
+    ...(inputTokens + outputTokens === 0 ? { contextUnavailable: true } : {}),
     total: contextWindow,
     inputTokens,
     outputTokens,
@@ -312,14 +319,15 @@ function claudeEntriesHaveUsage(entries: AnyRecord[]): boolean {
   return entries.some((entry) => entry?.type === 'assistant' && entry.message?.usage);
 }
 
-function readOpenCodeTokenUsage(databasePath: string, providerSessionId: string): TokenUsageResult {
+async function readOpenCodeTokenUsage(databasePath: string, providerSessionId: string): Promise<TokenUsageResult> {
   const database = new Database(databasePath, { readonly: true, fileMustExist: true });
   try {
-    const usage = readOpenCodeUsage(database, providerSessionId);
-    if (!usage) {
-      throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
-    }
-    return usage;
+    return readOpenCodeHistoryUsage(database, providerSessionId).then(usage => {
+      if (!usage) {
+        throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
+      }
+      return usage;
+    });
   } finally {
     database.close();
   }
@@ -381,6 +389,7 @@ export function createProviderTokenUsageService(
           inputTokens: 0,
           outputTokens: 0,
           breakdown: { input: 0, output: 0 },
+          contextUnavailable: true,
           unsupported: true,
           message: 'Token usage tracking not available for Cursor sessions',
         };
@@ -416,14 +425,14 @@ export function createProviderTokenUsageService(
         }
 
         const tail = await dependencies.readTextFileTail(sessionFilePath, TOKEN_USAGE_TAIL_BYTES);
-        const tailUsage = findCodexTokenUsage(tail.content);
+        const tailUsage = await findCodexTokenUsage(tail.content, providerSessionId, tail.isComplete);
         if (tailUsage || tail.isComplete) {
           return tailUsage ?? emptyCodexTokenUsage();
         }
 
         // A tail this large with no token_count row is pathological, but the
         // whole file is still authoritative when it happens.
-        return findCodexTokenUsage(await dependencies.readTextFile(sessionFilePath))
+        return await findCodexTokenUsage(await dependencies.readTextFile(sessionFilePath), providerSessionId, true)
           ?? emptyCodexTokenUsage();
       }
 

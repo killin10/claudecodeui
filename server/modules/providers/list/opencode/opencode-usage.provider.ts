@@ -1,8 +1,10 @@
-import type Database from 'better-sqlite3';
 import type { OpenCodeClient } from '@opencode/client';
+import type Database from 'better-sqlite3';
 
 import type { AnyRecord } from '@/shared/types.js';
-import { readJsonRecord } from '@/shared/utils.js';
+import { openCodeContextWindows, readJsonRecord } from '@/shared/utils.js';
+
+import { openCodeModels } from './opencode-models.provider.js';
 
 const usageOf = (tokens: AnyRecord) => {
   const inputTokens = Number(tokens.input ?? 0) + Number(tokens.cache?.read ?? 0) + Number(tokens.cache?.write ?? 0);
@@ -11,7 +13,7 @@ const usageOf = (tokens: AnyRecord) => {
 };
 
 /** Used by OpenCode live events, history and the token endpoint; one request is not the cumulative bill. */
-export function readOpenCodeUsage(db: Database.Database, sessionId: string) {
+function readUsageSnapshot(db: Database.Database, sessionId: string) {
   const row = db.prepare('SELECT * FROM session_v2 WHERE id = ?').get(sessionId) as AnyRecord | undefined;
   if (!row) return undefined;
   const latest = db.prepare(`
@@ -25,28 +27,48 @@ export function readOpenCodeUsage(db: Database.Database, sessionId: string) {
   // Until the next model request measures it, explicitly report unavailable.
   const contextUnavailable = !message || latest?.type === 'compaction';
   const model = message?.model ?? readJsonRecord(row.model);
-  const limits = readJsonRecord(row.metadata)?.cloudcliModelContextWindows;
-  const total = limits?.[`${model?.providerID}/${model?.id}`];
+  const limits = readJsonRecord(row.metadata)?.cloudcliModelInputWindows;
+  const modelKey = model?.providerID && model?.id ? `${model.providerID}/${model.id}` : undefined;
+  const total = modelKey ? limits?.[modelKey] : undefined;
   const cumulative = usageOf({
     input: row.tokens_input, output: row.tokens_output, reasoning: row.tokens_reasoning,
     cache: { read: row.tokens_cache_read, write: row.tokens_cache_write },
   });
-  return {
+  const usage = {
     ...usageOf(contextUnavailable ? {} : message.tokens),
     ...(Number.isFinite(total) && total > 0 ? { total } : {}),
     contextUnavailable,
     cumulative: { ...cumulative, ...(typeof row.cost === 'number' ? { cost: row.cost } : {}) },
   };
+  return { usage, modelKey, directory: row.directory as string | undefined };
+}
+
+/** Read usage for live events or message pages without delaying chat for model discovery. */
+export function readOpenCodeUsage(db: Database.Database, sessionId: string, forHistory = false) {
+  const snapshot = readUsageSnapshot(db, sessionId);
+  if (!forHistory || !snapshot || snapshot.usage.total || !snapshot.modelKey || !snapshot.directory) return snapshot?.usage;
+  const window = openCodeModels.getCachedContextWindow(snapshot.directory, snapshot.modelKey);
+  // The separate token-usage request resolves a cold catalog. Omit partial
+  // history metadata so a later page cannot overwrite that request's result.
+  return window ? { ...snapshot.usage, total: window } : undefined;
 }
 
 /** Runtime records the native model catalog's windows so history remains accurate after a CloudCLI restart. */
 export async function recordOpenCodeContextWindows(client: OpenCodeClient, sessionID: string, directory: string, signal: AbortSignal): Promise<void> {
   const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) };
   const catalog = await client.model.list({ location: { directory } }, options);
-  const windows = Object.fromEntries(catalog.data
-    .filter((model) => Number.isFinite(model.limit.context) && model.limit.context > 0)
-    .map((model) => [`${model.providerID}/${model.id}`, model.limit.context]));
+  const windows = openCodeContextWindows(catalog.data);
   if (Object.keys(windows).length === 0) return;
   const session = await client.session.get({ sessionID }, options);
-  await client.session.update({ sessionID, metadata: { ...session.metadata, cloudcliModelContextWindows: windows } }, options);
+  await client.session.update({ sessionID, metadata: { ...session.metadata, cloudcliModelInputWindows: windows } }, options);
+}
+
+/** Older sessions stored only the combined limit. Resolve their actual model
+ * from the same project catalog as the picker without modifying the transcript. */
+export async function readOpenCodeHistoryUsage(db: Database.Database, sessionId: string) {
+  const snapshot = readUsageSnapshot(db, sessionId);
+  if (!snapshot || snapshot.usage.total || !snapshot.modelKey || !snapshot.directory) return snapshot?.usage;
+  await openCodeModels.getSupportedModels(snapshot.directory).catch(() => undefined);
+  const window = openCodeModels.getCachedContextWindow(snapshot.directory, snapshot.modelKey);
+  return window ? { ...snapshot.usage, total: window } : snapshot.usage;
 }

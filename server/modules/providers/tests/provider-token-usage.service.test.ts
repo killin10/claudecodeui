@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
+import { codexContextWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import {
   createProviderTokenUsageService,
   summarizeClaudeTokenUsage,
@@ -110,7 +111,7 @@ test('Codex token usage uses the latest token_count snapshot', async () => {
 
     assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
       used: 49,
-      total: 250_000,
+      // No model metadata: the effective event window must not be displayed.
       inputTokens: 40,
       outputTokens: 9,
       breakdown: { input: 40, output: 9 },
@@ -313,13 +314,33 @@ test('Claude token usage falls back to the whole file when the tail has no usage
   }
 });
 
+test('Codex uses the current model catalog window unless the turn has a configured override', async () => {
+  const home = await mkdtemp(path.join(tmpdir(), 'codex-model-windows-'));
+  const previous = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  try {
+    await writeFile(path.join(home, 'models_cache.json'), JSON.stringify({
+      models: [{ slug: 'test-model', context_window: 272000, max_context_window: 1000000 }],
+    }));
+    assert.equal(await codexContextWindow('test-model', home, {}), 272000);
+    assert.equal(await codexContextWindow('test-model', home, { model_context_window: 512000 }), 512000);
+  } finally {
+    if (previous === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('Codex token usage reads only the tail of a large rollout', async () => {
   const tempDirectory = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-codex-tail-'));
   const sessionFilePath = path.join(tempDirectory, 'rollout-provider-session.jsonl');
 
   try {
+    await mkdir(path.join(tempDirectory, '.codex'));
+    await writeFile(path.join(tempDirectory, '.codex/config.toml'), 'model_context_window = 272000');
     await writeFile(sessionFilePath, [
       paddingLines(5 * 1024 * 1024),
+      JSON.stringify({ type: 'turn_context', payload: { model: 'fixture', cwd: tempDirectory } }),
       JSON.stringify({
         type: 'event_msg',
         payload: {
@@ -339,7 +360,7 @@ test('Codex token usage reads only the tail of a large rollout', async () => {
 
     assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
       used: 29,
-      total: 150_000,
+      total: 272_000,
       inputTokens: 21,
       outputTokens: 8,
       breakdown: { input: 21, output: 8 },
