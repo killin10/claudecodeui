@@ -16,14 +16,27 @@ try {
   }
   const desktop = await device(1280);
   if (phase === 'create' || phase === 'conversation') {
-    await desktop.waitForURL(/\/session\/[^/]+$/);
-    const sessionUrl = desktop.url();
+    const sessionUrl = base + '/assistant';
+    const tabs = desktop.getByRole('navigation', { name: '我的助理' });
+    await tabs.getByRole('link', { name: '对话', current: 'page' }).waitFor();
     const input = desktop.locator('[data-slot="prompt-input"] [data-slot="prompt-input-textarea"]');
+    await input.waitFor();
+    assert.equal(desktop.url(), sessionUrl);
     await input.fill(instruction);
     await input.press('Control+Enter');
     await desktop.locator('.chat-messages-pane .chat-message.user').getByText(instruction, { exact: true }).waitFor();
     if (phase === 'conversation') {
       const answer = (page) => page.locator('.chat-messages-pane .chat-message.assistant').getByText(/^42[。.]?$/).last();
+      const draft = '尚未发送的补充说明';
+      await input.fill(draft);
+      await tabs.getByRole('link', { name: '任务', exact: true }).click();
+      await tabs.getByRole('link', { name: '任务', current: 'page' }).waitFor();
+      await tabs.getByRole('link', { name: '设置', exact: true }).click();
+      await desktop.getByText('全局提示词', {exact: true}).waitFor();
+      await tabs.getByRole('link', { name: '对话', exact: true }).click();
+      await input.waitFor();
+      assert.equal(desktop.url(), sessionUrl);
+      assert.equal(await input.inputValue(), draft);
       await answer(desktop).waitFor({ timeout: 120000 });
       await desktop.waitForFunction(async (token) => {
         const res = await fetch('/api/personal-agent/conversation', { headers: { Authorization: 'Bearer ' + token } });
@@ -35,13 +48,15 @@ try {
       const mobile = await device(390);
       await answer(mobile).waitFor();
       assert.equal(mobile.url(), sessionUrl);
+      await mobile.getByRole('navigation', {name: '我的助理'}).getByRole('link', {name: '对话', current: 'page'}).waitFor();
       assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      console.log('PASS shared composer, keyboard send, cloud reply, reload and mobile conversation');
+      console.log('PASS native conversation stayed under /assistant across task and settings tabs, retained the draft, and restored history on reload and mobile');
     }
   } else {
     const mobile = await device(390);
     const pages = [desktop, mobile];
     for (const page of pages) {
+      await page.getByRole('navigation', {name: '我的助理'}).getByRole('link', {name: '任务', current: 'page'}).waitFor();
       await page.locator('article').first().waitFor();
       assert.match(await page.locator('article').first().innerText(), /KITE-47/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
