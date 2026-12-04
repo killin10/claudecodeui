@@ -86,7 +86,13 @@ def exercise(root, env, base):
             with sqlite3.connect(root / "auth.db") as db:
                 return not db.execute("select 1 from agent_runs where task='' and state in ('active','queued')").fetchone()
         wait_for(root,main_idle)
-        direct = post("/messages",body="直接回答 17 加 25 的结果。")
+        question = "直接回答 17 加 25 的结果。"
+        if os.environ.get("PLAYWRIGHT_MODULE"):
+            browser("conversation", instruction=question)
+            with sqlite3.connect(root / "auth.db") as db:
+                direct_run, = db.execute("select id from agent_runs where task='' order by rowid desc limit 1").fetchone()
+        else:
+            direct_run = post("/messages", body=question)["run"]
         wait_for(root,main_idle)
         assert "42" in get("/messages")[-1]["body"]
         interrupted = post("/messages",body="请直接解释什么是质数，用三个例子说明。")
@@ -102,7 +108,7 @@ def exercise(root, env, base):
         with sqlite3.connect(root / "auth.db") as db:
             state = db.execute("select state from agent_runs where id=?",(interrupted["run"],)).fetchone()
             assert state == ("interrupted",), state
-            assert db.execute("select count(*) from agent_runs where task='' and rowid>(select rowid from agent_runs where id=?)",(direct["run"],)).fetchone() == (1,)
+            assert db.execute("select count(*) from agent_runs where task='' and rowid>(select rowid from agent_runs where id=?)",(direct_run,)).fetchone() == (1,)
         print("PASS direct answer and interrupted execution recovered without replay",flush=True)
 
 

@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Paperclip } from 'lucide-react';
+
+import { PromptInput, PromptInputTextarea, PromptInputFooter, PromptInputSubmit } from '@/modules/chat';
+import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import type { AgentTask } from '@shared/personal-agent';
 
 /** AssistantPage binds the composer to a specific task revision or the main conversation. */
 export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh: () => Promise<void> }) {
+  const { sendByCtrlEnter } = useUiPreferences();
+  const compositionEnded = useRef(-Infinity);
+  const Form = task ? 'form' : PromptInput;
+  const Textarea = task ? 'textarea' : PromptInputTextarea;
+  const Footer = task ? 'div' : PromptInputFooter;
   const key = 'assistant-draft-' + (task?.id ?? 'main');
   const [text, setText] = useState(() => sessionStorage.getItem(key) ?? '');
   const [busy, setBusy] = useState(false);
@@ -62,8 +70,8 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
     }
   }
   return (
-    <form
-      className="space-y-2 border-t bg-background py-3"
+    <Form
+      className={task ? 'space-y-2 border-t bg-background py-3' : undefined}
       onSubmit={(event) => {
         event.preventDefault();
         if (!revision.current) revision.current = task?.revision;
@@ -80,15 +88,38 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
           {notice}
         </p>
       )}
-      <textarea
+      <Textarea
         aria-label={task ? '回复任务' : '给助理发消息'}
         value={text}
         maxLength={50000}
         onChange={(event) => update(event.target.value)}
         placeholder={task ? '补充要求或回复这个任务…' : '给助理发消息…'}
-        className="min-h-20 w-full resize-y rounded-xl border bg-background p-3 text-sm"
+        className={task ? 'min-h-20 w-full resize-y rounded-xl border bg-background p-3 text-sm' : 'min-h-16'}
+        onCompositionEnd={() => {
+          compositionEnded.current = performance.now();
+        }}
+        onKeyDown={(event) => {
+          if (
+            task ||
+            event.key !== 'Enter' ||
+            event.shiftKey ||
+            event.altKey ||
+            event.nativeEvent.isComposing ||
+            event.nativeEvent.keyCode === 229 ||
+            performance.now() - compositionEnded.current < 30
+          )
+            return;
+          if (
+            event.ctrlKey ||
+            event.metaKey ||
+            (!sendByCtrlEnter && !window.matchMedia('(pointer: coarse)').matches)
+          ) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }}
       />
-      <div className="flex items-center gap-2">
+      <Footer className="flex items-center gap-2">
         <input
           type="file"
           hidden
@@ -134,14 +165,23 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
             确认定稿
           </button>
         )}
-        <button
-          disabled={busy || !text.trim()}
-          className="flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50"
-        >
-          <ArrowUp size={16} />
-          发送
-        </button>
-      </div>
+        {task ? (
+          <button
+            disabled={busy || !text.trim()}
+            className="flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            <ArrowUp size={16} />
+            发送
+          </button>
+        ) : (
+          <PromptInputSubmit
+            aria-label="发送"
+            title="发送"
+            className="h-10 w-10"
+            disabled={busy || !text.trim()}
+          />
+        )}
+      </Footer>
       {resources.length > 0 && (
         <details className="text-sm">
           <summary>引用已授权资料{selected.length ? ' · ' + selected.length : ''}</summary>
@@ -161,6 +201,6 @@ export function AssistantComposer({ task, refresh }: { task?: AgentTask; refresh
           ))}
         </details>
       )}
-    </form>
+    </Form>
   );
 }

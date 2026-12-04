@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import { Link, useLocation, useMatch } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import { ChevronRight, ListChecks, MessageCircle, Settings2 } from 'lucide-react';
+
+import { ChatInterface } from '@/modules/chat';
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import { AssistantComposer } from '@/modules/personal-agent/AssistantComposer';
@@ -40,23 +42,19 @@ function TaskLink({ task }: { task: AgentTask }) {
   );
 }
 
-function Transcript({ messages, tasks }: { messages: AgentMessage[]; tasks: AgentTask[] }) {
+function TaskTranscript({ messages }: { messages: AgentMessage[] }) {
   return (
     <div className="space-y-3">
-      {messages.map((message) => {
-        const task = message.card && tasks.find((item) => item.id === message.card);
-        if (task) return <TaskLink key={message.id} task={task} />;
-        return (
-          <div
-            key={message.id}
-            className={
-              message.role === 'user' ? 'ml-auto w-fit max-w-[90%] rounded-xl bg-muted px-4 py-2' : 'py-1'
-            }
-          >
-            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.body}</div>
-          </div>
-        );
-      })}
+      {messages.map((message) => (
+        <div
+          key={message.id}
+          className={
+            message.role === 'user' ? 'ml-auto w-fit max-w-[90%] rounded-xl bg-muted px-4 py-2' : 'py-1'
+          }
+        >
+          <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.body}</div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -124,7 +122,7 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
               <button onClick={() => void change('end')}>结束任务</button>
             )}
           </div>
-          <Transcript messages={detail.messages} tasks={[]} />
+          <TaskTranscript messages={detail.messages} />
         </div>
       </details>
       {error && <p role="alert">{error}</p>}
@@ -143,6 +141,7 @@ export function AssistantPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
   const { pathname } = useLocation();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [reply, setReply] = useState('');
   const [pending, setPending] = useState(false);
   const [detail, setDetail] = useState<AgentDetail>();
   const [error, setError] = useState('');
@@ -154,7 +153,7 @@ export function AssistantPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
       const [items, history, current] = await Promise.all([
         assistantApi<AgentTask[]>('/tasks'),
         !id && !list && !settings
-          ? assistantApi<{ messages: AgentMessage[]; pending: boolean }>('/conversation')
+          ? assistantApi<{ messages: AgentMessage[]; pending: boolean; reply?: string }>('/conversation')
           : undefined,
         id ? assistantApi<AgentDetail>('/tasks/' + id) : undefined,
       ]);
@@ -162,6 +161,7 @@ export function AssistantPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
       setTasks(items);
       setMessages(history?.messages ?? []);
       setPending(Boolean(history?.pending));
+      setReply(history?.reply ?? '');
       setDetail(current);
       setLoaded(true);
       setError('');
@@ -183,6 +183,7 @@ export function AssistantPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
       window.removeEventListener('focus', visible);
     };
   }, [refresh]);
+  const main = !id && !list && !settings;
   const waiting = tasks.filter((item) => item.status === 'waiting').length;
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
@@ -215,45 +216,60 @@ export function AssistantPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
           );
         })}
       </nav>
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-4 px-4 py-5">
-          {error && (
-            <p role="alert" className="text-destructive">
-              {error}
-            </p>
-          )}
-          {settings ? (
-            <AssistantSettings />
-          ) : !loaded ? (
-            <p role="status">载入中…</p>
-          ) : id ? (
-            detail && <TaskView key={id} detail={detail} refresh={refresh} />
-          ) : list ? (
-            <>
-              {!tasks.length && <p className="text-muted-foreground">还没有任务。</p>}
-              {tasks.map((task) => (
-                <TaskLink key={task.id} task={task} />
-              ))}
-            </>
-          ) : (
-            <>
-              {waiting > 0 && (
-                <Link className="block text-sm underline" to="/assistant/tasks">
-                  {waiting} 件任务等你回复
-                </Link>
-              )}
-              {!messages.length && <h2 className="mt-6 text-xl font-medium">有什么需要我帮忙？</h2>}
-              <Transcript messages={messages} tasks={tasks} />
-              {pending && (
-                <p role="status" className="text-sm text-muted-foreground">
-                  助理正在处理…
-                </p>
-              )}
-              <AssistantComposer refresh={refresh} />
-            </>
-          )}
+      {main ? (
+        <ChatInterface
+          conversation={messages.map((message) => {
+            const task = message.card && tasks.find((item) => item.id === message.card);
+            return {
+              id: message.id,
+              type: message.role,
+              content: message.body,
+              card: task ? (
+                <TaskLink task={task} />
+              ) : message.card ? (
+                <Link to={'/assistant/tasks/' + message.card}>查看任务</Link>
+              ) : undefined,
+            };
+          })}
+          reply={reply}
+          pending={pending}
+          notice={
+            error ||
+            (!loaded ? (
+              '载入中…'
+            ) : waiting ? (
+              <Link to="/assistant/tasks">{waiting} 件任务等你回复</Link>
+            ) : !messages.length ? (
+              '有什么需要我帮忙？'
+            ) : null)
+          }
+          composer={<AssistantComposer refresh={refresh} />}
+        />
+      ) : (
+        <div className="flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-3xl space-y-4 px-4 py-5">
+            {error && (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            )}
+            {settings ? (
+              <AssistantSettings />
+            ) : !loaded ? (
+              <p role="status">载入中…</p>
+            ) : id ? (
+              detail && <TaskView key={id} detail={detail} refresh={refresh} />
+            ) : (
+              <>
+                {!tasks.length && <p className="text-muted-foreground">还没有任务。</p>}
+                {tasks.map((task) => (
+                  <TaskLink key={task.id} task={task} />
+                ))}
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </main>
   );
 }

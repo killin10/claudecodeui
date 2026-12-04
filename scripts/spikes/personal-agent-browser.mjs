@@ -15,12 +15,26 @@ try {
     return page;
   }
   const desktop = await device(1280);
-  if (phase === 'create') {
-    await desktop.getByText('引用已授权资料').click();
-    await desktop.getByLabel('设备资料.txt').check();
-    await desktop.getByRole('textbox', { name: '给助理发消息' }).fill(instruction);
-    await desktop.getByRole('button', { name: '发送', exact: true }).click();
-    await desktop.getByText(instruction, { exact: true }).waitFor();
+  if (phase === 'create' || phase === 'conversation') {
+    if (phase === 'create') {
+      await desktop.getByText('引用已授权资料').click();
+      await desktop.getByLabel('设备资料.txt').check();
+    }
+    const input = desktop.locator('[data-slot="prompt-input"] [data-slot="prompt-input-textarea"]');
+    await input.fill(instruction);
+    await input.press('Control+Enter');
+    await desktop.locator('.chat-messages-pane .chat-message.user').getByText(instruction, { exact: true }).waitFor();
+    if (phase === 'conversation') {
+      const answer = (page) => page.locator('.chat-messages-pane .chat-message.assistant').filter({ hasText: '42' });
+      await answer(desktop).waitFor({ timeout: 120000 });
+      await desktop.getByText('助理正在处理…', { exact: true }).waitFor({ state: 'hidden', timeout: 120000 });
+      await desktop.reload();
+      await answer(desktop).waitFor();
+      const mobile = await device(390);
+      await answer(mobile).waitFor();
+      assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      console.log('PASS shared composer, keyboard send, cloud reply, reload and mobile conversation');
+    }
   } else {
     const mobile = await device(390);
     const pages = [desktop, mobile];
