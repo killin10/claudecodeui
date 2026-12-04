@@ -109,5 +109,10 @@
   "requirements": "Требования задачи",
   "activity": "История действий",
   "inProgress": "В работе",
-  "closedTasks": "Закрытые"
+  "closedTasks": "Закрытые",
+  "attentionTasks": "Требуют внимания",
+  "latestUpdate": "Последнее обновление",
+  "replyInChat": "Ответить в чате",
+  "runHistory": "История запусков",
+  "taskManagement": "Управление задачей"
 }

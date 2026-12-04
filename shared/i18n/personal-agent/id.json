@@ -109,5 +109,10 @@
   "requirements": "Persyaratan tugas",
   "activity": "Aktivitas",
   "inProgress": "Berlangsung",
-  "closedTasks": "Selesai"
+  "closedTasks": "Selesai",
+  "attentionTasks": "Perlu perhatian",
+  "latestUpdate": "Pembaruan terakhir",
+  "replyInChat": "Balas di percakapan",
+  "runHistory": "Riwayat eksekusi",
+  "taskManagement": "Kelola tugas"
 }

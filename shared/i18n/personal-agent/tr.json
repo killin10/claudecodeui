@@ -109,5 +109,10 @@
   "requirements": "Görev gereksinimleri",
   "activity": "Etkinlik",
   "inProgress": "Devam eden",
-  "closedTasks": "Kapanan"
+  "closedTasks": "Kapanan",
+  "attentionTasks": "İlgilenilmesi gerekenler",
+  "latestUpdate": "Son güncelleme",
+  "replyInChat": "Sohbette yanıtla",
+  "runHistory": "Çalıştırma geçmişi",
+  "taskManagement": "Görevi yönet"
 }

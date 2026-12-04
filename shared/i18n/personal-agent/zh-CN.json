@@ -109,5 +109,10 @@
   "requirements": "任务要求",
   "activity": "活动记录",
   "inProgress": "进行中",
-  "closedTasks": "已结束"
+  "closedTasks": "已结束",
+  "attentionTasks": "需要关注",
+  "latestUpdate": "最新进展",
+  "replyInChat": "在对话中回复",
+  "runHistory": "执行记录",
+  "taskManagement": "任务管理"
 }

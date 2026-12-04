@@ -109,5 +109,10 @@
   "requirements": "タスクの要件",
   "activity": "活動履歴",
   "inProgress": "進行中",
-  "closedTasks": "終了"
+  "closedTasks": "終了",
+  "attentionTasks": "要確認",
+  "latestUpdate": "最新の進捗",
+  "replyInChat": "会話で返信",
+  "runHistory": "実行履歴",
+  "taskManagement": "タスク管理"
 }

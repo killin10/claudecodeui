@@ -109,5 +109,10 @@
   "requirements": "Requisitos da tarefa",
   "activity": "Atividade",
   "inProgress": "Em andamento",
-  "closedTasks": "Encerradas"
+  "closedTasks": "Encerradas",
+  "attentionTasks": "Precisam de atenção",
+  "latestUpdate": "Última atualização",
+  "replyInChat": "Responder na conversa",
+  "runHistory": "Histórico de execuções",
+  "taskManagement": "Gerenciar tarefa"
 }

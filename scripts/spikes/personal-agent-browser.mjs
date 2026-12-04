@@ -86,10 +86,12 @@ try {
     const pages = [desktop, mobile];
     for (const page of pages) {
       await page.getByRole('navigation', {name: '我的助理'}).getByRole('link', {name: '任务', current: 'page'}).waitFor();
+      const artifact = page.locator('details[id^="artifact-"]').first();
+      if (!(await artifact.evaluate(el => el.open))) await artifact.locator('summary').click();
       await page.locator('article').first().waitFor();
       assert.match(await page.locator('article').first().innerText(), /KITE-47/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await page.getByRole('link', {name: /在对话中查看/}).click();
+      await page.getByRole('link', {name: /在对话中(?:查看|回复)/}).click();
       await page.waitForURL('**/assistant#assistant-event-*');
       const notification = page.locator(new URL(page.url()).hash);
       await notification.waitFor();

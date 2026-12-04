@@ -1,9 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { NavLink, Link, useMatch } from 'react-router-dom';
+import { NavLink, Link, useLocation, useMatch } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
-import { Bot, ChevronRight, ListChecks, MessageCircle, Settings2 } from 'lucide-react';
+import { Activity, AlertCircle, ArrowLeft, Bot, CheckCircle2, ChevronRight, Clock, FileText, History, ListChecks, MessageCircle, PauseCircle, Settings2, Square } from 'lucide-react';
 
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
@@ -12,7 +12,6 @@ import { assistantProviders } from '@shared/personal-agent';
 import type {
   AgentDetail,
   AgentExecution,
-  AgentMessage,
   AgentStatus,
   AgentTask,
 } from '@shared/personal-agent';
@@ -26,7 +25,7 @@ const statusKeys: Record<AgentStatus, string> = {
   stopped: 'stopped',
   completed: 'common:status.completed',
   failed: 'common:status.failed',
-  interrupted: 'needsReview',
+  interrupted: 'common:schedules.states.interrupted',
 };
 
 const runKeys: Record<string, string> = {
@@ -36,49 +35,84 @@ const runKeys: Record<string, string> = {
   cancelled: 'cancelled',
 };
 
-function TaskLink({ task }: { task: AgentTask }) {
+const taskStates = {
+  waiting: { group: 'attention', icon: MessageCircle, color: 'text-amber-700 dark:text-amber-400' },
+  failed: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
+  interrupted: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
+  running: { group: 'active', icon: Activity, color: 'text-primary' },
+  queued: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
+  stopping: { group: 'active', icon: Square, color: 'text-muted-foreground' },
+  paused: { group: 'paused', icon: PauseCircle, color: 'text-muted-foreground' },
+  completed: { group: 'closed', icon: CheckCircle2, color: 'text-emerald-700 dark:text-emerald-400' },
+  stopped: { group: 'closed', icon: Square, color: 'text-muted-foreground' },
+} as const;
+
+function displayStatus(task: AgentTask): AgentStatus {
+  return task.question && ['queued', 'running'].includes(task.status) ? 'waiting' : task.status;
+}
+
+function TaskStatus({ task }: { task: AgentTask }) {
   const { t } = useTranslation('assistant');
+  const status = displayStatus(task);
+  const { icon: Icon, color } = taskStates[status];
+  return <span className={'inline-flex items-center gap-1.5 text-xs font-medium ' + color}>
+    <Icon aria-hidden="true" size={14} />{t(statusKeys[status])}
+  </span>;
+}
+
+function TaskLink({ task }: { task: AgentTask }) {
+  const { i18n } = useTranslation();
+  const minutes = Math.max(0, Math.floor((Date.now() - task.updated) / 60000));
+  const relative = new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto' });
+  const date = new Date(task.updated);
+  const preview = (displayStatus(task) === 'waiting' && task.question) || task.summary || task.requirement;
   return (
-    <Link
-      to={'/assistant/tasks/' + task.id}
-      className="flex items-center gap-3 px-3 py-3 hover:bg-muted/50"
-    >
-      <ListChecks className="shrink-0 text-muted-foreground" size={18} />
+    <Link to={'/assistant/tasks/' + task.id}
+      className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary sm:px-5">
       <div className="min-w-0 flex-1">
-        <strong className="break-words">{task.title}</strong>
-        <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-          {t(statusKeys[task.status])}
-          {task.question || task.summary ? ' · ' + (task.question || task.summary) : ''}
-        </p>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <strong className="min-w-0 break-words text-sm font-semibold">{task.title}</strong>
+          <TaskStatus task={task} />
+        </div>
+        {preview && <p className="mt-1 line-clamp-2 break-words text-sm text-muted-foreground">{preview}</p>}
+        <time dateTime={date.toISOString()} title={date.toLocaleString(i18n.language)} className="mt-1 block text-xs text-muted-foreground">
+          {minutes < 60 ? relative.format(-minutes, 'minute') : minutes < 1440 ? relative.format(-Math.floor(minutes / 60), 'hour') : date.toLocaleDateString(i18n.language)}
+        </time>
       </div>
-      <time className="shrink-0 text-xs text-muted-foreground">{new Date(task.updated).toLocaleDateString()}</time>
-      <ChevronRight size={16} />
+      <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-muted-foreground" />
     </Link>
   );
 }
 
-function TaskTranscript({ messages }: { messages: AgentMessage[] }) {
-  return (
-    <div className="space-y-3">
-      {messages.map((message) => (
-        <div
-          key={message.id}
-          className={
-            message.role === 'user' ? 'ml-auto w-fit max-w-[90%] rounded-xl bg-muted px-4 py-2' : 'py-1'
-          }
-        >
-          <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.body}</div>
-        </div>
-      ))}
-    </div>
-  );
+function TaskList({ tasks, showClosed, setShowClosed }: {
+  tasks: AgentTask[];
+  showClosed?: boolean;
+  setShowClosed: (open: boolean) => void;
+}) {
+  const { t } = useTranslation('assistant');
+  const groups = { attention: 'attentionTasks', active: 'inProgress', paused: 'paused', closed: 'closedTasks' } as const;
+  if (!tasks.length) return <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">{t('empty')}</p>;
+  return <>{(Object.keys(groups) as (keyof typeof groups)[]).map(group => {
+    const rows = tasks.filter(task => taskStates[displayStatus(task)].group === group);
+    if (!rows.length) return null;
+    const expanded = group !== 'closed' || (showClosed ?? rows.length === tasks.length);
+    const heading = <>{t(groups[group])}<span className="ml-2 text-xs font-normal tabular-nums text-muted-foreground">{rows.length}</span></>;
+    return <section key={group} className="space-y-2">
+      <h2 className="text-sm font-semibold">{group === 'closed' ? <button className="flex items-center py-1" aria-expanded={expanded} onClick={() => setShowClosed(!expanded)}>
+        {heading}<ChevronRight aria-hidden="true" size={14} className={expanded ? 'ml-1 rotate-90' : 'ml-1'} />
+      </button> : heading}</h2>
+      {expanded && <div className="divide-y divide-border/60 overflow-hidden rounded-xl border bg-card">{rows.map(task => <TaskLink key={task.id} task={task} />)}</div>}
+    </section>;
+  })}</>;
 }
 
 function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Promise<void> }) {
-  const { t } = useTranslation('assistant');
+  const { t, i18n } = useTranslation('assistant');
   const { task, artifacts, runs } = detail;
   const [error, setError] = useState('');
   const [draft, setDraft] = useState<AgentExecution>();
+  // Only mount the execution editor when the reader opens task management.
+  const [manage, setManage] = useState(false);
   const [cwd, setCwd] = useState<string>();
   async function change(action: string, selection?: AgentExecution | { cwd: string }) {
     try {
@@ -88,7 +122,7 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
         action,
         ...selection,
       });
-      if (selection) setDraft(undefined);
+      if (action === 'execution') setDraft(undefined);
       if (action === 'directory') setCwd(undefined);
       setError('');
     } catch (err) {
@@ -96,31 +130,77 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
     }
     await refresh();
   }
+  const { hash } = useLocation();
+  const question = displayStatus(task) === 'waiting' && task.question;
+  const activity = [...detail.messages, ...(detail.questions ?? [])].sort((a, b) => b.id - a.id);
+  const current = question || task.summary || (['failed', 'interrupted'].includes(task.status) && runs[0]?.error);
   return (
     <>
-      <Link to="/assistant/tasks" className="text-sm text-muted-foreground hover:underline">‹ {t('common:tabs.tasks')}</Link>
-      <header className="space-y-1">
-        <h2 className="break-words text-xl font-semibold">{task.title}</h2>
-        <p className="text-sm text-muted-foreground">{t(statusKeys[task.status])} · {new Date(task.updated).toLocaleString()}</p>
+      <div className="flex items-center justify-between">
+      <Link to="/assistant/tasks" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft aria-hidden="true" size={15} />{t('common:tabs.tasks')}
+      </Link>
+        <button type="button" onClick={() => setManage(!manage)} aria-expanded={manage}
+          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-muted-foreground hover:bg-muted">
+          <Settings2 aria-hidden="true" size={15} />{t('taskManagement')}
+        </button>
+      </div>
+      {manage && <section className="space-y-3 rounded-xl border bg-card p-4 text-sm">
+          <ExecutionSelect key={(draft ?? task).provider} value={draft ?? task} change={setDraft} />
+          <label className="grid gap-1 text-sm">
+            {t('workDirectory')}
+            <input className="rounded-lg border bg-background p-2" value={cwd ?? task.cwd}
+              placeholder={t('inheritDirectory')} onChange={event => setCwd(event.target.value)} />
+          </label>
+          {cwd !== undefined && cwd !== task.cwd && (
+            <button className="rounded-lg border px-3 py-2" onClick={() => void change('directory', { cwd })}>{t('common:buttons.save')}</button>
+          )}
+          {draft && (
+            <button className="rounded-lg border px-3 py-2" onClick={() => void change('execution', draft)}>
+              {t('saveExecution')}
+            </button>
+          )}
+          <div className="flex flex-wrap gap-2 border-t pt-3 [&>button]:rounded-lg [&>button]:border [&>button]:px-3 [&>button]:py-1.5 [&>button:hover]:bg-muted">
+            {['waiting', 'running', 'queued'].includes(task.status) && (
+              <button onClick={() => void change('pause')}>{t('pause')}</button>
+            )}
+            {task.status === 'paused' && <button onClick={() => void change('resume')}>{t('resume')}</button>}
+            {!['stopping', 'completed', 'stopped'].includes(task.status) && (
+              <button onClick={() => void change('stop')}>{t('stop')}</button>
+            )}
+            {!['stopping', 'completed'].includes(task.status) && (
+              <button onClick={() => void change('end')}>{t('end')}</button>
+            )}
+          </div>
+      </section>}
+      <header className="space-y-2">
+        <h2 className="break-words text-xl font-semibold tracking-tight sm:text-2xl">{task.title}</h2>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><TaskStatus task={task} />
+          <time className="text-xs text-muted-foreground">{new Date(task.updated).toLocaleString(i18n.language)}</time>
+        </div>
       </header>
-      {(task.question || task.summary) && (
-        <section className="space-y-2 rounded-lg border bg-muted/35 p-4">
-          <p className="whitespace-pre-wrap break-words">{task.question || task.summary}</p>
-          {detail.conversationEvent && <Link className="text-sm text-primary hover:underline"
-            to={'/assistant#assistant-event-' + detail.conversationEvent}>{t('inConversation')} →</Link>}
+      {(current || detail.conversationEvent) && (
+        <section className="space-y-2 rounded-xl border bg-card px-4 py-3.5 sm:px-5">
+          <h3 className="text-xs font-semibold text-muted-foreground">{question ? t('waiting') : t('latestUpdate')}</h3>
+          {current && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{current}</p>}
+          {detail.conversationEvent && <Link className="inline-flex items-center gap-1.5 py-1 text-sm font-medium text-primary hover:underline"
+            to={'/assistant#assistant-event-' + detail.conversationEvent}><MessageCircle size={14} />{t(question ? 'replyInChat' : 'inConversation')}</Link>}
         </section>
       )}
       {artifacts.length > 0 && <h3 className="font-medium">{t('outputs')}</h3>}
-      {artifacts.map((artifact, index) => (
-        <details id={'artifact-' + artifact.id} key={artifact.id} open={location.hash ? location.hash === '#artifact-' + artifact.id : index === 0}
+      {artifacts.map((artifact) => (
+        <details id={'artifact-' + artifact.id} key={artifact.id} open={hash === '#artifact-' + artifact.id}
           ref={node => {
-            if (node && location.hash === '#' + node.id && !node.dataset.located) {
+            if (node && hash === '#' + node.id && !node.dataset.located) {
               node.dataset.located = 'true';
               node.scrollIntoView({ block: 'center' });
             }
           }} className="rounded-xl border bg-card p-4">
           <summary className="cursor-pointer font-medium">
-            {artifact.title} · v{artifact.version}
+            <FileText aria-hidden="true" size={15} className="mx-1 inline text-primary" /> {artifact.title} <span className="text-xs font-normal text-muted-foreground">v{artifact.version}</span>
+            <span className="mt-1 block truncate pl-6 text-xs font-normal text-muted-foreground">
+              {artifact.body.split('\n').find(line => line.trim() && line.replace(/^#+\s*/, '').trim() !== artifact.title)?.replace(/^#+\s*/, '')}
+            </span>
           </summary>
           {artifact.path && <code className="break-all text-xs text-muted-foreground">{artifact.path}</code>}
           <article className="prose prose-sm mt-3 max-w-none break-words dark:prose-invert">
@@ -138,10 +218,21 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
       <details className="border-t pt-3">
         <summary className="cursor-pointer font-medium">{t('activity')}</summary>
         <div className="space-y-3 py-3 text-sm">
-          <TaskTranscript messages={detail.messages} />
+          <ol className="space-y-3 border-l border-border pl-4">
+            {activity.map(message => <li key={message.id} className="relative whitespace-pre-wrap break-words leading-relaxed">
+              <span className="absolute -left-[1.2rem] top-2 h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                {t(message.role === 'user' ? 'settings:mcp.scope.user' : 'title')}
+              </span>
+              {message.role === 'question' ? <Link className="text-primary hover:underline" to={'/assistant#assistant-event-' + message.id}>
+                <MessageCircle aria-hidden="true" size={14} className="mr-1 inline" />{message.body}
+              </Link> : message.body}
+            </li>)}
+          </ol>
+          {runs.length > 0 && <h4 className="flex items-center gap-2 font-medium"><History size={15} />{t('runHistory')}</h4>}
           {runs.map((run) => (
-            <div key={run.id}>
-              {t(runKeys[run.state] ?? run.state, { defaultValue: run.state })} · {assistantProviders[run.provider]} · {run.model || t('defaultModel')}
+            <details key={run.id} className="rounded-lg border bg-card px-3 py-2"><summary className="cursor-pointer">
+              {t(runKeys[run.state] ?? run.state, { defaultValue: run.state })} · {assistantProviders[run.provider]}</summary><div className="mt-2 space-x-1 break-words text-muted-foreground">{run.model || t('defaultModel')}
               {run.effort && ' · ' + run.effort} · {t('chat:codex.modes.' + run.permissionMode)}{' '}
               {run.session && (
                 <Link className="underline" to={'/session/' + run.session}>
@@ -149,39 +240,8 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
                 </Link>
               )}{' '}
               {run.error === 'end_requested' ? t('stopping') : run.error}
-            </div>
+            </div></details>
           ))}
-        </div>
-      </details>
-      <details className="border-t pt-3">
-        <summary className="cursor-pointer text-sm text-muted-foreground">{t('common:schedules.more')}</summary>
-        <div className="space-y-3 py-3 text-sm">
-          <ExecutionSelect key={(draft ?? task).provider} value={draft ?? task} change={setDraft} />
-          <label className="grid gap-1 text-sm">
-            {t('workDirectory')}
-            <input className="rounded-lg border bg-background p-2" value={cwd ?? task.cwd}
-              placeholder={t('inheritDirectory')} onChange={event => setCwd(event.target.value)} />
-          </label>
-          {cwd !== undefined && cwd !== task.cwd && (
-            <button className="rounded-lg border px-3 py-2" onClick={() => void change('directory', { cwd })}>{t('saveExecution')}</button>
-          )}
-          {draft && (
-            <button className="rounded-lg border px-3 py-2" onClick={() => void change('execution', draft)}>
-              {t('saveExecution')}
-            </button>
-          )}
-          <div className="flex flex-wrap gap-3">
-            {['waiting', 'running', 'queued'].includes(task.status) && (
-              <button onClick={() => void change('pause')}>{t('pause')}</button>
-            )}
-            {task.status === 'paused' && <button onClick={() => void change('resume')}>{t('resume')}</button>}
-            {!['stopping', 'completed', 'stopped'].includes(task.status) && (
-              <button onClick={() => void change('stop')}>{t('stop')}</button>
-            )}
-            {!['stopping', 'completed'].includes(task.status) && (
-              <button onClick={() => void change('end')}>{t('end')}</button>
-            )}
-          </div>
         </div>
       </details>
       {error && <p role="alert">{error}</p>}
@@ -245,19 +305,21 @@ function AssistantTasks() {
   const [detail, setDetail] = useState<AgentDetail>();
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
-  // Remember the selected list scope while polling updates.
-  const [scope, setScope] = useState('all');
+  // Keep the reader's history group open after returning from task details.
+  const [showClosed, setShowClosed] = useState<boolean>();
   const ticket = useRef(0);
   const refresh = useCallback(async () => {
     const seq = ++ticket.current;
     try {
-      const [items, current] = await Promise.all([
-        assistantApi<AgentTask[]>('/tasks'),
-        id ? assistantApi<AgentDetail>('/tasks/' + id) : undefined,
-      ]);
-      if (ticket.current !== seq) return;
-      setTasks(items);
-      setDetail(current);
+      if (id) {
+        const current = await assistantApi<AgentDetail>('/tasks/' + id);
+        if (ticket.current !== seq) return;
+        setDetail(current);
+      } else {
+        const items = await assistantApi<AgentTask[]>('/tasks');
+        if (ticket.current !== seq) return;
+        setTasks(items);
+      }
       setLoaded(true);
       setError('');
     } catch (err) {
@@ -278,42 +340,20 @@ function AssistantTasks() {
       window.removeEventListener('focus', visible);
     };
   }, [refresh]);
-  const visibleTasks = tasks.filter(task => {
-    if (scope === 'all') return true;
-    const closed = task.status === 'completed' || task.status === 'stopped';
-    if (scope === 'closed') return closed;
-    if (scope === 'waiting') return Boolean(task.question) && !closed;
-    return !closed && !task.question;
-  });
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-3xl space-y-4 px-4 py-5">
+    <div className="flex-1 overflow-y-auto bg-muted/30">
+      <div className="mx-auto max-w-3xl space-y-5 px-4 py-5 sm:px-6 sm:py-7">
         {error && (
           <p role="alert" className="text-destructive">
             {error}
           </p>
         )}
         {!loaded ? (
-          <p role="status">{t('common:status.loading')}</p>
+          !error && <p role="status">{t('common:status.loading')}</p>
         ) : id ? (
           detail && <TaskView key={id} detail={detail} refresh={refresh} />
         ) : (
-          <>
-            <nav className="flex flex-wrap gap-1" aria-label={t('common:tabs.tasks')}>
-              {(['all', 'active', 'waiting', 'closed'] as const).map((value, index) => (
-                <button key={value} type="button" aria-pressed={scope === value} onClick={() => setScope(value)}
-                  className={'rounded-md px-3 py-1.5 text-sm ' + (scope === value ? 'bg-muted font-medium' : 'text-muted-foreground')}>
-                  {t(['common:schedules.filters.all', 'inProgress', 'waiting', 'closedTasks'][index])}
-                </button>
-              ))}
-            </nav>
-            <div className="divide-y rounded-lg border bg-card">
-            {!visibleTasks.length && <p className="text-muted-foreground">{t('empty')}</p>}
-            {visibleTasks.map((task) => (
-              <TaskLink key={task.id} task={task} />
-            ))}
-            </div>
-          </>
+          <TaskList tasks={tasks} showClosed={showClosed} setShowClosed={setShowClosed} />
         )}
       </div>
     </div>

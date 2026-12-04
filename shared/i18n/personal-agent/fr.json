@@ -109,5 +109,10 @@
   "requirements": "Consignes de la tâche",
   "activity": "Activité",
   "inProgress": "En cours",
-  "closedTasks": "Terminées"
+  "closedTasks": "Terminées",
+  "attentionTasks": "À suivre",
+  "latestUpdate": "Dernière mise à jour",
+  "replyInChat": "Répondre dans la conversation",
+  "runHistory": "Historique des exécutions",
+  "taskManagement": "Gestion de la tâche"
 }

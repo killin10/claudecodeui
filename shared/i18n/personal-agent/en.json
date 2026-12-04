@@ -109,5 +109,10 @@
   "requirements": "Task requirements",
   "activity": "Activity",
   "inProgress": "In progress",
-  "closedTasks": "Closed"
+  "closedTasks": "Closed",
+  "attentionTasks": "Needs attention",
+  "latestUpdate": "Latest update",
+  "replyInChat": "Reply in conversation",
+  "runHistory": "Run history",
+  "taskManagement": "Task management"
 }

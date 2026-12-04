@@ -109,5 +109,10 @@
   "requirements": "Požadavky úlohy",
   "activity": "Průběh",
   "inProgress": "Probíhá",
-  "closedTasks": "Uzavřené"
+  "closedTasks": "Uzavřené",
+  "attentionTasks": "Vyžaduje pozornost",
+  "latestUpdate": "Poslední aktualizace",
+  "replyInChat": "Odpovědět v konverzaci",
+  "runHistory": "Historie spuštění",
+  "taskManagement": "Správa úlohy"
 }

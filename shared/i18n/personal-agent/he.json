@@ -109,5 +109,10 @@
   "requirements": "דרישות המשימה",
   "activity": "פעילות",
   "inProgress": "בביצוע",
-  "closedTasks": "הסתיימו"
+  "closedTasks": "הסתיימו",
+  "attentionTasks": "דורש תשומת לב",
+  "latestUpdate": "עדכון אחרון",
+  "replyInChat": "מענה בשיחה",
+  "runHistory": "היסטוריית הרצות",
+  "taskManagement": "ניהול משימה"
 }
