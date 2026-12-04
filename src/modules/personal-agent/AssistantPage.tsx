@@ -79,7 +79,8 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
   const { task, artifacts, runs } = detail;
   const [error, setError] = useState('');
   const [draft, setDraft] = useState<AgentExecution>();
-  async function change(action: string, selection?: AgentExecution) {
+  const [cwd, setCwd] = useState<string>();
+  async function change(action: string, selection?: AgentExecution | { cwd: string }) {
     try {
       await assistantApi('/tasks/' + task.id + '/commands', {
         requestId: createClientToken(),
@@ -88,6 +89,7 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
         ...selection,
       });
       if (selection) setDraft(undefined);
+      if (action === 'directory') setCwd(undefined);
       setError('');
     } catch (err) {
       setError((err as Error).message);
@@ -104,6 +106,7 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
           <summary className="cursor-pointer font-medium">
             {artifact.title} · v{artifact.version}
           </summary>
+          {artifact.path && <code className="break-all text-xs text-muted-foreground">{artifact.path}</code>}
           <article className="prose prose-sm mt-3 max-w-none break-words dark:prose-invert">
             <ReactMarkdown skipHtml disallowedElements={['img']}>
               {artifact.body}
@@ -117,6 +120,14 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
           <p>{task.requirement}</p>
           <p>{task.criteria}</p>
           <ExecutionSelect key={(draft ?? task).provider} value={draft ?? task} change={setDraft} />
+          <label className="grid gap-1 text-sm">
+            {t('workDirectory')}
+            <input className="rounded-lg border bg-background p-2" value={cwd ?? task.cwd}
+              placeholder={t('inheritDirectory')} onChange={event => setCwd(event.target.value)} />
+          </label>
+          {cwd !== undefined && cwd !== task.cwd && (
+            <button className="rounded-lg border px-3 py-2" onClick={() => void change('directory', { cwd })}>{t('saveExecution')}</button>
+          )}
           {draft && (
             <button className="rounded-lg border px-3 py-2" onClick={() => void change('execution', draft)}>
               {t('saveExecution')}

@@ -1,9 +1,10 @@
-import { BookOpen, Brain, ContactRound, Save, SlidersHorizontal, UserRound, type LucideIcon } from 'lucide-react';
+import { FolderOpen, BookOpen, Brain, ContactRound, Save, SlidersHorizontal, UserRound, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
 import { Button, SettingsCard, SettingsRow } from '@/shared/ui';
 import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
+import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import type { ProviderModelsDefinition } from '@/shared/types';
@@ -261,6 +262,9 @@ export function AssistantSettings() {
         <PreferenceSection title={t('defaults')} description={t('defaultsHint')} icon={SlidersHorizontal}
           accent="bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
           <ExecutionSelect key={draft.provider} value={draft} change={edit} compact={false} />
+        </PreferenceSection>
+        <PreferenceSection title={t('workDirectory')} icon={FolderOpen} accent="bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+          <WorkspaceDirectory />
         </PreferenceSection>
         <PreferenceSection title={t('personalization')} icon={UserRound}
           accent="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">
