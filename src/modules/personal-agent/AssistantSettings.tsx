@@ -140,6 +140,12 @@ export function ExecutionSelect({
   );
 }
 
+const PERSONAL_FIELDS = [
+  { key: 'instructions', icon: BookOpen },
+  { key: 'profile', icon: ContactRound },
+  { key: 'memory', icon: Brain },
+] as const;
+
 function PreferenceSection({ title, description, icon: Icon, accent, children }: {
   title: string;
   description?: string;
@@ -154,7 +160,7 @@ function PreferenceSection({ title, description, icon: Icon, accent, children }:
           <Icon size={18} aria-hidden="true" />
         </span>
         <div className="min-w-0">
-          <h3 className="text-base font-semibold text-foreground">{title}</h3>
+          <h3 className="text-base font-semibold normal-case text-foreground">{title}</h3>
           {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
         </div>
       </div>
@@ -235,40 +241,24 @@ export function AssistantSettings() {
           accent="bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
           <ExecutionSelect key={draft.provider} value={draft} change={edit} compact={false} />
         </PreferenceSection>
-        <PreferenceSection title={t('instructions')} icon={BookOpen}
-          accent="bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
-          <div className="p-4 sm:px-5">
-            <textarea
-              aria-label={t('instructions')}
-              className={FIELD_STYLE + ' resize-y bg-background placeholder:text-muted-foreground'}
-              rows={3}
-              placeholder={t('instructionsHint')}
-              value={draft.instructions}
-              onChange={(event) => edit({ instructions: event.target.value })}
-            />
-          </div>
-        </PreferenceSection>
         <PreferenceSection title={t('personalization')} icon={UserRound}
           accent="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">
-          <div className="grid gap-4 p-4 sm:grid-cols-2 sm:px-5">
-            {(['profile', 'memory'] as const).map((key) => {
-              const Icon = key === 'profile' ? ContactRound : Brain;
-              return (
-                <label key={key} className="min-w-0 space-y-2">
-                  <span className="flex items-center gap-2 text-sm font-medium">
-                    <Icon size={16} className="text-muted-foreground" aria-hidden="true" />
-                    {t(key)}
-                  </span>
-                  <textarea
-                    className={FIELD_STYLE + ' resize-y bg-background placeholder:text-muted-foreground'}
-                    rows={3}
-                    placeholder={t(key + 'Hint')}
-                    value={draft[key]}
-                    onChange={(event) => edit({ [key]: event.target.value })}
-                  />
-                </label>
-              );
-            })}
+          <div className="grid grid-cols-1 gap-4 p-4 sm:px-5">
+            {PERSONAL_FIELDS.map(({ key, icon: Icon }) => (
+              <label key={key} className="min-w-0 space-y-2">
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <Icon size={16} className="text-muted-foreground" aria-hidden="true" />
+                  {t(key)}
+                </span>
+                <textarea
+                  className={FIELD_STYLE + ' resize-y bg-background placeholder:text-muted-foreground'}
+                  rows={3}
+                  placeholder={t(key + 'Hint')}
+                  value={draft[key]}
+                  onChange={(event) => edit({ [key]: event.target.value })}
+                />
+              </label>
+            ))}
           </div>
         </PreferenceSection>
         <div className="flex flex-wrap items-center justify-end gap-3 pb-2">
