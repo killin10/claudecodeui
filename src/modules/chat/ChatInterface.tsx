@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
+import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
+import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { useTaskEvents } from '@/modules/personal-agent';
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
@@ -77,6 +79,7 @@ function ChatInterface({
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
   const { t } = useTranslation('chat');
+  const assistant = useContext(AssistantExecutionContext);
   const processingSessions = useProcessingSessions();
   const {
     markSessionProcessing: onSessionProcessing,
@@ -474,16 +477,18 @@ function ChatInterface({
       .catch((error) => console.error('Error changing the model:', error));
   }, [selectProviderModel]);
   const handleSelectComposerModel = useCallback((model: string) => {
+    if (assistant) return assistant.updateDefaults({ model });
     pickProviderModel(provider, model);
-  }, [pickProviderModel, provider]);
+  }, [assistant, pickProviderModel, provider]);
 
   const handleSelectComposerEffort = useCallback(async (effort: string) => {
+    if (assistant) return assistant.updateDefaults({ effort: effort === DEFAULT_EFFORT_VALUE ? '' : effort });
     try {
       await selectProviderEffort(provider, effort);
     } catch (error) {
       console.error('Error changing the active session reasoning effort:', error);
     }
-  }, [provider, selectProviderEffort]);
+  }, [assistant, provider, selectProviderEffort]);
 
   // Mirrors ChatComposer's own visibility check so the message pane can
   // reserve enough bottom space to keep the floating status tab from

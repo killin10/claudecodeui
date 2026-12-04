@@ -1,7 +1,5 @@
-import { Link } from 'react-router-dom';
-import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
 import { useTranslation } from 'react-i18next';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -224,7 +222,6 @@ export default function ChatComposer({
   sendByCtrlEnter,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
-  const assistant = useContext(AssistantExecutionContext);
   const fileDropdownRef = useRef<HTMLDivElement | null>(null);
   const selectedFileRef = useRef<HTMLDivElement | null>(null);
   const commandMenuPosition = useMemo(() => {
@@ -558,35 +555,21 @@ export default function ChatComposer({
               onSchedule={onScheduleMessage}
             />
 
-            {assistant ? (
-              <Link to="/assistant/settings" title={t('assistant:changeDefaults')}
-                className="max-w-32 truncate text-xs text-muted-foreground hover:underline sm:max-w-64">
-                {providerLabel} · {assistant.model}{assistant.effort && ' · ' + assistant.effort}
-              </Link>
-            ) : (
-              <ComposerModelMenu
-                effort={effort}
-                effortOptions={availableEffortOptions}
-                onSelectEffort={onSelectEffort}
-                model={model}
-                modelOptions={availableModelOptions}
-                onSelectModel={onSelectModel}
-                modelsLoading={modelsLoading}
-              />
-            )}
-
-            {assistant ? (
-              <Link to="/assistant/settings" className="text-xs text-muted-foreground hover:underline" title={t('codex.permissionMode')}>
-                {t('codex.modes.' + assistant.permissionMode)}
-              </Link>
-            ) : (
-              <ComposerPermissionMenu
-                permissionMode={permissionMode}
-                permissionModes={availablePermissionModes}
-                onSelectPermissionMode={onSelectPermissionMode}
-                providerLabel={providerLabel}
-              />
-            )}
+            <ComposerModelMenu
+              effort={effort}
+              effortOptions={availableEffortOptions}
+              onSelectEffort={onSelectEffort}
+              model={model}
+              modelOptions={availableModelOptions}
+              onSelectModel={onSelectModel}
+              modelsLoading={modelsLoading}
+            />
+            <ComposerPermissionMenu
+              permissionMode={permissionMode}
+              permissionModes={availablePermissionModes}
+              onSelectPermissionMode={onSelectPermissionMode}
+              providerLabel={providerLabel}
+            />
 
             {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
               // The caret-trigger menu only replaces the plain button when there is

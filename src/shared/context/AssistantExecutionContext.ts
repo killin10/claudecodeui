@@ -2,5 +2,10 @@ import { createContext } from 'react';
 
 import type { AgentExecution } from '@shared/personal-agent';
 
-/** The embedded chat composer links its effective configuration back to the assistant's settings tab. */
-export const AssistantExecutionContext = createContext<(AgentExecution & { initialTitle?: string }) | undefined>(undefined);
+type AssistantComposerExecution = AgentExecution & {
+  initialTitle?: string;
+  updateDefaults: (patch: Partial<Pick<AgentExecution, 'model' | 'effort' | 'permissionMode'>>) => void;
+};
+
+/** Allows the embedded chat to display and change the assistant's execution defaults. */
+export const AssistantExecutionContext = createContext<AssistantComposerExecution | undefined>(undefined);

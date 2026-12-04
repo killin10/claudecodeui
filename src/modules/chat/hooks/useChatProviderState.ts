@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
 import { useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
 import { api } from '@/shared/api';
 import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, ProviderCapabilities, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
@@ -156,6 +157,7 @@ export function useChatProviderState({
   newSessionTrigger,
   currentSessionId = null,
 }: UseChatProviderStateArgs) {
+  const assistant = useContext(AssistantExecutionContext);
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
   // Preserve an explicit draft choice through preference/capability hydration,
   // without treating another conversation's last choice as this one's default.
@@ -742,7 +744,15 @@ export function useChatProviderState({
     getPermissionModesForProvider,
   ]);
 
+  const effectivePermissionMode = assistant
+    ? resolvePermissionModeForProvider(assistant.provider, assistant.permissionMode)
+    : permissionMode;
+
   const selectPermissionMode = useCallback((nextMode: PermissionMode) => {
+    if (assistant) {
+      assistant.updateDefaults({ permissionMode: nextMode });
+      return;
+    }
     markExplicit();
     if (provider === 'codex') {
       setCodexPermissionChoice({ scope: permissionScope, mode: nextMode });
@@ -822,15 +832,16 @@ export function useChatProviderState({
           if (permissionPickRef.current.get(target.sessionId) === pick) permissionPickRef.current.delete(target.sessionId);
         }),
     );
-  }, [clearProjectSelectionField, isComposerTarget, provider, trackSessionSave, markExplicit, permissionScope]);
+  }, [assistant, clearProjectSelectionField, isComposerTarget, provider, trackSessionSave, markExplicit, permissionScope]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(provider);
 
-    const currentIndex = modes.indexOf(permissionMode);
+    if (!modes.length) return;
+    const currentIndex = modes.indexOf(effectivePermissionMode);
     const nextIndex = (currentIndex + 1) % modes.length;
     selectPermissionMode(modes[nextIndex]);
-  }, [permissionMode, provider, getPermissionModesForProvider, selectPermissionMode]);
+  }, [effectivePermissionMode, provider, getPermissionModesForProvider, selectPermissionMode]);
 
 
   useEffect(() => {
@@ -1057,7 +1068,7 @@ export function useChatProviderState({
   // The open session's model wins over the per-provider default, so switching
   // sessions shows (and sends) what each session actually runs with. What it
   // has not recorded comes from the project's latest session.
-  const currentProviderModel = sessionModel ?? projectModel ?? providerModels[provider];
+  const currentProviderModel = assistant?.model ?? sessionModel ?? projectModel ?? providerModels[provider];
   const displayedProviderModels = useMemo(() => (
     projectModel ? { ...providerModels, [provider]: projectModel } : providerModels
   ), [projectModel, provider, providerModels]);
@@ -1282,11 +1293,11 @@ export function useChatProviderState({
     // The empty state reads this record, so it must show the model that is sent.
     providerModels: displayedProviderModels,
     setStoredProviderModel,
-    currentProviderEffort,
+    currentProviderEffort: assistant ? assistant.effort || DEFAULT_EFFORT_VALUE : currentProviderEffort,
     currentProviderEffortOptions,
     currentProviderModel,
     currentProviderModelOptions,
-    permissionMode,
+    permissionMode: effectivePermissionMode,
     permissionModeExplicit,
     pendingPermissionRequests,
     setPendingPermissionRequests,

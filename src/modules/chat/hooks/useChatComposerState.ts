@@ -1792,7 +1792,7 @@ export function useChatComposerState({
         return;
       }
 
-      if (event.key === 'Tab' && !assistant && !showFileDropdown && !showCommandMenu) {
+      if (event.key === 'Tab' && !showFileDropdown && !showCommandMenu) {
         event.preventDefault();
         cyclePermissionMode();
         return;
@@ -1818,7 +1818,6 @@ export function useChatComposerState({
       }
     },
     [
-      assistant,
       askSideQuestionAndClear,
       cyclePermissionMode,
       handleCommandMenuKeyDown,
