@@ -6,6 +6,7 @@ import { sessionControlService, submissionDispatcher } from '@/modules/session-c
 
 import type { AgentRun } from '../../../shared/personal-agent.js';
 
+import { processTaskDeletions } from './agent-deletion.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError } from './agent-i18n.js';
 import { ensureBindingSession } from './agent-session.js';
@@ -132,6 +133,7 @@ async function processRun(run: AgentRun) {
 
 function tick() {
   agentWorkspace.tick();
+  void processTaskDeletions();
   const background = db().prepare(`SELECT 1 FROM agent_tasks t WHERE t.status='running' AND EXISTS (
     SELECT 1 FROM agent_runs r WHERE r.task=t.id AND r.provider='opencode' AND r.state='succeeded'
     AND json_extract(r.input,'$.reporting')='tools' AND r.rowid=(SELECT max(rowid) FROM agent_runs WHERE task=t.id)) LIMIT 1`).get();

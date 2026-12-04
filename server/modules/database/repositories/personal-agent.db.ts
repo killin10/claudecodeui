@@ -54,7 +54,22 @@ CREATE TABLE IF NOT EXISTS agent_commands (
 export function initializePersonalAgent(db: Database) {
   db.transaction(() => {
     db.exec(PERSONAL_AGENT_SCHEMA);
+    const taskColumns = db.pragma('table_info(agent_tasks)') as { name: string }[];
+    if (!taskColumns.some(column => column.name === 'deletion')) {
+      db.exec('ALTER TABLE agent_tasks ADD COLUMN deletion INTEGER NOT NULL DEFAULT 0');
+      // Previously created Codex threads keep their original dynamic tool schemas.
+      const existing = db.pragma('table_info(agent_bindings)') as { name: string }[];
+      if (existing.some(column => column.name === 'legacyTools'))
+        db.exec("UPDATE agent_bindings SET legacyTools=1 WHERE provider='codex' AND session<>''");
+    }
+    db.exec(`CREATE TABLE IF NOT EXISTS agent_output_files (
+      task TEXT NOT NULL REFERENCES agent_tasks(id), run TEXT NOT NULL, path TEXT NOT NULL,
+      change TEXT NOT NULL, PRIMARY KEY(task,run,path)
+    )`);
     const messageColumns = db.pragma('table_info(agent_messages)') as { name: string }[];
+    if (!messageColumns.some(column => column.name === 'eventProvider')) {
+      db.exec("ALTER TABLE agent_messages ADD COLUMN eventProvider TEXT; ALTER TABLE agent_messages ADD COLUMN eventModel TEXT; ALTER TABLE agent_messages ADD COLUMN filesReported INTEGER;");
+    }
     if (!messageColumns.some(column => column.name === 'eventRun')) {
       db.exec(`ALTER TABLE agent_messages ADD COLUMN eventRun TEXT NOT NULL DEFAULT '';
         ALTER TABLE agent_messages ADD COLUMN eventTime INTEGER NOT NULL DEFAULT 0;

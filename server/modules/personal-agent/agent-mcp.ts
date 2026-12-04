@@ -59,6 +59,9 @@ const tools = [
     { query: text, status: text, since: text, until: text },
     [],
   ),
+  tool('delete_task', 'Stop and remove the identified task only on explicit user request. Keep all files and artifacts. Returns a pending deletion receipt.', {
+    taskId: text, revision: { type: 'integer' },
+  }),
   tool('get_task', 'Read task progress, pending question, revision and available artifact IDs.', {
     taskId: text,
   }),
@@ -90,6 +93,9 @@ const tools = [
 const reportFields = {
   eventKey: { type: 'string', description: 'Stable identifier for this occurrence. Reuse it when retrying.' },
   summary: text,
+  files: { type: 'array', description: 'Known delivered files. Use absolute paths of files actually created or modified.', items: {
+    type: 'object', properties: { path: text, change: { type: 'string', enum: ['created','modified'] } }, required: ['path','change'],
+  } },
   artifacts: { type: 'array', items: { type: 'object', properties: { title: text, body: text }, required: ['title','body'] } },
 };
 const taskTools = [
@@ -105,7 +111,7 @@ function report(run: AgentRun, name: string, args: Record<string, unknown>) {
   const id = createHash('sha256').update(JSON.stringify([run.binding, args.eventKey ? null : run.id, name, key])).digest('hex');
   return command(run.owner, 'report:' + id, args, () => {
     const task = agentService.task(run.owner, run.task);
-    if (task.status !== 'running') throw new Error('This task is no longer running. Read its current state.');
+    if (task.deletion || task.status !== 'running') throw new Error('This task is no longer running. Read its current state.');
     if (name === 'notify_user') return { eventId: recordTaskEvent(run, 'progress', message) };
     const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
     return reportResult(run, id, { ...args, artifacts: args.artifacts ?? [],
@@ -150,6 +156,12 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
     );
   }
   const id = bounded(args.taskId, 'taskId', 80);
+  if (name === 'delete_task') {
+    return command(owner, run.id + ':delete:' + id, args, () => {
+      agentService.change(owner, id, { action: 'delete', revision: args.revision });
+      return { taskId: id, deletion: 'pending' };
+    });
+  }
   if (name === 'reply_to_task') {
     // A newly assigned task can only receive a follow-up from a later user message.
     const quote = referencedEvent(owner, JSON.parse(run.input).request);

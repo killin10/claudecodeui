@@ -94,7 +94,7 @@ function settings(owner: number): AgentSettings {
 }
 
 function task(owner: number, id: string): AgentTask {
-  const row = db().prepare('SELECT * FROM agent_tasks WHERE id=? AND owner=?').get(id, owner) as
+  const row = db().prepare('SELECT * FROM agent_tasks WHERE id=? AND owner=? AND deletion<>2').get(id, owner) as
     | AgentTask
     | undefined;
   return row ?? invalid('taskMissing', 404);
@@ -192,7 +192,7 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
   };
   return db()
     .prepare(
-      `SELECT * FROM agent_tasks WHERE owner=? AND instr(lower(title),lower(?))>0 AND (?='' OR status=?)
+      `SELECT * FROM agent_tasks WHERE owner=? AND deletion<>2 AND instr(lower(title),lower(?))>0 AND (?='' OR status=?)
       AND updated BETWEEN ? AND ? ORDER BY updated DESC,rowid DESC LIMIT ? OFFSET ?`,
     )
     .all(
@@ -212,8 +212,9 @@ function detail(owner: number, id: string): AgentDetail {
   const artifacts = db()
     .prepare('SELECT id,version,title,body FROM agent_artifacts WHERE task=? ORDER BY version DESC')
     .all(id) as AgentArtifact[];
-  if (workspacePath(owner)) {
-    for (const artifact of artifacts) artifact.path = '.cloudcli-assistant/artifacts/' + id + '/' + artifact.version + '.md';
+  const directory = workspacePath(owner);
+  if (directory) {
+    for (const artifact of artifacts) artifact.path = path.join(directory, '.cloudcli-assistant', 'artifacts', id, artifact.version + '.md');
   }
   const runs = db()
     .prepare(
@@ -226,7 +227,8 @@ function detail(owner: number, id: string): AgentDetail {
   const questions = db().prepare(`SELECT id,task,role,body,card FROM agent_messages
     WHERE owner=? AND card=? AND role='question' AND eventTime>0 ORDER BY id DESC LIMIT 200`)
     .all(owner, id) as AgentMessage[];
-  return { conversationEvent: event?.id, task: item, messages: messages(owner, id), questions, artifacts, runs };
+  const files = db().prepare('SELECT path,change FROM agent_output_files WHERE task=? ORDER BY rowid DESC').all(id) as AgentDetail['files'];
+  return { files, conversationEvent: event?.id, task: item, messages: messages(owner, id), questions, artifacts, runs };
 }
 
 function checkRevision(owner: number, id: string, revision: unknown) {
@@ -304,7 +306,7 @@ export const agentService = {
   },
   reply(owner: number, id: string, input: Record<string, unknown>) {
     const item = checkRevision(owner, id, input.revision);
-    if (['completed', 'stopped', 'stopping'].includes(item.status))
+    if (item.deletion || ['completed', 'stopped', 'stopping'].includes(item.status))
       invalid('taskClosed', 409);
     if (input.questionId && input.questionId !== item.questionId)
       invalid('alreadyAnswered', 409);
@@ -330,7 +332,13 @@ export const agentService = {
   },
   change(owner: number, id: string, input: Record<string, unknown>) {
     const item = checkRevision(owner, id, input.revision);
-    if (item.status === 'stopping') invalid('waitStop', 409);
+    if (input.action === 'delete') {
+      db().prepare("UPDATE agent_runs SET state='cancelled' WHERE task=? AND state='queued'").run(id);
+      db().prepare("UPDATE agent_tasks SET deletion=1,status='stopping',revision=revision+1,updated=? WHERE id=?")
+        .run(Date.now(), id);
+      return task(owner, id);
+    }
+    if (item.deletion || item.status === 'stopping') invalid('waitStop', 409);
     const action = input.action;
     if (action === 'directory') {
       db().prepare('UPDATE agent_tasks SET cwd=?,revision=revision+1,updated=? WHERE id=?')

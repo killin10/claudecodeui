@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import { assistantStrings, getConnection } from '@/modules/database/index.js';
@@ -84,6 +85,16 @@ function archive(run: AgentRun, result: ReturnType<typeof legacyResult>): { stat
 export function reportResult(origin: AgentRun, reportId: string, result: Record<string, unknown>) {
   const run = { ...origin, id: origin.id + ':' + reportId };
   const { status, summary, question } = archive(run, result);
+  if (result.files !== undefined) {
+    if (!Array.isArray(result.files) || result.files.length > 100) throw new AssistantError('invalidResult');
+    for (const file of result.files) {
+      const location = bounded(file?.path, 'path', 4096);
+      if (!path.isAbsolute(location) || !['created','modified'].includes(file.change))
+        throw new AssistantError('invalidResult');
+      db().prepare('INSERT OR REPLACE INTO agent_output_files VALUES (?,?,?,?)')
+        .run(run.task, run.id, location, file.change);
+    }
+  }
   db().prepare('UPDATE agent_runs SET reported=1 WHERE id=?').run(origin.id);
   const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
   const next = queued ? 'queued' : status;
@@ -92,6 +103,7 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
   if (queued && !question) return { eventId: recordTaskEvent(run, 'progress', summary), status: next };
   agentService.addMessage(run.owner, run.task, 'assistant', summary);
   const eventId = recordTaskEvent(run, question ? 'question' : 'delivery', question || summary);
+  if (Array.isArray(result.files)) db().prepare('UPDATE agent_messages SET filesReported=1 WHERE id=?').run(eventId);
   return { eventId, status: next };
 }
 
@@ -109,6 +121,11 @@ export function settle(run: AgentRun, state: string, output: string) {
       return;
     }
     const current = agentService.task(run.owner, run.task);
+    if (current.deletion) {
+      if (state === 'interrupted' || state === 'failed')
+        db().prepare("UPDATE agent_tasks SET deletion=0,status='interrupted',summary=?,revision=revision+1 WHERE id=?").run(output, run.task);
+      return;
+    }
     const reported = db().prepare('SELECT reported FROM agent_runs WHERE id=?').get(run.id) as { reported: number };
     if (reported.reported && current.status !== 'stopping') return;
     let status: AgentStatus = state === 'interrupted' ? 'interrupted' : 'failed';

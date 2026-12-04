@@ -216,7 +216,7 @@ async function snapshot(row: Workspace, root: string, initialize: boolean) {
     version: 1,
     settings: agentService.settings(row.owner),
     messages: db.prepare('SELECT * FROM agent_messages WHERE owner=? ORDER BY id').all(row.owner),
-    tasks: db.prepare('SELECT * FROM agent_tasks WHERE owner=?').all(row.owner),
+    tasks: db.prepare('SELECT * FROM agent_tasks WHERE owner=? AND deletion<>2').all(row.owner),
     resources: db.prepare('SELECT * FROM agent_resources WHERE owner=?').all(row.owner) as {
       id: string;
       body: string;
@@ -229,6 +229,7 @@ async function snapshot(row: Workspace, root: string, initialize: boolean) {
         'SELECT id,task,revision,model,input,state,error,provider,effort,permissionMode FROM agent_runs WHERE owner=?',
       )
       .all(row.owner),
+    files: db.prepare('SELECT f.* FROM agent_output_files f JOIN agent_tasks t ON t.id=f.task WHERE t.owner=?').all(row.owner),
     artifacts: db
       .prepare('SELECT a.* FROM agent_artifacts a JOIN agent_tasks t ON t.id=a.task WHERE t.owner=?')
       .all(row.owner) as { id: string; task: string; version: number; body: string }[],
@@ -357,6 +358,25 @@ async function process(row: Workspace) {
 
 /** The worker drains active runs before copying. Durable requests survive service restarts. */
 export const agentWorkspace = {
+  // Before a workspace is selected, historical text artifacts may exist only in SQLite.
+  async preserveTaskArtifacts(owner: number, id: string) {
+    const db = getConnection();
+    const records = db.prepare('SELECT version,body FROM agent_artifacts WHERE task=? ORDER BY version')
+      .all(id) as { version: number; body: string }[];
+    if (!records.length) return;
+    const row = status(owner);
+    if (row.target) throw new AssistantError('workspaceBusy', 409);
+    const binding = db.prepare('SELECT directory FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid LIMIT 1')
+      .get(owner, id) as { directory: string };
+    const root = row.directory || binding.directory;
+    if (!row.directory) await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    const meta = await metadata(root, row.identity, !row.directory);
+    const artifacts = path.join(meta, 'artifacts');
+    await ensureDirectory(artifacts);
+    const directory = path.join(artifacts, id);
+    await ensureDirectory(directory);
+    for (const record of records) await immutableText(path.join(directory, record.version + '.md'), record.body, false);
+  },
   status(owner: number) {
     const { directory, target, error, saved, revision } = status(owner);
     const main = getConnection()

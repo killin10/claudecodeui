@@ -428,3 +428,40 @@ test('a bound task can report after its submission ends and retry a delivered oc
     server.close();
   }
 });
+
+test('deleting a task drains its run and keeps its conversation, reported files and artifact versions', async () => {
+  const { readFile, mkdir } = await import('node:fs/promises');
+  const { reportResult } = await import('../agent-results.js');
+  const { taskEvents } = await import('../agent-events.js');
+  const { processTaskDeletions } = await import('../agent-deletion.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('deletion-owner','unused')").run().lastInsertRowid);
+  const item = agentService.create(owner, execution('test'), {
+    title: 'Draft', requirement: 'Write', criteria: 'Return two versions', requiresApproval: false,
+  });
+  const run = db.prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *").get(item.id) as AgentRun;
+  const binding = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(run.binding) as { directory: string };
+  await mkdir(binding.directory, { recursive: true });
+  const original = path.join(binding.directory, 'draft.txt');
+  await writeFile(original, 'original');
+  const files = [{ path: original, change: 'created' }];
+  const artifacts = ['first', 'second'].map(body => ({ title: 'Draft', body }));
+  reportResult(run, 'draft', { summary: 'Ready', outcome: 'completed', artifacts, files });
+  const revision = agentService.task(owner, item.id).revision;
+  assert.throws(() => agentService.change(1, item.id, { revision, action: 'delete' }));
+  assert.throws(() => agentService.change(owner, item.id, { revision: revision - 1, action: 'delete' }));
+  agentService.change(owner, item.id, { revision, action: 'delete' });
+  await processTaskDeletions();
+  assert.equal(agentService.task(owner, item.id).status, 'stopping');
+  settle(run, 'cancelled', '');
+  await processTaskDeletions();
+  assert.deepEqual(agentService.list(owner), []);
+  assert.throws(() => agentService.detail(owner, item.id));
+  const [event] = taskEvents(owner, 0);
+  assert.equal(event.deleted, 1);
+  assert.deepEqual(event.files, files);
+  assert.deepEqual(await Promise.all(event.artifacts.map(file => readFile(file.path!, 'utf8'))), ['first', 'second']);
+  assert.equal(await readFile(original, 'utf8'), 'original');
+  await processTaskDeletions();
+  assert.equal(taskEvents(owner, 0).length, 1);
+});

@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import fsSync from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -33,8 +35,9 @@ import {
   unwrapJsonStringLiteral,
 } from '@/shared/utils.js';
 
-import { readOpenCodeCompletion } from './opencode-completion.provider.js';
+import { readOpenCodeCompletion, readOpenCodeExecution } from './opencode-completion.provider.js';
 
+const execFileAsync = promisify(execFile);
 const PROVIDER = 'opencode';
 
 /** OpenCode's tool for spawning a subagent; it runs in a child session of the caller. */
@@ -691,5 +694,25 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
     }
 
     return normalized;
+  }
+}
+
+/** Task removal cancels future native wakeups belonging to this task session and verifies quiescence. */
+export async function cancelAssistantAutomations(sessionId: string) {
+  const store = openOpenCodeDatabase();
+  if (!store) throw new Error('OpenCode history store unavailable.');
+  try {
+    if (store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation'").get()) {
+      const pending = store.prepare("SELECT id FROM automation WHERE session_id=? AND status IN ('active','paused')");
+      for (const { id } of pending.all(sessionId) as { id: string }[]) {
+        await execFileAsync('opencode', ['api', '--standalone', 'experimental.automation.delete', '--param', 'automationID=' + id],
+          { timeout: 30000 });
+      }
+      if (pending.get(sessionId)) throw new Error('OpenCode automation cancellation was not confirmed.');
+    }
+    if (readOpenCodeExecution(store, sessionId, 1)?.status === 'running')
+      throw new Error('OpenCode session is still running.');
+  } finally {
+    store.close();
   }
 }

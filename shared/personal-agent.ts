@@ -15,6 +15,7 @@ export type AgentStatus =
   | 'failed'
   | 'interrupted';
 export type AgentTask = AgentExecution & {
+  deletion?: number;
   cwd: string;
   id: string;
   title: string;
@@ -42,7 +43,9 @@ export type AgentRun = AgentExecution & {
   submission: string;
   error: string;
 };
+export type AgentOutputFile = { path: string; change: 'created' | 'modified' };
 export type AgentDetail = {
+  files?: AgentOutputFile[];
   conversationEvent?: number;
   questions?: AgentMessage[];
   task: AgentTask;
@@ -58,5 +61,8 @@ export type AgentDetail = {
 export type AgentTaskEvent = {
   id: number; task: string; title: string; run: string; kind: string; body: string; time: number;
   provider?: AgentExecution['provider'] | null; model?: string | null;
-  artifacts: { id: string; title: string }[];
+  deleted?: number;
+  filesReported?: number;
+  files?: AgentOutputFile[];
+  artifacts: { id: string; title: string; path?: string }[];
 };
