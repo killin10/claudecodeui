@@ -1,10 +1,12 @@
 import express from 'express';
 
 import { providerModelsService } from '@/modules/providers/index.js';
+import { sessionControlService } from '@/modules/session-control/index.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
 
-import { agentService, bounded, command } from './agent.service.js';
-import { openAssistantSession } from './agent-session.js';
+import { agentService, bounded, command, parseExecution } from './agent.service.js';
+import { defaultExecution, openAssistantSession } from './agent-session.js';
 import { getAgentConversation } from './agent-conversation.js';
 import { agentResources } from './agent-resources.js';
 
@@ -27,7 +29,13 @@ export function agentRouter() {
     command(owner(req), 'web:' + bounded(req.body?.requestId, 'requestId', 128), [req.path, req.body], apply);
   router.get(
     '/models',
-    asyncHandler(async (_req, res) => res.json(await providerModelsService.getProviderModels('opencode'))),
+    asyncHandler(async (req, res) => {
+      const { provider } = parseExecution(
+        { provider: req.query.provider },
+        agentService.settings(owner(req)),
+      );
+      res.json(await providerModelsService.getProviderModels(provider));
+    }),
   );
   router.get('/settings', (req, res) => res.json(agentService.settings(owner(req))));
   router.get('/resources', (req, res) => res.json(agentResources.list(owner(req))));
@@ -44,8 +52,21 @@ export function agentRouter() {
         ),
       ),
   );
-  router.post('/settings', (req, res) =>
-    res.json(mutate(req, () => agentService.saveSettings(owner(req), req.body))),
+  router.post(
+    '/settings',
+    asyncHandler(async (req, res) => {
+      const user = owner(req);
+      const selection = parseExecution(req.body, agentService.settings(user));
+      await sessionControlService.validateModel(
+        selection.provider,
+        undefined,
+        selection.model || undefined,
+        selection.effort,
+      );
+      const settings = mutate(req, () => agentService.saveSettings(user, { ...req.body, ...selection }));
+      broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed' }), user);
+      res.json(settings);
+    }),
   );
   router.get('/messages', (req, res) =>
     res.json(
@@ -57,25 +78,21 @@ export function agentRouter() {
       ),
     ),
   );
-  router.post('/session', asyncHandler(async (req, res) => res.json(await openAssistantSession(owner(req)))));
+  router.post(
+    '/session',
+    asyncHandler(async (req, res) => res.json(await openAssistantSession(owner(req)))),
+  );
   router.get('/conversation', (req, res) => res.json(getAgentConversation(owner(req))));
   router.post(
     '/messages',
     asyncHandler(async (req, res) => {
       const user = owner(req);
-      const model =
-        agentService.settings(user).model ||
-        (await providerModelsService.getProviderModels('opencode')).DEFAULT;
+      const selection = await defaultExecution(user);
       return res
         .status(202)
         .json(
           mutate(req, () =>
-            agentService.message(
-              user,
-              bounded(req.body.body, 'body'),
-              bounded(model, 'cloud model', 256),
-              req.body.resourceIds,
-            ),
+            agentService.message(user, bounded(req.body.body, 'body'), selection, req.body.resourceIds),
           ),
         );
     }),
@@ -101,8 +118,24 @@ export function agentRouter() {
   router.post('/tasks/:id/replies', (req, res) =>
     res.status(202).json(mutate(req, () => agentService.reply(owner(req), String(req.params.id), req.body))),
   );
-  router.post('/tasks/:id/commands', (req, res) =>
-    res.json(mutate(req, () => agentService.change(owner(req), String(req.params.id), req.body))),
+  router.post(
+    '/tasks/:id/commands',
+    asyncHandler(async (req, res) => {
+      const user = owner(req);
+      const task = String(req.params.id);
+      let input = req.body;
+      if (['model', 'execution'].includes(req.body.action)) {
+        const selection = parseExecution(req.body, agentService.task(user, task));
+        const model = await sessionControlService.validateModel(
+          selection.provider,
+          undefined,
+          selection.model || undefined,
+          selection.effort,
+        );
+        input = { ...input, ...selection, model };
+      }
+      res.json(mutate(req, () => agentService.change(user, task, input)));
+    }),
   );
   return router;
 }

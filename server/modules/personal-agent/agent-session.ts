@@ -7,6 +7,8 @@ import { createSubmissionResult, sessionControlService } from '@/modules/session
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeWriter, SessionSubmission } from '@/shared/types.js';
 
+import type { AgentExecution } from '../../../shared/personal-agent.js';
+
 import { agentService } from './agent.service.js';
 import { agentResources } from './agent-resources.js';
 
@@ -14,12 +16,13 @@ import { agentResources } from './agent-resources.js';
 export async function ensureBindingSession(owner: number, id: string) {
   const db = getConnection();
   const binding = db
-    .prepare('SELECT directory,model,session,task FROM agent_bindings WHERE owner=? AND id=?')
-    .get(owner, id) as { directory: string; model: string; session: string; task: string };
+    .prepare('SELECT directory,provider,model,effort,session,task FROM agent_bindings WHERE owner=? AND id=?')
+    .get(owner, id) as AgentExecution & { directory: string; session: string; task: string };
   if (binding.session) return binding.session;
   await mkdir(binding.directory, { recursive: true, mode: 0o700 });
   const created = await sessionControlService.create(owner, {
-    provider: 'opencode',
+    provider: binding.provider,
+    effort: binding.effort || undefined,
     model: binding.model || undefined,
     projectPath: binding.directory,
     title: binding.task ? 'Assistant task' : '我的助理',
@@ -30,12 +33,21 @@ export async function ensureBindingSession(owner: number, id: string) {
   return created.sessionId;
 }
 
-/** Opens the current model binding, including an existing main session from earlier releases. */
+/** Resolve an owner's default model through the selected executor's own catalog. */
+export async function defaultExecution(owner: number): Promise<AgentExecution> {
+  const { provider, model, effort } = agentService.settings(owner);
+  return {
+    provider,
+    effort,
+    model: model || (await providerModelsService.getProviderModels(provider)).DEFAULT,
+  };
+}
+
+/** Opens the current executor binding, including sessions created by earlier releases. */
 export async function openAssistantSession(owner: number) {
-  const model =
-    agentService.settings(owner).model || (await providerModelsService.getProviderModels('opencode')).DEFAULT;
+  const selection = await defaultExecution(owner);
   const id = getConnection().transaction(() => {
-    let key = agentService.binding(owner, '', model);
+    let key = agentService.binding(owner, '', selection);
     const row = getConnection().prepare('SELECT session FROM agent_bindings WHERE id=?').get(key) as {
       session: string;
     };
@@ -44,24 +56,29 @@ export async function openAssistantSession(owner: number) {
       if (
         !session ||
         session.isArchived ||
-        (session.provider_session_id && !openCodeHistoryExists(session.provider_session_id))
+        (session.provider === 'opencode' &&
+          session.provider_session_id &&
+          !openCodeHistoryExists(session.provider_session_id))
       ) {
-        key = agentService.binding(owner, '', model, true);
+        key = agentService.binding(owner, '', selection, true);
       }
     }
     return key;
   })();
-  return { sessionId: await ensureBindingSession(owner, id) };
+  const sessionId = await ensureBindingSession(owner, id);
+  const row = sessionsDb.getSessionById(sessionId);
+  if (row && (row.effort || '') !== selection.effort)
+    sessionsDb.setSessionEffort(sessionId, selection.effort);
+  return { sessionId, execution: selection };
 }
 
 /** Records a native chat turn under the owning assistant and scopes MCP access to its running submission. */
 export async function runAssistantChat(
   sessionId: string,
   owner: number,
-  model: string,
   content: string,
   writer: ProviderRuntimeWriter,
-  run: (writer: ProviderRuntimeWriter) => Promise<void>,
+  run: (writer: ProviderRuntimeWriter, execution: AgentExecution) => Promise<unknown>,
 ) {
   const db = getConnection();
   const submitted = dispatchIdentity.getStore();
@@ -69,24 +86,29 @@ export async function runAssistantChat(
   if (submitted && (existing?.sessionId !== sessionId || existing.state !== 'running')) {
     throw new Error('Invalid assistant submission.');
   }
-  if (
-    existing &&
-    db
-      .prepare("SELECT 1 FROM agent_runs WHERE session=? AND submission=? AND owner=? AND state='active'")
-      .get(sessionId, submitted, owner)
-  )
-    return run(writer);
+  if (existing) {
+    const snapshot = db
+      .prepare(
+        "SELECT provider,model,effort FROM agent_runs WHERE session=? AND submission=? AND owner=? AND state='active'",
+      )
+      .get(sessionId, submitted, owner) as AgentExecution | undefined;
+    if (snapshot) return run(writer, snapshot);
+  }
   const binding = db
-    .prepare("SELECT id FROM agent_bindings WHERE session=? AND owner=? AND task=''")
-    .get(sessionId, owner) as { id: string } | undefined;
+    .prepare("SELECT id,provider,model FROM agent_bindings WHERE session=? AND owner=? AND task=''")
+    .get(sessionId, owner) as (AgentExecution & { id: string }) | undefined;
   if (!binding) throw new Error('This assistant session cannot be used by this account.');
+  const selection = await defaultExecution(owner);
+  if (selection.provider !== binding.provider || selection.model !== binding.model)
+    throw new Error('助理的默认执行器或模型已变更，请重新打开「我的助理」后发送。');
+  const { model, provider, effort } = selection;
   const now = new Date().toISOString();
   const row: SessionSubmission = existing ?? {
     submissionId: randomUUID(),
     sessionId,
     userId: owner,
     content,
-    options: { model },
+    options: { model, effort },
     state: 'running',
     result: [],
     error: null,
@@ -112,8 +134,8 @@ export async function runAssistantChat(
       resources,
     });
     db.prepare(
-      `INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,session,submission,capability)
-      VALUES (?,?,'',?,?,?,?,'active',?,?,?)`,
+      `INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,session,submission,capability,provider,effort)
+      VALUES (?,?,'',?,?,?,?,'active',?,?,?,?,?)`,
     ).run(
       randomUUID(),
       owner,
@@ -124,23 +146,28 @@ export async function runAssistantChat(
       sessionId,
       row.submissionId,
       randomBytes(32).toString('hex'),
+      provider,
+      effort,
     );
   })();
   // The outer dispatcher already tracks queued and scheduled turns.
-  if (existing) return run(writer);
+  if (existing) return run(writer, selection);
   const live = chatRunRegistry.getRun(sessionId);
   const tracker = createSubmissionResult(row, () => false);
   try {
     await dispatchIdentity.run(row.submissionId, () =>
-      run({
-        ...writer,
-        userId: writer.userId,
-        setSessionId: writer.setSessionId?.bind(writer),
-        send(event) {
-          writer.send(event);
-          tracker.observe(event);
+      run(
+        {
+          ...writer,
+          userId: writer.userId,
+          setSessionId: writer.setSessionId?.bind(writer),
+          send(event) {
+            writer.send(event);
+            tracker.observe(event);
+          },
         },
-      }),
+        selection,
+      ),
     );
   } finally {
     tracker.finish(

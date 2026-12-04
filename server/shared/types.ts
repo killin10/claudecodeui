@@ -31,6 +31,7 @@ export type AnyRecord = Record<string, any>;
  * socket is still open before broadcasting.
  */
 export type RealtimeClientConnection = {
+  userId?: string | number | null;
   readyState: number;
   send(data: string): void;
 };

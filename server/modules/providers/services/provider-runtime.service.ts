@@ -1,3 +1,4 @@
+import { assistantWorkspace, sessionsDb } from '@/modules/database/index.js';
 import { errorMessage } from '@/shared/utils.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
@@ -73,14 +74,35 @@ export function createProviderRuntimeService(
     },
   });
 
-  const run = (
+  const run = async (
     providerName: LLMProvider,
     command: string,
     options: AnyRecord,
     writer: ProviderRuntimeWriter,
   ): Promise<unknown> => {
     const provider = dependencies.resolveProvider(providerName);
-    return provider.runtime.run(command, options, writer, createRuntimeContext(provider, options));
+    if (!assistantWorkspace(options.projectPath) && !assistantWorkspace(options.cwd))
+      return provider.runtime.run(command, options, writer, createRuntimeContext(provider, options));
+    const session = options.sessionId && sessionsDb.getSessionById(options.sessionId);
+    if (!session || !assistantWorkspace(session.project_path) || session.provider !== providerName)
+      throw new Error('Assistant session not found.');
+    const { runAssistantChat } = await import('@/modules/personal-agent/index.js');
+    return runAssistantChat(session.session_id, Number(writer.userId), command, writer, (output, selection) => {
+      if (providerName !== selection.provider) throw new Error('Assistant executor changed.');
+      const model = selection.model || session.model;
+      const scoped = {
+        ...options,
+        cwd: session.project_path,
+        projectPath: session.project_path,
+        model,
+        effort: selection.effort || 'default',
+        permissionMode: 'default',
+      };
+      return provider.runtime.run(command, scoped, output, {
+        ...createRuntimeContext(provider, scoped),
+        resolveResumeModel: async () => model || undefined,
+      });
+    });
   };
 
   return {

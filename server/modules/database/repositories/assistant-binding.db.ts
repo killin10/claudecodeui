@@ -15,7 +15,7 @@ export function assistantWorkspace(directory: string | null | undefined) {
   );
 }
 
-/** Only a dispatched run may activate tools for a managed OpenCode session. */
+/** Only a dispatched run may activate tools for a managed assistant session. */
 export function activeAssistantBinding(directory: string, session: string | null) {
   if (!assistantWorkspace(directory)) return null;
   const row = getConnection()

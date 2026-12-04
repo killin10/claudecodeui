@@ -4,16 +4,26 @@ import path from 'node:path';
 import { getConnection, getDatabasePath } from '@/modules/database/index.js';
 import { AppError } from '@/shared/utils.js';
 
+import { assistantProviders } from '../../../shared/personal-agent.js';
 import type {
   AgentArtifact,
   AgentDetail,
+  AgentExecution,
   AgentMessage,
   AgentSettings,
   AgentTask,
 } from '../../../shared/personal-agent.js';
+
 import { agentResources } from './agent-resources.js';
 
-const defaults: AgentSettings = { model: '', instructions: '', profile: '', memory: '' };
+const defaults: AgentSettings = {
+  provider: 'opencode',
+  effort: '',
+  model: '',
+  instructions: '',
+  profile: '',
+  memory: '',
+};
 const db = getConnection;
 
 function invalid(message: string, statusCode = 400): never {
@@ -27,6 +37,25 @@ export function bounded(value: unknown, name: string, max = 50000, optional = fa
     invalid('Invalid ' + name + ' (maximum ' + max + ' characters).');
   }
   return value.trim();
+}
+
+/** Routes and legacy model-only commands share the same executor selection rules. */
+export function parseExecution(input: Record<string, unknown>, previous: AgentExecution): AgentExecution {
+  const provider = input.provider ?? previous.provider;
+  if (typeof provider !== 'string' || !Object.hasOwn(assistantProviders, provider))
+    invalid('Unsupported assistant executor.');
+  const model = bounded(
+    input.model ?? (provider === previous.provider ? previous.model : ''),
+    'model',
+    256,
+    true,
+  );
+  const retained = provider === previous.provider && model === previous.model ? previous.effort : '';
+  return {
+    provider: provider as AgentExecution['provider'],
+    model,
+    effort: bounded(input.effort ?? retained, 'effort', 80, true),
+  };
 }
 
 /** Web commands and MCP calls share durable replay semantics within separate namespaces. */
@@ -53,7 +82,7 @@ function settings(owner: number): AgentSettings {
   const row = db().prepare('SELECT settings FROM agent_settings WHERE owner=?').get(owner) as
     | { settings: string }
     | undefined;
-  return row ? JSON.parse(row.settings) : { ...defaults };
+  return { ...defaults, ...(row && JSON.parse(row.settings)) };
 }
 
 function task(owner: number, id: string): AgentTask {
@@ -81,25 +110,28 @@ function addMessage(owner: number, id: string, role: string, body: string, card 
   );
 }
 
-function binding(owner: number, id: string, model: string, replace = false) {
+function binding(owner: number, id: string, selection: AgentExecution, replace = false) {
   const previous = db()
     .prepare(
-      'SELECT id,model FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
+      'SELECT id,provider,model FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
     )
-    .get(owner, id) as { id: string; model: string } | undefined;
-  if (!replace && previous?.model === model) return previous.id;
+    .get(owner, id) as (AgentExecution & { id: string }) | undefined;
+  if (!replace && previous?.model === selection.model && previous.provider === selection.provider)
+    return previous.id;
   const key = randomUUID();
   const directory = path.join(path.dirname(getDatabasePath()), 'assistant-workspaces', key);
   db()
-    .prepare('INSERT INTO agent_bindings(id,owner,task,model,directory) VALUES (?,?,?,?,?)')
-    .run(key, owner, id, model, directory);
+    .prepare(
+      'INSERT INTO agent_bindings(id,owner,task,model,directory,provider,effort) VALUES (?,?,?,?,?,?,?)',
+    )
+    .run(key, owner, id, selection.model, directory, selection.provider, selection.effort);
   return key;
 }
 
 function schedule(
   owner: number,
   id: string,
-  model: string,
+  selection: AgentExecution,
   revision: number,
   body: string,
   resources: unknown = [],
@@ -118,8 +150,20 @@ function schedule(
     history: messages(owner, id).slice(-16),
   });
   db()
-    .prepare('INSERT INTO agent_runs(id,owner,task,revision,model,input,binding) VALUES (?,?,?,?,?,?,?)')
-    .run(run, owner, id, revision, model, input, binding(owner, id, model));
+    .prepare(
+      'INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,provider,effort) VALUES (?,?,?,?,?,?,?,?,?)',
+    )
+    .run(
+      run,
+      owner,
+      id,
+      revision,
+      selection.model,
+      input,
+      binding(owner, id, selection),
+      selection.provider,
+      selection.effort,
+    );
   return { run };
 }
 
@@ -155,7 +199,7 @@ function detail(owner: number, id: string): AgentDetail {
     .all(id) as AgentArtifact[];
   const runs = db()
     .prepare(
-      'SELECT id,state,model,revision,session,submission,error FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC',
+      'SELECT id,state,provider,model,effort,revision,session,submission,error FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC',
     )
     .all(owner, id) as AgentDetail['runs'];
   return { task: item, messages: messages(owner, id), artifacts, runs };
@@ -176,9 +220,9 @@ export const agentService = {
   detail,
   task,
   addMessage,
-  replaceBinding(run: { owner: number; task: string; model: string; binding: string }) {
+  replaceBinding(run: AgentExecution & { owner: number; task: string; binding: string }) {
     return db().transaction(() => {
-      const fresh = binding(run.owner, run.task, run.model, true);
+      const fresh = binding(run.owner, run.task, run, true);
       db()
         .prepare(
           "UPDATE agent_runs SET binding=?,session='' WHERE binding=? AND submission='' AND state IN ('queued','active')",
@@ -188,20 +232,21 @@ export const agentService = {
     })();
   },
   saveSettings(owner: number, input: Record<string, unknown>) {
+    const previous = settings(owner);
     const value = {
-      model: bounded(input.model, 'model', 256, true),
-      instructions: bounded(input.instructions, 'instructions', 8000, true),
-      profile: bounded(input.profile, 'profile', 8000, true),
-      memory: bounded(input.memory, 'memory', 16000, true),
+      ...parseExecution(input, previous),
+      instructions: bounded(input.instructions ?? previous.instructions, 'instructions', 8000, true),
+      profile: bounded(input.profile ?? previous.profile, 'profile', 8000, true),
+      memory: bounded(input.memory ?? previous.memory, 'memory', 16000, true),
     };
     db().prepare('INSERT OR REPLACE INTO agent_settings VALUES (?,?)').run(owner, JSON.stringify(value));
     return value;
   },
-  message(owner: number, body: string, model: string, resources?: unknown) {
+  message(owner: number, body: string, selection: AgentExecution, resources?: unknown) {
     const message = addMessage(owner, '', 'user', body);
-    return { message, ...schedule(owner, '', model, message, body, resources) };
+    return { message, ...schedule(owner, '', selection, message, body, resources) };
   },
-  create(owner: number, model: string, args: Record<string, unknown>) {
+  create(owner: number, selection: AgentExecution, args: Record<string, unknown>) {
     const id = randomUUID();
     const title = bounded(args.title, 'title', 200);
     const requirement = bounded(args.requirement, 'requirement');
@@ -209,12 +254,23 @@ export const agentService = {
     if (typeof args.requiresApproval !== 'boolean') invalid('Specify requiresApproval.');
     db()
       .prepare(
-        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated) VALUES (?,?,?,?,?,?,?,?)`,
+        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort) VALUES (?,?,?,?,?,?,?,?,?,?)`,
       )
-      .run(id, owner, title, requirement, criteria, Number(args.requiresApproval), model, Date.now());
+      .run(
+        id,
+        owner,
+        title,
+        requirement,
+        criteria,
+        Number(args.requiresApproval),
+        selection.model,
+        Date.now(),
+        selection.provider,
+        selection.effort,
+      );
     addMessage(owner, '', 'assistant', '', id);
     addMessage(owner, id, 'user', requirement);
-    schedule(owner, id, model, 1, requirement, args.resourceIds);
+    schedule(owner, id, selection, 1, requirement, args.resourceIds);
     return task(owner, id);
   },
   reply(owner: number, id: string, input: Record<string, unknown>) {
@@ -238,7 +294,7 @@ export const agentService = {
     return schedule(
       owner,
       id,
-      item.model,
+      item,
       item.revision + 1,
       body,
       input.resourceIds,
@@ -249,11 +305,13 @@ export const agentService = {
     const item = checkRevision(owner, id, input.revision);
     if (item.status === 'stopping') invalid('Wait for the active run to stop.', 409);
     const action = input.action;
-    if (action === 'model') {
-      const model = bounded(input.model, 'model', 256);
+    if (action === 'model' || action === 'execution') {
+      const { provider, model, effort } = parseExecution(input, item);
       db()
-        .prepare('UPDATE agent_tasks SET model=?,revision=revision+1,updated=? WHERE id=?')
-        .run(model, Date.now(), id);
+        .prepare(
+          'UPDATE agent_tasks SET provider=?,model=?,effort=?,revision=revision+1,updated=? WHERE id=?',
+        )
+        .run(provider, model, effort, Date.now(), id);
       return task(owner, id);
     }
     const active = db().prepare("SELECT id FROM agent_runs WHERE task=? AND state='active'").get(id);

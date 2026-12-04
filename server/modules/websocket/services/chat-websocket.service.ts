@@ -966,9 +966,8 @@ export function handleChatConnection(
   dependencies: ChatWebSocketDependencies
 ): void {
   console.log('[INFO] Chat WebSocket connected');
-  connectedClients.add(ws);
-
   const userId = readRequestUserId(request);
+  connectedClients.add(Object.assign(ws, { userId }));
 
   ws.on('message', async (rawMessage) => {
     try {

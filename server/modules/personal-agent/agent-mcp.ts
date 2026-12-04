@@ -1,9 +1,11 @@
 import express from 'express';
 
 import { getConnection } from '@/modules/database/index.js';
+import { sessionControlService } from '@/modules/session-control/index.js';
 
-import type { AgentRun } from '../../../shared/personal-agent.js';
-import { agentService, bounded, command } from './agent.service.js';
+import { assistantProviders, type AgentRun } from '../../../shared/personal-agent.js';
+
+import { agentService, bounded, command, parseExecution } from './agent.service.js';
 
 const text = { type: 'string' };
 function tool(
@@ -27,6 +29,16 @@ const tools = [
       requirement: text,
       criteria: text,
       requiresApproval: { type: 'boolean' },
+      provider: {
+        type: 'string',
+        enum: Object.keys(assistantProviders),
+        description: 'Optional executor explicitly requested by the user. Otherwise inherit the main turn.',
+      },
+      model: { type: 'string', description: 'Optional cloud model explicitly requested for this task.' },
+      effort: {
+        type: 'string',
+        description: 'Optional reasoning effort explicitly requested for this task.',
+      },
       resourceIds: {
         type: 'array',
         items: { type: 'string' },
@@ -69,7 +81,7 @@ const tools = [
   ),
 ];
 
-function invoke(run: AgentRun, name: string, args: Record<string, unknown>) {
+async function invoke(run: AgentRun & { capability: string }, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
   if (name === 'list_tasks') {
     return agentService
@@ -84,8 +96,18 @@ function invoke(run: AgentRun, name: string, args: Record<string, unknown>) {
       }));
   }
   if (name === 'create_task') {
+    const selection = parseExecution(args, run);
+    if (args.provider !== undefined || args.model !== undefined || args.effort !== undefined) {
+      selection.model = await sessionControlService.validateModel(
+        selection.provider,
+        undefined,
+        selection.model || undefined,
+        selection.effort,
+      );
+      if (!liveRun(run.capability)) throw new Error('Assistant turn has ended.');
+    }
     return command(owner, run.id + ':create:' + bounded(args.title, 'title', 200), args, () =>
-      agentService.create(owner, run.model, {
+      agentService.create(owner, selection, {
         ...args,
         resourceIds: args.resourceIds ?? JSON.parse(run.input).resources?.map((r: { id: string }) => r.id),
       }),
@@ -121,19 +143,21 @@ function invoke(run: AgentRun, name: string, args: Record<string, unknown>) {
   throw new Error('Unknown tool.');
 }
 
+function liveRun(capability: string) {
+  return getConnection()
+    .prepare(
+      `SELECT r.* FROM agent_runs r JOIN session_submissions s ON s.id=r.submission
+     WHERE r.capability=? AND r.task='' AND r.state='active' AND s.state='running'`,
+    )
+    .get(capability) as (AgentRun & { capability: string }) | undefined;
+}
+
 /** Streamable HTTP endpoint for the current main run only. Terminal runs immediately lose access. */
 export function agentMcpRouter() {
   const router = express.Router();
-  router.post('/', (req, res) => {
+  router.post('/', async (req, res) => {
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.get('Authorization') ?? '');
-    const run =
-      bearer &&
-      (getConnection()
-        .prepare(
-          `SELECT r.* FROM agent_runs r JOIN session_submissions s
-      ON s.id=r.submission WHERE r.capability=? AND r.task='' AND r.state='active' AND s.state='running'`,
-        )
-        .get(bearer[1]) as AgentRun | undefined);
+    const run = bearer && liveRun(bearer[1]);
     if (!run) {
       res.sendStatus(401);
       return;
@@ -154,7 +178,7 @@ export function agentMcpRouter() {
     else if (method === 'ping') send({});
     else if (method === 'tools/call') {
       try {
-        const result = invoke(run, params.name, params.arguments ?? {});
+        const result = await invoke(run, params.name, params.arguments ?? {});
         send({ content: [{ type: 'text', text: JSON.stringify(result) }] });
       } catch (err) {
         send({

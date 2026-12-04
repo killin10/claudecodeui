@@ -1,5 +1,9 @@
+/** Executors with native support for assistant sessions and scoped task tools. */
+export const assistantProviders = { opencode: 'OpenCode', codex: 'Codex' } as const;
+export type AgentExecution = { provider: keyof typeof assistantProviders; model: string; effort: string };
+
 /** Local assistant state returned to the authenticated workspace. */
-export type AgentSettings = { model: string; instructions: string; profile: string; memory: string };
+export type AgentSettings = AgentExecution & { instructions: string; profile: string; memory: string };
 export type AgentStatus =
   | 'queued'
   | 'running'
@@ -10,13 +14,12 @@ export type AgentStatus =
   | 'completed'
   | 'failed'
   | 'interrupted';
-export type AgentTask = {
+export type AgentTask = AgentExecution & {
   id: string;
   title: string;
   requirement: string;
   criteria: string;
   approval: number;
-  model: string;
   revision: number;
   status: AgentStatus;
   summary: string;
@@ -24,12 +27,11 @@ export type AgentTask = {
 };
 export type AgentMessage = { id: number; role: string; body: string; task: string; card: string };
 export type AgentArtifact = { id: string; version: number; title: string; body: string };
-export type AgentRun = {
+export type AgentRun = AgentExecution & {
   id: string;
   owner: number;
   task: string;
   revision: number;
-  model: string;
   state: string;
   input: string;
   binding: string;
@@ -41,5 +43,8 @@ export type AgentDetail = {
   task: AgentTask;
   messages: AgentMessage[];
   artifacts: AgentArtifact[];
-  runs: Pick<AgentRun, 'id' | 'state' | 'model' | 'revision' | 'session' | 'submission' | 'error'>[];
+  runs: Pick<
+    AgentRun,
+    'id' | 'state' | 'model' | 'provider' | 'effort' | 'revision' | 'session' | 'submission' | 'error'
+  >[];
 };

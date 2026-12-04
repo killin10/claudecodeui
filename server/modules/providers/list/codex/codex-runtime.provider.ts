@@ -6,6 +6,8 @@ import { appendFilesInputTag, buildCodexInputItems, normalizeImageDescriptors } 
 import { createCompleteMessage } from '@/shared/utils.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 
+import { CodexAssistantHost } from './codex-assistant.provider.js';
+
 const active = new Map<string, CodexRun>();
 const MAX_RUN_MS = 4 * 60 * 60 * 1000;
 // Native agents can deliver their answer in a new parent turn after becoming idle.
@@ -15,6 +17,7 @@ class CodexRun {
   connection?: CodexRpcConnection;
   readonly events: CodexRunEvents;
   lifetime?: Promise<void>;
+  private assistant: CodexAssistantHost | null = null;
   private reportedComplete = false;
   private readonly steering = new Map<string, Promise<boolean>>();
   private generation = 0;
@@ -48,6 +51,7 @@ class CodexRun {
         this.finish = resolve;
       });
       deadline = setTimeout(() => this.fail(new Error('Codex run exceeded its four-hour time limit')), MAX_RUN_MS);
+      this.assistant = CodexAssistantHost.forSession(this.options.projectPath || this.options.cwd, this.sessionId);
       this.connection = await codexAppServer.connect();
       if (this.stopped) {
         return;
@@ -61,6 +65,10 @@ class CodexRun {
       this.connection.onMessage(message => {
         try {
           if (message.method && message.id !== undefined) {
+            if (this.assistant) {
+              this.handleAssistantRequest(message.id, message.method, message.params ?? {});
+              return;
+            }
             this.permissions!.handle(message.id, message.method, message.params ?? {});
           } else if (message.method) {
             this.notification(message.method, message.params ?? {});
@@ -109,6 +117,17 @@ class CodexRun {
         active.delete(this.sessionId);
       }
     }
+  }
+
+  private handleAssistantRequest(id: string | number, method: string, params: AnyRecord) {
+    if (method !== 'item/tool/call' || params.threadId !== this.threadId) {
+      this.connection!.rejectRequest(id, 'Unavailable in assistant sessions.');
+      return;
+    }
+    void this.assistant!.toolCall(params).then(
+      result => this.connection!.respond(id, result),
+      error => this.connection!.respond(id, { success: false, contentItems: [{ type: 'inputText', text: String(error) }] }),
+    );
   }
 
   async abort(): Promise<void> {
@@ -170,7 +189,7 @@ class CodexRun {
 
   private async sendSteer(command: string, options: AnyRecord): Promise<boolean> {
     const turnId = this.events.activeTurns.get(this.threadId);
-    if (!turnId || !this.connection || this.stopped || this.reportedComplete || this.mainComplete) {
+    if (this.assistant || !turnId || !this.connection || this.stopped || this.reportedComplete || this.mainComplete) {
       return false;
     }
     const cwd = this.options.cwd || this.options.projectPath || process.cwd();
@@ -204,11 +223,13 @@ class CodexRun {
     const approvalsReviewer = mode === 'auto' ? 'auto_review' : 'user';
     const catalog = await this.context.getProviderModels();
     const selectedModel = resolvedModel || catalog.DEFAULT;
-    const allowedEfforts = catalog.OPTIONS.find(option => option.value === selectedModel)?.effort?.values.map(value => value.value) ?? [];
-    const resolvedEffort = allowedEfforts.includes(effort) ? effort : null;
+    const levels = catalog.OPTIONS.find(option => option.value === selectedModel)?.effort;
+    const requestedEffort = this.assistant && effort === 'default' ? levels?.default : effort;
+    const resolvedEffort = levels?.values.some(level => level.value === requestedEffort) ? requestedEffort : null;
     const result = await this.connection!.call(providerSessionId ? 'thread/resume' : 'thread/start', {
       ...(providerSessionId ? { threadId: providerSessionId, excludeTurns: true } : {}),
       model: selectedModel, cwd, sandbox, approvalPolicy, approvalsReviewer,
+      ...await this.assistant?.threadOptions(this.connection!, cwd, Boolean(providerSessionId)),
     });
     if (!result.thread?.id) {
       throw new Error('Codex returned no thread id');
@@ -233,6 +254,7 @@ class CodexRun {
     return {
       threadId: this.threadId, input, model: selectedModel, effort: resolvedEffort,
       approvalPolicy, approvalsReviewer, sandboxPolicy,
+      ...this.assistant?.turnOptions(),
       collaborationMode: { mode: mode === 'plan' ? 'plan' : 'default', settings: { model: selectedModel, reasoning_effort: resolvedEffort, developer_instructions: null } },
     };
   }
@@ -302,7 +324,7 @@ class CodexRun {
   }
 
   canContinue(nativeId: string | null): boolean {
-    return this.mainComplete && !this.awaitingPlan && !this.stopped && !this.failure && nativeId === this.threadId;
+    return !this.assistant && this.mainComplete && !this.awaitingPlan && !this.stopped && !this.failure && nativeId === this.threadId;
   }
 
   async continueRun(command: string, options: AnyRecord, writer: ProviderRuntimeWriter, context: ProviderRuntimeContext): Promise<void> {

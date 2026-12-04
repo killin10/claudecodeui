@@ -16,7 +16,7 @@ export const WS_OPEN_STATE = 1;
 export const connectedClients = new Set<RealtimeClientConnection>();
 
 /**
- * Sends one or more already-serialized payloads to every connected chat
+ * Sends one or more already-serialized payloads to each matching connected chat
  * client, walking `connectedClients` exactly once regardless of how many
  * payloads are given (a batch of session-upsert deltas sends all of them to
  * a client before moving to the next, rather than re-walking the set per
@@ -29,13 +29,14 @@ export const connectedClients = new Set<RealtimeClientConnection>();
  * `session-upsert-broadcast.service.ts` and by the providers module's
  * `side-questions.service.ts` (as the default `notify` for `ask`/`dismiss`).
  */
-export function broadcastToConnectedClients(payload: string | string[]): void {
+export function broadcastToConnectedClients(payload: string | string[], owner?: number): void {
   const payloads = Array.isArray(payload) ? payload : [payload];
   if (payloads.length === 0) {
     return;
   }
 
   connectedClients.forEach((client) => {
+    if (owner !== undefined && String(client.userId) !== String(owner)) return;
     if (client.readyState === WS_OPEN_STATE) {
       for (const item of payloads) {
         client.send(item);

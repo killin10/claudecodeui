@@ -82,6 +82,7 @@ function describe(id: string, userId: number, running: Set<string>, row = sessio
 
 /** Session management shared by API routes; execution always uses the chat gateway. */
 export const sessionControlService = {
+  validateModel: validatedModel,
   async list(userId: number, input: Record<string, unknown>) {
     const filter = {
       provider: input.provider === undefined ? undefined : enumField(input.provider, 'provider', PROVIDERS),

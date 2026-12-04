@@ -51,12 +51,18 @@ function claim(run: AgentRun) {
 
 async function submit(run: AgentRun) {
   if (run.input.length > 1000000) throw new Error('本轮文本超过 100 万字符，请减少引用资料。');
-  const binding = db()
-    .prepare('SELECT session FROM agent_bindings WHERE id=?')
-    .get(run.binding) as { session: string };
+  const binding = db().prepare('SELECT session FROM agent_bindings WHERE id=?').get(run.binding) as {
+    session: string;
+  };
   if (binding.session) {
     const session = sessionsDb.getSessionById(binding.session);
-    if (!session || (session.provider_session_id && !openCodeHistoryExists(session.provider_session_id))) {
+    if (
+      !session ||
+      session.isArchived ||
+      (session.provider === 'opencode' &&
+        session.provider_session_id &&
+        !openCodeHistoryExists(session.provider_session_id))
+    ) {
       agentService.replaceBinding(run);
       return;
     }
@@ -67,18 +73,21 @@ async function submit(run: AgentRun) {
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.
   db().transaction(() => {
     if (run.task && agentService.task(run.owner, run.task).status === 'stopping') return;
-    const ack = sessionControlService.enqueue(run.owner, run.session, run.input);
+    const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
+      model: run.model || undefined,
+      effort: run.effort,
+    });
     db().prepare('UPDATE agent_runs SET submission=? WHERE id=?').run(ack.submissionId, run.id);
   })();
 }
 
-async function quiescent(session: string, stop: boolean) {
+async function quiescent({ session, provider }: AgentRun, stop: boolean) {
   if (!session) return true;
   const running = (await sessionsService.listRunningSessions()).find((item) => item.sessionId === session);
   if (!running) return true;
   if (stop) {
     for (const task of running.tasks ?? []) {
-      if (!(await providerRuntimeService.stopBackgroundTask('opencode', session, task.taskId)))
+      if (!(await providerRuntimeService.stopBackgroundTask(provider, session, task.taskId)))
         throw new Error('Could not verify background cancellation.');
     }
   }
@@ -97,7 +106,7 @@ async function processRun(run: AgentRun) {
     if (stop) await submissionDispatcher.cancel(run.owner, run.session, run.submission);
     return;
   }
-  if (!(await quiescent(run.session, stop))) return;
+  if (!(await quiescent(run, stop))) return;
   if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? '需要核实运行记录。');
   else if (stop) settle(run, 'cancelled', '已停止');
   else if (row.state === 'succeeded') settle(run, row.state, assistantText(row.result));

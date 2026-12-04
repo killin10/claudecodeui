@@ -1,5 +1,7 @@
+import type { Database } from 'better-sqlite3';
+
 /** Initialized additively on both fresh installs and upgrades. Binding paths are stable across restarts. */
-export const PERSONAL_AGENT_SCHEMA = `
+const PERSONAL_AGENT_SCHEMA = `
 CREATE TABLE IF NOT EXISTS agent_settings (
  owner INTEGER PRIMARY KEY REFERENCES users(id), settings TEXT NOT NULL
 );
@@ -42,3 +44,17 @@ CREATE TABLE IF NOT EXISTS agent_commands (
  PRIMARY KEY(owner,id)
 );
 `;
+
+/** Upgrade existing bindings and run snapshots to the executor they originally used. */
+export function initializePersonalAgent(db: Database) {
+  db.transaction(() => {
+    db.exec(PERSONAL_AGENT_SCHEMA);
+    for (const table of ['agent_tasks', 'agent_runs', 'agent_bindings']) {
+      const columns = db.pragma('table_info(' + table + ')') as { name: string }[];
+      if (!columns.some(({ name }) => name === 'provider'))
+        db.exec('ALTER TABLE ' + table + " ADD COLUMN provider TEXT NOT NULL DEFAULT 'opencode'");
+      if (!columns.some(({ name }) => name === 'effort'))
+        db.exec('ALTER TABLE ' + table + " ADD COLUMN effort TEXT NOT NULL DEFAULT ''");
+    }
+  })();
+}

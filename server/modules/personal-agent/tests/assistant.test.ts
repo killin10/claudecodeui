@@ -10,8 +10,9 @@ import { createNormalizedMessage } from '@/shared/utils.js';
 import { agentService, command } from '../agent.service.js';
 import { settle } from '../agent-results.js';
 import { agentResources } from '../agent-resources.js';
-import type { AgentRun } from '../../../../shared/personal-agent.js';
+import type { AgentExecution, AgentRun } from '../../../../shared/personal-agent.js';
 
+const execution = (model: string) => ({ provider: 'opencode' as const, model, effort: '' });
 let root: string;
 before(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'cloudcli-agent-db-'));
@@ -31,7 +32,7 @@ test('a main conversation previews only its running submission and replaces repe
   const { chatRunRegistry } = await import('@/modules/websocket/index.js');
   const sessionId = 'preview-session';
   const submissionId = 'preview-submission';
-  const { run } = agentService.message(1, 'Preview question', 'test-model');
+  const { run } = agentService.message(1, 'Preview question', execution('test-model'));
   sessionsDb.createAppSession(sessionId, 'opencode', root);
   const db = getConnection();
   db.prepare(
@@ -78,7 +79,7 @@ test('a main conversation previews only its running submission and replaces repe
 
 test('replay returns one task and only the owner can read or revise it', () => {
   const args = { title: 'Draft', requirement: 'Write', criteria: 'Deliver text', requiresApproval: true };
-  const create = () => command(1, 'create', args, () => agentService.create(1, 'model-a', args));
+  const create = () => command(1, 'create', args, () => agentService.create(1, execution('model-a'), args));
   const first = create();
   assert.deepEqual(create(), first);
   assert.throws(
@@ -106,7 +107,7 @@ test('replay returns one task and only the owner can read or revise it', () => {
   );
 });
 test('stopping a queued task cancels its turns and prohibits later replies', () => {
-  const task = agentService.create(1, 'a', {
+  const task = agentService.create(1, execution('a'), {
     title: 'Stop',
     requirement: 'Text',
     criteria: 'Done',
@@ -121,7 +122,7 @@ test('stopping a queued task cancels its turns and prohibits later replies', () 
 
 test('an in-flight supplement survives duplicate reconciliation and provider handoff', () => {
   const source = agentResources.add(1, 'Reference', 'Original source body');
-  const task = agentService.create(1, 'A', {
+  const task = agentService.create(1, execution('A'), {
     title: 'Revisions',
     requirement: 'Deliver a label',
     criteria: 'Text',
@@ -157,7 +158,7 @@ test('a late foreground result honors end, while unverified cancellation stays i
     ['succeeded', 'completed'],
     ['interrupted', 'interrupted'],
   ]) {
-    const task = agentService.create(1, 'A', {
+    const task = agentService.create(1, execution('A'), {
       title: 'End',
       requirement: 'Write',
       criteria: 'Draft',
@@ -180,7 +181,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
     '@/modules/database/index.js'
   );
   agentService.saveSettings(1, { model: 'test-chat-model', profile: 'test profile' });
-  const id = agentService.binding(1, '', 'test-chat-model');
+  const id = agentService.binding(1, '', execution('test-chat-model'));
   const db = getConnection();
   const { directory } = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(id) as {
     directory: string;
@@ -188,11 +189,11 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   const sessionId = 'bound-native-chat';
   sessionsDb.createAppSession(sessionId, 'opencode', directory);
   db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(sessionId, id);
-  assert.deepEqual(await openAssistantSession(1), { sessionId });
+  assert.deepEqual(await openAssistantSession(1), { sessionId, execution: execution('test-chat-model') });
   assert.equal(canAccessAssistantSession(sessionId, 2), false);
   const writer = { userId: 1, send() {} };
-  await assert.rejects(runAssistantChat(sessionId, 2, 'test-chat-model', 'private', writer, async () => {}));
-  await runAssistantChat(sessionId, 1, 'test-chat-model', 'Hello', writer, async (output) => {
+  await assert.rejects(runAssistantChat(sessionId, 2, 'private', writer, async () => {}));
+  await runAssistantChat(sessionId, 1, 'Hello', writer, async (output) => {
     const binding = activeAssistantBinding(directory, sessionId);
     assert.equal(JSON.parse(binding!.context!).profile, 'test profile');
     assert.match(binding!.capability, /^[a-f0-9]{64}$/);
@@ -212,4 +213,35 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   };
   assert.equal(sessionControlDb.get(row.submission, 1)?.state, 'succeeded');
   assert.throws(() => activeAssistantBinding(directory, sessionId));
+});
+
+test('executor switches preserve earlier run settings while effort changes resume the task binding', () => {
+  const initial = { provider: 'codex' as const, model: 'shared-name', effort: 'high' };
+  const task = agentService.create(1, initial, {
+    title: 'Independent execution',
+    requirement: 'Draft',
+    criteria: 'Text',
+    requiresApproval: true,
+  });
+  agentService.saveSettings(1, { provider: 'opencode', model: 'another-model' });
+  assert.equal(agentService.task(1, task.id).provider, 'codex');
+  const change = (revision: number, input: Partial<AgentExecution>) =>
+    agentService.change(1, task.id, { revision, action: 'execution', ...input });
+  const low = change(task.revision, { effort: 'low' });
+  agentService.reply(1, task.id, { revision: low.revision, body: 'Second draft' });
+  const switched = change(low.revision + 1, { provider: 'opencode', model: initial.model, effort: '' });
+  agentService.reply(1, task.id, { revision: switched.revision, body: 'Third draft' });
+  const runs = getConnection()
+    .prepare('SELECT provider,model,effort,binding FROM agent_runs WHERE task=? ORDER BY rowid')
+    .all(task.id) as (AgentExecution & { binding: string })[];
+  assert.deepEqual(
+    runs.map(({ provider, model, effort }) => [provider, model, effort]),
+    [
+      ['codex', 'shared-name', 'high'],
+      ['codex', 'shared-name', 'low'],
+      ['opencode', 'shared-name', ''],
+    ],
+  );
+  assert.equal(runs[0].binding, runs[1].binding);
+  assert.notEqual(runs[1].binding, runs[2].binding);
 });
