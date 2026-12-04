@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 import Database from 'better-sqlite3';
 import { activeAssistantBinding } from '@/modules/database/index.js';
-import { assistantHostConfig, verifyAssistantHost } from './assistant-host.provider.js';
+import { assistantHostConfig, prepareAssistantHost } from './assistant-host.provider.js';
 import type {
   OpenCodeClient as OpencodeClient,
 } from '@opencode/client';
@@ -511,13 +511,14 @@ class OpenCodeRun {
     await this.connectEvents(client);
     const model = await this.selectModel(client);
     const signal = this.turn.abortController.signal;
+    const assistant = activeAssistantBinding(this.directory, this.appSessionId);
     const nativeSession = await prepareOpenCodeSession(client, {
       sessionID: this.turn.providerSessionId, appSessionId: this.appSessionId, directory: this.directory,
+      assistantSession: Boolean(assistant),
       permissionMode: this.options.permissionMode, permissionModeExplicit: this.options.permissionModeExplicit === true, model,
     }, signal);
     this.projectId = nativeSession.projectID;
-    const assistant = activeAssistantBinding(this.directory, this.appSessionId);
-    if (assistant) await verifyAssistantHost(client, this.directory, nativeSession.agent, assistant, signal);
+    if (assistant) await prepareAssistantHost(client, this.directory, nativeSession.id, assistant, signal);
     if (!this.turn.providerSessionId) this.registerSession(nativeSession.id);
     signal.throwIfAborted();
     await recordOpenCodeContextWindows(client, this.turn.providerSessionId!, this.directory, signal)

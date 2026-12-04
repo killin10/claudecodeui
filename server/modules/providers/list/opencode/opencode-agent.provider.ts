@@ -65,6 +65,7 @@ export async function prepareOpenCodeSession(client: OpenCodeClient, input: {
   directory: string;
   permissionMode: unknown;
   permissionModeExplicit: boolean;
+  assistantSession?: boolean;
   model?: ModelRef;
 }, signal: AbortSignal): Promise<SessionInfo> {
   const configured = await defaultAgent(client, input.directory, signal);
@@ -80,8 +81,11 @@ export async function prepareOpenCodeSession(client: OpenCodeClient, input: {
     }, { signal });
   }
   const existing = await client.session.get({ sessionID: input.sessionID }, { signal });
-  const agent = resumedAgent(existing, input.permissionMode, input.permissionModeExplicit, configured);
-  await switchAgent(client, existing, agent, existing.agent ?? configured, input.permissionModeExplicit, signal);
+  // Earlier assistant sessions used a private agent. Resume them under the user's native agent.
+  const nativeAgent = (name: string) => input.assistantSession && name === 'cloudcli-assistant'
+    ? nonPlanDefault(configured) : name;
+  const agent = nativeAgent(resumedAgent(existing, input.permissionMode, input.permissionModeExplicit, configured));
+  await switchAgent(client, existing, agent, nativeAgent(existing.agent ?? configured), input.permissionModeExplicit, signal);
   if (input.model) {
     const sameModel = input.model.providerID === existing.model?.providerID && input.model.id === existing.model.id;
     const model = sameModel && input.model.variant === undefined && existing.model?.variant

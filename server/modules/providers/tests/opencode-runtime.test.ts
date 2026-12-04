@@ -1038,6 +1038,39 @@ for (const failure of ['agentSwitchFailures', 'metadataUpdateFailures']) {
   });
 }
 
+test('legacy assistant resumes the configured native agent, including after a plan turn', async () => {
+  await withNativeClient({ defaultAgent: 'reviewer', sessions: {
+    ses_legacy: { agent: 'cloudcli-assistant' },
+  } }, async (client) => {
+    const input = { sessionID: 'ses_legacy', appSessionId: 'app', directory: projectDir,
+      permissionMode: 'default', permissionModeExplicit: true, assistantSession: true };
+    for (const [mode, agent] of [['default', 'reviewer'], ['plan', 'plan'], ['default', 'reviewer']]) {
+      await prepareOpenCodeSession(client, { ...input, permissionMode: mode }, AbortSignal.timeout(5000));
+      assert.equal((await client.session.get({ sessionID: input.sessionID })).agent, agent);
+    }
+  });
+});
+
+test('assistant appends its task MCP to the native OpenCode configuration', async t => {
+  const { assistantHostConfig } = await import('@/modules/providers/list/opencode/assistant-host.provider.js');
+  const native = {
+    default_agent: 'reviewer', agents: { reviewer: { mode: 'primary' } },
+    permissions: [{ action: 'edit', resource: '*', effect: 'ask' }],
+    mcp: { servers: { local: { type: 'local', command: ['test'] } } },
+  };
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
+  });
+  process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify(native);
+  const config = JSON.parse(assistantHostConfig({ task: '', capability: 'test-only' })!);
+  assert.equal(config.mcp.servers.assistant.headers.Authorization, 'Bearer test-only');
+  delete config.mcp.servers.assistant;
+  assert.deepEqual(config, native);
+  assert.equal(assistantHostConfig({ task: 'task-id', capability: '' }), undefined);
+});
+
 test('native model variants survive passive resume and an explicit default can reset them', async () => {
   await withNativeClient({ modelSwitchFailures: 1, sessions: {
     ses_model: { agent: 'reviewer', model: { providerID: 'custom', id: 'reasoner', variant: 'deep' } },

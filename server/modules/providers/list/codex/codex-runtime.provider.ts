@@ -65,7 +65,7 @@ class CodexRun {
       this.connection.onMessage(message => {
         try {
           if (message.method && message.id !== undefined) {
-            if (this.assistant) {
+            if (this.assistant && message.method === 'item/tool/call' && message.params?.tool?.startsWith('assistant_')) {
               this.handleAssistantRequest(message.id, message.method, message.params ?? {});
               return;
             }
@@ -229,7 +229,7 @@ class CodexRun {
     const result = await this.connection!.call(providerSessionId ? 'thread/resume' : 'thread/start', {
       ...(providerSessionId ? { threadId: providerSessionId, excludeTurns: true } : {}),
       model: selectedModel, cwd, sandbox, approvalPolicy, approvalsReviewer,
-      ...await this.assistant?.threadOptions(this.connection!, cwd, Boolean(providerSessionId)),
+      ...await this.assistant?.threadOptions(Boolean(providerSessionId)),
     });
     if (!result.thread?.id) {
       throw new Error('Codex returned no thread id');

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
+import { CodexAssistantHost } from '@/modules/providers/list/codex/codex-assistant.provider.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
@@ -83,6 +84,27 @@ for (const text of ['', '  \n\t']) {
     ]);
   });
 }
+
+test('a resumed assistant thread uses native approvals and preserves configured tools', async t => {
+  const host = Reflect.construct(CodexAssistantHost, [{ owner: 1, task: 'task', capability: '', context: null }]);
+  t.mock.method(CodexAssistantHost, 'forSession', () => host);
+  const { run, rpc, messages } = fixture(t, rpc => {
+    rpc.emit('item/commandExecution/requestApproval', { threadId: 'native-thread', command: 'example' }, 12);
+  }, true);
+  const running = run({ permissionMode: 'default' });
+  await new Promise(resolve => setImmediate(resolve));
+  const request = messages.find(message => message.kind === 'permission_request')!;
+  assert.ok(request);
+  assert.equal(rpc.calls[0].params.config, undefined);
+  assert.equal(rpc.calls[0].params.environments, undefined);
+  assert.equal(rpc.calls[0].params.sandbox, 'workspace-write');
+  assert.equal(rpc.calls[1].params.sandboxPolicy.type, 'workspaceWrite');
+  assert.equal(rpc.calls[1].params.approvalPolicy, 'on-request');
+  codexRuntime.permissions.resolve(request.requestId, { allow: false });
+  assert.deepEqual(rpc.replies[0], { id: 12, result: { decision: 'decline' } });
+  rpc.complete();
+  await running;
+});
 
 test('Codex approvals survive reconnect, return the decision, and disappear', async t => {
   const { run, rpc, messages } = fixture(t, rpc => rpc.emit('item/commandExecution/requestApproval', { threadId: 'native-thread', command: 'touch /outside/test' }, 10));
