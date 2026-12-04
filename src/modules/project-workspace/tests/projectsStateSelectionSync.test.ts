@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-import type { Project } from '@/shared/types';
+import type { AssistantWorkspaceSelection, Project } from '@/shared/types';
 
 /**
  * Regression guard for the denormalized selection copy.
@@ -54,14 +54,15 @@ const emit = (event: { kind: string }) => {
   }
 };
 
-const renderProjectsState = async () => {
+const renderProjectsState = async (assistantSelection?: AssistantWorkspaceSelection) => {
   const { useProjectsState } = await import(
     '@/modules/project-workspace/hooks/useProjectsState'
   );
 
   return renderHook(() =>
     useProjectsState({
-      sessionId: undefined,
+      sessionId: assistantSelection?.session.id,
+      assistantSelection,
       navigate: vi.fn(),
       subscribe: (listener: ServerEventListener) => {
         listeners.add(listener);
@@ -282,4 +283,16 @@ test('a superseded first load never renders the sidebar as empty', async () => {
     !renderedStates.some((state) => !state.isLoading && state.projectCount === 0),
     `the sidebar must never see a settled empty list while the load is still in flight: ${JSON.stringify(renderedStates)}`,
   );
+});
+
+test('opens the private assistant session when the project list excludes its workspace', async () => {
+  respondWith([buildProject()]);
+  const project = buildProject({ projectId: 'assistant-project', fullPath: '/assistant' });
+  const session = { id: 'assistant-session', __projectId: project.projectId };
+  const { result } = await renderProjectsState({ project, session });
+
+  await waitFor(() => assert.equal(result.current.projects.length, 1));
+  assert.equal(result.current.selectedProject?.projectId, project.projectId);
+  assert.equal(result.current.selectedSession?.id, session.id);
+  assert.equal(result.current.projects[0].projectId, 'project-1');
 });

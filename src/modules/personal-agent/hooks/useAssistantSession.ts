@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
-import type { ServerEvent } from '@/shared/types';
+import type { AssistantWorkspaceSelection, Project, ServerEvent } from '@/shared/types';
 import type { AgentExecution } from '@shared/personal-agent';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 
+type OpenedSession = {
+  sessionId: string;
+  execution: AgentExecution;
+  initialTitle?: string;
+  details: { project: Project | null; summary: string; createdAt: string | null; lastActivity: string | null };
+};
+
 /** Supplies the workspace with the assistant binding without replacing the active tab URL. */
 export function useAssistantSession(open: boolean, subscribe: (listener: (event: ServerEvent) => void) => () => void) {
+  const { t } = useTranslation('common');
   // Keep the last id mounted while another tab is open. Recheck it before enabling input
   // on return, since a model change in Settings may have allocated a different binding.
   const [binding, setBinding] = useState<{
     id: string;
+    selection?: AssistantWorkspaceSelection;
     ready: boolean;
     error: string;
     execution?: AgentExecution & { initialTitle?: string };
@@ -22,17 +32,43 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     );
     if (!open) return;
     let current = true;
-    void assistantApi<{ sessionId: string; execution: AgentExecution; initialTitle?: string }>('/session', {})
-      .then(({ sessionId, execution, initialTitle }) => {
-        if (current) setBinding({ id: sessionId, execution: { ...execution, initialTitle }, ready: true, error: '' });
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 30000);
+    void assistantApi<OpenedSession>('/session', {}, controller.signal)
+      .then(({ sessionId, execution, initialTitle, details }) => {
+        if (!current) return;
+        const project = details?.project;
+        if (!project?.projectId) throw new Error(t('messages.notFound'));
+        const session = {
+          id: sessionId,
+          summary: details.summary,
+          createdAt: details.createdAt ?? undefined,
+          lastActivity: details.lastActivity ?? undefined,
+          __provider: execution.provider,
+          __projectId: project.projectId,
+        };
+        setBinding({
+          id: sessionId,
+          selection: { project, session },
+          execution: { ...execution, initialTitle },
+          ready: true,
+          error: '',
+        });
       })
       .catch((cause: Error) => {
-        if (current) setBinding((previous) => ({ ...previous, error: cause.message }));
-      });
+        if (!current) return;
+        setBinding((previous) => ({
+          ...previous,
+          error: controller.signal.aborted || cause instanceof TypeError ? t('messages.networkError') : cause.message,
+        }));
+      })
+      .finally(() => window.clearTimeout(timeout));
     return () => {
       current = false;
+      controller.abort();
+      window.clearTimeout(timeout);
     };
-  }, [open, attempt]);
+  }, [open, attempt, t]);
   useEffect(() => {
     if (!open) return;
     const unsubscribe = subscribe((event) => {

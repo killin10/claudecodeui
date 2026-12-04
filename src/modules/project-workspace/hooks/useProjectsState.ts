@@ -4,7 +4,7 @@ import type { NavigateFunction } from 'react-router-dom';
 import { api } from '@/shared/api';
 import { fetchSessionListPrefix } from '@/shared/utils';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
-import type { ServerEvent,
+import type { AssistantWorkspaceSelection, ServerEvent,
   AppTab,
   LLMProvider,
   LoadingProgress,
@@ -15,6 +15,7 @@ import { readSelectedProvider } from '@/shared/selectedProvider';
 
 type UseProjectsStateArgs = {
   sessionId?: string;
+  assistantSelection?: AssistantWorkspaceSelection;
   /** Keep the selection while global pages are open, but do not treat it as being read. */
   isSessionViewVisible?: boolean;
   navigate: NavigateFunction;
@@ -364,6 +365,7 @@ const readPersistedTab = (): AppTab => {
 
 export function useProjectsState({
   sessionId,
+  assistantSelection,
   isSessionViewVisible = true,
   navigate,
   subscribe,
@@ -924,6 +926,16 @@ export function useProjectsState({
       return;
     }
 
+    // The assistant owns a private session that may never appear in the sidebar snapshot.
+    if (assistantSelection && assistantSelection.session.id === sessionId) {
+      const { project, session } = assistantSelection;
+      if (selectedProject?.projectId !== project.projectId) setSelectedProject(project);
+      if (selectedSession?.id !== session.id || selectedSession.__projectId !== project.projectId) {
+        setSelectedSession(session);
+      }
+      return;
+    }
+
     // Project membership is resolved through `projectId` after the migration.
     for (const project of projects) {
       const match = project.sessions?.find((session) => session.id === sessionId);
@@ -1047,7 +1059,7 @@ export function useProjectsState({
           : resolvedSession,
       );
     })();
-  }, [navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__provider]);
+  }, [assistantSelection, navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__projectId, selectedSession?.__provider]);
 
   const handleProjectSelect = useCallback(
     (project: Project) => {

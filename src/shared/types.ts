@@ -111,6 +111,9 @@ export type ProjectSession = {
   [key: string]: unknown;
 };
 
+/** Native workspace selection supplied together when opening an assistant session. */
+export type AssistantWorkspaceSelection = { project: Project; session: ProjectSession };
+
 /** Pagination metadata returned alongside a project's session page. */
 type ProjectSessionMeta = {
   total?: number;

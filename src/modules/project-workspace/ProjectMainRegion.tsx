@@ -88,7 +88,7 @@ function ProjectMainRegion({
       sendMessage={sendMessage}
       isMobile={isMobile}
       onMenuClick={handleOpenSidebar}
-      isLoading={isLoadingProjects}
+      isLoading={!assistant && isLoadingProjects}
       onNavigateToSession={handleNavigateToSession}
       onSessionEstablished={handleSessionEstablished}
       onShowSettings={openSettings}

@@ -42,6 +42,7 @@ function ProjectWorkspaceRouteContent() {
   return (
     <ProjectsStateProvider
       sessionId={isAssistant ? assistant.id || undefined : sessionId}
+      assistantSelection={isAssistant ? assistant.selection : undefined}
       isSessionViewVisible={conversation || (!isSchedules && !isAssistant)}
       navigate={navigate}
       subscribe={subscribe}

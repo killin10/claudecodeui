@@ -1,7 +1,7 @@
 import express from 'express';
 
 import { assistantStrings } from '@/modules/database/index.js';
-import { providerModelsService } from '@/modules/providers/index.js';
+import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
@@ -90,7 +90,11 @@ export function agentRouter() {
   );
   router.post(
     '/session',
-    asyncHandler(async (req, res) => res.json(await openAssistantSession(owner(req)))),
+    asyncHandler(async (req, res) => {
+      const binding = await openAssistantSession(owner(req));
+      const details = sessionsService.getSessionDetailsById(binding.sessionId);
+      res.json({ ...binding, details });
+    }),
   );
   router.get('/conversation', (req, res) => res.json(getAgentConversation(owner(req))));
   router.post(
