@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, Link, useMatch } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
-import { ChevronRight, ListChecks, MessageCircle, Settings2 } from 'lucide-react';
+import { Bot, ChevronRight, ListChecks, MessageCircle, Settings2 } from 'lucide-react';
 
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
@@ -175,33 +175,33 @@ export function AssistantPage({ mobileMenu, children }: { mobileMenu?: ReactNode
   const settings = Boolean(useMatch('/assistant/settings'));
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className="flex items-center gap-3 border-b px-4 py-3">
-        {mobileMenu}
-        <h1 className="font-semibold">{t('title')}</h1>
-      </header>
-      <nav aria-label={t('title')} className="flex gap-1 border-b px-4 py-2">
-        {[
-          ['/assistant', t('conversation'), MessageCircle],
-          ['/assistant/tasks', t('common:tabs.tasks'), ListChecks],
-          ['/assistant/settings', t('common:navigation.settings'), Settings2],
-        ].map((entry) => {
-          const [url, label, Icon] = entry as [string, string, typeof MessageCircle];
-          return (
+      <header className="pwa-header-safe flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/95 px-3 py-1.5 backdrop-blur-sm sm:px-4 sm:py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {mobileMenu}
+          <Bot aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <h1 title={t('title')} className="truncate text-sm font-medium">{t('title')}</h1>
+        </div>
+        <nav aria-label={t('title')} className="flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto sm:gap-1">
+          {([
+            ['/assistant', t('conversation'), MessageCircle],
+            ['/assistant/tasks', t('common:tabs.tasks'), ListChecks],
+            ['/assistant/settings', t('common:navigation.settings'), Settings2],
+          ] as const).map(([url, label, Icon]) => (
             <NavLink
               end={url === '/assistant'}
               key={url}
               to={url}
               className={({ isActive }) =>
-                'inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm ' +
-                (isActive ? 'bg-muted font-semibold' : 'text-muted-foreground')
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-sm focus-visible:outline-offset-[-2px] sm:px-3 ' +
+                (isActive ? 'bg-muted font-semibold' : 'text-muted-foreground hover:bg-accent hover:text-foreground')
               }
             >
-              <Icon size={15} />
+              <Icon aria-hidden="true" size={15} className="hidden sm:block" />
               {label}
             </NavLink>
-          );
-        })}
-      </nav>
+          ))}
+        </nav>
+      </header>
       <div className={main ? 'min-h-0 flex-1' : 'hidden'}>{children}</div>
       {!main &&
         (settings ? (
