@@ -66,8 +66,13 @@ export async function prepareAssistantHost(
     headers: { Authorization: 'Bearer ' + binding.capability, 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
   });
-  const reply = (await response.json()) as { result?: { tools?: unknown[] } };
-  if (!response.ok || reply.result?.tools?.length !== (binding.task ? 3 : 5)) {
+  if (!response.ok) throw new Error(assistantStrings(binding.owner).toolsOffline);
+  const reply = (await response.json()) as { result?: { tools?: unknown } } | null;
+  const tools = reply?.result?.tools;
+  // Probe the capabilities needed for this role. New tools may be registered independently.
+  const required = binding.task ? ['notify_user', 'ask_user', 'deliver_result'] : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task'];
+  const available = new Set(Array.isArray(tools) ? tools.map(tool => readObjectRecord(tool)?.name) : []);
+  if (!required.every(name => available.has(name))) {
     throw new Error(assistantStrings(binding.owner).toolsOffline);
   }
 }
