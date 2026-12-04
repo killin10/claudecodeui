@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const { phase, base, token, instruction, taskId } = JSON.parse(readFileSync(0, 'utf8'));
+const { phase, base, token, instruction, taskId, execution } = JSON.parse(readFileSync(0, 'utf8'));
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH,
@@ -15,7 +15,29 @@ try {
     return page;
   }
   const desktop = await device(1280);
-  if (phase === 'create' || phase === 'conversation') {
+  if (phase === 'configure') {
+    if (taskId) {
+      await desktop.getByText('任务记录与设置', { exact: true }).click();
+    } else {
+      await desktop.getByRole('link', { name: '设置', exact: true }).click();
+    }
+    const provider = desktop.getByRole('combobox', { name: '执行器', exact: true });
+    const model = desktop.getByRole('combobox', { name: '模型', exact: true });
+    const effort = desktop.getByRole('combobox', { name: '推理强度（effort）', exact: true });
+    await provider.selectOption(execution.provider);
+    await model.selectOption(execution.model);
+    if (execution.effort) await effort.selectOption(execution.effort);
+    const saved = desktop.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(taskId ? '/commands' : '/settings'));
+    await desktop.getByRole('button', { name: taskId ? '保存任务执行设置' : '保存设置' }).click();
+    assert.equal((await saved).status(), 200);
+    if (!taskId) {
+      await desktop.getByRole('link', { name: '对话', exact: true }).click();
+      const link = desktop.getByTitle('更改助理默认执行设置');
+      await link.waitFor();
+      assert.ok((await link.innerText()).includes(execution.model));
+      if (execution.effort) assert.ok((await link.innerText()).includes(execution.effort));
+    }
+  } else if (phase === 'create' || phase === 'conversation') {
     const sessionUrl = base + '/assistant';
     const tabs = desktop.getByRole('navigation', { name: '我的助理' });
     await tabs.getByRole('link', { name: '对话', current: 'page' }).waitFor();

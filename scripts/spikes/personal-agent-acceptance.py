@@ -2,6 +2,7 @@
 import json
 import os
 import runpy
+import shutil
 import secrets
 import signal
 import socket
@@ -40,13 +41,24 @@ def exercise(root, env, base):
         def get(route):
             return request(api + route, headers=header)
         model = spike["MODELS"][0]
-        post("/settings", model=model)
         resource = post("/resources", name="设备资料.txt",body="设备 KITE-47，颜色琥珀色。")
         instruction = "请为我创建一项任务，用已授权的「设备资料.txt」写一句保留设备编号和颜色的中文标签。先交给我初稿，等我确认后才能定稿。"
         def browser(phase, **details):
             subprocess.run(["node", str(Path(__file__).with_name("personal-agent-browser.mjs"))],
                            input=json.dumps(dict(base=base,token=auth["token"],phase=phase,**details)),
                            text=True, check=True)
+        # Supply a test Codex credential to exercise a change of executor as well as cloud model.
+        cross_executor = bool(os.environ.get("CLOUDCLI_TEST_CODEX_AUTH_FILE"))
+        initial = {"provider": "opencode", "model": model, "effort": ""}
+        if cross_executor:
+            catalog = get("/models?provider=codex")
+            selected = next(item for item in catalog["OPTIONS"] if item["value"] == catalog["DEFAULT"])
+            levels = [level["value"] for level in selected.get("effort", {}).get("values", [])]
+            initial = dict(provider="codex", model=selected["value"], effort="low" if "low" in levels else "")
+        if cross_executor and os.environ.get("PLAYWRIGHT_MODULE"):
+            browser("configure", execution=initial)
+        else:
+            post("/settings", **initial)
         if os.environ.get("PLAYWRIGHT_MODULE"):
             browser("create", instruction=instruction)
         else:
@@ -56,6 +68,7 @@ def exercise(root, env, base):
         wait_for(root, lambda: get(route)["task"]["status"] == "waiting")
         wait_for(root, lambda: any(m["role"] == "assistant" and m["body"] for m in get("/messages")))
         draft = get(route)
+        assert all(draft["task"][key] == value for key, value in initial.items())
         assert draft["artifacts"] and "KITE-47" in draft["artifacts"][0]["body"]
         print("draft",task_id,draft["runs"][0]["session"],flush=True)
     with spike["server"](env, base) as process:
@@ -70,7 +83,11 @@ def exercise(root, env, base):
         assert len({r["session"] for r in final["runs"]}) == 1
         assert len({r["submission"] for r in final["runs"]}) == 2, [(r["revision"],r["state"],r["submission"]) for r in final["runs"]]
         print("PASS resumed after restart with a new submission and artifact",flush=True)
-        post(route + "/commands", action="model", model=spike["MODELS"][1], revision=final["task"]["revision"])
+        handoff_selection = dict(provider="opencode", model=spike["MODELS"][1], effort="")
+        if cross_executor and os.environ.get("PLAYWRIGHT_MODULE"):
+            browser("configure", taskId=task_id, execution=handoff_selection)
+        else:
+            post(route + "/commands", action="execution", revision=final["task"]["revision"], **handoff_selection)
         post("/messages", body="请用 list_tasks 找到 KITE-47 任务，get_task 和 read_artifact 读取最新版。现在我确认定稿，请通过 reply_to_task 把这个决定传给任务，要求加上批次 CLOUD-92。")
         def handed_off():
             current = get(route)
@@ -83,7 +100,8 @@ def exercise(root, env, base):
         if handoff["task"]["status"] == "waiting":
             assert all(s in handoff["artifacts"][0]["body"] for s in ["CLOUD-92","KITE-47","RIVER-19"])
             post(route + "/replies", revision=handoff["task"]["revision"], questionId=handoff["task"]["question"],
-                 body="我确认已展示的含批次 CLOUD-92 的版本就是最终稿，批准定稿。", approve=True)
+                 body="我确认已展示的含批次 CLOUD-92 的版本就是最终稿，批准定稿。",
+                 approve=bool(handoff["task"]["approval"]))
         wait_for(root, lambda: get(route)["task"]["status"] == "completed",240)
         finished = get(route)
         assert finished["runs"][0]["model"] == spike["MODELS"][1]
@@ -142,4 +160,9 @@ if __name__ == "__main__":
                            stdout=subprocess.DEVNULL,env=env,check=True,cwd=root)
             if source.wait():
                 raise RuntimeError("OpenAI cloud integration unavailable")
+        if credential := os.environ.get("CLOUDCLI_TEST_CODEX_AUTH_FILE"):
+            codex_home = root / ".codex"
+            codex_home.mkdir(mode=0o700)
+            shutil.copyfile(credential, codex_home / "auth.json")
+            env["CODEX_HOME"] = str(codex_home)
         exercise(root,env,f"http://127.0.0.1:{port}")
