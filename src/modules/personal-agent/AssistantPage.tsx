@@ -194,8 +194,8 @@ export function AssistantPage({ mobileMenu, children }: { mobileMenu?: ReactNode
       <div className={main ? 'min-h-0 flex-1' : 'hidden'}>{children}</div>
       {!main &&
         (settings ? (
-          <div className="flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-3xl px-4 py-5">
+          <div className="flex-1 overflow-y-auto bg-muted/45">
+            <div className="mx-auto max-w-3xl px-4 py-5 sm:px-6 sm:py-7">
               <AssistantSettings />
             </div>
           </div>

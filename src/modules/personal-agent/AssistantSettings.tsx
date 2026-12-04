@@ -1,7 +1,8 @@
+import { BookOpen, Brain, ContactRound, Save, SlidersHorizontal, UserRound, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
-import { Button, SettingsCard, SettingsRow, SettingsSection } from '@/shared/ui';
+import { Button, SettingsCard, SettingsRow } from '@/shared/ui';
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import type { ProviderModelsDefinition } from '@/shared/types';
@@ -139,11 +140,28 @@ export function ExecutionSelect({
   );
 }
 
-const PERSONAL_FIELDS = [
-  { key: 'instructions', rows: 3 },
-  { key: 'profile', rows: 2 },
-  { key: 'memory', rows: 2 },
-] as const;
+function PreferenceSection({ title, description, icon: Icon, accent, children }: {
+  title: string;
+  description?: string;
+  icon: LucideIcon;
+  accent: string;
+  children: ReactNode;
+}) {
+  return (
+    <SettingsCard className="overflow-hidden bg-card">
+      <div className="flex items-center gap-3 border-b border-border bg-muted/30 px-4 py-3 sm:px-5">
+        <span className={'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ' + accent}>
+          <Icon size={18} aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <h3 className="text-base font-semibold text-foreground">{title}</h3>
+          {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
+        </div>
+      </div>
+      {children}
+    </SettingsCard>
+  );
+}
 
 /** Edits the owner's defaults and preferences together in the assistant's Settings tab. */
 export function AssistantSettings() {
@@ -212,28 +230,47 @@ export function AssistantSettings() {
         void submit();
       }}
     >
-      <fieldset disabled={saving} className="min-w-0 space-y-8">
-        <SettingsSection title={t('defaults')} description={t('defaultsHint')}>
-          <SettingsCard>
-            <ExecutionSelect key={draft.provider} value={draft} change={edit} compact={false} />
-          </SettingsCard>
-        </SettingsSection>
-        <SettingsSection title={t('personalization')}>
-          <SettingsCard divided>
-            {PERSONAL_FIELDS.map(({ key, rows }) => (
-              <label key={key} className="block space-y-2 px-4 py-4">
-                <span className="text-sm font-medium">{t(key)}</span>
-                <textarea
-                  className={FIELD_STYLE + ' resize-y placeholder:text-muted-foreground'}
-                  rows={rows}
-                  placeholder={t(key + 'Hint')}
-                  value={draft[key]}
-                  onChange={(event) => edit({ [key]: event.target.value })}
-                />
-              </label>
-            ))}
-          </SettingsCard>
-        </SettingsSection>
+      <fieldset disabled={saving} className="min-w-0 space-y-5">
+        <PreferenceSection title={t('defaults')} description={t('defaultsHint')} icon={SlidersHorizontal}
+          accent="bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+          <ExecutionSelect key={draft.provider} value={draft} change={edit} compact={false} />
+        </PreferenceSection>
+        <PreferenceSection title={t('instructions')} icon={BookOpen}
+          accent="bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
+          <div className="p-4 sm:px-5">
+            <textarea
+              aria-label={t('instructions')}
+              className={FIELD_STYLE + ' resize-y bg-background placeholder:text-muted-foreground'}
+              rows={3}
+              placeholder={t('instructionsHint')}
+              value={draft.instructions}
+              onChange={(event) => edit({ instructions: event.target.value })}
+            />
+          </div>
+        </PreferenceSection>
+        <PreferenceSection title={t('personalization')} icon={UserRound}
+          accent="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">
+          <div className="grid gap-4 p-4 sm:grid-cols-2 sm:px-5">
+            {(['profile', 'memory'] as const).map((key) => {
+              const Icon = key === 'profile' ? ContactRound : Brain;
+              return (
+                <label key={key} className="min-w-0 space-y-2">
+                  <span className="flex items-center gap-2 text-sm font-medium">
+                    <Icon size={16} className="text-muted-foreground" aria-hidden="true" />
+                    {t(key)}
+                  </span>
+                  <textarea
+                    className={FIELD_STYLE + ' resize-y bg-background placeholder:text-muted-foreground'}
+                    rows={3}
+                    placeholder={t(key + 'Hint')}
+                    value={draft[key]}
+                    onChange={(event) => edit({ [key]: event.target.value })}
+                  />
+                </label>
+              );
+            })}
+          </div>
+        </PreferenceSection>
         <div className="flex flex-wrap items-center justify-end gap-3 pb-2">
           {error ? (
             <p role="alert" className="text-sm text-destructive">
@@ -245,6 +282,7 @@ export function AssistantSettings() {
             </p>
           )}
           <Button type="submit" disabled={!dirty || saving}>
+            <Save size={16} aria-hidden="true" />
             {saving ? t('saving') : t('saveSettings')}
           </Button>
         </div>
