@@ -80,10 +80,10 @@
   "invalidModel": "Vyberte model z katalogu vykonavatele.",
   "invalidEffort": "Vyberte úroveň uvažování podporovanou tímto modelem.",
   "openFromAssistant": "Chcete-li odeslat zprávu, otevřete konverzaci v části Můj asistent.",
-  "restrictedAgent": "OpenCode neaktivoval asistenta s omezeným oprávněním.",
   "taskServer": "V nastavení vykonavatele chybí server úloh.",
   "toolsOffline": "Nelze se připojit k nástrojům pro úlohy asistenta.",
   "taskToolsDenied": "Relace úloh nemohou používat nástroje asistenta.",
   "toolFailed": "Požadavek na nástroj asistenta selhal.",
-  "unknownTool": "Neznámý nástroj asistenta."
+  "unknownTool": "Neznámý nástroj asistenta.",
+  "invalidPermissionMode": "Tento vykonavatel nepodporuje tento režim oprávnění."
 }

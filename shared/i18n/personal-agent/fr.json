@@ -80,10 +80,10 @@
   "invalidModel": "Choisissez un modèle dans le catalogue de l’agent.",
   "invalidEffort": "Choisissez un effort de raisonnement pris en charge par ce modèle.",
   "openFromAssistant": "Rouvrez la conversation depuis Mon assistant pour envoyer un message.",
-  "restrictedAgent": "OpenCode n’a pas activé l’agent restreint.",
   "taskServer": "Le serveur de tâches est absent de la configuration de l’agent.",
   "toolsOffline": "Connexion aux outils de tâches de l’assistant impossible.",
   "taskToolsDenied": "Les sessions de tâches ne peuvent pas utiliser les outils de l’assistant.",
   "toolFailed": "La demande à l’outil de l’assistant a échoué.",
-  "unknownTool": "Outil de l’assistant inconnu."
+  "unknownTool": "Outil de l’assistant inconnu.",
+  "invalidPermissionMode": "Cet agent ne prend pas en charge ce mode d’autorisation."
 }

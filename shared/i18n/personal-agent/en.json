@@ -80,10 +80,10 @@
   "invalidModel": "Choose a model from the executor’s catalog.",
   "invalidEffort": "Choose a reasoning effort supported by this model.",
   "openFromAssistant": "Open this conversation from My assistant to start a turn.",
-  "restrictedAgent": "OpenCode did not activate the restricted assistant agent.",
   "taskServer": "The assistant task server is missing from the native configuration.",
   "toolsOffline": "Could not connect to the assistant’s task tools.",
   "taskToolsDenied": "Task sessions cannot use assistant tools.",
   "toolFailed": "The assistant tool request failed.",
-  "unknownTool": "Unknown assistant tool."
+  "unknownTool": "Unknown assistant tool.",
+  "invalidPermissionMode": "This executor does not support that permission mode."
 }

@@ -68,12 +68,16 @@ async function busyIds(): Promise<Set<string>> {
   return new Set((await sessionsService.listRunningSessions()).map((row) => row.sessionId));
 }
 
+function permissionOption(nativeMode: string) {
+  return Object.keys(MODES).find(key => MODES[key] === nativeMode);
+}
+
 function describe(id: string, userId: number, running: Set<string>, row = session(id), preferences = userPreferencesDb.getPreferences(userId)) {
   const nativeMode = permission(userId, row.provider as LLMProvider, id, preferences);
   return {
     sessionId: id, providerSessionId: row.provider_session_id, provider: row.provider,
     title: row.custom_name, projectPath: row.project_path, model: row.model, effort: row.effort,
-    permissionMode: Object.entries(MODES).find(([, native]) => native === nativeMode)?.[0] ?? 'default',
+    permissionMode: permissionOption(nativeMode) ?? 'default',
     archiveState: row.isArchived ? 'archived' : 'active',
     executionState: running.has(id) ? 'running' : 'idle',
     pendingSubmissions: sessionControlDb.pending(id), createdAt: row.created_at, updatedAt: row.updated_at,
@@ -82,6 +86,8 @@ function describe(id: string, userId: number, running: Set<string>, row = sessio
 
 /** Session management shared by API routes; execution always uses the chat gateway. */
 export const sessionControlService = {
+  /** Assistant sessions persist native mode names and submit through the public session-control vocabulary. */
+  permissionOption,
   validateModel: validatedModel,
   async list(userId: number, input: Record<string, unknown>) {
     const filter = {

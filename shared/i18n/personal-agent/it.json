@@ -80,10 +80,10 @@
   "invalidModel": "Scegli un modello dal catalogo dell’esecutore.",
   "invalidEffort": "Scegli un livello di ragionamento supportato dal modello.",
   "openFromAssistant": "Apri la conversazione da Il mio assistente per inviare un messaggio.",
-  "restrictedAgent": "OpenCode non ha attivato l’agente con restrizioni.",
   "taskServer": "Il server delle attività non è configurato nell’esecutore.",
   "toolsOffline": "Connessione agli strumenti delle attività dell’assistente non riuscita.",
   "taskToolsDenied": "Le sessioni delle attività non possono usare gli strumenti dell’assistente.",
   "toolFailed": "La richiesta allo strumento dell’assistente non è riuscita.",
-  "unknownTool": "Strumento dell’assistente sconosciuto."
+  "unknownTool": "Strumento dell’assistente sconosciuto.",
+  "invalidPermissionMode": "Questa modalità di autorizzazione non è supportata."
 }

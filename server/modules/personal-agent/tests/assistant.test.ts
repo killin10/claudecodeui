@@ -7,18 +7,19 @@ import { after, before, test } from 'node:test';
 import { assistantStrings, closeConnection, getConnection, initializeDatabase, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
-import { agentService, command } from '../agent.service.js';
 import { AssistantError } from '../agent-i18n.js';
-import { settle } from '../agent-results.js';
 import { agentResources } from '../agent-resources.js';
 import type { AgentExecution, AgentRun } from '../../../../shared/personal-agent.js';
 
-const execution = (model: string) => ({ provider: 'opencode' as const, model, effort: '' });
-let root: string;
+const execution = (model: string) => ({ provider: 'opencode' as const, model, effort: '', permissionMode: 'default' });
+const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-agent-db-'));
+process.env.DATABASE_PATH = path.join(root, 'auth.db');
+await writeFile(process.env.DATABASE_PATH, '');
+// Provider imports can initialize auth at module load. Bind the fixture before loading them.
+const { agentService, command } = await import('../agent.service.js');
+const { settle } = await import('../agent-results.js');
 before(async () => {
-  root = await mkdtemp(path.join(tmpdir(), 'cloudcli-agent-db-'));
-  process.env.DATABASE_PATH = path.join(root, 'auth.db');
-  await writeFile(process.env.DATABASE_PATH, '');
+  assert.equal(getConnection().name, process.env.DATABASE_PATH);
   await initializeDatabase();
   await initializeDatabase();
   getConnection().prepare("INSERT INTO users(username,password_hash) VALUES ('test','unused')").run();
@@ -202,10 +203,15 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   sessionsDb.createAppSession(sessionId, 'opencode', directory);
   db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(sessionId, id);
   assert.deepEqual(await openAssistantSession(1), { sessionId, execution: execution('test-chat-model'), initialTitle: undefined });
+  assert.throws(() => agentService.saveSettings(1, { provider: 'opencode', permissionMode: 'auto' }), AssistantError);
+  agentService.saveSettings(1, { permissionMode: 'plan' });
+  assert.equal((await openAssistantSession(1)).sessionId, sessionId);
+  assert.equal(sessionsDb.getPermissionMode(sessionId), 'plan');
   assert.equal(canAccessAssistantSession(sessionId, 2), false);
   const writer = { userId: 1, send() {} };
   await assert.rejects(runAssistantChat(sessionId, 2, 'private', writer, async () => {}));
-  await runAssistantChat(sessionId, 1, 'Hello', writer, async (output) => {
+  await runAssistantChat(sessionId, 1, 'Hello', writer, async (output, selection) => {
+    assert.equal(selection.permissionMode, 'plan');
     const binding = activeAssistantBinding(directory, sessionId);
     assert.equal(JSON.parse(binding!.context!).profile, 'test profile');
     assert.match(binding!.capability, /^[a-f0-9]{64}$/);
@@ -228,7 +234,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
 });
 
 test('executor switches preserve earlier run settings while effort changes resume the task binding', () => {
-  const initial = { provider: 'codex' as const, model: 'shared-name', effort: 'high' };
+  const initial = { provider: 'codex' as const, model: 'shared-name', effort: 'high', permissionMode: 'plan' };
   const task = agentService.create(1, initial, {
     title: 'Independent execution',
     requirement: 'Draft',
@@ -239,12 +245,12 @@ test('executor switches preserve earlier run settings while effort changes resum
   assert.equal(agentService.task(1, task.id).provider, 'codex');
   const change = (revision: number, input: Partial<AgentExecution>) =>
     agentService.change(1, task.id, { revision, action: 'execution', ...input });
-  const low = change(task.revision, { effort: 'low' });
+  const low = change(task.revision, { effort: 'low', permissionMode: 'bypassPermissions' });
   agentService.reply(1, task.id, { revision: low.revision, body: 'Second draft' });
   const switched = change(low.revision + 1, { provider: 'opencode', model: initial.model, effort: '' });
   agentService.reply(1, task.id, { revision: switched.revision, body: 'Third draft' });
   const runs = getConnection()
-    .prepare('SELECT provider,model,effort,binding FROM agent_runs WHERE task=? ORDER BY rowid')
+    .prepare('SELECT provider,model,effort,permissionMode,binding FROM agent_runs WHERE task=? ORDER BY rowid')
     .all(task.id) as (AgentExecution & { binding: string })[];
   assert.deepEqual(
     runs.map(({ provider, model, effort }) => [provider, model, effort]),
@@ -254,6 +260,7 @@ test('executor switches preserve earlier run settings while effort changes resum
       ['opencode', 'shared-name', ''],
     ],
   );
+  assert.deepEqual(runs.map(run => run.permissionMode), ['plan', 'bypassPermissions', 'default']);
   assert.equal(runs[0].binding, runs[1].binding);
   assert.notEqual(runs[1].binding, runs[2].binding);
 });

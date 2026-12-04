@@ -21,7 +21,7 @@ function initialSessionTitle(owner: number, bindingId: string): string | undefin
 export async function ensureBindingSession(owner: number, id: string) {
   const db = getConnection();
   const binding = db
-    .prepare('SELECT directory,provider,model,effort,session,task FROM agent_bindings WHERE owner=? AND id=?')
+    .prepare('SELECT directory,provider,model,effort,permissionMode,session,task FROM agent_bindings WHERE owner=? AND id=?')
     .get(owner, id) as AgentExecution & { directory: string; session: string; task: string };
   if (binding.session) return binding.session;
   await mkdir(binding.directory, { recursive: true, mode: 0o700 });
@@ -34,7 +34,7 @@ export async function ensureBindingSession(owner: number, id: string) {
     model: binding.model || undefined,
     projectPath: binding.directory,
     title,
-    permissionMode: 'default',
+    permissionMode: sessionControlService.permissionOption(binding.permissionMode),
     clientToken: token,
   });
   db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(created.sessionId, id);
@@ -43,9 +43,10 @@ export async function ensureBindingSession(owner: number, id: string) {
 
 /** Resolve an owner's default model through the selected executor's own catalog. */
 export async function defaultExecution(owner: number): Promise<AgentExecution> {
-  const { provider, model, effort } = agentService.settings(owner);
+  const { provider, model, effort, permissionMode } = agentService.settings(owner);
   return {
     provider,
+    permissionMode,
     effort,
     model: model || (await providerModelsService.getProviderModels(provider)).DEFAULT,
   };
@@ -77,6 +78,8 @@ export async function openAssistantSession(owner: number) {
   const row = sessionsDb.getSessionById(sessionId);
   if (row && (row.effort || '') !== selection.effort)
     sessionsDb.setSessionEffort(sessionId, selection.effort);
+  if (row && row.permission_mode !== selection.permissionMode)
+    sessionsDb.setPermissionMode(sessionId, selection.permissionMode);
   // Preserve user renames while allowing the workspace to translate the generated session title live.
   return { sessionId, execution: selection, initialTitle: initialSessionTitle(owner, id) };
 }
@@ -98,7 +101,7 @@ export async function runAssistantChat(
   if (existing) {
     const snapshot = db
       .prepare(
-        "SELECT provider,model,effort FROM agent_runs WHERE session=? AND submission=? AND owner=? AND state='active'",
+        "SELECT provider,model,effort,permissionMode FROM agent_runs WHERE session=? AND submission=? AND owner=? AND state='active'",
       )
       .get(sessionId, submitted, owner) as AgentExecution | undefined;
     if (snapshot) return run(writer, snapshot);
@@ -117,7 +120,7 @@ export async function runAssistantChat(
     sessionId,
     userId: owner,
     content,
-    options: { model, effort },
+    options: { model, effort, permissionMode: selection.permissionMode },
     state: 'running',
     result: [],
     error: null,
@@ -143,8 +146,8 @@ export async function runAssistantChat(
       resources,
     });
     db.prepare(
-      `INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,session,submission,capability,provider,effort)
-      VALUES (?,?,'',?,?,?,?,'active',?,?,?,?,?)`,
+      `INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,session,submission,capability,provider,effort,permissionMode)
+      VALUES (?,?,'',?,?,?,?,'active',?,?,?,?,?,?)`,
     ).run(
       randomUUID(),
       owner,
@@ -157,6 +160,7 @@ export async function runAssistantChat(
       randomBytes(32).toString('hex'),
       provider,
       effort,
+      selection.permissionMode,
     );
   })();
   // The outer dispatcher already tracks queued and scheduled turns.

@@ -80,10 +80,10 @@
   "invalidModel": "請選擇執行器支援的模型。",
   "invalidEffort": "請選擇此模型支援的推理強度。",
   "openFromAssistant": "請從「我的助理」開啟對話後再傳送。",
-  "restrictedAgent": "OpenCode 未啟用受限的助理執行環境。",
   "taskServer": "執行器設定中缺少助理任務服務。",
   "toolsOffline": "無法連線至助理的任務工具。",
   "taskToolsDenied": "任務對話無法使用助理工具。",
   "toolFailed": "助理工具請求失敗。",
-  "unknownTool": "未知的助理工具。"
+  "unknownTool": "未知的助理工具。",
+  "invalidPermissionMode": "此執行器不支援此權限模式。"
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -12,6 +12,7 @@ import type {
 import { useDropzone } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
 
+import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
 import { isProviderCommand } from '@/shared/utils';
 import { api, ApiRequestError } from '@/shared/api';
 import {
@@ -267,6 +268,7 @@ export function useChatComposerState({
   setPendingPermissionRequests,
 }: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
+  const assistant = useContext(AssistantExecutionContext);
   // The composer text together with the chat scope it belongs to. They are one
   // state rather than a value plus a ref because they have to move in lockstep:
   // on a session switch there is one commit where the scope has already changed
@@ -764,13 +766,14 @@ export function useChatComposerState({
     return {
       model: currentProviderModel,
       effort: currentProviderEffort,
-      permissionMode: resolvePermissionModeForProvider(provider, permissionMode),
-      ...(permissionModeExplicit ? { permissionModeExplicit: true } : {}),
+      permissionMode: resolvePermissionModeForProvider(provider, assistant?.permissionMode ?? permissionMode),
+      ...(assistant || permissionModeExplicit ? { permissionModeExplicit: true } : {}),
       toolsSettings,
       skipPermissions: toolsSettings?.skipPermissions || false,
       sessionSummary: getNotificationSessionSummary(selectedSession, currentInput),
     };
   }, [
+    assistant,
     currentProviderEffort,
     currentProviderModel,
     permissionMode,
@@ -1789,7 +1792,7 @@ export function useChatComposerState({
         return;
       }
 
-      if (event.key === 'Tab' && !showFileDropdown && !showCommandMenu) {
+      if (event.key === 'Tab' && !assistant && !showFileDropdown && !showCommandMenu) {
         event.preventDefault();
         cyclePermissionMode();
         return;
@@ -1815,6 +1818,7 @@ export function useChatComposerState({
       }
     },
     [
+      assistant,
       askSideQuestionAndClear,
       cyclePermissionMode,
       handleCommandMenuKeyDown,

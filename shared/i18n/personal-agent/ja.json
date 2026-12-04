@@ -80,10 +80,10 @@
   "invalidModel": "実行エージェントが対応するモデルを選んでください。",
   "invalidEffort": "このモデルが対応する推論の強度を選んでください。",
   "openFromAssistant": "マイアシスタントから会話を開いて送信してください。",
-  "restrictedAgent": "OpenCode が制限付きのアシスタントを起動できませんでした。",
   "taskServer": "実行設定にタスクサーバーがありません。",
   "toolsOffline": "アシスタントのタスクツールに接続できません。",
   "taskToolsDenied": "タスクセッションではアシスタントのツールを使用できません。",
   "toolFailed": "アシスタントのツールへのリクエストに失敗しました。",
-  "unknownTool": "不明なアシスタントツールです。"
+  "unknownTool": "不明なアシスタントツールです。",
+  "invalidPermissionMode": "この実行エージェントはこの権限モードに対応していません。"
 }

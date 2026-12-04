@@ -80,10 +80,10 @@
   "invalidModel": "Escolha um modelo no catálogo do executor.",
   "invalidEffort": "Escolha um esforço de raciocínio aceito pelo modelo.",
   "openFromAssistant": "Abra a conversa em Meu assistente para enviar uma mensagem.",
-  "restrictedAgent": "O OpenCode não ativou o agente restrito.",
   "taskServer": "O servidor de tarefas não está na configuração do executor.",
   "toolsOffline": "Não foi possível conectar às ferramentas de tarefas do assistente.",
   "taskToolsDenied": "Sessões de tarefas não podem usar as ferramentas do assistente.",
   "toolFailed": "Falha na solicitação à ferramenta do assistente.",
-  "unknownTool": "Ferramenta do assistente desconhecida."
+  "unknownTool": "Ferramenta do assistente desconhecida.",
+  "invalidPermissionMode": "Este executor não aceita esse modo de permissão."
 }

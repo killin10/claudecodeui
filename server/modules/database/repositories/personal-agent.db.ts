@@ -53,6 +53,8 @@ export function initializePersonalAgent(db: Database) {
       const columns = db.pragma('table_info(' + table + ')') as { name: string }[];
       if (!columns.some(({ name }) => name === 'provider'))
         db.exec('ALTER TABLE ' + table + " ADD COLUMN provider TEXT NOT NULL DEFAULT 'opencode'");
+      if (!columns.some(({ name }) => name === 'permissionMode'))
+        db.exec('ALTER TABLE ' + table + " ADD COLUMN permissionMode TEXT NOT NULL DEFAULT 'default'");
       if (!columns.some(({ name }) => name === 'effort'))
         db.exec('ALTER TABLE ' + table + " ADD COLUMN effort TEXT NOT NULL DEFAULT ''");
     }

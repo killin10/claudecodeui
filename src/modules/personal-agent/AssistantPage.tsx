@@ -125,7 +125,7 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
           {runs.map((run) => (
             <div key={run.id}>
               {t(runKeys[run.state] ?? run.state, { defaultValue: run.state })} · {assistantProviders[run.provider]} · {run.model || t('defaultModel')}
-              {run.effort && ' · ' + run.effort}{' '}
+              {run.effort && ' · ' + run.effort} · {t('chat:codex.modes.' + run.permissionMode)}{' '}
               {run.session && (
                 <Link className="underline" to={'/session/' + run.session}>
                   {t('openSession')}

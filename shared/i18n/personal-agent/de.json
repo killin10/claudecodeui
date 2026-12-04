@@ -80,10 +80,10 @@
   "invalidModel": "Wähle ein Modell aus dem Katalog des Agenten.",
   "invalidEffort": "Wähle einen vom Modell unterstützten Denkaufwand.",
   "openFromAssistant": "Öffne die Unterhaltung über „Mein Assistent“, um eine Nachricht zu senden.",
-  "restrictedAgent": "OpenCode hat den eingeschränkten Agenten nicht aktiviert.",
   "taskServer": "Der Aufgabenserver fehlt in der Konfiguration des Agenten.",
   "toolsOffline": "Verbindung zu den Aufgabenwerkzeugen des Assistenten fehlgeschlagen.",
   "taskToolsDenied": "Aufgabensitzungen können keine Assistentenwerkzeuge verwenden.",
   "toolFailed": "Die Anfrage an das Assistentenwerkzeug ist fehlgeschlagen.",
-  "unknownTool": "Unbekanntes Assistentenwerkzeug."
+  "unknownTool": "Unbekanntes Assistentenwerkzeug.",
+  "invalidPermissionMode": "Dieser Agent unterstützt diesen Berechtigungsmodus nicht."
 }

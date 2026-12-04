@@ -96,7 +96,7 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
       }));
   }
   if (name === 'create_task') {
-    const selection = parseExecution(args, run);
+    const selection = parseExecution({ provider: args.provider, model: args.model, effort: args.effort }, run);
     if (args.provider !== undefined || args.model !== undefined || args.effort !== undefined) {
       selection.model = await sessionControlService.validateModel(
         selection.provider,

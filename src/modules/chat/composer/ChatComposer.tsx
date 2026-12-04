@@ -575,12 +575,18 @@ export default function ChatComposer({
               />
             )}
 
-            <ComposerPermissionMenu
-              permissionMode={permissionMode}
-              permissionModes={availablePermissionModes}
-              onSelectPermissionMode={onSelectPermissionMode}
-              providerLabel={providerLabel}
-            />
+            {assistant ? (
+              <Link to="/assistant/settings" className="text-xs text-muted-foreground hover:underline" title={t('codex.permissionMode')}>
+                {t('codex.modes.' + assistant.permissionMode)}
+              </Link>
+            ) : (
+              <ComposerPermissionMenu
+                permissionMode={permissionMode}
+                permissionModes={availablePermissionModes}
+                onSelectPermissionMode={onSelectPermissionMode}
+                providerLabel={providerLabel}
+              />
+            )}
 
             {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
               // The caret-trigger menu only replaces the plain button when there is

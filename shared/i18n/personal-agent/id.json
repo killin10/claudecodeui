@@ -80,10 +80,10 @@
   "invalidModel": "Pilih model dari katalog pelaksana.",
   "invalidEffort": "Pilih tingkat penalaran yang didukung model ini.",
   "openFromAssistant": "Buka percakapan dari Asisten saya untuk mengirim pesan.",
-  "restrictedAgent": "OpenCode tidak mengaktifkan agen terbatas.",
   "taskServer": "Server tugas tidak ada di konfigurasi pelaksana.",
   "toolsOffline": "Tidak dapat terhubung ke alat tugas asisten.",
   "taskToolsDenied": "Sesi tugas tidak dapat menggunakan alat asisten.",
   "toolFailed": "Permintaan ke alat asisten gagal.",
-  "unknownTool": "Alat asisten tidak dikenal."
+  "unknownTool": "Alat asisten tidak dikenal.",
+  "invalidPermissionMode": "Pelaksana ini tidak mendukung mode izin tersebut."
 }

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
 import { Button, SettingsCard, SettingsRow } from '@/shared/ui';
+import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import type { ProviderModelsDefinition } from '@/shared/types';
@@ -52,10 +53,14 @@ export function ExecutionSelect({
 }) {
   const { t } = useTranslation('assistant');
   const id = useId();
+  const [modes, setModes] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<ProviderModelsDefinition>();
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
+    void loadCapabilities().then((matrix) => {
+      if (active) setModes(matrix[value.provider]?.permissionModes ?? []);
+    });
     void assistantApi<ProviderModelsDefinition>('/models?provider=' + value.provider)
       .then((result) => {
         if (active) setCatalog(result);
@@ -67,10 +72,12 @@ export function ExecutionSelect({
       active = false;
     };
   }, [value.provider]);
+  const { provider, model: modelId, effort, permissionMode } = value;
+  const selection = { provider, model: modelId, effort, permissionMode };
   const model = catalog?.OPTIONS.find((item) => item.value === (value.model || catalog.DEFAULT));
   const efforts = model?.effort?.values.filter((level) => level.value !== 'default') ?? [];
   return (
-    <div className={compact ? 'grid gap-3 text-sm sm:grid-cols-3' : 'divide-y divide-border'}>
+    <div className={compact ? 'grid gap-3 text-sm sm:grid-cols-2' : 'divide-y divide-border'}>
       <ExecutionField id={id + 'provider'} label={t('executor')} compact={compact}>
         <select
           id={id + 'provider'}
@@ -79,6 +86,7 @@ export function ExecutionSelect({
           onChange={(event) =>
             change({
               provider: event.target.value as AgentExecution['provider'],
+              permissionMode: 'default',
               model: '',
               effort: '',
             })
@@ -97,7 +105,7 @@ export function ExecutionSelect({
           className={FIELD_STYLE}
           disabled={!catalog}
           value={value.model}
-          onChange={(event) => change({ provider: value.provider, model: event.target.value, effort: '' })}
+          onChange={(event) => change({ ...selection, model: event.target.value, effort: '' })}
         >
           <option value="">
             {catalog ? t('executorDefault', { model: catalog.DEFAULT }) : error ? t('noModels') : t('loadingModels')}
@@ -119,7 +127,7 @@ export function ExecutionSelect({
           disabled={!efforts.length}
           value={value.effort}
           onChange={(event) =>
-            change({ provider: value.provider, model: value.model, effort: event.target.value })
+            change({ ...selection, effort: event.target.value })
           }
         >
           <option value="">{t('modelDefault')}</option>
@@ -128,6 +136,19 @@ export function ExecutionSelect({
           )}
           {efforts.map((level) => (
             <option key={level.value}>{level.value}</option>
+          ))}
+        </select>
+      </ExecutionField>
+      <ExecutionField id={id + 'mode'} label={t('chat:codex.permissionMode')} compact={compact}>
+        <select
+          id={id + 'mode'}
+          className={FIELD_STYLE}
+          disabled={!modes.length}
+          value={value.permissionMode}
+          onChange={(event) => change({ ...selection, permissionMode: event.target.value })}
+        >
+          {(modes.length ? modes : [value.permissionMode]).map((mode) => (
+            <option key={mode} value={mode}>{t('chat:codex.modes.' + mode)}</option>
           ))}
         </select>
       </ExecutionField>

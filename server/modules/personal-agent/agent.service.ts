@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
+import { providerCapabilitiesService } from '@/modules/providers/index.js';
 import { getConnection, getDatabasePath } from '@/modules/database/index.js';
 
 import type { AssistantTextKey } from '../../../shared/i18n/personal-agent/index.js';
@@ -19,6 +20,7 @@ import { agentResources } from './agent-resources.js';
 
 const defaults: AgentSettings = {
   provider: 'opencode',
+  permissionMode: 'default',
   effort: '',
   model: '',
   instructions: '',
@@ -52,8 +54,13 @@ export function parseExecution(input: Record<string, unknown>, previous: AgentEx
     true,
   );
   const retained = provider === previous.provider && model === previous.model ? previous.effort : '';
+  const executor = provider as AgentExecution['provider'];
+  const mode = input.permissionMode ?? (provider === previous.provider ? previous.permissionMode : 'default');
+  const { permissionModes } = providerCapabilitiesService.getProviderCapabilities(executor);
+  if (typeof mode !== 'string' || !permissionModes.includes(mode)) invalid('invalidPermissionMode');
   return {
-    provider: provider as AgentExecution['provider'],
+    provider: executor,
+    permissionMode: mode,
     model,
     effort: bounded(input.effort ?? retained, 'effort', 80, true),
   };
@@ -123,9 +130,9 @@ function binding(owner: number, id: string, selection: AgentExecution, replace =
   const directory = path.join(path.dirname(getDatabasePath()), 'assistant-workspaces', key);
   db()
     .prepare(
-      'INSERT INTO agent_bindings(id,owner,task,model,directory,provider,effort) VALUES (?,?,?,?,?,?,?)',
+      'INSERT INTO agent_bindings(id,owner,task,model,directory,provider,effort,permissionMode) VALUES (?,?,?,?,?,?,?,?)',
     )
-    .run(key, owner, id, selection.model, directory, selection.provider, selection.effort);
+    .run(key, owner, id, selection.model, directory, selection.provider, selection.effort, selection.permissionMode);
   return key;
 }
 
@@ -152,7 +159,7 @@ function schedule(
   });
   db()
     .prepare(
-      'INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,provider,effort) VALUES (?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,provider,effort,permissionMode) VALUES (?,?,?,?,?,?,?,?,?,?)',
     )
     .run(
       run,
@@ -164,6 +171,7 @@ function schedule(
       binding(owner, id, selection),
       selection.provider,
       selection.effort,
+      selection.permissionMode,
     );
   return { run };
 }
@@ -200,7 +208,7 @@ function detail(owner: number, id: string): AgentDetail {
     .all(id) as AgentArtifact[];
   const runs = db()
     .prepare(
-      'SELECT id,state,provider,model,effort,revision,session,submission,error FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC',
+      'SELECT id,state,provider,model,effort,permissionMode,revision,session,submission,error FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC',
     )
     .all(owner, id) as AgentDetail['runs'];
   return { task: item, messages: messages(owner, id), artifacts, runs };
@@ -255,7 +263,7 @@ export const agentService = {
     if (typeof args.requiresApproval !== 'boolean') invalid('requiresApproval');
     db()
       .prepare(
-        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort,permissionMode) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         id,
@@ -268,6 +276,7 @@ export const agentService = {
         Date.now(),
         selection.provider,
         selection.effort,
+        selection.permissionMode,
       );
     addMessage(owner, '', 'assistant', '', id);
     addMessage(owner, id, 'user', requirement);
@@ -307,12 +316,12 @@ export const agentService = {
     if (item.status === 'stopping') invalid('waitStop', 409);
     const action = input.action;
     if (action === 'model' || action === 'execution') {
-      const { provider, model, effort } = parseExecution(input, item);
+      const { provider, model, effort, permissionMode } = parseExecution(input, item);
       db()
         .prepare(
-          'UPDATE agent_tasks SET provider=?,model=?,effort=?,revision=revision+1,updated=? WHERE id=?',
+          'UPDATE agent_tasks SET provider=?,model=?,effort=?,permissionMode=?,revision=revision+1,updated=? WHERE id=?',
         )
-        .run(provider, model, effort, Date.now(), id);
+        .run(provider, model, effort, permissionMode, Date.now(), id);
       return task(owner, id);
     }
     const active = db().prepare("SELECT id FROM agent_runs WHERE task=? AND state='active'").get(id);

@@ -27,6 +27,7 @@ try {
     await provider.selectOption(execution.provider);
     await model.selectOption(execution.model);
     if (execution.effort) await effort.selectOption(execution.effort);
+    await desktop.getByRole('combobox', { name: '权限模式', exact: true }).selectOption(execution.permissionMode);
     const saved = desktop.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(taskId ? '/commands' : '/settings'));
     await desktop.getByRole('button', { name: taskId ? '保存任务执行设置' : '保存设置' }).click();
     assert.equal((await saved).status(), 200);

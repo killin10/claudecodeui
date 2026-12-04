@@ -96,7 +96,8 @@ export function createProviderRuntimeService(
         projectPath: session.project_path,
         model,
         effort: selection.effort || 'default',
-        permissionMode: 'default',
+        permissionMode: selection.permissionMode,
+        permissionModeExplicit: true,
       };
       return provider.runtime.run(command, scoped, output, {
         ...createRuntimeContext(provider, scoped),

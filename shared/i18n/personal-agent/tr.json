@@ -80,10 +80,10 @@
   "invalidModel": "Yürütücünün kataloğundan bir model seçin.",
   "invalidEffort": "Bu modelin desteklediği bir akıl yürütme düzeyi seçin.",
   "openFromAssistant": "İleti göndermek için sohbeti Asistanım’dan açın.",
-  "restrictedAgent": "OpenCode kısıtlı asistanı etkinleştirmedi.",
   "taskServer": "Yürütücü yapılandırmasında görev sunucusu eksik.",
   "toolsOffline": "Asistanın görev araçlarına bağlanılamadı.",
   "taskToolsDenied": "Görev oturumları asistan araçlarını kullanamaz.",
   "toolFailed": "Asistan aracı isteği başarısız oldu.",
-  "unknownTool": "Bilinmeyen asistan aracı."
+  "unknownTool": "Bilinmeyen asistan aracı.",
+  "invalidPermissionMode": "Bu yürütücü bu izin modunu desteklemiyor."
 }

@@ -1,6 +1,6 @@
 /** Executors with native support for assistant sessions and scoped task tools. */
 export const assistantProviders = { opencode: 'OpenCode', codex: 'Codex' } as const;
-export type AgentExecution = { provider: keyof typeof assistantProviders; model: string; effort: string };
+export type AgentExecution = { provider: keyof typeof assistantProviders; model: string; effort: string; permissionMode: string };
 
 /** Local assistant state returned to the authenticated workspace. */
 export type AgentSettings = AgentExecution & { instructions: string; profile: string; memory: string };
@@ -45,6 +45,6 @@ export type AgentDetail = {
   artifacts: AgentArtifact[];
   runs: Pick<
     AgentRun,
-    'id' | 'state' | 'model' | 'provider' | 'effort' | 'revision' | 'session' | 'submission' | 'error'
+    'id' | 'state' | 'model' | 'provider' | 'effort' | 'permissionMode' | 'revision' | 'session' | 'submission' | 'error'
   >[];
 };

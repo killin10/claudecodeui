@@ -56,6 +56,7 @@ def exercise(root, env, base):
             selected = next(item for item in catalog["OPTIONS"] if item["value"] == catalog["DEFAULT"])
             levels = [level["value"] for level in selected.get("effort", {}).get("values", [])]
             initial = dict(provider="codex", model=selected["value"], effort="low" if "low" in levels else "")
+        initial["permissionMode"] = "acceptEdits"
         if cross_executor and os.environ.get("PLAYWRIGHT_MODULE"):
             browser("configure", execution=initial)
         else:
@@ -84,7 +85,7 @@ def exercise(root, env, base):
         assert len({r["session"] for r in final["runs"]}) == 1
         assert len({r["submission"] for r in final["runs"]}) == 2, [(r["revision"],r["state"],r["submission"]) for r in final["runs"]]
         print("PASS resumed after restart with a new submission and artifact",flush=True)
-        handoff_selection = dict(provider="opencode", model=spike["MODELS"][1], effort="")
+        handoff_selection = dict(provider="opencode", model=spike["MODELS"][1], effort="", permissionMode="bypassPermissions")
         if cross_executor and os.environ.get("PLAYWRIGHT_MODULE"):
             browser("configure", taskId=task_id, execution=handoff_selection)
         else:
@@ -105,6 +106,8 @@ def exercise(root, env, base):
                  approve=bool(handoff["task"]["approval"]))
         wait_for(root, lambda: get(route)["task"]["status"] == "completed",240)
         finished = get(route)
+        assert finished["runs"][0]["permissionMode"] == handoff_selection["permissionMode"]
+        assert finished["runs"][-1]["permissionMode"] == initial["permissionMode"]
         assert finished["runs"][0]["model"] == spike["MODELS"][1]
         assert len({r["session"] for r in finished["runs"]}) == 2
         assert all(s in finished["artifacts"][0]["body"] for s in ["CLOUD-92","KITE-47","RIVER-19"])
