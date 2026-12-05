@@ -14,6 +14,7 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
   const launch = () => ({ executable: process.execPath, args: [script, mode] });
   const transcript = new Map<string, NormalizedMessage>();
   const frames: NormalizedMessage[] = [];
+  const visibleHistory: Array<string | undefined> = [];
   const usage: Array<[string, number, number]> = [];
   const runtime = new AcpRuntime('antigravity', launch, row => transcript.set(row.id, row),
     (id, used, total) => usage.push([id, used, total]));
@@ -28,6 +29,7 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
     send: (frame: unknown) => {
       const row = frame as NormalizedMessage;
       frames.push(row);
+      if (row.kind === 'text' || row.kind === 'thinking') visibleHistory.push(transcript.get(row.id)?.content);
       if (row.requestId && row.kind === 'permission_request') announce(row.requestId);
     },
   };
@@ -36,7 +38,7 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
     await runtime.abort(sessionId);
     rmSync(cwd, { recursive: true, force: true });
   });
-  return { cwd, frames, run, usage, transcript, runtime, sessionId, permission,
+  return { cwd, frames, run, usage, transcript, visibleHistory, runtime, sessionId, permission,
     requests: () => readFileSync(path.join(cwd, 'requests'), 'utf8').trim().split('\n') };
 }
 
@@ -45,6 +47,7 @@ for (const allow of [true, false]) {
     const f = fixture(t);
     const done = f.run();
     const id = await f.permission;
+    assert.deepEqual(f.visibleHistory, ['Hello', 'Hello world']);
     const decision = { userId: 1, sessionId: f.sessionId, allow };
     await assert.rejects(f.run(), /already has a turn/);
     f.runtime.permissions.resolve(id, { ...decision, userId: 2 });

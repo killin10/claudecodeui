@@ -46,20 +46,17 @@ export class AcpTranscript {
         return;
       case 'tool_call':
       case 'tool_call_update':
-        this.flush();
+        this.text = undefined;
         this.tool(update);
     }
   }
 
-  flush() {
-    if (this.text) this.save(this.text);
-    this.text = undefined;
-  }
-
   private chunk(kind: 'text' | 'thinking', delta: string) {
-    if (this.text?.kind !== kind) this.flush();
-    this.text = createNormalizedMessage({ ...this.text, provider: this.provider, sessionId: this.sessionId, kind,
-      role: 'assistant', content: (this.text?.content ?? '') + delta });
+    const previous = this.text?.kind === kind ? this.text : undefined;
+    this.text = createNormalizedMessage({ ...previous, provider: this.provider, sessionId: this.sessionId, kind,
+      role: 'assistant', content: (previous?.content ?? '') + delta });
+    // A reconnect can fetch history as soon as the browser sees this snapshot.
+    this.save(this.text);
     this.send(this.text);
   }
 

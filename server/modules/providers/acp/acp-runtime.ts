@@ -50,7 +50,6 @@ export class AcpRuntime implements IProviderRuntime {
       validateChatOptions(command, options, writer);
       turn = this.start(sessionId, options.projectPath, writer, transcript);
       await this.prompt(turn, sessionId, command, options, transcript, writer, context);
-      transcript.flush();
       if (turn.cancelled) return;
       writer.send(createCompleteMessage({ ...base, exitCode: 0 }));
     } catch (error) {
@@ -64,7 +63,6 @@ export class AcpRuntime implements IProviderRuntime {
         turn.approvals.cancel();
         void turn.client.close();
         this.active.delete(sessionId);
-        transcript.flush();
       }
     }
   }
