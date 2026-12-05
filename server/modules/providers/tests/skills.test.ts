@@ -665,6 +665,20 @@ test('providerSkillsService adds global skills for claude, codex, and cursor', {
   }
 });
 
+test('OpenCode lists no project skills for a saved workspace whose directory is gone', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opencode-stale-workspace-'));
+  const workspacePath = path.join(root, 'worktree');
+  const provider = new OpenCodeSkillsProvider();
+  try {
+    assert.deepEqual(await provider.listSkills({ workspacePath }), []);
+    await fs.writeFile(workspacePath, '');
+    assert.deepEqual(await provider.listSkills({ workspacePath }), []);
+    assert.deepEqual(await provider.listSkills({ workspacePath: path.join(workspacePath, 'child') }), []);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('OpenCode uploads and removes only its own managed user skills', { concurrency: false }, async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opencode-managed-skills-'));
   const previous = process.env.OPENCODE_CONFIG_DIR;

@@ -1,3 +1,6 @@
+import { stat } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+
 import type { OpenCodeClient, SessionPromptInput, SkillInfo, CommandInfo } from '@opencode/client';
 
 import type { ProviderInvocation } from '@/shared/types.js';
@@ -17,13 +20,22 @@ export function loadOpenCodeCatalog(directory: string) {
 }
 
 async function readCatalog(directory: string) {
+  // Saved projects can outlive their worktrees. Only start OpenCode for a directory it can open.
+  const workspace = await stat(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  });
+  if (!workspace?.isDirectory()) return { skills: [], commands: [] };
+
   const signal = AbortSignal.timeout(60_000);
   const { client, server } = await startOpenCodeServer(signal);
   try {
     const options = { signal };
     const location = { directory };
-    // Plugin activation owns Skills and commands; these lists alone do not await it.
-    await client.model.list({ location }, options);
+    // A fresh host serves partial skill and command lists before it publishes its plugins.
+    while (!(await client.plugin.list({ location }, options)).data.length) {
+      await delay(200, undefined, { signal });
+    }
     const [skills, commands] = await Promise.all([
       client.skill.list({ location }, options),
       client.command.list({ location }, options),
