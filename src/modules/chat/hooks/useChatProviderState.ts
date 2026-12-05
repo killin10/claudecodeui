@@ -491,7 +491,7 @@ export function useChatProviderState({
    * runtime would reject it.
    */
   const supportsMessageEditing = Boolean(providerCapabilities?.[provider]?.supportsMessageEditing);
-  const supportsSessionForking = Boolean(providerCapabilities?.[provider]?.supportsSessionForking);
+  const supportsMessageForking = Boolean(providerCapabilities?.[provider]?.supportsMessageForking ?? providerCapabilities?.[provider]?.supportsSessionForking);
   const supportsSideQuestions = Boolean(providerCapabilities?.[provider]?.supportsSideQuestions);
   const supportsSteering = Boolean(providerCapabilities?.[provider]?.supportsSteering);
   const supportsContextClearing = Boolean(providerCapabilities?.[provider]?.supportsContextClearing);
@@ -1315,7 +1315,7 @@ export function useChatProviderState({
     savesPickOnSession,
     resolvePermissionModeForProvider,
     supportsMessageEditing,
-    supportsSessionForking,
+    supportsMessageForking,
     supportsSideQuestions,
     supportsSteering,
     supportsContextClearing,

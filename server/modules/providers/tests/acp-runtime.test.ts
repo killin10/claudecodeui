@@ -50,6 +50,7 @@ for (const allow of [true, false]) {
     assert.deepEqual(f.visibleHistory, ['Hello', 'Hello world']);
     const decision = { userId: 1, sessionId: f.sessionId, allow };
     await assert.rejects(f.run(), /already has a turn/);
+    await assert.rejects(f.runtime.fork(f.sessionId, 'native-fixture-id', f.cwd), /current operation/);
     f.runtime.permissions.resolve(id, { ...decision, userId: 2 });
     f.runtime.permissions.resolve(id, { ...decision, sessionId: 'other' });
     assert.equal(f.runtime.permissions.listPending(f.sessionId).length, 1);

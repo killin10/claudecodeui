@@ -89,10 +89,19 @@ function checkInstalled() {
   return executable ? probeCliVersion(executable) : { installed: false, version: null, exitCode: null };
 }
 
+const runtime = new AcpRuntime('antigravity', launch, acpChatDb.save, acpChatDb.saveUsage);
+
 /** Registered only as an ordinary Chat provider. Cached credentials are used by agy itself. */
 export const antigravityProvider: IProvider = {
   id: 'antigravity',
-  runtime: new AcpRuntime('antigravity', launch, acpChatDb.save, acpChatDb.saveUsage),
+  runtime,
+  fork: {
+    requiresTranscriptFile: false,
+    async forkSession({ sessionId, providerSessionId, projectPath, upToAnchorId }) {
+      if (upToAnchorId) throw new AppError('Antigravity supports only whole-session forks.', { statusCode: 409, code: 'FORK_ANCHOR_UNSUPPORTED' });
+      return { providerSessionId: await runtime.fork(sessionId, providerSessionId, projectPath), jsonlPath: null };
+    },
+  },
   auth: {
     checkInstalled,
     async getStatus() {

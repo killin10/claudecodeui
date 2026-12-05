@@ -261,6 +261,27 @@ export const sessionsDb = {
 
     projectsDb.createProjectPath(normalizedProjectPath);
 
+    // ACP has no filesystem watcher. A native id collision belongs to another chat.
+    if (input.provider === 'antigravity') {
+      db.transaction(() => {
+        if (this.getSessionById(input.providerSessionId) || this.getSessionByProviderSessionId(input.providerSessionId)) {
+          throw new Error('The fork id is already bound to a chat.');
+        }
+        const inserted = db.prepare(`INSERT INTO sessions (session_id, user_id, provider, provider_session_id, custom_name,
+          project_path, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at)
+          SELECT ?, user_id, provider, ?, ?, project_path, model, effort, permission_mode, session_id, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+          FROM sessions WHERE session_id = ? AND provider = 'antigravity' AND user_id IS NOT NULL`)
+          .run(input.sessionId, input.providerSessionId, input.customName, input.forkedFromSessionId);
+        if (inserted.changes !== 1) throw new Error('The original Antigravity chat is unavailable.');
+        db.prepare(`INSERT INTO acp_chat_messages(session_id, message_id, message)
+          SELECT ?, message_id, json_set(message, '$.sessionId', ?) FROM acp_chat_messages WHERE session_id = ? ORDER BY rowid`)
+          .run(input.sessionId, input.sessionId, input.forkedFromSessionId);
+        db.prepare(`INSERT INTO acp_context_usage(session_id, used, total)
+          SELECT ?, used, total FROM acp_context_usage WHERE session_id = ?`).run(input.sessionId, input.forkedFromSessionId);
+      })();
+      return input.sessionId;
+    }
+
     // The watcher may already have created a row for the new transcript. Its
     // id is the provider-native one, which is what this row claims, so replace
     // it rather than leaving two sidebar entries for one conversation.

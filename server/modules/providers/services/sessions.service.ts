@@ -567,6 +567,7 @@ export const sessionsService = {
       || `${source.custom_name?.trim() || 'Session'} (fork)`;
 
     const forked = await fork.forkSession({
+      sessionId,
       providerSessionId: source.provider_session_id,
       jsonlPath: source.jsonl_path,
       projectPath: source.project_path ?? '',

@@ -312,6 +312,7 @@ export type ProviderCapabilities = {
   supportsEffort?: boolean;
   supportsMessageEditing?: boolean;
   supportsSessionForking?: boolean;
+  supportsMessageForking?: boolean;
   supportsSideQuestions?: boolean;
   supportsSteering?: boolean;
   mcp?: ProviderMcpCapabilities;

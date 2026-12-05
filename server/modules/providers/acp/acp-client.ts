@@ -68,6 +68,16 @@ export class AcpClient {
     return nativeId;
   }
 
+  async fork(sessionId: string) {
+    const { agentCapabilities } = await this.initialize();
+    const caps = agentCapabilities?.sessionCapabilities;
+    if (!caps || !('fork' in caps) || !caps.fork) throw new Error('The installed ACP agent cannot fork sessions.');
+    const result = await this.connection.agent.request('session/fork', { sessionId, cwd: this.cwd, mcpServers: [] }, this.deadline(60_000));
+    if (!result || typeof result !== 'object' || !('sessionId' in result) || typeof result.sessionId !== 'string'
+      || !result.sessionId.trim() || result.sessionId === sessionId) throw new Error('ACP did not create an independent session.');
+    return result.sessionId;
+  }
+
   async configure(sessionId: string, model?: string, mode?: string) {
     if (model && model !== 'acp-default') {
       await this.connection.agent.request('session/set_model', { sessionId, modelId: model }, this.deadline(30_000));

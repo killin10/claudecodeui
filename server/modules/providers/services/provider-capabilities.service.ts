@@ -42,6 +42,8 @@ type ProviderCapabilities = {
    * Whether a session's transcript can be branched into an independent one.
    */
   supportsSessionForking: boolean;
+  /** An explicit false limits branching to the entire conversation. */
+  supportsMessageForking?: boolean;
   /**
    * Whether the provider can answer a question on the side without touching
    * the session's main turn. False only for Cursor, which has no headless
@@ -89,7 +91,8 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsEffort: false,
     effortLevels: [],
     supportsMessageEditing: false,
-    supportsSessionForking: false,
+    supportsSessionForking: true,
+    supportsMessageForking: false,
     supportsSideQuestions: false,
     supportsSteering: false,
     supportsContextClearing: false,

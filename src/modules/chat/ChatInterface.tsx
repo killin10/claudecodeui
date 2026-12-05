@@ -180,7 +180,7 @@ function ChatInterface({
     selectProviderEffort,
     resolvePermissionModeForProvider,
     supportsMessageEditing,
-    supportsSessionForking,
+    supportsMessageForking,
     supportsSideQuestions,
     supportsSteering,
     supportsContextClearing,
@@ -590,7 +590,7 @@ function ChatInterface({
               // offered when the session is idle — a half-truncated transcript with
               // a live stream writing into it is not recoverable.
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
-              onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
+              onForkFromMessage={supportsMessageForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
             />
           </TranscriptSessionContext.Provider>

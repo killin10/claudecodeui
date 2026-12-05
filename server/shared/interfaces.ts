@@ -122,6 +122,7 @@ export interface IProviderFork {
    * notices the file and indexes it as an unrelated session.
    */
   forkSession(input: {
+    sessionId: string;
     providerSessionId: string;
     /** Null for a provider whose transcript is stored in a shared database. */
     jsonlPath: string | null;

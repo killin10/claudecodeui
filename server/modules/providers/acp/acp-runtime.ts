@@ -26,6 +26,7 @@ function validateChatOptions(command: string, options: AnyRecord, writer: Provid
 
 /** Registry adapters supply only trusted launch settings and the transcript sink. No agent command comes from a frame. */
 export class AcpRuntime implements IProviderRuntime {
+  private forking = new Set<string>();
   private active = new Map<string, ActiveTurn>();
 
   constructor(private provider: LLMProvider, private launch: () => { executable: string; args: string[] },
@@ -39,10 +40,27 @@ export class AcpRuntime implements IProviderRuntime {
     },
   };
 
+  async fork(sessionId: string, nativeId: string, cwd: string) {
+    if (this.active.has(sessionId) || this.forking.has(sessionId)) throw new Error('Wait for the current operation before forking this session.');
+    const { executable, args } = this.launch();
+    const client = new AcpClient(executable, args, cwd, {
+      update: () => {},
+      permission: async () => ({ outcome: { outcome: 'cancelled' } }),
+    });
+    this.forking.add(sessionId);
+    try {
+      return await client.fork(nativeId);
+    } finally {
+      await client.close();
+      this.forking.delete(sessionId);
+    }
+  }
+
   async run(command: string, options: AnyRecord, writer: ProviderRuntimeWriter,
     context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId'>) {
     const sessionId = options.sessionId;
     const base = { provider: this.provider, sessionId };
+    if (this.forking.has(sessionId)) throw new Error('This ACP session is being forked.');
     if (this.active.has(sessionId)) throw new Error('This ACP session already has a turn in progress.');
     const transcript = new AcpTranscript(this.provider, sessionId, message => writer.send(message), this.save);
     let turn: ActiveTurn | undefined;
