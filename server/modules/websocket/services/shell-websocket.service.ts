@@ -6,7 +6,7 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { openAntigravityTerminal, resolveCodexCommandLine } from '@/modules/providers/index.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
@@ -226,9 +226,6 @@ function buildShellCommand(
 
   const otherProgram = (command: string): ShellLaunch => ({ command, claudeFollowsAppTheme: false });
 
-  if (provider === 'antigravity' && !readBoolean(message.isPlainShell)) {
-    throw new Error('Antigravity sessions use the Chat tab.');
-  }
   if (isPlainShell) {
     return otherProgram(initialCommand);
   }
@@ -545,12 +542,14 @@ function prioritizeUserNpmGlobalBin(env: NodeJS.ProcessEnv): { key: string; valu
  */
 export function handleShellConnection(
   ws: WebSocket,
-  dependencies: ShellWebSocketDependencies
+  dependencies: ShellWebSocketDependencies,
+  owner?: string | number
 ): void {
   console.log('[INFO] Shell websocket connected');
 
   const loginInstance = randomUUID();
   let ephemeralLogin = false;
+  let nativeTerminal = false;
   let shellProcess: IPty | null = null;
   let ptySessionKey: string | null = null;
   let urlDetectionBuffer = '';
@@ -576,6 +575,39 @@ export function handleShellConnection(
           (!!initialCommand && !hasSession) ||
           provider === 'plain-shell';
 
+        if (nativeTerminal) throw new Error('This socket already opened an Antigravity terminal.');
+        if (provider === 'antigravity' && !readBoolean(data.isPlainShell)) {
+          if (ptySessionKey || !hasSession || !sessionId || !owner) throw new Error('Start an Antigravity chat before opening its terminal.');
+          nativeTerminal = true;
+          try {
+            const handoff = await openAntigravityTerminal(sessionId, projectPath, owner);
+            if (ws.readyState !== WebSocket.OPEN) {
+              await handoff.finish();
+              return;
+            }
+            try {
+              shellProcess = (dependencies.spawnPty ?? pty.spawn)(handoff.executable, handoff.args, {
+                cwd: projectPath, name: 'xterm-256color', cols: readNumber(data.cols, 80), rows: readNumber(data.rows, 24),
+                env: { ...process.env, TERM: 'xterm-256color' },
+              });
+            } catch (error) {
+              await handoff.finish();
+              throw error;
+            }
+            shellProcess.onData(chunk => {
+              if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'output', data: chunk }));
+            });
+            shellProcess.onExit(() => {
+              shellProcess = null;
+              void handoff.finish().catch(error => console.error('[Antigravity] Terminal history sync failed:', error))
+                .finally(() => ws.close());
+            });
+          } catch (error) {
+            nativeTerminal = false;
+            throw error;
+          }
+          return;
+        }
         urlDetectionBuffer = '';
         announcedAuthUrls.clear();
 
@@ -851,6 +883,7 @@ export function handleShellConnection(
   });
 
   ws.on('close', () => {
+    if (nativeTerminal) { shellProcess?.kill(); return; }
     if (!ptySessionKey) {
       return;
     }

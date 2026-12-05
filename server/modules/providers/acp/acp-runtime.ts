@@ -32,7 +32,10 @@ export class AcpRuntime implements IProviderRuntime {
   constructor(private provider: LLMProvider, private launch: () => { executable: string; args: string[] },
     private save: (message: NormalizedMessage) => void,
     private saveUsage?: (sessionId: string, used: number, total: number) => void,
-    readonly askSideQuestion?: IProviderRuntime['askSideQuestion']) {}
+    readonly askSideQuestion?: IProviderRuntime['askSideQuestion'],
+    private beforeNativeAccess?: (id: string) => void | Promise<void>) {}
+
+  isBusy(sessionId: string) { return this.active.has(sessionId) || this.forking.has(sessionId); }
 
   readonly permissions = {
     listPending: (sessionId: string) => this.active.get(sessionId)?.approvals.list() ?? [],
@@ -50,6 +53,7 @@ export class AcpRuntime implements IProviderRuntime {
     });
     this.forking.add(sessionId);
     try {
+      await this.beforeNativeAccess?.(sessionId);
       return await client.fork(nativeId);
     } finally {
       await client.close();
@@ -68,6 +72,7 @@ export class AcpRuntime implements IProviderRuntime {
     try {
       validateChatOptions(command, options, writer);
       turn = this.start(sessionId, options.projectPath, writer, transcript);
+      await this.beforeNativeAccess?.(sessionId);
       await this.prompt(turn, sessionId, command, options, transcript, writer, context);
       if (turn.cancelled) return;
       writer.send(createCompleteMessage({ ...base, exitCode: 0 }));

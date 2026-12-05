@@ -9,6 +9,22 @@ function readUsage(sessionId: string) {
 
 export const acpChatDb = {
   readUsage,
+  terminalCheckpoint(sessionId: string) {
+    return getConnection().prepare('SELECT native_id, event_count, digest FROM acp_terminal_checkpoints WHERE session_id = ?')
+      .get(sessionId) as { native_id: string; event_count: number; digest: string } | undefined;
+  },
+  startTerminal(sessionId: string, nativeId: string, count: number, digest: string) {
+    getConnection().prepare('INSERT INTO acp_terminal_checkpoints VALUES (?, ?, ?, ?)').run(sessionId, nativeId, count, digest);
+  },
+  finishTerminal(sessionId: string, nativeId: string, messages: NormalizedMessage[]) {
+    const db = getConnection();
+    db.transaction(() => {
+      if (!db.prepare('DELETE FROM acp_terminal_checkpoints WHERE session_id = ? AND native_id = ?')
+        .run(sessionId, nativeId).changes) return;
+      for (const message of messages) this.save(message);
+      if (messages.length) db.prepare('UPDATE sessions SET updated_at = CURRENT_TIMESTAMP WHERE session_id = ?').run(sessionId);
+    })();
+  },
   saveUsage(sessionId: string, used: number, total: number) {
     getConnection().prepare(`INSERT INTO acp_context_usage(session_id, used, total) VALUES (?, ?, ?)
       ON CONFLICT(session_id) DO UPDATE SET used = excluded.used, total = excluded.total`)

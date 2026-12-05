@@ -317,6 +317,12 @@ ${PROJECTS_TABLE_SCHEMA_SQL}
 ${SESSIONS_TABLE_SCHEMA_SQL}
 
 -- Rows actually observed by CloudCLI; resuming an ACP session need not replay them.
+CREATE TABLE IF NOT EXISTS acp_terminal_checkpoints (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+  native_id TEXT NOT NULL,
+  event_count INTEGER NOT NULL,
+  digest TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS acp_context_usage (
   session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
   used INTEGER NOT NULL,

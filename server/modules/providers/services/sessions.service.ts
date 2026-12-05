@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { finishAntigravityTerminalHistory } from '@/modules/providers/list/antigravity/antigravity.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyCodexCliSessions } from '@/modules/providers/services/codex-cli-liveness.service.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
@@ -727,6 +728,7 @@ export const sessionsService = {
       });
     }
 
+    if (provider === 'antigravity') await finishAntigravityTerminalHistory(sessionId);
     const hasBackgroundWork = (providerRegistry.resolveProvider(provider).runtime.listBackgroundWork?.() ?? [])
       .some((entry) => entry.sessionId === sessionId);
     if (chatRunRegistry.isProcessing(sessionId) || hasBackgroundWork) {
@@ -953,6 +955,7 @@ export const sessionsService = {
       };
     }
 
+    if (session.provider === 'antigravity') await finishAntigravityTerminalHistory(sessionId);
     if (chatRunRegistry.isProcessing(sessionId)) {
       throw new AppError('Stop the running session before permanently deleting it.', {
         code: 'SESSION_BUSY',

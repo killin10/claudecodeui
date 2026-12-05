@@ -12,6 +12,7 @@ import type { IProvider } from '@/shared/interfaces.js';
 import type { ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
+import { antigravityTerminalOpen, prepareAntigravityTerminal, recoverAntigravityTerminal } from './antigravity-terminal.provider.js';
 import { AntigravitySkillsProvider } from './antigravity-skills.provider.js';
 import { AntigravityMcpProvider } from './antigravity-mcp.provider.js';
 import { fetchAntigravityPlanUsage } from './antigravity-plan-usage.provider.js';
@@ -221,7 +222,16 @@ function listInvocations(options?: { workspacePath?: string }) {
   return pending;
 }
 
-const runtime = new AcpRuntime('antigravity', launch, acpChatDb.save, acpChatDb.saveUsage, askSideQuestion);
+export const finishAntigravityTerminalHistory = (sessionId: string) => recoverAntigravityTerminal(sessionId, launch);
+const runtime = new AcpRuntime('antigravity', launch, acpChatDb.save, acpChatDb.saveUsage, askSideQuestion, finishAntigravityTerminalHistory);
+
+/** The shell gateway supplies authenticated identity and launches only the returned native conversation. */
+export async function openAntigravityTerminal(sessionId: string, cwd: string, owner: unknown) {
+  if (runtime.isBusy(sessionId)) throw new Error('Wait for the Antigravity chat to finish before opening the terminal.');
+  const { executable } = launch();
+  const handoff = await prepareAntigravityTerminal(sessionId, cwd, owner, executable);
+  return { ...handoff, executable };
+}
 
 /** Registered only as an ordinary Chat provider. Cached credentials are used by agy itself. */
 export const antigravityProvider: IProvider = {
@@ -254,7 +264,21 @@ export const antigravityProvider: IProvider = {
     getSupportedModels,
     getCurrentActiveModel: async () => ({ model: 'acp-default', isFallback: true }),
   },
-  sessions: { normalizeMessage: () => [], fetchHistory: acpChatDb.fetchHistory, deleteSessionData: deleteNativeSession },
+  sessions: {
+    normalizeMessage: () => [],
+    async fetchHistory(id, options) {
+      if (!antigravityTerminalOpen(id)) {
+        try {
+          await finishAntigravityTerminalHistory(id);
+        } catch (error) {
+          // The saved transcript remains readable if agy is offline or cannot replay the checkpoint.
+          console.warn('[Antigravity] Terminal history is pending for', id, errorMessage(error));
+        }
+      }
+      return acpChatDb.fetchHistory(id, options);
+    },
+    deleteSessionData: deleteNativeSession,
+  },
   sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },
   skills: new AntigravitySkillsProvider(listInvocations),
   mcp: new AntigravityMcpProvider(),

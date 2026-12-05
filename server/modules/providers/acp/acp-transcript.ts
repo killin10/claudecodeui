@@ -35,6 +35,7 @@ export class AcpTranscript {
     private send: (message: NormalizedMessage) => void, private save: (message: NormalizedMessage) => void) {}
 
   user(content: string, images: ChatAttachmentDescriptor[], files: ChatAttachmentDescriptor[]) {
+    this.text = undefined;
     this.save(createNormalizedMessage({ provider: this.provider, sessionId: this.sessionId, kind: 'text', role: 'user', content, images, files }));
   }
 

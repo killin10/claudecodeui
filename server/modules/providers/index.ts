@@ -38,3 +38,5 @@ export { generateProviderCommitMessage } from './services/commit-message.service
 export { relocateAssistantThread } from './services/assistant-directory.service.js';
 
 export { maintainOpenCodeBackgroundHost } from './list/opencode/opencode-report-host.provider.js';
+
+export { openAntigravityTerminal } from './list/antigravity/antigravity.provider.js';
