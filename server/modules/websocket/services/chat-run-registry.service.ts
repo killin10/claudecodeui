@@ -30,7 +30,6 @@ type ChatRun = {
   status: ChatRunStatus;
   /** Excludes an explicit stop whose provider acknowledgement is still pending. */
   userCancelling: boolean;
-  pendingInputs: Set<string>;
   lastSeq: number;
   events: NormalizedMessage[];
   writer: ChatSessionWriter;
@@ -116,10 +115,6 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     return null;
   }
 
-  if (message.kind === 'permission_request') run.pendingInputs.add(message.requestId ?? message.id);
-  if (message.kind === 'permission_resolved' || message.kind === 'permission_cancelled') {
-    run.pendingInputs.delete(message.requestId ?? message.id);
-  }
   // Natural completion after the snapshot cancels recovery. Shutdown-induced
   // abort completions must leave the saved marker intact for the next process.
   if (message.kind === 'complete' && restartCandidates.has(run) && !restartAborts.has(run)) {
@@ -234,12 +229,12 @@ export const chatRunRegistry = {
   /** Server lifecycle gates every shared chat entrypoint during startup/shutdown. */
   setAcceptingRuns(value: boolean): void { acceptingRuns = value; },
   isAcceptingRuns(): boolean { return acceptingRuns; },
-  /** Shutdown snapshots only owned main turns, excluding unresolved approvals/questions. */
-  saveRestartCandidates(isWaiting: (sessionId: string) => boolean): ChatRun[] {
+  /** Shutdown saves running main turns unless the user already requested a stop. */
+  saveRestartCandidates(): ChatRun[] {
     acceptingRuns = false;
     const active = Array.from(runs.values()).filter(run => run.status === 'running');
     for (const run of active) {
-      if (run.userCancelling || run.pendingInputs.size || isWaiting(run.appSessionId)) continue;
+      if (run.userCancelling) continue;
       sessionsDb.setResumeAfterRestart(run.appSessionId, true);
       restartCandidates.add(run);
     }
@@ -292,7 +287,6 @@ export const chatRunRegistry = {
       provider: input.provider,
       providerSessionId: input.providerSessionId,
       status: 'running',
-      pendingInputs: new Set(),
       userCancelling: false,
       lastSeq: 0,
       events: [],

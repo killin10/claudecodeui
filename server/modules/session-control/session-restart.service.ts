@@ -48,9 +48,7 @@ export async function resumeSessionsAfterRestart(): Promise<void> {
 
 /** Server shutdown saves candidates before stopping the provider-owned main turns. */
 export async function stopSessionsForRestart(runtime: ProviderRuntimeGateway): Promise<void> {
-  const runs = chatRunRegistry.saveRestartCandidates(
-    sessionId => runtime.getPendingApprovalsForSession(sessionId).length > 0,
-  );
+  const runs = chatRunRegistry.saveRestartCandidates();
   const aborts = runs.map(async run => {
     if (!chatRunRegistry.markRestartAbort(run)) return;
     try {

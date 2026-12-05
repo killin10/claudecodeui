@@ -101,8 +101,10 @@ test('normal restart persists only active main turns and enqueues one continuati
   run('finished');
   chatRunRegistry.completeRun('finished', { exitCode: 0 });
   create('external');
-  await stopSessionsForRestart(runtime());
-  assert.deepEqual(sessionsDb.listRestartSessions().map(row => row.session_id), ['active']);
+  await stopSessionsForRestart(runtime({
+    getPendingApprovalsForSession: id => id === 'waiting' ? ['approval'] : [],
+  }));
+  assert.deepEqual(sessionsDb.listRestartSessions().map(row => row.session_id).sort(), ['active', 'waiting']);
   assert.equal(chatRunRegistry.isAcceptingRuns(), false);
   closeConnection();
   chatRunRegistry.clearAll();
@@ -110,9 +112,8 @@ test('normal restart persists only active main turns and enqueues one continuati
   await resumeSessionsAfterRestart();
   await resumeSessionsAfterRestart();
   const queued = sessionControlDb.queued();
-  assert.equal(queued.length, 1);
-  assert.equal(queued[0].sessionId, 'active');
-  assert.match(queued[0].content, /服务重启中断/);
+  assert.deepEqual(queued.map(row => row.sessionId).sort(), ['active', 'waiting']);
+  for (const row of queued) assert.match(row.content, /服务重启中断/);
   assert.equal(sessionsDb.listRestartSessions().length, 0);
 });
 
@@ -121,7 +122,7 @@ test('natural completion after snapshot clears recovery, resolved approvals are 
   const active = run('active');
   active.writer.send({ kind: 'permission_request', requestId: 'p' });
   active.writer.send({ kind: 'permission_resolved', requestId: 'p' });
-  chatRunRegistry.saveRestartCandidates(() => false);
+  chatRunRegistry.saveRestartCandidates();
   assert.equal(sessionsDb.listRestartSessions().length, 1);
   active.writer.send({ kind: 'complete', exitCode: 0 });
   assert.equal(sessionsDb.listRestartSessions().length, 0);
