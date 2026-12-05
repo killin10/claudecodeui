@@ -84,6 +84,7 @@ const tools = [
       revision: { type: 'integer' },
       body: text,
       questionId: text,
+      reopen: { type: 'boolean', description: 'Only true when the user explicitly requests resuming a canceled task.' },
       approve: { type: 'boolean', description: 'True only when the user explicitly approves finalization.' },
     },
     ['taskId', 'revision', 'body'],

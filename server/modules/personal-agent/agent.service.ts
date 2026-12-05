@@ -306,7 +306,7 @@ export const agentService = {
   },
   reply(owner: number, id: string, input: Record<string, unknown>) {
     const item = checkRevision(owner, id, input.revision);
-    if (item.deletion || ['completed', 'stopped', 'stopping'].includes(item.status))
+    if (item.deletion || item.status === 'stopping' || (item.status === 'stopped' && input.reopen !== true))
       invalid('taskClosed', 409);
     if (input.questionId && input.questionId !== item.questionId)
       invalid('alreadyAnswered', 409);

@@ -549,3 +549,22 @@ test('restart reattaches a main conversation to its existing context and tool re
   assert.equal(context.restartInstruction, next.content);
   assert.equal(sessionControlDb.get(original.submissionId, owner)?.state, 'interrupted');
 });
+
+test('a revision reuses the delivered task and binding; cancellation requires explicit reopening', () => {
+  const item = agentService.create(1, execution('revision'), {
+    title: 'Research', requirement: 'Compare support', criteria: 'Report', requiresApproval: false,
+  });
+  const db = getConnection();
+  const first = db.prepare('SELECT * FROM agent_runs WHERE task=?').get(item.id) as AgentRun;
+  db.prepare("UPDATE agent_runs SET state='active' WHERE id=?").run(first.id);
+  settle(first, 'succeeded', JSON.stringify({outcome:'completed', summary:'First report', artifacts:[{title:'Report',body:'Original'}]}));
+  const delivered = agentService.task(1, item.id);
+  const revised = agentService.reply(1, item.id, {revision:delivered.revision,body:'Add mobile support'});
+  const next = db.prepare('SELECT * FROM agent_runs WHERE id=?').get(revised.run) as AgentRun;
+  assert.equal(next.binding, first.binding);
+  assert.equal(agentService.detail(1, item.id).artifacts[0].body, 'Original');
+  const stopped = agentService.change(1, item.id, {action:'stop',revision:next.revision});
+  assert.throws(() => agentService.reply(1,item.id,{revision:stopped.revision,body:'Add more'}));
+  agentService.reply(1,item.id,{revision:stopped.revision,body:'Resume research',reopen:true});
+  assert.equal(agentService.task(1,item.id).status,'queued');
+});
