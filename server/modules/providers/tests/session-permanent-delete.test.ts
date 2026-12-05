@@ -162,3 +162,25 @@ test('file-backed deletion still removes Codex transcripts and keeps project fil
     assert.ok(projectsDb.getProjectPath(root));
   });
 });
+
+test('Antigravity refuses a multi-conversation preview before submitting a delete', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'agy-clean-preview-'));
+  const originalPath = process.env.PATH;
+  const id = '2d8f3e95-dcbc-4068-8a72-57cd2378ef25';
+  try {
+    await writeFile(path.join(root, 'agy'), `#!/bin/sh
+case "$3" in
+  --dry-run) echo 'Matched 2 conversation(s) to delete (1 KB on disk):'; echo '  ${id} main';;
+  *) touch "${root}/unexpected-delete";;
+esac
+`, { mode: 0o700 });
+    process.env.PATH = root + path.delimiter + originalPath;
+    const remove = providerRegistry.resolveProvider('antigravity').sessions.deleteSessionData!;
+    await assert.rejects(remove(id), { code: 'AGY_DELETE_CONFLICT' });
+    await assert.rejects(remove(''), { code: 'INVALID_SESSION_ID' });
+    assert.equal(existsSync(path.join(root, 'unexpected-delete')), false);
+  } finally {
+    process.env.PATH = originalPath;
+    await rm(root, { recursive: true, force: true });
+  }
+});

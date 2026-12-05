@@ -111,9 +111,27 @@ async function getSupportedModels() {
   return { DEFAULT: defaultModel.value, OPTIONS: options };
 }
 
-const unsupported = async () => {
-  throw new AppError('This operation is not supported by Antigravity Chat.', { statusCode: 400, code: 'NOT_SUPPORTED' });
-};
+async function deleteNativeSession(id: string): Promise<boolean> {
+  // agy clean also accepts filters and can select related conversations.
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+    throw new AppError('Expected a complete Antigravity conversation ID.', { statusCode: 400, code: 'INVALID_SESSION_ID' });
+  }
+  const { executable } = launch();
+  try {
+    const preview = await run(executable, ['conversations', 'clean', '--dry-run', id], { timeout: 15_000 });
+    if (!/^Matched 1 conversation\(s\) to delete /m.test(preview.stdout)
+      || !preview.stdout.split('\n').some(line => line.trimStart().split(/\s+/, 1)[0] === id)) {
+      throw new AppError('Antigravity could not isolate this conversation for deletion.', { statusCode: 409, code: 'AGY_DELETE_CONFLICT' });
+    }
+    const result = await run(executable, ['conversations', 'clean', '--yes', id], { timeout: 15_000 });
+    if (!/^Deleted 1 conversation\(s\)/m.test(result.stdout)) throw new Error('Antigravity did not confirm deletion.');
+    return true;
+  } catch (error) {
+    const failure = error as { code?: number; stderr?: string };
+    if (failure.code === 1 && failure.stderr?.trim() === `Error: conversation "${id}" not found`) return false;
+    throw error;
+  }
+}
 
 function checkInstalled() {
   const executable = findAgy();
@@ -153,9 +171,7 @@ async function askSideQuestion(request: SideQuestionRequest, sink: SideQuestionS
     signal.removeEventListener('abort', stop);
     await client.close();
     // Clean accepts filters and IDs. Pass only the exact UUID returned for this new branch.
-    if (branch && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(branch)) {
-      await run(executable, ['conversations', 'clean', '--yes', branch], { timeout: 15_000 });
-    }
+    if (branch) await deleteNativeSession(branch);
   }
 }
 
@@ -187,9 +203,7 @@ async function readInvocations(cwd: string): Promise<ProviderInvocation[]> {
   } finally {
     clearTimeout(timer);
     await client.close();
-    if (probeId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(probeId)) {
-      await run(executable, ['conversations', 'clean', '--yes', probeId], { timeout: 15_000 });
-    }
+    if (probeId) await deleteNativeSession(probeId);
   }
 }
 
@@ -235,7 +249,7 @@ export const antigravityProvider: IProvider = {
     getSupportedModels,
     getCurrentActiveModel: async () => ({ model: 'acp-default', isFallback: true }),
   },
-  sessions: { normalizeMessage: () => [], fetchHistory: acpChatDb.fetchHistory, deleteSessionData: unsupported },
+  sessions: { normalizeMessage: () => [], fetchHistory: acpChatDb.fetchHistory, deleteSessionData: deleteNativeSession },
   sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },
   skills: new AntigravitySkillsProvider(listInvocations),
   mcp: new AntigravityMcpProvider(),
