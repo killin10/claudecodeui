@@ -9,7 +9,8 @@ import { acpChatDb } from '@/modules/database/index.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import type { IProvider } from '@/shared/interfaces.js';
-import { AppError, probeCliVersion } from '@/shared/utils.js';
+import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
+import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
 function findAgy() {
   const filename = process.platform === 'win32' ? 'agy.exe' : 'agy';
@@ -89,7 +90,46 @@ function checkInstalled() {
   return executable ? probeCliVersion(executable) : { installed: false, version: null, exitCode: null };
 }
 
-const runtime = new AcpRuntime('antigravity', launch, acpChatDb.save, acpChatDb.saveUsage);
+async function askSideQuestion(request: SideQuestionRequest, sink: SideQuestionSink): Promise<SideQuestionOutcome> {
+  if (!request.providerSessionId || !request.projectPath) {
+    return { status: 'error', error: 'Start the Antigravity conversation before asking a side question.', answer: '' };
+  }
+  const { executable } = launch();
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]);
+  signal.throwIfAborted();
+  let branch: string | undefined;
+  let answer = '';
+  const client = new AcpClient(executable, ['acp', '--sandbox'], request.projectPath, {
+    update: ({ sessionId, update }) => {
+      if (sessionId !== branch || signal.aborted || update.sessionUpdate !== 'agent_message_chunk' || update.content.type !== 'text') return;
+      answer += update.content.text;
+      sink.delta(update.content.text);
+    },
+    permission: async () => ({ outcome: { outcome: 'cancelled' } }),
+  });
+  const stop = () => { void client.close(); };
+  try {
+    branch = await client.fork(request.providerSessionId);
+    signal.throwIfAborted();
+    signal.addEventListener('abort', stop, { once: true });
+    await client.configure(branch, request.model ?? undefined, 'plan');
+    const text = SIDE_CONVERSATION_BOUNDARY_PROMPT + '\n\n' + request.question;
+    const result = await client.prompt(branch, [{ type: 'text', text }], 300_000);
+    if (result.stopReason !== 'end_turn' || !answer.trim()) throw new Error('Antigravity did not finish the side question.');
+    return { status: 'done', answer };
+  } catch (error) {
+    return { status: 'error', error: errorMessage(error), answer };
+  } finally {
+    signal.removeEventListener('abort', stop);
+    await client.close();
+    // Clean accepts filters and IDs. Pass only the exact UUID returned for this new branch.
+    if (branch && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(branch)) {
+      await run(executable, ['conversations', 'clean', '--yes', branch], { timeout: 15_000 });
+    }
+  }
+}
+
+const runtime = new AcpRuntime('antigravity', launch, acpChatDb.save, acpChatDb.saveUsage, askSideQuestion);
 
 /** Registered only as an ordinary Chat provider. Cached credentials are used by agy itself. */
 export const antigravityProvider: IProvider = {

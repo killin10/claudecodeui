@@ -497,6 +497,7 @@ function handleChatSideQuestion(
       {
         sessionId,
         provider,
+        ownerId: session.user_id,
         providerSessionId: session.provider_session_id,
         projectPath: session.project_path,
         sideQuestionId,

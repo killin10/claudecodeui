@@ -31,7 +31,8 @@ export class AcpRuntime implements IProviderRuntime {
 
   constructor(private provider: LLMProvider, private launch: () => { executable: string; args: string[] },
     private save: (message: NormalizedMessage) => void,
-    private saveUsage?: (sessionId: string, used: number, total: number) => void) {}
+    private saveUsage?: (sessionId: string, used: number, total: number) => void,
+    readonly askSideQuestion?: IProviderRuntime['askSideQuestion']) {}
 
   readonly permissions = {
     listPending: (sessionId: string) => this.active.get(sessionId)?.approvals.list() ?? [],

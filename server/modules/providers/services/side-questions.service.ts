@@ -17,6 +17,7 @@ type SideQuestionsServiceDependencies = {
 
 /** What the websocket handler supplies when a `chat.side_question` frame is accepted. */
 type AskInput = {
+  ownerId?: number | null;
   sessionId: string;
   provider: LLMProvider;
   providerSessionId: string | null;
@@ -58,6 +59,13 @@ function broadcastSideQuestionEvent(event: SideQuestionEvent): void {
   broadcastToConnectedClients(JSON.stringify(event));
 }
 
+function notifierFor(input: AskInput): (event: SideQuestionEvent) => void {
+  if (input.provider !== 'antigravity') return broadcastSideQuestionEvent;
+  return event => {
+    if (input.ownerId != null) broadcastToConnectedClients(JSON.stringify(event), input.ownerId);
+  };
+}
+
 /**
  * Builds the side-questions service: a long-lived, session-independent
  * runner for questions asked on the side while a chat session is active.
@@ -77,6 +85,7 @@ export function createSideQuestionsService(dependencies: SideQuestionsServiceDep
   // the one in-flight runtime call without knowing which session owns it.
   // Each entry also carries its session, so `countRunning` can answer "how
   // many of this session's questions are still running" without a second map.
+  const privateNotifiers = new Map<string, (event: SideQuestionEvent) => void>();
   const controllers = new Map<string, { sessionId: string; controller: AbortController }>();
 
   /**
@@ -123,7 +132,7 @@ export function createSideQuestionsService(dependencies: SideQuestionsServiceDep
   function dismiss(
     sessionId: string,
     id: string,
-    notify: (event: SideQuestionEvent) => void = broadcastSideQuestionEvent,
+    notify: (event: SideQuestionEvent) => void = privateNotifiers.get(id) ?? broadcastSideQuestionEvent,
   ): boolean {
     const existing = store.getById(id);
     if (!existing || existing.sessionId !== sessionId) {
@@ -133,6 +142,7 @@ export function createSideQuestionsService(dependencies: SideQuestionsServiceDep
     controllers.get(id)?.controller.abort();
     const deleted = store.delete(sessionId, id);
     if (deleted) {
+      privateNotifiers.delete(id);
       notifyDismissed(sessionId, id, notify);
     }
     return deleted;
@@ -164,7 +174,7 @@ export function createSideQuestionsService(dependencies: SideQuestionsServiceDep
   async function ask(
     input: AskInput,
     runtime: SideQuestionRuntime,
-    notify: (event: SideQuestionEvent) => void = broadcastSideQuestionEvent,
+    notify: (event: SideQuestionEvent) => void = notifierFor(input),
   ): Promise<void> {
     // The cap is checked before creating: the evicted question's `dismissed`
     // is announced before the new question's `started`, so no tab ever sees
@@ -178,6 +188,7 @@ export function createSideQuestionsService(dependencies: SideQuestionsServiceDep
       model: input.model,
     });
 
+    if (input.provider === 'antigravity') privateNotifiers.set(input.sideQuestionId, notify);
     notify({
       kind: 'side_question',
       sessionId: input.sessionId,

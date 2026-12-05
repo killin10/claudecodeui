@@ -35,11 +35,11 @@ test('capability effort levels cover every level a curated model declares', () =
 });
 
 
-test('side questions are supported by claude, codex and opencode, not by cursor', () => {
+test('side question availability matches each provider runtime', () => {
   // Cursor has no headless way to ask on the side; its menu then offers only
   // Queue · Stop / Send anyway.
   const expected: Record<LLMProvider, boolean> = {
-    antigravity: false,
+    antigravity: true,
     claude: true,
     codex: true,
     cursor: false,

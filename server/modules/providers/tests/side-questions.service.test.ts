@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { connectedClients } from '@/modules/websocket/index.js';
 import { closeConnection } from '@/modules/database/index.js';
 // A namespace import, so the one test on the cap constant fails on its own
 // while the constant is missing, instead of failing the whole file to load.
@@ -508,4 +509,28 @@ test('countRunning counts only the controllers still in flight for that session'
     await second;
     assert.equal(service.countRunning(SESSION_ID), 0);
   });
+});
+
+
+test('Antigravity streams and dismisses a side question only on its owner’s connections', async t => {
+  const attach = (userId: number) => {
+    const phases: string[] = [];
+    const client = { userId, readyState: 1, send: (data: string) => { phases.push(JSON.parse(data).phase); } };
+    connectedClients.add(client);
+    t.after(() => { connectedClients.delete(client); });
+    return phases;
+  };
+  const owner = attach(7);
+  const other = attach(8);
+  const service = createSideQuestionsService();
+  const { runtime, nextCall } = createManualRuntime();
+  const input = { ...askInput(), provider: 'antigravity' as const, ownerId: 7 };
+  const done = service.ask(input, runtime);
+  const call = await nextCall();
+  call.sink.delta('answer');
+  call.resolve({ status: 'done', answer: 'answer' });
+  await done;
+  service.dismiss(input.sessionId, input.sideQuestionId);
+  assert.deepEqual(owner, ['started', 'delta', 'done', 'dismissed']);
+  assert.deepEqual(other, []);
 });
