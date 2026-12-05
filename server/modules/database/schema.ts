@@ -317,6 +317,11 @@ ${PROJECTS_TABLE_SCHEMA_SQL}
 ${SESSIONS_TABLE_SCHEMA_SQL}
 
 -- Rows actually observed by CloudCLI; resuming an ACP session need not replay them.
+CREATE TABLE IF NOT EXISTS acp_context_usage (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+  used INTEGER NOT NULL,
+  total INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS acp_chat_messages (
   session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
   message_id TEXT NOT NULL,

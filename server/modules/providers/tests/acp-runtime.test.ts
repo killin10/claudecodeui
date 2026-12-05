@@ -14,7 +14,9 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
   const launch = () => ({ executable: process.execPath, args: [script, mode] });
   const transcript = new Map<string, NormalizedMessage>();
   const frames: NormalizedMessage[] = [];
-  const runtime = new AcpRuntime('antigravity', launch, row => transcript.set(row.id, row));
+  const usage: Array<[string, number, number]> = [];
+  const runtime = new AcpRuntime('antigravity', launch, row => transcript.set(row.id, row),
+    (id, used, total) => usage.push([id, used, total]));
   const sessionId = 'app-id';
   const options = { projectPath: cwd, sessionId };
   let nativeId = previousId;
@@ -34,7 +36,7 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
     await runtime.abort(sessionId);
     rmSync(cwd, { recursive: true, force: true });
   });
-  return { cwd, frames, run, transcript, runtime, sessionId, permission,
+  return { cwd, frames, run, usage, transcript, runtime, sessionId, permission,
     requests: () => readFileSync(path.join(cwd, 'requests'), 'utf8').trim().split('\n') };
 }
 
@@ -52,6 +54,8 @@ for (const allow of [true, false]) {
     f.runtime.permissions.resolve(id, decision);
     await done;
     assert.deepEqual(f.requests(), ['initialize', 'session/new', 'session/prompt']);
+    assert.deepEqual(f.usage, [[f.sessionId, 321, 2048]]);
+    assert.deepEqual(f.frames.find(row => row.text === 'token_budget')?.tokenBudget, { used: 321, total: 2048 });
     const text = f.frames.filter(row => row.kind === 'text');
     assert.deepEqual(text.map(row => row.content), ['Hello', 'Hello world']);
     assert.equal(text[0].id, text[1].id);

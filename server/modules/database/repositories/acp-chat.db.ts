@@ -2,7 +2,18 @@ import { getConnection } from '@/modules/database/connection.js';
 import type { FetchHistoryOptions, NormalizedMessage } from '@/shared/types.js';
 
 /** Providers use this transcript for CloudCLI-originated ACP turns. Updates retain their original row order. */
+function readUsage(sessionId: string) {
+  return getConnection().prepare('SELECT used, total FROM acp_context_usage WHERE session_id = ?')
+    .get(sessionId) as { used: number; total: number } | undefined;
+}
+
 export const acpChatDb = {
+  readUsage,
+  saveUsage(sessionId: string, used: number, total: number) {
+    getConnection().prepare(`INSERT INTO acp_context_usage(session_id, used, total) VALUES (?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET used = excluded.used, total = excluded.total`)
+      .run(sessionId, used, total);
+  },
   save(message: NormalizedMessage) {
     getConnection().prepare(`INSERT INTO acp_chat_messages(session_id, message_id, message) VALUES (?, ?, ?)
       ON CONFLICT(session_id, message_id) DO UPDATE SET message = excluded.message`)
@@ -15,6 +26,6 @@ export const acpChatDb = {
     const rows = db.prepare('SELECT message FROM acp_chat_messages WHERE session_id = ? ORDER BY rowid DESC LIMIT ? OFFSET ?')
       .all(sessionId, limit ?? -1, offset) as { message: string }[];
     const messages = rows.reverse().map(row => JSON.parse(row.message) as NormalizedMessage);
-    return { messages, total, offset, limit, hasMore: offset + messages.length < total };
+    return { messages, total, offset, limit, tokenUsage: readUsage(sessionId) ?? null, hasMore: offset + messages.length < total };
   },
 };

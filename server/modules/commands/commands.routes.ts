@@ -46,7 +46,7 @@ const providerModelsService = dependencies.models;
 const process = dependencies.runtime;
 const router = express.Router();
 
-const MODEL_PROVIDERS = ["claude", "cursor", "codex", "opencode"];
+const MODEL_PROVIDERS = ["claude", "cursor", "codex", "opencode", "antigravity"];
 
 const MODEL_PROVIDER_LABELS = {
   claude: "Claude",
@@ -348,7 +348,7 @@ Custom commands can be created in:
       data: {
         tokenUsage: {
           ...((tokenUsage.contextUnavailable || tokenUsage.unsupported || Object.keys(tokenUsage).length === 0) ? { contextUnavailable: true } : {}),
-          ...((provider === 'cursor' || provider === 'antigravity') ? { unsupported: true } : {}),
+          ...(provider === 'cursor' ? { unsupported: true } : {}),
           ...(tokenUsage.cumulative ? { cumulative: tokenUsage.cumulative } : {}),
           used,
           total,

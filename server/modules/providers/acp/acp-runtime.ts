@@ -29,7 +29,8 @@ export class AcpRuntime implements IProviderRuntime {
   private active = new Map<string, ActiveTurn>();
 
   constructor(private provider: LLMProvider, private launch: () => { executable: string; args: string[] },
-    private save: (message: NormalizedMessage) => void) {}
+    private save: (message: NormalizedMessage) => void,
+    private saveUsage?: (sessionId: string, used: number, total: number) => void) {}
 
   readonly permissions = {
     listPending: (sessionId: string) => this.active.get(sessionId)?.approvals.list() ?? [],
@@ -105,7 +106,16 @@ export class AcpRuntime implements IProviderRuntime {
       nativeId: null, cancelled: false, approvals,
       client: new AcpClient(executable, args, cwd, {
         update: ({ sessionId: native, update }) => {
-          if (!turn.cancelled && native === turn.nativeId) transcript.update(update);
+          if (turn.cancelled || native !== turn.nativeId) return;
+          if (update.sessionUpdate === 'usage_update') {
+            const { used, size } = update;
+            if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(size) || size <= 0) return;
+            this.saveUsage?.(sessionId, used, size);
+            writer.send(createNormalizedMessage({ provider: this.provider, sessionId, kind: 'status',
+              text: 'token_budget', tokenBudget: { used, total: size } }));
+            return;
+          }
+          transcript.update(update);
         },
         permission: (request, signal) => !turn.cancelled && request.sessionId === turn.nativeId
           ? approvals.ask(request, signal) : Promise.resolve({ outcome: { outcome: 'cancelled' } }),

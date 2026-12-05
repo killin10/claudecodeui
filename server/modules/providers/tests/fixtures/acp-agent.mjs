@@ -40,6 +40,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           || Buffer.from(image.data, 'base64').toString() !== 'image fixture') throw new Error('Invalid attachment blocks');
       }
       promptId = id;
+      update({ sessionUpdate: 'usage_update', used: 321, size: 2048 });
       chunk('Hello');
       chunk(' world');
       update({ sessionUpdate: 'tool_call', toolCallId: 'edit', title: 'Edit note', kind: 'edit', status: 'pending' });

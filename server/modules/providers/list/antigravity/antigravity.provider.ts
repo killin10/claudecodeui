@@ -63,7 +63,7 @@ function checkInstalled() {
 /** Registered only as an ordinary Chat provider. Cached credentials are used by agy itself. */
 export const antigravityProvider: IProvider = {
   id: 'antigravity',
-  runtime: new AcpRuntime('antigravity', launch, acpChatDb.save),
+  runtime: new AcpRuntime('antigravity', launch, acpChatDb.save, acpChatDb.saveUsage),
   auth: {
     checkInstalled,
     async getStatus() {

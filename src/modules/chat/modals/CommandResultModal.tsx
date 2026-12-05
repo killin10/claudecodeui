@@ -55,6 +55,7 @@ type CommandEntry = {
 };
 
 const PROVIDER_LABELS: Record<string, string> = {
+  antigravity: 'Antigravity',
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',

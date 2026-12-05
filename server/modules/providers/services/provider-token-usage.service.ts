@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 
 import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
-import { appConfigDb, sessionsDb } from '@/modules/database/index.js';
+import { acpChatDb, appConfigDb, sessionsDb } from '@/modules/database/index.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { AppError, getOpenCodeDatabasePath, readCodexContextUsage } from '@/shared/utils.js';
 
@@ -37,12 +37,12 @@ type ProviderTokenUsageServiceDependencies = {
 type TokenUsageResult = {
   used: number;
   total?: number;
-  inputTokens: number;
-  outputTokens: number;
+  inputTokens?: number;
+  outputTokens?: number;
   cacheReadTokens?: number;
   cacheCreationTokens?: number;
   cacheTokens?: number;
-  breakdown: {
+  breakdown?: {
     input: number;
     output: number;
   };
@@ -383,7 +383,7 @@ export function createProviderTokenUsageService(
       const providerSessionId = session.provider_session_id || sessionId;
 
       if (session.provider === 'antigravity') {
-        throw new AppError('Antigravity token usage is not available.', { code: 'NOT_SUPPORTED', statusCode: 400 });
+        return acpChatDb.readUsage(sessionId) ?? { used: 0, contextUnavailable: true };
       }
 
       if (session.provider === 'cursor') {
