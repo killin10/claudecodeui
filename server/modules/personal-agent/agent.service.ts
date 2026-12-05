@@ -151,6 +151,7 @@ function schedule(
   body: string,
   resources: unknown = [],
   approvalQuestion = '',
+  scheduledFor?: string,
 ) {
   const run = randomUUID();
   const context = settings(owner);
@@ -160,6 +161,7 @@ function schedule(
     memory: context.memory,
     request: body,
     approvalQuestion,
+    scheduledFor,
     resources: agentResources.snapshot(owner, id, resources),
     ...(id ? { task: task(owner, id) } : {}),
     history: messages(owner, id).slice(-16),
@@ -195,18 +197,20 @@ export function queueDueChecks(now = new Date()) {
   const due = db().prepare(`SELECT id,owner FROM agent_tasks t WHERE nextCheck>0 AND nextCheck<=?
     AND status='running' AND deletion=0 AND question='' AND NOT EXISTS (
       SELECT 1 FROM agent_runs r WHERE r.task=t.id AND r.state IN ('queued','active')
-    ) ORDER BY nextCheck LIMIT 64`).all(now.getTime()) as {id:string; owner:number}[];
-  for (const {id,owner} of due) {
+    ) ORDER BY nextCheck LIMIT 64`).all(now.getTime()) as { id: string; owner: number }[];
+  for (const { id, owner } of due) {
     db().transaction(() => {
-      const current = task(owner,id);
+      const current = task(owner, id);
       if (!current.nextCheck || current.nextCheck > now.getTime()) return;
-      const timing = {cron: current.trackingCron!, timezone: current.trackingZone!, runAt:null};
+      const timing = { cron: current.trackingCron!, timezone: current.trackingZone!, runAt: null };
       const next = nextScheduleTime(timing, now);
       const updated = db().prepare(`UPDATE agent_tasks SET nextCheck=?,revision=revision+1,updated=? WHERE id=?
-        AND nextCheck=? AND status='running' AND deletion=0`).run(Date.parse(next!),now.getTime(),id,current.nextCheck!);
+        AND nextCheck=? AND status='running' AND deletion=0`).run(Date.parse(next!), now.getTime(), id, current.nextCheck);
       if (!updated.changes) return;
-      schedule(owner,id,current,current.revision+1,
-        'Scheduled check for ' + new Date(current.nextCheck!).toISOString() + '. Review previous findings and report only material changes or a need for input.');
+      const scheduledFor = new Date(current.nextCheck).toISOString();
+      schedule(owner, id, current, current.revision + 1,
+        'Scheduled check. Review previous findings and report only material changes or a need for input.',
+        [], '', scheduledFor);
     })();
   }
 }
@@ -252,7 +256,7 @@ function detail(owner: number, id: string): AgentDetail {
   }
   const runs = db()
     .prepare(
-      'SELECT id,state,provider,model,effort,permissionMode,revision,session,submission,error FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC',
+      "SELECT id,state,provider,model,effort,permissionMode,revision,session,submission,error,json_extract(input,'$.scheduledFor') AS scheduledFor FROM agent_runs WHERE owner=? AND task=? ORDER BY rowid DESC",
     )
     .all(owner, id) as AgentDetail['runs'];
   const event = db().prepare(`SELECT id FROM agent_messages WHERE owner=? AND card=? AND eventTime>0
@@ -411,6 +415,7 @@ export const agentService = {
       }
     } else if ((action === 'stop' || action === 'end') && item.status !== 'completed') {
       db().prepare("UPDATE agent_runs SET state='cancelled' WHERE task=? AND state='queued'").run(id);
+      db().prepare("UPDATE agent_tasks SET question='',questionId='' WHERE id=?").run(id);
       status = active ? 'stopping' : action === 'end' ? 'completed' : 'stopped';
       if (active && action === 'end')
         db().prepare("UPDATE agent_runs SET error='end_requested' WHERE task=? AND state='active'").run(id);

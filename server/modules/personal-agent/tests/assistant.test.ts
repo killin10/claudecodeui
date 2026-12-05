@@ -582,7 +582,9 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
   const after = new Date(item.nextCheck! + 7 * 86400000);
   queueDueChecks(after);
   queueDueChecks(after);
-  assert.equal(agentService.detail(1,item.id).runs.length,2);
+  const runs = agentService.detail(1,item.id).runs;
+  assert.equal(runs.length,2);
+  assert.equal(runs[0].scheduledFor,new Date(item.nextCheck!).toISOString());
   const current = agentService.task(1,item.id);
   assert.ok(current.nextCheck! > after.getTime());
   const revised = agentService.change(1,item.id,{action:'reschedule',revision:current.revision,cron:'0 9 * * 1',timezone:'Asia/Shanghai'});

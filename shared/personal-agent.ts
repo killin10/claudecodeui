@@ -38,6 +38,7 @@ export type AgentTask = AgentExecution & {
 export type AgentMessage = { id: number; role: string; body: string; task: string; card: string };
 export type AgentArtifact = { path?: string; id: string; version: number; title: string; body: string };
 export type AgentRun = AgentExecution & {
+  scheduledFor?: string | null;
   id: string;
   owner: number;
   task: string;
@@ -59,7 +60,7 @@ export type AgentDetail = {
   artifacts: AgentArtifact[];
   runs: Pick<
     AgentRun,
-    'id' | 'state' | 'model' | 'provider' | 'effort' | 'permissionMode' | 'revision' | 'session' | 'submission' | 'error'
+    'id' | 'state' | 'model' | 'provider' | 'effort' | 'permissionMode' | 'revision' | 'session' | 'submission' | 'error' | 'scheduledFor'
   >[];
 };
 

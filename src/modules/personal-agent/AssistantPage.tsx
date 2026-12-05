@@ -68,25 +68,25 @@ function TaskLink({ task }: { task: AgentTask }) {
   const preview = (displayStatus(task) === 'waiting' && task.question) || task.summary || task.requirement;
   return (
     <div>
-    <Link to={'/assistant/tasks/' + task.id}
-      className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary sm:px-5">
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <strong className="min-w-0 break-words text-sm font-semibold">{task.title}</strong>
-          <TaskStatus task={task} />
+      <Link to={'/assistant/tasks/' + task.id}
+        className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary sm:px-5">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <strong className="min-w-0 break-words text-sm font-semibold">{task.title}</strong>
+            <TaskStatus task={task} />
+          </div>
+          {preview && <p className="mt-1 line-clamp-2 break-words text-sm text-muted-foreground">{preview}</p>}
+          <time dateTime={date.toISOString()} title={date.toLocaleString(i18n.language)} className="mt-1 block text-xs text-muted-foreground">
+            {minutes < 60 ? relative.format(-minutes, 'minute') : minutes < 1440 ? relative.format(-Math.floor(minutes / 60), 'hour') : date.toLocaleDateString(i18n.language)}
+          </time>
         </div>
-        {preview && <p className="mt-1 line-clamp-2 break-words text-sm text-muted-foreground">{preview}</p>}
-        <time dateTime={date.toISOString()} title={date.toLocaleString(i18n.language)} className="mt-1 block text-xs text-muted-foreground">
-          {minutes < 60 ? relative.format(-minutes, 'minute') : minutes < 1440 ? relative.format(-Math.floor(minutes / 60), 'hour') : date.toLocaleDateString(i18n.language)}
-        </time>
-      </div>
-      <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-muted-foreground" />
-    </Link>
-    {displayStatus(task) === 'waiting' && task.questionEvent && <Link className="mx-4 mb-3 inline-block text-sm text-primary hover:underline" to={'/assistant#assistant-reply-' + task.questionEvent}>{t('replyInChat')}</Link>}
-    {task.status === 'completed' && (task.latestArtifact || task.latestFile) &&
-      <Link className="mx-4 mb-3 inline-block text-sm text-primary hover:underline"
-        to={task.latestArtifact ? '/assistant/tasks/' + task.id + '#artifact-' + task.latestArtifact : '/assistant'}
-        state={task.latestArtifact ? undefined : { assistantOutputPath: task.latestFile }}>{t('outputs')}</Link>}
+        <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-muted-foreground" />
+      </Link>
+      {displayStatus(task) === 'waiting' && task.questionEvent && <Link className="mx-4 mb-3 inline-block text-sm text-primary hover:underline" to={'/assistant#assistant-reply-' + task.questionEvent}>{t('replyInChat')}</Link>}
+      {task.status === 'completed' && (task.latestArtifact || task.latestFile) &&
+        <Link className="mx-4 mb-3 inline-block text-sm text-primary hover:underline"
+          to={task.latestArtifact ? '/assistant/tasks/' + task.id + '#artifact-' + task.latestArtifact : '/assistant'}
+          state={task.latestArtifact ? undefined : { assistantOutputPath: task.latestFile }}>{t('outputs')}</Link>}
     </div>
   );
 }
@@ -180,12 +180,17 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
             {!['stopping', 'completed', 'stopped'].includes(task.status) && (
               <button onClick={() => void change('stop')}>{t('stop')}</button>
             )}
-            {!['stopped', 'stopping', 'completed'].includes(task.status) && (
-              <button onClick={() => void change('end')}>{t('end')}</button>
-            )}
-            <button className="text-destructive" disabled={Boolean(task.deletion)} onClick={() => {
-              if (window.confirm(t('deleteConfirm', { title: task.title }))) void change('delete');
-            }}>{t('common:buttons.delete')}</button>
+            <details className="text-muted-foreground">
+              <summary className="cursor-pointer px-2 py-1.5">{t('common:schedules.more')}</summary>
+              <div className="flex flex-wrap gap-3 px-2 py-1.5">
+                {!['stopped', 'stopping', 'completed'].includes(task.status) && (
+                  <button onClick={() => void change('end')}>{t('end')}</button>
+                )}
+                <button className="text-destructive" disabled={Boolean(task.deletion)} onClick={() => {
+                  if (window.confirm(t('deleteConfirm', { title: task.title }))) void change('delete');
+                }}>{t('common:buttons.delete')}</button>
+              </div>
+            </details>
           </div>
           <p className="text-xs text-muted-foreground">{t('controlHint')}</p>
       </section>}
@@ -255,7 +260,8 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
           {runs.length > 0 && <h4 className="flex items-center gap-2 font-medium"><History size={15} />{t('runHistory')}</h4>}
           {runs.map((run) => (
             <details key={run.id} className="rounded-lg border bg-card px-3 py-2"><summary className="cursor-pointer">
-              {t(runKeys[run.state] ?? run.state, { defaultValue: run.state })} · {assistantProviders[run.provider]}</summary><div className="mt-2 space-x-1 break-words text-muted-foreground">{run.model || t('defaultModel')}
+              {t(runKeys[run.state] ?? run.state, { defaultValue: run.state })} · {assistantProviders[run.provider]}
+              {run.scheduledFor && <time className="ms-2 text-muted-foreground" dateTime={run.scheduledFor}>{new Date(run.scheduledFor).toLocaleString(i18n.language)}</time>}</summary><div className="mt-2 space-x-1 break-words text-muted-foreground">{run.model || t('defaultModel')}
               {run.effort && ' · ' + run.effort} · {t('chat:codex.modes.' + run.permissionMode)}{' '}
               {run.session && (
                 <Link className="underline" to={'/session/' + run.session}>

@@ -152,7 +152,7 @@ function ChatMessagesPane({
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
   const quoteTask = useCallback((id: number, title: string) => {
-    const label = title.replace(/[\r\n]/g, ' ');
+    const label = title.replace(/[\r\n]/g, ' ').replace(/\]/g, '］');
     const prefix = '[' + label + '](/assistant#assistant-event-' + id + ') ';
     setInput(value => prefix + value.replace(/^\[[^\n]*?\]\(\/assistant#assistant-event-\d+\)\s*/, ''));
     textareaRef.current?.focus();
