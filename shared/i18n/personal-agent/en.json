@@ -6,8 +6,8 @@
   "empty": "No tasks yet.",
   "history": "Task history and settings",
   "saveExecution": "Save task execution settings",
-  "stop": "Stop now",
-  "end": "End task",
+  "stop": "Cancel task",
+  "end": "Mark complete",
   "waiting": "Waiting for your reply",
   "stopping": "Stopping",
   "stopped": "Stopped",
@@ -69,7 +69,7 @@
   "model": "Model",
   "loadingModels": "Loading models…",
   "openSession": "Open session",
-  "pause": "Pause",
+  "pause": "Pause future runs",
   "resume": "Resume",
   "queued": "Queued",
   "running": "Running",
@@ -119,5 +119,6 @@
   "deletedTask": "Task deleted",
   "created": "Created",
   "modified": "Modified",
-  "noDeliveredFiles": "No files delivered"
+  "noDeliveredFiles": "No files delivered",
+  "controlHint": "Pausing lets the current run finish. Marking complete closes the task without generating a result."
 }

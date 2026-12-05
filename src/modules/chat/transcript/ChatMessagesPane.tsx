@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import type { BackgroundTaskSummary,
@@ -151,6 +151,20 @@ function ChatMessagesPane({
   selectedProject,
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
+  const quoteTask = useCallback((id: number, title: string) => {
+    const label = title.replace(/[\r\n]/g, ' ');
+    const prefix = '[' + label + '](/assistant#assistant-event-' + id + ') ';
+    setInput(value => prefix + value.replace(/^\[[^\n]*?\]\(\/assistant#assistant-event-\d+\)\s*/, ''));
+    textareaRef.current?.focus();
+  }, [setInput, textareaRef]);
+  useEffect(() => {
+    const match = /^#assistant-reply-(\d+)$/.exec(window.location.hash);
+    if (!match) return;
+    const event = visibleMessages.find(message => message.assistantTaskEvent?.id === Number(match[1]))?.assistantTaskEvent;
+    if (!event || event.deleted) return;
+    quoteTask(event.id, event.title);
+    window.history.replaceState(window.history.state, '', '#assistant-event-' + event.id);
+  }, [visibleMessages, quoteTask]);
   const lazyRows = useLazyRowObserver(scrollContainerRef);
   const groupedVisibleMessages = useMemo(
     () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
@@ -380,8 +394,7 @@ function ChatMessagesPane({
                           <button onClick={() => void copyTextToClipboard(file.path)}>{t('common:fileOperations.copyPath')}</button>
                         </div>)}
                         {!event.deleted && <button className="text-xs text-primary hover:underline" onClick={() => {
-                          setInput(value => '[' + event.title + '](/assistant#' + anchor + ') ' + value);
-                          textareaRef.current?.focus();
+                          quoteTask(event.id, event.title);
                         }}>{t('assistant:reply')}</button>}
                       </div>
                     </MessageComponent>

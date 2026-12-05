@@ -6,8 +6,8 @@
   "empty": "Belum ada tugas.",
   "history": "Riwayat dan pengaturan tugas",
   "saveExecution": "Simpan pengaturan eksekusi tugas",
-  "stop": "Hentikan sekarang",
-  "end": "Akhiri tugas",
+  "stop": "Batalkan tugas",
+  "end": "Tandai selesai",
   "waiting": "Menunggu balasan Anda",
   "stopping": "Sedang dihentikan",
   "stopped": "Dihentikan",
@@ -69,7 +69,7 @@
   "model": "Model",
   "loadingModels": "Memuat model…",
   "openSession": "Buka sesi",
-  "pause": "Jeda",
+  "pause": "Jeda eksekusi berikutnya",
   "resume": "Lanjutkan",
   "queued": "Dalam antrean",
   "running": "Berjalan",
@@ -119,5 +119,6 @@
   "deletedTask": "Tugas dihapus",
   "created": "Dibuat",
   "modified": "Diubah",
-  "noDeliveredFiles": "Tidak ada berkas yang diserahkan"
+  "noDeliveredFiles": "Tidak ada berkas yang diserahkan",
+  "controlHint": "Eksekusi saat ini dapat selesai. Menandai selesai menutup tugas tanpa hasil baru."
 }

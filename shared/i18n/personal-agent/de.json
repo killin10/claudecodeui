@@ -6,8 +6,8 @@
   "empty": "Noch keine Aufgaben.",
   "history": "Aufgabenverlauf und Einstellungen",
   "saveExecution": "Ausführungseinstellungen der Aufgabe speichern",
-  "stop": "Jetzt stoppen",
-  "end": "Aufgabe beenden",
+  "stop": "Aufgabe abbrechen",
+  "end": "Als erledigt markieren",
   "waiting": "Wartet auf deine Antwort",
   "stopping": "Wird gestoppt",
   "stopped": "Gestoppt",
@@ -69,7 +69,7 @@
   "model": "Modell",
   "loadingModels": "Modelle werden geladen…",
   "openSession": "Sitzung öffnen",
-  "pause": "Pausieren",
+  "pause": "Weitere Ausführungen pausieren",
   "resume": "Fortsetzen",
   "queued": "In Warteschlange",
   "running": "Wird ausgeführt",
@@ -119,5 +119,6 @@
   "deletedTask": "Aufgabe gelöscht",
   "created": "Erstellt",
   "modified": "Geändert",
-  "noDeliveredFiles": "Keine Dateien geliefert"
+  "noDeliveredFiles": "Keine Dateien geliefert",
+  "controlHint": "Der aktuelle Lauf kann enden. Manuelles Abschließen erzeugt kein neues Ergebnis."
 }

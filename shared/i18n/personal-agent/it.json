@@ -6,8 +6,8 @@
   "empty": "Ancora nessuna attività.",
   "history": "Cronologia e impostazioni dell’attività",
   "saveExecution": "Salva le impostazioni di esecuzione dell’attività",
-  "stop": "Ferma subito",
-  "end": "Termina attività",
+  "stop": "Annulla attività",
+  "end": "Segna come completata",
   "waiting": "In attesa della tua risposta",
   "stopping": "Arresto in corso",
   "stopped": "Fermato",
@@ -69,7 +69,7 @@
   "model": "Modello",
   "loadingModels": "Caricamento dei modelli…",
   "openSession": "Apri sessione",
-  "pause": "Sospendi",
+  "pause": "Sospendi le esecuzioni future",
   "resume": "Riprendi",
   "queued": "In coda",
   "running": "In esecuzione",
@@ -119,5 +119,6 @@
   "deletedTask": "Attività eliminata",
   "created": "Creato",
   "modified": "Modificato",
-  "noDeliveredFiles": "Nessun file consegnato"
+  "noDeliveredFiles": "Nessun file consegnato",
+  "controlHint": "L’esecuzione corrente può terminare. La chiusura manuale non genera nuovi risultati."
 }

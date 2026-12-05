@@ -192,7 +192,12 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
   };
   return db()
     .prepare(
-      `SELECT * FROM agent_tasks WHERE owner=? AND deletion<>2 AND instr(lower(title),lower(?))>0 AND (?='' OR status=?)
+      `SELECT t.*,
+        (SELECT m.id FROM agent_messages m WHERE m.owner=t.owner AND m.card=t.id AND m.role='question'
+          AND m.eventRun=t.questionId ORDER BY m.id DESC LIMIT 1) AS questionEvent,
+        (SELECT a.id FROM agent_artifacts a WHERE a.task=t.id ORDER BY a.version DESC LIMIT 1) AS latestArtifact,
+        (SELECT f.path FROM agent_output_files f WHERE f.task=t.id ORDER BY f.rowid DESC LIMIT 1) AS latestFile
+        FROM agent_tasks t WHERE owner=? AND deletion<>2 AND instr(lower(title),lower(?))>0 AND (?='' OR status=?)
       AND updated BETWEEN ? AND ? ORDER BY updated DESC,rowid DESC LIMIT ? OFFSET ?`,
     )
     .all(

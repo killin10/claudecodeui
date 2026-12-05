@@ -42,7 +42,7 @@ const taskStates = {
   running: { group: 'active', icon: Activity, color: 'text-primary' },
   queued: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
   stopping: { group: 'active', icon: Square, color: 'text-muted-foreground' },
-  paused: { group: 'paused', icon: PauseCircle, color: 'text-muted-foreground' },
+  paused: { group: 'active', icon: PauseCircle, color: 'text-muted-foreground' },
   completed: { group: 'closed', icon: CheckCircle2, color: 'text-emerald-700 dark:text-emerald-400' },
   stopped: { group: 'closed', icon: Square, color: 'text-muted-foreground' },
 } as const;
@@ -61,12 +61,13 @@ function TaskStatus({ task }: { task: AgentTask }) {
 }
 
 function TaskLink({ task }: { task: AgentTask }) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation('assistant');
   const minutes = Math.max(0, Math.floor((Date.now() - task.updated) / 60000));
   const relative = new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto' });
   const date = new Date(task.updated);
   const preview = (displayStatus(task) === 'waiting' && task.question) || task.summary || task.requirement;
   return (
+    <div>
     <Link to={'/assistant/tasks/' + task.id}
       className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary sm:px-5">
       <div className="min-w-0 flex-1">
@@ -81,6 +82,12 @@ function TaskLink({ task }: { task: AgentTask }) {
       </div>
       <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-muted-foreground" />
     </Link>
+    {displayStatus(task) === 'waiting' && task.questionEvent && <Link className="mx-4 mb-3 inline-block text-sm text-primary hover:underline" to={'/assistant#assistant-reply-' + task.questionEvent}>{t('replyInChat')}</Link>}
+    {task.status === 'completed' && (task.latestArtifact || task.latestFile) &&
+      <Link className="mx-4 mb-3 inline-block text-sm text-primary hover:underline"
+        to={task.latestArtifact ? '/assistant/tasks/' + task.id + '#artifact-' + task.latestArtifact : '/assistant'}
+        state={task.latestArtifact ? undefined : { assistantOutputPath: task.latestFile }}>{t('outputs')}</Link>}
+    </div>
   );
 }
 
@@ -90,7 +97,7 @@ function TaskList({ tasks, showClosed, setShowClosed }: {
   setShowClosed: (open: boolean) => void;
 }) {
   const { t } = useTranslation('assistant');
-  const groups = { attention: 'attentionTasks', active: 'inProgress', paused: 'paused', closed: 'closedTasks' } as const;
+  const groups = { attention: 'attentionTasks', active: 'inProgress', closed: 'closedTasks' } as const;
   if (!tasks.length) return <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">{t('empty')}</p>;
   return <>{(Object.keys(groups) as (keyof typeof groups)[]).map(group => {
     const rows = tasks.filter(task => taskStates[displayStatus(task)].group === group);
@@ -173,13 +180,14 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
             {!['stopping', 'completed', 'stopped'].includes(task.status) && (
               <button onClick={() => void change('stop')}>{t('stop')}</button>
             )}
-            {!['stopping', 'completed'].includes(task.status) && (
+            {!['stopped', 'stopping', 'completed'].includes(task.status) && (
               <button onClick={() => void change('end')}>{t('end')}</button>
             )}
             <button className="text-destructive" disabled={Boolean(task.deletion)} onClick={() => {
               if (window.confirm(t('deleteConfirm', { title: task.title }))) void change('delete');
             }}>{t('common:buttons.delete')}</button>
           </div>
+          <p className="text-xs text-muted-foreground">{t('controlHint')}</p>
       </section>}
       <header className="space-y-2">
         <h2 className="break-words text-xl font-semibold tracking-tight sm:text-2xl">{task.title}</h2>
@@ -192,7 +200,7 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
           <h3 className="text-xs font-semibold text-muted-foreground">{question ? t('waiting') : t('latestUpdate')}</h3>
           {current && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{current}</p>}
           {detail.conversationEvent && <Link className="inline-flex items-center gap-1.5 py-1 text-sm font-medium text-primary hover:underline"
-            to={'/assistant#assistant-event-' + detail.conversationEvent}><MessageCircle size={14} />{t(question ? 'replyInChat' : 'inConversation')}</Link>}
+            to={'/assistant#assistant-' + (question ? 'reply-' : 'event-') + detail.conversationEvent}><MessageCircle size={14} />{t(question ? 'replyInChat' : 'inConversation')}</Link>}
         </section>
       )}
       {detail.files?.map((file,index) => <div key={file.path + index} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
@@ -226,11 +234,6 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
         </details>
       ))}
       <details className="border-t pt-3">
-        <summary className="cursor-pointer font-medium">{t('requirements')}</summary>
-        <p className="mt-2 whitespace-pre-wrap">{task.requirement}</p>
-        {task.criteria && <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{task.criteria}</p>}
-      </details>
-      <details className="border-t pt-3">
         <summary className="cursor-pointer font-medium">{t('activity')}</summary>
         <div className="space-y-3 py-3 text-sm">
           <ol className="space-y-3 border-l border-border pl-4">
@@ -258,6 +261,11 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
             </div></details>
           ))}
         </div>
+      </details>
+      <details className="border-t pt-3">
+        <summary className="cursor-pointer font-medium">{t('requirements')}</summary>
+        <p className="mt-2 whitespace-pre-wrap">{task.requirement}</p>
+        {task.criteria && <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{task.criteria}</p>}
       </details>
       {error && <p role="alert">{error}</p>}
     </>

@@ -6,8 +6,8 @@
   "empty": "タスクはまだありません。",
   "history": "タスクの履歴と設定",
   "saveExecution": "タスクの実行設定を保存",
-  "stop": "今すぐ停止",
-  "end": "タスクを終了",
+  "stop": "タスクをキャンセル",
+  "end": "完了としてマーク",
   "waiting": "返信待ち",
   "stopping": "停止中",
   "stopped": "停止済み",
@@ -69,7 +69,7 @@
   "model": "モデル",
   "loadingModels": "モデルを読み込み中…",
   "openSession": "セッションを開く",
-  "pause": "一時停止",
+  "pause": "以降の実行を一時停止",
   "resume": "再開",
   "queued": "待機中",
   "running": "実行中",
@@ -119,5 +119,6 @@
   "deletedTask": "削除済みのタスク",
   "created": "作成",
   "modified": "変更",
-  "noDeliveredFiles": "ファイルの納品はありません"
+  "noDeliveredFiles": "ファイルの納品はありません",
+  "controlHint": "現在の実行は続きます。手動で完了にしても新しい成果物は生成されません。"
 }

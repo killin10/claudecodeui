@@ -6,8 +6,8 @@
   "empty": "Aucune tâche pour le moment.",
   "history": "Historique et paramètres de la tâche",
   "saveExecution": "Enregistrer les paramètres d’exécution de la tâche",
-  "stop": "Arrêter maintenant",
-  "end": "Terminer la tâche",
+  "stop": "Annuler la tâche",
+  "end": "Marquer comme terminée",
   "waiting": "En attente de votre réponse",
   "stopping": "Arrêt en cours",
   "stopped": "Arrêté",
@@ -69,7 +69,7 @@
   "model": "Modèle",
   "loadingModels": "Chargement des modèles…",
   "openSession": "Ouvrir la session",
-  "pause": "Suspendre",
+  "pause": "Suspendre les prochaines exécutions",
   "resume": "Reprendre",
   "queued": "En file d’attente",
   "running": "En cours",
@@ -119,5 +119,6 @@
   "deletedTask": "Tâche supprimée",
   "created": "Créé",
   "modified": "Modifié",
-  "noDeliveredFiles": "Aucun fichier livré"
+  "noDeliveredFiles": "Aucun fichier livré",
+  "controlHint": "L’exécution en cours peut se terminer. La clôture manuelle ne produit pas de nouveau résultat."
 }

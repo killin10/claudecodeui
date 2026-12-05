@@ -6,8 +6,8 @@
   "empty": "还没有任务。",
   "history": "任务记录与设置",
   "saveExecution": "保存任务执行设置",
-  "stop": "立即停止",
-  "end": "结束任务",
+  "stop": "取消任务",
+  "end": "标记为完成",
   "waiting": "等你回复",
   "stopping": "停止中",
   "stopped": "已停止",
@@ -69,7 +69,7 @@
   "model": "模型",
   "loadingModels": "正在加载模型…",
   "openSession": "查看会话",
-  "pause": "暂停",
+  "pause": "暂停后续执行",
   "resume": "恢复",
   "queued": "待处理",
   "running": "执行中",
@@ -119,5 +119,6 @@
   "deletedTask": "任务已删除",
   "created": "新建",
   "modified": "已修改",
-  "noDeliveredFiles": "本次无文件交付"
+  "noDeliveredFiles": "本次无文件交付",
+  "controlHint": "暂停后当前轮仍会继续。标记为完成会关闭任务，不会生成新的交付结果。"
 }

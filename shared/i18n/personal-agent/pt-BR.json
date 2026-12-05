@@ -6,8 +6,8 @@
   "empty": "Ainda não há tarefas.",
   "history": "Histórico e configurações da tarefa",
   "saveExecution": "Salvar configurações de execução da tarefa",
-  "stop": "Parar agora",
-  "end": "Encerrar tarefa",
+  "stop": "Cancelar tarefa",
+  "end": "Marcar como concluída",
   "waiting": "Aguardando sua resposta",
   "stopping": "Parando",
   "stopped": "Parado",
@@ -69,7 +69,7 @@
   "model": "Modelo",
   "loadingModels": "Carregando modelos…",
   "openSession": "Abrir sessão",
-  "pause": "Pausar",
+  "pause": "Pausar próximas execuções",
   "resume": "Retomar",
   "queued": "Na fila",
   "running": "Em execução",
@@ -119,5 +119,6 @@
   "deletedTask": "Tarefa excluída",
   "created": "Criado",
   "modified": "Modificado",
-  "noDeliveredFiles": "Nenhum arquivo entregue"
+  "noDeliveredFiles": "Nenhum arquivo entregue",
+  "controlHint": "A execução atual pode terminar. Concluir manualmente fecha a tarefa sem gerar outro resultado."
 }

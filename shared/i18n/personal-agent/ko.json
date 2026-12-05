@@ -6,8 +6,8 @@
   "empty": "아직 작업이 없습니다.",
   "history": "작업 기록 및 설정",
   "saveExecution": "작업 실행 설정 저장",
-  "stop": "지금 중지",
-  "end": "작업 종료",
+  "stop": "작업 취소",
+  "end": "완료로 표시",
   "waiting": "답변 대기 중",
   "stopping": "중지 중",
   "stopped": "중지됨",
@@ -69,7 +69,7 @@
   "model": "모델",
   "loadingModels": "모델을 불러오는 중…",
   "openSession": "세션 열기",
-  "pause": "일시 중지",
+  "pause": "다음 실행 일시 중지",
   "resume": "재개",
   "queued": "대기 중",
   "running": "실행 중",
@@ -119,5 +119,6 @@
   "deletedTask": "삭제된 작업",
   "created": "생성됨",
   "modified": "수정됨",
-  "noDeliveredFiles": "전달된 파일 없음"
+  "noDeliveredFiles": "전달된 파일 없음",
+  "controlHint": "현재 실행은 계속됩니다. 완료로 표시하면 새 결과 없이 작업이 종료됩니다."
 }

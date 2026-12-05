@@ -6,8 +6,8 @@
   "empty": "Aún no hay tareas.",
   "history": "Historial y ajustes de la tarea",
   "saveExecution": "Guardar los ajustes de ejecución de la tarea",
-  "stop": "Detener ahora",
-  "end": "Finalizar tarea",
+  "stop": "Cancelar tarea",
+  "end": "Marcar como completada",
   "waiting": "Esperando tu respuesta",
   "stopping": "Deteniéndose",
   "stopped": "Detenido",
@@ -69,7 +69,7 @@
   "model": "Modelo",
   "loadingModels": "Cargando modelos…",
   "openSession": "Abrir sesión",
-  "pause": "Pausar",
+  "pause": "Pausar próximas ejecuciones",
   "resume": "Reanudar",
   "queued": "En cola",
   "running": "En ejecución",
@@ -119,5 +119,6 @@
   "deletedTask": "Tarea eliminada",
   "created": "Creado",
   "modified": "Modificado",
-  "noDeliveredFiles": "Sin archivos entregados"
+  "noDeliveredFiles": "Sin archivos entregados",
+  "controlHint": "La ejecución actual puede terminar. Marcar la tarea como completada no genera otro resultado."
 }

@@ -6,8 +6,8 @@
   "empty": "Zatím žádné úlohy.",
   "history": "Historie a nastavení úlohy",
   "saveExecution": "Uložit nastavení spouštění úlohy",
-  "stop": "Ihned zastavit",
-  "end": "Ukončit úlohu",
+  "stop": "Zrušit úkol",
+  "end": "Označit jako dokončený",
   "waiting": "Čeká na vaši odpověď",
   "stopping": "Zastavuje se",
   "stopped": "Zastaveno",
@@ -69,7 +69,7 @@
   "model": "Model",
   "loadingModels": "Načítání modelů…",
   "openSession": "Otevřít relaci",
-  "pause": "Pozastavit",
+  "pause": "Pozastavit další běhy",
   "resume": "Pokračovat",
   "queued": "Ve frontě",
   "running": "Probíhá",
@@ -119,5 +119,6 @@
   "deletedTask": "Smazaná úloha",
   "created": "Vytvořeno",
   "modified": "Změněno",
-  "noDeliveredFiles": "Žádné předané soubory"
+  "noDeliveredFiles": "Žádné předané soubory",
+  "controlHint": "Aktuální běh může doběhnout. Ruční dokončení zavře úkol bez nového výsledku."
 }
