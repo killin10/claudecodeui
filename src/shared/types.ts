@@ -10,6 +10,8 @@ export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigrav
 
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
 export type ProviderModelOption = {
+  /** Canonical model for a native preset that already includes a reasoning level. */
+  presetFor?: string;
   value: string;
   label: string;
   description?: string;

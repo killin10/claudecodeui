@@ -73,6 +73,8 @@ export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigrav
  * One selectable model row in a provider model catalog.
  */
 export type ProviderModelOption = {
+  /** Canonical model for a native preset that already includes a reasoning level. */
+  presetFor?: string;
   value: string;
   label: string;
   description?: string;

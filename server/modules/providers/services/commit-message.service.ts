@@ -15,9 +15,9 @@ export async function generateProviderCommitMessage(
   defaultModel?: string,
 ): Promise<string> {
   const requestedModel = sessionId ? defaultModel : providerModelsService.resolveProjectSelection(provider, cwd).model ?? defaultModel;
-  const { model } = await providerModelsService.resolveSessionModel(provider, { sessionId, requestedModel });
+  const { model, effort } = await providerModelsService.resolveSessionModel(provider, { sessionId, requestedModel });
   if (!model) throw new Error('No model selected for commit message generation.');
-  if (provider === 'antigravity') return generateAntigravityDraft(model, prompt);
+  if (provider === 'antigravity') return generateAntigravityDraft(model, prompt, effort);
   if (provider === 'opencode') {
     const reference = parseOpenCodeModel(model);
     const signal = AbortSignal.timeout(120_000);

@@ -59,13 +59,16 @@ function ComposerModelMenu({
     () => (effortOptions.length > 0 ? [{ value: DEFAULT_EFFORT_VALUE }, ...effortOptions] : []),
     [effortOptions],
   );
-  const effortLabel = effort === DEFAULT_EFFORT_VALUE ? defaultEffortLabel : effort;
 
   const selectedModelOption = useMemo(
     () => modelOptions.find((option) => option.value === model) ?? null,
     [model, modelOptions],
   );
-  const modelLabel = selectedModelOption?.label || model;
+  const canonicalModel = selectedModelOption?.presetFor ?? model;
+  const modelLabel = modelOptions.find(option => option.value === canonicalModel)?.label || model;
+
+  const presetEffort = selectedModelOption?.presetFor ? selectedModelOption.effort?.default : undefined;
+  const effortLabel = effort === DEFAULT_EFFORT_VALUE ? presetEffort ?? defaultEffortLabel : effort;
 
   const hasEffortSection = resolvedEffortOptions.length > 0;
   const hasModelSection = modelOptions.length > 0 || modelsLoading;
@@ -94,7 +97,7 @@ function ComposerModelMenu({
         title={ariaLabel}
       >
         <span className="truncate">{triggerLabel}</span>
-        {hasModelSection && hasEffortSection && effort !== DEFAULT_EFFORT_VALUE && (
+        {hasModelSection && hasEffortSection && (effort !== DEFAULT_EFFORT_VALUE || presetEffort) && (
           <span className="hidden shrink-0 capitalize text-muted-foreground sm:inline">· {effortLabel}</span>
         )}
       </button>
@@ -148,11 +151,11 @@ function ComposerModelMenu({
                       {t('composer.loadingModels', { defaultValue: 'Loading models…' })}
                     </p>
                   )}
-                  {modelOptions.map((option) => (
+                  {modelOptions.filter(option => !option.presetFor).map((option) => (
                     <ComposerMenuItem
                       key={option.value}
                       label={option.label || option.value}
-                      isSelected={option.value === model}
+                      isSelected={option.value === canonicalModel}
                       onSelect={() => {
                         onSelectModel(option.value);
                         setIsOpen(false);

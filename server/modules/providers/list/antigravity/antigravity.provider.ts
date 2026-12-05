@@ -10,7 +10,7 @@ import { acpChatDb } from '@/modules/database/index.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import type { IProvider } from '@/shared/interfaces.js';
-import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
+import type { ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
 function findAgy() {
@@ -37,7 +37,7 @@ function launch() {
 const run = promisify(execFile);
 
 /** Git's draft generator supplies the staged diff and needs only the assistant's final text. */
-export async function generateAntigravityDraft(model: string, prompt: string) {
+export async function generateAntigravityDraft(model: string, prompt: string, effort?: string | null) {
   const { executable } = launch();
   const cwd = await mkdtemp(path.join(tmpdir(), 'cloudcli-agy-draft-'));
   let client: AcpClient | undefined;
@@ -51,7 +51,7 @@ export async function generateAntigravityDraft(model: string, prompt: string) {
     });
     await client.initialize();
     const id = await client.open(null);
-    await client.configure(id, model, 'plan');
+    await client.configure(id, model, 'plan', effort ?? undefined);
     const result = await client.prompt(id, [{ type: 'text', text: prompt }], 120_000);
     if (result.stopReason !== 'end_turn') throw new Error(`Antigravity draft stopped: ${result.stopReason}`);
     return text.trim();
@@ -63,18 +63,44 @@ export async function generateAntigravityDraft(model: string, prompt: string) {
 
 const defaultModel = { value: 'acp-default', label: 'Antigravity CLI default' };
 
+/** Builds the model picker from agy's installed catalog while keeping concrete IDs valid for saved selections. */
+export function parseAntigravityModels(stdout: string): ProviderModelOption[] {
+  const options: ProviderModelOption[] = [defaultModel];
+  const families = new Map<string, ProviderModelOption>();
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  for (const line of stdout.split(/\r?\n/)) {
+    const [value, label] = line.trim().split('\t');
+    if (!value || !label) continue;
+    const level = value.slice(value.lastIndexOf('-') + 1);
+    const suffix = ` (${level})`;
+    if (!levels.includes(level) || !label.toLowerCase().endsWith(suffix)) {
+      options.push({ value, label });
+      continue;
+    }
+    const familyId = value.slice(0, -(level.length + 1));
+    let family = families.get(familyId);
+    if (!family) {
+      family = { value: familyId, label: label.slice(0, -suffix.length), effort: { values: [] } };
+      families.set(familyId, family);
+      options.push(family);
+    }
+    const values = family.effort!.values;
+    values.push({ value: level });
+    values.sort((a, b) => levels.indexOf(a.value) - levels.indexOf(b.value));
+    options.push({ value, label, presetFor: familyId, effort: { default: level, values } });
+  }
+  return options;
+}
+
 async function getSupportedModels() {
-  const options = [defaultModel];
+  let options: ProviderModelOption[] = [defaultModel];
   const executable = findAgy();
   if (executable) {
     try {
       const lookup = run(executable, ['models'], { timeout: 15_000, windowsHide: true });
       lookup.child.stdin?.end();
       const { stdout } = await lookup;
-      for (const line of stdout.split(/\r?\n/)) {
-        const [value, label] = line.trim().split('\t');
-        if (value && label) options.push({ value, label });
-      }
+      options = parseAntigravityModels(stdout);
     } catch {
       // Offline or signed-out installations can still use the native default.
     }

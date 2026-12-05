@@ -129,7 +129,7 @@ export default function ProviderSelectionEmptyState({
       key: meta.id,
       provider: meta.id,
       name: meta.name,
-      models: providerModelCatalog[meta.id]?.OPTIONS ?? [],
+      models: providerModelCatalog[meta.id]?.OPTIONS.filter(option => !option.presetFor) ?? [],
     })),
     [providerModelCatalog],
   );

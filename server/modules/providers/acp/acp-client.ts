@@ -78,9 +78,17 @@ export class AcpClient {
     return result.sessionId;
   }
 
-  async configure(sessionId: string, model?: string, mode?: string) {
+  async configure(sessionId: string, model?: string, mode?: string, effort?: string) {
     if (model && model !== 'acp-default') {
       await this.connection.agent.request('session/set_model', { sessionId, modelId: model }, this.deadline(30_000));
+    }
+    if (effort && effort !== 'default') {
+      const { configOptions } = await this.connection.agent.request('session/set_config_option',
+        { sessionId, configId: 'thought_level', value: effort }, this.deadline(30_000));
+      const applied = configOptions.find(option => option.id === 'thought_level');
+      if (!applied || !('currentValue' in applied) || applied.currentValue !== effort) {
+        throw new Error(`Antigravity did not apply reasoning effort "${effort}".`);
+      }
     }
     if (mode && !['default', 'acceptEdits', 'auto', 'plan'].includes(mode)) {
       throw new Error(`Unsupported Antigravity permission mode: ${mode}`);

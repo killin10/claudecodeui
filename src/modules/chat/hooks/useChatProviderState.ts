@@ -396,7 +396,9 @@ export function useChatProviderState({
   ): string => {
     // Native variant IDs are open-ended. Wait for the project catalog before
     // validating a saved value instead of discarding it against a static list.
-    if (targetProvider === 'opencode' && !providerModelCatalog.opencode) return currentEffort || DEFAULT_EFFORT_VALUE;
+    if ((targetProvider === 'opencode' || targetProvider === 'antigravity') && !providerModelCatalog[targetProvider]) {
+      return currentEffort || DEFAULT_EFFORT_VALUE;
+    }
     const allowedValues = getAllowedEffortValues(targetProvider, model);
     if (allowedValues.length === 0) {
       return DEFAULT_EFFORT_VALUE;
