@@ -60,10 +60,10 @@ test('the model the backend reported survives the conversion into a rendered mes
   assert.equal(unlabelled?.model, undefined);
 });
 
-const renderMessage = (message: ChatMessage) =>
+const renderMessage = (message: ChatMessage, provider = 'claude') =>
   render(
     <UiPreferencesProvider>
-      <MessageComponent message={message} prevMessage={null} createDiff={() => []} provider="claude" />
+      <MessageComponent message={message} prevMessage={null} createDiff={() => []} provider={provider} />
     </UiPreferencesProvider>,
   );
 
@@ -114,4 +114,12 @@ test('system notices render as notes without assistant controls or a model label
   expect(view.getByRole('note').textContent).toBe('Provider notice');
   expect(view.queryByRole('button')).toBeNull();
   view.unmount();
+});
+
+test('an Antigravity reply shows its provider beside the matching logo, including on older replies without a model', () => {
+  const [reply] = normalizedToChatMessages([normalized({ provider: 'antigravity' })]);
+  const view = renderMessage(reply, 'antigravity');
+  expect(view.getByText('Antigravity')).toBeTruthy();
+  expect(view.getByRole('img', { name: 'Antigravity' })).toBeTruthy();
+  expect(view.queryByText('Claude')).toBeNull();
 });

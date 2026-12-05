@@ -320,13 +320,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                   : message.type === 'tool'
                     ? t('messageTypes.tool')
                     : message.assistantTaskEvent && !provider ? t('assistant:title')
-                    : (provider === 'cursor'
-                        ? t('messageTypes.cursor')
-                        : provider === 'codex'
-                          ? t('messageTypes.codex')
-                          : provider === 'opencode'
-                              ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
-                              : t('messageTypes.claude'))}
+                    : t(`messageTypes.${provider || 'claude'}`, { defaultValue: provider })}
               </div>
             </div>
           )}

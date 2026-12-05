@@ -11,6 +11,7 @@ type BuildTranscriptMarkdownInput = {
 };
 
 const PROVIDER_LABELS: Record<string, string> = {
+  antigravity: 'Antigravity',
   claude: 'Claude',
   codex: 'Codex',
   cursor: 'Cursor',

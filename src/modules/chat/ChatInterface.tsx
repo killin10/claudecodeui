@@ -496,7 +496,7 @@ function ChatInterface({
   const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
 
   const selectedProviderLabel =
-    t(`messageTypes.${provider}`, { defaultValue: provider === 'antigravity' ? 'Antigravity' : provider });
+    t(`messageTypes.${provider}`, { defaultValue: provider });
 
   const events = useTaskEvents();
   const timeline = useMemo(() => {
