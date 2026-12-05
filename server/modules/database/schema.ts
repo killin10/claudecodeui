@@ -334,6 +334,7 @@ CREATE TABLE IF NOT EXISTS acp_chat_messages (
   message TEXT NOT NULL,
   UNIQUE(session_id, message_id)
 );
+CREATE INDEX IF NOT EXISTS idx_acp_chat_session ON acp_chat_messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id);
 -- NOTE: This index is created in migrations after sessions is rebuilt to include project_path.
 -- Creating it here can fail on upgraded installs where the legacy sessions table has no project_path.

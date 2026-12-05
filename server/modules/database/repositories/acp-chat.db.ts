@@ -1,3 +1,5 @@
+import { setImmediate } from 'node:timers/promises';
+
 import { getConnection } from '@/modules/database/connection.js';
 import type { FetchHistoryOptions, NormalizedMessage } from '@/shared/types.js';
 
@@ -9,6 +11,31 @@ function readUsage(sessionId: string) {
 
 export const acpChatDb = {
   readUsage,
+  /** Stream visible conversation text in bounded pages, without materializing tool payloads in the server. */
+  async *searchMessages(sessionId: string, userId: number, isAborted: () => boolean) {
+    const page = getConnection().prepare(`SELECT m.rowid AS cursor, m.message_id AS id,
+        json_extract(m.message, '$.content') AS text, json_extract(m.message, '$.role') AS role,
+        json_extract(m.message, '$.timestamp') AS timestamp
+      FROM acp_chat_messages m JOIN sessions s ON s.session_id = m.session_id
+      WHERE m.session_id = ? AND s.user_id = ? AND s.isArchived = 0 AND m.rowid > ?
+        AND json_extract(m.message, '$.kind') = 'text'
+        AND json_extract(m.message, '$.role') IN ('user', 'assistant')
+        AND json_type(m.message, '$.content') = 'text'
+      ORDER BY m.rowid LIMIT 100`);
+    let cursor = 0;
+    while (!isAborted()) {
+      const rows = page.all(sessionId, userId, cursor) as Array<{
+        cursor: number; id: string; role: string; text: string; timestamp: string | null;
+      }>;
+      for (const row of rows) {
+        if (isAborted()) return;
+        cursor = row.cursor;
+        yield row;
+      }
+      if (rows.length < 100) return;
+      await setImmediate();
+    }
+  },
   terminalCheckpoint(sessionId: string) {
     return getConnection().prepare('SELECT native_id, event_count, digest FROM acp_terminal_checkpoints WHERE session_id = ?')
       .get(sessionId) as { native_id: string; event_count: number; digest: string } | undefined;

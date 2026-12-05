@@ -6,11 +6,11 @@ import { spawn } from 'cross-spawn';
 import { rgPath } from '@vscode/ripgrep';
 
 import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js';
-import { projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { acpChatDb, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { readOpenCodeSearchMessages } from '@/modules/providers/list/opencode/opencode-search.provider.js';
 
 type AnyRecord = Record<string, any>;
-type SearchableProvider = 'claude' | 'codex' | 'opencode';
+type SearchableProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
 
 type SearchSnippetHighlight = {
   start: number;
@@ -57,6 +57,7 @@ export type SessionConversationSearchProgressUpdate = {
 };
 
 type SearchSessionConversationsInput = {
+  userId: number;
   query: string;
   limit: number;
   signal?: AbortSignal;
@@ -71,6 +72,7 @@ type SearchableSessionRow = SessionRepositoryRow & {
 };
 
 type SearchRuntime = {
+  userId?: number;
   matchesQuery: (text: string) => boolean;
   buildSnippet: (text: string) => { snippet: string; highlights: SearchSnippetHighlight[] };
   limit: number;
@@ -94,7 +96,7 @@ type ProjectBucket = {
   sessions: SearchableSessionRow[];
 };
 
-const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'opencode']);
+const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'opencode', 'antigravity']);
 const MAX_MATCHES_PER_SESSION = 2;
 const RIPGREP_FILE_CHUNK_SIZE = 40;
 const RIPGREP_CHUNK_CONCURRENCY = 6;
@@ -538,7 +540,7 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
     const absoluteJsonlPath = rawJsonlPath ? path.resolve(rawJsonlPath) : '';
     if (provider === 'opencode') {
       if (!row.provider_session_id) continue;
-    } else if (!absoluteJsonlPath || !fsSync.existsSync(absoluteJsonlPath)) continue;
+    } else if (provider !== 'antigravity' && (!absoluteJsonlPath || !fsSync.existsSync(absoluteJsonlPath))) continue;
 
     /**
      * Active session rows can still belong to an archived project because
@@ -1123,12 +1125,15 @@ async function parseCodexSessionMatches(
   };
 }
 
-async function parseOpenCodeSessionMatches(
+async function parseDatabaseSessionMatches(
   session: SearchableSessionRow,
   runtime: SearchRuntime,
 ): Promise<SessionConversationResult | null> {
   const matches: SessionConversationMatch[] = [];
-  for await (const message of readOpenCodeSearchMessages(session.provider_session_id!, runtime.isAborted)) {
+  const messages = session.provider === 'antigravity'
+    ? acpChatDb.searchMessages(session.session_id, runtime.userId!, runtime.isAborted)
+    : readOpenCodeSearchMessages(session.provider_session_id!, runtime.isAborted);
+  for await (const message of messages) {
     if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) break;
     if (!runtime.matchesQuery(message.text)) continue;
     addSessionMatch(runtime, matches, {
@@ -1136,14 +1141,14 @@ async function parseOpenCodeSessionMatches(
       ...runtime.buildSnippet(message.text),
       timestamp: message.timestamp,
       messageUuid: message.id,
-      provider: 'opencode',
+      provider: session.provider,
     });
     if (matches.length >= MAX_MATCHES_PER_SESSION) break;
   }
   return matches.length ? {
     sessionId: session.session_id,
-    provider: 'opencode',
-    sessionSummary: toSummaryText(session.custom_name, null, 'OpenCode Session'),
+    provider: session.provider,
+    sessionSummary: toSummaryText(session.custom_name, null, session.provider === 'antigravity' ? 'Antigravity Session' : 'OpenCode Session'),
     matches,
   } : null;
 }
@@ -1158,8 +1163,8 @@ async function parseSessionMatches(
   if (session.provider === 'codex') {
     return parseCodexSessionMatches(session, runtime);
   }
-  if (session.provider === 'opencode') {
-    return parseOpenCodeSessionMatches(session, runtime);
+  if (session.provider === 'opencode' || session.provider === 'antigravity') {
+    return parseDatabaseSessionMatches(session, runtime);
   }
   return null;
 }
@@ -1174,6 +1179,7 @@ export async function searchConversations(
   onProjectResult: ((update: SessionConversationSearchProgressUpdate) => void) | null = null,
   signal: AbortSignal | null = null,
   onTitleResults: ((results: SessionTitleSearchResult[]) => void) | null = null,
+  userId?: number,
 ): Promise<{
   results: ProjectConversationResult[];
   titleResults: SessionTitleSearchResult[];
@@ -1193,7 +1199,8 @@ export async function searchConversations(
     return { results: [], titleResults: [], totalMatches: 0, query: safeQuery };
   }
 
-  const activeSessions = sessionsDb.getAllSessions();
+  const activeSessions = sessionsDb.getAllSessions().filter(session =>
+    session.provider !== 'antigravity' || (userId != null && session.user_id === userId));
   const titleResults = findSessionTitleResults(activeSessions, safeQuery, safeLimit);
   onTitleResults?.(titleResults);
 
@@ -1206,7 +1213,7 @@ export async function searchConversations(
   const searchablePathEntries: SearchablePathEntry[] = [];
 
   for (const session of searchableSessions) {
-    if (session.provider === 'opencode') continue;
+    if (session.provider === 'opencode' || session.provider === 'antigravity') continue;
     const normalizedPath = normalizeComparablePath(session.jsonl_path);
     if (!normalizedPath) {
       continue;
@@ -1236,7 +1243,7 @@ export async function searchConversations(
 
   const matchedSessionKeys = new Set<string>();
   for (const session of searchableSessions) {
-    if (session.provider === 'opencode') matchedSessionKeys.add(getSessionKey(session));
+    if (session.provider === 'opencode' || session.provider === 'antigravity') matchedSessionKeys.add(getSessionKey(session));
   }
   for (const fileKey of matchedFileKeys) {
     const sessions = sessionsByPathKey.get(fileKey);
@@ -1255,6 +1262,7 @@ export async function searchConversations(
   let scannedProjects = 0;
 
   const runtime: SearchRuntime = {
+    userId,
     ...createWordMatcher(safeQuery, words),
     limit: safeLimit,
     totalMatches: 0,
@@ -1342,6 +1350,7 @@ export const sessionConversationsSearchService = {
       input.onProgress ?? null,
       input.signal ?? null,
       input.onTitleResults ?? null,
+      input.userId,
     );
   },
 };

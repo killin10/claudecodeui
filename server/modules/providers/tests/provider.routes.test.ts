@@ -9,7 +9,7 @@ import test from 'node:test';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import Database from 'better-sqlite3';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { acpChatDb, closeConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -18,6 +18,7 @@ import { AppError, IS_PLATFORM } from '@/shared/utils.js';
 
 async function withProviderServer(
   run: (baseUrl: string, workspacePath: string) => Promise<void>,
+  authenticatedUserId?: number,
 ): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'provider-routes-'));
@@ -27,7 +28,14 @@ async function withProviderServer(
   await writeFile(process.env.DATABASE_PATH, '');
   await initializeDatabase();
 
-  const app = express().use(express.json()).use('/api/providers', providerRouter);
+  const app = express().use(express.json());
+  if (authenticatedUserId !== undefined) {
+    app.use((req, _res, next) => {
+      Object.assign(req, { user: { id: authenticatedUserId } });
+      next();
+    });
+  }
+  app.use('/api/providers', providerRouter);
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof AppError) {
       res.status(error.statusCode).json({
@@ -187,7 +195,7 @@ test('conversation search streams title matches before transcript results', asyn
     assert.equal(titlePayload.titleResults[0]?.sessionId, 'title-only-session');
     assert.equal(titlePayload.titleResults[0]?.sessionTitle, 'Release planning notes');
     assert.equal(titlePayload.titleResults[0]?.provider, 'codex');
-  });
+  }, 1);
 });
 
 test('reasoning effort is persisted and returned with the active session model', async () => {
@@ -690,4 +698,28 @@ test('the workflow agent route reads an agent\'s timeline and status from its ru
     assert.equal(missingResponse.status, 404);
     assert.equal(missing.error.code, 'WORKFLOW_AGENT_NOT_FOUND');
   });
+});
+
+test('Antigravity search streams only the signed-in owner’s titles and conversation text', async () => {
+  await withProviderServer(async (baseUrl, workspace) => {
+    const first = userDb.createUser('first', 'unused').id;
+    const second = userDb.createUser('second', 'unused').id;
+    assert.equal(first, 1);
+    for (const [id, owner] of [['mine', first], ['other', second], ['archived', first]] as const) {
+      sessionsDb.createAppSession(id, 'antigravity', workspace, 'matching title ' + id);
+      sessionsDb.assignOwner(id, Number(owner));
+      acpChatDb.save({ id: id + '-reply', sessionId: id, provider: 'antigravity', kind: 'text',
+        role: 'assistant', content: 'matching answer ' + id, timestamp: new Date().toISOString() });
+    }
+    sessionsDb.updateSessionIsArchived('archived', true);
+    acpChatDb.save({ id: 'tool', sessionId: 'mine', provider: 'antigravity', kind: 'tool_use',
+      content: 'matching tool payload', timestamp: new Date().toISOString() });
+    const response = await fetch(baseUrl + '/api/providers/search/sessions?q=matching');
+    assert.equal(response.status, 200);
+    const stream = await response.text();
+    assert.match(stream, /matching title mine/);
+    assert.match(stream, /matching answer mine/);
+    assert.match(stream, /mine-reply/);
+    assert.doesNotMatch(stream, /other|archived|tool payload/);
+  }, 1);
 });

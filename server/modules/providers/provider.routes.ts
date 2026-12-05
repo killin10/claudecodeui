@@ -49,7 +49,7 @@ router.get(
 router.get('/opencode/sessions/:sessionId/agent',asyncHandler(async (req: Request, res: Response) => {
   res.json(createApiSuccessResponse(opencodeAgentService.read(parseSessionId(req.params.sessionId))));
 }));
-function readPinUserId(req: Request): number {
+function readAuthenticatedUserId(req: Request): number {
   const userId = Number((req as Request & { user?: { id?: unknown } }).user?.id);
   if (!Number.isSafeInteger(userId) || userId <= 0) {
     throw new AppError('Authentication is required.', { code: 'UNAUTHORIZED', statusCode: 401 });
@@ -1056,7 +1056,7 @@ router.post(
     const provider = parseProvider(body.provider);
     const projectPath = typeof body.projectPath === 'string' ? body.projectPath : '';
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage : '';
-    const owner = provider === 'antigravity' ? readPinUserId(req) : null;
+    const owner = provider === 'antigravity' ? readAuthenticatedUserId(req) : null;
     const result = sessionsService.createAppSession(provider, projectPath, initialMessage,
       owner === null ? undefined : id => sessionsDb.assignOwner(id, owner));
     // The client switches to the new id before its first send records the
@@ -1095,14 +1095,14 @@ router.get(
 router.get(
   '/sessions/pinned',
   asyncHandler(async (req: Request, res: Response) => {
-    res.json(createApiSuccessResponse({ sessions: sessionsService.listPinnedSessions(readPinUserId(req)) }));
+    res.json(createApiSuccessResponse({ sessions: sessionsService.listPinnedSessions(readAuthenticatedUserId(req)) }));
   }),
 );
 
 router.put(
   '/sessions/:sessionId/pin',
   asyncHandler(async (req: Request, res: Response) => {
-    const userId = readPinUserId(req);
+    const userId = readAuthenticatedUserId(req);
     const sessionId = parseSessionId(req.params.sessionId);
     const isPinned: unknown = req.body?.isPinned;
     if (typeof isPinned !== 'boolean') {
@@ -1250,6 +1250,7 @@ router.get(
 );
 
 router.get('/search/sessions', asyncHandler(async (req: Request, res: Response) => {
+  const userId = readAuthenticatedUserId(req);
   const query = parseSessionSearchQuery(req.query.q);
   const limit = parseSessionSearchLimit(req.query.limit);
 
@@ -1269,6 +1270,7 @@ router.get('/search/sessions', asyncHandler(async (req: Request, res: Response) 
 
   try {
     await sessionConversationsSearchService.search({
+      userId,
       query,
       limit,
       signal: abortController.signal,
