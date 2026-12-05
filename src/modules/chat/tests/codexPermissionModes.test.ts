@@ -70,3 +70,19 @@ test('a draft choice remains selected while provider capabilities hydrate', asyn
   await waitFor(() => expect(view.result.current.providerModelsLoading).toBe(false));
   expect(view.result.current.permissionMode).toBe('plan');
 });
+
+test('Antigravity uses the account default, keeps explicit draft choices and restores last-mode behavior', async () => {
+  writeUserPreference('selectedProvider', 'antigravity');
+  localStorage.setItem('permissionMode-last-antigravity', 'auto');
+  const view = renderState();
+  await waitFor(() => expect(view.result.current.permissionMode).toBe('auto'));
+  act(() => writeUserPreference('antigravityDefaultMode', 'plan'));
+  expect(view.result.current.permissionMode).toBe('plan');
+  act(() => view.result.current.selectPermissionMode('acceptEdits'));
+  act(() => writeUserPreference('antigravityDefaultMode', 'default'));
+  expect(view.result.current.permissionMode).toBe('acceptEdits');
+  view.rerender({ selectedSession: { id: 'different', __provider: 'antigravity' } });
+  await waitFor(() => expect(view.result.current.permissionMode).toBe('default'));
+  act(() => writeUserPreference('antigravityDefaultMode', ''));
+  expect(view.result.current.permissionMode).toBe('acceptEdits');
+});

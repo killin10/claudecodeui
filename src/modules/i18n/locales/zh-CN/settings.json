@@ -1,4 +1,6 @@
 {
+  "antigravityDefaultMode": "新会话的默认权限模式",
+  "antigravityLastMode": "沿用上次选择的模式",
   "opencodePermissions": {
     "updateSaved": "修改授权",
     "revoke": "撤销授权",

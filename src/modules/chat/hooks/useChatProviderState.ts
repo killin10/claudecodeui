@@ -4,7 +4,7 @@ import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionCo
 import { useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
 import { api } from '@/shared/api';
 import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, ProviderCapabilities, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
-import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { ANTIGRAVITY_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
 import { readUserPreference, USER_PREFERENCES_CHANGED_EVENT } from '@/shared/userSettings';
 
@@ -66,7 +66,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
-  antigravity: ['default', 'auto', 'acceptEdits', 'plan'],
+  antigravity: [...ANTIGRAVITY_PERMISSION_MODES],
 };
 
 type ProviderCapabilitiesApiResponse = {
@@ -163,7 +163,7 @@ export function useChatProviderState({
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
   // Preserve an explicit draft choice through preference/capability hydration,
   // without treating another conversation's last choice as this one's default.
-  const [codexPermissionChoice, setCodexPermissionChoice] = useState<{ scope: string; mode: PermissionMode } | null>(null);
+  const [explicitPermissionChoice, setExplicitPermissionChoice] = useState<{ scope: string; mode: PermissionMode } | null>(null);
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   // The provider the composer sends under. Held here rather than read from
   // storage per render because switching it has to reset the model menu, the
@@ -174,8 +174,8 @@ export function useChatProviderState({
   // render after navigation and saves a selection under the wrong one.
   const provider = selectedSession?.__provider ?? storedProvider;
   const permissionScope = `${provider}:${selectedProject?.projectId ?? ''}:${selectedSession?.id ?? 'draft'}`;
-  if (codexPermissionChoice && codexPermissionChoice.scope !== permissionScope) {
-    setCodexPermissionChoice(null);
+  if (explicitPermissionChoice && explicitPermissionChoice.scope !== permissionScope) {
+    setExplicitPermissionChoice(null);
   }
   // Every provider's chosen model, not just the active one: switching provider
   // must restore the model that provider was last used with, and the catalogue
@@ -707,7 +707,7 @@ export function useChatProviderState({
     provider, selectedSessionId ?? undefined, setPermissionMode, getPermissionModesForProvider(provider),
   );
   const permissionModeExplicit = provider === 'codex'
-    ? codexPermissionChoice?.scope === permissionScope
+    ? explicitPermissionChoice?.scope === permissionScope
     : openCodePermissionModeExplicit;
 
   useEffect(() => {
@@ -728,8 +728,9 @@ export function useChatProviderState({
       const providerSavedMode = provider === 'codex'
         ? readUserPreference<{ permissionMode?: PermissionMode } | null>('codexPermissions', null)?.permissionMode
         : localStorage.getItem(`permissionMode-last-${provider}`) as PermissionMode | null;
-      const draftMode = provider === 'codex' ? codexPermissionChoice?.mode : null;
-      const savedMode = [draftMode, sessionSavedMode, activeProjectSelection?.permissionMode, providerSavedMode].find(
+      const configuredMode = provider === 'antigravity' ? readUserPreference('antigravityDefaultMode', '') : null;
+      const draftMode = explicitPermissionChoice?.mode;
+      const savedMode = [draftMode, sessionSavedMode, activeProjectSelection?.permissionMode, configuredMode, providerSavedMode].find(
         (mode): mode is PermissionMode => Boolean(mode && validModes.includes(mode as PermissionMode)),
       );
       setPermissionMode(savedMode ?? getDefaultPermissionModeForProvider(provider));
@@ -738,7 +739,7 @@ export function useChatProviderState({
     window.addEventListener(USER_PREFERENCES_CHANGED_EVENT, synchronize);
     return () => window.removeEventListener(USER_PREFERENCES_CHANGED_EVENT, synchronize);
   }, [
-    codexPermissionChoice,
+    explicitPermissionChoice,
     openCodePermissionModeExplicit,
     selectedSessionId,
     provider,
@@ -758,8 +759,8 @@ export function useChatProviderState({
       return;
     }
     markExplicit();
-    if (provider === 'codex') {
-      setCodexPermissionChoice({ scope: permissionScope, mode: nextMode });
+    if (provider === 'codex' || (provider === 'antigravity' && !composerSessionRef.current)) {
+      setExplicitPermissionChoice({ scope: permissionScope, mode: nextMode });
     }
     // A new chat that already has its id but no selected session yet records
     // the pick on that session, so it is not reverted once it is selected.

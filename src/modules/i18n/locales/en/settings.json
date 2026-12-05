@@ -1,4 +1,6 @@
 {
+  "antigravityDefaultMode": "Default permission mode for new chats",
+  "antigravityLastMode": "Use the last selected mode",
   "opencodePermissions": {
     "updateSaved": "Update approval",
     "revoke": "Revoke approval",
