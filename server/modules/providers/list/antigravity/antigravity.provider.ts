@@ -44,6 +44,7 @@ export async function generateAntigravityDraft(model: string, prompt: string, ef
   const { executable } = launch();
   const cwd = await mkdtemp(path.join(tmpdir(), 'cloudcli-agy-draft-'));
   let client: AcpClient | undefined;
+  let draftId: string | undefined;
   let text = '';
   try {
     client = new AcpClient(executable, ['acp', '--sandbox'], cwd, {
@@ -53,14 +54,18 @@ export async function generateAntigravityDraft(model: string, prompt: string, ef
       permission: async () => ({ outcome: { outcome: 'cancelled' } }),
     });
     await client.initialize();
-    const id = await client.open(null);
-    await client.configure(id, model, 'plan', effort ?? undefined);
-    const result = await client.prompt(id, [{ type: 'text', text: prompt }], 120_000);
+    draftId = await client.open(null);
+    await client.configure(draftId, model, 'plan', effort ?? undefined);
+    const result = await client.prompt(draftId, [{ type: 'text', text: prompt }], 120_000);
     if (result.stopReason !== 'end_turn') throw new Error(`Antigravity draft stopped: ${result.stopReason}`);
     return text.trim();
   } finally {
     await client?.close();
-    await rm(cwd, { recursive: true, force: true });
+    try {
+      if (draftId) await deleteNativeSession(draftId);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   }
 }
 
