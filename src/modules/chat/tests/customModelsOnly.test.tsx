@@ -318,7 +318,10 @@ test('a rejected toggle surfaces the server error and leaves the catalog alone',
   assert.equal(result.current.currentProviderModel, 'default');
 });
 
-test('the model picker says which providers list only your models', () => {
+function renderPicker(
+  providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>,
+  onSelect = vi.fn(),
+) {
   // jsdom ships no ResizeObserver or scrollIntoView, which the picker's cmdk list uses.
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -326,27 +329,35 @@ test('the model picker says which providers list only your models', () => {
     disconnect() {}
   });
   Element.prototype.scrollIntoView = () => undefined;
-  const renderPicker = (providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>) => {
-    const view = render(
-      <ProviderSelectionEmptyState
-        selectedSession={null}
-        currentSessionId={null}
-        provider="claude"
-        setProvider={() => {}}
-        textareaRef={{ current: null }}
-        providerModels={{ claude: 'default', codex: 'gpt-5.6-sol', cursor: 'auto', opencode: '' }}
-        setProviderModel={() => {}}
-        providerModelCatalog={providerModelCatalog}
-        providerModelActions={createActions(async () => {})}
-        providerModelsLoading={false}
-        tasksEnabled={false}
-        isTaskMasterInstalled={null}
-        setInput={() => {}}
-      />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: /Click to change model/ }));
-    return view;
-  };
+  const view = render(
+    <ProviderSelectionEmptyState
+      selectedSession={null}
+      currentSessionId={null}
+      provider="claude"
+      setProvider={() => {}}
+      textareaRef={{ current: null }}
+      providerModels={{ claude: 'default', codex: 'gpt-5.6-sol', cursor: 'auto', opencode: '', antigravity: 'acp-default' }}
+      setProviderModel={onSelect}
+      providerModelCatalog={providerModelCatalog}
+      providerModelActions={createActions(async () => {})}
+      providerModelsLoading={false}
+      tasksEnabled={false}
+      isTaskMasterInstalled={null}
+      setInput={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: /Click to change model/ }));
+  return view;
+}
+
+test('ordinary chat can select the Antigravity native default from the model picker', () => {
+  const onSelect = vi.fn();
+  renderPicker({ antigravity: { OPTIONS: [{ value: 'acp-default', label: 'Antigravity CLI default' }], DEFAULT: 'acp-default' } }, onSelect);
+  fireEvent.click(screen.getByText('Antigravity CLI default'));
+  assert.deepEqual(onSelect.mock.calls, [['antigravity', 'acp-default']]);
+});
+
+test('the model picker says which providers list only your models', () => {
   const codex: ProviderModelsDefinition = {
     OPTIONS: [{ value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol', isCustom: false }],
     DEFAULT: 'gpt-5.6-sol',

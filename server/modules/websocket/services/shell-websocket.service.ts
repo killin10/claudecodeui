@@ -225,6 +225,9 @@ function buildShellCommand(
 
   const otherProgram = (command: string): ShellLaunch => ({ command, claudeFollowsAppTheme: false });
 
+  if (provider === 'antigravity' && !readBoolean(message.isPlainShell)) {
+    throw new Error('Antigravity sessions use the Chat tab.');
+  }
   if (isPlainShell) {
     return otherProgram(initialCommand);
   }

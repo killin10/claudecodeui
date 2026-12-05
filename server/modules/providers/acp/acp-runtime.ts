@@ -1,0 +1,119 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
+import type { IProviderRuntime } from '@/shared/interfaces.js';
+import type { AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
+import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
+
+import { AcpClient } from './acp-client.js';
+import { AcpPermissions } from './acp-permissions.js';
+import { AcpTranscript } from './acp-transcript.js';
+
+type ActiveTurn = {
+  client: AcpClient;
+  approvals: AcpPermissions;
+  nativeId: string | null;
+  cancelled: boolean;
+  prompt?: Promise<unknown>;
+};
+
+function validateChatOptions(command: string, options: AnyRecord, writer: ProviderRuntimeWriter) {
+  if (!options.sessionId || !writer.setSessionId || !command.trim()) throw new Error('ACP needs a Chat session and a text prompt.');
+  if ([options.attachments, options.files, options.images].some(files => files?.length)) throw new Error('ACP Chat currently accepts text only.');
+  if (options.permissionMode && options.permissionMode !== 'default') throw new Error('Only native default permissions are supported.');
+  if (options.model && options.model !== 'acp-default') throw new Error('Only the native default model is supported.');
+}
+
+/** Registry adapters supply only trusted launch settings and the transcript sink. No agent command comes from a frame. */
+export class AcpRuntime implements IProviderRuntime {
+  private active = new Map<string, ActiveTurn>();
+
+  constructor(private provider: LLMProvider, private launch: () => { executable: string; args: string[] },
+    private save: (message: NormalizedMessage) => void) {}
+
+  readonly permissions = {
+    listPending: (sessionId: string) => this.active.get(sessionId)?.approvals.list() ?? [],
+    resolve: (requestId: string, decision: ProviderPermissionDecision) => {
+      if (decision.sessionId) this.active.get(decision.sessionId)?.approvals.resolve(requestId, decision);
+    },
+  };
+
+  async run(command: string, options: AnyRecord, writer: ProviderRuntimeWriter,
+    context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId'>) {
+    const sessionId = options.sessionId;
+    const base = { provider: this.provider, sessionId };
+    if (this.active.has(sessionId)) throw new Error('This ACP session already has a turn in progress.');
+    const transcript = new AcpTranscript(this.provider, sessionId, message => writer.send(message), this.save);
+    let turn: ActiveTurn | undefined;
+    try {
+      validateChatOptions(command, options, writer);
+      turn = this.start(sessionId, options.projectPath, writer, transcript);
+      await this.prompt(turn, sessionId, command, transcript, writer, context);
+      transcript.flush();
+      if (turn.cancelled) return;
+      writer.send(createCompleteMessage({ ...base, exitCode: 0 }));
+    } catch (error) {
+      if (turn?.cancelled) return;
+      const content = errorMessage(error);
+      writer.send(createNormalizedMessage({ ...base, kind: 'error', content }));
+      writer.send(createCompleteMessage({ ...base, exitCode: 1 }));
+      throw error;
+    } finally {
+      if (turn) {
+        turn.approvals.cancel();
+        void turn.client.close();
+        this.active.delete(sessionId);
+        transcript.flush();
+      }
+    }
+  }
+
+  private async prompt(turn: ActiveTurn, sessionId: string, command: string, transcript: AcpTranscript,
+    writer: ProviderRuntimeWriter, context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId'>) {
+    const { agentCapabilities } = await turn.client.initialize();
+    const nativeId = await turn.client.open(context.resolveProviderSessionId(sessionId), agentCapabilities);
+    writer.setSessionId?.(nativeId);
+    if (context.resolveProviderSessionId(sessionId) !== nativeId) throw new Error('Could not save the native ACP session id.');
+    if (turn.cancelled) return;
+    // Enable live projection only after load (and all of its historical updates) has completed.
+    turn.nativeId = nativeId;
+    transcript.user(command);
+    const prompt = turn.client.prompt(nativeId, command);
+    turn.prompt = prompt;
+    const { stopReason } = await prompt;
+    if (stopReason !== 'end_turn' && !turn.cancelled) throw new Error(`ACP turn stopped: ${stopReason}`);
+  }
+
+  private start(sessionId: string, cwd: string, writer: ProviderRuntimeWriter, transcript: AcpTranscript) {
+    const approvals = new AcpPermissions(this.provider, sessionId, writer);
+    const { executable, args } = this.launch();
+    const turn: ActiveTurn = {
+      nativeId: null, cancelled: false, approvals,
+      client: new AcpClient(executable, args, cwd, {
+        update: ({ sessionId: native, update }) => {
+          if (!turn.cancelled && native === turn.nativeId) transcript.update(update);
+        },
+        permission: (request, signal) => !turn.cancelled && request.sessionId === turn.nativeId
+          ? approvals.ask(request, signal) : Promise.resolve({ outcome: { outcome: 'cancelled' } }),
+      }),
+    };
+    this.active.set(sessionId, turn);
+    return turn;
+  }
+
+  async abort(sessionId: string) {
+    const turn = this.active.get(sessionId);
+    if (!turn) return false;
+    turn.cancelled = true;
+    turn.approvals.cancel();
+    try {
+      if (turn.nativeId) {
+        await turn.client.cancel(turn.nativeId);
+        // Give a cooperative peer time to stop its tools before disposing of the transport.
+        await Promise.race([turn.prompt?.catch(() => undefined), delay(2_000, undefined, { ref: false })]);
+      }
+    } finally {
+      await turn.client.close();
+    }
+    return true;
+  }
+}

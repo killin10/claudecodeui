@@ -1,0 +1,55 @@
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+// Standalone protocol peer, deliberately independent of the SDK/client under test.
+const mode = process.argv[2];
+const sessionId = 'native-fixture-id';
+let promptId;
+const send = frame => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...frame })}\n`);
+const update = value => send({ method: 'session/update', params: { sessionId, update: value } });
+const chunk = text => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+const finish = stopReason => send({ id: promptId, result: { stopReason } });
+
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, result, params } = JSON.parse(line);
+  if (method) appendFileSync('requests', `${method}\n`);
+  switch (method) {
+    case 'initialize':
+      send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: mode === 'load' } } });
+      break;
+    case 'session/new':
+      send({ id, result: { sessionId } });
+      break;
+    case 'session/load':
+      if (params.sessionId !== sessionId) throw new Error('Incorrect resume id');
+      chunk('old history');
+      send({ id, result: {} });
+      break;
+    case 'session/prompt':
+      promptId = id;
+      chunk('Hello');
+      chunk(' world');
+      update({ sessionUpdate: 'tool_call', toolCallId: 'edit', title: 'Edit note', kind: 'edit', status: 'pending' });
+      send({ id: 'permission', method: 'session/request_permission', params: { sessionId,
+        toolCall: { toolCallId: 'edit', title: 'Edit note' },
+        options: [
+          { optionId: 'persistent', kind: 'allow_always', name: 'Always' },
+          { optionId: 'yes', kind: 'allow_once', name: 'Once' },
+          { optionId: 'no', kind: 'reject_once', name: 'Deny' },
+        ],
+      } });
+      if (mode === 'exit') process.exit(9);
+      break;
+    case 'session/cancel':
+      finish('cancelled');
+      break;
+    default:
+      if (id !== 'permission' || result?.outcome.outcome !== 'selected') break;
+      const allowed = result.outcome.optionId === 'yes';
+      if (allowed) writeFileSync('note', 'hello');
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'edit', status: allowed ? 'completed' : 'failed',
+        content: allowed ? [{ type: 'diff', path: 'note', oldText: '', newText: 'hello' }] : [],
+        rawOutput: allowed ? 'written' : 'denied' });
+      finish('end_turn');
+  }
+}

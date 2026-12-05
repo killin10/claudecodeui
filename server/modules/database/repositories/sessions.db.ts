@@ -310,6 +310,10 @@ export const sessionsDb = {
         .get(providerSessionId, providerSessionId, sessionId) as SessionRow | undefined;
 
       if (duplicate) {
+        // ACP never indexes external sessions. A collision cannot be a watcher-created alias.
+        if (duplicate.provider === 'antigravity' || this.getSessionById(sessionId)?.provider === 'antigravity') {
+          throw new Error('The native session id is already bound to a different chat.');
+        }
         preservePinsOnReplacement(duplicate.session_id, sessionId, () => {
           db.prepare('DELETE FROM sessions WHERE session_id = ?').run(duplicate.session_id);
           db.prepare(

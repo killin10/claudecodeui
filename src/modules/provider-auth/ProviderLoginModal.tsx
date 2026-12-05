@@ -80,7 +80,7 @@ export default function ProviderLoginModal({
   isAuthenticated = false,
 }: ProviderLoginModalProps) {
   const { t } = useTranslation();
-  if (!isOpen) {
+  if (!isOpen || provider === 'antigravity') {
     return null;
   }
 

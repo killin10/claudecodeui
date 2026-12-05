@@ -496,13 +496,7 @@ function ChatInterface({
   const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
 
   const selectedProviderLabel =
-    provider === 'cursor'
-      ? t('messageTypes.cursor')
-      : provider === 'codex'
-        ? t('messageTypes.codex')
-        : provider === 'opencode'
-            ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
-          : t('messageTypes.claude');
+    t(`messageTypes.${provider}`, { defaultValue: provider === 'antigravity' ? 'Antigravity' : provider });
 
   const events = useTaskEvents();
   const timeline = useMemo(() => {
@@ -618,6 +612,7 @@ function ChatInterface({
           )}
 
           <ChatComposer
+          supportsQueue={provider !== 'antigravity'}
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}
@@ -637,12 +632,12 @@ function ChatInterface({
           onSelectModel={handleSelectComposerModel}
           modelsLoading={providerModelsLoading}
           tokenBudget={tokenBudget}
-          onShowTokenUsage={showCostModal}
+          onShowTokenUsage={provider === 'antigravity' ? undefined : showCostModal}
           onClearContext={supportsContextClearing && (currentSessionId || selectedSession?.id) ? handleClearContextClick : undefined}
           isEditingSentMessage={Boolean(editingAnchorId)}
           onCancelEditMessage={cancelEditMessage}
           scheduledMessages={scheduledMessages}
-          onScheduleMessage={handleScheduleMessage}
+          onScheduleMessage={provider === 'antigravity' ? undefined : handleScheduleMessage}
           onCancelScheduledMessage={cancelScheduledMessage}
           slashCommandsCount={slashCommandsCount}
           onToggleCommandMenu={handleToggleCommandMenu}
@@ -678,7 +673,7 @@ function ChatInterface({
           frequentCommands={commandQuery ? [] : frequentCommands}
           getRootProps={getRootProps as (...args: unknown[]) => Record<string, unknown>}
           getInputProps={getInputProps as (...args: unknown[]) => Record<string, unknown>}
-          openAttachmentPicker={openAttachmentPicker}
+          openAttachmentPicker={provider === 'antigravity' ? undefined : openAttachmentPicker}
           inputHighlightRef={inputHighlightRef}
           renderInputWithMentions={renderInputWithMentions}
           textareaRef={textareaRef}

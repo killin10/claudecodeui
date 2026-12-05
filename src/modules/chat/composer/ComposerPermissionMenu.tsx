@@ -116,6 +116,11 @@ function ComposerPermissionMenu({
   if (permissionModes.length === 0) {
     return null;
   }
+  if (permissionModes.length === 1 && permissionModes[0] === 'default') {
+    return <span className="text-xs text-muted-foreground">{t('composer.nativePermissions', {
+      defaultValue: '{{provider}} default permissions', provider: providerLabel,
+    })}</span>;
+  }
 
   const activeAppearance = getAppearance(permissionMode);
   const ActiveIcon = activeAppearance.icon;

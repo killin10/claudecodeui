@@ -502,6 +502,9 @@ export const sessionsService = {
     beforeAnnouncement?: (sessionId: string) => void,
   ): CreateAppSessionResult {
     const normalizedProjectPath = projectPath.trim();
+    if (provider === 'antigravity' && (!path.isAbsolute(normalizedProjectPath) || !projectsDb.getProjectPath(normalizedProjectPath))) {
+      throw new AppError('Select an existing CloudCLI project for Antigravity.', { code: 'PROJECT_REQUIRED', statusCode: 400 });
+    }
     if (!normalizedProjectPath) {
       throw new AppError('projectPath is required.', {
         code: 'PROJECT_PATH_REQUIRED',

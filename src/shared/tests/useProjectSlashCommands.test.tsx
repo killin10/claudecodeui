@@ -93,6 +93,14 @@ test('no project yields an empty list without a request', async () => {
   assert.equal(listCommands.mock.calls.length, 0);
 });
 
+test('Antigravity text chat does not load another provider’s commands', async () => {
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const { result } = renderHook(() => useProjectSlashCommands(project, 'antigravity'));
+  assert.deepEqual(result.current.commands, []);
+  assert.equal(listCommands.mock.calls.length, 0);
+  assert.equal(listSkills.mock.calls.length, 0);
+});
+
 test('a failed command request yields an empty list and the error flag', async () => {
   listCommands.mockResolvedValue(jsonResponse({}, false));
 

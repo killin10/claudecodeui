@@ -190,6 +190,7 @@ export default function PermissionRequestsBanner({
               )}
               <ConfirmationAction
                 variant="default"
+                disabled={(request.context as { allowOnceAvailable?: boolean } | undefined)?.allowOnceAvailable === false}
                 onClick={() => handlePermissionDecision(request.requestId, { allow: true })}
               >
                 Allow once

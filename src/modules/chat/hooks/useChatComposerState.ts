@@ -680,6 +680,10 @@ export function useChatComposerState({
   // limits are checked in one place and every refused file is reported. Each
   // attempt replaces the notice, so it always describes the latest one.
   const handleAttachmentFiles = useCallback((files: File[]) => {
+    if (provider === 'antigravity') {
+      addMessage({ type: 'error', content: 'Antigravity Chat accepts text only.', timestamp: new Date() });
+      return;
+    }
     const accepted: File[] = [];
     const rejections: AttachmentRejection[] = [];
     let freeSlots = Math.max(0, MAX_CHAT_ATTACHMENT_COUNT - attachedFiles.length);
@@ -706,7 +710,7 @@ export function useChatComposerState({
     if (accepted.length > 0) {
       setAttachedFiles((previous) => [...previous, ...accepted]);
     }
-  }, [attachedFiles]);
+  }, [addMessage, attachedFiles, provider]);
 
   const dismissAttachmentRejections = useCallback(() => {
     setAttachmentRejections([]);
@@ -752,16 +756,9 @@ export function useChatComposerState({
   // queued message keeps the provider settings it was composed under even if
   // it is later dispatched outside this composer (app-level auto-send).
   const buildSendOptions = useCallback((currentInput: string): QueuedSendOptions => {
-    const getToolsSettings = () => readUserPreference(
-      PROVIDER_PERMISSION_PREFERENCE_KEYS[provider],
-      {
-        allowedTools: [],
-        disallowedTools: [],
-        skipPermissions: false,
-      },
-    );
-
-    const toolsSettings = getToolsSettings();
+    const key = PROVIDER_PERMISSION_PREFERENCE_KEYS[provider];
+    const defaults = { allowedTools: [], disallowedTools: [], skipPermissions: false };
+    const toolsSettings = key ? readUserPreference(key, defaults) : defaults;
 
     return {
       model: currentProviderModel,
@@ -1184,6 +1181,12 @@ export function useChatComposerState({
       // The chat this send belongs to: the upload and session allocation below can outlast a
       // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
       const submittedScope = draftScopeRef.current;
+      if (provider === 'antigravity' && (isLoading || currentAttachments.length || previouslyUploadedAttachments.length)) {
+        addMessage({ type: 'error', timestamp: new Date(), content: isLoading
+          ? 'Wait for the Antigravity turn to finish before sending another message.'
+          : 'Antigravity Chat accepts text only.' });
+        return;
+      }
 
       // `/btw <question>` never becomes a turn: checked before the in-flight
       // queue below, since that branch runs before slash-command
@@ -1194,7 +1197,8 @@ export function useChatComposerState({
       // would otherwise allocate a session and send the raw `/btw ...` text
       // as a turn. A queued re-dispatch never carries this prefix, so it is
       // skipped.
-      if (!queuedSubmission && !submitOptions?.skipCommandInterception) {
+      const interceptCommands = provider !== 'antigravity' && !submitOptions?.skipCommandInterception;
+      if (!queuedSubmission && interceptCommands) {
         if (currentInput.trimEnd() === '/clear' && onClearContext) {
           // A context reset belongs to CloudCLI even before the command menu has loaded.
           recordSentMessage(currentInput);
@@ -1269,7 +1273,7 @@ export function useChatComposerState({
       // Also accept exact "help" as a convenience alias for users who expect CLI-style help.
       const commandInput = currentInput.trimEnd();
       const isHelpAlias = commandInput.trim().toLowerCase() === 'help';
-      if (!submitOptions?.skipCommandInterception && (commandInput.startsWith('/') || isHelpAlias)) {
+      if (interceptCommands && (commandInput.startsWith('/') || isHelpAlias)) {
         // The name ends at the first whitespace of any kind, so "/cmd" followed
         // by a line break still runs /cmd (the Claude Code CLI splits the same way).
         const firstWhitespace = commandInput.search(/\s/);
@@ -1902,6 +1906,7 @@ export function useChatComposerState({
       validIds.forEach((requestId) => {
         sendMessage({
           type: 'chat.permission-response',
+          sessionId: sessionKey,
           requestId,
           allow: Boolean(decision?.allow),
           updatedInput: decision?.updatedInput,
@@ -1915,7 +1920,7 @@ export function useChatComposerState({
           || (request.context as { waitForResolution?: boolean } | undefined)?.waitForResolution === true),
       );
     },
-    [sendMessage, setPendingPermissionRequests],
+    [sendMessage, sessionKey, setPendingPermissionRequests],
   );
 
   const [isInputFocused, setIsInputFocused] = useState(false);

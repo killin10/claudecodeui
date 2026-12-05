@@ -382,6 +382,10 @@ export function createProviderTokenUsageService(
 
       const providerSessionId = session.provider_session_id || sessionId;
 
+      if (session.provider === 'antigravity') {
+        throw new AppError('Antigravity token usage is not available.', { code: 'NOT_SUPPORTED', statusCode: 400 });
+      }
+
       if (session.provider === 'cursor') {
         return {
           used: 0,

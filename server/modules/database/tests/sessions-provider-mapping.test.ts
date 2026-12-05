@@ -43,6 +43,17 @@ test('disk-discovered sessions are keyed by the provider id for both columns', a
   });
 });
 
+test('a native id collision cannot replace an existing ACP chat', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('first', 'antigravity', '/workspace/first');
+    sessionsDb.createAppSession('second', 'opencode', '/workspace/second');
+    sessionsDb.assignProviderSessionId('first', 'native');
+    assert.throws(() => sessionsDb.assignProviderSessionId('second', 'native'), /already bound/);
+    assert.equal(sessionsDb.getSessionById('first')?.provider_session_id, 'native');
+    assert.equal(sessionsDb.getSessionById('second')?.provider_session_id, null);
+  });
+});
+
 test('app sessions get the provider id assigned without creating a duplicate row', async () => {
   await withIsolatedDatabase(() => {
     sessionsDb.createAppSession('app-id-1', 'claude', '/workspace/demo', 'Initial CloudCLI message');

@@ -253,6 +253,10 @@ async function dispatchRun(
     if (ws) sendProtocolError(ws, 'SERVER_RESTARTING', 'Server is restarting. Please retry after reconnecting.', sessionId);
     return { started: false, error: 'Server is restarting.' };
   }
+  if (session.provider === 'antigravity' && (!ws || session.user_id == null || session.user_id !== Number(userId))) {
+    if (ws) sendProtocolError(ws, 'SESSION_NOT_FOUND', 'Session not found.', sessionId);
+    return { started: false, error: 'Antigravity requires an owner-attached Chat session.' };
+  }
   if (userId !== null && Number.isSafeInteger(Number(userId))) {
     sessionsDb.assignOwner(sessionId, Number(userId));
   }
@@ -312,7 +316,7 @@ async function dispatchRun(
     files: uniqueAttachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
     sessionId,
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
-    projectPath: session.project_path ?? clientOptions.projectPath,
+    projectPath: provider === 'antigravity' ? session.project_path : session.project_path ?? clientOptions.projectPath,
   };
 
   let failure: string | null = null;
@@ -347,7 +351,7 @@ async function dispatchRun(
     // "processing" forever on every connected client. Scoped to THIS run —
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
-    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    if (provider !== 'antigravity' || !run.userCancelling) chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
   }
 
   return { started: true, error: failure };
@@ -714,6 +718,9 @@ async function handleChatAbort(
   let success: boolean;
   try {
     success = await dependencies.runtime.abort(run.provider, sessionId);
+  } catch (error) {
+    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1, aborted: true });
+    throw error;
   } finally {
     run.userCancelling = false;
   }
@@ -793,7 +800,8 @@ async function handleChatStopTask(
 function handleChatSubscribe(
   ws: WebSocket,
   data: AnyRecord,
-  dependencies: ChatWebSocketDependencies
+  dependencies: ChatWebSocketDependencies,
+  userId: string | number | null,
 ): void {
   const targets = Array.isArray(data.sessions) ? data.sessions : [];
 
@@ -816,6 +824,7 @@ function handleChatSubscribe(
 
     const run = chatRunRegistry.getRun(sessionId);
     const isProcessing = chatRunRegistry.isProcessing(sessionId);
+    if (!canAccessAssistantSession(sessionId, userId)) continue;
 
     // Future live events for this run should land on the socket that asked —
     // this is what makes mid-stream page refreshes work for all providers.
@@ -857,13 +866,14 @@ function handleChatSubscribe(
  * pending approval resolver (Claude is the only provider with interactive
  * approvals today, but the message is intentionally provider-neutral).
  */
-function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDependencies): void {
-  if (typeof data.requestId !== 'string' || data.requestId.length === 0) {
+function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDependencies, userId: string | number | null): void {
+  if (typeof data.requestId !== 'string' || data.requestId.length === 0 || typeof data.allow !== 'boolean') {
     return;
   }
 
   dependencies.runtime.resolveToolApproval(data.requestId, {
-    allow: Boolean(data.allow),
+    allow: data.allow,
+    ...(typeof data.sessionId === 'string' ? { sessionId: data.sessionId, userId } : {}),
     updatedInput: data.updatedInput,
     message: typeof data.message === 'string' ? data.message : undefined,
     rememberEntry: data.rememberEntry,
@@ -922,6 +932,7 @@ export async function runDetachedChatTurn(
   }
 
   const provider = session.provider as LLMProvider;
+  if (provider === 'antigravity') return { started: false, error: 'Antigravity supports interactive Chat only.' };
   if (!dependencies.runtime.hasRuntime(provider)) {
     return { started: false, error: `Provider "${provider}" is not available.` };
   }
@@ -983,7 +994,8 @@ export function handleChatConnection(
         sendProtocolError(ws, 'SERVER_RESTARTING', 'Server is restarting. Please retry after reconnecting.', data.sessionId);
         return;
       }
-      if (typeof data.sessionId === 'string' && !canAccessAssistantSession(data.sessionId, userId)) {
+      const target = readRequiredSessionId(data);
+      if (target && !canAccessAssistantSession(target, userId)) {
         sendProtocolError(ws, 'SESSION_NOT_FOUND', 'Session not found.', data.sessionId);
         return;
       }
@@ -1007,10 +1019,10 @@ export function handleChatConnection(
           await handleChatStopTask(ws, data, dependencies);
           return;
         case 'chat.subscribe':
-          handleChatSubscribe(ws, data, dependencies);
+          handleChatSubscribe(ws, data, dependencies, userId);
           return;
         case 'chat.permission-response':
-          handlePermissionResponse(data, dependencies);
+          handlePermissionResponse(data, dependencies, userId);
           return;
         default:
           sendProtocolError(ws, 'UNKNOWN_MESSAGE_TYPE', `Unknown message type "${messageType}".`);

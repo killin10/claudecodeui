@@ -1,4 +1,5 @@
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import type {
   AggregatedMcpServer,
   LLMProvider,
@@ -17,6 +18,10 @@ import { AppError } from '@/shared/utils.js';
  * user, so the settings UI shows them read-only.
  */
 const MANAGED_MCP_SERVER_NAME_PREFIX = 'cloudcli-';
+
+const listMcpProviders = () => providerRegistry.listProviders().filter(
+  provider => providerCapabilitiesService.getProviderCapabilities(provider.id).mcp.scopes.length > 0,
+);
 
 const toDefinition = (server: ProviderMcpServer): McpServerDefinition => {
   const { provider: _provider, name: _name, scope: _scope, ...definition } = server;
@@ -98,7 +103,7 @@ export const providerMcpService = {
   async listAggregatedMcpServers(
     options?: { workspacePath?: string },
   ): Promise<Record<McpScope, AggregatedMcpServer[]>> {
-    const providers = providerRegistry.listProviders();
+    const providers = listMcpProviders();
     const workspacePath = options?.workspacePath;
     const scopes: McpScope[] = workspacePath ? ['user', 'project', 'local'] : ['user'];
     const grouped: Record<McpScope, AggregatedMcpServer[]> = { user: [], local: [], project: [] };
@@ -127,7 +132,11 @@ export const providerMcpService = {
     const { name, scope, workspacePath, ...definition } = entry;
     const results: McpProviderWriteResult[] = [];
 
-    for (const provider of providerRegistry.listProviders()) {
+    const providers = listMcpProviders();
+    if (targetProviders.some(id => !providers.some(provider => provider.id === id))) {
+      throw new AppError('Selected provider does not support MCP configuration.', { code: 'NOT_SUPPORTED', statusCode: 400 });
+    }
+    for (const provider of providers) {
       const wanted = targetProviders.includes(provider.id);
       try {
         if (wanted) {
@@ -213,7 +222,7 @@ export const providerMcpService = {
 
     const scope = input.scope ?? 'project';
     const results: Array<{ provider: LLMProvider; created: boolean; error?: string }> = [];
-    const providers = providerRegistry.listProviders();
+    const providers = listMcpProviders();
     for (const provider of providers) {
       try {
         await provider.mcp.upsertServer({ ...input, scope });
@@ -240,7 +249,7 @@ export const providerMcpService = {
     input: { name: string; scope?: McpScope; workspacePath?: string },
   ): Promise<Array<{ provider: LLMProvider; removed: boolean; error?: string }>> {
     const results: Array<{ provider: LLMProvider; removed: boolean; error?: string }> = [];
-    const providers = providerRegistry.listProviders();
+    const providers = listMcpProviders();
     for (const provider of providers) {
       if (!provider.mcp.supportsScope(input.scope ?? 'project')) {
         results.push({ provider: provider.id, removed: false });

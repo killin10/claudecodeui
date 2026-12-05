@@ -1,0 +1,95 @@
+import { spawn } from 'node:child_process';
+import { isAbsolute } from 'node:path';
+import { Readable, Writable } from 'node:stream';
+
+import { client, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
+import type {
+  AgentCapabilities, ClientConnection, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, SessionNotification,
+} from '@agentclientprotocol/sdk';
+
+/** The provider runtime owns one stdio connection per turn; no command is read from chat options. */
+export class AcpClient {
+  private readonly connection: ClientConnection;
+  private readonly child;
+  private readonly exited: Promise<void>;
+  private disposed = false;
+
+  constructor(executable: string, args: string[], private readonly cwd: string, callbacks: {
+    update(notification: SessionNotification): void;
+    permission(request: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse>;
+  }) {
+    if (!isAbsolute(cwd) || !isAbsolute(executable)) throw new Error('ACP requires absolute project and executable paths.');
+    this.child = spawn(executable, args, { cwd, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const app = client({ name: 'CloudCLI' })
+      .onNotification('session/update', ({ params }) => {
+        try {
+          callbacks.update(params);
+        } catch (error) {
+          this.connection.close(error);
+        }
+      })
+      .onRequest('session/request_permission', ({ params, signal }) => callbacks.permission(params, signal));
+    this.connection = app.connect(ndJsonStream(
+      Writable.toWeb(this.child.stdin) as WritableStream<Uint8Array>,
+      Readable.toWeb(this.child.stdout) as ReadableStream<Uint8Array>,
+    ));
+    this.child.on('error', error => this.connection.close(error));
+    this.child.stdin.on('error', error => this.connection.close(error));
+    this.exited = new Promise(resolve => this.child.once('close', (code, signal) => {
+      this.connection.close(new Error(`ACP process exited (${signal ?? code}).`));
+      resolve();
+    }));
+  }
+
+  async initialize() {
+    const result = await this.connection.agent.request('initialize', {
+      protocolVersion: PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: { name: 'CloudCLI', version: '1' },
+    }, this.deadline(30_000));
+    if (result.protocolVersion !== PROTOCOL_VERSION) throw new Error(`Unsupported ACP version: ${result.protocolVersion}`);
+    return result;
+  }
+
+  async open(nativeId: string | null, capabilities?: AgentCapabilities | null) {
+    const params: NewSessionRequest = { cwd: this.cwd, mcpServers: [] };
+    const deadline = this.deadline(60_000);
+    if (nativeId === null) {
+      const { sessionId } = await this.connection.agent.request('session/new', params, deadline);
+      if (typeof sessionId !== 'string' || !sessionId.trim()) throw new Error('ACP session/new returned no session id.');
+      return sessionId;
+    }
+    const target = { ...params, sessionId: nativeId };
+    if (capabilities?.sessionCapabilities?.resume) {
+      await this.connection.agent.request('session/resume', target, deadline);
+    } else if (capabilities?.loadSession === true) {
+      await this.connection.agent.request('session/load', target, deadline);
+    } else {
+      throw new Error('This ACP agent cannot reopen the existing session.');
+    }
+    return nativeId;
+  }
+
+  prompt(sessionId: string, text: string) {
+    return this.connection.agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, this.deadline(3_600_000));
+  }
+
+  cancel(sessionId: string) {
+    return this.connection.agent.notify('session/cancel', { sessionId });
+  }
+
+  close() {
+    if (this.disposed) return this.exited;
+    this.disposed = true;
+    this.connection.close();
+    this.child.stdin.end();
+    if (this.child.exitCode !== null || this.child.signalCode !== null) return this.exited;
+    this.child.kill();
+    const timer = setTimeout(() => this.child.kill('SIGKILL'), 2_000);
+    timer.unref();
+    this.child.once('close', () => clearTimeout(timer));
+    return this.exited;
+  }
+
+  private deadline(ms: number) {
+    return { cancellationSignal: AbortSignal.timeout(ms), stopWaitingOnCancel: true };
+  }
+}

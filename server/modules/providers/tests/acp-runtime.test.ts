@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
+import type { NormalizedMessage } from '@/shared/types.js';
+
+function fixture(t: TestContext, mode = '', previousId: string | null = null) {
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'acp-fixture-'));
+  const script = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
+  const launch = () => ({ executable: process.execPath, args: [script, mode] });
+  const transcript = new Map<string, NormalizedMessage>();
+  const frames: NormalizedMessage[] = [];
+  const runtime = new AcpRuntime('antigravity', launch, row => transcript.set(row.id, row));
+  const sessionId = 'app-id';
+  const options = { projectPath: cwd, sessionId };
+  let nativeId = previousId;
+  const context = { resolveProviderSessionId: () => nativeId };
+  let announce!: (id: string) => void;
+  const permission = new Promise<string>(resolve => { announce = resolve; });
+  const writer = {
+    userId: 1, setSessionId: (id: string) => { nativeId = id; },
+    send: (frame: unknown) => {
+      const row = frame as NormalizedMessage;
+      frames.push(row);
+      if (row.requestId && row.kind === 'permission_request') announce(row.requestId);
+    },
+  };
+  const run = () => runtime.run('Test edit', options, writer, context);
+  t.after(async () => {
+    await runtime.abort(sessionId);
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  return { cwd, frames, run, transcript, runtime, sessionId, permission,
+    requests: () => readFileSync(path.join(cwd, 'requests'), 'utf8').trim().split('\n') };
+}
+
+for (const allow of [true, false]) {
+  test(`one owner-scoped ACP ${allow ? 'approval' : 'denial'} settles the original tool`, { timeout: 10_000 }, async t => {
+    const f = fixture(t);
+    const done = f.run();
+    const id = await f.permission;
+    const decision = { userId: 1, sessionId: f.sessionId, allow };
+    await assert.rejects(f.run(), /already has a turn/);
+    f.runtime.permissions.resolve(id, { ...decision, userId: 2 });
+    f.runtime.permissions.resolve(id, { ...decision, sessionId: 'other' });
+    assert.equal(f.runtime.permissions.listPending(f.sessionId).length, 1);
+    f.runtime.permissions.resolve(id, decision);
+    f.runtime.permissions.resolve(id, decision);
+    await done;
+    assert.deepEqual(f.requests(), ['initialize', 'session/new', 'session/prompt']);
+    const text = f.frames.filter(row => row.kind === 'text');
+    assert.deepEqual(text.map(row => row.content), ['Hello', 'Hello world']);
+    assert.equal(text[0].id, text[1].id);
+    assert.equal(f.frames.at(-1)?.success, true);
+    const tools = [...f.transcript.values()].filter(row => row.kind === 'tool_use');
+    assert.equal(tools.length, 1);
+    assert.equal(tools[0].toolResult?.isError, !allow);
+    if (allow) assert.deepEqual(tools[0].toolInput, { file_path: 'note', old_string: '', new_string: 'hello' });
+    assert.equal(existsSync(path.join(f.cwd, 'note')), allow);
+    assert.equal(f.runtime.permissions.listPending(f.sessionId).length, 0);
+  });
+}
+
+test('cancel reaches the peer and invalidates outstanding approvals', { timeout: 10_000 }, async t => {
+  const f = fixture(t);
+  const done = f.run();
+  const id = await f.permission;
+  assert.equal(await f.runtime.abort(f.sessionId), true);
+  await done;
+  f.runtime.permissions.resolve(id, { sessionId: f.sessionId, userId: 1, allow: true });
+  assert.ok(f.requests().includes('session/cancel'));
+  assert.equal(f.runtime.permissions.listPending(f.sessionId).length, 0);
+  assert.equal(existsSync(path.join(f.cwd, 'note')), false);
+  assert.ok(!f.frames.some(row => row.success));
+});
+
+test('peer exit fails the turn and releases pending requests', { timeout: 10_000 }, async t => {
+  const f = fixture(t, 'exit');
+  await assert.rejects(f.run());
+  assert.equal(f.frames.at(-1)?.success, false);
+  assert.equal(f.runtime.permissions.listPending(f.sessionId).length, 0);
+  assert.equal(await f.runtime.abort(f.sessionId), false);
+});
+
+test('unsupported restore never sends new or prompt', async t => {
+  const f = fixture(t, '', 'saved-native-id');
+  await assert.rejects(f.run(), /cannot reopen/);
+  assert.deepEqual(f.requests(), ['initialize']);
+});
+
+test('load-only peers receive the native id; replay is not new output', { timeout: 10_000 }, async t => {
+  const f = fixture(t, 'load', 'native-fixture-id');
+  const done = f.run();
+  f.runtime.permissions.resolve(await f.permission, { sessionId: f.sessionId, userId: 1, allow: false });
+  await done;
+  assert.deepEqual(f.requests(), ['initialize', 'session/load', 'session/prompt']);
+  assert.ok(!f.frames.some(row => row.content?.includes('old history')));
+});

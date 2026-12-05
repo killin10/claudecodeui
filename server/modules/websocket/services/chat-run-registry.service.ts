@@ -239,6 +239,7 @@ export const chatRunRegistry = {
     acceptingRuns = false;
     const active = Array.from(runs.values()).filter(run => run.status === 'running');
     for (const run of active) {
+      if (run.provider === 'antigravity') continue;
       if (run.userCancelling || run.pendingInputs.size || isWaiting(run.appSessionId)) continue;
       sessionsDb.setResumeAfterRestart(run.appSessionId, true);
       restartCandidates.add(run);

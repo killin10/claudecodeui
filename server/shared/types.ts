@@ -67,7 +67,7 @@ export type AuthenticatedWebSocketRequest = IncomingMessage & {
  * Use this as the source of truth whenever a function or payload needs to identify
  * a specific LLM integration.
  */
-export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode';
+export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigravity';
 
 /**
  * One selectable model row in a provider model catalog.
@@ -832,6 +832,10 @@ export type ProviderRuntimeWriter = {
 };
 
 export type ProviderPermissionDecision = {
+  /** Authenticated gateway identity, never supplied by the browser payload. */
+  userId?: string | number | null;
+  /** App session the decision was made in; ACP checks this and the requesting user. */
+  sessionId?: string;
   allow: boolean;
   updatedInput?: unknown;
   message?: string;
@@ -1230,7 +1234,8 @@ export type ProviderAuthStatus = {
    * printed no version.
    */
   installedVersion: string | null;
-  authenticated: boolean;
+  /** Null if the CLI can determine authentication only while starting a session. */
+  authenticated: boolean | null;
   email: string | null;
   method: string | null;
   error?: string;

@@ -63,6 +63,7 @@ type ChatComposerProps = {
   onAbortSession: () => void;
   /** Whether the viewed session can currently be interrupted; threaded to the send menu's Stop row, which otherwise looks actionable while `onAbortSession` already no-ops. Defaults to true so existing callers and tests, which never had a non-interruptible turn, keep working. */
   canAbortSession?: boolean;
+  supportsQueue?: boolean;
   permissionMode: PermissionMode;
   availablePermissionModes: PermissionMode[];
   onSelectPermissionMode: (mode: PermissionMode) => void;
@@ -75,7 +76,7 @@ type ChatComposerProps = {
   onSelectModel: (model: string) => void;
   modelsLoading: boolean;
   tokenBudget: Record<string, unknown> | null;
-  onShowTokenUsage: () => void;
+  onShowTokenUsage?: () => void;
   /** Clears the session's context; absent when the session cannot be cleared. */
   onClearContext?: () => void;
   slashCommandsCount: number;
@@ -92,7 +93,7 @@ type ChatComposerProps = {
   onCancelEditMessage: () => void;
   /** Messages waiting to be sent to this session later. */
   scheduledMessages: ScheduledMessage[];
-  onScheduleMessage: (scheduledFor: Date) => void;
+  onScheduleMessage?: (scheduledFor: Date) => void;
   onCancelScheduledMessage: (id: string) => void;
   onEditQueuedDraft: () => void;
   onDeleteQueuedDraft: () => void;
@@ -121,7 +122,7 @@ type ChatComposerProps = {
   frequentCommands: SlashCommand[];
   getRootProps: (...args: unknown[]) => Record<string, unknown>;
   getInputProps: (...args: unknown[]) => Record<string, unknown>;
-  openAttachmentPicker: () => void;
+  openAttachmentPicker?: () => void;
   inputHighlightRef: RefObject<HTMLDivElement>;
   renderInputWithMentions: (text: string) => ReactNode;
   textareaRef: RefObject<HTMLTextAreaElement>;
@@ -153,6 +154,7 @@ export default function ChatComposer({
   isLoading,
   onAbortSession,
   canAbortSession = true,
+  supportsQueue = true,
   permissionMode,
   availablePermissionModes,
   onSelectPermissionMode,
@@ -288,7 +290,7 @@ export default function ChatComposer({
 
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
-  const canQueueDraft = isLoading && hasAnyInput;
+  const canQueueDraft = supportsQueue && isLoading && hasAnyInput;
   const submitHint = canQueueDraft
     ? hasQueuedDraft
       ? t('input.hintText.appendQueued', { defaultValue: 'Enter to add to the queued message' })
@@ -299,7 +301,7 @@ export default function ChatComposer({
   // With an empty composer during a turn the green button is the one-tap Stop,
   // so it says so to screen readers as it did before the send menu existed.
   const submitAriaLabel =
-    isLoading && !hasAnyInput && !isRecording && !isTranscribing ? t('input.stop') : t('input.send');
+    isLoading && (!hasAnyInput || !supportsQueue) && !isRecording && !isTranscribing ? t('input.stop') : t('input.send');
 
   return (
     <div className={`chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6 ${
@@ -496,19 +498,19 @@ export default function ChatComposer({
 
         <PromptInputFooter className="flex-wrap gap-y-1">
           <PromptInputTools className="min-w-0">
-            <PromptInputButton
+            {openAttachmentPicker && <PromptInputButton
               tooltip={{ content: t('input.attachFiles') }}
               onClick={openAttachmentPicker}
               aria-label={t('input.attachFiles')}
             >
               <PaperclipIcon />
-            </PromptInputButton>
+            </PromptInputButton>}
 
             {onVoiceTranscript && voiceAvailable && (
               <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
             )}
 
-            <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
+            {onShowTokenUsage && <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />}
 
             {onClearContext && (
               <PromptInputButton
@@ -550,10 +552,10 @@ export default function ChatComposer({
           </PromptInputTools>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <ScheduleMessagePopover
+            {onScheduleMessage && <ScheduleMessagePopover
               disabled={!input.trim()}
               onSchedule={onScheduleMessage}
-            />
+            />}
 
             <ComposerModelMenu
               effort={effort}
@@ -571,7 +573,7 @@ export default function ChatComposer({
               providerLabel={providerLabel}
             />
 
-            {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
+            {supportsQueue && (isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
               // The caret-trigger menu only replaces the plain button when there is
               // something to send: an empty composer during a turn keeps the
               // one-tap ■ Stop below, and an empty composer during background

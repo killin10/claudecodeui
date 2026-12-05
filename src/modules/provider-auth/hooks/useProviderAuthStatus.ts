@@ -11,6 +11,7 @@ import type {
 const CLI_PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode'];
 
 const createInitialProviderAuthStatusMap = (loading = true): ProviderAuthStatusMap => ({
+  antigravity: { authenticated: null, email: null, method: null, error: null, loading: false },
   claude: { authenticated: false, email: null, method: null, error: null, loading },
   cursor: { authenticated: false, email: null, method: null, error: null, loading },
   codex: { authenticated: false, email: null, method: null, error: null, loading },
@@ -18,7 +19,7 @@ const createInitialProviderAuthStatusMap = (loading = true): ProviderAuthStatusM
 });
 
 type ProviderAuthStatusPayload = {
-  authenticated?: boolean;
+  authenticated?: boolean | null;
   email?: string | null;
   method?: string | null;
   error?: string | null;
@@ -42,7 +43,7 @@ const toProviderAuthStatus = (
   payload: ProviderAuthStatusPayload,
   fallbackError: string | null = null,
 ): ProviderAuthStatus => ({
-  authenticated: Boolean(payload.authenticated),
+  authenticated: payload.authenticated === null ? null : Boolean(payload.authenticated),
   email: payload.email ?? null,
   method: payload.method ?? null,
   error: payload.error ?? fallbackError,

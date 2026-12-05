@@ -284,6 +284,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     input: CustomProviderModelInput,
     workspacePath?: string,
   ): Promise<{ model: ProviderModelOption; models: ProviderModelsDefinition }> => {
+    if (provider === 'antigravity') {
+      throw new AppError('Antigravity Chat uses the CLI default model.', { code: 'NOT_SUPPORTED', statusCode: 400 });
+    }
     const predefined = await resolveProvider(provider).models.getSupportedModels(workspacePath);
     const normalized = normalizeCustomModelInput(input);
     assertModelIdAvailable(provider, predefined, normalized.id);

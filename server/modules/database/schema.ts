@@ -315,6 +315,14 @@ ${PROJECTS_TABLE_SCHEMA_SQL}
 -- Creating them here can fail on upgraded installs where projects lacks those columns.
 
 ${SESSIONS_TABLE_SCHEMA_SQL}
+
+-- Rows actually observed by CloudCLI; resuming an ACP session need not replay them.
+CREATE TABLE IF NOT EXISTS acp_chat_messages (
+  session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+  UNIQUE(session_id, message_id)
+);
 CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id);
 -- NOTE: This index is created in migrations after sessions is rebuilt to include project_path.
 -- Creating it here can fail on upgraded installs where the legacy sessions table has no project_path.

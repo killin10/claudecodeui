@@ -34,6 +34,8 @@ type UseProjectSlashCommandsResult = {
   error: boolean;
 };
 
+const NO_COMMANDS: SlashCommand[] = [];
+
 const dedupeProviderSkills = (skills: ProviderSkill[]): ProviderSkill[] => {
   const seenCommands = new Set<string>();
 
@@ -98,7 +100,7 @@ export function useProjectSlashCommands(
     let cancelled = false;
 
     const fetchCommands = async () => {
-      if (!selectedProject) {
+      if (!selectedProject || provider === 'antigravity') {
         setCommands([]);
         setIsLoading(false);
         setError(false);
@@ -169,5 +171,5 @@ export function useProjectSlashCommands(
     };
   }, [enabled, selectedProject, provider]);
 
-  return { commands, isLoading, error };
+  return { commands: provider === 'antigravity' ? NO_COMMANDS : commands, isLoading, error };
 }

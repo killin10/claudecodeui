@@ -31,6 +31,7 @@ const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "codex", name: "OpenAI" },
   { id: "cursor", name: "Cursor" },
   { id: "opencode", name: "OpenCode" },
+  { id: "antigravity", name: "Antigravity" },
 ];
 
 const MOD_KEY =
@@ -78,6 +79,7 @@ function getProviderDisplayName(p: LLMProvider) {
   if (p === "cursor") return "Cursor";
   if (p === "codex") return "Codex";
   if (p === "opencode") return "OpenCode";
+  if (p === "antigravity") return "Antigravity";
   return "Claude";
 }
 
@@ -251,6 +253,7 @@ export default function ProviderSelectionEmptyState({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={provider === 'antigravity'}
                   onClick={openModelLibrary}
                   className="h-8 shrink-0 rounded-lg px-2.5 text-xs"
                 >
@@ -304,18 +307,19 @@ export default function ProviderSelectionEmptyState({
                   defaultValue: "Manage models",
                 })}
               </DialogTitle>
-              <ModelLibraryPanel
+              {provider !== 'antigravity' && <ModelLibraryPanel
                 initialProvider={provider}
                 providerModelCatalog={providerModelCatalog}
                 actions={providerModelActions}
                 onDone={closeModelLibrary}
-              />
+              />}
             </DialogContent>
           </Dialog>
 
           <p className="mt-4 text-center text-sm text-muted-foreground/70">
             {
               {
+                antigravity: t("providerSelection.readyPrompt.antigravity", { defaultValue: "Ready with Antigravity CLI default" }),
                 claude: t("providerSelection.readyPrompt.claude", {
                   model: providerModels.claude,
                 }),

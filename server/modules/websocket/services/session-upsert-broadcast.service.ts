@@ -77,7 +77,13 @@ export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: str
   if (connectedClients.size === 0) return;
   const event = await buildSessionUpsertedEvent(sessionIdOrProviderSessionId);
   if (event) {
-    broadcastToConnectedClients([JSON.stringify({ ...event, metadataOnly })]);
+    const payload = JSON.stringify({ ...event, metadataOnly });
+    if (event.provider === 'antigravity') {
+      const owner = sessionsDb.getSessionById(event.sessionId)?.user_id;
+      if (owner != null) broadcastToConnectedClients(payload, owner);
+      return;
+    }
+    broadcastToConnectedClients([payload]);
   }
 }
 

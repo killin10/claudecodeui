@@ -1,4 +1,5 @@
 import { ClaudeProvider } from '@/modules/providers/list/claude/claude.provider.js';
+import { antigravityProvider } from '@/modules/providers/list/antigravity/antigravity.provider.js';
 import { CodexProvider } from '@/modules/providers/list/codex/codex.provider.js';
 import { CursorProvider } from '@/modules/providers/list/cursor/cursor.provider.js';
 import { OpenCodeProvider } from '@/modules/providers/list/opencode/opencode.provider.js';
@@ -11,6 +12,7 @@ const providers: Record<LLMProvider, IProvider> = {
   codex: new CodexProvider(),
   cursor: new CursorProvider(),
   opencode: new OpenCodeProvider(),
+  antigravity: antigravityProvider,
 };
 
 /**

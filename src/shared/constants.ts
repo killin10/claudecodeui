@@ -212,7 +212,7 @@ export const CODE_EDITOR_DEFAULTS = {
  * writes it yet: without the entry the lookup would fall through to Claude's
  * key and OpenCode sessions would silently inherit Claude's `skipPermissions`.
  */
-export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPreferenceKey> = {
+export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Partial<Record<LLMProvider, UserPreferenceKey>> = {
   claude: 'claudePermissions',
   cursor: 'cursorPermissions',
   codex: 'codexPermissions',

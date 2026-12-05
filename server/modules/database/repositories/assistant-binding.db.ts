@@ -45,15 +45,16 @@ export function activeAssistantBinding(directory: string, session: string | null
   return row;
 }
 
-/** Native session HTTP and websocket routes use the binding owner, independent of ordinary workspace sharing. */
+/** Ordinary workspaces are shared; assistant bindings and interactive ACP sessions are owner-scoped. */
 export function canAccessAssistantSession(session: string, owner: unknown) {
   const row = getConnection()
     .prepare(
-      `SELECT b.owner FROM sessions s JOIN agent_bindings b
-    ON b.session=s.session_id WHERE s.session_id=? OR s.provider_session_id=? LIMIT 1`,
+      `SELECT CASE WHEN s.provider = 'antigravity' THEN s.user_id ELSE b.owner END AS owner
+       FROM sessions s LEFT JOIN agent_bindings b ON b.session=s.session_id
+       WHERE (s.session_id=? OR s.provider_session_id=?) AND (s.provider='antigravity' OR b.owner IS NOT NULL) LIMIT 1`,
     )
     .get(session, session) as { owner: number } | undefined;
-  return !row || row.owner === Number(owner);
+  return !row || (row.owner != null && row.owner === Number(owner));
 }
 
 /** Older dispatcher turns stored their full context as native prompt text. Display the recorded user request. */
