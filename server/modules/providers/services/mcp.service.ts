@@ -139,26 +139,23 @@ export const providerMcpService = {
     for (const provider of providers) {
       const wanted = targetProviders.includes(provider.id);
       try {
+        let action: McpProviderWriteResult['action'] = 'unchanged';
         if (wanted) {
           await provider.mcp.upsertServer({ ...definition, name, scope, workspacePath });
-          results.push({ provider: provider.id, action: 'saved' });
+          action = 'saved';
         } else if (provider.mcp.supportsScope(scope)) {
           const { removed } = await provider.mcp.removeServer({ name, scope, workspacePath });
-          results.push({ provider: provider.id, action: removed ? 'removed' : 'unchanged' });
-        } else {
-          results.push({ provider: provider.id, action: 'unchanged' });
+          action = removed ? 'removed' : 'unchanged';
         }
+        // Drop the old name only after this provider has accepted its new definition.
+        if (previousName && previousName !== name && provider.mcp.supportsScope(scope)) {
+          await provider.mcp.removeServer({ name: previousName, scope, workspacePath });
+        }
+        results.push({ provider: provider.id, action });
       } catch (error) {
         results.push({ provider: provider.id, action: wanted ? 'saved' : 'removed', error: describeError(error) });
       }
     }
-
-    // The old name goes only once the new one is in place, so a failed write
-    // never leaves a provider with neither copy.
-    if (previousName && previousName !== name) {
-      await providerMcpService.removeMcpServerFromAllProviders({ name: previousName, scope, workspacePath });
-    }
-
     return results;
   },
 
@@ -222,7 +219,7 @@ export const providerMcpService = {
 
     const scope = input.scope ?? 'project';
     const results: Array<{ provider: LLMProvider; created: boolean; error?: string }> = [];
-    const providers = listMcpProviders();
+    const providers = listMcpProviders().filter(provider => provider.mcp.supportsScope(scope));
     for (const provider of providers) {
       try {
         await provider.mcp.upsertServer({ ...input, scope });

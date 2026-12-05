@@ -5,13 +5,15 @@ import path from 'node:path';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
-import { fetchAntigravityPlanUsage } from './antigravity-plan-usage.provider.js';
 import { acpChatDb } from '@/modules/database/index.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
+
+import { AntigravityMcpProvider } from './antigravity-mcp.provider.js';
+import { fetchAntigravityPlanUsage } from './antigravity-plan-usage.provider.js';
 
 function findAgy() {
   const filename = process.platform === 'win32' ? 'agy.exe' : 'agy';
@@ -192,6 +194,5 @@ export const antigravityProvider: IProvider = {
   sessions: { normalizeMessage: () => [], fetchHistory: acpChatDb.fetchHistory, deleteSessionData: unsupported },
   sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },
   skills: { listSkills: async () => [], addSkills: unsupported, removeSkill: unsupported },
-  mcp: { supportsScope: () => false, listServers: async () => ({ local: [], user: [], project: [] }),
-    listServersForScope: async () => [], upsertServer: unsupported, removeServer: unsupported },
+  mcp: new AntigravityMcpProvider(),
 };

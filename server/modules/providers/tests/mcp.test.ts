@@ -486,6 +486,7 @@ test('providerMcpService aggregates one row per name across providers with prese
       codex: { presence: 'present', differs: true },
       cursor: { presence: 'present', differs: false },
       opencode: { presence: 'absent', differs: false },
+      antigravity: { presence: 'absent', differs: false },
     });
     assert.equal(shared.hasDrift, true);
     assert.equal(withoutWorkspace.user.find((row) => row.name === 'cloudcli-browser')?.managed, true);
@@ -534,6 +535,7 @@ test('providerMcpService fan-out save writes listed providers, removes the rest 
       { provider: 'codex', action: 'saved' },
       { provider: 'cursor', action: 'unchanged' },
       { provider: 'opencode', action: 'removed' },
+      { provider: 'antigravity', action: 'unchanged' },
     ]);
 
     const aggregated = await providerMcpService.listAggregatedMcpServers({ workspacePath });
@@ -575,5 +577,49 @@ test('providerMcpService fan-out save writes listed providers, removes the rest 
   } finally {
     restoreHomeDir();
     await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity shares the native user MCP config, preserves disabled tools and serializes edits', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-mcp-'));
+  const restoreHomeDir = patchHomeDir(root);
+  const directory = path.join(root, '.gemini/config');
+  const file = path.join(directory, 'mcp_config.json');
+  try {
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(file, '');
+    assert.deepEqual((await providerMcpService.listProviderMcpServers('antigravity')).user, []);
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'first', scope: 'user', transport: 'http', url: 'https://first.example',
+    });
+    assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).mcpServers.first.serverUrl, 'https://first.example');
+    await fs.writeFile(file, JSON.stringify({ other: 1, mcpServers: {
+      remote: { url: 'https://example.test', disabled: true, disabledTools: ['test'], headers: { Foo: 'bar' } },
+    } }));
+    const listed = await providerMcpService.listProviderMcpServers('antigravity');
+    assert.equal(listed.user[0].url, 'https://example.test');
+    assert.deepEqual(listed.user[0].headers, { Foo: 'bar' });
+    const entry = { scope: 'user', transport: 'stdio', command: 'node', args: ['test.js'], env: { FOO: 'test' } } as const;
+    await Promise.all(['remote', 'other'].map(name => providerMcpService.upsertProviderMcpServer('antigravity', {
+      ...entry, args: [...entry.args], name,
+    })));
+    const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+    assert.equal(saved.other, 1);
+    assert.equal(saved.mcpServers.other.command, 'node');
+    assert.deepEqual(saved.mcpServers.remote, { disabled: true, disabledTools: ['test'], command: 'node', args: ['test.js'], env: { FOO: 'test' } });
+    await assert.rejects(providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'remote', scope: 'project', transport: 'http', url: 'https://example.test',
+    }), { code: 'MCP_SCOPE_NOT_SUPPORTED' });
+    const rename = await providerMcpService.saveMcpServerToProviders({
+      previousName: 'remote', name: 'renamed', scope: 'user', transport: 'sse',
+      url: 'https://example.test', providers: ['antigravity'],
+    });
+    assert.match(rename.find(result => result.provider === 'antigravity')?.error ?? '', /does not support/);
+    assert.ok((await providerMcpService.listProviderMcpServers('antigravity')).user.some(server => server.name === 'remote'));
+    await providerMcpService.removeProviderMcpServer('antigravity', { name: 'remote', scope: 'user' });
+    assert.deepEqual((await providerMcpService.listProviderMcpServers('antigravity')).user.map(server => server.name), ['other']);
+  } finally {
+    restoreHomeDir();
+    await fs.rm(root, { recursive: true, force: true });
   }
 });

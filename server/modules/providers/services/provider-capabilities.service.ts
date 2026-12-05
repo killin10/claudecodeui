@@ -96,7 +96,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSideQuestions: true,
     supportsSteering: false,
     supportsContextClearing: false,
-    mcp: { scopes: [], transports: [], fields: [] },
+    mcp: { scopes: ['user'], transports: ['stdio', 'http'], fields: [] },
   },
   claude: {
     provider: 'claude',

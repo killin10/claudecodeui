@@ -1290,7 +1290,7 @@ export type CommitGraphRow = {
 //----------------- MCP SERVERS ------------
 
 /** The LLM provider whose MCP server configuration is being read or written; use it to key provider-specific MCP capabilities such as supported scopes and transports. */
-export type McpProvider = Exclude<LLMProvider, 'antigravity'>;
+export type McpProvider = LLMProvider;
 
 /** Where an MCP server definition is stored - the user's global provider config, Claude's project-local config, or a project workspace config - and therefore which config file a read or write targets. */
 export type McpScope = 'user' | 'local' | 'project';

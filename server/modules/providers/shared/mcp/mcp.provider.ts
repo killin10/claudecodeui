@@ -32,6 +32,8 @@ export abstract class McpProvider implements IProviderMcp {
   protected readonly supportedScopes: McpScope[];
   protected readonly supportedTransports: McpTransport[];
 
+  private pendingWrite: Promise<void> = Promise.resolve();
+
   protected constructor(provider: LLMProvider) {
     const capabilities = providerCapabilitiesService.getProviderCapabilities(provider).mcp;
     this.provider = provider;
@@ -78,9 +80,12 @@ export abstract class McpProvider implements IProviderMcp {
 
     const workspacePath = resolveWorkspacePath(input.workspacePath);
     const normalizedName = normalizeServerName(input.name);
-    const scopedServers = await this.readScopedServers(scope, workspacePath);
-    scopedServers[normalizedName] = this.buildServerConfig(input);
-    await this.writeScopedServers(scope, workspacePath, scopedServers);
+    await this.serializeWrite(async () => {
+      const scopedServers = await this.readScopedServers(scope, workspacePath);
+      const existing = Object.hasOwn(scopedServers, normalizedName) ? scopedServers[normalizedName] : undefined;
+      const value = this.buildServerConfig(input, existing);
+      await this.writeScopedServers(scope, workspacePath, { ...scopedServers, [normalizedName]: value });
+    });
 
     return {
       provider: this.provider,
@@ -107,14 +112,22 @@ export abstract class McpProvider implements IProviderMcp {
 
     const workspacePath = resolveWorkspacePath(input.workspacePath);
     const normalizedName = normalizeServerName(input.name);
-    const scopedServers = await this.readScopedServers(scope, workspacePath);
-    const removed = Object.prototype.hasOwnProperty.call(scopedServers, normalizedName);
-    if (removed) {
+    const removed = await this.serializeWrite(async () => {
+      const scopedServers = await this.readScopedServers(scope, workspacePath);
+      if (!Object.hasOwn(scopedServers, normalizedName)) return false;
       delete scopedServers[normalizedName];
       await this.writeScopedServers(scope, workspacePath, scopedServers);
-    }
+      return true;
+    });
 
     return { removed, provider: this.provider, name: normalizedName, scope };
+  }
+
+  // Registration, removal and edits can arrive together and update the same config file.
+  private serializeWrite<T>(write: () => Promise<T>): Promise<T> {
+    const result = this.pendingWrite.then(write);
+    this.pendingWrite = result.then(() => {}, () => {});
+    return result;
   }
 
   protected abstract readScopedServers(
@@ -128,7 +141,7 @@ export abstract class McpProvider implements IProviderMcp {
     servers: Record<string, unknown>,
   ): Promise<void>;
 
-  protected abstract buildServerConfig(input: UpsertProviderMcpServerInput): Record<string, unknown>;
+  protected abstract buildServerConfig(input: UpsertProviderMcpServerInput, existing?: unknown): Record<string, unknown>;
 
   protected abstract normalizeServerConfig(
     scope: McpScope,

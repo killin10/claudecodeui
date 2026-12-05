@@ -29,7 +29,7 @@ const loadMcpCapabilities = (): Promise<McpCapabilitiesByProvider> => {
       }
       const byProvider: McpCapabilitiesByProvider = {};
       body.data.providers.forEach((capabilities) => {
-        if (capabilities.provider !== 'antigravity' && capabilities.mcp) {
+        if (capabilities.mcp) {
           byProvider[capabilities.provider] = capabilities.mcp;
         }
       });

@@ -37,6 +37,7 @@ vi.mock('@/shared/api', async (importOriginal) => {
             { provider: 'claude', mcp: { scopes: ['user', 'local', 'project'], transports: ['stdio', 'http', 'sse'], fields: [] } },
             { provider: 'cursor', mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd'] } },
             { provider: 'codex', mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd', 'envVars', 'bearerTokenEnvVar', 'envHttpHeaders'] } },
+            { provider: 'antigravity', mcp: { scopes: ['user'], transports: ['stdio', 'http'], fields: [] } },
             { provider: 'opencode', mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: [] } },
           ],
         }),
@@ -62,6 +63,7 @@ const row = (overrides: Partial<AggregatedMcpServer>): AggregatedMcpServer => ({
     cursor: { presence: 'present', differs: false },
     codex: { presence: 'present', differs: true },
     opencode: { presence: 'absent', differs: false },
+    antigravity: { presence: 'absent', differs: false },
   },
   hasDrift: true,
   managed: false,
@@ -83,12 +85,14 @@ beforeEach(() => {
       cursor: { presence: 'absent', differs: false },
       codex: { presence: 'absent', differs: false },
       opencode: { presence: 'absent', differs: false },
+      antigravity: { presence: 'unsupported', differs: false },
     } })],
     local: [row({ name: 'claude-only', scope: 'local', workspacePath: '/work/alpha', hasDrift: false, providers: {
       claude: { presence: 'present', differs: false },
       cursor: { presence: 'unsupported', differs: false },
       codex: { presence: 'unsupported', differs: false },
       opencode: { presence: 'unsupported', differs: false },
+      antigravity: { presence: 'unsupported', differs: false },
     } })],
   };
   vi.spyOn(window, 'confirm').mockReturnValue(true);
@@ -117,10 +121,10 @@ test('a chip writes or removes that one agent\'s copy, and the last copy is guar
   renderPage();
   const shared = (await screen.findByText('shared')).closest('div.rounded-lg') as HTMLElement;
 
-  fireEvent.click(chip(shared, 'OpenCode'));
+  fireEvent.click(chip(shared, 'Antigravity'));
   await waitFor(() => assert.ok(calls.some((call) => call.name === 'saveMcpServer')));
   const save = calls.find((call) => call.name === 'saveMcpServer');
-  assert.equal(save?.args[0], 'opencode');
+  assert.equal(save?.args[0], 'antigravity');
   assert.deepEqual(save?.args[1], {
     transport: 'http', url: 'https://a.example/mcp', headers: {}, name: 'shared', scope: 'user', workspacePath: undefined,
   });

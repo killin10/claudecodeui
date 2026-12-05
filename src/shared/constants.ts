@@ -132,10 +132,11 @@ export const FILE_STATUS_GROUPS: GitStatusGroupEntry[] = [
 //----------------- MCP SERVERS ------------
 
 /** Every provider that can host MCP servers, in the order the settings page lists them; what a provider accepts comes from the capabilities endpoint, not from here. */
-export const MCP_PROVIDERS: McpProvider[] = ['claude', 'cursor', 'codex', 'opencode'];
+export const MCP_PROVIDERS: McpProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
 
 /** Display name for each provider that can host MCP servers, used in headings, chips and error messages. */
 export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
+  antigravity: 'Antigravity',
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',
