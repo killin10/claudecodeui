@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import express from 'express';
 
-import { apiKeysDb, closeConnection, getConnection, initializeDatabase, sessionControlDb, sessionsDb, userDb } from '@/modules/database/index.js';
+import { apiKeysDb, closeConnection, getConnection, initializeDatabase, projectsDb, sessionControlDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
@@ -44,6 +44,21 @@ async function fixture(t: test.TestContext) {
   const create = (extra = {}) => sessionControlService.create(userId, { provider: 'codex', projectPath: root, ...extra });
   return { root, userId, create };
 }
+
+test('Antigravity automation runs for its owner and keeps its chat private', async t => {
+  const { root, userId } = await fixture(t);
+  projectsDb.createProjectPath(root);
+  const owner = Number(userDb.createUser('second', 'hash').id);
+  const { sessionId } = await sessionControlService.create(owner, { provider: 'antigravity', projectPath: root });
+  assert.equal(sessionsDb.getSessionById(sessionId)?.user_id, owner);
+  assert.deepEqual((await sessionControlService.list(userId, { provider: 'antigravity' })).items, []);
+  await assert.rejects(sessionControlService.messages(userId, sessionId, {}), /not found/);
+  await assert.rejects(sessionControlService.send(userId, sessionId, { message: 'hello' }), /not found/);
+  const receipt = await sessionControlService.send(owner, sessionId, { message: 'hello' });
+  const dispatcher = createSubmissionDispatcher(fakeRuntime());
+  await dispatcher.poll();
+  await eventually(() => sessionControlService.submission(owner, sessionId, receipt.submissionId).state === 'succeeded');
+});
 
 function fakeRuntime(overrides: Partial<ProviderRuntimeGateway> = {}): ProviderRuntimeGateway {
   return {

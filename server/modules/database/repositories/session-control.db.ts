@@ -53,6 +53,7 @@ function decode(row: SubmissionRow): SessionSubmission {
 /** Persistence used by session-control and the shared chat gateway. */
 export const sessionControlDb = {
   listSessions(input: {
+    userId: number;
     provider?: string;
     projectPath?: string;
     search?: string;
@@ -65,8 +66,8 @@ export const sessionControlDb = {
     ];
     limit: number;
   }) {
-    const predicates: string[] = [];
-    const args: Array<string | number> = [];
+    const predicates = ["(provider <> 'antigravity' OR user_id=?)"];
+    const args: Array<string | number> = [input.userId];
     if (input.archiveState !== 'all') {
       predicates.push('isArchived=?');
       args.push(input.archiveState === 'archived' ? 1 : 0);

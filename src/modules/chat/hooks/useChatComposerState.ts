@@ -1177,11 +1177,6 @@ export function useChatComposerState({
       // The chat this send belongs to: the upload and session allocation below can outlast a
       // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
       const submittedScope = draftScopeRef.current;
-      if (provider === 'antigravity' && isLoading) {
-        addMessage({ type: 'error', timestamp: new Date(), content: 'Wait for the Antigravity turn to finish before sending another message.' });
-        return;
-      }
-
       // `/btw <question>` never becomes a turn: checked before the in-flight
       // queue below, since that branch runs before slash-command
       // interception ever would. Recognised in every state, including a

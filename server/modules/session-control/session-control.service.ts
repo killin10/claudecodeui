@@ -11,12 +11,20 @@ import { cursor, enumField, fingerprint, invalid, pageSize, readCursor, stringFi
 
 type SubmissionAcknowledgement = Pick<SessionSubmission, 'submissionId' | 'sessionId' | 'state' | 'createdAt'>;
 
-const PROVIDERS = ['claude', 'codex', 'opencode', 'cursor'] as const;
+const PROVIDERS = ['claude', 'codex', 'opencode', 'cursor', 'antigravity'] as const;
 
 const MODES: Record<string, string> = { default: 'default', auto: 'auto', plan: 'plan', 'accept-edits': 'acceptEdits', 'bypass-permissions': 'bypassPermissions' };
 
 function session(id: string) {
   return sessionsDb.getSessionById(id) ?? invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
+}
+
+function visibleSession(id: string, userId: number) {
+  const row = session(id);
+  if (row.provider === 'antigravity' && row.user_id !== userId) {
+    invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
+  }
+  return row;
 }
 
 async function validatedModel(provider: LLMProvider, projectPath: string | undefined, requested?: string | null, effort?: string) {
@@ -105,7 +113,7 @@ export const sessionControlService = {
     const running = await busyIds();
     const limit = pageSize(input.maxItems);
     // Idle is filtered in SQL too, using the live snapshot rather than filtering one page afterwards.
-    const rows = sessionControlDb.listSessions({ ...filter, runningIds: filter.executionState === 'running' ? [...running] : undefined,
+    const rows = sessionControlDb.listSessions({ ...filter, userId, runningIds: filter.executionState === 'running' ? [...running] : undefined,
       idleIds: filter.executionState === 'idle' ? [...running] : undefined,
       cursor: (position ?? undefined) as [
         string,
@@ -117,7 +125,7 @@ export const sessionControlService = {
     return { items, nextToken: rows.length > limit ? cursor(scope, [last.updated_at, last.session_id]) : null };
   },
   async show(userId: number, id: string) {
-    session(id);
+    visibleSession(id, userId);
     return describe(id, userId, await busyIds());
   },
   async create(userId: number, input: Record<string, unknown>, beforeAnnouncement?: (sessionId:string) => void) {
@@ -149,7 +157,10 @@ export const sessionControlService = {
       invalid('Permission mode is not supported by the provider.');
     }
     const result = receipt(userId, 'create', token, request, () => getConnection().transaction(() => {
-      const created = sessionsService.createAppSession(provider, request.projectPath, title ?? 'New session', beforeAnnouncement);
+      const created = sessionsService.createAppSession(provider, request.projectPath, title ?? 'New session', id => {
+        if (provider === 'antigravity') sessionsDb.assignOwner(id, userId);
+        beforeAnnouncement?.(id);
+      });
       if (title) {
         sessionsService.renameSessionById(created.sessionId, title);
       }
@@ -162,6 +173,7 @@ export const sessionControlService = {
     return result;
   },
   async send(userId: number, id: string, input: Record<string, unknown>) {
+    visibleSession(id, userId);
     const content = stringField(input.message, 'message', true)!;
     if (content.length > 1000000) {
       invalid('Message exceeds 1,000,000 characters.');
@@ -201,7 +213,7 @@ export const sessionControlService = {
    * error; the reply stays in the session transcript instead of a second copy.
    */
   enqueue(userId: number, id: string, content: string, overrides: { model?: string | null; effort?: string; permissionMode?: string | null; recordResult?: boolean } = {}): SubmissionAcknowledgement {
-    const row = session(id);
+    const row = visibleSession(id, userId);
     if (row.isArchived) invalid('Restore the archived session before sending.', 'SESSION_ARCHIVED', 409);
     if (chatRunRegistry.isMutationReserved(id)) invalid('Session is being modified.', 'SESSION_BUSY', 409);
     const now = new Date().toISOString();
@@ -230,7 +242,7 @@ export const sessionControlService = {
     }
   },
   async change(userId: number, id: string, action: 'archive' | 'restore' | 'delete') {
-    session(id);
+    visibleSession(id, userId);
     if (action === 'restore') {
       const restored = sessionsService.restoreSessionById(id);
       await broadcastSessionUpserted(id);
@@ -253,8 +265,8 @@ export const sessionControlService = {
       chatRunRegistry.releaseMutation(id);
     }
   },
-  async messages(id: string, input: Record<string, unknown>) {
-    session(id);
+  async messages(userId: number, id: string, input: Record<string, unknown>) {
+    visibleSession(id, userId);
     const scope = fingerprint({ sessionId: id, kind: 'messages' });
     const position = readCursor(input.startingToken, scope);
     const offset = position?.[0] ?? 0;

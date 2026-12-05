@@ -612,7 +612,6 @@ function ChatInterface({
           )}
 
           <ChatComposer
-          supportsQueue={provider !== 'antigravity'}
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}
@@ -637,7 +636,7 @@ function ChatInterface({
           isEditingSentMessage={Boolean(editingAnchorId)}
           onCancelEditMessage={cancelEditMessage}
           scheduledMessages={scheduledMessages}
-          onScheduleMessage={provider === 'antigravity' ? undefined : handleScheduleMessage}
+          onScheduleMessage={handleScheduleMessage}
           onCancelScheduledMessage={cancelScheduledMessage}
           slashCommandsCount={slashCommandsCount}
           onToggleCommandMenu={handleToggleCommandMenu}

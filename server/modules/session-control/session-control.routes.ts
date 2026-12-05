@@ -56,7 +56,7 @@ export function createSessionControlRouter(dispatcher = submissionDispatcher) {
     void dispatcher.poll().catch((error) => console.error('[SessionControl] Dispatch failed', error));
   }));
   router.get('/sessions/:sessionId/messages', asyncHandler(async (req, res) => {
-    res.json(await sessionControlService.messages(id(req), fields(req.query, ['maxItems', 'startingToken'])));
+    res.json(await sessionControlService.messages(user(res), id(req), fields(req.query, ['maxItems', 'startingToken'])));
   }));
   for (const action of ['archive', 'restore'] as const) {
     router.post(`/sessions/:sessionId/${action}`, asyncHandler(async (req, res) => {

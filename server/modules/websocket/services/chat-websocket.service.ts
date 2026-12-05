@@ -253,9 +253,9 @@ async function dispatchRun(
     if (ws) sendProtocolError(ws, 'SERVER_RESTARTING', 'Server is restarting. Please retry after reconnecting.', sessionId);
     return { started: false, error: 'Server is restarting.' };
   }
-  if (session.provider === 'antigravity' && (!ws || session.user_id == null || session.user_id !== Number(userId))) {
+  if (session.provider === 'antigravity' && (userId == null || session.user_id == null || session.user_id !== Number(userId))) {
     if (ws) sendProtocolError(ws, 'SESSION_NOT_FOUND', 'Session not found.', sessionId);
-    return { started: false, error: 'Antigravity requires an owner-attached Chat session.' };
+    return { started: false, error: 'Antigravity requires the session owner.' };
   }
   if (userId !== null && Number.isSafeInteger(Number(userId))) {
     sessionsDb.assignOwner(sessionId, Number(userId));
@@ -932,7 +932,10 @@ export async function runDetachedChatTurn(
   }
 
   const provider = session.provider as LLMProvider;
-  if (provider === 'antigravity') return { started: false, error: 'Antigravity supports interactive Chat only.' };
+  // Verify ownership before a scheduled message can interrupt an existing turn.
+  if (provider === 'antigravity' && (input.userId == null || session.user_id !== Number(input.userId))) {
+    return { started: false, error: 'Session not found.' };
+  }
   if (!dependencies.runtime.hasRuntime(provider)) {
     return { started: false, error: `Provider "${provider}" is not available.` };
   }
