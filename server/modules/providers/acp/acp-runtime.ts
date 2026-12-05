@@ -19,8 +19,7 @@ type ActiveTurn = {
 function validateChatOptions(command: string, options: AnyRecord, writer: ProviderRuntimeWriter) {
   if (!options.sessionId || !writer.setSessionId || !command.trim()) throw new Error('ACP needs a Chat session and a text prompt.');
   if ([options.attachments, options.files, options.images].some(files => files?.length)) throw new Error('ACP Chat currently accepts text only.');
-  if (options.permissionMode && options.permissionMode !== 'default') throw new Error('Only native default permissions are supported.');
-  if (options.model && options.model !== 'acp-default') throw new Error('Only the native default model is supported.');
+
 }
 
 /** Registry adapters supply only trusted launch settings and the transcript sink. No agent command comes from a frame. */
@@ -47,7 +46,7 @@ export class AcpRuntime implements IProviderRuntime {
     try {
       validateChatOptions(command, options, writer);
       turn = this.start(sessionId, options.projectPath, writer, transcript);
-      await this.prompt(turn, sessionId, command, transcript, writer, context);
+      await this.prompt(turn, sessionId, command, options, transcript, writer, context);
       transcript.flush();
       if (turn.cancelled) return;
       writer.send(createCompleteMessage({ ...base, exitCode: 0 }));
@@ -67,7 +66,7 @@ export class AcpRuntime implements IProviderRuntime {
     }
   }
 
-  private async prompt(turn: ActiveTurn, sessionId: string, command: string, transcript: AcpTranscript,
+  private async prompt(turn: ActiveTurn, sessionId: string, command: string, options: AnyRecord, transcript: AcpTranscript,
     writer: ProviderRuntimeWriter, context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId'>) {
     const { agentCapabilities } = await turn.client.initialize();
     const nativeId = await turn.client.open(context.resolveProviderSessionId(sessionId), agentCapabilities);
@@ -76,6 +75,8 @@ export class AcpRuntime implements IProviderRuntime {
     if (turn.cancelled) return;
     // Enable live projection only after load (and all of its historical updates) has completed.
     turn.nativeId = nativeId;
+    await turn.client.configure(nativeId, options.model, options.permissionMode);
+    if (turn.cancelled) return;
     transcript.user(command);
     const prompt = turn.client.prompt(nativeId, command);
     turn.prompt = prompt;

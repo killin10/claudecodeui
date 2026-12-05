@@ -68,6 +68,19 @@ export class AcpClient {
     return nativeId;
   }
 
+  async configure(sessionId: string, model?: string, mode?: string) {
+    if (model && model !== 'acp-default') {
+      await this.connection.agent.request('session/set_model', { sessionId, modelId: model }, this.deadline(30_000));
+    }
+    if (mode && !['default', 'acceptEdits', 'auto', 'plan'].includes(mode)) {
+      throw new Error(`Unsupported Antigravity permission mode: ${mode}`);
+    }
+    if (mode) {
+      const modeId = mode === 'acceptEdits' ? 'accept-edits' : mode;
+      await this.connection.agent.request('session/set_mode', { sessionId, modeId }, this.deadline(30_000));
+    }
+  }
+
   prompt(sessionId: string, text: string) {
     return this.connection.agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, this.deadline(3_600_000));
   }

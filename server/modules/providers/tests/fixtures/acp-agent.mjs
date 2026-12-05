@@ -25,6 +25,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       chunk('old history');
       send({ id, result: {} });
       break;
+    case 'session/set_model':
+      if (params.modelId !== 'model-high') throw new Error('Incorrect model');
+      send({ id, result: {} });
+      break;
+    case 'session/set_mode':
+      if (params.modeId !== 'accept-edits') throw new Error('Incorrect mode');
+      send({ id, result: {} });
+      break;
     case 'session/prompt':
       promptId = id;
       chunk('Hello');

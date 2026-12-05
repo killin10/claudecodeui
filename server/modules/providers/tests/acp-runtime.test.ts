@@ -29,7 +29,7 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
       if (row.requestId && row.kind === 'permission_request') announce(row.requestId);
     },
   };
-  const run = () => runtime.run('Test edit', options, writer, context);
+  const run = (selection = {}) => runtime.run('Test edit', { ...options, ...selection }, writer, context);
   t.after(async () => {
     await runtime.abort(sessionId);
     rmSync(cwd, { recursive: true, force: true });
@@ -64,6 +64,15 @@ for (const allow of [true, false]) {
     assert.equal(f.runtime.permissions.listPending(f.sessionId).length, 0);
   });
 }
+
+test('a resumed turn applies its selected model and native permission mode before prompting', async t => {
+  const f = fixture(t, 'load', 'native-fixture-id');
+  const done = f.run({ model: 'model-high', permissionMode: 'acceptEdits' });
+  const id = await f.permission;
+  f.runtime.permissions.resolve(id, { sessionId: f.sessionId, userId: 1, allow: false });
+  await done;
+  assert.deepEqual(f.requests(), ['initialize', 'session/load', 'session/set_model', 'session/set_mode', 'session/prompt']);
+});
 
 test('cancel reaches the peer and invalidates outstanding approvals', { timeout: 10_000 }, async t => {
   const f = fixture(t);

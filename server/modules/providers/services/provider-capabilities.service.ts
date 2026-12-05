@@ -79,7 +79,7 @@ type ProviderCapabilities = {
 const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   antigravity: {
     provider: 'antigravity',
-    permissionModes: ['default'],
+    permissionModes: ['default', 'auto', 'acceptEdits', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: false,
     supportsFiles: false,

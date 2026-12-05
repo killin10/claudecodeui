@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
 
@@ -27,6 +29,28 @@ function launch() {
   return { executable, args: ['acp'] };
 }
 
+const run = promisify(execFile);
+const defaultModel = { value: 'acp-default', label: 'Antigravity CLI default' };
+
+async function getSupportedModels() {
+  const options = [defaultModel];
+  const executable = findAgy();
+  if (executable) {
+    try {
+      const lookup = run(executable, ['models'], { timeout: 15_000, windowsHide: true });
+      lookup.child.stdin?.end();
+      const { stdout } = await lookup;
+      for (const line of stdout.split(/\r?\n/)) {
+        const [value, label] = line.trim().split('\t');
+        if (value && label) options.push({ value, label });
+      }
+    } catch {
+      // Offline or signed-out installations can still use the native default.
+    }
+  }
+  return { DEFAULT: defaultModel.value, OPTIONS: options };
+}
+
 const unsupported = async () => {
   throw new AppError('This operation is not supported by Antigravity Chat.', { statusCode: 400, code: 'NOT_SUPPORTED' });
 };
@@ -49,7 +73,7 @@ export const antigravityProvider: IProvider = {
     },
   },
   models: {
-    getSupportedModels: async () => ({ DEFAULT: 'acp-default', OPTIONS: [{ value: 'acp-default', label: 'Antigravity CLI default' }] }),
+    getSupportedModels,
     getCurrentActiveModel: async () => ({ model: 'acp-default', isFallback: true }),
   },
   sessions: { normalizeMessage: () => [], fetchHistory: acpChatDb.fetchHistory, deleteSessionData: unsupported },

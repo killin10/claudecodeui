@@ -66,7 +66,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
-  antigravity: ['default'],
+  antigravity: ['default', 'auto', 'acceptEdits', 'plan'],
 };
 
 type ProviderCapabilitiesApiResponse = {
