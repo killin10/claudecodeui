@@ -42,6 +42,15 @@ router.get(
   '/subscription-usage',
   asyncHandler(async (req: Request, res: Response) => {
     const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const provider = req.query.provider;
+    if (provider !== undefined) {
+      if (provider !== 'antigravity' && provider !== 'codex' && provider !== 'zai') {
+        throw new AppError('Unknown subscription provider.', { code: 'INVALID_PROVIDER', statusCode: 400 });
+      }
+      const usage = await providerSubscriptionUsageService.getProviderUsage(provider, refresh, req.query.tier === '1');
+      res.json(createApiSuccessResponse(usage));
+      return;
+    }
     res.json(createApiSuccessResponse(await providerSubscriptionUsageService.getSubscriptionUsage({ refresh })));
   }),
 );

@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { fetchAntigravitySubscriptionUsage } from '@/modules/providers/list/antigravity/antigravity-plan-usage.provider.js';
+import { fetchAntigravitySubscriptionQuota, withAntigravityTier } from '@/modules/providers/list/antigravity/antigravity-plan-usage.provider.js';
 import { fetchCodexPlanUsage } from '@/modules/providers/list/codex/codex-plan-usage.provider.js';
 import { fetchZaiPlanUsage, getOpenCodeAuthFilePath } from '@/modules/providers/list/opencode/zai-plan-usage.provider.js';
 import type { SubscriptionUsage, SubscriptionUsageProvider, SubscriptionUsageReport } from '@/shared/types.js';
@@ -27,7 +27,7 @@ const SUBSCRIPTION_USAGE_CACHE_TTL_MS = 60_000;
 const PROVIDER_ORDER: SubscriptionUsageProvider[] = ['antigravity', 'codex', 'zai'];
 
 const defaultReaders: SubscriptionUsageReaders = {
-  antigravity: fetchAntigravitySubscriptionUsage,
+  antigravity: fetchAntigravitySubscriptionQuota,
   codex: () => fetchCodexPlanUsage(path.join(os.homedir(), '.codex', 'sessions')),
   zai: () => {
     const databasePath = getOpenCodeDatabasePath();
@@ -90,14 +90,20 @@ export function createProviderSubscriptionUsageService(
     return lookup;
   }
 
+  async function getProviderUsage(provider: SubscriptionUsageProvider, refresh: boolean, includeTier: boolean) {
+    const usage = await readProvider(provider, refresh);
+    return provider === 'antigravity' ? withAntigravityTier(usage, includeTier) : usage;
+  }
+
   return {
+    getProviderUsage,
     /**
      * Plan quotas of every supported subscription. One provider failing or
      * being absent never hides the others.
      */
     async getSubscriptionUsage(options: { refresh?: boolean } = {}): Promise<SubscriptionUsageReport> {
       const refresh = options.refresh === true;
-      const subscriptions = await Promise.all(PROVIDER_ORDER.map((provider) => readProvider(provider, refresh)));
+      const subscriptions = await Promise.all(PROVIDER_ORDER.map((provider) => getProviderUsage(provider, refresh, true)));
       return { subscriptions };
     },
   };

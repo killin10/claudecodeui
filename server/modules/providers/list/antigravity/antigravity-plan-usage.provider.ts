@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { promisify } from 'node:util';
@@ -42,10 +42,11 @@ export function mapAntigravityPlanUsage(payload: unknown, observedAt: string): S
 }
 
 /** Reads the signed-in account's quotas without starting a chat or exposing CLI diagnostics. */
-export async function fetchAntigravityPlanUsage(): Promise<SubscriptionUsage> {
+export async function fetchAntigravityPlanUsage(logFile?: string): Promise<SubscriptionUsage> {
   let stdout: string;
   try {
-    const lookup = run('agy', ['usage', '--json'], { cwd: os.homedir(), timeout: 30_000, windowsHide: true });
+    const args = logFile ? ['--log-file', logFile, 'usage', '--json'] : ['usage', '--json'];
+    const lookup = run('agy', args, { cwd: logFile ? path.dirname(logFile) : os.homedir(), timeout: 30_000, windowsHide: true });
     lookup.child.stdin?.end();
     ({ stdout } = await lookup);
   } catch (error) {
@@ -68,17 +69,56 @@ export async function fetchAntigravityPlanUsage(): Promise<SubscriptionUsage> {
   return mapAntigravityPlanUsage(payload, new Date().toISOString());
 }
 
-/** Adds the ACP account tier for the usage panel; auth status checks only need the quota command. */
-export async function fetchAntigravitySubscriptionUsage(): Promise<SubscriptionUsage> {
-  const usage = await fetchAntigravityPlanUsage();
-  if (usage.status !== 'ok') return usage;
+type TierCache = { name: string | null; expires: number; pending?: Promise<string | null> };
+const accounts = new WeakMap<SubscriptionUsage, TierCache>();
+let activeAccount: { identity: string; tier: TierCache } | undefined;
+
+// The quota JSON omits the account. Read only this invocation's authenticated
+// identity from its private log; never expose the log or identity in the API.
+async function accountIdentity(logFile: string) {
+  const log = await readFile(logFile, 'utf8').catch(() => '');
+  return /applyAuthResult: email=([^,\s]+@[^,\s]+)/.exec(log)?.[1] ?? '';
+}
+
+export async function fetchAntigravitySubscriptionQuota(): Promise<SubscriptionUsage> {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-agy-usage-'));
+  const logFile = path.join(directory, 'usage.log');
+  try {
+    const usage = await fetchAntigravityPlanUsage(logFile);
+    const identity = await accountIdentity(logFile);
+    if (!identity || identity !== activeAccount?.identity || usage.status !== 'ok') {
+      activeAccount = { identity, tier: { name: null, expires: 0 } };
+    }
+    accounts.set(usage, activeAccount.tier);
+    return usage;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+export async function withAntigravityTier(usage: SubscriptionUsage, wait: boolean): Promise<SubscriptionUsage> {
+  const cache = accounts.get(usage);
+  if (!cache || cache !== activeAccount?.tier || usage.status !== 'ok') return usage;
+  if (cache.expires > Date.now()) return { ...usage, plan: cache.name };
+  if (!wait) return usage;
+  cache.pending ??= lookupTier(activeAccount.identity).then(name => {
+    cache.name = name;
+    cache.expires = Date.now() + (name ? 30 * 60_000 : 60_000);
+    return name;
+  }).finally(() => { cache.pending = undefined; });
+  const name = await cache.pending;
+  return { ...usage, plan: cache === activeAccount?.tier ? name : null };
+}
+
+async function lookupTier(identity: string): Promise<string | null> {
   let client: AcpClient | undefined;
   let probeId: string | undefined;
   let cwd: string | undefined;
   try {
     const { executable } = launch();
     cwd = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-agy-tier-'));
-    client = new AcpClient(executable, ['acp', '--sandbox'], cwd, {
+    const logFile = path.join(cwd, 'tier.log');
+    client = new AcpClient(executable, ['--log-file', logFile, 'acp', '--sandbox'], cwd, {
       update: () => {},
       permission: async () => ({ outcome: { outcome: 'cancelled' } }),
     });
@@ -87,7 +127,7 @@ export async function fetchAntigravitySubscriptionUsage(): Promise<SubscriptionU
       const session = await client.newSession();
       probeId = session.sessionId;
       const name = readObjectRecord(session._meta?.antigravity)?.tier?.name;
-      if (typeof name === 'string' && name.trim()) usage.plan = name.trim();
+      if (typeof name === 'string' && name.trim() && (!identity || identity === await accountIdentity(logFile))) return name.trim();
     }
   } catch {
     // Tier lookup is optional; keep the CLI's independently reported quota windows.
@@ -100,5 +140,5 @@ export async function fetchAntigravitySubscriptionUsage(): Promise<SubscriptionU
       await rm(cwd, { recursive: true, force: true }).catch(() => console.warn('Could not remove the Antigravity tier lookup directory.'));
     }
   }
-  return usage;
+  return null;
 }

@@ -6,10 +6,13 @@ import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 import SubscriptionUsagePanel from '@/modules/chat/modals/SubscriptionUsagePanel';
 import type { SubscriptionUsageReport } from '@/shared/types';
 
-const subscriptionUsage = vi.fn();
+const subscriptionUsage = vi.hoisted(() => vi.fn());
+
+const auth = vi.hoisted(() => ({ user: {} }));
+vi.mock('@/modules/auth', () => ({ useAuth: () => auth }));
 
 vi.mock('@/shared/api', () => ({
-  api: { providers: { subscriptionUsage: (refresh?: boolean) => subscriptionUsage(refresh) } },
+  api: { providers: { subscriptionUsage: subscriptionUsage } },
   readApiJson: async (response: Response) => response.json(),
 }));
 
@@ -55,11 +58,19 @@ const report: SubscriptionUsageReport = {
 
 const jsonResponse = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<Response>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
 describe('SubscriptionUsagePanel', () => {
   beforeEach(() => {
     vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    auth.user = {};
     subscriptionUsage.mockReset();
-    subscriptionUsage.mockImplementation(async () => jsonResponse({ success: true, data: report }));
+    subscriptionUsage.mockImplementation(async provider => jsonResponse({ success: true, data: report.subscriptions.find(entry => entry.provider === provider) }));
   });
 
   afterEach(() => {
@@ -68,9 +79,9 @@ describe('SubscriptionUsagePanel', () => {
 
   it('shows each window with its percentage and time to reset, and stale or missing data plainly', async () => {
     const { container, getByText, getAllByRole } = render(<SubscriptionUsagePanel />);
-    await waitFor(() => getByText('Z.ai Coding Plan'));
+    await waitFor(() => getByText('Google AI Pro'));
 
-    assert.equal(subscriptionUsage.mock.calls[0][0], false);
+    assert.equal(subscriptionUsage.mock.calls[0][1], false);
     const bars = getAllByRole('progressbar');
     assert.deepEqual(bars.map((bar) => bar.getAttribute('aria-valuenow')), ['92', '40', '75']);
     assert.ok(container.textContent?.includes('chat:subscriptionUsage.period.weekly · Gemini Models'));
@@ -86,17 +97,41 @@ describe('SubscriptionUsagePanel', () => {
 
   it('refresh asks the server to bypass its cache', async () => {
     const { getByText, getByRole } = render(<SubscriptionUsagePanel />);
-    await waitFor(() => getByText('Antigravity'));
+    await waitFor(() => getByText('Google AI Pro'));
     fireEvent.click(getByRole('button', { name: /chat:subscriptionUsage.refresh/ }));
-    await waitFor(() => assert.equal(subscriptionUsage.mock.calls.length, 2));
-    assert.equal(subscriptionUsage.mock.calls[1][0], true);
+    await waitFor(() => assert.equal(subscriptionUsage.mock.calls.length, 6));
+    assert.equal(subscriptionUsage.mock.calls[3][1], true);
+  });
+
+  it('renders quotas independently, releases refresh before the tier arrives and restores the last snapshot on reopen', async () => {
+    const slowQuota = deferredResponse();
+    const slowTier = deferredResponse();
+    const agy = report.subscriptions[0];
+    subscriptionUsage.mockImplementation(async (provider, _refresh, tier) => {
+      if (provider === 'codex') return slowQuota.promise;
+      if (provider === 'antigravity' && tier) return slowTier.promise;
+      return jsonResponse({ data: provider === 'antigravity' ? { ...agy, plan: null } : report.subscriptions[2] });
+    });
+    const first = render(<SubscriptionUsagePanel />);
+    await first.findByText('92%');
+    assert.equal(first.queryByText('Google AI Pro'), null);
+    slowQuota.reject(new Error('offline'));
+    await first.findByText('chat:subscriptionUsage.loadFailed');
+    assert.equal((first.getByRole('button') as HTMLButtonElement).disabled, false);
+    slowTier.resolve(jsonResponse({ data: agy }));
+    await first.findByText('Google AI Pro');
+    first.unmount();
+    subscriptionUsage.mockImplementation(() => new Promise(() => {}));
+    const reopened = render(<SubscriptionUsagePanel />);
+    reopened.getByText('Google AI Pro');
+    reopened.getByText('92%');
   });
 
   it('reports a failed request instead of loading forever', async () => {
     subscriptionUsage.mockImplementation(async () => {
       throw new Error('offline');
     });
-    const { getByText } = render(<SubscriptionUsagePanel />);
-    await waitFor(() => getByText('chat:subscriptionUsage.loadFailed'));
+    const { getAllByText } = render(<SubscriptionUsagePanel />);
+    await waitFor(() => assert.equal(getAllByText('chat:subscriptionUsage.loadFailed').length, 3));
   });
 });

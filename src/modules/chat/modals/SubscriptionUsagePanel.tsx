@@ -2,7 +2,7 @@ import { Loader2, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
-import { useSubscriptionUsage } from '@/modules/chat/hooks/useSubscriptionUsage';
+import { subscriptionProviders, useSubscriptionUsage } from '@/modules/chat/hooks/useSubscriptionUsage';
 import { Badge, Button, LLMProviderLogo } from '@/shared/ui';
 import type { SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types';
 
@@ -125,8 +125,9 @@ function SubscriptionCard({ usage, now }: { usage: SubscriptionUsage; now: numbe
  */
 export default function SubscriptionUsagePanel() {
   const { t } = useTranslation();
-  // Reset countdowns are measured from when the report arrived; each refresh moves it.
-  const { report, receivedAt: now, isLoading, hasError, refresh } = useSubscriptionUsage();
+  const { values, errors, isLoading, refresh } = useSubscriptionUsage();
+
+  const now = Date.now();
 
   return (
     <section className="space-y-3" aria-busy={isLoading}>
@@ -148,18 +149,19 @@ export default function SubscriptionUsagePanel() {
         </Button>
       </div>
 
-      {!report ? (
-        <div className="rounded-2xl border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
-          {hasError && !isLoading ? t('chat:subscriptionUsage.loadFailed') : t('chat:subscriptionUsage.loading')}
-        </div>
-      ) : (
-        <>
-          {hasError && <p className="text-xs text-red-500">{t('chat:subscriptionUsage.loadFailed')}</p>}
-          <div className="grid gap-3 md:grid-cols-3">
-            {report.subscriptions.map((usage) => <SubscriptionCard key={usage.provider} usage={usage} now={now} />)}
+      <div className="grid gap-3 md:grid-cols-3">
+        {subscriptionProviders.map(provider => (
+          <div key={provider}>
+            {values[provider]
+              ? <SubscriptionCard usage={values[provider]} now={now} />
+              : <div className="rounded-2xl border border-border/70 bg-background/75 p-4">
+                  <p className="text-sm font-semibold">{SUBSCRIPTION_NAMES[provider]}</p>
+                  {!errors[provider] && <p className="mt-2 text-xs text-muted-foreground">{t('chat:subscriptionUsage.loading')}</p>}
+                </div>}
+            {errors[provider] && <p className="text-xs text-red-500">{t('chat:subscriptionUsage.loadFailed')}</p>}
           </div>
-        </>
-      )}
+        ))}
+      </div>
     </section>
   );
 }
