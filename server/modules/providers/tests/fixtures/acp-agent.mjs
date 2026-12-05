@@ -18,7 +18,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true }, loadSession: mode === 'load' } } });
       break;
     case 'session/new':
-      send({ id, result: { sessionId } });
+      send({ id, result: { sessionId, configOptions: [{ id: 'model', name: 'Model', type: 'select',
+        currentValue: 'fixture-default', options: [{ value: 'fixture-default', name: 'Default' }] }] } });
       break;
     case 'session/load':
       if (params.sessionId !== sessionId) throw new Error('Incorrect resume id');

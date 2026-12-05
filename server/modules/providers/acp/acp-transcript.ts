@@ -27,6 +27,7 @@ function toolOutput(tool: ToolCallUpdate) {
 
 /** Projects the current ACP turn onto Chat's stable text rows and tool cards, never replaying a load as live output. */
 export class AcpTranscript {
+  model?: string;
   private text?: NormalizedMessage;
   private tools = new Map<string, ToolCallUpdate & { timestamp: string }>();
   private readonly turnId = randomUUID();
@@ -55,7 +56,7 @@ export class AcpTranscript {
   private chunk(kind: 'text' | 'thinking', delta: string) {
     const previous = this.text?.kind === kind ? this.text : undefined;
     this.text = createNormalizedMessage({ ...previous, provider: this.provider, sessionId: this.sessionId, kind,
-      role: 'assistant', content: (previous?.content ?? '') + delta });
+      role: 'assistant', model: this.model, content: (previous?.content ?? '') + delta });
     // A reconnect can fetch history as soon as the browser sees this snapshot.
     this.save(this.text);
     this.send(this.text);

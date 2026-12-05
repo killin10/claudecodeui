@@ -4,7 +4,7 @@ import { Readable, Writable } from 'node:stream';
 
 import { client, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
 import type {
-  AgentCapabilities, ContentBlock, ClientConnection, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, SessionNotification,
+  AgentCapabilities, ContentBlock, ClientConnection, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionNotification,
 } from '@agentclientprotocol/sdk';
 
 /** The provider runtime owns one stdio connection per turn; no command is read from chat options. */
@@ -13,6 +13,12 @@ export class AcpClient {
   private readonly child;
   private readonly exited: Promise<void>;
   private disposed = false;
+  private openedModel?: string;
+
+  private readModel(options?: SessionConfigOption[] | null) {
+    const model = options?.find(option => option.id === 'model' && option.type === 'select');
+    return model && 'currentValue' in model && typeof model.currentValue === 'string' ? model.currentValue : undefined;
+  }
 
   constructor(executable: string, args: string[], private readonly cwd: string, callbacks: {
     update(notification: SessionNotification): void;
@@ -53,15 +59,18 @@ export class AcpClient {
     const params: NewSessionRequest = { cwd: this.cwd, mcpServers: [] };
     const deadline = this.deadline(60_000);
     if (nativeId === null) {
-      const { sessionId } = await this.connection.agent.request('session/new', params, deadline);
+      const { sessionId, configOptions } = await this.connection.agent.request('session/new', params, deadline);
+      this.openedModel = this.readModel(configOptions);
       if (typeof sessionId !== 'string' || !sessionId.trim()) throw new Error('ACP session/new returned no session id.');
       return sessionId;
     }
     const target = { ...params, sessionId: nativeId };
     if (capabilities?.sessionCapabilities?.resume) {
-      await this.connection.agent.request('session/resume', target, deadline);
+      const result = await this.connection.agent.request('session/resume', target, deadline);
+      this.openedModel = this.readModel(result.configOptions);
     } else if (capabilities?.loadSession === true) {
-      await this.connection.agent.request('session/load', target, deadline);
+      const result = await this.connection.agent.request('session/load', target, deadline);
+      this.openedModel = this.readModel(result.configOptions);
     } else {
       throw new Error('This ACP agent cannot reopen the existing session.');
     }
@@ -79,12 +88,15 @@ export class AcpClient {
   }
 
   async configure(sessionId: string, model?: string, mode?: string, effort?: string) {
+    let appliedModel = this.openedModel;
     if (model && model !== 'acp-default') {
       await this.connection.agent.request('session/set_model', { sessionId, modelId: model }, this.deadline(30_000));
+      appliedModel = model;
     }
     if (effort && effort !== 'default') {
       const { configOptions } = await this.connection.agent.request('session/set_config_option',
         { sessionId, configId: 'thought_level', value: effort }, this.deadline(30_000));
+      appliedModel = this.readModel(configOptions) ?? appliedModel;
       const applied = configOptions.find(option => option.id === 'thought_level');
       if (!applied || !('currentValue' in applied) || applied.currentValue !== effort) {
         throw new Error(`Antigravity did not apply reasoning effort "${effort}".`);
@@ -97,6 +109,7 @@ export class AcpClient {
       const modeId = mode === 'acceptEdits' ? 'accept-edits' : mode;
       await this.connection.agent.request('session/set_mode', { sessionId, modeId }, this.deadline(30_000));
     }
+    return appliedModel;
   }
 
   prompt(sessionId: string, prompt: ContentBlock[], timeoutMs = 3_600_000) {

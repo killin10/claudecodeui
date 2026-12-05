@@ -100,7 +100,7 @@ export class AcpRuntime implements IProviderRuntime {
     if (turn.cancelled) return;
     // Enable live projection only after load (and all of its historical updates) has completed.
     turn.nativeId = nativeId;
-    await turn.client.configure(nativeId, options.model, options.permissionMode, options.effort);
+    transcript.model = await turn.client.configure(nativeId, options.model, options.permissionMode, options.effort);
     if (turn.cancelled) return;
     const images = normalizeAttachmentDescriptors(options.images);
     const files = normalizeAttachmentDescriptors(options.files);

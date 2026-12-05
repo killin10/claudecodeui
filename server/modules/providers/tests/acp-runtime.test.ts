@@ -47,6 +47,7 @@ for (const allow of [true, false]) {
     const f = fixture(t);
     const done = f.run();
     const id = await f.permission;
+    assert.equal(f.frames.find(row => row.role === 'assistant')?.model, 'fixture-default');
     assert.deepEqual(f.visibleHistory, ['Hello', 'Hello world']);
     const decision = { userId: 1, sessionId: f.sessionId, allow };
     await assert.rejects(f.run(), /already has a turn/);
@@ -79,6 +80,7 @@ test('a resumed turn applies its selected model and native permission mode befor
   const id = await f.permission;
   f.runtime.permissions.resolve(id, { sessionId: f.sessionId, userId: 1, allow: false });
   await done;
+  assert.equal([...f.transcript.values()].find(row => row.role === 'assistant')?.model, 'model-high');
   assert.deepEqual(f.requests(), ['initialize', 'session/load', 'session/set_model', 'session/set_mode', 'session/prompt']);
 });
 
