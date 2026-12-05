@@ -27,7 +27,7 @@ const report: SubscriptionUsageReport = {
     {
       provider: 'antigravity',
       status: 'ok',
-      plan: null,
+      plan: 'Google AI Pro',
       observedAt: '2026-11-09T15:59:00Z',
       windows: [
         { key: 'five_hour', period: 'five_hour', scope: null, usedPercent: 92, resetsAt: '2026-11-09T18:30:00Z' },
@@ -79,6 +79,7 @@ describe('SubscriptionUsagePanel', () => {
     // 92% is in the danger band; the window that has reset since Codex logged it is greyed out, not amber.
     assert.ok(bars[0].firstElementChild?.className.includes('bg-red-500'));
     assert.ok(!bars[2].firstElementChild?.className.includes('bg-amber-500'));
+    getByText('Google AI Pro');
     getByText('chat:subscriptionUsage.resetPassed');
     getByText('GLM Coding Plan is not connected in OpenCode.');
   });

@@ -1,7 +1,11 @@
 import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
 import os from 'node:os';
 import { promisify } from 'node:util';
 
+import { AcpClient } from '@/modules/providers/acp/acp-client.js';
+import { deleteNativeSession, launch } from './antigravity-cli.js';
 import type { SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types.js';
 import { AppError, readObjectRecord } from '@/shared/utils.js';
 
@@ -62,4 +66,39 @@ export async function fetchAntigravityPlanUsage(): Promise<SubscriptionUsage> {
     throw new Error('Antigravity CLI returned an invalid usage response.');
   }
   return mapAntigravityPlanUsage(payload, new Date().toISOString());
+}
+
+/** Adds the ACP account tier for the usage panel; auth status checks only need the quota command. */
+export async function fetchAntigravitySubscriptionUsage(): Promise<SubscriptionUsage> {
+  const usage = await fetchAntigravityPlanUsage();
+  if (usage.status !== 'ok') return usage;
+  let client: AcpClient | undefined;
+  let probeId: string | undefined;
+  let cwd: string | undefined;
+  try {
+    const { executable } = launch();
+    cwd = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-agy-tier-'));
+    client = new AcpClient(executable, ['acp', '--sandbox'], cwd, {
+      update: () => {},
+      permission: async () => ({ outcome: { outcome: 'cancelled' } }),
+    });
+    const { agentCapabilities } = await client.initialize();
+    if (readObjectRecord(agentCapabilities?._meta?.antigravity)?.tier === true) {
+      const session = await client.newSession();
+      probeId = session.sessionId;
+      const name = readObjectRecord(session._meta?.antigravity)?.tier?.name;
+      if (typeof name === 'string' && name.trim()) usage.plan = name.trim();
+    }
+  } catch {
+    // Tier lookup is optional; keep the CLI's independently reported quota windows.
+  } finally {
+    await client?.close();
+    if (probeId) {
+      await deleteNativeSession(probeId).catch(() => console.warn('Could not clean up the Antigravity tier lookup session.'));
+    }
+    if (cwd) {
+      await rm(cwd, { recursive: true, force: true }).catch(() => console.warn('Could not remove the Antigravity tier lookup directory.'));
+    }
+  }
+  return usage;
 }

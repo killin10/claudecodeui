@@ -87,8 +87,8 @@ function SubscriptionCard({ usage, now }: { usage: SubscriptionUsage; now: numbe
 
   return (
     <div className="rounded-2xl border border-border/70 bg-background/75 p-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {usage.provider === 'zai' ? (
             <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-foreground text-[11px] font-bold text-background">Z</span>
           ) : (
