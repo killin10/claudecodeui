@@ -524,8 +524,8 @@ export const api = {
     ) =>
       del(`/api/providers/mcp/servers/${encodeURIComponent(serverName)}${query({ scope, workspacePath })}`),
 
-    skills: (provider: string, { workspacePath }: { workspacePath?: string } = {}) =>
-      get(`/api/providers/${encodeURIComponent(provider)}/skills${query({ workspacePath })}`),
+    skills: (provider: string, options: { workspacePath?: string; skipInvocations?: boolean } = {}) =>
+      get(`/api/providers/${encodeURIComponent(provider)}/skills${query(options)}`),
     saveSkills: (provider: string, payload: unknown) =>
       post(`/api/providers/${provider}/skills`, payload),
     removeSkill: (provider: string, directoryName: string) =>

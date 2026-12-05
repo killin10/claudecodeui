@@ -34,7 +34,7 @@ export default function AgentsSettingsTab({
   const [selectedAgent, setSelectedAgent] = useState<AgentProvider>('claude');
   const [selectedCategory, setSelectedCategory] = useState<AgentCategory>('account');
   const visibleCategories = useMemo<AgentCategory[]>(() => (
-    selectedAgent === 'antigravity' ? ['account'] : ['account', 'permissions', 'skills']
+    selectedAgent === 'antigravity' ? ['account', 'skills'] : ['account', 'permissions', 'skills']
   ), [selectedAgent]);
 
   const visibleAgents = useMemo<AgentProvider[]>(() => {

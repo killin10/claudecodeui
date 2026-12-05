@@ -690,3 +690,29 @@ test('OpenCode uploads and removes only its own managed user skills', { concurre
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('Antigravity manages its global skills and preserves project and linked skills', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-skills-'));
+  const restore = patchHomeDir(root);
+  try {
+    const project = path.join(root, 'project');
+    const nested = path.join(project, 'nested');
+    await fs.mkdir(nested, { recursive: true });
+    await fs.mkdir(path.join(project, '.git'));
+    const projectFile = await writeSkill(path.join(project, '.agents/skills'), 'existing', 'existing', 'Repository skill');
+    const content = '---\nname: global-test\ndescription: Global skill\n---\nReply OK.';
+    const [installed] = await providerSkillsService.addProviderSkills('antigravity', { entries: [{ content }] });
+    assert.equal(installed.sourcePath, path.join(root, '.gemini/config/skills/global-test/SKILL.md'));
+    await fs.symlink(path.dirname(projectFile), path.join(path.dirname(path.dirname(installed.sourcePath)), 'linked'));
+    const skills = await providerSkillsService.listProviderSkills('antigravity', { workspacePath: nested });
+    assert.equal(skills.find(skill => skill.name === 'global-test')?.managedDirectory, 'global-test');
+    assert.ok(skills.some(skill => skill.sourcePath === projectFile && !skill.managedDirectory));
+    assert.ok(skills.some(skill => skill.sourcePath.includes('/linked/') && !skill.managedDirectory));
+    await providerSkillsService.removeProviderSkill('antigravity', { directoryName: 'global-test' });
+    assert.equal((await fs.stat(projectFile)).isFile(), true);
+    await assert.rejects(fs.access(installed.sourcePath), { code: 'ENOENT' });
+  } finally {
+    restore();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

@@ -12,10 +12,10 @@ vi.mock('@/modules/skills/hooks/useProviderSkills', () => ({ useProviderSkills: 
   ], isLoading: false, isLoadingProjectScopes: false, removeSkill: mocks.remove, addSkills: mocks.save, refreshSkills: vi.fn(),
 }) }));
 
-test('OpenCode settings exposes native Skills and only offers deletion for its managed source', async () => {
+test.each(['opencode', 'antigravity'] as const)('%s settings exposes Skills and only offers deletion for its managed source', async provider => {
   mocks.remove.mockResolvedValue(undefined);
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
-  render(<AgentCategoryContentSection selectedAgent="opencode" selectedCategory="skills" projects={[]}
+  render(<AgentCategoryContentSection selectedAgent={provider} selectedCategory="skills" projects={[]}
     agentContextById={{} as never} claudePermissions={{} as never} cursorPermissions={{} as never}
     onClaudePermissionsChange={() => {}} onCursorPermissionsChange={() => {}} codexPermissionMode="default" onCodexPermissionModeChange={() => {}} />);
   expect(screen.getByText('/skill:shared')).toBeTruthy();

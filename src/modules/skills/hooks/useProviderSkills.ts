@@ -185,7 +185,7 @@ const fetchProviderSkills = async (
   provider: SkillsProvider,
   project?: ProjectTarget,
 ): Promise<ProviderSkill[]> => {
-  const response = await api.providers.skills(provider, { workspacePath: project?.path });
+  const response = await api.providers.skills(provider, { workspacePath: project?.path, skipInvocations: true });
   const data = await toResponseJson<ApiResponse<ProviderSkillsResponse>>(response);
   if (!response.ok || !data.success) {
     throw new Error(getApiErrorMessage(data, `Failed to load ${provider} skills`));

@@ -12,6 +12,7 @@ import type { IProvider } from '@/shared/interfaces.js';
 import type { ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
+import { AntigravitySkillsProvider } from './antigravity-skills.provider.js';
 import { AntigravityMcpProvider } from './antigravity-mcp.provider.js';
 import { fetchAntigravityPlanUsage } from './antigravity-plan-usage.provider.js';
 
@@ -236,6 +237,6 @@ export const antigravityProvider: IProvider = {
   },
   sessions: { normalizeMessage: () => [], fetchHistory: acpChatDb.fetchHistory, deleteSessionData: unsupported },
   sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },
-  skills: { listInvocations, listSkills: async () => [], addSkills: unsupported, removeSkill: unsupported },
+  skills: new AntigravitySkillsProvider(listInvocations),
   mcp: new AntigravityMcpProvider(),
 };

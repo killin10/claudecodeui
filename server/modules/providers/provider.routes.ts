@@ -893,7 +893,7 @@ router.get(
     const workspacePath = readOptionalQueryString(req.query.workspacePath);
     const [skills, invocations] = await Promise.all([
       providerSkillsService.listProviderSkills(provider, { workspacePath }),
-      providerSkillsService.listProviderInvocations(provider, { workspacePath }),
+      req.query.skipInvocations === 'true' ? undefined : providerSkillsService.listProviderInvocations(provider, { workspacePath }),
     ]);
     res.json(createApiSuccessResponse({ provider, skills, ...(invocations ? { invocations } : {}) }));
   }),
