@@ -136,6 +136,10 @@ export function useProjectSlashCommands(
           name: '/btw', description: 'Ask a side question without interrupting the current task',
           namespace: 'builtin', type: 'built-in', metadata: { type: 'builtin', inputOnly: true },
         }] : [];
+        if (provider === 'antigravity' && capabilities[provider]?.supportsContextClearing) {
+          appCommands.push({ name: '/clear', description: 'Start a fresh context and keep the chat history',
+            namespace: 'builtin', type: 'built-in', metadata: { type: 'builtin' } });
+        }
         const allCommands: SlashCommand[] = [
           ...appCommands,
           ...((data.builtIn || []) as SlashCommand[]).filter((command) => !providerCommands?.some((entry) => entry.name === command.name)).map((command) => ({

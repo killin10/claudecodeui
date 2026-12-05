@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { acpChatDb, closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
@@ -263,3 +263,25 @@ for (const provider of ['codex', 'opencode'] as const) {
     });
   });
 }
+
+test('Antigravity rotates native IDs while paging one durable transcript across clears', async () => {
+  await withIsolatedSessions(async () => {
+    const id = 'agy-clear';
+    sessionsDb.createAppSession(id, 'antigravity', PROJECT_PATH);
+    for (const n of ['one', 'two']) {
+      sessionsDb.assignProviderSessionId(id, n);
+      acpChatDb.save({ provider: 'antigravity', id: n, sessionId: id, kind: 'text',
+        role: 'user', content: n, timestamp: new Date().toISOString() });
+      acpChatDb.saveUsage(id, 271, 1000);
+      assert.equal((await sessionsService.clearSessionContext(id)).cleared, true);
+      assert.equal((await sessionsService.clearSessionContext(id)).cleared, false);
+      assert.equal(sessionsService.resolveProviderSessionId(id), null);
+      assert.equal(acpChatDb.readUsage(id), undefined);
+    }
+    const page = await sessionsService.fetchHistory(id, { limit: 2, offset: 1 });
+    assert.equal(page.total, 4);
+    assert.deepEqual(page.messages.map(m => m.content), ['Context cleared', 'two']);
+    assert.equal(page.hasMore, true);
+    assert.equal(page.tokenUsage, null);
+  });
+});

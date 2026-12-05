@@ -741,7 +741,7 @@ export const sessionsService = {
     // through. Index what was written since the session began, so the path is
     // on the row before the row lets go of it. Best effort: the indexer also
     // records the path when it meets the file later.
-    if (provider !== 'opencode' && session.provider_session_id && !session.jsonl_path) {
+    if ((provider === 'claude' || provider === 'codex') && session.provider_session_id && !session.jsonl_path) {
       try {
         await providerRegistry.resolveProvider(provider).sessionSynchronizer
           .synchronize(new Date(session.created_at));
@@ -776,6 +776,11 @@ export const sessionsService = {
     const projectPath = session.project_path ?? '';
     const requestedLimit = options.limit ?? null;
     const requestedOffset = options.offset ?? 0;
+
+    // ACP stores messages and clear markers under the app id even while the native id is detached.
+    if (provider === 'antigravity') {
+      return providerRegistry.resolveProvider(provider).sessions.fetchHistory(sessionId, options);
+    }
 
     // A session whose context was cleared reads as one conversation: every
     // earlier part, each closed by its marker, then whatever has run since.

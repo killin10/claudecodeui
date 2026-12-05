@@ -1188,7 +1188,7 @@ export function useChatComposerState({
       // skipped.
       const interceptCommands = provider !== 'antigravity' && !submitOptions?.skipCommandInterception;
       if (!queuedSubmission && !submitOptions?.skipCommandInterception) {
-        if (interceptCommands && currentInput.trimEnd() === '/clear' && onClearContext) {
+        if (currentInput.trimEnd() === '/clear' && onClearContext) {
           // A context reset belongs to CloudCLI even before the command menu has loaded.
           recordSentMessage(currentInput);
           setInput('');
