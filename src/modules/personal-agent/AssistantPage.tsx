@@ -194,6 +194,11 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><TaskStatus task={task} />
           <time className="text-xs text-muted-foreground">{new Date(task.updated).toLocaleString(i18n.language)}</time>
         </div>
+        {task.status === 'running' && Boolean(task.nextCheck) && <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <Clock aria-hidden="true" size={14} /><span>{t('nextCheck')}</span>
+          <time>{new Date(task.nextCheck!).toLocaleString(i18n.language, {timeZone: task.trackingZone})} · {task.trackingZone}</time>
+          <code>{task.trackingCron}</code>
+        </div>}
       </header>
       {(current || detail.conversationEvent) && (
         <section className="space-y-2 rounded-xl border bg-card px-4 py-3.5 sm:px-5">

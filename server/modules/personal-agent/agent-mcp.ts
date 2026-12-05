@@ -30,6 +30,8 @@ const tools = [
     'create_task',
     'Schedule independent work. Include the full requirements, source material and approval conditions.',
     {
+      cron: { type:'string', description:'For ongoing monitoring, the five-field numeric cron schedule for checks.' },
+      timezone: { type:'string', description:'IANA timezone for cron.' },
       title: text,
       requirement: text,
       criteria: text,
@@ -59,6 +61,10 @@ const tools = [
     { query: text, status: text, since: text, until: text },
     [],
   ),
+  tool('manage_task', 'Change the cadence of an existing monitored task or pause, resume or cancel it at the user’s request.', {
+    taskId: text, revision: {type:'integer'}, action: {type:'string',enum:['reschedule','pause','resume','stop']},
+    cron: text, timezone: text,
+  }, ['taskId','revision','action']),
   tool('delete_task', 'Stop and remove the identified task only on explicit user request. Keep all files and artifacts. Returns a pending deletion receipt.', {
     taskId: text, revision: { type: 'integer' },
   }),
@@ -112,7 +118,9 @@ function report(run: AgentRun, name: string, args: Record<string, unknown>) {
   const id = createHash('sha256').update(JSON.stringify([run.binding, args.eventKey ? null : run.id, name, key])).digest('hex');
   return command(run.owner, 'report:' + id, args, () => {
     const task = agentService.task(run.owner, run.task);
-    if (task.deletion || task.status !== 'running') throw new Error('This task is no longer running. Read its current state.');
+    const finishingPausedTurn = task.status === 'paused' && run.state === 'active' &&
+      sessionControlService.submission(run.owner,run.session,run.submission).state === 'running';
+    if (task.deletion || (task.status !== 'running' && !finishingPausedTurn)) throw new Error('This task is no longer running. Read its current state.');
     if (name === 'notify_user') return { eventId: recordTaskEvent(run, 'progress', message) };
     const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
     return reportResult(run, id, { ...args, artifacts: args.artifacts ?? [],
@@ -157,6 +165,12 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
     );
   }
   const id = bounded(args.taskId, 'taskId', 80);
+  if (name === 'manage_task') {
+    const quote = referencedEvent(owner, JSON.parse(run.input).request);
+    if (quote && quote.taskId !== id) throw new Error('Select the task in the quoted message.');
+    if (!['reschedule','pause','resume','stop'].includes(String(args.action))) throw new Error('Unknown task action.');
+    return command(owner, run.id + ':manage:' + id + ':' + args.action, args, () => agentService.change(owner,id,args));
+  }
   if (name === 'delete_task') {
     return command(owner, run.id + ':delete:' + id, args, () => {
       agentService.change(owner, id, { action: 'delete', revision: args.revision });

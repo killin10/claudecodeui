@@ -120,5 +120,6 @@
   "created": "Creato",
   "modified": "Modificato",
   "noDeliveredFiles": "Nessun file consegnato",
-  "controlHint": "L’esecuzione corrente può terminare. La chiusura manuale non genera nuovi risultati."
+  "controlHint": "L’esecuzione corrente può terminare. La chiusura manuale non genera nuovi risultati.",
+  "nextCheck": "Prossimo controllo"
 }

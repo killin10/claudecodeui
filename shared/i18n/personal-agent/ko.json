@@ -120,5 +120,6 @@
   "created": "생성됨",
   "modified": "수정됨",
   "noDeliveredFiles": "전달된 파일 없음",
-  "controlHint": "현재 실행은 계속됩니다. 완료로 표시하면 새 결과 없이 작업이 종료됩니다."
+  "controlHint": "현재 실행은 계속됩니다. 완료로 표시하면 새 결과 없이 작업이 종료됩니다.",
+  "nextCheck": "다음 확인"
 }

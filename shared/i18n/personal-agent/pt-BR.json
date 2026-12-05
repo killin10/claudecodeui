@@ -120,5 +120,6 @@
   "created": "Criado",
   "modified": "Modificado",
   "noDeliveredFiles": "Nenhum arquivo entregue",
-  "controlHint": "A execução atual pode terminar. Concluir manualmente fecha a tarefa sem gerar outro resultado."
+  "controlHint": "A execução atual pode terminar. Concluir manualmente fecha a tarefa sem gerar outro resultado.",
+  "nextCheck": "Próxima verificação"
 }

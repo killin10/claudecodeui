@@ -120,5 +120,6 @@
   "created": "Oluşturuldu",
   "modified": "Değiştirildi",
   "noDeliveredFiles": "Dosya teslim edilmedi",
-  "controlHint": "Geçerli çalışma devam eder. Elle tamamlama yeni bir sonuç üretmez."
+  "controlHint": "Geçerli çalışma devam eder. Elle tamamlama yeni bir sonuç üretmez.",
+  "nextCheck": "Sonraki kontrol"
 }

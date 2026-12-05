@@ -97,7 +97,8 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
   }
   db().prepare('UPDATE agent_runs SET reported=1 WHERE id=?').run(origin.id);
   const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
-  const next = queued ? 'queued' : status;
+  const paused = agentService.task(run.owner,run.task).status === 'paused';
+  const next = paused && (queued || question) ? 'paused' : queued ? 'queued' : status;
   db().prepare('UPDATE agent_tasks SET status=?,question=?,questionId=?,summary=?,updated=?,revision=revision+1 WHERE id=?')
     .run(next, question, question ? run.id : '', summary, Date.now(), run.task);
   if (queued && !question) return { eventId: recordTaskEvent(run, 'progress', summary), status: next };

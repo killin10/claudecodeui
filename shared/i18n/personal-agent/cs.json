@@ -120,5 +120,6 @@
   "created": "Vytvořeno",
   "modified": "Změněno",
   "noDeliveredFiles": "Žádné předané soubory",
-  "controlHint": "Aktuální běh může doběhnout. Ruční dokončení zavře úkol bez nového výsledku."
+  "controlHint": "Aktuální běh může doběhnout. Ruční dokončení zavře úkol bez nového výsledku.",
+  "nextCheck": "Další kontrola"
 }

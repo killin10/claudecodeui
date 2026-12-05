@@ -568,3 +568,31 @@ test('a revision reuses the delivered task and binding; cancellation requires ex
   agentService.reply(1,item.id,{revision:stopped.revision,body:'Resume research',reopen:true});
   assert.equal(agentService.task(1,item.id).status,'queued');
 });
+
+test('recurring checks coalesce downtime, reuse the task, respect pause and stop at cancellation', async () => {
+  const {queueDueChecks} = await import('../agent.service.js');
+  const item = agentService.create(1, execution('tracking'), {
+    title:'Monitor support', requirement:'Check changes', criteria:'Report new support', requiresApproval:false,
+    cron:'0 9 * * *', timezone:'Asia/Shanghai',
+  });
+  const db = getConnection();
+  const finish = () => db.prepare("UPDATE agent_runs SET state='succeeded' WHERE task=?").run(item.id);
+  finish();
+  db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(item.id);
+  const after = new Date(item.nextCheck! + 7 * 86400000);
+  queueDueChecks(after);
+  queueDueChecks(after);
+  assert.equal(agentService.detail(1,item.id).runs.length,2);
+  const current = agentService.task(1,item.id);
+  assert.ok(current.nextCheck! > after.getTime());
+  const revised = agentService.change(1,item.id,{action:'reschedule',revision:current.revision,cron:'0 9 * * 1',timezone:'Asia/Shanghai'});
+  assert.equal(revised.trackingCron,'0 9 * * 1');
+  const paused = agentService.change(1,item.id,{action:'pause',revision:revised.revision});
+  finish();
+  queueDueChecks(new Date(revised.nextCheck! + 1000));
+  assert.equal(agentService.detail(1,item.id).runs.length,2);
+  const stopped = agentService.change(1,item.id,{action:'stop',revision:paused.revision});
+  assert.equal(stopped.nextCheck,0);
+  queueDueChecks(after);
+  assert.equal(agentService.detail(1,item.id).runs.length,2);
+});

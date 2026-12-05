@@ -120,5 +120,6 @@
   "created": "Creado",
   "modified": "Modificado",
   "noDeliveredFiles": "Sin archivos entregados",
-  "controlHint": "La ejecución actual puede terminar. Marcar la tarea como completada no genera otro resultado."
+  "controlHint": "La ejecución actual puede terminar. Marcar la tarea como completada no genera otro resultado.",
+  "nextCheck": "Próxima comprobación"
 }

@@ -120,5 +120,6 @@
   "created": "新建",
   "modified": "已修改",
   "noDeliveredFiles": "本次无文件交付",
-  "controlHint": "暂停后当前轮仍会继续。标记为完成会关闭任务，不会生成新的交付结果。"
+  "controlHint": "暂停后当前轮仍会继续。标记为完成会关闭任务，不会生成新的交付结果。",
+  "nextCheck": "下次检查"
 }

@@ -120,5 +120,6 @@
   "created": "Erstellt",
   "modified": "Geändert",
   "noDeliveredFiles": "Keine Dateien geliefert",
-  "controlHint": "Der aktuelle Lauf kann enden. Manuelles Abschließen erzeugt kein neues Ergebnis."
+  "controlHint": "Der aktuelle Lauf kann enden. Manuelles Abschließen erzeugt kein neues Ergebnis.",
+  "nextCheck": "Nächste Prüfung"
 }

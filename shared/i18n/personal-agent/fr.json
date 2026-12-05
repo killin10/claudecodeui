@@ -120,5 +120,6 @@
   "created": "Créé",
   "modified": "Modifié",
   "noDeliveredFiles": "Aucun fichier livré",
-  "controlHint": "L’exécution en cours peut se terminer. La clôture manuelle ne produit pas de nouveau résultat."
+  "controlHint": "L’exécution en cours peut se terminer. La clôture manuelle ne produit pas de nouveau résultat.",
+  "nextCheck": "Prochaine vérification"
 }

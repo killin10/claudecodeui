@@ -11,7 +11,7 @@ import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError } from './agent-i18n.js';
 import { ensureBindingSession } from './agent-session.js';
 import { taskContext, referencedEvent } from './agent-events.js';
-import { agentService } from './agent.service.js';
+import { agentService, queueDueChecks } from './agent.service.js';
 import { assistantText, settle } from './agent-results.js';
 
 const db = getConnection;
@@ -133,6 +133,11 @@ async function processRun(run: AgentRun) {
 }
 
 function tick() {
+  try {
+    queueDueChecks();
+  } catch (error) {
+    console.error('[Assistant] Could not enqueue scheduled checks', error);
+  }
   agentWorkspace.tick();
   void processTaskDeletions();
   const background = db().prepare(`SELECT 1 FROM agent_tasks t WHERE t.status='running' AND EXISTS (

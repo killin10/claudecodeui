@@ -120,5 +120,6 @@
   "created": "新增",
   "modified": "已修改",
   "noDeliveredFiles": "本次未交付檔案",
-  "controlHint": "暫停後目前這一輪仍會繼續。標記為完成會關閉任務，不會產生新的交付結果。"
+  "controlHint": "暫停後目前這一輪仍會繼續。標記為完成會關閉任務，不會產生新的交付結果。",
+  "nextCheck": "下次檢查"
 }

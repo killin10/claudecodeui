@@ -127,5 +127,15 @@ export function initializePersonalAgent(db: Database) {
     if (!bindings.some(column => column.name === 'reportToken')) {
       db.exec("UPDATE agent_bindings SET legacyTools=1 WHERE provider='codex' AND task<>'' AND session<>''");
     }
+    if (!taskColumns.some(column => column.name === 'trackingCron')) {
+      db.exec(`ALTER TABLE agent_tasks ADD COLUMN trackingCron TEXT NOT NULL DEFAULT '';
+        ALTER TABLE agent_tasks ADD COLUMN trackingZone TEXT NOT NULL DEFAULT '';
+        ALTER TABLE agent_tasks ADD COLUMN nextCheck INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX agent_due_checks ON agent_tasks(nextCheck) WHERE nextCheck>0;
+        UPDATE agent_bindings SET legacyTools=1 WHERE task='' AND provider='codex' AND session<>'';`);
+    }
+    db.exec(`CREATE TRIGGER IF NOT EXISTS agent_stop_tracking AFTER UPDATE OF status ON agent_tasks
+      WHEN NEW.trackingCron<>'' AND NEW.status IN ('stopping','stopped','completed')
+      BEGIN UPDATE agent_tasks SET trackingCron='',trackingZone='',nextCheck=0 WHERE id=NEW.id; END`);
   })();
 }

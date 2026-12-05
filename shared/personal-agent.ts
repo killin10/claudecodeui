@@ -15,6 +15,9 @@ export type AgentStatus =
   | 'failed'
   | 'interrupted';
 export type AgentTask = AgentExecution & {
+  trackingCron?: string;
+  trackingZone?: string;
+  nextCheck?: number;
   questionEvent?: number | null;
   latestArtifact?: string | null;
   latestFile?: string | null;

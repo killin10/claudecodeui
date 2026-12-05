@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
+import { nextScheduleTime, scheduleTiming } from '@/modules/schedules/index.js';
 import { providerCapabilitiesService } from '@/modules/providers/index.js';
 import { getConnection, getDatabasePath } from '@/modules/database/index.js';
 
@@ -182,6 +183,34 @@ function schedule(
   return { run };
 }
 
+function setTracking(owner: number, id: string, cron: unknown, timezone: unknown) {
+  const timing = scheduleTiming({ cron, timezone });
+  const next = nextScheduleTime(timing, new Date());
+  db().prepare('UPDATE agent_tasks SET trackingCron=?,trackingZone=?,nextCheck=? WHERE id=? AND owner=?')
+    .run(timing.cron, timing.timezone, Date.parse(next!), id, owner);
+}
+
+/** The worker coalesces missed checks and enqueues a normal run under the original task. */
+export function queueDueChecks(now = new Date()) {
+  const due = db().prepare(`SELECT id,owner FROM agent_tasks t WHERE nextCheck>0 AND nextCheck<=?
+    AND status='running' AND deletion=0 AND question='' AND NOT EXISTS (
+      SELECT 1 FROM agent_runs r WHERE r.task=t.id AND r.state IN ('queued','active')
+    ) ORDER BY nextCheck LIMIT 64`).all(now.getTime()) as {id:string; owner:number}[];
+  for (const {id,owner} of due) {
+    db().transaction(() => {
+      const current = task(owner,id);
+      if (!current.nextCheck || current.nextCheck > now.getTime()) return;
+      const timing = {cron: current.trackingCron!, timezone: current.trackingZone!, runAt:null};
+      const next = nextScheduleTime(timing, now);
+      const updated = db().prepare(`UPDATE agent_tasks SET nextCheck=?,revision=revision+1,updated=? WHERE id=?
+        AND nextCheck=? AND status='running' AND deletion=0`).run(Date.parse(next!),now.getTime(),id,current.nextCheck!);
+      if (!updated.changes) return;
+      schedule(owner,id,current,current.revision+1,
+        'Scheduled check for ' + new Date(current.nextCheck!).toISOString() + '. Review previous findings and report only material changes or a need for input.');
+    })();
+  }
+}
+
 function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, limit = 200) {
   const query = bounded(filters.query, 'query', 200, true);
   const status = bounded(filters.status, 'status', 32, true);
@@ -304,6 +333,7 @@ export const agentService = {
         selection.permissionMode,
         bounded(args.cwd, 'cwd', 4096, true),
       );
+    if (args.cron !== undefined) setTracking(owner, id, args.cron, args.timezone);
     addMessage(owner, '', 'assistant', '', id);
     addMessage(owner, id, 'user', requirement);
     schedule(owner, id, selection, 1, requirement, args.resourceIds);
@@ -345,6 +375,12 @@ export const agentService = {
     }
     if (item.deletion || item.status === 'stopping') invalid('waitStop', 409);
     const action = input.action;
+    if (action === 'reschedule') {
+      if (!item.trackingCron || ['completed','stopped'].includes(item.status)) invalid('actionUnavailable', 409);
+      setTracking(owner, id, input.cron, input.timezone);
+      db().prepare('UPDATE agent_tasks SET revision=revision+1,updated=? WHERE id=?').run(Date.now(), id);
+      return task(owner, id);
+    }
     if (action === 'directory') {
       db().prepare('UPDATE agent_tasks SET cwd=?,revision=revision+1,updated=? WHERE id=?')
         .run(bounded(input.cwd, 'cwd', 4096, true), Date.now(), id);

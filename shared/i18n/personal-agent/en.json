@@ -120,5 +120,6 @@
   "created": "Created",
   "modified": "Modified",
   "noDeliveredFiles": "No files delivered",
-  "controlHint": "Pausing lets the current run finish. Marking complete closes the task without generating a result."
+  "controlHint": "Pausing lets the current run finish. Marking complete closes the task without generating a result.",
+  "nextCheck": "Next check"
 }

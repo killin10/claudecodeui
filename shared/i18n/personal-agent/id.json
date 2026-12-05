@@ -120,5 +120,6 @@
   "created": "Dibuat",
   "modified": "Diubah",
   "noDeliveredFiles": "Tidak ada berkas yang diserahkan",
-  "controlHint": "Eksekusi saat ini dapat selesai. Menandai selesai menutup tugas tanpa hasil baru."
+  "controlHint": "Eksekusi saat ini dapat selesai. Menandai selesai menutup tugas tanpa hasil baru.",
+  "nextCheck": "Pemeriksaan berikutnya"
 }
