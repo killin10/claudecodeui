@@ -1,5 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
+import type { ContentBlock } from '@agentclientprotocol/sdk';
+
+import { appendFilesInputTag, buildClaudeUserContent, normalizeAttachmentDescriptors } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
@@ -17,9 +20,8 @@ type ActiveTurn = {
 };
 
 function validateChatOptions(command: string, options: AnyRecord, writer: ProviderRuntimeWriter) {
-  if (!options.sessionId || !writer.setSessionId || !command.trim()) throw new Error('ACP needs a Chat session and a text prompt.');
-  if ([options.attachments, options.files, options.images].some(files => files?.length)) throw new Error('ACP Chat currently accepts text only.');
-
+  if (!options.sessionId || !writer.setSessionId) throw new Error('ACP needs a Chat session.');
+  if (!command.trim() && !options.images?.length && !options.files?.length) throw new Error('ACP needs text or an attachment.');
 }
 
 /** Registry adapters supply only trusted launch settings and the transcript sink. No agent command comes from a frame. */
@@ -77,8 +79,20 @@ export class AcpRuntime implements IProviderRuntime {
     turn.nativeId = nativeId;
     await turn.client.configure(nativeId, options.model, options.permissionMode);
     if (turn.cancelled) return;
-    transcript.user(command);
-    const prompt = turn.client.prompt(nativeId, command);
+    const images = normalizeAttachmentDescriptors(options.images);
+    const files = normalizeAttachmentDescriptors(options.files);
+    if (images.length && !agentCapabilities?.promptCapabilities?.image) {
+      throw new Error('This ACP agent does not accept images.');
+    }
+    const text = appendFilesInputTag(command, files);
+    const blocks = await buildClaudeUserContent(text, images, options.projectPath);
+    if (blocks.length !== images.length + 1) throw new Error('One or more attached images could not be read.');
+    const input: ContentBlock[] = blocks.map(block => block.type === 'text' ? block : {
+      type: 'image', mimeType: block.source.media_type, data: block.source.data,
+    });
+    if (turn.cancelled) return;
+    transcript.user(command, images, files);
+    const prompt = turn.client.prompt(nativeId, input);
     turn.prompt = prompt;
     const { stopReason } = await prompt;
     if (stopReason !== 'end_turn' && !turn.cancelled) throw new Error(`ACP turn stopped: ${stopReason}`);

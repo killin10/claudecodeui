@@ -4,7 +4,7 @@ import { Readable, Writable } from 'node:stream';
 
 import { client, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
 import type {
-  AgentCapabilities, ClientConnection, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, SessionNotification,
+  AgentCapabilities, ContentBlock, ClientConnection, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, SessionNotification,
 } from '@agentclientprotocol/sdk';
 
 /** The provider runtime owns one stdio connection per turn; no command is read from chat options. */
@@ -81,8 +81,8 @@ export class AcpClient {
     }
   }
 
-  prompt(sessionId: string, text: string) {
-    return this.connection.agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, this.deadline(3_600_000));
+  prompt(sessionId: string, prompt: ContentBlock[]) {
+    return this.connection.agent.request('session/prompt', { sessionId, prompt }, this.deadline(3_600_000));
   }
 
   cancel(sessionId: string) {

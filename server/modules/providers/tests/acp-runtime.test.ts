@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -72,6 +72,20 @@ test('a resumed turn applies its selected model and native permission mode befor
   f.runtime.permissions.resolve(id, { sessionId: f.sessionId, userId: 1, allow: false });
   await done;
   assert.deepEqual(f.requests(), ['initialize', 'session/load', 'session/set_model', 'session/set_mode', 'session/prompt']);
+});
+
+test('ACP sends image bytes and file references and keeps both attachments in history', async t => {
+  const f = fixture(t, 'attachments');
+  const images = [{ path: path.join(f.cwd, 'sample.png'), mimeType: 'image/png' }];
+  const files = [{ path: path.join(f.cwd, 'note.txt') }];
+  writeFileSync(images[0].path, 'image fixture');
+  const done = f.run({ images, files });
+  const id = await f.permission;
+  f.runtime.permissions.resolve(id, { sessionId: f.sessionId, userId: 1, allow: false });
+  await done;
+  const user = [...f.transcript.values()].find(row => row.role === 'user');
+  assert.deepEqual(user?.images, images);
+  assert.deepEqual(user?.files, files);
 });
 
 test('cancel reaches the peer and invalidates outstanding approvals', { timeout: 10_000 }, async t => {

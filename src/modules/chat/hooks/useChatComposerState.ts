@@ -680,10 +680,6 @@ export function useChatComposerState({
   // limits are checked in one place and every refused file is reported. Each
   // attempt replaces the notice, so it always describes the latest one.
   const handleAttachmentFiles = useCallback((files: File[]) => {
-    if (provider === 'antigravity') {
-      addMessage({ type: 'error', content: 'Antigravity Chat accepts text only.', timestamp: new Date() });
-      return;
-    }
     const accepted: File[] = [];
     const rejections: AttachmentRejection[] = [];
     let freeSlots = Math.max(0, MAX_CHAT_ATTACHMENT_COUNT - attachedFiles.length);
@@ -710,7 +706,7 @@ export function useChatComposerState({
     if (accepted.length > 0) {
       setAttachedFiles((previous) => [...previous, ...accepted]);
     }
-  }, [addMessage, attachedFiles, provider]);
+  }, [attachedFiles]);
 
   const dismissAttachmentRejections = useCallback(() => {
     setAttachmentRejections([]);
@@ -1181,10 +1177,8 @@ export function useChatComposerState({
       // The chat this send belongs to: the upload and session allocation below can outlast a
       // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
       const submittedScope = draftScopeRef.current;
-      if (provider === 'antigravity' && (isLoading || currentAttachments.length || previouslyUploadedAttachments.length)) {
-        addMessage({ type: 'error', timestamp: new Date(), content: isLoading
-          ? 'Wait for the Antigravity turn to finish before sending another message.'
-          : 'Antigravity Chat accepts text only.' });
+      if (provider === 'antigravity' && isLoading) {
+        addMessage({ type: 'error', timestamp: new Date(), content: 'Wait for the Antigravity turn to finish before sending another message.' });
         return;
       }
 

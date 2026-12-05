@@ -15,7 +15,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method) appendFileSync('requests', `${method}\n`);
   switch (method) {
     case 'initialize':
-      send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: mode === 'load' } } });
+      send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true }, loadSession: mode === 'load' } } });
       break;
     case 'session/new':
       send({ id, result: { sessionId } });
@@ -34,6 +34,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: {} });
       break;
     case 'session/prompt':
+      if (mode === 'attachments') {
+        const [text, image] = params.prompt;
+        if (!text.text.includes('/note.txt') || image.type !== 'image' || image.mimeType !== 'image/png'
+          || Buffer.from(image.data, 'base64').toString() !== 'image fixture') throw new Error('Invalid attachment blocks');
+      }
       promptId = id;
       chunk('Hello');
       chunk(' world');

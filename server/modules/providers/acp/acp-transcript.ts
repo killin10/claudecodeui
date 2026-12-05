@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { SessionUpdate, ToolCallUpdate } from '@agentclientprotocol/sdk';
 
+import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import type { LLMProvider, NormalizedMessage } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
@@ -33,8 +34,8 @@ export class AcpTranscript {
   constructor(private provider: LLMProvider, private sessionId: string,
     private send: (message: NormalizedMessage) => void, private save: (message: NormalizedMessage) => void) {}
 
-  user(content: string) {
-    this.save(createNormalizedMessage({ provider: this.provider, sessionId: this.sessionId, kind: 'text', role: 'user', content }));
+  user(content: string, images: ChatAttachmentDescriptor[], files: ChatAttachmentDescriptor[]) {
+    this.save(createNormalizedMessage({ provider: this.provider, sessionId: this.sessionId, kind: 'text', role: 'user', content, images, files }));
   }
 
   update(update: SessionUpdate) {

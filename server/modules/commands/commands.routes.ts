@@ -348,7 +348,7 @@ Custom commands can be created in:
       data: {
         tokenUsage: {
           ...((tokenUsage.contextUnavailable || tokenUsage.unsupported || Object.keys(tokenUsage).length === 0) ? { contextUnavailable: true } : {}),
-          ...(provider === 'cursor' ? { unsupported: true } : {}),
+          ...((provider === 'cursor' || provider === 'antigravity') ? { unsupported: true } : {}),
           ...(tokenUsage.cumulative ? { cumulative: tokenUsage.cumulative } : {}),
           used,
           total,
