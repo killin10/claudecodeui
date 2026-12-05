@@ -7,7 +7,7 @@ import { Badge, Button, LLMProviderLogo } from '@/shared/ui';
 import type { SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types';
 
 const SUBSCRIPTION_NAMES: Record<SubscriptionUsage['provider'], string> = {
-  claude: 'Claude',
+  antigravity: 'Antigravity',
   codex: 'Codex',
   zai: 'Z.ai Coding Plan',
 };
@@ -121,7 +121,7 @@ function SubscriptionCard({ usage, now }: { usage: SubscriptionUsage; now: numbe
 
 /**
  * Rendered by the chat Token Usage modal under the session's context numbers:
- * the 5-hour, weekly and monthly quotas of the Claude, Codex and Z.ai plans.
+ * the 5-hour, weekly and monthly quotas of the Antigravity, Codex and Z.ai plans.
  */
 export default function SubscriptionUsagePanel() {
   const { t } = useTranslation();

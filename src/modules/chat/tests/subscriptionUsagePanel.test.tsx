@@ -25,13 +25,13 @@ const NOW = Date.parse('2026-11-09T16:00:00Z');
 const report: SubscriptionUsageReport = {
   subscriptions: [
     {
-      provider: 'claude',
+      provider: 'antigravity',
       status: 'ok',
-      plan: 'max',
+      plan: null,
       observedAt: '2026-11-09T15:59:00Z',
       windows: [
         { key: 'five_hour', period: 'five_hour', scope: null, usedPercent: 92, resetsAt: '2026-11-09T18:30:00Z' },
-        { key: 'seven_day', period: 'weekly', scope: 'Opus', usedPercent: 40, resetsAt: '2026-11-12T16:00:00Z' },
+        { key: 'seven_day', period: 'weekly', scope: 'Gemini Models', usedPercent: 40, resetsAt: '2026-11-12T16:00:00Z' },
       ],
     },
     {
@@ -73,7 +73,7 @@ describe('SubscriptionUsagePanel', () => {
     assert.equal(subscriptionUsage.mock.calls[0][0], false);
     const bars = getAllByRole('progressbar');
     assert.deepEqual(bars.map((bar) => bar.getAttribute('aria-valuenow')), ['92', '40', '75']);
-    assert.ok(container.textContent?.includes('chat:subscriptionUsage.period.weekly · Opus'));
+    assert.ok(container.textContent?.includes('chat:subscriptionUsage.period.weekly · Gemini Models'));
     // 2h30m until the 5-hour reset (the duration is nested inside resetsIn, hence the escaped quotes).
     assert.ok(container.textContent?.includes('durationHours{\\"hours\\":2,\\"minutes\\":30}'));
     // 92% is in the danger band; the window that has reset since Codex logged it is greyed out, not amber.
@@ -85,7 +85,7 @@ describe('SubscriptionUsagePanel', () => {
 
   it('refresh asks the server to bypass its cache', async () => {
     const { getByText, getByRole } = render(<SubscriptionUsagePanel />);
-    await waitFor(() => getByText('Claude'));
+    await waitFor(() => getByText('Antigravity'));
     fireEvent.click(getByRole('button', { name: /chat:subscriptionUsage.refresh/ }));
     await waitFor(() => assert.equal(subscriptionUsage.mock.calls.length, 2));
     assert.equal(subscriptionUsage.mock.calls[1][0], true);

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 import Database from 'better-sqlite3';
 
-import { mapClaudePlanUsage } from '@/modules/providers/list/claude/claude-plan-usage.provider.js';
+import { mapAntigravityPlanUsage } from '@/modules/providers/list/antigravity/antigravity-plan-usage.provider.js';
 import {
   fetchCodexPlanUsage,
   findCodexPlanUsage,
@@ -27,31 +27,22 @@ function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'subscription-usage-'));
 }
 
-test('Claude /usage maps plan-wide and per-model windows, and reports API-key logins as unavailable', () => {
-  const usage = mapClaudePlanUsage({
-    subscription_type: 'max',
-    rate_limits_available: true,
-    rate_limits: {
-      five_hour: { utilization: 9, resets_at: '2026-11-09T20:30:00Z' },
-      seven_day: { utilization: 3, resets_at: '2026-11-14T19:00:00Z' },
-      seven_day_opus: null,
-      seven_day_sonnet: { utilization: 12, resets_at: null },
-      model_scoped: [{ display_name: 'Fable', utilization: 40, resets_at: '2026-11-14T19:00:00Z' }],
-    },
-  }, OBSERVED_AT);
-
-  assert.equal(usage.status, 'ok');
-  assert.equal(usage.plan, 'max');
-  assert.deepEqual(usage.windows.map((window) => [window.period, window.scope, window.usedPercent]), [
-    ['five_hour', null, 9],
-    ['weekly', null, 3],
-    ['weekly', 'Sonnet', 12],
-    ['weekly', 'Fable', 40],
+test('Antigravity group quotas report used percentages and ignore the no-reset sentinel', () => {
+  const usage = mapAntigravityPlanUsage({ status: 'SUCCESS', command: { data: { groups: [
+    { name: 'Gemini Models', buckets: [
+      { id: 'g-week', window: 'weekly', remaining_fraction: 0.75, reset_time: OBSERVED_AT },
+      { id: 'g-5h', window: '5h', remaining_fraction: 0 },
+    ] },
+    { name: 'Claude and GPT models', buckets: [
+      { id: 'other', window: '5h', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+    ] },
+  ] } } }, OBSERVED_AT);
+  assert.deepEqual(usage.windows.map(w => [w.scope, w.period, w.usedPercent, w.resetsAt]), [
+    ['Gemini Models', 'weekly', 25, OBSERVED_AT],
+    ['Gemini Models', 'five_hour', 100, null],
+    ['Claude and GPT models', 'five_hour', 0, null],
   ]);
-
-  const apiKey = mapClaudePlanUsage({ subscription_type: null, rate_limits_available: false, rate_limits: null }, OBSERVED_AT);
-  assert.equal(apiKey.status, 'unavailable');
-  assert.deepEqual(apiKey.windows, []);
+  assert.throws(() => mapAntigravityPlanUsage({}, OBSERVED_AT));
 });
 
 test('Codex reads the newest rate_limits row, orders 5-hour before weekly, and skips rows without limits', () => {
@@ -230,7 +221,7 @@ test('Z.ai key comes from the OpenCode credential table, then auth.json, and the
 
 test('service caches per provider, shares in-flight lookups, isolates failures and refreshes on demand', async () => {
   let clock = 0;
-  const calls = { claude: 0, codex: 0, zai: 0 };
+  const calls = { antigravity: 0, codex: 0, zai: 0 };
   const ok = (provider: SubscriptionUsage['provider']): SubscriptionUsage => ({
     provider, status: 'ok', plan: null, windows: [], observedAt: null,
   });
@@ -238,7 +229,7 @@ test('service caches per provider, shares in-flight lookups, isolates failures a
     now: () => clock,
     cacheTtlMs: 1000,
     readers: {
-      claude: async () => { calls.claude += 1; return ok('claude'); },
+      antigravity: async () => { calls.antigravity += 1; return ok('antigravity'); },
       codex: async () => { calls.codex += 1; return ok('codex'); },
       zai: async () => { calls.zai += 1; throw new Error('network down'); },
     },
@@ -246,22 +237,22 @@ test('service caches per provider, shares in-flight lookups, isolates failures a
 
   const [first] = await Promise.all([service.getSubscriptionUsage(), service.getSubscriptionUsage()]);
   assert.deepEqual(first.subscriptions.map((usage) => [usage.provider, usage.status]), [
-    ['claude', 'ok'],
+    ['antigravity', 'ok'],
     ['codex', 'ok'],
     ['zai', 'error'],
   ]);
   assert.equal(first.subscriptions[2].message, 'network down');
-  assert.deepEqual(calls, { claude: 1, codex: 1, zai: 1 });
+  assert.deepEqual(calls, { antigravity: 1, codex: 1, zai: 1 });
 
   clock = 500;
   await service.getSubscriptionUsage();
   // Successes stay cached; the failure is retried.
-  assert.deepEqual(calls, { claude: 1, codex: 1, zai: 2 });
+  assert.deepEqual(calls, { antigravity: 1, codex: 1, zai: 2 });
 
   await service.getSubscriptionUsage({ refresh: true });
-  assert.deepEqual(calls, { claude: 2, codex: 2, zai: 3 });
+  assert.deepEqual(calls, { antigravity: 2, codex: 2, zai: 3 });
 
   clock = 2000;
   await service.getSubscriptionUsage();
-  assert.deepEqual(calls, { claude: 3, codex: 3, zai: 4 });
+  assert.deepEqual(calls, { antigravity: 3, codex: 3, zai: 4 });
 });

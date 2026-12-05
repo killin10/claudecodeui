@@ -4,7 +4,7 @@
  */
 
 /** Subscriptions whose plan quota CloudCLI can report. */
-export type SubscriptionUsageProvider = 'claude' | 'codex' | 'zai';
+export type SubscriptionUsageProvider = 'antigravity' | 'codex' | 'zai';
 
 /**
  * The rolling window a quota is measured over. `custom` covers windows a

@@ -482,7 +482,7 @@ export const api = {
     ) => get(sessionMessagesUrl(sessionId, pagination), options),
     sessionTokenUsage: (sessionId: string) =>
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/token-usage`),
-    // Claude / Codex / Z.ai plan quotas. The server caches for a minute; `refresh` bypasses it.
+    // Antigravity / Codex / Z.ai plan quotas. The server caches for a minute; `refresh` bypasses it.
     subscriptionUsage: (refresh = false) =>
       get(`/api/providers/subscription-usage${query({ refresh: refresh ? 1 : undefined })}`),
     sessionActiveModel: (provider: string, sessionId: string, options: ApiRequestOptions = {}) =>

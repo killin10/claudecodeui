@@ -2130,7 +2130,7 @@ export type { Schedule, ScheduleDefinition, ScheduleRun } from '@shared/schedule
 // ---------------------------
 
 //----------------- SUBSCRIPTION USAGE HTTP CONTRACT ------------
-/** Claude, Codex and Z.ai plan quotas (5-hour, weekly, monthly) shown by the chat Token Usage modal. */
+/** Antigravity, Codex and Z.ai plan quotas (5-hour, weekly, monthly) shown by the chat Token Usage modal. */
 export type {
   SubscriptionUsage,
   SubscriptionUsageReport,

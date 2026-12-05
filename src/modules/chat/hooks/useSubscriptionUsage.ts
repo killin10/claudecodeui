@@ -10,7 +10,7 @@ type LoadedSubscriptionUsage = {
 };
 
 /**
- * Loads the Claude / Codex / Z.ai plan quotas for the Token Usage modal. Reads
+ * Loads the Antigravity / Codex / Z.ai plan quotas for the Token Usage modal. Reads
  * once on mount; `refresh` asks the server to skip its one-minute cache.
  */
 export function useSubscriptionUsage() {

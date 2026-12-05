@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { fetchClaudePlanUsage } from '@/modules/providers/list/claude/claude-plan-usage.provider.js';
+import { fetchAntigravityPlanUsage } from '@/modules/providers/list/antigravity/antigravity-plan-usage.provider.js';
 import { fetchCodexPlanUsage } from '@/modules/providers/list/codex/codex-plan-usage.provider.js';
 import { fetchZaiPlanUsage, getOpenCodeAuthFilePath } from '@/modules/providers/list/opencode/zai-plan-usage.provider.js';
 import type { SubscriptionUsage, SubscriptionUsageProvider, SubscriptionUsageReport } from '@/shared/types.js';
@@ -16,7 +16,7 @@ type ProviderSubscriptionUsageServiceDependencies = {
 };
 
 /**
- * Plan quotas move slowly, and the Claude and Codex lookups each start a CLI
+ * Plan quotas move slowly, and the Antigravity and Codex lookups each start a CLI
  * process, so a
  * modal reopened within this window reuses the last answer. A manual refresh
  * bypasses it.
@@ -24,10 +24,10 @@ type ProviderSubscriptionUsageServiceDependencies = {
 const SUBSCRIPTION_USAGE_CACHE_TTL_MS = 60_000;
 
 /** Display order in the modal. */
-const PROVIDER_ORDER: SubscriptionUsageProvider[] = ['claude', 'codex', 'zai'];
+const PROVIDER_ORDER: SubscriptionUsageProvider[] = ['antigravity', 'codex', 'zai'];
 
 const defaultReaders: SubscriptionUsageReaders = {
-  claude: fetchClaudePlanUsage,
+  antigravity: fetchAntigravityPlanUsage,
   codex: () => fetchCodexPlanUsage(path.join(os.homedir(), '.codex', 'sessions')),
   zai: () => {
     const databasePath = getOpenCodeDatabasePath();

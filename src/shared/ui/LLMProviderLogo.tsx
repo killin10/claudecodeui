@@ -1,5 +1,5 @@
 import type { LLMProvider } from '@/shared/types';
-import { Orbit } from 'lucide-react';
+import antigravityLogo from '@/shared/assets/antigravity.svg';
 import ClaudeLogo from '@/shared/ui/ClaudeLogo';
 import CodexLogo from '@/shared/ui/CodexLogo';
 import CursorLogo from '@/shared/ui/CursorLogo';
@@ -19,7 +19,9 @@ export function LLMProviderLogo({
     return <CursorLogo className={className} />;
   }
 
-  if (provider === 'antigravity') return <Orbit aria-label="Antigravity" className={className} />;
+  if (provider === 'antigravity') {
+    return <img src={antigravityLogo} alt="Antigravity" className={className} />;
+  }
 
   if (provider === 'codex') {
     return <CodexLogo className={className} />;
