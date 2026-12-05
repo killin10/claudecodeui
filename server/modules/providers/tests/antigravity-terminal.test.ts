@@ -29,9 +29,10 @@ const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }));
 lines.on('line', line => {
   const {id, method} = JSON.parse(line);
   if (method === 'initialize') send({id, result:{ protocolVersion:1, agentCapabilities:{loadSession:true} }});
+  if (method === 'session/new') send({id,result:{sessionId:'new-native'}});
   if (method === 'session/load') {
     for (const text of JSON.parse(require('node:fs').readFileSync('history'))) {
-      send({method:'session/update', params:{sessionId:'native',update:{sessionUpdate:'user_message_chunk',content:{type:'text',text}}}});
+      send({method:'session/update', params:{sessionId:JSON.parse(line).params.sessionId,update:{sessionUpdate:'user_message_chunk',content:{type:'text',text}}}});
     }
     send({id,result:{}});
   }
@@ -48,6 +49,17 @@ lines.on('line', line => {
     await Promise.all([recoverAntigravityTerminal(id, launch), recoverAntigravityTerminal(id, launch)]);
     assert.equal(acpChatDb.terminalCheckpoint(id), undefined);
     assert.deepEqual((await acpChatDb.fetchHistory(id)).messages.map(row => row.content), ['same', 'same']);
+    sessionsDb.createAppSession('empty', 'antigravity', dir);
+    sessionsDb.assignOwner('empty', Number(owner));
+    await writeFile(history, '[]');
+    await assert.rejects(prepareAntigravityTerminal('empty', dir, Number(owner) + 1, executable), /owned/);
+    assert.equal(sessionsDb.getSessionById('empty')?.provider_session_id, null);
+    const first = await prepareAntigravityTerminal('empty', dir, owner, executable);
+    assert.deepEqual(first.args, ['--conversation', 'new-native']);
+    assert.equal(sessionsDb.getSessionById('empty')?.provider_session_id, 'new-native');
+    await writeFile(history, JSON.stringify(['first terminal prompt']));
+    await first.finish();
+    assert.deepEqual((await acpChatDb.fetchHistory('empty')).messages.map(row => row.content), ['first terminal prompt']);
   } finally {
     closeConnection();
     if (previousPath === undefined) delete process.env.DATABASE_PATH;
