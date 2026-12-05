@@ -217,3 +217,15 @@ test('the composer offers exactly the declared levels for a selected custom mode
   assert.equal(result.current.currentProviderModel, 'my-custom-model');
   assert.deepEqual(result.current.currentProviderEffortOptions, [{ value: 'low' }, { value: 'high' }]);
 });
+
+test('Antigravity model library only offers native model IDs and saves the chosen label', async () => {
+  const { actions, created } = createActions();
+  const entry = { value: 'neon', label: 'Gemini Neon' };
+  render(<ModelLibraryPanel initialProvider="antigravity" providerModelCatalog={{ antigravity: {
+    OPTIONS: [entry], DEFAULT: entry.value, NATIVE_MODEL_LIBRARY: { available: [entry], saved: [] },
+  } }} actions={actions} />);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Model ID' }), { target: { value: entry.value } });
+  fireEvent.change(screen.getByLabelText('Model name'), { target: { value: 'Daily' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add model' }));
+  await waitFor(() => assert.deepEqual(created, [{ provider: 'antigravity', input: { id: 'neon', model: 'Daily' } }]));
+});

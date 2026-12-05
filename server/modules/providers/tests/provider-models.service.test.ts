@@ -798,3 +798,27 @@ test('resolveResumeModel never consults provider-global state', async () => {
   assert.equal(model, 'gpt-5.5');
   assert.equal(providerLookups, 0);
 });
+
+test('Antigravity labels stay manageable offline and never override native model identity or levels', async () => {
+  let native = 'neon';
+  const { service, catalog } = createTestService({ defaultModel: () => native });
+  const save = (id: string) => service.createCustomModel('antigravity', { id, model: 'Daily' });
+  await assert.rejects(save('unknown'), { code: 'INVALID_MODEL' });
+  await assert.rejects(service.createCustomModel('antigravity', {
+    id: native, model: 'Daily', effort: { values: ['high'] },
+  }), { code: 'INVALID_MODEL' });
+  const { model } = await save(native);
+  await assert.rejects(save(native), { code: 'MODEL_ID_ALREADY_EXISTS' });
+  const filtered = await service.setCustomModelsOnly('antigravity', true);
+  assert.deepEqual(filtered.OPTIONS.map((option) => option.label), ['Daily']);
+  native = 'acp-default';
+  const offline = await service.getProviderModels('antigravity');
+  assert.equal(offline.DEFAULT, 'acp-default');
+  assert.deepEqual(offline.OPTIONS.map((option) => option.value), ['acp-default']);
+  assert.equal(offline.NATIVE_MODEL_LIBRARY?.saved[0].value, 'neon');
+  await assert.rejects(service.updateCustomModel('antigravity', model.recordId!, {
+    id: 'acp-default', model: 'Daily',
+  }), { code: 'INVALID_MODEL' });
+  await service.deleteCustomModel('antigravity', model.recordId!);
+  assert.deepEqual(catalog.deleteFallbacks, ['neon']);
+});

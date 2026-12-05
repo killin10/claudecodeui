@@ -114,6 +114,8 @@ export type ProviderModelsDefinition = {
    * Adapter catalogs omit it.
    */
   CUSTOM_MODELS_ONLY?: boolean;
+  /** Native-only provider library, including saved labels for models temporarily unavailable. */
+  NATIVE_MODEL_LIBRARY?: { available: ProviderModelOption[]; saved: ProviderModelOption[] };
 };
 
 /**

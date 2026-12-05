@@ -253,7 +253,6 @@ export default function ProviderSelectionEmptyState({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={provider === 'antigravity'}
                   onClick={openModelLibrary}
                   className="h-8 shrink-0 rounded-lg px-2.5 text-xs"
                 >
@@ -307,12 +306,12 @@ export default function ProviderSelectionEmptyState({
                   defaultValue: "Manage models",
                 })}
               </DialogTitle>
-              {provider !== 'antigravity' && <ModelLibraryPanel
+              <ModelLibraryPanel
                 initialProvider={provider}
                 providerModelCatalog={providerModelCatalog}
                 actions={providerModelActions}
                 onDone={closeModelLibrary}
-              />}
+              />
             </DialogContent>
           </Dialog>
 

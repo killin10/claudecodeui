@@ -116,23 +116,29 @@ const mergeProviderModels = (
   customModelsOnly: boolean,
 ): ProviderModelsDefinition => {
   const nativeById = new Map(predefined.OPTIONS.map((option) => [option.value, option]));
-  const customOptions = custom.map((record) => {
+  const usesNativeOptions = provider === 'opencode' || provider === 'antigravity';
+  const savedOptions = custom.map((record) => {
     const option = toCustomProviderModelOption(record);
-    const native = provider === 'opencode' ? nativeById.get(option.value) : undefined;
+    const native = usesNativeOptions ? nativeById.get(option.value) : undefined;
     // Custom labels/record identity survive native discovery. Native variants
     // remain authoritative for a model the current project can actually run.
     return native ? { ...native, ...option, effort: native.effort, effortReadOnly: true } : option;
   });
+  const customOptions = provider === 'antigravity'
+    ? savedOptions.filter((option) => nativeById.has(option.value)) : savedOptions;
   const customIds = new Set(customOptions.map((option) => option.value));
   // OpenCode custom rows retain native variants; other providers prefer built-ins.
-  const visibleCustomOptions = provider === 'opencode'
+  const visibleCustomOptions = usesNativeOptions
     ? customOptions : customOptions.filter((option) => !nativeById.has(option.value));
   const listOnlyCustomModels = customModelsOnly && customOptions.length > 0;
   return {
+    ...(provider === 'antigravity' ? {
+      NATIVE_MODEL_LIBRARY: { available: predefined.OPTIONS.filter((option) => !option.presetFor), saved: savedOptions },
+    } : {}),
     OPTIONS: listOnlyCustomModels
-      ? customOptions
+      ? [...customOptions, ...predefined.OPTIONS.filter((option) => option.presetFor && customIds.has(option.presetFor))]
       : [
-        ...predefined.OPTIONS.filter((option) => provider !== 'opencode' || !customIds.has(option.value))
+        ...predefined.OPTIONS.filter((option) => !usesNativeOptions || !customIds.has(option.value))
           .map((option) => ({ ...option, isCustom: false })),
         ...visibleCustomOptions,
       ],
@@ -258,12 +264,20 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   const assertModelIdAvailable = (
     provider: LLMProvider,
     predefined: ProviderModelsDefinition,
-    modelId: string,
+    input: CustomProviderModelInput,
     currentRecordId?: number,
   ): void => {
     const existing = currentRecordId === undefined ? null : catalog.getCustomProviderModel(provider, currentRecordId);
+    const modelId = input.id;
     const retainedNativeId = existing?.modelId === modelId;
-    if (!retainedNativeId && predefined.OPTIONS.some((option) => option.value === modelId)) {
+    if (provider === 'antigravity') {
+      if (input.effort != null || (existing && !retainedNativeId)) {
+        throw new AppError('Only the display name can be changed for an Antigravity model.', { code: 'INVALID_MODEL', statusCode: 400 });
+      }
+      if (!retainedNativeId && !predefined.OPTIONS.some((option) => option.value === modelId && !option.presetFor)) {
+        throw new AppError('Choose a model from the Antigravity catalog.', { code: 'INVALID_MODEL', statusCode: 400 });
+      }
+    } else if (!retainedNativeId && predefined.OPTIONS.some((option) => option.value === modelId)) {
       throw new AppError(`A ${provider} model with this ID already exists.`, {
         code: 'MODEL_ID_ALREADY_EXISTS',
         statusCode: 409,
@@ -284,12 +298,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     input: CustomProviderModelInput,
     workspacePath?: string,
   ): Promise<{ model: ProviderModelOption; models: ProviderModelsDefinition }> => {
-    if (provider === 'antigravity') {
-      throw new AppError('Antigravity Chat uses the CLI default model.', { code: 'NOT_SUPPORTED', statusCode: 400 });
-    }
     const predefined = await resolveProvider(provider).models.getSupportedModels(workspacePath);
     const normalized = normalizeCustomModelInput(input);
-    assertModelIdAvailable(provider, predefined, normalized.id);
+    assertModelIdAvailable(provider, predefined, normalized);
     assertEffortLevelsSupported(provider, normalized);
 
     try {
@@ -318,7 +329,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     const predefined = await resolveProvider(provider).models.getSupportedModels(workspacePath);
     readCustomModel(provider, recordId);
     const normalized = normalizeCustomModelInput(input);
-    assertModelIdAvailable(provider, predefined, normalized.id, recordId);
+    assertModelIdAvailable(provider, predefined, normalized, recordId);
     assertEffortLevelsSupported(provider, normalized);
 
     try {
@@ -357,6 +368,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     // custom models are listed, or the built-in default once none remain.
     const remaining = catalog.listCustomProviderModels(provider).filter((record) => record.recordId !== recordId);
     const fallbackFor = (definition: ProviderModelsDefinition) => {
+      if (provider === 'antigravity') return existing.modelId;
       if (provider === 'opencode' && definition.OPTIONS.some((option) => option.value === existing.modelId)) {
         return existing.modelId;
       }

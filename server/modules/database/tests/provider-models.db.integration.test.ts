@@ -228,6 +228,7 @@ test('migrations add effort columns to an existing provider model table and keep
     );
     INSERT INTO provider_models (provider, model_id, model_name, sort_order)
     VALUES ('codex', 'legacy-model', 'Legacy Model', 0);
+    UPDATE sqlite_sequence SET seq = 42 WHERE name = 'provider_models';
   `);
   legacyDb.close();
 
@@ -244,6 +245,10 @@ test('migrations add effort columns to an existing provider model table and keep
     const [legacy] = providerModelsDb.listCustomProviderModels('codex');
     assert.equal(legacy?.modelId, 'legacy-model');
     assert.equal(legacy?.effort, null);
+
+    const saved = providerModelsDb.createCustomProviderModel('antigravity', { id: 'family', model: 'My model' });
+    assert.equal(saved.recordId, 43);
+    assert.equal(legacy.recordId, 1);
 
     // Running the migrations again is a no-op.
     runMigrations(getConnection());

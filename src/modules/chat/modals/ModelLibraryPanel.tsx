@@ -26,6 +26,7 @@ const PROVIDERS: Array<{ id: LLMProvider; label: string }> = [
   { id: 'codex', label: 'Codex' },
   { id: 'cursor', label: 'Cursor' },
   { id: 'opencode', label: 'OpenCode' },
+  { id: 'antigravity', label: 'Antigravity' },
 ];
 
 type ModelLibraryPanelProps = {
@@ -81,12 +82,13 @@ export default function ModelLibraryPanel({
     () => providerModelCatalog[selectedProvider]?.OPTIONS ?? [],
     [providerModelCatalog, selectedProvider],
   );
+  const nativeLibrary = providerModelCatalog[selectedProvider]?.NATIVE_MODEL_LIBRARY;
   const customModels = useMemo(
-    () => options.filter((option) => option.isCustom),
-    [options],
+    () => nativeLibrary?.saved ?? options.filter((option) => option.isCustom),
+    [nativeLibrary, options],
   );
   const predefinedModels = useMemo(
-    () => options.filter((option) => !option.isCustom),
+    () => options.filter((option) => !option.isCustom && !option.presetFor),
     [options],
   );
   // Levels a custom model of this provider may declare, weakest first, exactly
@@ -95,11 +97,11 @@ export default function ModelLibraryPanel({
   // providers this machine has connected (OpenCode). Empty for providers
   // without effort support, which hides the section entirely.
   const providerEffortLevels = providerModelCatalog[selectedProvider]?.EFFORT_LEVELS ?? [];
-  const nativeEffort = editing?.effortReadOnly === true && modelId.trim() === editing.value;
+  const nativeEffort = selectedProvider === 'antigravity' || editing?.effortReadOnly === true && modelId.trim() === editing.value;
   const selectedProviderLabel = PROVIDERS.find((entry) => entry.id === selectedProvider)?.label;
   const customModelsOnly = providerModelCatalog[selectedProvider]?.CUSTOM_MODELS_ONLY === true;
   // The server only hides the built-ins while a custom model exists.
-  const builtInModelsHidden = customModelsOnly && customModels.length > 0;
+  const builtInModelsHidden = customModelsOnly && options.some((option) => option.isCustom);
   const savingCustomModelsOnly = customModelsOnlySavingProviders.includes(selectedProvider);
   const customModelsOnlyError = customModelsOnlyErrors[selectedProvider];
 
@@ -325,7 +327,20 @@ export default function ModelLibraryPanel({
           <label className="mt-4 block text-xs font-semibold text-foreground" htmlFor="custom-model-id">
             Model ID
           </label>
-          <Input
+          {selectedProvider === 'antigravity' ? (
+            <select
+              id="custom-model-id"
+              className="mt-1.5 h-10 w-full rounded-xl border border-input bg-background px-3"
+              value={modelId}
+              disabled={Boolean(editing)}
+              onChange={(event) => setModelId(event.target.value)}
+            >
+              <option value="">{t('chat:providerSelection.chooseModel')}</option>
+              {editing ? <option value={editing.value}>{editing.value}</option> :
+                nativeLibrary?.available.filter((item) => !customModels.some((saved) => saved.value === item.value))
+                  .map((item) => <option key={item.value} value={item.value}>{item.label} ({item.value})</option>)}
+            </select>
+          ) : <Input
             id="custom-model-id"
             value={modelId}
             onChange={(event) => setModelId(event.target.value)}
@@ -334,14 +349,15 @@ export default function ModelLibraryPanel({
             autoComplete="off"
             spellCheck={false}
             className="mt-1.5 h-10 rounded-xl bg-background font-mono"
-          />
-          <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
+          />}
+          {selectedProvider !== 'antigravity' && <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
             Use the exact identifier accepted by the provider CLI. IDs cannot contain spaces.
-          </p>
+          </p>}
 
           {nativeEffort && (
             <p className="mt-4 text-xs text-muted-foreground">
-              Reasoning levels follow this project's OpenCode configuration.
+              {selectedProvider === 'antigravity' ? 'Reasoning levels follow the Antigravity model catalog.'
+                : "Reasoning levels follow this project's OpenCode configuration."}
             </p>
           )}
           {!nativeEffort && providerEffortLevels.length > 0 && (
@@ -480,7 +496,7 @@ export default function ModelLibraryPanel({
                       </div>
                       {confirming && (
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-                          <p className="text-xs text-muted-foreground">Delete this model from all pickers?</p>
+                          <p className="text-xs text-muted-foreground">{selectedProvider === 'antigravity' ? 'Remove this saved name?' : 'Delete this model from all pickers?'}</p>
                           <div className="flex items-center gap-2">
                             <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDeleteRecordId(null)} className="h-8 rounded-lg">
                               Cancel

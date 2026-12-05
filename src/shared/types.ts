@@ -40,6 +40,8 @@ export type ProviderModelsDefinition = {
   DEFAULT: string;
   EFFORT_LEVELS?: string[];
   CUSTOM_MODELS_ONLY?: boolean;
+  /** Native-only provider library, including saved labels for models temporarily unavailable. */
+  NATIVE_MODEL_LIBRARY?: { available: ProviderModelOption[]; saved: ProviderModelOption[] };
 };
 
 /**

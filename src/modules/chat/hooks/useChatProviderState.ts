@@ -1245,6 +1245,9 @@ export function useChatProviderState({
     const result = await readModelMutationResponse(response);
     if (!applyProviderCatalog(targetProvider, result.models, requestId)) return;
 
+    // Removing an agy display name leaves the underlying native model and session intact.
+    if (targetProvider === 'antigravity') return;
+
     if (providerModels[targetProvider] === existing.value) {
       setStoredProviderModel(targetProvider, result.models.DEFAULT);
     }
