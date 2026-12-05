@@ -9,7 +9,7 @@ import { acpChatDb } from '@/modules/database/index.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import type { IProvider } from '@/shared/interfaces.js';
-import type { ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
+import type { ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
 import { AntigravityMcpProvider } from './antigravity-mcp.provider.js';
@@ -158,6 +158,49 @@ async function askSideQuestion(request: SideQuestionRequest, sink: SideQuestionS
   }
 }
 
+const pendingCatalogs = new Map<string, Promise<ProviderInvocation[]>>();
+
+async function readInvocations(cwd: string): Promise<ProviderInvocation[]> {
+  const { executable } = launch();
+  let receive!: (commands: ProviderInvocation[]) => void;
+  const commands = new Promise<ProviderInvocation[]>(resolve => { receive = resolve; });
+  const client = new AcpClient(executable, ['acp', '--sandbox'], cwd, {
+    update: ({ update }) => {
+      if (update.sessionUpdate === 'available_commands_update') {
+        receive(update.availableCommands.map(command => ({
+          name: '/' + command.name, description: command.description, kind: 'command',
+        })));
+      }
+    },
+    permission: async () => ({ outcome: { outcome: 'cancelled' } }),
+  });
+  let probeId: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await client.initialize();
+    probeId = await client.open(null);
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Antigravity command discovery timed out.')), 10_000);
+    });
+    return await Promise.race([commands, timeout]);
+  } finally {
+    clearTimeout(timer);
+    await client.close();
+    if (probeId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(probeId)) {
+      await run(executable, ['conversations', 'clean', '--yes', probeId], { timeout: 15_000 });
+    }
+  }
+}
+
+function listInvocations(options?: { workspacePath?: string }) {
+  const cwd = path.resolve(options?.workspacePath ?? process.cwd());
+  const existing = pendingCatalogs.get(cwd);
+  if (existing) return existing;
+  const pending = readInvocations(cwd).finally(() => pendingCatalogs.delete(cwd));
+  pendingCatalogs.set(cwd, pending);
+  return pending;
+}
+
 const runtime = new AcpRuntime('antigravity', launch, acpChatDb.save, acpChatDb.saveUsage, askSideQuestion);
 
 /** Registered only as an ordinary Chat provider. Cached credentials are used by agy itself. */
@@ -193,6 +236,6 @@ export const antigravityProvider: IProvider = {
   },
   sessions: { normalizeMessage: () => [], fetchHistory: acpChatDb.fetchHistory, deleteSessionData: unsupported },
   sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },
-  skills: { listSkills: async () => [], addSkills: unsupported, removeSkill: unsupported },
+  skills: { listInvocations, listSkills: async () => [], addSkills: unsupported, removeSkill: unsupported },
   mcp: new AntigravityMcpProvider(),
 };

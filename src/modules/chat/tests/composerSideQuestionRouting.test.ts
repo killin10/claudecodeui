@@ -71,10 +71,11 @@ type ComposerState = ReturnType<typeof useChatComposerState> & {
 
 type AddedRow = { type?: string; content?: unknown };
 
-const render = ({ isLoading, processingSessions, supportsSideQuestions = true }: {
+const render = ({ isLoading, processingSessions, provider = 'claude', supportsSideQuestions = true }: {
   isLoading: boolean;
   processingSessions: SessionActivityMap;
   supportsSideQuestions?: boolean;
+  provider?: 'claude' | 'antigravity';
 }) => {
   const sent: Frame[] = [];
   const added: AddedRow[] = [];
@@ -86,7 +87,7 @@ const render = ({ isLoading, processingSessions, supportsSideQuestions = true }:
       selectedProject: PROJECT,
       selectedSession: SESSION,
       currentSessionId: SESSION.id,
-      provider: 'claude',
+      provider,
       permissionMode: 'default',
       cyclePermissionMode: () => undefined,
       resolvePermissionModeForProvider: () => 'default' as PermissionMode,
@@ -259,6 +260,14 @@ for (const [name, state] of [
     assert.equal(view.result.current.input, '');
   });
 }
+
+test('typed Antigravity /btw stays private during a running turn', async () => {
+  const { view, types } = render({ provider: 'antigravity', isLoading: true, processingSessions: responding });
+  await act(async () => { view.result.current.setInput('/btw private question'); });
+  await submit(view);
+  assert.deepEqual(types(), ['chat.side_question']);
+  assert.equal(appendQueuedMessage.mock.calls.length, 0);
+});
 
 // Option/Alt+Enter asks the side question directly from the textarea, in
 // every state, ahead of the plain-Enter branch that queues or submits.

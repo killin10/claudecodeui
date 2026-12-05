@@ -94,11 +94,15 @@ test('no project yields an empty list without a request', async () => {
 });
 
 test('Antigravity text chat does not load another provider’s commands', async () => {
+  capabilities.mockResolvedValue({ antigravity: { supportsSideQuestions: true } });
+  listSkills.mockResolvedValue(jsonResponse({ data: { invocations: [
+    { name: '/plan', description: 'Plan', kind: 'command' },
+  ] } }));
   const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
   const { result } = renderHook(() => useProjectSlashCommands(project, 'antigravity'));
-  assert.deepEqual(result.current.commands, []);
+  await waitFor(() => assert.deepEqual(result.current.commands.map(command => command.name), ['/btw', '/plan']));
   assert.equal(listCommands.mock.calls.length, 0);
-  assert.equal(listSkills.mock.calls.length, 0);
+  assert.deepEqual(listSkills.mock.calls[0], ['antigravity', { workspacePath: '/work/triage-repo' }]);
 });
 
 test('a failed command request yields an empty list and the error flag', async () => {

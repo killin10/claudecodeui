@@ -84,7 +84,7 @@ export function useProjectSlashCommands(
 ): UseProjectSlashCommandsResult {
   // The fetched list, kept in state because it arrives asynchronously after
   // the project or provider changes and every consumer derives its view from it.
-  const [commands, setCommands] = useState<SlashCommand[]>([]);
+  const [catalog, setCatalog] = useState<{ provider: LLMProvider; commands: SlashCommand[] } | null>(null);
   // Distinguishes "no commands yet" from "no commands at all" so a list can
   // show a loading state instead of an empty one while the request is in flight.
   const [isLoading, setIsLoading] = useState(false);
@@ -100,8 +100,8 @@ export function useProjectSlashCommands(
     let cancelled = false;
 
     const fetchCommands = async () => {
-      if (!selectedProject || provider === 'antigravity') {
-        setCommands([]);
+      if (!selectedProject) {
+        setCatalog(null);
         setIsLoading(false);
         setError(false);
         return;
@@ -112,21 +112,20 @@ export function useProjectSlashCommands(
 
       try {
         const workspacePath = selectedProject.fullPath || selectedProject.path || '';
-        const response = await api.commands.list(workspacePath || selectedProject.path);
-
-        if (!response.ok) {
-          throw new Error('Failed to fetch commands');
+        let data: { builtIn?: SlashCommand[]; custom?: SlashCommand[] } = {};
+        if (provider !== 'antigravity') {
+          const response = await api.commands.list(workspacePath || selectedProject.path);
+          if (!response.ok) throw new Error('Failed to fetch commands');
+          data = await response.json();
         }
-
-        const data = await response.json();
         const skillsResponse = await api.providers.skills(provider, { workspacePath });
-        if (provider === 'opencode' && !skillsResponse.ok) throw new Error('Failed to fetch OpenCode native commands');
+        if ((provider === 'opencode' || provider === 'antigravity') && !skillsResponse.ok) throw new Error('Failed to fetch native commands');
         const skillsData = skillsResponse.ok
           ? ((await skillsResponse.json()) as ProviderSkillsResponse)
           : null;
         const nativeCommands: SlashCommand[] | undefined = skillsData?.data?.invocations?.map((entry) => ({
           name: entry.name, description: entry.description, path: entry.path,
-          type: entry.kind === 'skill' ? 'skill' : 'native', namespace: 'opencode',
+          type: entry.kind === 'skill' ? 'skill' : 'native', namespace: provider,
         }));
         // CloudCLI owns /clear for providers that can rotate a session's context.
         const capabilities = await loadCapabilities();
@@ -152,13 +151,13 @@ export function useProjectSlashCommands(
 
         if (!cancelled) {
           // CloudCLI intercepts /btw before provider commands. Show that same precedence in both lists.
-          setCommands(allCommands.filter(command => command.name !== '/btw' || appCommands.includes(command)));
+          setCatalog({ provider, commands: allCommands.filter(command => command.name !== '/btw' || appCommands.includes(command)) });
           setIsLoading(false);
         }
       } catch (fetchError) {
         console.error('Error fetching slash commands:', fetchError);
         if (!cancelled) {
-          setCommands([]);
+          setCatalog(null);
           setError(true);
           setIsLoading(false);
         }
@@ -171,5 +170,5 @@ export function useProjectSlashCommands(
     };
   }, [enabled, selectedProject, provider]);
 
-  return { commands: provider === 'antigravity' ? NO_COMMANDS : commands, isLoading, error };
+  return { commands: catalog?.provider === provider ? catalog.commands : NO_COMMANDS, isLoading, error };
 }
