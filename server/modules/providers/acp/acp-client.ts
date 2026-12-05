@@ -81,8 +81,8 @@ export class AcpClient {
     }
   }
 
-  prompt(sessionId: string, prompt: ContentBlock[]) {
-    return this.connection.agent.request('session/prompt', { sessionId, prompt }, this.deadline(3_600_000));
+  prompt(sessionId: string, prompt: ContentBlock[], timeoutMs = 3_600_000) {
+    return this.connection.agent.request('session/prompt', { sessionId, prompt }, this.deadline(timeoutMs));
   }
 
   cancel(sessionId: string) {

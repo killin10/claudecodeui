@@ -2,9 +2,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 
 import { acpChatDb } from '@/modules/database/index.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
+import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import { AppError, probeCliVersion } from '@/shared/utils.js';
 
@@ -30,6 +33,32 @@ function launch() {
 }
 
 const run = promisify(execFile);
+
+/** Git's draft generator supplies the staged diff and needs only the assistant's final text. */
+export async function generateAntigravityDraft(model: string, prompt: string) {
+  const { executable } = launch();
+  const cwd = await mkdtemp(path.join(tmpdir(), 'cloudcli-agy-draft-'));
+  let client: AcpClient | undefined;
+  let text = '';
+  try {
+    client = new AcpClient(executable, ['acp', '--sandbox'], cwd, {
+      update: ({ update }) => {
+        if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') text += update.content.text;
+      },
+      permission: async () => ({ outcome: { outcome: 'cancelled' } }),
+    });
+    await client.initialize();
+    const id = await client.open(null);
+    await client.configure(id, model, 'plan');
+    const result = await client.prompt(id, [{ type: 'text', text: prompt }], 120_000);
+    if (result.stopReason !== 'end_turn') throw new Error(`Antigravity draft stopped: ${result.stopReason}`);
+    return text.trim();
+  } finally {
+    await client?.close();
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
 const defaultModel = { value: 'acp-default', label: 'Antigravity CLI default' };
 
 async function getSupportedModels() {

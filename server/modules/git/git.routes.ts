@@ -1053,7 +1053,7 @@ router.post('/generate-commit-message', async (req, res) => {
   }
 
   // Validate provider
-  if (!['claude', 'cursor', 'codex', 'opencode'].includes(provider)) {
+  if (!['claude', 'cursor', 'codex', 'opencode', 'antigravity'].includes(provider)) {
     return res.status(400).json({ error: 'Unsupported commit message provider' });
   }
 
@@ -1140,7 +1140,7 @@ ${diffContext.substring(0, 4000)}
 
 Generate the commit message:`;
 
-  if (provider === 'codex' || provider === 'opencode') {
+  if (provider === 'codex' || provider === 'opencode' || provider === 'antigravity') {
     const text = await dependencies.generateProviderCommitMessage(provider, prompt, projectPath, sessionId, model);
     // OpenCode sometimes wraps the body in its edit protocol, even for a plain-text draft.
     const draft = text.replace(/<{7} SEARCH[\s\S]*?^={7}[ \t]*$([\s\S]*?)>{7} REPLACE/gm, '$1')

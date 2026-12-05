@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { generateAntigravityDraft } from '@/modules/providers/list/antigravity/antigravity.provider.js';
 
 import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { parseOpenCodeModel } from '@/modules/providers/list/opencode/opencode-config.js';
@@ -7,7 +8,7 @@ import { providerModelsService } from '@/modules/providers/services/provider-mod
 
 /** Used by Git to generate a draft without adding a turn to the user's conversation. */
 export async function generateProviderCommitMessage(
-  provider: 'codex' | 'opencode',
+  provider: 'codex' | 'opencode' | 'antigravity',
   prompt: string,
   cwd: string,
   sessionId?: string,
@@ -16,6 +17,7 @@ export async function generateProviderCommitMessage(
   const requestedModel = sessionId ? defaultModel : providerModelsService.resolveProjectSelection(provider, cwd).model ?? defaultModel;
   const { model } = await providerModelsService.resolveSessionModel(provider, { sessionId, requestedModel });
   if (!model) throw new Error('No model selected for commit message generation.');
+  if (provider === 'antigravity') return generateAntigravityDraft(model, prompt);
   if (provider === 'opencode') {
     const reference = parseOpenCodeModel(model);
     const signal = AbortSignal.timeout(120_000);
