@@ -476,6 +476,7 @@
   },
   "agents": {
     "authStatus": {
+      "unknown": "Unknown",
       "checking": "Checking...",
       "connected": "Connected",
       "notConnected": "Not connected",

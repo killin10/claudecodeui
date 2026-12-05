@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -548,6 +549,8 @@ export function handleShellConnection(
 ): void {
   console.log('[INFO] Shell websocket connected');
 
+  const loginInstance = randomUUID();
+  let ephemeralLogin = false;
   let shellProcess: IPty | null = null;
   let ptySessionKey: string | null = null;
   let urlDetectionBuffer = '';
@@ -576,13 +579,14 @@ export function handleShellConnection(
         urlDetectionBuffer = '';
         announcedAuthUrls.clear();
 
+        ephemeralLogin = initialCommand === 'agy acp --login';
         const isLoginCommand =
           !!initialCommand &&
           (initialCommand.includes('setup-token') ||
             initialCommand.includes('cursor-agent login') ||
             initialCommand.includes('auth login'));
 
-        const commandSuffix =
+        const commandSuffix = ephemeralLogin ? `_login_${loginInstance}` :
           isPlainShell && initialCommand
             ? `_cmd_${Buffer.from(initialCommand).toString('base64').slice(0, 16)}`
             : '';
@@ -863,6 +867,11 @@ export function handleShellConnection(
     }
 
     session.ws = null;
+    if (ephemeralLogin) {
+      session.pty.kill();
+      ptySessionsMap.delete(ptySessionKey);
+      return;
+    }
     if (session.timeoutId) {
       clearTimeout(session.timeoutId);
     }

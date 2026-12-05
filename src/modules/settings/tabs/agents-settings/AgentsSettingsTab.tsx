@@ -34,14 +34,15 @@ export default function AgentsSettingsTab({
   const [selectedAgent, setSelectedAgent] = useState<AgentProvider>('claude');
   const [selectedCategory, setSelectedCategory] = useState<AgentCategory>('account');
   const visibleCategories = useMemo<AgentCategory[]>(() => (
-    ['account', 'permissions', 'skills']
+    selectedAgent === 'antigravity' ? ['account'] : ['account', 'permissions', 'skills']
   ), [selectedAgent]);
 
   const visibleAgents = useMemo<AgentProvider[]>(() => {
-    return ['claude', 'cursor', 'codex', 'opencode'];
+    return ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
   }, []);
 
   const agentContextById = useMemo<AgentContextByProvider>(() => ({
+    antigravity: { authStatus: providerAuthStatus.antigravity, onLogin: () => onProviderLogin('antigravity') },
     claude: {
       authStatus: providerAuthStatus.claude,
       onLogin: () => onProviderLogin('claude'),
@@ -60,6 +61,7 @@ export default function AgentsSettingsTab({
     },
   }), [
     onProviderLogin,
+    providerAuthStatus.antigravity,
     providerAuthStatus.claude,
     providerAuthStatus.codex,
     providerAuthStatus.cursor,

@@ -9,6 +9,7 @@ type AgentSelectorSectionProps = {
 };
 
 const AGENT_NAMES: Record<AgentProvider, string> = {
+  antigravity: 'Antigravity',
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',

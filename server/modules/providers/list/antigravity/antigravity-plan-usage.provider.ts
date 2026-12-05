@@ -3,7 +3,7 @@ import os from 'node:os';
 import { promisify } from 'node:util';
 
 import type { SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types.js';
-import { readObjectRecord } from '@/shared/utils.js';
+import { AppError, readObjectRecord } from '@/shared/utils.js';
 
 const run = promisify(execFile);
 
@@ -48,6 +48,10 @@ export async function fetchAntigravityPlanUsage(): Promise<SubscriptionUsage> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return { provider: 'antigravity', status: 'unavailable', plan: null, observedAt: null, windows: [],
         message: 'Antigravity CLI (agy) was not found on the server.' };
+    }
+    const diagnostic = error as { stdout?: string; stderr?: string };
+    if (/please sign in to view account usage/i.test([diagnostic.stdout, diagnostic.stderr].join('\n'))) {
+      throw new AppError('Sign in to Antigravity to view account usage.', { code: 'AGY_SIGN_IN_REQUIRED', statusCode: 401 });
     }
     throw new Error('Could not read Antigravity quotas. Check agy usage --json on the server.');
   }

@@ -89,7 +89,7 @@ export default function AgentCategoryContentSection({
         <OpenCodePermissionsContent projects={projects} />
       )}
 
-      {selectedCategory === 'skills' && (
+      {selectedCategory === 'skills' && selectedAgent !== 'antigravity' && (
         <ProviderSkills
           selectedProvider={selectedAgent}
           currentProjects={projects.map<SkillsProject>((project) => ({

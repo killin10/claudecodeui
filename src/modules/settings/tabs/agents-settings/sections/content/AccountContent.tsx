@@ -24,6 +24,14 @@ type AgentVisualConfig = {
 };
 
 const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
+  antigravity: {
+    name: 'Antigravity',
+    bgClass: 'bg-muted/50',
+    borderClass: 'border-border',
+    textClass: 'text-foreground',
+    subtextClass: 'text-muted-foreground',
+    buttonClass: 'bg-blue-600 hover:bg-blue-700',
+  },
   claude: {
     name: 'Claude',
     bgClass: 'bg-blue-50 dark:bg-blue-900/20',
@@ -131,7 +139,7 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
                     email: authStatus.email || t('agents.authStatus.authenticatedUser'),
                   })
                 ) : (
-                  agent === 'opencode' ? t('opencodeAvailability.noCredentials', 'No credentials detected here; check project availability below.') : t('agents.authStatus.notConnected')
+                  authStatus.authenticated === null ? t('agents.authStatus.unknown', 'Unknown') : agent === 'opencode' ? t('opencodeAvailability.noCredentials', 'No credentials detected here; check project availability below.') : t('agents.authStatus.notConnected')
                 )}
               </div>
             </div>
@@ -146,7 +154,7 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
                 </Badge>
               ) : (
                 <Badge variant="secondary" className="bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300">
-                  {agent === 'opencode' ? t('opencodeAvailability.notDetected', 'Not detected') : t('agents.authStatus.disconnected')}
+                  {authStatus.authenticated === null ? t('agents.authStatus.unknown', 'Unknown') : agent === 'opencode' ? t('opencodeAvailability.notDetected', 'Not detected') : t('agents.authStatus.disconnected')}
                 </Badge>
               )}
             </div>

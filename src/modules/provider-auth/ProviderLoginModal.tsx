@@ -43,6 +43,7 @@ const getProviderCommand = ({
     return customCommand;
   }
 
+  if (provider === 'antigravity') return 'agy acp --login';
   if (provider === 'claude') {
     return 'claude --dangerously-skip-permissions /login';
   }
@@ -63,6 +64,7 @@ const getProviderCommand = ({
 };
 
 const getProviderTitle = (provider: LLMProvider) => {
+  if (provider === 'antigravity') return 'Antigravity CLI Login';
   if (provider === 'claude') return 'Claude CLI Login';
   if (provider === 'cursor') return 'Cursor CLI Login';
   if (provider === 'codex') return 'Codex CLI Login';
@@ -80,7 +82,7 @@ export default function ProviderLoginModal({
   isAuthenticated = false,
 }: ProviderLoginModalProps) {
   const { t } = useTranslation();
-  if (!isOpen || provider === 'antigravity') {
+  if (!isOpen) {
     return null;
   }
 

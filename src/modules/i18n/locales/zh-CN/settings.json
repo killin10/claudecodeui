@@ -482,6 +482,7 @@
   },
   "agents": {
     "authStatus": {
+      "unknown": "暂时无法确认",
       "checking": "检查中...",
       "connected": "已连接",
       "notConnected": "未连接",

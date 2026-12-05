@@ -1577,7 +1577,7 @@ export type AgentContext = {
 export type SettingsMainTab = 'account' | 'agents' | 'mcp' | 'appearance' | 'git' | 'api' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about';
 
 /** The coding-agent CLI a settings screen is configuring, aliasing LLMProvider so agent-scoped settings read as being about an agent rather than a chat model. */
-export type AgentProvider = Exclude<LLMProvider, 'antigravity'>;
+export type AgentProvider = LLMProvider;
 
 /** One category of per-agent configuration in the agents settings tab (account, permissions or skills); use it to key which panel the tab renders. MCP servers are cross-provider and have their own main tab. */
 export type AgentCategory = 'account' | 'permissions' | 'skills';
@@ -1977,7 +1977,7 @@ export type OpenCodePermissionSettings = {
 //----------------- PROVIDER SKILLS ------------
 
 /** The LLM provider whose skills are being listed, uploaded or deleted; use it to target the provider-specific skills endpoints. */
-export type SkillsProvider = AgentProvider;
+export type SkillsProvider = Exclude<AgentProvider, 'antigravity'>;
 
 /** Where a skill was discovered - the user's home directory, a project, a plugin, the repository, an admin location, or the built-in system set - used to group, order and label skills and to decide whether one can be deleted. */
 export type SkillsScope = 'user' | 'project' | 'plugin' | 'repo' | 'admin' | 'system';

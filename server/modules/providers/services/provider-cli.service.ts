@@ -89,6 +89,10 @@ const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
         : null
     ),
   },
+  antigravity: {
+    resolveUpdate: () => ({ command: 'agy', args: ['update'] }),
+    npmPackage: null,
+  },
   cursor: {
     // cursor-agent is distributed by Cursor's installer only, so there is no registry to compare with.
     resolveUpdate: () => ({ command: 'cursor-agent', args: ['update'] }),

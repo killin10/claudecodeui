@@ -5,6 +5,7 @@ import path from 'node:path';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
+import { fetchAntigravityPlanUsage } from './antigravity-plan-usage.provider.js';
 import { acpChatDb } from '@/modules/database/index.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpClient } from '@/modules/providers/acp/acp-client.js';
@@ -146,8 +147,16 @@ export const antigravityProvider: IProvider = {
     checkInstalled,
     async getStatus() {
       const { installed, version } = checkInstalled();
-      return { provider: 'antigravity', installed, installedVersion: version, authenticated: installed ? null : false,
-        email: null, method: null, error: installed ? 'Authentication is checked by agy when starting a turn.' : 'agy is not installed.' };
+      const base = { provider: 'antigravity' as const, installed, installedVersion: version, email: null, method: null };
+      if (!installed) return { ...base, authenticated: false, error: 'agy is not installed.' };
+      try {
+        const quota = await fetchAntigravityPlanUsage();
+        if (quota.status === 'ok') return { ...base, authenticated: true };
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'AGY_SIGN_IN_REQUIRED') return { ...base, authenticated: false };
+        // A failed network lookup does not establish whether the account is signed in.
+      }
+      return { ...base, authenticated: null, error: 'Could not verify the Antigravity account with agy usage.' };
     },
   },
   models: {
