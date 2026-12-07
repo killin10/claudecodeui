@@ -124,6 +124,13 @@ export const sessionsDb = {
     getConnection().prepare('UPDATE sessions SET user_id = ? WHERE session_id = ? AND user_id IS NULL AND EXISTS (SELECT 1 FROM users WHERE id = ?)').run(userId, sessionId, userId);
   },
 
+  /** Advances a session's activity timestamp so sidebar sorting reflects new turns for watcher-less providers. */
+  touchSession(sessionId: string): void {
+    getConnection()
+      .prepare(`UPDATE sessions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE session_id = ?`)
+      .run(sessionId);
+  },
+
   /**
    * Upserts one session row discovered on disk by a provider synchronizer.
    *

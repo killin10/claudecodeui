@@ -4,17 +4,25 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { acpChatDb, closeConnection, getConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
 import {
   broadcastSessionUpserted,
   broadcastSessionUpsertedBatch,
 } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
+import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
+import { runDetachedChatTurn } from '@/modules/websocket/services/chat-websocket.service.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { createNormalizedMessage } from '@/shared/index.js';
 
 class FakeConnection {
   readyState = 1; // WS_OPEN_STATE
+  userId?: number;
   frames: Array<Record<string, unknown>> = [];
+
+  constructor(userId?: number) {
+    this.userId = userId;
+  }
 
   send(data: string): void {
     this.frames.push(JSON.parse(data) as Record<string, unknown>);
@@ -195,5 +203,71 @@ test('archive and permanent delete announce removals with the remaining project 
     assert.deepEqual(connection.frames.map(frame => [frame.kind, frame.sessionId, frame.projectTotal]), [
       ['session_removed', 'remove-a', 1], ['session_removed', 'remove-b', 0],
     ]);
+  });
+});
+
+test('resuming an Antigravity turn updates activity and announces session_upserted only to its owner', async () => {
+  await withIsolatedDatabase(async () => {
+    chatRunRegistry.clearAll();
+    const alice = Number(userDb.createUser('alice', 'hash').id);
+    const bob = Number(userDb.createUser('bob', 'hash').id);
+    sessionsDb.createAppSession('agy-active', 'antigravity', '/workspace/demo', 'Active agy');
+    sessionsDb.assignOwner('agy-active', alice);
+    sessionsDb.assignProviderSessionId('agy-active', 'native-agy-1');
+    getConnection().prepare('UPDATE sessions SET updated_at = ? WHERE session_id = ?')
+      .run('2026-07-18T09:00:00.000Z', 'agy-active');
+
+    const aliceSocket = new FakeConnection(alice);
+    const bobSocket = new FakeConnection(bob);
+    connectedClients.add(aliceSocket as never);
+    connectedClients.add(bobSocket as never);
+
+    let sawMidTurnBroadcast = false;
+    const waitForUpserts = async (count: number) => {
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const upserts = aliceSocket.frames.filter(frame => frame.kind === 'session_upserted' && frame.sessionId === 'agy-active');
+        if (upserts.length >= count) return upserts;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      return aliceSocket.frames.filter(frame => frame.kind === 'session_upserted' && frame.sessionId === 'agy-active');
+    };
+    const result = await runDetachedChatTurn(
+      { sessionId: 'agy-active', userId: alice, content: 'continue work' },
+      {
+        runtime: {
+          hasRuntime: () => true,
+          async run(_provider, _command, options) {
+            const upserts = await waitForUpserts(1);
+            sawMidTurnBroadcast = upserts.some(
+              frame => String((frame.session as { lastActivity?: string })?.lastActivity ?? '') > '2026-07-18T09:00:00.000Z',
+            );
+            acpChatDb.save(createNormalizedMessage({
+              id: 'agy-reply-1',
+              sessionId: String(options.sessionId),
+              provider: 'antigravity',
+              kind: 'text',
+              role: 'assistant',
+              content: 'done',
+            }));
+          },
+          abort: async () => false,
+          stopBackgroundTask: async () => false,
+          steer: async () => false,
+          hasBackgroundWork: () => false,
+          resolveToolApproval: () => {},
+          getPendingApprovalsForSession: () => [],
+          askSideQuestion: async () => ({ status: 'error', error: 'unused', answer: '' }),
+        },
+      },
+    );
+    const upserts = await waitForUpserts(2);
+
+    assert.equal(result.started, true);
+    assert.equal(result.error, null);
+    assert.equal(sawMidTurnBroadcast, true);
+    assert.ok(upserts.length >= 2);
+    assert.ok(String(sessionsDb.getSessionById('agy-active')?.updated_at) > '2026-07-18T09:00:00.000Z');
+    assert.deepEqual(bobSocket.frames, []);
+    chatRunRegistry.clearAll();
   });
 });

@@ -49,7 +49,6 @@ export const acpChatDb = {
       if (!db.prepare('DELETE FROM acp_terminal_checkpoints WHERE session_id = ? AND native_id = ?')
         .run(sessionId, nativeId).changes) return;
       for (const message of messages) this.save(message);
-      if (messages.length) db.prepare('UPDATE sessions SET updated_at = CURRENT_TIMESTAMP WHERE session_id = ?').run(sessionId);
     })();
   },
   saveUsage(sessionId: string, used: number, total: number) {
@@ -58,9 +57,13 @@ export const acpChatDb = {
       .run(sessionId, used, total);
   },
   save(message: NormalizedMessage) {
-    getConnection().prepare(`INSERT INTO acp_chat_messages(session_id, message_id, message) VALUES (?, ?, ?)
+    const db = getConnection();
+    db.prepare(`INSERT INTO acp_chat_messages(session_id, message_id, message) VALUES (?, ?, ?)
       ON CONFLICT(session_id, message_id) DO UPDATE SET message = excluded.message`)
       .run(message.sessionId, message.id, JSON.stringify(message));
+    // ACP has no filesystem watcher; keep sessions.updated_at in sync with transcript writes.
+    db.prepare(`UPDATE sessions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE session_id = ?`)
+      .run(message.sessionId);
   },
   async fetchHistory(sessionId: string, { limit = null, offset = 0 }: FetchHistoryOptions = {}) {
     const db = getConnection();

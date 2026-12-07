@@ -8,7 +8,8 @@ import { closeConnection, getConnection } from '@/modules/database/connection.js
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
-import { userDb } from '@/modules/database/index.js';
+import { acpChatDb, userDb } from '@/modules/database/index.js';
+import { createNormalizedMessage } from '@/shared/index.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -319,5 +320,40 @@ test('owner-scoped queries hide other users Antigravity sessions across recent, 
       sessionsDb.getSessionsByProjectPathIncludingArchived(project, alice).map(row => row.session_id).sort(),
       ['alice-agy', 'shared-claude'],
     );
+  });
+});
+
+test('acpChatDb.save and touchSession advance Antigravity updated_at ahead of newer sessions', async () => {
+  await withIsolatedDatabase(() => {
+    const project = '/workspace/agy-ordering';
+    const alice = Number(userDb.createUser('alice', 'hash').id);
+    sessionsDb.createAppSession('agy-old', 'antigravity', project, 'Old agy');
+    sessionsDb.assignOwner('agy-old', alice);
+    sessionsDb.createSession('claude-mid', 'claude', project, 'Mid claude', '2026-07-18T10:00:00.000Z', '2026-07-18T10:00:00.000Z');
+    getConnection().prepare('UPDATE sessions SET updated_at = ? WHERE session_id = ?')
+      .run('2026-07-18T09:00:00.000Z', 'agy-old');
+
+    assert.deepEqual(
+      sessionsDb.getRecentSessionsPage(10, 0, alice).sessions.map(row => row.session_id),
+      ['claude-mid', 'agy-old'],
+    );
+
+    acpChatDb.save(createNormalizedMessage({
+      id: 'msg-1', sessionId: 'agy-old', provider: 'antigravity', kind: 'text', role: 'user', content: 'follow up',
+    }));
+
+    assert.deepEqual(
+      sessionsDb.getRecentSessionsPage(10, 0, alice).sessions.map(row => row.session_id),
+      ['agy-old', 'claude-mid'],
+    );
+    assert.deepEqual(
+      sessionsDb.getSessionsByProjectPathPage(project, 10, 0, alice).map(row => row.session_id),
+      ['agy-old', 'claude-mid'],
+    );
+
+    getConnection().prepare('UPDATE sessions SET updated_at = ? WHERE session_id = ?')
+      .run('2026-07-18T08:00:00.000Z', 'agy-old');
+    sessionsDb.touchSession('agy-old');
+    assert.equal(sessionsDb.getRecentSessionsPage(10, 0, alice).sessions[0]?.session_id, 'agy-old');
   });
 });

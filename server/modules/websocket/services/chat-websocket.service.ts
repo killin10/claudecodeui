@@ -12,6 +12,7 @@ import {
   sideQuestionsService,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
+import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import {
   getGlobalImageAssetsDir,
@@ -335,6 +336,13 @@ async function dispatchRun(
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
     if (!chatRunRegistry.isAcceptingRuns()) return { started: false, error: 'Server is restarting.', reason: 'restarting' };
+    if (provider === 'antigravity') {
+      // Antigravity has no filesystem watcher; bump activity and announce at turn start so active chats sort to the top immediately.
+      sessionsDb.touchSession(sessionId);
+      void broadcastSessionUpserted(sessionId).catch((error) => {
+        console.error('[Chat] Failed to broadcast Antigravity session start', { sessionId, error });
+      });
+    }
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
@@ -346,6 +354,11 @@ async function dispatchRun(
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
     if (!chatRunRegistry.isUserCancelling(run)) chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    if (provider === 'antigravity') {
+      void broadcastSessionUpserted(sessionId).catch((error) => {
+        console.error('[Chat] Failed to broadcast Antigravity session activity', { sessionId, error });
+      });
+    }
   }
 
   return { started: true, error: failure };
