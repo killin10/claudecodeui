@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { AssistantExecutionContext } from '@/modules/personal-agent';
-import { useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
+import { resolveOpenCodeSessionMode, useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
 import { api } from '@/shared/api';
 import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, ProviderCapabilities, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
 import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
@@ -717,20 +717,27 @@ export function useChatProviderState({
     }
     return '';
   });
-  const { permissionModeExplicit: openCodePermissionModeExplicit, markExplicit } = useOpenCodeAgentMode(
-    provider, selectedSessionId ?? undefined, setPermissionMode, getPermissionModesForProvider(provider), sessionSavedMode, permissionScope,
-  );
+  const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, selectedSessionId ?? undefined);
+  const hasExplicitScopeChoice = explicitPermissionChoice?.scope === permissionScope;
+  const openCodePermissionModeExplicit = provider === 'opencode' && hasExplicitScopeChoice;
   const useConfiguredOpenCodeMode = provider === 'opencode' && !composerSession
     && !activeProjectSelection?.permissionMode && configuredMode === permissionMode;
   const permissionModeExplicit = provider === 'codex'
-    ? explicitPermissionChoice?.scope === permissionScope
+    ? hasExplicitScopeChoice
     : openCodePermissionModeExplicit || useConfiguredOpenCodeMode;
 
   useEffect(() => {
-    // Native OpenCode agent state owns passive resume; a later row load must
-    // not reset its plan mode while the user has made no explicit selection.
-    if (openCodePermissionModeExplicit || (provider === 'opencode' && selectedSessionId)) return;
     const validModes = getPermissionModesForProvider(provider);
+    if (provider === 'opencode' && selectedSessionId) {
+      // Native OpenCode agent state owns passive resume; an explicit user pick
+      // for this scope takes precedence over any late native read or row reload.
+      if (hasExplicitScopeChoice && explicitPermissionChoice) {
+        setPermissionMode(explicitPermissionChoice.mode);
+        return;
+      }
+      setPermissionMode(resolveOpenCodeSessionMode(sessionSavedMode, openCodeNativeAgent, validModes));
+      return;
+    }
     // Fall back to the last mode picked for this provider: a brand-new chat
     // only receives its session id after the first send, so without this the
     // mode chosen beforehand would snap back to the default as soon as the
@@ -742,7 +749,8 @@ export function useChatProviderState({
     setPermissionMode(savedMode ?? getDefaultPermissionModeForProvider(provider));
   }, [
     explicitPermissionChoice,
-    openCodePermissionModeExplicit,
+    hasExplicitScopeChoice,
+    openCodeNativeAgent,
     selectedSessionId,
     provider,
     sessionSavedMode,
@@ -761,8 +769,7 @@ export function useChatProviderState({
       assistant.updateDefaults({ permissionMode: nextMode });
       return;
     }
-    markExplicit();
-    if (provider === 'codex' || (provider === 'antigravity' && !composerSessionRef.current)) {
+    if (provider === 'codex' || provider === 'opencode' || (provider === 'antigravity' && !composerSessionRef.current)) {
       setExplicitPermissionChoice({ scope: permissionScope, mode: nextMode });
     }
     // A new chat that already has its id but no selected session yet records
@@ -840,7 +847,7 @@ export function useChatProviderState({
           if (permissionPickRef.current.get(target.sessionId) === pick) permissionPickRef.current.delete(target.sessionId);
         }),
     );
-  }, [assistant, clearProjectSelectionField, isComposerTarget, provider, trackSessionSave, markExplicit, permissionScope]);
+  }, [assistant, clearProjectSelectionField, isComposerTarget, provider, trackSessionSave, permissionScope]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(provider);

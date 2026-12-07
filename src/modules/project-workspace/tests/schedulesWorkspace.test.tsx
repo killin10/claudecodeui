@@ -27,6 +27,7 @@ vi.mock('@/shared/context/SessionProtectionContext', () => ({
 }));
 vi.mock('@/modules/command-palette', () => ({
   PaletteOpsProvider: Pass,
+  usePaletteOps: () => ({ openFileInEditor: () => {} }),
   usePaletteOpsRegister: () => {},
 }));
 vi.mock('@/shared/hooks/useDeviceSettings', () => ({

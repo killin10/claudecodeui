@@ -229,6 +229,23 @@ export const chatRunRegistry = {
   /** Server lifecycle gates every shared chat entrypoint during startup/shutdown. */
   setAcceptingRuns(value: boolean): void { acceptingRuns = value; },
   isAcceptingRuns(): boolean { return acceptingRuns; },
+  /** Runs an async abort operation while flagging the run as user-cancelling so restart recovery and fallback completion ignore it. */
+  async withUserCancellation<T>(run: ChatRun, operation: () => Promise<T>): Promise<T> {
+    run.userCancelling = true;
+    try {
+      return await operation();
+    } finally {
+      run.userCancelling = false;
+    }
+  },
+  /** Reports whether an explicit user cancellation is currently awaiting provider acknowledgement. */
+  isUserCancelling(run: ChatRun): boolean {
+    return run.userCancelling;
+  },
+  /** Returns the terminal `complete` event buffered on a run, if any, without exposing the internal event array. */
+  findCompleteEvent(run: ChatRun | null | undefined): NormalizedMessage | undefined {
+    return run?.events.find((event) => event.kind === 'complete');
+  },
   /** Shutdown saves running main turns unless the user already requested a stop. */
   saveRestartCandidates(): ChatRun[] {
     acceptingRuns = false;

@@ -48,7 +48,11 @@ export function createSessionControlRouter(dispatcher = submissionDispatcher) {
     res.json(await sessionControlService.list(user(res), input));
   }));
   router.post('/sessions', asyncHandler(async (req, res) => {
-    res.status(201).json(await sessionControlService.create(user(res), body(req, ['provider', 'projectPath', 'model', 'effort', 'title', 'permissionMode', 'clientToken'])));
+    const input = body(req, ['provider', 'projectPath', 'model', 'effort', 'title', 'permissionMode', 'clientToken']);
+    if (input.permissionMode !== undefined && !['default', 'auto', 'plan', 'accept-edits', 'bypass-permissions'].includes(String(input.permissionMode))) {
+      invalid('permissionMode must be one of: default, auto, plan, accept-edits, bypass-permissions.');
+    }
+    res.status(201).json(await sessionControlService.create(user(res), input));
   }));
   router.get('/sessions/:sessionId', asyncHandler(async (req, res) => res.json(await sessionControlService.show(user(res), id(req)))));
   router.post('/sessions/:sessionId/messages', asyncHandler(async (req, res) => {

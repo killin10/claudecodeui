@@ -39,7 +39,7 @@ export async function ensureBindingSession(owner: number, id: string) {
     model: binding.model || undefined,
     projectPath: binding.directory,
     title,
-    permissionMode: sessionControlService.permissionOption(binding.permissionMode),
+    permissionMode: binding.permissionMode,
     clientToken: token,
   }, bind);
   if (previousTitle !== undefined) bind(created.sessionId);
@@ -142,7 +142,7 @@ export function resumeAssistantRun(session: string, instruction: string) {
   const next = sessionControlService.enqueue(owner, session, instruction, {
     model: run.model,
     effort: run.effort,
-    permissionMode: sessionControlService.permissionOption(run.permissionMode),
+    permissionMode: run.permissionMode,
   });
   // Interactive main sessions supply input as native context, so include the instruction there too.
   db.prepare("UPDATE agent_runs SET submission=?, capability=?, input=json_set(input,'$.restartInstruction',?) WHERE id=?")
@@ -250,7 +250,7 @@ export async function runAssistantChat(
   } finally {
     tracker.finish(
       { started: true, error: null },
-      live?.events.find((event) => event.kind === 'complete'),
+      chatRunRegistry.findCompleteEvent(live),
     );
   }
 }

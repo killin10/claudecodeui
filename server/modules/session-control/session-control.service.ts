@@ -14,6 +14,13 @@ type SubmissionAcknowledgement = Pick<SessionSubmission, 'submissionId' | 'sessi
 const PROVIDERS = ['claude', 'codex', 'opencode', 'cursor', 'antigravity'] as const;
 
 const MODES: Record<string, string> = { default: 'default', auto: 'auto', plan: 'plan', 'accept-edits': 'acceptEdits', 'bypass-permissions': 'bypassPermissions' };
+const NATIVE_MODES = new Set(Object.values(MODES));
+
+function resolveNativeMode(mode: string): string | undefined {
+  if (Object.hasOwn(MODES, mode)) return MODES[mode];
+  if (NATIVE_MODES.has(mode)) return mode;
+  return undefined;
+}
 
 function session(id: string) {
   return sessionsDb.getSessionById(id) ?? invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
@@ -96,8 +103,6 @@ function describe(id: string, userId: number, running: Set<string>, row = sessio
 
 /** Session management shared by API routes; execution always uses the chat gateway. */
 export const sessionControlService = {
-  /** Assistant sessions persist native mode names and submit through the public session-control vocabulary. */
-  permissionOption,
   validateModel: validatedModel,
   async list(userId: number, input: Record<string, unknown>) {
     const filter = {
@@ -139,9 +144,10 @@ export const sessionControlService = {
     const title = stringField(input.title, 'title');
     const requestedModel = stringField(input.model, 'model');
     const effort = stringField(input.effort, 'effort')?.trim();
-    const mode = input.permissionMode === undefined ? undefined : enumField(input.permissionMode, 'permissionMode', Object.keys(MODES));
+    const allowedModes = [...new Set([...Object.keys(MODES), ...NATIVE_MODES])];
+    const mode = input.permissionMode === undefined ? undefined : enumField(input.permissionMode, 'permissionMode', allowedModes);
     const token = stringField(input.clientToken, 'clientToken');
-    const request = { provider, projectPath: path.resolve(projectPath), title, model: requestedModel, effort, permissionMode: mode };
+    const request = { provider, projectPath: path.resolve(projectPath), title, model: requestedModel, effort, permissionMode: mode ? permissionOption(resolveNativeMode(mode)!) : undefined };
     // Check receipts before filesystem/catalog probes: retries must retain the original result even after deletion.
     const saved = token ? sessionControlDb.receipt(userId, 'create', token) : undefined;
     if (saved) {
@@ -154,7 +160,7 @@ export const sessionControlService = {
       invalid('Provider runtime is unavailable.');
     }
     const model = await validatedModel(provider, projectPath, requestedModel, effort);
-    const nativeMode = mode ? MODES[mode] : permission(userId, provider);
+    const nativeMode = mode ? resolveNativeMode(mode)! : permission(userId, provider);
     if (!providerCapabilitiesService.getProviderCapabilities(provider).permissionModes.includes(nativeMode)) {
       invalid('Permission mode is not supported by the provider.');
     }
@@ -221,7 +227,7 @@ export const sessionControlService = {
     const now = new Date().toISOString();
     const model = overrides.model ?? row.model;
     const effort = overrides.effort ?? (model === row.model ? row.effort : null);
-    const mode = overrides.permissionMode ? MODES[overrides.permissionMode] : permission(userId, row.provider as LLMProvider, id);
+    const mode = overrides.permissionMode ? resolveNativeMode(overrides.permissionMode) : permission(userId, row.provider as LLMProvider, id);
     if (!mode) invalid('Unsupported permission mode.');
     const submission: SessionSubmission = {
       submissionId: randomUUID(), sessionId: id, userId, content,
@@ -236,7 +242,8 @@ export const sessionControlService = {
     const row = session(id);
     if (row.isArchived) invalid('Restore the archived session first.', 'SESSION_ARCHIVED', 409);
     const provider = row.provider as LLMProvider;
-    if (permissionMode && !providerCapabilitiesService.getProviderCapabilities(provider).permissionModes.includes(MODES[permissionMode])) {
+    const nativeMode = permissionMode ? resolveNativeMode(permissionMode) : undefined;
+    if (permissionMode && (!nativeMode || !providerCapabilitiesService.getProviderCapabilities(provider).permissionModes.includes(nativeMode))) {
       invalid('Permission mode is not supported by the provider.');
     }
     if (model) {

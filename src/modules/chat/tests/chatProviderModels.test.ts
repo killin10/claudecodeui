@@ -198,7 +198,7 @@ test('late capability hydration preserves native plan state and explicit mode ch
   await act(async () => finishCapabilities(await okJson({ success: true, data: { providers: [{
     provider: 'opencode', permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'], defaultPermissionMode: 'default',
   }] } })));
-  await waitFor(() => assert.equal(mocks.agent.mock.calls.length, 2));
+  assert.equal(mocks.agent.mock.calls.length, 1);
   assert.equal(view.result.current.permissionMode, 'plan');
   act(() => view.result.current.selectPermissionMode('default'));
   assert.equal(view.result.current.permissionMode, 'default');

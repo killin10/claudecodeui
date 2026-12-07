@@ -337,7 +337,7 @@ async function dispatchRun(
     // "processing" forever on every connected client. Scoped to THIS run —
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
-    if (!run.userCancelling) chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    if (!chatRunRegistry.isUserCancelling(run)) chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
   }
 
   return { started: true, error: failure };
@@ -701,15 +701,14 @@ async function handleChatAbort(
     return;
   }
 
-  run.userCancelling = true;
   let success: boolean;
   try {
-    success = await dependencies.runtime.abort(run.provider, sessionId);
+    success = await chatRunRegistry.withUserCancellation(run, () =>
+      dependencies.runtime.abort(run.provider, sessionId),
+    );
   } catch (error) {
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1, aborted: true });
     throw error;
-  } finally {
-    run.userCancelling = false;
   }
 
   // Scoped to the run that was stopped: a stop can take a round trip, and a
@@ -937,15 +936,14 @@ export async function runDetachedChatTurn(
     // interrupted run end before this turn's stream begins. The interrupted
     // run's own dispatch settles later through completeRunIfCurrent, which is
     // scoped to that run and cannot touch the one started here.
-    activeRun.userCancelling = true;
     let aborted: boolean;
     try {
-      aborted = await dependencies.runtime.abort(activeRun.provider, input.sessionId);
+      aborted = await chatRunRegistry.withUserCancellation(activeRun, () =>
+        dependencies.runtime.abort(activeRun.provider, input.sessionId),
+      );
     } catch (error) {
       chatRunRegistry.completeRunIfCurrent(activeRun, { exitCode: 1, aborted: true });
       throw error;
-    } finally {
-      activeRun.userCancelling = false;
     }
     chatRunRegistry.completeRunIfCurrent(activeRun, {
       exitCode: aborted ? 0 : 1,

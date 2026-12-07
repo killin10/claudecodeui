@@ -97,7 +97,7 @@ async function submit(run: AgentRun) {
     const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
       model: run.model || undefined,
       effort: run.effort,
-      permissionMode: sessionControlService.permissionOption(run.permissionMode),
+      permissionMode: run.permissionMode,
     });
     db().prepare('UPDATE agent_runs SET submission=? WHERE id=?').run(ack.submissionId, run.id);
   })();

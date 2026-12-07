@@ -47,7 +47,7 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
         resultTracker.cancel();
         return;
       }
-      const gatewayComplete = owned.get(row.submissionId)?.events.find((event) => event.kind === 'complete');
+      const gatewayComplete = chatRunRegistry.findCompleteEvent(owned.get(row.submissionId));
       resultTracker.finish(result, gatewayComplete);
     } catch (error) {
       resultTracker.fail(error instanceof Error ? error.message : String(error));
@@ -116,14 +116,12 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
         }
         const pending = cancellations.get(submissionId) ?? Promise.resolve().then(() => runtime.abort(run.provider, sessionId));
         cancellations.set(submissionId, pending);
-        run.userCancelling = true;
         let aborted: boolean;
         try {
-          aborted = await pending;
+          aborted = await chatRunRegistry.withUserCancellation(run, () => pending);
         }
         finally {
           cancellations.delete(submissionId);
-          run.userCancelling = false;
         }
         if (!aborted) {
           invalid('Provider did not acknowledge cancellation.', 'CANCEL_FAILED', 409);

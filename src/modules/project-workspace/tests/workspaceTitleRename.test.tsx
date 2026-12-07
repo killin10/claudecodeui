@@ -26,6 +26,11 @@ vi.mock('@/modules/plugins', () => ({
   usePlugins: () => ({ plugins: [] }),
 }));
 
+vi.mock('@/modules/personal-agent', async () => {
+  const { createContext } = await import('react');
+  return { AssistantExecutionContext: createContext(undefined) };
+});
+
 vi.mock('@/shared/ui', () => ({
   LLMProviderLogo: () => null,
 }));
