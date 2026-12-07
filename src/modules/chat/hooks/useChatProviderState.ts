@@ -1,13 +1,20 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { AssistantExecutionContext } from '@/modules/personal-agent';
-import { resolveOpenCodeSessionMode, useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
+import { useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
+import {
+  isPermissionModeExplicit,
+  readProviderConfiguredPermissionMode,
+  resolveEffectivePermissionMode,
+  shouldTrackExplicitPermissionChoice,
+  supportsLastPermissionModeFallback,
+} from '@/modules/chat/utils/providerPermissionPolicy';
 import { api } from '@/shared/api';
 import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, ProviderCapabilities, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
 import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
 import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
-import { readUserPreference, subscribeToUserPreferences } from '@/shared/userSettings';
+import { subscribeToUserPreferences } from '@/shared/userSettings';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -153,7 +160,7 @@ export function useChatProviderState({
   newSessionTrigger,
   currentSessionId = null,
 }: UseChatProviderStateArgs) {
-  const assistant = useContext(AssistantExecutionContext);
+  const assistant = useContext(ChatHostExtensionContext)?.execution;
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
   // Preserve an explicit draft choice through preference/capability hydration,
   // without treating another conversation's last choice as this one's default.
@@ -690,45 +697,39 @@ export function useChatProviderState({
     ? (activeSessionSelection?.permissionMode ?? localStorage.getItem(`permissionMode-${selectedSessionId}`))
     : null;
   // An account default can arrive after the draft has opened.
-  const configuredMode = useSyncExternalStore(subscribeToUserPreferences, () => {
-    if (provider === 'codex') {
-      return readUserPreference<{ permissionMode?: string } | null>('codexPermissions', null)?.permissionMode ?? '';
-    }
-    if (provider === 'antigravity' || provider === 'opencode') {
-      return readUserPreference<string>(`${provider}DefaultMode`, '');
-    }
-    return '';
-  });
+  const configuredMode = useSyncExternalStore(
+    subscribeToUserPreferences,
+    () => readProviderConfiguredPermissionMode(provider),
+  );
   const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, selectedSessionId ?? undefined);
   const hasExplicitScopeChoice = explicitPermissionChoice?.scope === permissionScope;
-  const openCodePermissionModeExplicit = provider === 'opencode' && hasExplicitScopeChoice;
-  const useConfiguredOpenCodeMode = provider === 'opencode' && !composerSession
-    && !activeProjectSelection?.permissionMode && configuredMode === permissionMode;
-  const permissionModeExplicit = provider === 'codex'
-    ? hasExplicitScopeChoice
-    : openCodePermissionModeExplicit || useConfiguredOpenCodeMode;
+  const permissionModeExplicit = isPermissionModeExplicit({
+    provider,
+    hasExplicitScopeChoice,
+    hasComposerSession: Boolean(composerSession),
+    hasProjectPermissionMode: Boolean(activeProjectSelection?.permissionMode),
+    configuredMode,
+    permissionMode,
+  });
 
   useEffect(() => {
     const validModes = getPermissionModesForProvider(provider);
-    if (provider === 'opencode' && selectedSessionId) {
-      // Native OpenCode agent state owns passive resume; an explicit user pick
-      // for this scope takes precedence over any late native read or row reload.
-      if (hasExplicitScopeChoice && explicitPermissionChoice) {
-        setPermissionMode(explicitPermissionChoice.mode);
-        return;
-      }
-      setPermissionMode(resolveOpenCodeSessionMode(sessionSavedMode, openCodeNativeAgent, validModes));
-      return;
-    }
-    // Fall back to the last mode picked for this provider: a brand-new chat
-    // only receives its session id after the first send, so without this the
-    // mode chosen beforehand would snap back to the default as soon as the
-    // session id appears.
-    const lastMode = provider === 'codex' ? null : localStorage.getItem(`permissionMode-last-${provider}`);
-    const savedMode = [explicitPermissionChoice?.mode, sessionSavedMode, activeProjectSelection?.permissionMode, configuredMode, lastMode].find(
-      (mode): mode is PermissionMode => Boolean(mode && validModes.includes(mode as PermissionMode)),
-    );
-    setPermissionMode(savedMode ?? getDefaultPermissionModeForProvider(provider));
+    const lastMode = supportsLastPermissionModeFallback(provider)
+      ? localStorage.getItem(`permissionMode-last-${provider}`)
+      : null;
+    setPermissionMode(resolveEffectivePermissionMode({
+      provider,
+      selectedSessionId,
+      validModes,
+      hasExplicitScopeChoice,
+      explicitChoiceMode: explicitPermissionChoice?.mode,
+      sessionSavedMode,
+      openCodeNativeAgent,
+      projectPermissionMode: activeProjectSelection?.permissionMode,
+      configuredMode,
+      lastMode,
+      defaultMode: getDefaultPermissionModeForProvider(provider),
+    }));
   }, [
     explicitPermissionChoice,
     hasExplicitScopeChoice,
@@ -751,7 +752,7 @@ export function useChatProviderState({
       assistant.updateDefaults({ permissionMode: nextMode });
       return;
     }
-    if (provider === 'codex' || provider === 'opencode' || (provider === 'antigravity' && !composerSessionRef.current)) {
+    if (shouldTrackExplicitPermissionChoice(provider, Boolean(composerSessionRef.current))) {
       setExplicitPermissionChoice({ scope: permissionScope, mode: nextMode });
     }
     // A new chat that already has its id but no selected session yet records
@@ -767,7 +768,7 @@ export function useChatProviderState({
     // Persist per provider as well as per session: a brand-new chat has no
     // session id yet, and the per-provider key keeps the choice sticky when
     // the real id arrives (and for future sessions of this provider).
-    if (provider !== 'codex') localStorage.setItem(lastModeKey, nextMode);
+    if (supportsLastPermissionModeFallback(provider)) localStorage.setItem(lastModeKey, nextMode);
     clearProjectSelectionField(provider, 'permissionMode');
     if (!target) {
       return;

@@ -1,0 +1,118 @@
+import { resolveOpenCodeSessionMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
+import type { LLMProvider, PermissionMode } from '@/shared/types';
+import { readUserPreference } from '@/shared/userSettings';
+
+/**
+ * Reads the account-level default permission mode preference for a provider.
+ * Used by `useChatProviderState` inside `useSyncExternalStore`.
+ */
+export function readProviderConfiguredPermissionMode(provider: LLMProvider): string {
+  if (provider === 'codex') {
+    return readUserPreference<{ permissionMode?: string } | null>('codexPermissions', null)?.permissionMode ?? '';
+  }
+  if (provider === 'antigravity' || provider === 'opencode') {
+    return readUserPreference<string>(`${provider}DefaultMode`, '');
+  }
+  return '';
+}
+
+/**
+ * Reports whether picking a permission mode in the composer should record an
+ * explicit scope choice so late reloads or native agent reads do not revert it.
+ */
+export function shouldTrackExplicitPermissionChoice(
+  provider: LLMProvider,
+  hasComposerSession: boolean,
+): boolean {
+  return provider === 'codex' || provider === 'opencode' || (provider === 'antigravity' && !hasComposerSession);
+}
+
+/**
+ * Reports whether the provider falls back to its sticky per-provider localStorage
+ * key when no session/project/account default exists yet.
+ */
+export function supportsLastPermissionModeFallback(provider: LLMProvider): boolean {
+  return provider !== 'codex';
+}
+
+/**
+ * Computes whether the composer's current permission mode should be forwarded as
+ * an explicit override on send (`permissionModeExplicit`).
+ */
+export function isPermissionModeExplicit(input: {
+  provider: LLMProvider;
+  hasExplicitScopeChoice: boolean;
+  hasComposerSession: boolean;
+  hasProjectPermissionMode: boolean;
+  configuredMode: string;
+  permissionMode: PermissionMode;
+}): boolean {
+  const {
+    provider,
+    hasExplicitScopeChoice,
+    hasComposerSession,
+    hasProjectPermissionMode,
+    configuredMode,
+    permissionMode,
+  } = input;
+  if (provider === 'codex') {
+    return hasExplicitScopeChoice;
+  }
+  if (provider === 'opencode') {
+    const useConfiguredMode = !hasComposerSession && !hasProjectPermissionMode && configuredMode === permissionMode;
+    return hasExplicitScopeChoice || useConfiguredMode;
+  }
+  return false;
+}
+
+/**
+ * Pure priority resolver combining explicit user picks, persisted session/project
+ * selections, account defaults, sticky last-mode, and OpenCode native agent state.
+ */
+export function resolveEffectivePermissionMode(input: {
+  provider: LLMProvider;
+  selectedSessionId?: string | null;
+  validModes: readonly PermissionMode[];
+  hasExplicitScopeChoice: boolean;
+  explicitChoiceMode?: PermissionMode;
+  sessionSavedMode?: string | null;
+  openCodeNativeAgent: string | null;
+  projectPermissionMode?: string | null;
+  configuredMode?: string;
+  lastMode?: string | null;
+  defaultMode: PermissionMode;
+}): PermissionMode {
+  const {
+    provider,
+    selectedSessionId,
+    validModes,
+    hasExplicitScopeChoice,
+    explicitChoiceMode,
+    sessionSavedMode,
+    openCodeNativeAgent,
+    projectPermissionMode,
+    configuredMode,
+    lastMode,
+    defaultMode,
+  } = input;
+
+  if (provider === 'opencode' && selectedSessionId) {
+    // Native OpenCode agent state owns passive resume; an explicit user pick
+    // for this scope takes precedence over any late native read or row reload.
+    if (hasExplicitScopeChoice && explicitChoiceMode) {
+      return explicitChoiceMode;
+    }
+    return resolveOpenCodeSessionMode(sessionSavedMode, openCodeNativeAgent, validModes);
+  }
+
+  const effectiveLastMode = supportsLastPermissionModeFallback(provider) ? lastMode : null;
+  const savedMode = [
+    explicitChoiceMode,
+    sessionSavedMode,
+    projectPermissionMode,
+    configuredMode,
+    effectiveLastMode,
+  ].find((mode): mode is PermissionMode => Boolean(mode && validModes.includes(mode as PermissionMode)));
+
+  return savedMode ?? defaultMode;
+}

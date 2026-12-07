@@ -3,12 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
-import {
-  AssistantExecutionContext,
-  AssistantTaskEventCard,
-  replaceAssistantTaskReplyPrefix,
-  useTaskEvents,
-} from '@/modules/personal-agent';
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
@@ -83,7 +78,8 @@ function ChatInterface({
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
   const { t } = useTranslation('chat');
-  const assistant = useContext(AssistantExecutionContext);
+  const hostExtension = useContext(ChatHostExtensionContext);
+  const hostExecution = hostExtension?.execution;
   const processingSessions = useProcessingSessions();
   const {
     markSessionProcessing: onSessionProcessing,
@@ -483,18 +479,18 @@ function ChatInterface({
       .catch((error) => console.error('Error changing the model:', error));
   }, [selectProviderModel]);
   const handleSelectComposerModel = useCallback((model: string) => {
-    if (assistant) return assistant.updateDefaults({ model });
+    if (hostExecution) return hostExecution.updateDefaults({ model });
     pickProviderModel(provider, model);
-  }, [assistant, pickProviderModel, provider]);
+  }, [hostExecution, pickProviderModel, provider]);
 
   const handleSelectComposerEffort = useCallback(async (effort: string) => {
-    if (assistant) return assistant.updateDefaults({ effort: effort === DEFAULT_EFFORT_VALUE ? '' : effort });
+    if (hostExecution) return hostExecution.updateDefaults({ effort: effort === DEFAULT_EFFORT_VALUE ? '' : effort });
     try {
       await selectProviderEffort(provider, effort);
     } catch (error) {
       console.error('Error changing the active session reasoning effort:', error);
     }
-  }, [assistant, provider, selectProviderEffort]);
+  }, [hostExecution, provider, selectProviderEffort]);
 
   // Mirrors ChatComposer's own visibility check so the message pane can
   // reserve enough bottom space to keep the floating status tab from
@@ -504,45 +500,36 @@ function ChatInterface({
   const selectedProviderLabel =
     t(`messageTypes.${provider}`, { defaultValue: provider });
 
-  const events = useTaskEvents();
-  const quoteTaskEvent = useCallback((id: number, title: string) => {
-    setInput((value) => replaceAssistantTaskReplyPrefix(value, id, title));
+  const quoteIntoComposer = useCallback((transform: (current: string) => string) => {
+    setInput(transform);
     textareaRef.current?.focus();
   }, [setInput, textareaRef]);
+  const pendingComposerTransform = hostExtension?.pendingComposerTransform;
+  const onComposerTransformApplied = hostExtension?.onComposerTransformApplied;
   useEffect(() => {
-    const match = /^#assistant-reply-(\d+)$/.exec(window.location.hash);
-    if (!match) return;
-    const event = events.find((item) => item.id === Number(match[1]));
-    if (!event || event.deleted) return;
-    quoteTaskEvent(event.id, event.title);
-    window.history.replaceState(window.history.state, '', '#assistant-event-' + event.id);
-  }, [events, quoteTaskEvent]);
-  const renderAssistantTaskEvent = useCallback((message: ChatMessage) => {
-    const event = message.assistantTaskEvent;
-    if (!event) return null;
-    return (
-      <AssistantTaskEventCard
-        event={event}
-        onFileOpen={onFileOpen ? (filePath) => onFileOpen(filePath) : undefined}
-        onReply={quoteTaskEvent}
-      />
-    );
-  }, [onFileOpen, quoteTaskEvent]);
+    if (!pendingComposerTransform) return;
+    quoteIntoComposer(pendingComposerTransform.apply);
+    onComposerTransformApplied?.(pendingComposerTransform.id);
+  }, [onComposerTransformApplied, pendingComposerTransform, quoteIntoComposer]);
+  const hostRenderTimelineEvent = hostExtension?.renderTimelineEvent;
+  const renderHostTimelineEvent = useCallback((message: ChatMessage) => (
+    hostRenderTimelineEvent ? hostRenderTimelineEvent(message, { onFileOpen, quoteIntoComposer }) : null
+  ), [hostRenderTimelineEvent, onFileOpen, quoteIntoComposer]);
+  const hostTimelineEvents = hostExtension?.timelineEvents;
   const timeline = useMemo(() => {
-    if (!events.length) return visibleMessages;
+    if (!hostTimelineEvents?.length) return visibleMessages;
     const rows: ChatMessage[] = [];
     let index = 0;
-    const pushEvent = () => {
-      const event = events[index++];
-      rows.push({ type: 'assistant', timestamp: event.time, content: event.body, model: event.model ?? undefined, assistantTaskEvent: event });
-    };
     for (const message of visibleMessages) {
-      while (index < events.length && events[index].time <= new Date(message.timestamp).getTime()) pushEvent();
+      const messageTime = new Date(message.timestamp).getTime();
+      while (index < hostTimelineEvents.length && new Date(hostTimelineEvents[index].timestamp).getTime() <= messageTime) {
+        rows.push(hostTimelineEvents[index++]);
+      }
       rows.push(message);
     }
-    while (index < events.length) pushEvent();
+    while (index < hostTimelineEvents.length) rows.push(hostTimelineEvents[index++]);
     return rows;
-  }, [events, visibleMessages]);
+  }, [hostTimelineEvents, visibleMessages]);
 
   if (!selectedProject) {
     return (
@@ -621,7 +608,7 @@ function ChatInterface({
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsMessageForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
-              renderTaskEvent={assistant ? renderAssistantTaskEvent : undefined}
+              renderTaskEvent={hostRenderTimelineEvent ? renderHostTimelineEvent : undefined}
             />
           </TranscriptSessionContext.Provider>
         </MarkdownWorkspaceContext.Provider>

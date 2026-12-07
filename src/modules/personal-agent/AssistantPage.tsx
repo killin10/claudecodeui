@@ -1,15 +1,22 @@
 import { useTranslation } from 'react-i18next';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ContextType, ReactNode } from 'react';
 import { NavLink, Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import { Activity, AlertCircle, ArrowLeft, Bot, CheckCircle2, ChevronRight, CircleAlert, Clock, FileText, History, ListChecks, MessageCircle, PauseCircle, Settings2, Square } from 'lucide-react';
 
+import { ChatHostExtensionContext, type ChatHostExtension } from '@/modules/chat';
 import { api, readPersonalAgentJson } from '@/shared/api';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
+import type { ChatMessage } from '@/shared/types';
 import { copyTextToClipboard, createClientToken } from '@/shared/utils';
 import { AssistantSettings, ExecutionSelect } from '@/modules/personal-agent/AssistantSettings';
+import {
+  AssistantTaskEventCard,
+  replaceAssistantTaskReplyPrefix,
+} from '@/modules/personal-agent/AssistantTaskEventCard';
 import { AssistantExecutionContext } from '@/modules/personal-agent/context/AssistantExecutionContext';
+import { useTaskEvents } from '@/modules/personal-agent/hooks/useTaskEvents';
 import { assistantProviders } from '@shared/personal-agent';
 import type {
   AgentDetail,
@@ -295,6 +302,69 @@ export type AssistantSessionShellState = {
   retry: () => void;
 };
 
+function AssistantChatHostBridge({
+  execution,
+  children,
+}: {
+  execution?: ContextType<typeof AssistantExecutionContext>;
+  children: ReactNode;
+}) {
+  const { hash } = useLocation();
+  const events = useTaskEvents();
+  const timelineEvents = useMemo<ChatMessage[]>(
+    () =>
+      events.map((event) => ({
+        type: 'assistant',
+        timestamp: event.time,
+        content: event.body,
+        model: event.model ?? undefined,
+        assistantTaskEvent: event,
+      })),
+    [events],
+  );
+  const pendingComposerTransform = useMemo(() => {
+    const activeHash = hash || window.location.hash;
+    const match = /^#assistant-reply-(\d+)$/.exec(activeHash);
+    if (!match) return null;
+    const event = events.find((item) => item.id === Number(match[1]));
+    if (!event || event.deleted) return null;
+    return {
+      id: String(event.id),
+      apply: (value: string) => replaceAssistantTaskReplyPrefix(value, event.id, event.title),
+    };
+  }, [events, hash]);
+  const onComposerTransformApplied = useCallback((id: string) => {
+    window.history.replaceState(window.history.state, '', '#assistant-event-' + id);
+  }, []);
+  const renderTimelineEvent = useCallback<NonNullable<ChatHostExtension['renderTimelineEvent']>>(
+    (message, { onFileOpen, quoteIntoComposer }) => {
+      const event = message.assistantTaskEvent;
+      if (!event) return null;
+      return (
+        <AssistantTaskEventCard
+          event={event}
+          onFileOpen={onFileOpen ? (filePath) => onFileOpen(filePath) : undefined}
+          onReply={(eventId, title) =>
+            quoteIntoComposer((value) => replaceAssistantTaskReplyPrefix(value, eventId, title))
+          }
+        />
+      );
+    },
+    [],
+  );
+  const extension = useMemo<ChatHostExtension>(
+    () => ({
+      execution,
+      timelineEvents,
+      renderTimelineEvent,
+      pendingComposerTransform,
+      onComposerTransformApplied,
+    }),
+    [execution, onComposerTransformApplied, pendingComposerTransform, renderTimelineEvent, timelineEvents],
+  );
+  return <ChatHostExtensionContext.Provider value={extension}>{children}</ChatHostExtensionContext.Provider>;
+}
+
 /** Keeps navigation visible while the conversation uses the standard workspace and session binding. */
 export function AssistantPage({
   mobileMenu,
@@ -343,7 +413,9 @@ export function AssistantPage({
           <>
             {sessionState.hasSession && (
               <AssistantExecutionContext.Provider value={sessionState.execution}>
-                <div className={ready ? 'h-full' : 'hidden'}>{children}</div>
+                <AssistantChatHostBridge execution={sessionState.execution}>
+                  <div className={ready ? 'h-full' : 'hidden'}>{children}</div>
+                </AssistantChatHostBridge>
               </AssistantExecutionContext.Provider>
             )}
             {!ready && (
