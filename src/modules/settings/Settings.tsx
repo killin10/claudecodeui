@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderLoginModal } from '@/modules/provider-auth';
+import { IS_PLATFORM } from '@/shared/utils';
 import { Button } from '@/shared/ui';
 import SettingsSidebar from '@/modules/settings/SettingsSidebar';
 import AgentsSettingsTab from '@/modules/settings/tabs/agents-settings/AgentsSettingsTab';
@@ -234,7 +235,7 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
                 />
               )}
 
-              {activeTab === 'account' && <AccountSettingsTab />}
+              {!IS_PLATFORM && activeTab === 'account' && <AccountSettingsTab />}
               {activeTab === 'git' && <GitSettingsTab />}
 
               {activeTab === 'agents' && (

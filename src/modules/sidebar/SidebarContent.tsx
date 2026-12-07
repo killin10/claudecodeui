@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { Activity, Archive, Folder, MessageSquare, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { useMemo } from 'react';
 import type { TFunction } from 'i18next';
 
 import { useSidebarScrollAnchor } from '@/modules/sidebar/hooks/useSidebarScrollAnchor';
@@ -179,7 +180,18 @@ export default function SidebarContent({
   projectListProps,
   t,
 }: SidebarContentProps) {
-  const scrollRef = useSidebarScrollAnchor(`${searchMode}:${searchFilter}`);
+  const scrollAnchorRevision = useMemo(
+    () => ({
+      projects,
+      recentConversations,
+      archivedProjects,
+      archivedSessions,
+      conversationResults,
+      isLoading,
+    }),
+    [archivedProjects, archivedSessions, conversationResults, isLoading, projects, recentConversations],
+  );
+  const scrollRef = useSidebarScrollAnchor(`${searchMode}:${searchFilter}`, scrollAnchorRevision);
   const showConversationSearch = searchMode === 'conversations' && searchFilter.trim().length >= 2;
   const showPinsAboveLists = (searchMode === 'projects' || searchMode === 'conversations') && !searchFilter.trim();
   const hasSearchResults = Boolean(

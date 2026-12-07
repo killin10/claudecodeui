@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Clock, Plus, RefreshCw, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -28,12 +28,23 @@ const sortTasks = (tasks: Schedule[]): Schedule[] => [...tasks].sort((left, righ
 /** ProjectMainRegion renders schedules in the workspace, retaining the sidebar and global controls. */
 export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
   const { t } = useTranslation('common');
-  const [params] = useSearchParams();
+  const [params, setSearchParams] = useSearchParams();
   const data = useSchedules();
+  // One-shot session preselection from `?sessionId=`; cleared once consumed so later creates start blank.
+  const [initialSessionId, setInitialSessionId] = useState(() => params.get('sessionId') ?? '');
   // An edit snapshots its revision so background refresh cannot silently replace an unsaved draft.
   const [editing, setEditing] = useState<Schedule | 'new' | null>(
     params.get('sessionId') ? 'new' : null,
   );
+  useEffect(() => {
+    const requestedSessionId = params.get('sessionId');
+    if (!requestedSessionId) return;
+    setInitialSessionId(requestedSessionId);
+    setEditing('new');
+    const next = new URLSearchParams(params);
+    next.delete('sessionId');
+    setSearchParams(next, { replace: true });
+  }, [params, setSearchParams]);
   // Keep the editor mounted while its save request is in flight.
   const [editorBusy, setEditorBusy] = useState(false);
   // Selected task controls the history view independently of the editor.
@@ -194,7 +205,10 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
       </div>
 
       <Dialog open={editing !== null} onOpenChange={(open) => {
-        if (!open && !editorBusy) setEditing(null);
+        if (!open && !editorBusy) {
+          setEditing(null);
+          setInitialSessionId('');
+        }
       }}>
         <DialogContent
           aria-label={t(editing === 'new' ? 'schedules.create' : 'schedules.edit')}
@@ -202,13 +216,17 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
         >
           {editing && (
             <ScheduleForm
-              key={editing === 'new' ? 'new' : editing.scheduleId}
+              key={editing === 'new' ? `new:${initialSessionId}` : editing.scheduleId}
               task={editing === 'new' ? null : editing}
-              initialSessionId={params.get('sessionId') ?? ''}
-              onClose={() => setEditing(null)}
+              initialSessionId={editing === 'new' ? initialSessionId : ''}
+              onClose={() => {
+                setEditing(null);
+                setInitialSessionId('');
+              }}
               onBusyChange={setEditorBusy}
               onSaved={() => {
                 setEditing(null);
+                setInitialSessionId('');
                 void data.refresh();
               }}
             />

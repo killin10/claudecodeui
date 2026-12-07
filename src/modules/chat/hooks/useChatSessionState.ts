@@ -704,7 +704,9 @@ export function useChatSessionState({
     });
   }, [lastSeqRef, selectedProject, selectedSession, sendMessage, statusCheckSentAtRef, ws]);
 
+  // Identifies the session whose initial transcript fetch failed so the UI can offer a retry button.
   const [retrySession, setRetrySession] = useState<string | null>(null);
+  // Incremented by manual retry to re-trigger the history loading effect for the active session.
   const [reloadCount, setReloadCount] = useState(0);
   const reloadHistory = useCallback(() => {
     lastLoadedSessionKeyRef.current = null;
@@ -727,7 +729,9 @@ export function useChatSessionState({
   }, [sessionStore]);
 
   const resetForSelection = useRef(resetStreamingState);
-  resetForSelection.current = resetStreamingState;
+  useLayoutEffect(() => {
+    resetForSelection.current = resetStreamingState;
+  }, [resetStreamingState]);
 
   // Main session loading effect — store-based.
   //

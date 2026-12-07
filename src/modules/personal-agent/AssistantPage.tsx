@@ -367,7 +367,11 @@ function AssistantTasks() {
   const subscribe = socket?.subscribe;
   const isConnected = socket?.isConnected ?? false;
   useEffect(() => {
+    // Only reset the loading gate when navigating between list and task detail (or different tasks),
+    // not when WebSocket reconnects in the background.
     setLoaded(false);
+  }, [id]);
+  useEffect(() => {
     void refresh();
     const visible = () => {
       if (!document.hidden) void refresh();

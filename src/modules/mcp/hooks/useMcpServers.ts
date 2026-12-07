@@ -11,7 +11,7 @@ import type {
   SaveMcpServerPayload,
 } from '@/shared/types';
 import type { McpCapabilitiesByProvider } from '@/modules/mcp/hooks/useMcpCapabilities';
-import { getErrorMessage, getProjectPath, getProviderRejection } from '@/modules/mcp/utils/mcpFormatting';
+import { formatProviderRejection, getErrorMessage, getProjectPath, getProviderRejection } from '@/modules/mcp/utils/mcpFormatting';
 
 /** Which half of the MCP page is shown: servers in every provider's user config, or one project's project and local configs. */
 export type McpViewScope = 'user' | 'project';
@@ -220,10 +220,7 @@ export function useMcpServers({ currentProjects, capabilities }: UseMcpServersAr
       } else {
         const rejection = getProviderRejection(provider, server.scope, server.definition.transport, capabilities);
         if (rejection) {
-          throw new Error(t('mcpForm.providers.rejectedTransport', {
-            provider: MCP_PROVIDER_NAMES[provider],
-            transport: server.definition.transport,
-          }));
+          throw new Error(formatProviderRejection(t, rejection, server.scope, server.definition.transport));
         }
         const response = await api.providers.saveMcpServer(provider, {
           ...server.definition,

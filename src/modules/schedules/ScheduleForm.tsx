@@ -103,12 +103,17 @@ export function ScheduleForm({
   const [cron, setCron] = useState(task?.cron ?? buildCron(DEFAULT_CRON_HELPER));
   // The one-time draft is the wall-clock time in the chosen zone, as the picker shows it.
   const [runAtLocal, setRunAtLocal] = useState(task?.runAt ? toZonedInputValue(task.runAt, task.timezone) : '');
+  // Misfire policy stays controlled so toggling recurring/once never loses the user's pick.
+  const [misfirePolicy, setMisfirePolicy] = useState<'skip' | 'latest'>(task?.misfirePolicy ?? 'skip');
+  // Model and permission overrides stay controlled across async catalog loads and provider changes.
+  const [model, setModel] = useState(task?.model ?? '');
+  const [permissionMode, setPermissionMode] = useState(task?.permissionMode ?? '');
   // The target session, so the model and permission pickers can follow its provider.
   const [session, setSession] = useState<ScheduleTargetSession | null>(null);
   // The model catalog of the provider it was read for; a text field stands in until it is known or when it could not be read.
   const [modelCatalog, setModelCatalog] = useState<{ provider: LLMProvider; options: ProviderModelOption[] } | null>(null);
-  // Permission modes the target provider accepts; null until known, when every mode is offered.
-  const [allowedModes, setAllowedModes] = useState<Set<string> | null>(null);
+  // Permission modes tagged by provider so switching sessions never applies another provider's allowlist.
+  const [allowedModes, setAllowedModes] = useState<{ provider: LLMProvider; modes: Set<string> } | null>(null);
 
   const timeZones = useMemo(() => listTimeZones(timezone, task?.timezone ?? ''), [task?.timezone, timezone]);
   const runAtIso = mode === 'once' ? zonedInputValueToIso(runAtLocal, timezone) : null;
@@ -132,18 +137,26 @@ export function ScheduleForm({
     void loadCapabilities().then((capabilities) => {
       if (cancelled) return;
       const modes = capabilities[provider]?.permissionModes;
-      setAllowedModes(modes ? new Set(modes.map((value) => PERMISSION_MODE_ALIASES[value] ?? value)) : null);
+      setAllowedModes(
+        modes
+          ? { provider, modes: new Set(modes.map((value) => PERMISSION_MODE_ALIASES[value] ?? value)) }
+          : null,
+      );
     });
     return () => {
       cancelled = true;
     };
   }, [projectPath, provider]);
 
-  const permissionModes = PERMISSION_MODES.filter((value) => !allowedModes || allowedModes.has(value) || value === task?.permissionMode);
+  const providerAllowedModes = allowedModes && allowedModes.provider === provider ? allowedModes.modes : null;
+  const permissionModes = PERMISSION_MODES.filter(
+    (value) => !providerAllowedModes || providerAllowedModes.has(value) || value === task?.permissionMode || value === permissionMode,
+  );
   const modelOptions = modelCatalog && modelCatalog.provider === provider ? modelCatalog.options : null;
-  // A saved model outside the catalog stays selectable, so an edit never silently drops it.
-  const modelChoices = modelOptions && task?.model && !modelOptions.some((option) => option.value === task.model)
-    ? [{ value: task.model, label: task.model }, ...modelOptions]
+  // A saved or typed model outside the catalog stays selectable, so an edit never silently drops it.
+  const customModelValue = model || task?.model || '';
+  const modelChoices = modelOptions && customModelValue && !modelOptions.some((option) => option.value === customModelValue)
+    ? [{ value: customModelValue, label: customModelValue }, ...modelOptions]
     : modelOptions;
 
   async function save(event: React.FormEvent) {
@@ -166,9 +179,9 @@ export function ScheduleForm({
         cron: mode === 'cron' ? cron : null,
         runAt: mode === 'once' ? runAtIso : null,
         timezone,
-        misfirePolicy: mode === 'cron' ? String(data.get('misfirePolicy') ?? 'skip') : 'skip',
-        model: String(data.get('model') ?? '').trim() || null,
-        permissionMode: String(data.get('permissionMode') ?? '') || null,
+        misfirePolicy: mode === 'cron' ? misfirePolicy : 'skip',
+        model: model.trim() || null,
+        permissionMode: permissionMode || null,
       };
       if (task) {
         await readApiJson(
@@ -306,7 +319,13 @@ export function ScheduleForm({
 
           {mode === 'cron' && (
             <Field id="schedule-misfire" label={t('schedules.misfire')}>
-              <select id="schedule-misfire" name="misfirePolicy" defaultValue={task?.misfirePolicy ?? 'skip'} className={CONTROL_CLASSES}>
+              <select
+                id="schedule-misfire"
+                name="misfirePolicy"
+                value={misfirePolicy}
+                onChange={(event) => setMisfirePolicy(event.target.value === 'latest' ? 'latest' : 'skip')}
+                className={CONTROL_CLASSES}
+              >
                 <option value="skip">{t('schedules.skip')}</option>
                 <option value="latest">{t('schedules.latest')}</option>
               </select>
@@ -323,7 +342,13 @@ export function ScheduleForm({
             <div className="grid gap-3 pt-2 sm:grid-cols-2">
               <Field id="schedule-model" label={t('schedules.model')}>
                 {modelChoices ? (
-                  <select id="schedule-model" name="model" defaultValue={task?.model ?? ''} className={CONTROL_CLASSES}>
+                  <select
+                    id="schedule-model"
+                    name="model"
+                    value={model}
+                    onChange={(event) => setModel(event.target.value)}
+                    className={CONTROL_CLASSES}
+                  >
                     <option value="">{t('schedules.inherit')}</option>
                     {modelChoices.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
@@ -333,14 +358,21 @@ export function ScheduleForm({
                   <Input
                     id="schedule-model"
                     name="model"
-                    defaultValue={task?.model ?? ''}
+                    value={model}
+                    onChange={(event) => setModel(event.target.value)}
                     placeholder={t('schedules.inherit')}
                     className="bg-background"
                   />
                 )}
               </Field>
               <Field id="schedule-permission" label={t('schedules.permission')}>
-                <select id="schedule-permission" name="permissionMode" defaultValue={task?.permissionMode ?? ''} className={CONTROL_CLASSES}>
+                <select
+                  id="schedule-permission"
+                  name="permissionMode"
+                  value={permissionMode}
+                  onChange={(event) => setPermissionMode(event.target.value)}
+                  className={CONTROL_CLASSES}
+                >
                   <option value="">{t('schedules.inherit')}</option>
                   {permissionModes.map((value) => (
                     <option key={value} value={value}>{t(`schedules.modes.${value}`)}</option>

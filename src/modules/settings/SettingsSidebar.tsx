@@ -1,4 +1,4 @@
-import { Bell, Bot, GitBranch, Info, Key, ListChecks, Mic, MonitorPlay, Palette, Puzzle, Server } from 'lucide-react';
+import { Bell, Bot, GitBranch, Info, Key, ListChecks, Mic, MonitorPlay, Palette, Puzzle, Server, User } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn, IS_PLATFORM } from '@/shared/utils';
@@ -17,7 +17,7 @@ type NavItem = {
 };
 
 const NAV_ITEMS: NavItem[] = [
-  ...(!IS_PLATFORM ? [{ id: 'account' as const, labelKey: 'account.title', icon: Key }] : []),
+  ...(!IS_PLATFORM ? [{ id: 'account' as const, labelKey: 'account.title', icon: User }] : []),
   { id: 'agents', labelKey: 'mainTabs.agents', icon: Bot },
   { id: 'mcp', labelKey: 'mainTabs.mcp', icon: Server },
   { id: 'appearance', labelKey: 'mainTabs.appearance', icon: Palette },

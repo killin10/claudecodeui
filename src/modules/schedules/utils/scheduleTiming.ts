@@ -106,16 +106,31 @@ const PART_TYPES = ['year', 'month', 'day', 'hour', 'minute', 'second'] as const
 
 /** Wall-clock parts of an instant in a zone, read from Intl parts so no locale formatting leaks in. */
 const wallClockIn = (date: Date, timezone: string): Record<(typeof PART_TYPES)[number], number> => {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(date);
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  }
+  const parts = formatter.formatToParts(date);
   const read = (type: (typeof PART_TYPES)[number]) => Number(parts.find((part) => part.type === type)?.value ?? '0');
   return { year: read('year'), month: read('month'), day: read('day'), hour: read('hour') % 24, minute: read('minute'), second: read('second') };
 };

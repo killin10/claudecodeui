@@ -131,7 +131,9 @@ export function ScheduleSessionPicker({
       ref={root}
       className="relative"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) {
+          setOpen(false);
+        }
       }}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && open) {

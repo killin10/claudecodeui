@@ -1,3 +1,4 @@
+import { MCP_PROVIDER_NAMES } from '@/shared/constants';
 import type { McpCapabilitiesByProvider } from '@/modules/mcp/hooks/useMcpCapabilities';
 import type {
   KeyValueMap,
@@ -105,6 +106,26 @@ export const getProviderRejection = (
     return { provider, reason: 'transport' };
   }
   return null;
+};
+
+/** Formats a provider capability rejection using the matching scope or transport message. */
+export const formatProviderRejection = (
+  t: (key: string, options?: Record<string, unknown>) => string,
+  rejection: McpProviderRejection,
+  scope: McpScope,
+  transport: McpTransport,
+): string => {
+  const provider = MCP_PROVIDER_NAMES[rejection.provider];
+  if (rejection.reason === 'scope') {
+    return t('mcpForm.providers.rejectedScope', { provider, scope });
+  }
+  if (rejection.reason === 'transport') {
+    return t('mcpForm.providers.rejectedTransport', { provider, transport });
+  }
+  return t('mcpForm.providers.rejectedUnknown', {
+    provider,
+    defaultValue: '{{provider}} capabilities are unavailable',
+  });
 };
 
 /** The provider-native fields at least one of the given providers can persist; the form shows only these. */

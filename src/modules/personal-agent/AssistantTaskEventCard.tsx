@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 
 import { copyTextToClipboard } from '@/shared/utils';
 import type { AgentTaskEvent } from '@shared/personal-agent';
@@ -41,9 +42,9 @@ export function AssistantTaskEventCard({
           {event.title} · {t('assistant:deletedTask')}
         </span>
       ) : (
-        <a href={'/assistant/tasks/' + event.task} className="font-medium text-muted-foreground hover:underline">
+        <Link to={'/assistant/tasks/' + event.task} className="font-medium text-muted-foreground hover:underline">
           {event.title}
-        </a>
+        </Link>
       )}
       <p className="whitespace-pre-wrap break-words">{event.body}</p>
       {event.artifacts.map((artifact) => (
@@ -59,7 +60,7 @@ export function AssistantTaskEventCard({
             </button>
           ) : (
             !event.deleted && (
-              <a href={'/assistant/tasks/' + event.task + '#artifact-' + artifact.id}>{artifact.title}</a>
+              <Link to={'/assistant/tasks/' + event.task + '#artifact-' + artifact.id}>{artifact.title}</Link>
             )
           )}
         </div>

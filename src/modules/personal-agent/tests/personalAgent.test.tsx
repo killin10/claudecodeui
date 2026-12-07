@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { fireEvent, render, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, it, vi } from 'vitest';
 
 import {
@@ -81,11 +82,13 @@ describe('personal-agent UI', () => {
     };
 
     const { getByText, rerender, queryByText } = render(
-      <AssistantTaskEventCard
-        event={activeEvent}
-        onFileOpen={(filePath) => opened.push(filePath)}
-        onReply={(id, title) => replied.push([id, title])}
-      />,
+      <MemoryRouter>
+        <AssistantTaskEventCard
+          event={activeEvent}
+          onFileOpen={(filePath) => opened.push(filePath)}
+          onReply={(id, title) => replied.push([id, title])}
+        />
+      </MemoryRouter>,
     );
 
     fireEvent.click(getByText('Summary'));
@@ -95,11 +98,13 @@ describe('personal-agent UI', () => {
     assert.deepEqual(replied, [[12, 'Weekly Report']]);
 
     rerender(
-      <AssistantTaskEventCard
-        event={{ ...activeEvent, deleted: 1 }}
-        onFileOpen={(filePath) => opened.push(filePath)}
-        onReply={(id, title) => replied.push([id, title])}
-      />,
+      <MemoryRouter>
+        <AssistantTaskEventCard
+          event={{ ...activeEvent, deleted: 1 }}
+          onFileOpen={(filePath) => opened.push(filePath)}
+          onReply={(id, title) => replied.push([id, title])}
+        />
+      </MemoryRouter>,
     );
     assert.equal(queryByText('assistant:reply'), null);
     getByText('Weekly Report · assistant:deletedTask');

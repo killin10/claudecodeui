@@ -16,12 +16,15 @@ export function useOpenCodePermissions(workspacePath: string) {
   // Explicit reload lets the user recover from a concurrent file change.
   const [reloadVersion, setReloadVersion] = useState(0);
 
-  const reload = useCallback(() => {
+  const refreshSnapshot = useCallback((clearSnapshot: boolean) => {
     setStatus('loading');
     setError(null);
-    setSettings(null);
+    if (clearSnapshot) setSettings(null);
     setReloadVersion((value) => value + 1);
   }, []);
+  const reload = useCallback(() => {
+    refreshSnapshot(true);
+  }, [refreshSnapshot]);
   useEffect(() => {
     let cancelled = false;
     void api.providers.opencodeSettingsPermissions(workspacePath || undefined)
@@ -44,7 +47,7 @@ export function useOpenCodePermissions(workspacePath: string) {
     setError(null);
     try {
       await readApiJson(await api.providers.saveOpenCodeSettingsPermissions({ rules, revision: settings.editable.revision }));
-      reload();
+      refreshSnapshot(false);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
       setStatus('ready');

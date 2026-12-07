@@ -1,7 +1,9 @@
 import { useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { FormAnswer, FormInfo } from '@opencode/client';
 
 import type { PermissionPanelProps } from '@/shared/types';
+import { safeHttpUrl } from '@/modules/chat/tools/InteractiveRenderers/urlUtils';
 
 type Field = FormInfo['fields'][number];
 type ControlProps<T extends Field = Field> = {
@@ -13,12 +15,24 @@ type ControlProps<T extends Field = Field> = {
 const INPUT_CLASS = 'w-full rounded border border-border bg-background px-2 py-1.5 text-sm';
 
 function activeAnswer(form: FormInfo, values: FormAnswer): FormAnswer {
-  const answer: FormAnswer = {};
-  for (const field of form.fields) {
-    if (!isActive(field, answer)) continue;
-    const value = values[field.key];
-    if (value === undefined || ((field.type === 'number' || field.type === 'integer') && value === '')) continue;
-    answer[field.key] = field.type === 'number' || field.type === 'integer' ? Number(value) : value;
+  let answer: FormAnswer = {};
+  const maxPasses = Math.max(1, form.fields.length);
+  for (let pass = 0; pass < maxPasses; pass++) {
+    const next: FormAnswer = {};
+    let changed = false;
+    for (const field of form.fields) {
+      if (!isActive(field, answer)) continue;
+      const value = values[field.key];
+      if (value === undefined || ((field.type === 'number' || field.type === 'integer') && value === '')) continue;
+      next[field.key] = field.type === 'number' || field.type === 'integer' ? Number(value) : value;
+    }
+    const prevKeys = Object.keys(answer);
+    const nextKeys = Object.keys(next);
+    if (prevKeys.length !== nextKeys.length || nextKeys.some((key) => answer[key] !== next[key])) {
+      changed = true;
+    }
+    answer = next;
+    if (!changed) break;
   }
   return answer;
 }
@@ -34,6 +48,7 @@ function isActive(field: Field, answer: FormAnswer): boolean {
 }
 
 function MultiselectControl({ field, value, onChange }: ControlProps<Extract<Field, { type: 'multiselect' }>>) {
+  const { t } = useTranslation('chat');
   const selected = Array.isArray(value) ? value : [];
   // Preserve unfinished lines while the submitted answer contains only nonempty values.
   const [customText, setCustomText] = useState(() => selected
@@ -60,23 +75,40 @@ function MultiselectControl({ field, value, onChange }: ControlProps<Extract<Fie
         </label>
       ))}
       {field.custom !== false && (
-        <textarea aria-label={`${field.title || field.key}: additional values`} className={INPUT_CLASS}
-          placeholder="Additional values, one per line" value={customText} onChange={(event) => updateCustom(event.target.value)} />
+        <textarea
+          aria-label={t('opencodeForm.additionalValuesLabel', {
+            field: field.title || field.key,
+            defaultValue: '{{field}}: additional values',
+          })}
+          className={INPUT_CLASS}
+          placeholder={t('opencodeForm.additionalValuesPlaceholder', {
+            defaultValue: 'Additional values, one per line',
+          })}
+          value={customText}
+          onChange={(event) => updateCustom(event.target.value)}
+        />
       )}
       {(field.minItems !== undefined || field.maxItems !== undefined) && (
-        <p className="text-xs text-muted-foreground">Selections: {field.minItems ?? 0}–{field.maxItems ?? '∞'}</p>
+        <p className="text-xs text-muted-foreground">
+          {t('opencodeForm.selectionsRange', {
+            min: field.minItems ?? 0,
+            max: field.maxItems ?? '∞',
+            defaultValue: 'Selections: {{min}}–{{max}}',
+          })}
+        </p>
       )}
     </div>
   );
 }
 
 function StringControl({ field, value, onChange }: ControlProps<Extract<Field, { type: 'string' }>>) {
+  const { t } = useTranslation('chat');
   const listId = useId();
   const label = field.title || field.key;
   if (field.options && field.custom === false) {
     return (
       <select aria-label={label} className={INPUT_CLASS} value={String(value ?? '')} required={field.required} onChange={(event) => onChange(event.target.value)}>
-        <option value="" disabled>Choose…</option>
+        <option value="" disabled>{t('opencodeForm.choose', { defaultValue: 'Choose…' })}</option>
         {field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     );
@@ -94,15 +126,18 @@ function StringControl({ field, value, onChange }: ControlProps<Extract<Field, {
 }
 
 function FormControl({ field, value, onChange }: ControlProps) {
+  const { t } = useTranslation('chat');
   const label = field.title || field.key;
   if (field.type === 'multiselect') return <MultiselectControl field={field} value={value} onChange={onChange} />;
   if (field.type === 'string') return <StringControl field={field} value={value} onChange={onChange} />;
   if (field.type === 'external') {
+    const href = safeHttpUrl(field.url);
     return (
       <div className="space-y-2">
-        {/^https?:\/\//i.test(field.url) && <a href={field.url} target="_blank" rel="noopener noreferrer" className="text-blue-500 underline">{label}</a>}
+        {href && <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-500 underline">{label}</a>}
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={value === true} required onChange={(event) => onChange(event.target.checked)} />Continue
+          <input type="checkbox" checked={value === true} required onChange={(event) => onChange(event.target.checked)} />
+          {t('opencodeForm.continue', { defaultValue: 'Continue' })}
         </label>
       </div>
     );
@@ -111,9 +146,9 @@ function FormControl({ field, value, onChange }: ControlProps) {
     return (
       <select aria-label={label} className={INPUT_CLASS} value={value === undefined ? '' : String(value)} required={field.required}
         onChange={(event) => onChange(event.target.value === 'true')}>
-        <option value="" disabled>Choose…</option>
-        <option value="true">true</option>
-        <option value="false">false</option>
+        <option value="" disabled>{t('opencodeForm.choose', { defaultValue: 'Choose…' })}</option>
+        <option value="true">{t('opencodeForm.true', { defaultValue: 'true' })}</option>
+        <option value="false">{t('opencodeForm.false', { defaultValue: 'false' })}</option>
       </select>
     );
   }
@@ -126,6 +161,7 @@ function FormControl({ field, value, onChange }: ControlProps) {
 
 /** PermissionRequestsBanner delegates V2 forms here to preserve native types, constraints and retryable answers. */
 export function OpenCodeFormPanel({ request, form, onDecision, agentLabel }: PermissionPanelProps & { form: FormInfo }) {
+  const { t } = useTranslation('chat');
   // Answers survive a server validation error because retries retain the request id and mounted panel.
   const [values, setValues] = useState<FormAnswer>(() => {
     const defaults: FormAnswer = {};
@@ -136,20 +172,28 @@ export function OpenCodeFormPanel({ request, form, onDecision, agentLabel }: Per
   });
   const answer = activeAnswer(form, values);
   const context = request.context as { validationError?: string } | undefined;
-  return <form className="space-y-4 rounded-xl border border-border bg-background p-4" onSubmit={(event) => {
-    event.preventDefault();
-    onDecision(request.requestId, { allow: true, updatedInput: { answer } });
-  }}>
-    <p className="font-medium">{agentLabel || 'OpenCode'}: {form.title}</p>
-    {form.fields.filter((field) => isActive(field, answer) && !('hidden' in field && field.hidden)).map((field) => <fieldset key={field.key} className="space-y-1.5">
-      <legend className="text-sm font-medium">{field.title || field.key}{'required' in field && field.required ? ' *' : ''}</legend>
-      {field.description && <p className="text-xs text-muted-foreground">{field.description}</p>}
-      <FormControl field={field} value={values[field.key]} onChange={(value) => setValues((previous) => ({ ...previous, [field.key]: value }))} />
-    </fieldset>)}
-    {context?.validationError && <p role="alert" className="text-sm text-destructive">{context.validationError}</p>}
-    <div className="flex justify-end gap-2">
-      <button type="button" className="rounded border px-3 py-1.5 text-sm" onClick={() => onDecision(request.requestId, { allow: false })}>Dismiss</button>
-      <button type="submit" className="rounded bg-primary px-3 py-1.5 text-sm text-primary-foreground">Submit</button>
-    </div>
-  </form>;
+  return (
+    <form className="space-y-4 rounded-xl border border-border bg-background p-4" onSubmit={(event) => {
+      event.preventDefault();
+      onDecision(request.requestId, { allow: true, updatedInput: { answer } });
+    }}>
+      <p className="font-medium">{agentLabel || 'OpenCode'}: {form.title}</p>
+      {form.fields.filter((field) => isActive(field, answer) && !('hidden' in field && field.hidden)).map((field) => (
+        <fieldset key={field.key} className="space-y-1.5">
+          <legend className="text-sm font-medium">{field.title || field.key}{'required' in field && field.required ? ' *' : ''}</legend>
+          {field.description && <p className="text-xs text-muted-foreground">{field.description}</p>}
+          <FormControl field={field} value={values[field.key]} onChange={(value) => setValues((previous) => ({ ...previous, [field.key]: value }))} />
+        </fieldset>
+      ))}
+      {context?.validationError && <p role="alert" className="text-sm text-destructive">{context.validationError}</p>}
+      <div className="flex justify-end gap-2">
+        <button type="button" className="rounded border px-3 py-1.5 text-sm" onClick={() => onDecision(request.requestId, { allow: false })}>
+          {t('opencodeForm.dismiss', { defaultValue: 'Dismiss' })}
+        </button>
+        <button type="submit" className="rounded bg-primary px-3 py-1.5 text-sm text-primary-foreground">
+          {t('opencodeForm.submit', { defaultValue: 'Submit' })}
+        </button>
+      </div>
+    </form>
+  );
 }

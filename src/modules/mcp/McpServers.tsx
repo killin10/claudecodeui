@@ -7,7 +7,7 @@ import { Badge, Button, LLMProviderLogo, Pill, PillBar } from '@/shared/ui';
 import { MCP_PROVIDER_NAMES, MCP_PROVIDERS } from '@/shared/constants';
 import { useMcpCapabilities } from '@/modules/mcp/hooks/useMcpCapabilities';
 import { getServerKey, useMcpServers } from '@/modules/mcp/hooks/useMcpServers';
-import { getProviderRejection, maskSecret } from '@/modules/mcp/utils/mcpFormatting';
+import { formatProviderRejection, getProviderRejection, maskSecret } from '@/modules/mcp/utils/mcpFormatting';
 import McpServerFormModal from '@/modules/mcp/McpServerFormModal';
 
 type McpServersProps = {
@@ -150,10 +150,13 @@ export default function McpServers({ currentProjects }: McpServersProps) {
     if (presence === 'unsupported') {
       return t('mcpForm.providers.rejectedScope', { provider: MCP_PROVIDER_NAMES[provider], scope: server.scope });
     }
-    if (presence === 'absent' && capabilities) {
+    if (presence === 'absent') {
+      if (!capabilities) {
+        return t('mcpServers.loading', { defaultValue: 'Loading…' });
+      }
       const rejection = getProviderRejection(provider, server.scope, server.definition.transport, capabilities);
       if (rejection) {
-        return t('mcpForm.providers.rejectedTransport', { provider: MCP_PROVIDER_NAMES[provider], transport: server.definition.transport });
+        return formatProviderRejection(t, rejection, server.scope, server.definition.transport);
       }
     }
     // The last copy goes through Delete, which asks first, rather than a chip click.

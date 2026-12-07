@@ -53,10 +53,15 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     }
   }, [retry, t]);
   useEffect(() => {
-    setBinding((previous) =>
-      previous.ready || previous.error ? { ...previous, ready: false, error: '' } : previous,
-    );
-    if (!open) return;
+    if (!open) {
+      setBinding((previous) =>
+        previous.ready || previous.error ? { ...previous, ready: false, error: '' } : previous,
+      );
+      return;
+    }
+    // Keep the live chat mounted during background revalidation (focus / WS sync);
+    // only clear error without flashing a full loading screen if a session is already ready.
+    setBinding((previous) => (previous.error ? { ...previous, error: '' } : previous));
     let current = true;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);

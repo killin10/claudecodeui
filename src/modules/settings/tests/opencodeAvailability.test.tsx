@@ -1,11 +1,15 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 
+import type * as SharedApi from '@/shared/api';
 import { OpenCodeAvailability } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodeAvailability';
 import '@/modules/i18n';
 
 const mocks = vi.hoisted(() => ({ status: vi.fn() }));
-vi.mock('@/shared/api', () => ({ api: { providers: { authStatus: mocks.status } } }));
+vi.mock('@/shared/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof SharedApi>();
+  return { ...actual, api: { ...actual.api, providers: { ...actual.api.providers, authStatus: mocks.status } } };
+});
 const response = (modelCount: number | null, error?: string) => new Response(JSON.stringify({
   success: true, data: { authenticated: false, projectAvailability: { directory: '/fixture', modelCount, error } },
 }));

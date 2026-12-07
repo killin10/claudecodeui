@@ -523,11 +523,14 @@ export function useProjectsState({
       const response = await api.projects();
       if (!response.ok) throw new Error(`Cannot load projects: ${response.status}`);
       const projectData = (await response.json()) as Project[];
-      const expandedData = await Promise.all(projectData.map(async project => {
+      const expandedResults = await Promise.allSettled(projectData.map(async project => {
         const loaded = projectsRef.current.find(row => row.projectId === project.projectId)?.sessions?.length ?? 0;
         return loaded > (project.sessions?.length ?? 0)
           ? { ...project, ...await readProjectPrefix(project.projectId, loaded, () => deltas.length) } : project;
       }));
+      const expandedData = expandedResults.map((result, index) =>
+        result.status === 'fulfilled' ? result.value : projectData[index],
+      );
 
       if (projectsRequestIdRef.current !== requestId) {
         return;

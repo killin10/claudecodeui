@@ -1,21 +1,12 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { PermissionPanelProps,Question } from '@/shared/types';
+import type { PermissionPanelProps, Question } from '@/shared/types';
+import { safeHttpUrl } from '@/modules/chat/tools/InteractiveRenderers/urlUtils';
 
 /** Stable fallback so the memoized handlers below are not invalidated on every
  *  render by a fresh `[]` literal when a request carries no questions. */
 const NO_QUESTIONS: Question[] = [];
-
-function externalActionUrl(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * Whether a request wants its answers as one list of picked labels per
@@ -186,7 +177,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   const isSingle = total === 1;
   const q = questions[currentStep];
   const multi = q.multiSelect || false;
-  const externalUrl = externalActionUrl(q.externalUrl);
+  const externalUrl = safeHttpUrl(q.externalUrl);
   const selected = selections.get(currentStep) || new Set<string>();
   const isOtherOn = otherActive.get(currentStep) || false;
   const isLast = currentStep === total - 1;

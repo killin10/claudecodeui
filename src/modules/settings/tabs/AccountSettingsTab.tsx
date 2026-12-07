@@ -5,12 +5,19 @@ import { useAuth } from '@/modules/auth';
 import { api, ApiRequestError, readApiJson } from '@/shared/api';
 import { Button, Input } from '@/shared/ui';
 
+type PasswordNotice = {
+  key: string;
+  kind: 'error' | 'success';
+};
+
 /** Local account password form in the Settings dialog. */
 export default function AccountSettingsTab() {
   const { t } = useTranslation('settings');
   const { user } = useAuth();
+  // Locks inputs and submit while the password update request is in flight.
   const [pending, setPending] = useState(false);
-  const [notice, setNotice] = useState('');
+  // Displays validation/API error or completion status for the last submission.
+  const [notice, setNotice] = useState<PasswordNotice | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -18,21 +25,24 @@ export default function AccountSettingsTab() {
     const data = new FormData(form);
     const password = String(data.get('newPassword'));
     if (password !== data.get('confirmPassword')) {
-      setNotice('account.mismatch');
+      setNotice({ key: 'account.mismatch', kind: 'error' });
       return;
     }
     setPending(true);
-    setNotice('');
+    setNotice(null);
     try {
       await readApiJson(await api.auth.changePassword(String(data.get('currentPassword')), password));
       form.reset();
-      setNotice('account.passwordChanged');
+      setNotice({ key: 'account.passwordChanged', kind: 'success' });
     } catch (error) {
       const errors: Record<string, string> = {
         AUTH_PASSWORD_LENGTH: 'account.passwordLength',
         AUTH_PASSWORD_INCORRECT: 'account.incorrect',
       };
-      setNotice((error instanceof ApiRequestError && errors[error.code ?? '']) || 'account.passwordFailed');
+      setNotice({
+        key: (error instanceof ApiRequestError && errors[error.code ?? '']) || 'account.passwordFailed',
+        kind: 'error',
+      });
     } finally {
       setPending(false);
     }
@@ -55,7 +65,14 @@ export default function AccountSettingsTab() {
         </label>
       ))}
       <Button type="submit" disabled={pending}>{t('account.changePassword')}</Button>
-      <p role="status" className="text-sm">{notice && t(notice)}</p>
+      {notice && (
+        <p
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={notice.kind === 'error' ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}
+        >
+          {t(notice.key)}
+        </p>
+      )}
     </form>
   );
 }
