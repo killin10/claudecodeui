@@ -14,7 +14,7 @@ import type { SessionSubmission } from '@/shared/types.js';
  * are the only two places a submission's state is written.
  */
 export function transitionSubmission(
-  row: Pick<SessionSubmission, 'submissionId' | 'sessionId'>,
+  row: Pick<SessionSubmission, 'submissionId' | 'sessionId' | 'userId'>,
   from: SessionSubmission['state'][],
   state: SessionSubmission['state'],
   result: unknown = null,
@@ -28,7 +28,7 @@ export function transitionSubmission(
       submissionId: row.submissionId,
       state,
       timestamp: new Date().toISOString(),
-    }));
+    }), row.userId);
   }
   return changed;
 }

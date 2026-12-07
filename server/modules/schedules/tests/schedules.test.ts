@@ -18,6 +18,7 @@ import {
   userDb,
 } from '@/modules/database/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import { connectedClients } from '@/modules/websocket/index.js';
 import {
   createSubmissionDispatcher,
   sessionControlService,
@@ -398,4 +399,20 @@ test('startup clears replies earlier versions stored on schedule runs, leaving o
   assert.deepEqual(sessionControlDb.get(run.submissionId!, user)?.result, []);
   assert.equal(sessionControlDb.get(run.submissionId!, user)?.state, 'succeeded');
   assert.deepEqual(sessionControlDb.get(cli.submissionId, user)?.result, reply, 'CLI `session send --wait` still reads its result');
+});
+
+test('schedules_changed broadcasts only to the owning user', async (t) => {
+  const { user, create } = await fixture(t);
+  const bob = Number(userDb.createUser('bob', 'hash').id);
+  const ownerFrames: Array<Record<string, unknown>> = [];
+  const bobFrames: Array<Record<string, unknown>> = [];
+  const ownerSocket = { readyState: 1, userId: user, send: (data: string) => ownerFrames.push(JSON.parse(data)) };
+  const bobSocket = { readyState: 1, userId: bob, send: (data: string) => bobFrames.push(JSON.parse(data)) };
+  connectedClients.add(ownerSocket as never);
+  connectedClients.add(bobSocket as never);
+  t.after(() => { connectedClients.clear(); });
+
+  const task = await create();
+  assert.ok(ownerFrames.some(frame => frame.kind === 'schedules_changed' && frame.scheduleId === task.scheduleId));
+  assert.deepEqual(bobFrames, []);
 });

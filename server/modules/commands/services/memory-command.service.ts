@@ -1,9 +1,17 @@
 import path from 'node:path';
 import type { access } from 'node:fs/promises';
 
+const INSTRUCTION_FILE_BY_PROVIDER: Readonly<Record<string, string>> = {
+  claude: 'CLAUDE.md',
+  cursor: 'CLAUDE.md',
+  antigravity: 'AGENTS.md',
+  codex: 'AGENTS.md',
+  opencode: 'AGENTS.md',
+};
+
 /** Commands routes use this to locate the provider's project instructions without creating files. */
 export async function readMemoryCommand(projectPath: string | undefined, provider: string, checkAccess: typeof access) {
-  const filename = ['opencode', 'codex'].includes(provider) ? 'AGENTS.md' : 'CLAUDE.md';
+  const filename = INSTRUCTION_FILE_BY_PROVIDER[provider] ?? 'CLAUDE.md';
   if (!projectPath) {
     return { error: 'No project selected', message: `Please select a project to access its ${filename} file` };
   }

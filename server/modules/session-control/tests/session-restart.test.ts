@@ -6,15 +6,16 @@ import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-import { closeConnection, getConnection, initializeDatabase, sessionsDb, sessionControlDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, sessionsDb, sessionControlDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
-import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
+import { chatRunRegistry, connectedClients, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
 import { resumeSessionsAfterRestart, stopSessionsForRestart } from '../session-restart.service.js';
 import { createSubmissionDispatcher } from '../session-submissions.service.js';
 import { sessionControlService } from '../session-control.service.js';
+import { transitionSubmission } from '../submission-transition.js';
 
 async function fixture(t: test.TestContext) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'session-restart-'));
@@ -254,4 +255,34 @@ test('a separate process saves on SIGTERM and a new process consumes the marker 
   `, false);
   assert.equal(sessionsDb.getSessionById('process-restart')?.resume_after_restart, 0);
   assert.equal(sessionControlDb.queued().filter(row => row.sessionId === 'process-restart').length, 1);
+});
+
+test('restart continuation uses English when the owner explicitly selects a non-Chinese language', async t => {
+  const { create } = await fixture(t);
+  userPreferencesDb.savePreferences(1, { userLanguage: 'en' });
+  create('english-session');
+  sessionsDb.setResumeAfterRestart('english-session', true);
+  await resumeSessionsAfterRestart();
+  const queued = sessionControlDb.queued().find(row => row.sessionId === 'english-session');
+  assert.ok(queued);
+  assert.match(queued.content, /CloudCLI service restart/);
+});
+
+test('session_submission_changed broadcasts only to the owning user', async t => {
+  const { create } = await fixture(t);
+  const bob = Number(userDb.createUser('bob', 'hash').id);
+  create('scoped-session');
+  const aliceFrames: Array<Record<string, unknown>> = [];
+  const bobFrames: Array<Record<string, unknown>> = [];
+  const aliceSocket = { readyState: 1, userId: 1, send: (data: string) => aliceFrames.push(JSON.parse(data)) };
+  const bobSocket = { readyState: 1, userId: bob, send: (data: string) => bobFrames.push(JSON.parse(data)) };
+  connectedClients.add(aliceSocket as never);
+  connectedClients.add(bobSocket as never);
+  t.after(() => { connectedClients.clear(); });
+
+  const queued = sessionControlService.enqueue(1, 'scoped-session', 'run task');
+  const row = sessionControlDb.get(queued.submissionId, 1)!;
+  assert.equal(transitionSubmission(row, ['queued'], 'running'), true);
+  assert.ok(aliceFrames.some(frame => frame.kind === 'session_submission_changed' && frame.submissionId === row.submissionId));
+  assert.deepEqual(bobFrames, []);
 });

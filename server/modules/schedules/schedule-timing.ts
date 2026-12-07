@@ -1,7 +1,7 @@
 import { CronExpressionParser } from 'cron-parser';
 
 import type { ScheduleDefinition } from '@/shared/types.js';
-import { fields, invalid, stringField, enumField } from '@/shared/utils.js';
+import { AUTOMATION_PERMISSION_MODES, enumField, fields, invalid, stringField } from '@/shared/utils.js';
 
 function zone(value: unknown): string {
   const timezone = stringField(value, 'timezone', true)!;
@@ -105,13 +105,7 @@ export function scheduleDefinition(input: unknown): ScheduleDefinition {
     permissionMode:
       data.permissionMode === null || data.permissionMode === undefined
         ? null
-        : enumField(data.permissionMode, 'permissionMode', [
-            'default',
-            'auto',
-            'plan',
-            'accept-edits',
-            'bypass-permissions',
-          ]),
+        : enumField(data.permissionMode, 'permissionMode', AUTOMATION_PERMISSION_MODES),
   };
 }
 

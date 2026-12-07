@@ -2,7 +2,7 @@ import { sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/databas
 import { dispatchIdentity } from '@/shared/index.js';
 import { invalid } from '@/shared/utils.js';
 import { sessionsService } from '@/modules/providers/index.js';
-import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
+import { chatRunRegistry, onRunSettled, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { SessionSubmission } from '@/shared/types.js';
 
@@ -18,6 +18,7 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
   const executing = new Set<string>();
   const cancellations = new Map<string, Promise<boolean>>();
   let timer: ReturnType<typeof setInterval> | undefined;
+  let unsubscribeSettled: (() => void) | undefined;
   let polling = false;
   let closed = false;
   async function execute(row: SessionSubmission): Promise<void> {
@@ -92,6 +93,12 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
   }
   return {
     poll,
+    /** Triggers an immediate poll only when this dispatcher has been started by the server. */
+    wake() {
+      if (timer && !closed) {
+        void poll().catch((error) => console.error('[SessionControl] Dispatch failed', error));
+      }
+    },
     start() {
       if (timer) {
         return;
@@ -99,11 +106,20 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
       closed = false;
       sessionControlDb.recover();
       const tick = () => { void poll().catch((error) => console.error('[SessionControl] Dispatch failed', error)); };
-      timer = setInterval(tick, 1000);
+      unsubscribeSettled = onRunSettled(() => { tick(); });
+      // Event-driven wakeup handles app-owned turn completion immediately; keep a
+      // slower safety sweep to detect external CLI completions without hammering lsof.
+      timer = setInterval(tick, 3000);
       timer.unref();
       tick();
     },
-    close() { closed = true; clearInterval(timer); timer = undefined; },
+    close() {
+      closed = true;
+      unsubscribeSettled?.();
+      unsubscribeSettled = undefined;
+      clearInterval(timer);
+      timer = undefined;
+    },
     async cancel(userId: number, sessionId: string, submissionId: string) {
       const row = sessionControlService.submission(userId, sessionId, submissionId);
       if (row.state === 'queued') {

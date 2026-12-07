@@ -1863,3 +1863,22 @@ export function isOwnerScopedProvider(provider: string | null | undefined): bool
 export function hasExternalTranscriptWatcher(provider: string | null | undefined): boolean {
   return provider !== 'antigravity';
 }
+
+// ---------------------------
+//----------------- AUTOMATION PERMISSION MODES ------------
+/**
+ * Canonical mapping from CLI/automation kebab-case permission modes to native
+ * provider mode identifiers. Shared by Session Control routes/service and Schedules timing validation.
+ */
+export const AUTOMATION_PERMISSION_MODE_MAP: Readonly<Record<string, string>> = {
+  default: 'default',
+  auto: 'auto',
+  plan: 'plan',
+  'accept-edits': 'acceptEdits',
+  'bypass-permissions': 'bypassPermissions',
+};
+
+/**
+ * Valid CLI/automation permission mode names accepted by Session Control and Schedules APIs.
+ */
+export const AUTOMATION_PERMISSION_MODES = Object.keys(AUTOMATION_PERMISSION_MODE_MAP) as readonly string[];

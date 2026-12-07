@@ -1,11 +1,21 @@
-import { assistantSession, getConnection, sessionsDb, sessionControlDb, userDb } from '@/modules/database/index.js';
+import { assistantSession, getConnection, sessionsDb, sessionControlDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 
 import { sessionControlService } from './session-control.service.js';
 
-const RESUME_MESSAGE = '上一轮执行因 CloudCLI 服务重启中断。请根据会话历史核对已完成的操作，继续完成尚未完成的任务，避免重复执行已经完成的操作。';
+const RESUME_MESSAGE_ZH = '上一轮执行因 CloudCLI 服务重启中断。请根据会话历史核对已完成的操作，继续完成尚未完成的任务，避免重复执行已经完成的操作。';
+const RESUME_MESSAGE_EN = 'The previous turn was interrupted by a CloudCLI service restart. Review the conversation history for completed actions, continue the remaining work, and avoid repeating actions that already finished.';
+
+function resumeMessageForUser(userId: number | null): string {
+  if (userId === null) return RESUME_MESSAGE_ZH;
+  const language = userPreferencesDb.getPreferences(userId).userLanguage;
+  if (typeof language === 'string' && language.trim() && !language.toLowerCase().startsWith('zh')) {
+    return RESUME_MESSAGE_EN;
+  }
+  return RESUME_MESSAGE_ZH;
+}
 
 type AssistantRestartResumer = (sessionId: string, instruction: string) => void;
 let assistantRestartResumer: AssistantRestartResumer | null = null;
@@ -38,12 +48,12 @@ export async function resumeSessionsAfterRestart(): Promise<void> {
         const current = sessionsDb.getSessionById(session.session_id);
         if (!current?.resume_after_restart) return;
         if (!current.isArchived && isAssistant) {
-          assistantRestartResumer?.(current.session_id, RESUME_MESSAGE);
+          assistantRestartResumer?.(current.session_id, resumeMessageForUser(current.user_id));
         } else if (!current.isArchived && !sessionControlDb.hasReadyFollowup(current.session_id)) {
           if (current.user_id === null || !userDb.getUserById(current.user_id)) {
             throw new Error('Session has no active owner');
           }
-          sessionControlService.enqueue(current.user_id, current.session_id, RESUME_MESSAGE);
+          sessionControlService.enqueue(current.user_id, current.session_id, resumeMessageForUser(current.user_id));
         }
         sessionsDb.setResumeAfterRestart(current.session_id, false);
       })();

@@ -7,7 +7,17 @@ import { providerCapabilitiesService, providerModelsService, providerRuntimeServ
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import type { LLMProvider, SessionSubmission } from '@/shared/types.js';
 
-import { cursor, enumField, fingerprint, invalid, isOwnerScopedProvider, pageSize, readCursor, stringField } from '@/shared/utils.js';
+import {
+  AUTOMATION_PERMISSION_MODE_MAP,
+  cursor,
+  enumField,
+  fingerprint,
+  invalid,
+  isOwnerScopedProvider,
+  pageSize,
+  readCursor,
+  stringField,
+} from '@/shared/utils.js';
 
 import { runWithReceipt } from './idempotency.js';
 
@@ -15,11 +25,10 @@ type SubmissionAcknowledgement = Pick<SessionSubmission, 'submissionId' | 'sessi
 
 const PROVIDERS = ['claude', 'codex', 'opencode', 'cursor', 'antigravity'] as const;
 
-const MODES: Record<string, string> = { default: 'default', auto: 'auto', plan: 'plan', 'accept-edits': 'acceptEdits', 'bypass-permissions': 'bypassPermissions' };
-const NATIVE_MODES = new Set(Object.values(MODES));
+const NATIVE_MODES = new Set(Object.values(AUTOMATION_PERMISSION_MODE_MAP));
 
 function resolveNativeMode(mode: string): string | undefined {
-  if (Object.hasOwn(MODES, mode)) return MODES[mode];
+  if (Object.hasOwn(AUTOMATION_PERMISSION_MODE_MAP, mode)) return AUTOMATION_PERMISSION_MODE_MAP[mode];
   if (NATIVE_MODES.has(mode)) return mode;
   return undefined;
 }
@@ -78,7 +87,9 @@ async function busyIds(): Promise<Set<string>> {
 }
 
 function permissionOption(nativeMode: string) {
-  return Object.keys(MODES).find(key => MODES[key] === nativeMode);
+  return Object.keys(AUTOMATION_PERMISSION_MODE_MAP).find(
+    (key) => AUTOMATION_PERMISSION_MODE_MAP[key] === nativeMode,
+  );
 }
 
 function describe(id: string, userId: number, running: Set<string>, row = session(id), preferences = userPreferencesDb.getPreferences(userId)) {
@@ -136,7 +147,7 @@ export const sessionControlService = {
     const title = stringField(input.title, 'title');
     const requestedModel = stringField(input.model, 'model');
     const effort = stringField(input.effort, 'effort')?.trim();
-    const allowedModes = [...new Set([...Object.keys(MODES), ...NATIVE_MODES])];
+    const allowedModes = [...new Set([...Object.keys(AUTOMATION_PERMISSION_MODE_MAP), ...NATIVE_MODES])];
     const mode = input.permissionMode === undefined ? undefined : enumField(input.permissionMode, 'permissionMode', allowedModes);
     const token = stringField(input.clientToken, 'clientToken');
     const request = { provider, projectPath: path.resolve(projectPath), title, model: requestedModel, effort, permissionMode: mode ? permissionOption(resolveNativeMode(mode)!) : undefined };

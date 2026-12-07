@@ -21,7 +21,9 @@ test('memory reports missing project/files without masking access failures', asy
   }), /denied/);
 });
 
-test('Codex memory opens AGENTS.md', async () => {
-  const result = await readMemoryCommand('/project', 'codex', async () => {});
-  assert.equal(result.path, '/project/AGENTS.md');
+test('Codex and Antigravity memory open AGENTS.md', async () => {
+  const codex = await readMemoryCommand('/project', 'codex', async () => {});
+  const agy = await readMemoryCommand('/project', 'antigravity', async () => {});
+  assert.equal(codex.path, '/project/AGENTS.md');
+  assert.equal(agy.path, '/project/AGENTS.md');
 });

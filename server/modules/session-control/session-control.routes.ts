@@ -6,7 +6,7 @@ import {
   createAutomationErrorHandler,
   createAutomationJsonParser,
 } from '@/modules/auth/index.js';
-import { asyncHandler, fields, invalid, stringField } from '@/shared/utils.js';
+import { asyncHandler, AUTOMATION_PERMISSION_MODES, fields, invalid, stringField } from '@/shared/utils.js';
 
 import { sessionControlService } from './session-control.service.js';
 import type { createSubmissionDispatcher } from './session-submissions.service.js';
@@ -33,8 +33,8 @@ export function createSessionControlRouter(dispatcher: ReturnType<typeof createS
   }));
   router.post('/sessions', asyncHandler(async (req, res) => {
     const input = body(req, ['provider', 'projectPath', 'model', 'effort', 'title', 'permissionMode', 'clientToken']);
-    if (input.permissionMode !== undefined && !['default', 'auto', 'plan', 'accept-edits', 'bypass-permissions'].includes(String(input.permissionMode))) {
-      invalid('permissionMode must be one of: default, auto, plan, accept-edits, bypass-permissions.');
+    if (input.permissionMode !== undefined && !AUTOMATION_PERMISSION_MODES.includes(String(input.permissionMode))) {
+      invalid(`permissionMode must be one of: ${AUTOMATION_PERMISSION_MODES.join(', ')}.`);
     }
     res.status(201).json(await sessionControlService.create(user(res), input));
   }));

@@ -33,13 +33,13 @@ import {
  * clients read the detail through their own authenticated requests. Called after
  * the owning transaction commits, never inside it.
  */
-function announce(task: Pick<Schedule, 'scheduleId' | 'sessionId'>): void {
+function announce(userId: number, task: Pick<Schedule, 'scheduleId' | 'sessionId'>): void {
   broadcastToConnectedClients(JSON.stringify({
     kind: 'schedules_changed',
     scheduleId: task.scheduleId,
     sessionId: task.sessionId,
     timestamp: new Date().toISOString(),
-  }));
+  }), userId);
 }
 
 function owned(userId: number, id: string, includeDeleted = false): Schedule {
@@ -208,7 +208,7 @@ export const schedulesService = {
         return task;
       }),
     )();
-    announce(created);
+    announce(userId, created);
     return created;
   },
   async update(userId: number, id: string, raw: unknown) {
@@ -246,7 +246,7 @@ export const schedulesService = {
       if (current.enabled && !nextRunAt) invalid('runAt must be in the future.');
       return save(current, { ...definition, nextRunAt: current.enabled ? nextRunAt : null });
     })();
-    announce(updated);
+    announce(userId, updated);
     return updated;
   },
   change(userId: number, id: string, action: 'pause' | 'resume' | 'delete') {
@@ -265,7 +265,7 @@ export const schedulesService = {
         deleted: action === 'delete' || task.deleted,
       });
     })();
-    announce(changed);
+    announce(userId, changed);
     return changed;
   },
   run(userId: number, id: string, raw: unknown = {}) {
@@ -280,7 +280,8 @@ export const schedulesService = {
         return record(task, now.toISOString(), 'manual', null, now);
       }),
     )();
-    announce(run);
+    announce(userId, run);
+    submissionDispatcher.wake();
     return run;
   },
   runs(userId: number, id: string, raw: unknown) {
@@ -309,7 +310,7 @@ export const schedulesService = {
     const run = this.execution(userId, id, runId);
     if (run.submissionId)
       await submissionDispatcher.cancel(userId, run.sessionId, run.submissionId);
-    announce(run);
+    announce(userId, run);
     return this.execution(userId, id, runId);
   },
 };
@@ -322,10 +323,13 @@ export function dispatchSchedules(now = new Date()): number {
       const dispatched = getConnection().transaction(() => dispatchOne(candidate.scheduleId, now))();
       count += dispatched;
       // After the commit, so a rolled-back trigger never announces a change nobody can see.
-      if (dispatched) announce(candidate);
+      if (dispatched) announce(candidate.userId, candidate);
     } catch (error) {
       console.error('[Schedules] Dispatch failed', { scheduleId: candidate.scheduleId, error });
     }
+  }
+  if (count > 0) {
+    submissionDispatcher.wake();
   }
   // Also trim old records whose submissions finished since the last trigger,
   // including paused and one-time schedules which will never trigger again.
