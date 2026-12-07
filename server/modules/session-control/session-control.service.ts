@@ -40,10 +40,12 @@ async function validatedModel(provider: LLMProvider, projectPath: string | undef
 
 function permission(userId: number, provider: LLMProvider, id?: string, preferences = userPreferencesDb.getPreferences(userId)): string {
   const stored = id ? sessionsDb.getPermissionMode(id) : null;
+  const configuredDefault = preferences[`${provider}DefaultMode`];
+  const defaultMode = typeof configuredDefault === 'string' && configuredDefault.trim() ? configuredDefault.trim() : null;
   const settings = preferences[`${provider}Permissions`] as {
     permissionMode?: string;
   } | undefined;
-  return stored ?? settings?.permissionMode ?? 'default';
+  return stored ?? defaultMode ?? settings?.permissionMode ?? 'default';
 }
 
 function receipt<T>(userId: number, operation: string, token: string | undefined, input: unknown, execute: () => T): T {
@@ -166,7 +168,7 @@ export const sessionControlService = {
       }
       providerModelsService.setSessionModel(provider, created.sessionId, model);
       if (effort) providerModelsService.setSessionEffort(provider, created.sessionId, effort);
-      sessionsDb.setPermissionMode(created.sessionId, nativeMode);
+      sessionsDb.setSessionPermissionMode(created.sessionId, nativeMode);
       return describe(created.sessionId, userId, new Set());
     })());
     void broadcastSessionUpserted(result.sessionId).catch((error) => console.error('[SessionControl] Broadcast failed', error));

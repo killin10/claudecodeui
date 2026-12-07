@@ -287,17 +287,6 @@ async function dispatchRun(
   const command = typeof data.content === 'string' ? data.content : '';
 
   // Only interactive sends save defaults. Detached turns consume captured or
-  // temporary settings and must not overwrite newer session preferences.
-  // Record interactive choices so reopening the session later restores the
-  // same model and reasoning effort, and so the resume path has a
-  // session-scoped model answer to use.
-  if (settingsPolicy === 'persist' && typeof clientOptions.model === 'string' && clientOptions.model.trim()) {
-    providerModelsService.setSessionModel(provider, sessionId, clientOptions.model);
-  }
-  if (settingsPolicy === 'persist' && typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {
-    providerModelsService.setSessionEffort(provider, sessionId, clientOptions.effort);
-  }
-
   const uniqueAttachments = readVerifiedAttachments(clientOptions);
 
   // The provider runtimes receive the stable app session id. When their
@@ -336,9 +325,6 @@ async function dispatchRun(
     // conversation here and a rewind for a run that was never admitted cannot
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
-    if (settingsPolicy === 'persist' && typeof clientOptions.permissionMode === 'string') {
-      sessionsDb.setPermissionMode(sessionId, clientOptions.permissionMode);
-    }
     await beforeRun?.(run);
     if (!chatRunRegistry.isAcceptingRuns()) return { started: false, error: 'Server is restarting.' };
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);

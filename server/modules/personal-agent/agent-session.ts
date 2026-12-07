@@ -108,7 +108,7 @@ async function openSession(owner: number) {
   if (row && (row.effort || '') !== selection.effort)
     sessionsDb.setSessionEffort(sessionId, selection.effort);
   if (row && row.permission_mode !== selection.permissionMode)
-    sessionsDb.setPermissionMode(sessionId, selection.permissionMode);
+    sessionsDb.setSessionPermissionMode(sessionId, selection.permissionMode);
   // Preserve user renames while allowing the workspace to translate the generated session title live.
   return { sessionId, execution: selection, initialTitle: initialSessionTitle(owner, id) };
 }

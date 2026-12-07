@@ -123,7 +123,7 @@ test('a delayed preferences response cannot undo a newly confirmed permission mo
     () => new Promise<Response>(resolve => { resolveRead = resolve; }),
   );
   const loading = store.hydrateUserPreferences();
-  await store.saveDefaultMode('antigravityDefaultMode', 'auto');
+  await store.saveUserPreferenceImmediate('antigravityDefaultMode', 'auto');
   resolveRead(new Response(JSON.stringify({ success: true, preferences: { antigravityDefaultMode: 'default' } })));
   await loading;
   expect(store.readUserPreference('antigravityDefaultMode', '')).toBe('auto');
@@ -133,7 +133,7 @@ test('a delayed preferences response cannot undo a newly confirmed permission mo
 test.each([new Response(null, { status: 503 }), Response.json({})])(
   'a failed or malformed refresh preserves the confirmed OpenCode mode', async response => {
     const store = await loadStore();
-    await store.saveDefaultMode('opencodeDefaultMode', 'bypassPermissions');
+    await store.saveUserPreferenceImmediate('opencodeDefaultMode', 'bypassPermissions');
     const reloaded = await loadStore();
     const { api } = await import('@/shared/api');
     vi.spyOn(api.user, 'preferences').mockResolvedValueOnce(response);
@@ -141,6 +141,15 @@ test.each([new Response(null, { status: 503 }), Response.json({})])(
     expect(reloaded.readUserPreference('opencodeDefaultMode', '')).toBe('bypassPermissions');
   },
 );
+
+test('an immediate save cancels an older queued debounced write for the same key', async () => {
+  const store = await loadStore();
+  store.writeUserPreference('opencodeDefaultMode', 'default');
+  await store.saveUserPreferenceImmediate('opencodeDefaultMode', 'plan');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(saved).toEqual([{ opencodeDefaultMode: 'plan' }]);
+  expect(store.readUserPreference('opencodeDefaultMode', '')).toBe('plan');
+});
 
 test('hydrate seeds a preference the server has never seen from its legacy key', async () => {
   localStorage.setItem('theme', 'dark');

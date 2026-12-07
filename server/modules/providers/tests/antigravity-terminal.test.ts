@@ -40,7 +40,7 @@ lines.on('line', line => {
 `, { mode: 0o700 });
     await writeFile(history, JSON.stringify(['old']));
     await assert.rejects(prepareAntigravityTerminal(id, dir, Number(owner) + 1, executable), /owned/);
-    sessionsDb.setPermissionMode(id, 'bypassPermissions');
+    sessionsDb.setSessionPermissionMode(id, 'bypassPermissions');
     const handoff = await prepareAntigravityTerminal(id, dir, owner, executable);
     assert.deepEqual(handoff.args, ['--conversation', 'native', '--sandbox', '--dangerously-skip-permissions']);
     assert.throws(() => recoverAntigravityTerminal(id, launch), /Disconnect/);

@@ -77,9 +77,9 @@ const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];
 
 type PreferenceRecord = Partial<Record<UserPreferenceKey, unknown>>;
 
-type DefaultModeKey = 'antigravityDefaultMode' | 'opencodeDefaultMode';
-const pendingModes = new Map<UserPreferenceKey, string>();
-let confirmedModes: Partial<Record<DefaultModeKey, number>> = {};
+const pendingImmediateWrites = new Map<UserPreferenceKey, unknown>();
+let confirmedRevisions: Partial<Record<UserPreferenceKey, number>> = {};
+let accountEpoch = 0;
 
 const listeners = new Set<() => void>();
 
@@ -161,7 +161,7 @@ function queueServerWrite(updates: PreferenceRecord): void {
  * `useState` initial values that run before any fetch could resolve.
  */
 export function readUserPreference<T>(key: UserPreferenceKey, fallback: T): T {
-  const value = pendingModes.get(key) ?? preferences[key];
+  const value = pendingImmediateWrites.has(key) ? pendingImmediateWrites.get(key) : preferences[key];
   return value === undefined || value === null ? fallback : (value as T);
 }
 
@@ -174,28 +174,39 @@ async function readPreferencesResponse(response: Response): Promise<PreferenceRe
   return payload.preferences;
 }
 
-export function isDefaultModeSaving(key: DefaultModeKey): boolean {
-  return pendingModes.has(key);
+/** Used by settings controls that await server confirmation to disable duplicate clicks while a key is saving. */
+export function isUserPreferenceSaving(key: UserPreferenceKey): boolean {
+  return pendingImmediateWrites.has(key);
 }
 
-/** Send the selection immediately without keepalive (which mobile WebViews can drop). Show it optimistically until acknowledged. */
-export async function saveDefaultMode(key: DefaultModeKey, mode: string): Promise<void> {
-  if (pendingModes.has(key)) return;
-  const account = confirmedModes;
-  pendingModes.set(key, mode);
+/**
+ * Persists one preference immediately instead of waiting on the debounce timer,
+ * showing the new value optimistically until the server confirms it.
+ */
+export async function saveUserPreferenceImmediate<K extends UserPreferenceKey>(
+  key: K,
+  value: UserPreferences[K],
+): Promise<void> {
+  if (pendingImmediateWrites.has(key)) return;
+  const epoch = accountEpoch;
+  // Drop any stale debounced write for this key so it cannot overwrite this newer value.
+  delete pendingServerWrites[key];
+  pendingImmediateWrites.set(key, value);
   notifyListeners();
   try {
-    const response = await api.user.savePreferences({ [key]: mode });
+    const response = await api.user.savePreferences({ [key]: value });
     const saved = await readPreferencesResponse(response);
-    if (saved[key] !== mode) throw new Error('Permission mode was not saved');
-    if (account === confirmedModes) {
-      confirmedModes[key] = (confirmedModes[key] ?? 0) + 1;
-      preferences[key] = mode;
+    if (JSON.stringify(saved[key]) !== JSON.stringify(value)) {
+      throw new Error(`Preference "${key}" was not saved`);
+    }
+    if (epoch === accountEpoch) {
+      confirmedRevisions[key] = (confirmedRevisions[key] ?? 0) + 1;
+      preferences = { ...preferences, [key]: value };
       writeMirror();
     }
   } finally {
-    if (account === confirmedModes) {
-      pendingModes.delete(key);
+    if (epoch === accountEpoch) {
+      pendingImmediateWrites.delete(key);
       notifyListeners();
     }
   }
@@ -323,7 +334,8 @@ function readLegacyCodeEditorSettings(): unknown {
  * settings an existing install already had survive the move.
  */
 export async function hydrateUserPreferences(): Promise<void> {
-  const modesAtRequest = { ...confirmedModes };
+  const epochAtRequest = accountEpoch;
+  const revisionsAtRequest = { ...confirmedRevisions };
   let serverPreferences: PreferenceRecord = {};
 
   try {
@@ -332,6 +344,10 @@ export async function hydrateUserPreferences(): Promise<void> {
     // Keep whatever the mirror holds; an offline load must still render the
     // user's own theme and language rather than snapping back to defaults.
     console.error('Failed to load user preferences:', error);
+    return;
+  }
+
+  if (epochAtRequest !== accountEpoch) {
     return;
   }
 
@@ -358,9 +374,9 @@ export async function hydrateUserPreferences(): Promise<void> {
     delete pendingServerWrites[key];
   }
 
-  // A preferences GET may finish after a newer mode PATCH has been acknowledged.
-  for (const key of Object.keys(confirmedModes) as DefaultModeKey[]) {
-    if (confirmedModes[key] !== modesAtRequest[key]) serverPreferences[key] = preferences[key];
+  // A preferences GET may finish after a newer immediate save has been acknowledged.
+  for (const key of Object.keys(confirmedRevisions) as UserPreferenceKey[]) {
+    if (confirmedRevisions[key] !== revisionsAtRequest[key]) serverPreferences[key] = preferences[key];
   }
   preferences = { ...serverPreferences, ...migrated };
   hasHydrated = true;
@@ -383,9 +399,10 @@ export function hasHydratedUserPreferences(): boolean {
  * this device does not start out looking at the previous user's settings.
  */
 export function resetUserPreferences(): void {
+  accountEpoch += 1;
   preferences = {};
-  pendingModes.clear();
-  confirmedModes = {};
+  pendingImmediateWrites.clear();
+  confirmedRevisions = {};
   pendingServerWrites = {};
   hasHydrated = false;
   if (serverWriteTimer !== null) {

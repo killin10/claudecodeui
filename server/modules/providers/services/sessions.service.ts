@@ -5,6 +5,7 @@ import path from 'node:path';
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { finishAntigravityTerminalHistory } from '@/modules/providers/list/antigravity/antigravity.provider.js';
+import { antigravityTerminalOpen } from '@/modules/providers/list/antigravity/antigravity-terminal.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyCodexCliSessions } from '@/modules/providers/services/codex-cli-liveness.service.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
@@ -388,8 +389,8 @@ export const sessionsService = {
   /**
    * Returns the active conversation feed in true global activity order.
    */
-  listRecentSessions(limit: number, offset: number): RecentSessionsPage {
-    const page = sessionsDb.getRecentSessionsPage(limit, offset);
+  listRecentSessions(limit: number, offset: number, userId?: number): RecentSessionsPage {
+    const page = sessionsDb.getRecentSessionsPage(limit, offset, userId);
     const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
     const conversations = page.sessions.map((session) => {
       const projectPath = session.project_path?.trim() ? session.project_path : null;
@@ -892,8 +893,8 @@ export const sessionsService = {
    * Returns archived sessions with enough project metadata for the sidebar to
    * group, filter, open, and restore them without a per-row follow-up query.
    */
-  listArchivedSessions(): ArchivedSessionListItem[] {
-    const archivedSessions = sessionsDb.getArchivedSessions();
+  listArchivedSessions(userId?: number): ArchivedSessionListItem[] {
+    const archivedSessions = sessionsDb.getArchivedSessions(userId);
     const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
 
     return archivedSessions.map((session) => {
@@ -945,9 +946,11 @@ export const sessionsService = {
       });
     }
 
+    const removedOwnerId = session.provider === 'antigravity' ? session.user_id : undefined;
+
     if (!options.force) {
       sessionsDb.updateSessionIsArchived(sessionId, true);
-      broadcastSessionRemoved(sessionId, session.project_path);
+      broadcastSessionRemoved(sessionId, session.project_path, removedOwnerId);
       return {
         sessionId,
         action: 'archived',
@@ -955,7 +958,14 @@ export const sessionsService = {
       };
     }
 
-    if (session.provider === 'antigravity') await finishAntigravityTerminalHistory(sessionId);
+    // Reject permanent deletion only while a live terminal PTY holds this session;
+    // do not block force-deletion on replaying a checkpoint that is about to be cascade-deleted.
+    if (session.provider === 'antigravity' && antigravityTerminalOpen(sessionId)) {
+      throw new AppError('Disconnect the Antigravity terminal before permanently deleting this session.', {
+        code: 'SESSION_BUSY',
+        statusCode: 409,
+      });
+    }
     if (chatRunRegistry.isProcessing(sessionId)) {
       throw new AppError('Stop the running session before permanently deleting it.', {
         code: 'SESSION_BUSY',
@@ -980,7 +990,7 @@ export const sessionsService = {
     }
 
     sessionHistoryCache.invalidate(sessionId);
-    broadcastSessionRemoved(sessionId, session.project_path);
+    broadcastSessionRemoved(sessionId, session.project_path, removedOwnerId);
 
     return {
       sessionId,

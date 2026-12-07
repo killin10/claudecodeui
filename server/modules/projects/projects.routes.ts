@@ -58,6 +58,13 @@ function parseNonNegativeIntQuery(value: unknown, name: string, fallback: number
   return parsedValue;
 }
 
+function readOptionalUserId(req: express.Request): number | undefined {
+  const raw = (req as express.Request & { user?: { id?: number | string } }).user?.id;
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 router.get(
   '/',
   asyncHandler(async (req, res) => {
@@ -70,6 +77,7 @@ router.get(
       skipSynchronization,
       sessionsLimit,
       sessionsOffset,
+      userId: readOptionalUserId(req),
     });
     res.json(projects);
   }),
@@ -77,8 +85,8 @@ router.get(
 
 router.get(
   '/archived',
-  asyncHandler(async (_req, res) => {
-    const projects = await getArchivedProjectsWithSessions();
+  asyncHandler(async (req, res) => {
+    const projects = await getArchivedProjectsWithSessions({ userId: readOptionalUserId(req) });
     res.json(createApiSuccessResponse({ projects }));
   }),
 );
@@ -89,7 +97,11 @@ router.get(
     const projectId = typeof req.params.projectId === 'string' ? req.params.projectId : '';
     const limit = parseNonNegativeIntQuery(req.query.limit, 'limit', 20);
     const offset = parseNonNegativeIntQuery(req.query.offset, 'offset', 0);
-    const sessionsPage = await getProjectSessionsPage(projectId, { limit, offset });
+    const sessionsPage = await getProjectSessionsPage(projectId, {
+      limit,
+      offset,
+      userId: readOptionalUserId(req),
+    });
     res.json(sessionsPage);
   }),
 );

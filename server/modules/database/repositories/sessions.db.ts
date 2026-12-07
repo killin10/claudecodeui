@@ -89,16 +89,21 @@ function normalizeProjectPathForProvider(provider: string, projectPath: string):
   return normalizeProjectPath(projectPath);
 }
 
+function ownerVisibilityFilter(userId: number | undefined, alias = ''): { clause: string; params: number[] } {
+  if (userId === undefined) return { clause: '', params: [] };
+  const prefix = alias ? `${alias}.` : '';
+  return {
+    clause: ` AND (${prefix}provider <> 'antigravity' OR ${prefix}user_id = ?)`,
+    params: [userId],
+  };
+}
+
 export const sessionsDb = {
   /** Session-control reads the saved mode; NULL means inherit user preferences. */
   getPermissionMode(sessionId: string): string | null {
     const row = getConnection().prepare('SELECT permission_mode FROM sessions WHERE session_id = ?')
       .get(sessionId) as { permission_mode: string | null } | undefined;
     return row?.permission_mode ?? null;
-  },
-  /** Gateway and session creation save explicit defaults without changing activity timestamps. */
-  setPermissionMode(sessionId: string, mode: string | null): void {
-    getConnection().prepare('UPDATE sessions SET permission_mode = ? WHERE session_id = ?').run(mode, sessionId);
   },
   /** Restart service reads only markers, including archived rows so they can be cleared. */
   listRestartSessions(): SessionRow[] {
@@ -602,8 +607,8 @@ export const sessionsDb = {
     ).run(effort, sessionId);
   },
 
-  /** Records the permission mode one session runs with, like `setSessionEffort`. */
-  setSessionPermissionMode(sessionId: string, permissionMode: string): void {
+  /** Records the permission mode one session runs with, like `setSessionEffort`. Pass null to clear back to inherited defaults. */
+  setSessionPermissionMode(sessionId: string, permissionMode: string | null): void {
     const db = getConnection();
     db.prepare(
       `UPDATE sessions
@@ -772,12 +777,14 @@ export const sessionsDb = {
    * and correctly ordered across projects instead of flattening only the
    * per-project slices already loaded by the client.
    */
-  getRecentSessionsPage(limit: number, offset: number): RecentSessionsPage {
+  getRecentSessionsPage(limit: number, offset: number, userId?: number): RecentSessionsPage {
     const db = getConnection();
+    const ownerFilter = ownerVisibilityFilter(userId, 'sessions');
     const visibilityClause = `
       sessions.isArchived = 0
       AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session=sessions.session_id)
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
+      ${ownerFilter.clause}
     `;
     const rows = db
       .prepare(
@@ -789,7 +796,7 @@ export const sessionsDb = {
                   sessions.session_id DESC
          LIMIT ? OFFSET ?`
       )
-      .all(limit, offset) as SessionRow[];
+      .all(...ownerFilter.params, limit, offset) as SessionRow[];
     const countRow = db
       .prepare(
         `SELECT COUNT(*) AS count
@@ -797,7 +804,7 @@ export const sessionsDb = {
          LEFT JOIN projects ON projects.project_path = sessions.project_path
          WHERE ${visibilityClause}`
       )
-      .get() as { count: number } | undefined;
+      .get(...ownerFilter.params) as { count: number } | undefined;
 
     return {
       sessions: normalizeSessionRows(rows),
@@ -809,16 +816,18 @@ export const sessionsDb = {
    * Archived rows are intentionally queried separately so the caller can render
    * them in a dedicated view without reintroducing them into active session lists.
    */
-  getArchivedSessions(): SessionRow[] {
+  getArchivedSessions(userId?: number): SessionRow[] {
     const db = getConnection();
+    const ownerFilter = ownerVisibilityFilter(userId);
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
          WHERE isArchived = 1
+           ${ownerFilter.clause}
          ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC`
       )
-      .all() as SessionRow[];
+      .all(...ownerFilter.params) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },
@@ -842,48 +851,54 @@ export const sessionsDb = {
    * Permanent project deletion must see every session row for the path,
    * including archived ones, so their transcript files can be cleaned up.
    */
-  getSessionsByProjectPathIncludingArchived(projectPath: string): SessionRow[] {
+  getSessionsByProjectPathIncludingArchived(projectPath: string, userId?: number): SessionRow[] {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
+    const ownerFilter = ownerVisibilityFilter(userId);
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
-         WHERE project_path = ?`
+         WHERE project_path = ?
+           ${ownerFilter.clause}`
       )
-      .all(normalizedProjectPath) as SessionRow[];
+      .all(normalizedProjectPath, ...ownerFilter.params) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },
 
-  getSessionsByProjectPathPage(projectPath: string, limit: number, offset: number): SessionRow[] {
+  getSessionsByProjectPathPage(projectPath: string, limit: number, offset: number, userId?: number): SessionRow[] {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
+    const ownerFilter = ownerVisibilityFilter(userId);
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
          WHERE project_path = ?
            AND isArchived = 0
+           ${ownerFilter.clause}
          ORDER BY julianday(COALESCE(updated_at, created_at)) DESC, session_id DESC
          LIMIT ? OFFSET ?`
       )
-      .all(normalizedProjectPath, limit, offset) as SessionRow[];
+      .all(normalizedProjectPath, ...ownerFilter.params, limit, offset) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },
 
-  countSessionsByProjectPath(projectPath: string): number {
+  countSessionsByProjectPath(projectPath: string, userId?: number): number {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
+    const ownerFilter = ownerVisibilityFilter(userId);
     const row = db
       .prepare(
         `SELECT COUNT(*) AS count
          FROM sessions
          WHERE project_path = ?
-           AND isArchived = 0`
+           AND isArchived = 0
+           ${ownerFilter.clause}`
       )
-      .get(normalizedProjectPath) as { count: number } | undefined;
+      .get(normalizedProjectPath, ...ownerFilter.params) as { count: number } | undefined;
 
     return Number(row?.count ?? 0);
   },

@@ -8,6 +8,7 @@ import { closeConnection, getConnection } from '@/modules/database/connection.js
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
+import { userDb } from '@/modules/database/index.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -205,7 +206,7 @@ test('runtime permissions migrate atomically into sessions and survive reinitial
     assert.equal(sessionsDb.getPermissionMode('bypass'), 'bypassPermissions');
     assert.equal(sessionsDb.getSessionById('inherit')?.permission_mode, null);
     assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name='session_runtime_settings'").get(), undefined);
-    sessionsDb.setPermissionMode('bypass', 'plan');
+    sessionsDb.setSessionPermissionMode('bypass', 'plan');
     await initializeDatabase();
     assert.equal(sessionsDb.getPermissionMode('bypass'), 'plan');
     assert.equal(sessionsDb.getPermissionMode('explicit-default'), 'default');
@@ -220,10 +221,10 @@ test('new databases store permission settings on sessions without changing activ
     sessionsDb.createAppSession('new', 'claude', '/workspace/fresh');
     const before = sessionsDb.getSessionById('new')!;
     assert.equal(before.permission_mode, null);
-    sessionsDb.setPermissionMode('new', 'default');
+    sessionsDb.setSessionPermissionMode('new', 'default');
     assert.equal(sessionsDb.getSessionById('new')?.permission_mode, 'default');
     assert.equal(sessionsDb.getSessionById('new')?.updated_at, before.updated_at);
-    sessionsDb.setPermissionMode('new', null);
+    sessionsDb.setSessionPermissionMode('new', null);
     assert.equal(sessionsDb.getPermissionMode('new'), null);
     assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name='session_runtime_settings'").get(), undefined);
   });
@@ -285,5 +286,38 @@ test('a fork keeps the permission mode of the session it was branched from', asy
       model: 'opus', effort: 'high', permissionMode: 'plan',
     });
     assert.equal(sessionsDb.getSessionById('fork')?.permission_mode, 'plan');
+  });
+});
+
+test('owner-scoped queries hide other users Antigravity sessions across recent, project, and archived feeds', async () => {
+  await withIsolatedDatabase(() => {
+    const project = '/workspace/shared-project';
+    const alice = Number(userDb.createUser('alice', 'hash').id);
+    const bob = Number(userDb.createUser('bob', 'hash').id);
+    sessionsDb.createAppSession('shared-claude', 'claude', project);
+    sessionsDb.createAppSession('alice-agy', 'antigravity', project);
+    sessionsDb.assignOwner('alice-agy', alice);
+    sessionsDb.createAppSession('bob-agy', 'antigravity', project);
+    sessionsDb.assignOwner('bob-agy', bob);
+    sessionsDb.createAppSession('bob-agy-archived', 'antigravity', project);
+    sessionsDb.assignOwner('bob-agy-archived', bob);
+    sessionsDb.updateSessionIsArchived('bob-agy-archived', true);
+
+    assert.deepEqual(
+      sessionsDb.getRecentSessionsPage(10, 0, alice).sessions.map(row => row.session_id).sort(),
+      ['alice-agy', 'shared-claude'],
+    );
+    assert.equal(sessionsDb.getRecentSessionsPage(10, 0, alice).total, 2);
+    assert.deepEqual(
+      sessionsDb.getSessionsByProjectPathPage(project, 10, 0, alice).map(row => row.session_id).sort(),
+      ['alice-agy', 'shared-claude'],
+    );
+    assert.equal(sessionsDb.countSessionsByProjectPath(project, alice), 2);
+    assert.deepEqual(sessionsDb.getArchivedSessions(alice).map(row => row.session_id), []);
+    assert.deepEqual(sessionsDb.getArchivedSessions(bob).map(row => row.session_id), ['bob-agy-archived']);
+    assert.deepEqual(
+      sessionsDb.getSessionsByProjectPathIncludingArchived(project, alice).map(row => row.session_id).sort(),
+      ['alice-agy', 'shared-claude'],
+    );
   });
 });

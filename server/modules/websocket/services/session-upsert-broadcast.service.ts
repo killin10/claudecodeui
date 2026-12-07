@@ -42,10 +42,12 @@ async function buildSessionUpsertedEvent(
   row = sessionsDb.getSessionById(row.session_id);
   if (!row || row.isArchived || (project && projectsDb.getProjectById(project.project_id)?.isArchived)) return null;
 
+  const ownerScope = row.provider === 'antigravity' && row.user_id != null ? row.user_id : undefined;
+
   return {
     kind: 'session_upserted',
-    total: sessionsDb.getRecentSessionsPage(0, 0).total,
-    projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath) : 0,
+    total: sessionsDb.getRecentSessionsPage(0, 0, ownerScope).total,
+    projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, ownerScope) : 0,
     sessionId: row.session_id,
     providerSessionId: row.provider_session_id ?? null,
     // The column is a plain TEXT and typed as `string` on the row, but only
@@ -104,14 +106,20 @@ export async function broadcastSessionUpsertedBatch(
 /** @internal Exported for the broadcast tests, which assert the payload shape directly. */
 export { buildSessionUpsertedEvent };
 
-/** Used by session mutations to remove rows from every connected sidebar. */
-export function broadcastSessionRemoved(sessionId: string, projectPath: string | null): void {
+/** Used by session mutations to remove rows from connected sidebars (scoped to owner for private providers). */
+export function broadcastSessionRemoved(sessionId: string, projectPath: string | null, ownerUserId?: number | null): void {
   const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
-  broadcastToConnectedClients([JSON.stringify({
+  const ownerScope = ownerUserId ?? undefined;
+  const payload = JSON.stringify({
     kind: 'session_removed', sessionId, projectId: project?.project_id ?? null,
-    total: sessionsDb.getRecentSessionsPage(0, 0).total,
-    projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath) : 0,
-  })]);
+    total: sessionsDb.getRecentSessionsPage(0, 0, ownerScope).total,
+    projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, ownerScope) : 0,
+  });
+  if (ownerScope !== undefined) {
+    broadcastToConnectedClients(payload, ownerScope);
+    return;
+  }
+  broadcastToConnectedClients([payload]);
 }
 
 /** Project archive/restore/delete changes list membership beyond a single row. */

@@ -331,7 +331,7 @@ test('detached turns use model, effort and permission snapshots without persisti
   await withGateway('claude', async () => {
     sessionsDb.setSessionModel(SESSION_ID, 'saved-model');
     sessionsDb.setSessionEffort(SESSION_ID, 'high');
-    sessionsDb.setPermissionMode(SESSION_ID, 'default');
+    sessionsDb.setSessionPermissionMode(SESSION_ID, 'default');
     let received: Record<string, unknown> = {};
     const outcome = await runDetachedChatTurn({
       sessionId: SESSION_ID, userId: null, content: 'temporary settings',

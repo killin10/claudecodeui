@@ -87,7 +87,7 @@ async function submit(run: AgentRun) {
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.
   db().transaction(() => {
     if (run.task && agentService.task(run.owner, run.task).status === 'stopping') return;
-    sessionsDb.setPermissionMode(run.session, run.permissionMode);
+    sessionsDb.setSessionPermissionMode(run.session, run.permissionMode);
     const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
       model: run.model || undefined,
       effort: run.effort,

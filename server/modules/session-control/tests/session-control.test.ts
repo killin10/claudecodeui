@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import express from 'express';
 
-import { apiKeysDb, closeConnection, getConnection, initializeDatabase, projectsDb, sessionControlDb, sessionsDb, userDb } from '@/modules/database/index.js';
+import { apiKeysDb, closeConnection, getConnection, initializeDatabase, projectsDb, sessionControlDb, sessionsDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
@@ -310,7 +310,7 @@ test('queue preserves FIFO order for multiple submissions and snapshots permissi
     } }));
   const a = await sessionControlService.send(userId, session.sessionId, { message: 'first' });
   const b = await sessionControlService.send(userId, session.sessionId, { message: 'second' });
-  sessionsDb.setPermissionMode(session.sessionId, 'default');
+  sessionsDb.setSessionPermissionMode(session.sessionId, 'default');
   sessionsDb.setSessionEffort(session.sessionId, 'low');
   await dispatcher.poll();
   await eventually(() => sessionControlDb.get(a.submissionId, userId)?.state === 'succeeded');
@@ -364,4 +364,16 @@ test('temporary submission overrides execute without changing session defaults',
   assert.deepEqual(sessionControlDb.get(next.submissionId, userId)?.options, {
     permissionMode: 'default', model: 'test-model', effort: 'high',
   });
+});
+
+test('create inherits saved opencodeDefaultMode and antigravityDefaultMode preferences', async (t) => {
+  const { create, userId } = await fixture(t);
+  userPreferencesDb.savePreferences(userId, {
+    opencodeDefaultMode: 'acceptEdits',
+    antigravityDefaultMode: 'auto',
+  });
+  const opencodeSession = await create({ provider: 'opencode' });
+  const antigravitySession = await create({ provider: 'antigravity' });
+  assert.equal(opencodeSession.permissionMode, 'accept-edits');
+  assert.equal(antigravitySession.permissionMode, 'auto');
 });
