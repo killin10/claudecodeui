@@ -23,7 +23,7 @@ import type {
   SaveMcpServerToProvidersInput,
   UpsertProviderMcpServerInput,
 } from '@/shared/index.js';
-import { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATTERN } from '@/shared/index.js';
+import { AppError, asyncHandler, createApiSuccessResponse, isOwnerScopedProvider, SIDE_QUESTION_ID_PATTERN } from '@/shared/index.js';
 
 const router = express.Router();
 
@@ -1032,7 +1032,7 @@ router.post(
     const provider = parseProvider(body.provider);
     const projectPath = typeof body.projectPath === 'string' ? body.projectPath : '';
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage : '';
-    const owner = provider === 'antigravity' ? readAuthenticatedUserId(req) : null;
+    const owner = isOwnerScopedProvider(provider) ? readAuthenticatedUserId(req) : null;
     const result = sessionsService.createAppSession(provider, projectPath, initialMessage,
       owner === null ? undefined : id => sessionsService.assignSessionOwner(id, owner));
     // The client switches to the new id before its first send records the

@@ -103,6 +103,20 @@ export interface IProvider {
    * its absence is what makes "fork session" unavailable.
    */
   readonly fork?: IProviderFork;
+  /**
+   * Generates an ephemeral, non-conversational text draft (such as a Git commit
+   * message) without mutating any user chat history. Optional; implemented only
+   * by providers that support headless draft generation.
+   */
+  generateDraft?(input: { prompt: string; cwd: string; model: string; effort?: string | null }): Promise<string>;
+  /**
+   * Read-only observer for active turns driven by an external CLI process that
+   * CloudCLI does not own. Consumed by `sessionsService.listRunningSessions`.
+   */
+  readonly externalCliLiveness?: {
+    readonly label: string;
+    listBusySessions(): Promise<Array<{ providerSessionId: string; startedAt: number }>>;
+  };
 }
 
 // ---------------------------

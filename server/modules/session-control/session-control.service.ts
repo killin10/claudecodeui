@@ -7,7 +7,7 @@ import { providerCapabilitiesService, providerModelsService, providerRuntimeServ
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import type { LLMProvider, SessionSubmission } from '@/shared/types.js';
 
-import { cursor, enumField, fingerprint, invalid, pageSize, readCursor, stringField } from '@/shared/utils.js';
+import { cursor, enumField, fingerprint, invalid, isOwnerScopedProvider, pageSize, readCursor, stringField } from '@/shared/utils.js';
 
 import { runWithReceipt } from './idempotency.js';
 
@@ -158,7 +158,7 @@ export const sessionControlService = {
     }
     const result = receipt(userId, 'create', token, request, () => getConnection().transaction(() => {
       const created = sessionsService.createAppSession(provider, request.projectPath, title ?? 'New session', id => {
-        if (provider === 'antigravity') sessionsDb.assignOwner(id, userId);
+        if (isOwnerScopedProvider(provider)) sessionsDb.assignOwner(id, userId);
         beforeAnnouncement?.(id);
       });
       if (title) {

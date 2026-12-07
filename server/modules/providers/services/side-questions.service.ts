@@ -1,5 +1,5 @@
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-
+import { isOwnerScopedProvider } from '@/shared/index.js';
 import type {
   InMemorySideQuestionsStore,
   LLMProvider,
@@ -60,7 +60,7 @@ function broadcastSideQuestionEvent(event: SideQuestionEvent): void {
 }
 
 function notifierFor(input: AskInput): (event: SideQuestionEvent) => void {
-  if (input.provider !== 'antigravity') return broadcastSideQuestionEvent;
+  if (!isOwnerScopedProvider(input.provider)) return broadcastSideQuestionEvent;
   return event => {
     if (input.ownerId != null) broadcastToConnectedClients(JSON.stringify(event), input.ownerId);
   };
@@ -188,7 +188,7 @@ export function createSideQuestionsService(dependencies: SideQuestionsServiceDep
       model: input.model,
     });
 
-    if (input.provider === 'antigravity') privateNotifiers.set(input.sideQuestionId, notify);
+    if (isOwnerScopedProvider(input.provider)) privateNotifiers.set(input.sideQuestionId, notify);
     notify({
       kind: 'side_question',
       sessionId: input.sessionId,

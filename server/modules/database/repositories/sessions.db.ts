@@ -1,7 +1,7 @@
 import { getConnection } from '@/modules/database/connection.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { acpChatDb } from '@/modules/database/repositories/acp-chat.db.js';
-import { createNormalizedMessage, normalizeProjectPath } from '@/shared/index.js';
+import { isOwnerScopedProvider, normalizeProjectPath } from '@/shared/index.js';
 import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
 
 type SessionRow = {
@@ -458,13 +458,9 @@ export const sessionsDb = {
         jsonlPath: session.jsonl_path,
         reason: 'context_cleared',
       });
-      if (session.provider === 'antigravity') {
+      if (isOwnerScopedProvider(session.provider)) {
         // ACP keeps one paginated transcript across native conversations.
-        acpChatDb.save(createNormalizedMessage({
-          id: `context_cleared_${session.provider_session_id}`, sessionId, provider: 'antigravity',
-          kind: 'text', role: 'assistant', content: 'Context cleared', contextCleared: true,
-        }));
-        db.prepare('DELETE FROM acp_context_usage WHERE session_id = ?').run(sessionId);
+        acpChatDb.recordContextCleared(sessionId, session.provider_session_id);
       }
       sessionsDb.detachProviderSession(sessionId);
       return true;

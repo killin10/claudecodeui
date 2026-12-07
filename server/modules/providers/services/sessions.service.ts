@@ -5,9 +5,6 @@ import path from 'node:path';
 import { canAccessAssistantSession, projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
-import { listBusyCodexCliSessions } from '@/modules/providers/services/codex-cli-liveness.service.js';
-import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
-import { listBusyOpenCodeCliSessions } from '@/modules/providers/services/opencode-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import type {
@@ -19,7 +16,13 @@ import type {
   NormalizedMessage,
   WorkflowAgentActivity,
 } from '@/shared/index.js';
-import { AppError, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
+import {
+  AppError,
+  createNormalizedMessage,
+  hasExternalTranscriptWatcher,
+  isOwnerScopedProvider,
+  sliceTailPage,
+} from '@/shared/index.js';
 
 /**
  * One session the running-sessions poll reports as busy.
@@ -356,12 +359,20 @@ export const sessionsService = {
 
     // External CLI turns have their own owner. Show their status, retaining
     // richer app-owned entries and never exposing an interrupt for external work.
-    const [claude, opencode, codex] = await Promise.all([listBusyClaudeCliSessions(), listBusyOpenCodeCliSessions(), listBusyCodexCliSessions()]);
-    const external = [
-      ...codex.map((live) => ({ ...live, provider: 'codex' as const, label: 'Codex' })),
-      ...claude.map((live) => ({ ...live, provider: 'claude' as const, label: 'Claude' })),
-      ...opencode.map((live) => ({ ...live, provider: 'opencode' as const, label: 'OpenCode' })),
-    ];
+    const observers = providerRegistry
+      .listProviders()
+      .flatMap((provider) =>
+        provider.externalCliLiveness
+          ? [{ provider: provider.id, ...provider.externalCliLiveness }]
+          : [],
+      );
+    const externalBatches = await Promise.all(
+      observers.map(async (observer) => {
+        const busy = await observer.listBusySessions();
+        return busy.map((live) => ({ ...live, provider: observer.provider, label: observer.label }));
+      }),
+    );
+    const external = externalBatches.flat();
     for (const live of external) {
       const session = sessionsDb.getSessionByProviderSessionId(live.providerSessionId);
       if (!session || session.provider !== live.provider || runningById.has(session.session_id)) {
@@ -508,7 +519,7 @@ export const sessionsService = {
     beforeAnnouncement?: (sessionId: string) => void,
   ): CreateAppSessionResult {
     const normalizedProjectPath = projectPath.trim();
-    if (provider === 'antigravity' && (!path.isAbsolute(normalizedProjectPath) || !projectsDb.getProjectPath(normalizedProjectPath))) {
+    if (isOwnerScopedProvider(provider) && (!path.isAbsolute(normalizedProjectPath) || !projectsDb.getProjectPath(normalizedProjectPath))) {
       throw new AppError('Select an existing CloudCLI project for Antigravity.', { code: 'PROJECT_REQUIRED', statusCode: 400 });
     }
     if (!normalizedProjectPath) {
@@ -785,8 +796,8 @@ export const sessionsService = {
     const requestedLimit = options.limit ?? null;
     const requestedOffset = options.offset ?? 0;
 
-    // ACP stores messages and clear markers under the app id even while the native id is detached.
-    if (provider === 'antigravity') {
+    // Watcher-less ACP providers store messages and clear markers under the app id even while detached.
+    if (!hasExternalTranscriptWatcher(provider)) {
       return providerRegistry.resolveProvider(provider).sessions.fetchHistory(sessionId, options);
     }
 
@@ -951,7 +962,7 @@ export const sessionsService = {
       });
     }
 
-    const removedOwnerId = session.provider === 'antigravity' ? session.user_id : undefined;
+    const removedOwnerId = isOwnerScopedProvider(session.provider) ? session.user_id : undefined;
 
     if (!options.force) {
       sessionsDb.updateSessionIsArchived(sessionId, true);

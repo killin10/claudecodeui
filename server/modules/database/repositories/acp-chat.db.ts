@@ -2,6 +2,7 @@ import { setImmediate } from 'node:timers/promises';
 
 import { getConnection } from '@/modules/database/connection.js';
 import type { FetchHistoryOptions, NormalizedMessage } from '@/shared/types.js';
+import { createNormalizedMessage } from '@/shared/utils.js';
 
 /** Providers use this transcript for CloudCLI-originated ACP turns. Updates retain their original row order. */
 function readUsage(sessionId: string) {
@@ -64,6 +65,19 @@ export const acpChatDb = {
     // ACP has no filesystem watcher; keep sessions.updated_at in sync with transcript writes.
     db.prepare(`UPDATE sessions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE session_id = ?`)
       .run(message.sessionId);
+  },
+  /** Records a context-clear boundary and drops cached token usage for an ACP session. */
+  recordContextCleared(sessionId: string, providerSessionId: string) {
+    this.save(createNormalizedMessage({
+      id: `context_cleared_${providerSessionId}`,
+      sessionId,
+      provider: 'antigravity',
+      kind: 'text',
+      role: 'assistant',
+      content: 'Context cleared',
+      contextCleared: true,
+    }));
+    getConnection().prepare('DELETE FROM acp_context_usage WHERE session_id = ?').run(sessionId);
   },
   async fetchHistory(sessionId: string, { limit = null, offset = 0 }: FetchHistoryOptions = {}) {
     const db = getConnection();

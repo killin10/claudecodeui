@@ -206,8 +206,13 @@ async function withProviders(
   runTest: () => void | Promise<void>,
 ): Promise<void> {
   const realListProviders = providerRegistry.listProviders;
+  const realProviders = new Map(realListProviders().map((provider) => [provider.id, provider]));
   providerRegistry.listProviders = () =>
-    Object.entries(runtimes).map(([id, runtime]) => ({ id, runtime }) as IProvider);
+    Object.entries(runtimes).map(([id, runtime]) => ({
+      id,
+      runtime,
+      externalCliLiveness: realProviders.get(id as IProvider['id'])?.externalCliLiveness,
+    }) as IProvider);
   try {
     await runTest();
   } finally {

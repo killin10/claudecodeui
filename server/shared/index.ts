@@ -18,3 +18,5 @@ export type { SessionForkAncestor } from './types.js';
 export type { SaveMcpServerToProvidersInput } from '@/shared/types.js';
 // Session Control, Personal Agent, and Database share the active submission AsyncLocalStorage.
 export { dispatchIdentity } from './utils.js';
+// Database, Providers, Session Control, and WebSocket share single-source provider policy predicates.
+export { hasExternalTranscriptWatcher, isOwnerScopedProvider } from './utils.js';

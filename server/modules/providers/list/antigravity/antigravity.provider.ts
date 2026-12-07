@@ -221,6 +221,7 @@ export async function openAntigravityTerminal(sessionId: string, cwd: string, ow
 export const antigravityProvider: IProvider = {
   id: 'antigravity',
   runtime,
+  generateDraft: ({ model, prompt, effort }) => generateAntigravityDraft(model, prompt, effort),
   fork: {
     requiresTranscriptFile: false,
     async forkSession({ sessionId, providerSessionId, projectPath, upToAnchorId }) {

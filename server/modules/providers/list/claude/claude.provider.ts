@@ -7,6 +7,7 @@ import { ClaudeMcpProvider } from '@/modules/providers/list/claude/claude-mcp.pr
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { ClaudeSkillsProvider } from '@/modules/providers/list/claude/claude-skills.provider.js';
+import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import type {
   IProviderAuth,
   IProviderFork,
@@ -26,6 +27,10 @@ export class ClaudeProvider extends AbstractProvider {
   readonly sessions: IProviderSessions = new ClaudeSessionsProvider();
   readonly sessionSynchronizer: IProviderSessionSynchronizer = new ClaudeSessionSynchronizer();
   readonly fork: IProviderFork = new ClaudeForkProvider();
+  readonly externalCliLiveness = {
+    label: 'Claude',
+    listBusySessions: listBusyClaudeCliSessions,
+  };
 
   constructor() {
     super('claude');

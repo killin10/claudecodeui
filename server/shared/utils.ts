@@ -1842,3 +1842,24 @@ export const SIDE_CONVERSATION_BOUNDARY_PROMPT = "Side conversation boundary.\n\
  * to verify which dispatched submission owns the current provider turn.
  */
 export const dispatchIdentity = new AsyncLocalStorage<string>();
+
+// ---------------------------
+//----------------- PROVIDER POLICY PREDICATES ------------
+/**
+ * Returns true for providers whose sessions are strictly scoped to the creating
+ * user across REST queries, WebSocket broadcasts, side questions, and search.
+ * Used by Database, Providers, Session Control, and WebSocket modules so privacy
+ * policy is defined in one place instead of scattering raw provider string checks.
+ */
+export function isOwnerScopedProvider(provider: string | null | undefined): boolean {
+  return provider === 'antigravity';
+}
+
+/**
+ * Returns true for providers whose transcripts are synced from disk or a native
+ * store by `sessions-watcher`. Watcher-less providers (ACP) persist turns
+ * directly and must explicitly touch and broadcast sidebar activity.
+ */
+export function hasExternalTranscriptWatcher(provider: string | null | undefined): boolean {
+  return provider !== 'antigravity';
+}

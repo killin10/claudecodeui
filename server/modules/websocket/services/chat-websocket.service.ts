@@ -30,7 +30,12 @@ import type {
   SideQuestionEvent,
   SideQuestionRuntime,
 } from '@/shared/types.js';
-import { parseIncomingJsonObject, SIDE_QUESTION_ID_PATTERN } from '@/shared/utils.js';
+import {
+  hasExternalTranscriptWatcher,
+  isOwnerScopedProvider,
+  parseIncomingJsonObject,
+  SIDE_QUESTION_ID_PATTERN,
+} from '@/shared/utils.js';
 
 /**
  * Trust boundary for client-supplied image attachments: chat.send options come
@@ -262,7 +267,7 @@ async function dispatchRun(
     if (ws) sendProtocolError(ws, 'SERVER_RESTARTING', 'Server is restarting. Please retry after reconnecting.', sessionId);
     return { started: false, error: 'Server is restarting.', reason: 'restarting' };
   }
-  if (session.provider === 'antigravity' && (userId == null || session.user_id == null || session.user_id !== Number(userId))) {
+  if (isOwnerScopedProvider(session.provider) && (userId == null || session.user_id == null || session.user_id !== Number(userId))) {
     if (ws) sendProtocolError(ws, 'SESSION_NOT_FOUND', 'Session not found.', sessionId);
     return { started: false, error: 'Antigravity requires the session owner.', reason: 'unauthorized' };
   }
@@ -314,7 +319,7 @@ async function dispatchRun(
     files: uniqueAttachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
     sessionId,
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
-    projectPath: provider === 'antigravity' ? session.project_path : session.project_path ?? clientOptions.projectPath,
+    projectPath: isOwnerScopedProvider(provider) ? session.project_path : session.project_path ?? clientOptions.projectPath,
   };
 
   let failure: string | null = null;
@@ -336,11 +341,11 @@ async function dispatchRun(
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
     if (!chatRunRegistry.isAcceptingRuns()) return { started: false, error: 'Server is restarting.', reason: 'restarting' };
-    if (provider === 'antigravity') {
-      // Antigravity has no filesystem watcher; bump activity and announce at turn start so active chats sort to the top immediately.
+    if (!hasExternalTranscriptWatcher(provider)) {
+      // Watcher-less providers have no filesystem sync; bump activity and announce at turn start so active chats sort to the top immediately.
       sessionsDb.touchSession(sessionId);
       void broadcastSessionUpserted(sessionId).catch((error) => {
-        console.error('[Chat] Failed to broadcast Antigravity session start', { sessionId, error });
+        console.error('[Chat] Failed to broadcast watcher-less session start', { sessionId, error });
       });
     }
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
@@ -354,9 +359,9 @@ async function dispatchRun(
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
     if (!chatRunRegistry.isUserCancelling(run)) chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
-    if (provider === 'antigravity') {
+    if (!hasExternalTranscriptWatcher(provider)) {
       void broadcastSessionUpserted(sessionId).catch((error) => {
-        console.error('[Chat] Failed to broadcast Antigravity session activity', { sessionId, error });
+        console.error('[Chat] Failed to broadcast watcher-less session activity', { sessionId, error });
       });
     }
   }

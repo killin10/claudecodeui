@@ -3,6 +3,7 @@ import path from 'node:path';
 import { assistantSession, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { generateDisplayName } from '@/modules/projects/index.js';
 import { connectedClients, broadcastToConnectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { isOwnerScopedProvider } from '@/shared/index.js';
 import type { SessionUpsertedEvent } from '@/shared/types.js';
 
 /**
@@ -42,7 +43,7 @@ async function buildSessionUpsertedEvent(
   row = sessionsDb.getSessionById(row.session_id);
   if (!row || row.isArchived || (project && projectsDb.getProjectById(project.project_id)?.isArchived)) return null;
 
-  const ownerScope = row.provider === 'antigravity' && row.user_id != null ? row.user_id : undefined;
+  const ownerScope = isOwnerScopedProvider(row.provider) && row.user_id != null ? row.user_id : undefined;
 
   return {
     kind: 'session_upserted',
@@ -80,7 +81,7 @@ export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: str
   const event = await buildSessionUpsertedEvent(sessionIdOrProviderSessionId);
   if (event) {
     const payload = JSON.stringify({ ...event, metadataOnly });
-    if (event.provider === 'antigravity') {
+    if (isOwnerScopedProvider(event.provider)) {
       const owner = sessionsDb.getSessionById(event.sessionId)?.user_id;
       if (owner != null) broadcastToConnectedClients(payload, owner);
       return;

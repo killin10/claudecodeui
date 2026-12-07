@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { AppError, dispatchIdentity } from '@/shared/index.js';
+import { AppError, dispatchIdentity, isOwnerScopedProvider } from '@/shared/index.js';
 
 import { getConnection, getDatabasePath } from '../connection.js';
 
@@ -55,7 +55,7 @@ export function canAccessAssistantSession(session: string, owner: unknown) {
   const ownerId =
     typeof owner === 'number' || (typeof owner === 'string' && owner.trim() !== '') ? Number(owner) : NaN;
   if (!Number.isSafeInteger(ownerId)) return false;
-  if (row.provider === 'antigravity' && row.user_id !== ownerId) return false;
+  if (isOwnerScopedProvider(row.provider) && row.user_id !== ownerId) return false;
   if (row.binding_owner != null && row.binding_owner !== ownerId) return false;
   return true;
 }
