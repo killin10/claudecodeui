@@ -63,11 +63,16 @@ function snapshotKey(thread: string, model: string, info: AnyRecord): string {
   return JSON.stringify(['codex-window', thread, model, info.model_context_window ?? info.modelContextWindow ?? null]);
 }
 
+const MAX_SAVED_CODEX_WINDOWS = 500;
+
 /** Store a raw window on first observation, so changing config cannot rewrite history. */
 export function rememberCodexWindow(thread: string, model: string, info: AnyRecord, window: number): void {
   const key = snapshotKey(thread, model, info);
   try {
-    if (Number(appConfigDb.get(key)) !== window) appConfigDb.set(key, String(window));
+    if (Number(appConfigDb.get(key)) !== window) {
+      appConfigDb.set(key, String(window));
+      appConfigDb.prunePrefix('["codex-window",', MAX_SAVED_CODEX_WINDOWS);
+    }
   } catch (error) {
     console.warn('[Codex] Could not save the session context window:', error);
   }

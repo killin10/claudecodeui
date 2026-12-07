@@ -37,6 +37,16 @@ export const appConfigDb = {
     ).run(key, value);
   },
 
+  /** Retains only the newest `maxKeep` entries matching `prefix` so ephemeral caches stay bounded. */
+  prunePrefix(prefix: string, maxKeep: number): void {
+    const db = getConnection();
+    db.prepare(
+      `DELETE FROM app_config WHERE key LIKE ? AND rowid NOT IN (
+         SELECT rowid FROM app_config WHERE key LIKE ? ORDER BY rowid DESC LIMIT ?
+       )`
+    ).run(`${prefix}%`, `${prefix}%`, maxKeep);
+  },
+
   /**
    * Returns the JWT signing secret, generating and persisting one
    * if it does not already exist. This ensures the secret survives

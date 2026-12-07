@@ -5,7 +5,7 @@ import type { OpenCodeClient, SessionPromptInput, SkillInfo, CommandInfo } from 
 
 import type { ProviderInvocation } from '@/shared/types.js';
 
-import { startOpenCodeServer } from './opencode-server.provider.js';
+import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 // Concurrent settings/composer reads of one directory share one owned host.
 const catalogs = new Map<string, Promise<{ skills: SkillInfo[]; commands: CommandInfo[] }>>();
@@ -28,7 +28,7 @@ async function readCatalog(directory: string) {
   if (!workspace?.isDirectory()) return { skills: [], commands: [] };
 
   const signal = AbortSignal.timeout(60_000);
-  const { client, server } = await startOpenCodeServer(signal);
+  const { client, server } = await acquireSharedOpenCodeServer(signal);
   try {
     const options = { signal };
     const location = { directory };

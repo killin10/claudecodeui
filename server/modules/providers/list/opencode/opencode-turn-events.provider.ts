@@ -1,25 +1,24 @@
 import path from 'node:path';
 
-import Database from 'better-sqlite3';
 import type { OpenCodeClient, OpenCodeEvent, SessionMessageInfo, JsonValue } from '@opencode/client';
 
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
-import { getOpenCodeDatabasePath, isOpenCodeNotFoundError, readOpenCodeErrorMessage } from '@/shared/utils.js';
+import { isOpenCodeNotFoundError, readOpenCodeErrorMessage } from '@/shared/utils.js';
 
+import { withOpenCodeDb } from './opencode-db.provider.js';
 import { OpenCodeEventProjector } from './opencode-events.provider.js';
 import type { OpenCodeBackgroundWork } from './opencode-background.provider.js';
 import { settleOpenCodePermission, type OpenCodePermissionGateway } from './opencode-permissions.provider.js';
 
+const CHILD_ROOT_REFRESH_COALESCE_MS = 100;
+
 function findShellMessageId(sessionId: string, shellId: string): string {
-  const db = new Database(getOpenCodeDatabasePath(), { readonly: true, fileMustExist: true });
-  try {
-    const row = db.prepare("SELECT id FROM session_message WHERE session_id = ? AND type = 'shell' AND json_extract(data, '$.shellID') = ?")
-      .get(sessionId, shellId) as { id: string } | undefined;
-    if (!row) throw new Error(`OpenCode shell message not found: ${shellId}`);
-    return row.id;
-  } finally {
-    db.close();
-  }
+  const row = withOpenCodeDb((db) =>
+    db.prepare("SELECT id FROM session_message WHERE session_id = ? AND type = 'shell' AND json_extract(data, '$.shellID') = ?")
+      .get(sessionId, shellId) as { id: string } | undefined,
+  );
+  if (!row) throw new Error(`OpenCode shell message not found: ${shellId}`);
+  return row.id;
 }
 
 /** Runtime delegates native event ownership, ordered snapshot reads and child projection to this router. */
@@ -33,6 +32,25 @@ export class OpenCodeTurnEvents {
   private readonly childToolIds = new Map<string, string>();
   private readonly childProjectors = new Map<string, OpenCodeEventProjector>();
   private readonly toolProgress = new Map<string, Record<string, JsonValue>>();
+  private rootToolRefreshTimer?: ReturnType<typeof setTimeout>;
+
+  private flushRootToolRefresh() {
+    if (this.rootToolRefreshTimer) {
+      clearTimeout(this.rootToolRefreshTimer);
+      this.rootToolRefreshTimer = undefined;
+    }
+    if (this.context.finished() || this.host.aborted) return;
+    for (const messageID of this.rootToolMessages) this.forwardMessage(messageID);
+  }
+
+  private scheduleRootToolRefresh() {
+    if (this.rootToolMessages.size === 0 || this.rootToolRefreshTimer) return;
+    this.rootToolRefreshTimer = setTimeout(() => {
+      this.rootToolRefreshTimer = undefined;
+      this.flushRootToolRefresh();
+    }, CHILD_ROOT_REFRESH_COALESCE_MS);
+    this.rootToolRefreshTimer.unref();
+  }
   private readonly projector: OpenCodeEventProjector;
 
   constructor(private readonly host: {
@@ -198,8 +216,10 @@ export class OpenCodeTurnEvents {
       this.settledChildren.add(data.sessionID);
       this.host.work.executionEnded(data.sessionID);
       this.context.settleBackground();
+      this.flushRootToolRefresh();
+      return;
     }
-    for (const messageID of this.rootToolMessages) this.forwardMessage(messageID);
+    this.scheduleRootToolRefresh();
     return;
   };
 
@@ -216,9 +236,6 @@ export class OpenCodeTurnEvents {
       case 'session.shell.started':
       case 'session.shell.ended':
         this.forwardShell(event);
-        return;
-      case 'permission.replied':
-        settleOpenCodePermission(event.data.requestID);
         return;
       case 'session.tool.progress':
         this.forwardMessage(event.data.assistantMessageID, event.data);

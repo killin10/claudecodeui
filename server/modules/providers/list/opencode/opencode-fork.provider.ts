@@ -1,18 +1,14 @@
-import Database from 'better-sqlite3';
-
 import { sessionsDb } from '@/modules/database/index.js';
-import { startOpenCodeServer } from '@/modules/providers/list/opencode/opencode-server.provider.js';
+import { withOpenCodeDb } from '@/modules/providers/list/opencode/opencode-db.provider.js';
+import { acquireSharedOpenCodeServer } from '@/modules/providers/list/opencode/opencode-server.provider.js';
 import type { IProviderFork } from '@/shared/interfaces.js';
-import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
+import { AppError } from '@/shared/utils.js';
 
 function readMessages(sessionId: string): Array<{ id: string; type: string }> {
-  const db = new Database(getOpenCodeDatabasePath(), { readonly: true, fileMustExist: true });
-  try {
-    return db.prepare('SELECT id, type FROM session_message WHERE session_id = ? ORDER BY seq')
-      .all(sessionId) as Array<{ id: string; type: string }>;
-  } finally {
-    db.close();
-  }
+  return withOpenCodeDb((db) =>
+    db.prepare('SELECT id, type FROM session_message WHERE session_id = ? ORDER BY seq')
+      .all(sessionId) as Array<{ id: string; type: string }>,
+  ) ?? [];
 }
 
 function nextMessage(sessionId: string, keepThroughId: string | null): string | undefined {
@@ -55,7 +51,7 @@ export class OpenCodeForkProvider implements IProviderFork {
 
   private async createFork(sessionID: string, before?: string) {
     const signal = AbortSignal.timeout(90_000);
-    const { client, server } = await startOpenCodeServer(signal);
+    const { client, server } = await acquireSharedOpenCodeServer(signal);
     try {
       const fork = await client.session.fork({ sessionID, ...(before ? { before } : {}) }, { signal });
       return { providerSessionId: fork.id, jsonlPath: null };

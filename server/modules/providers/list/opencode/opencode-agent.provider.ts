@@ -1,17 +1,13 @@
 import type { OpenCodeClient, SessionInfo, ModelRef } from '@opencode/client';
-import Database from 'better-sqlite3';
 
-import { getOpenCodeDatabasePath } from '@/shared/utils.js';
+import { withOpenCodeDb } from './opencode-db.provider.js';
 
 /** Used by the agent-state service to reflect native plan/custom agents without starting a host. */
 export function readOpenCodeAgent(sessionID: string): string | null {
-  const db = new Database(getOpenCodeDatabasePath(), { readonly: true, fileMustExist: true });
-  try {
+  return withOpenCodeDb((db) => {
     const row = db.prepare('SELECT agent FROM session_v2 WHERE id = ?').get(sessionID) as { agent: string | null } | undefined;
     return row?.agent ?? null;
-  } finally {
-    db.close();
-  }
+  }) ?? null;
 }
 
 async function defaultAgent(client: OpenCodeClient, directory: string, signal: AbortSignal): Promise<string> {

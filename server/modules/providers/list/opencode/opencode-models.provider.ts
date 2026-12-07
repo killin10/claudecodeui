@@ -18,7 +18,7 @@ import {
 } from '@/shared/utils.js';
 
 import { openCodeContextWindows, readOpenCodeModelCatalog } from './opencode-catalog.utils.js';
-import { startOpenCodeServer } from './opencode-server.provider.js';
+import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 /** Only native catalog fields used by the model picker; credentials remain in OpenCode. */
 type NativeCatalog = {
@@ -28,7 +28,7 @@ type NativeCatalog = {
 
 async function readNativeCatalog(directory: string): Promise<NativeCatalog> {
   const signal = AbortSignal.timeout(60_000);
-  const { client, server } = await startOpenCodeServer(signal);
+  const { client, server } = await acquireSharedOpenCodeServer(signal);
   try {
     const location = { directory };
     const models = await readOpenCodeModelCatalog(client, directory, signal);

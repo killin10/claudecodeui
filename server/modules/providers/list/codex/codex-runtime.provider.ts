@@ -36,7 +36,13 @@ class CodexRun {
   private finish?: () => void;
   private settleTimer?: ReturnType<typeof setTimeout>;
   constructor(private options: AnyRecord, private writer: ProviderRuntimeWriter, private context: ProviderRuntimeContext) {
-    this.output = { send: message => this.writer.send(message), userId: writer.userId };
+    const readWriter = () => this.writer;
+    this.output = {
+      send: message => readWriter().send(message),
+      get userId() {
+        return readWriter().userId;
+      },
+    };
     this.events = new CodexRunEvents(this.output, context, () => this.sessionId, () => this.threadId);
   }
 

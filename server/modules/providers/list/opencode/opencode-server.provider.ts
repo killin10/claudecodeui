@@ -5,6 +5,7 @@ import spawn from 'cross-spawn';
 import { OpenCode } from '@opencode/client';
 
 const START_TIMEOUT_MS = 60_000;
+const SHARED_HOST_IDLE_MS = 2_000;
 
 function reservePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -20,7 +21,7 @@ function reservePort(): Promise<number> {
   });
 }
 
-function spawnTurnServer(port: number, signal: AbortSignal, cwd?: string, config?: string) {
+function spawnTurnServer(port: number, signal: AbortSignal | undefined, cwd?: string, config?: string) {
   const password = crypto.randomBytes(24).toString('base64url');
   const url = `http://127.0.0.1:${port}`;
   const child = spawn('opencode', ['serve', '--hostname=127.0.0.1', `--port=${port}`], {
@@ -54,8 +55,10 @@ function spawnTurnServer(port: number, signal: AbortSignal, cwd?: string, config
     timer.unref();
     child.once('exit', () => clearTimeout(timer));
   };
-  signal.addEventListener('abort', close, { once: true });
-  child.once('exit', () => signal.removeEventListener('abort', close));
+  if (signal) {
+    signal.addEventListener('abort', close, { once: true });
+    child.once('exit', () => signal.removeEventListener('abort', close));
+  }
   const client = OpenCode.make({
     baseUrl: url,
     headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
@@ -89,7 +92,7 @@ async function awaitReady(running: ReturnType<typeof spawnTurnServer>, signal: A
   throw new Error('OpenCode V2 server did not become ready within 60000ms. Check opencode serve and its logs.');
 }
 
-/** Used by the OpenCode runtime and sessions adapter to own an authenticated V2 server. */
+/** Used by the OpenCode runtime and custom-config/cwd operations to own an isolated authenticated V2 server. */
 export async function startOpenCodeServer(signal: AbortSignal, cwd?: string, config?: string) {
   signal.throwIfAborted();
   const port = await reservePort();
@@ -100,6 +103,125 @@ export async function startOpenCodeServer(signal: AbortSignal, cwd?: string, con
     return { server: running.server, client: running.client };
   } catch (error) {
     running.server.close();
+    throw error;
+  }
+}
+
+type SharedHostEntry = {
+  key: string;
+  starting: Promise<{ server: ReturnType<typeof spawnTurnServer>['server']; client: ReturnType<typeof spawnTurnServer>['client'] }>;
+  server?: ReturnType<typeof spawnTurnServer>['server'];
+  refs: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  closed: boolean;
+};
+
+const sharedHosts = new Map<string, SharedHostEntry>();
+
+function sharedHostKey(): string {
+  return Object.entries(process.env)
+    .filter(([key]) =>
+      key === 'PATH'
+      || key.startsWith('XDG_')
+      || key.startsWith('OPENCODE_')
+      || key.startsWith('FAKE_OPENCODE_'),
+    )
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}=${value ?? ''}`)
+    .join('\0');
+}
+
+function disposeSharedHost(entry: SharedHostEntry) {
+  if (entry.closed) return;
+  entry.closed = true;
+  if (entry.idleTimer) {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = undefined;
+  }
+  if (sharedHosts.get(entry.key) === entry) {
+    sharedHosts.delete(entry.key);
+  }
+  entry.server?.close();
+}
+
+process.once('exit', () => {
+  for (const entry of sharedHosts.values()) {
+    disposeSharedHost(entry);
+  }
+});
+
+/**
+ * Ref-counted, idle-reaped shared OpenCode V2 host for standard (default-env, no custom config)
+ * RPC operations such as model catalog, skill discovery, forks, deletions, side questions,
+ * and saved-permission management. Calling `server.close()` releases the caller's lease.
+ */
+export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
+  signal.throwIfAborted();
+  const key = sharedHostKey();
+  let entry = sharedHosts.get(key);
+  if (!entry || entry.closed) {
+    const startController = new AbortController();
+    const created: SharedHostEntry = {
+      key,
+      refs: 0,
+      closed: false,
+      starting: undefined as unknown as SharedHostEntry['starting'],
+    };
+    created.starting = (async () => {
+      const port = await reservePort();
+      const running = spawnTurnServer(port, startController.signal);
+      created.server = running.server;
+      void running.server.closed.then(() => disposeSharedHost(created));
+      try {
+        await awaitReady(running, AbortSignal.timeout(START_TIMEOUT_MS));
+        return { server: running.server, client: running.client };
+      } catch (error) {
+        disposeSharedHost(created);
+        throw error;
+      }
+    })();
+    entry = created;
+    sharedHosts.set(key, entry);
+  }
+
+  if (entry.idleTimer) {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = undefined;
+  }
+  entry.refs += 1;
+
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    entry.refs = Math.max(0, entry.refs - 1);
+    if (entry.refs === 0 && !entry.closed) {
+      entry.idleTimer = setTimeout(() => disposeSharedHost(entry), SHARED_HOST_IDLE_MS);
+      entry.idleTimer.unref();
+    }
+  };
+
+  try {
+    const host = await Promise.race([
+      entry.starting,
+      new Promise<never>((_, reject) => {
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }),
+    ]);
+    return {
+      client: host.client,
+      server: {
+        url: host.server.url,
+        close: release,
+        closed: host.server.closed,
+      },
+    };
+  } catch (error) {
+    release();
     throw error;
   }
 }

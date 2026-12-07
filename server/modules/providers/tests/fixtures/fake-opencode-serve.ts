@@ -45,6 +45,7 @@ type Scenario = {
   skills?: unknown[];
   commands?: unknown[];
   models?: unknown[];
+  plugins?: unknown[];
   emptyModelReads?: number;
   /** Answered with a status instead of 204, as OpenCode does for a bad prompt. */
   promptStatus?: number;
@@ -457,6 +458,13 @@ const server = http.createServer(async (req, res) => {
       { name: 'build', permission: [{ permission: 'question', pattern: '*', action: 'allow' }] },
       { name: 'plan', permission: [{ permission: 'question', pattern: '*', action: 'allow' }] },
     ]).map((agent) => ({ ...agent, mode: 'primary', options: {} })));
+    return;
+  }
+
+  if (req.method === 'GET' && path === '/plugin') {
+    const plugins = scenario.plugins ?? [{ id: 'default' }];
+    if (plugins.length > 0) catalogReady = true;
+    sendJson(res, 200, { location: { directory: directoryHeader }, data: plugins });
     return;
   }
 

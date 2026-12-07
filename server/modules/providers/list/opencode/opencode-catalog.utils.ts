@@ -1,10 +1,8 @@
-import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type { OpenCodeClient } from '@opencode/client';
-import Database from 'better-sqlite3';
 
-import { getOpenCodeDatabasePath } from '@/shared/utils.js';
+import { withOpenCodeDb } from './opencode-db.provider.js';
 
 /**
  * Builds the model-to-window lookup used by OpenCode live sessions and history.
@@ -43,14 +41,9 @@ export async function readOpenCodeModelCatalog(client: OpenCodeClient, directory
  * values. An absent database or pre-migration store contributes no integrations.
  */
 export function readOpenCodeConnectedIntegrations(): string[] {
-  const databasePath = getOpenCodeDatabasePath();
-  if (!fs.existsSync(databasePath)) return [];
-  const db = new Database(databasePath, { readonly: true, fileMustExist: true });
-  try {
+  return withOpenCodeDb((db) => {
     if (!db.prepare("SELECT name FROM sqlite_master WHERE name = 'credential'").get()) return [];
     const rows = db.prepare('SELECT DISTINCT integration_id FROM credential WHERE active = 1').all() as Array<{ integration_id: string }>;
     return rows.map((row) => row.integration_id);
-  } finally {
-    db.close();
-  }
+  }) ?? [];
 }

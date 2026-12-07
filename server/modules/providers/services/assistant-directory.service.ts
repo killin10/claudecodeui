@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { codexAppServer } from '../list/codex/codex-app-server.client.js';
-import { startOpenCodeServer } from '../list/opencode/opencode-server.provider.js';
+import { acquireSharedOpenCodeServer } from '../list/opencode/opencode-server.provider.js';
 
 /** The assistant migrator retains a native binding only after the executor confirms its new location. */
 export async function relocateAssistantThread(provider: string, thread: string, directory: string) {
@@ -20,7 +20,7 @@ export async function relocateAssistantThread(provider: string, thread: string, 
     }
   }
   const signal = AbortSignal.timeout(15000);
-  const { server, client } = await startOpenCodeServer(signal);
+  const { server, client } = await acquireSharedOpenCodeServer(signal);
   try {
     await client.session.move({ sessionID: thread, directory }, { signal });
     // move acknowledges the inbox item before the native project location is committed.

@@ -10,7 +10,7 @@ import { assistantHistoryRequest } from '@/modules/database/index.js';
 import { readOpenCodeUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 import { OpenCodeForkProvider } from '@/modules/providers/list/opencode/opencode-fork.provider.js';
 import { isOpenCodeSessionActive } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
-import { startOpenCodeServer } from '@/modules/providers/list/opencode/opencode-server.provider.js';
+import { acquireSharedOpenCodeServer } from '@/modules/providers/list/opencode/opencode-server.provider.js';
 import { normalizeOpenCodeTool } from '@/modules/providers/list/opencode/opencode-tools.provider.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
@@ -463,7 +463,7 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
   /** Used by Providers deletion to remove the native session, including children. */
   async deleteSessionData(providerSessionId: string): Promise<boolean> {
     const signal = AbortSignal.timeout(90_000);
-    const { client, server } = await startOpenCodeServer(signal);
+    const { client, server } = await acquireSharedOpenCodeServer(signal);
     try {
       await client.session.remove({ sessionID: providerSessionId }, { signal });
       return true;

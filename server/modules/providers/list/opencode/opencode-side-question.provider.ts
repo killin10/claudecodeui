@@ -1,7 +1,7 @@
 import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { readOpenCodeErrorMessage, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
-import { startOpenCodeServer } from './opencode-server.provider.js';
+import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 const servers = new Set<{ close(): void }>();
 process.once('exit', () => {
@@ -25,7 +25,7 @@ export async function askOpenCodeSideQuestion(
   let server: { close(): void } | undefined;
   try {
     signal.throwIfAborted();
-    const started = await startOpenCodeServer(signal);
+    const started = await acquireSharedOpenCodeServer(signal);
     server = started.server;
     servers.add(server);
     const result = await started.client.session.generate({
