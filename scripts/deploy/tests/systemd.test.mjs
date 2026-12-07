@@ -10,7 +10,7 @@ import { initialize, paths, verifyServiceFile } from '../layout.mjs';
 import { latestDeployment, writeStatus } from '../deployment-state.mjs';
 import { renderUnit, unitQuote } from '../systemd-unit.mjs';
 import { checkSystemdEnvironment, createSystemdAdapter, insideService, jobStatus, userBusEnvironment } from '../systemd.mjs';
-import { backgroundArguments, startBackgroundDeployment } from '../background.mjs';
+import { backgroundArguments, startBackgroundDeployment } from '../background-systemd.mjs';
 
 async function fixture(t) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'cloudcli-linux-'));

@@ -8,7 +8,7 @@ import { installCommands } from './runtime.mjs';
 import { pruneReleases, run, stageRelease } from './release.mjs';
 import { activate } from './activation.mjs';
 import { checkEnvironment, createServiceAdapter, isInsideService } from './service-manager.mjs';
-import { startBackgroundDeployment } from './background.mjs';
+import { startBackgroundDeployment } from './background-systemd.mjs';
 import { startLaunchdDeployment } from './background-launchd.mjs';
 import { isDeploymentWorker, latestDeployment } from './deployment-state.mjs';
 import { checkCurrentDeployment, configurationFingerprint } from './current-deployment.mjs';
@@ -78,10 +78,11 @@ async function main() {
   // With no existing database, first-run setup stays private until the operator creates an account.
   const firstSetup = !await exists(path.join(p.home, '.cloudcli/auth.db'));
   await initialize(p, runtime, { setupLocal: setupLocal || firstSetup });
-  if (p.platform === 'darwin' && !await isDeploymentWorker()) {
+  const inWorker = await isDeploymentWorker();
+  if (p.platform === 'darwin' && !inWorker) {
     return startLaunchdDeployment(p, source, selected, args.filter(arg => arg !== '--background'));
   }
-  if (p.platform === 'linux' && (background || await isInsideService(p))) {
+  if (p.platform === 'linux' && !inWorker && (background || await isInsideService(p))) {
     return startBackgroundDeployment(p, source, selected, args.filter(arg => arg !== '--background'));
   }
   await withLock(p, async () => {

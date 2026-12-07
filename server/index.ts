@@ -2,15 +2,10 @@
 // Load environment variables before other imports execute.
 import './load-env.js';
 import {
-    agentRouter,
     agentMcpRouter,
+    agentRouter,
     agentWorker,
-    assistantInstructions,
-    assistantStrings,
-    backgroundReportInstructions,
-    handleAssistantMcpJsonRpc,
-    resumeAssistantRun,
-    runAssistantChat,
+    registerPersonalAgentRuntime,
 } from './modules/personal-agent/index.js';
 import fs, { promises as fsPromises } from 'fs';
 import path from 'path';
@@ -26,7 +21,6 @@ import {
     initializeSessionsWatcher,
     providerRuntimeService,
     reapOrphanedOpenCodeServers,
-    registerAssistantProviderHooks,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
 
@@ -75,7 +69,6 @@ import { initializeDatabase, sessionsDb } from './modules/database/index.js';
 import { configureWebPush } from './modules/notifications/index.js';
 import {
     createSessionControlRouter,
-    registerAssistantRestartResumer,
     resumeSessionsAfterRestart,
     stopSessionsForRestart,
     submissionDispatcher,
@@ -186,14 +179,7 @@ app.get('/health', (req, res) => {
 
 // Session automation authenticates a per-user UI API key, independently of the legacy API_KEY gate.
 app.use('/api/session-control/v1/schedules', createSchedulesRouter());
-registerAssistantProviderHooks({
-    handleMcp: handleAssistantMcpJsonRpc,
-    runChat: runAssistantChat,
-    instructions: assistantInstructions,
-    backgroundReportInstructions,
-    strings: assistantStrings,
-});
-registerAssistantRestartResumer(resumeAssistantRun);
+registerPersonalAgentRuntime();
 app.use('/api/personal-agent-mcp', parsePublicBody, agentMcpRouter());
 app.use('/api/session-control/v1', createSessionControlRouter(submissionDispatcher));
 
