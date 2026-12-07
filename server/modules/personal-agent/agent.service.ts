@@ -4,6 +4,7 @@ import path from 'node:path';
 import { nextScheduleTime, scheduleTiming } from '@/modules/schedules/index.js';
 import { providerCapabilitiesService } from '@/modules/providers/index.js';
 import { getConnection, getDatabasePath } from '@/modules/database/index.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 
 import type { AssistantTextKey } from '../../../shared/i18n/personal-agent/index.js';
 import { assistantProviders } from '../../../shared/personal-agent.js';
@@ -17,7 +18,6 @@ import type {
 } from '../../../shared/personal-agent.js';
 
 import { AssistantError } from './agent-i18n.js';
-import { agentResources } from './agent-resources.js';
 
 const defaults: AgentSettings = {
   provider: 'opencode',
@@ -29,6 +29,21 @@ const defaults: AgentSettings = {
   memory: '',
 };
 const db = getConnection;
+
+function notifyTasksChanged(owner: number) {
+  queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), owner));
+}
+
+/** Retains the newest command receipts per owner so `agent_commands` stays bounded. Used by `agent-worker.ts` and tests. */
+export function pruneOldCommands(keepPerOwner = 1000) {
+  const owners = db().prepare('SELECT DISTINCT owner FROM agent_commands').all() as { owner: number }[];
+  const stmt = db().prepare(`DELETE FROM agent_commands WHERE owner=? AND rowid NOT IN (
+    SELECT rowid FROM agent_commands WHERE owner=? ORDER BY rowid DESC LIMIT ?
+  )`);
+  for (const { owner } of owners) {
+    stmt.run(owner, owner, keepPerOwner);
+  }
+}
 
 function invalid(key: AssistantTextKey, statusCode = 400): never {
   throw new AssistantError(key, statusCode);
@@ -149,7 +164,6 @@ function schedule(
   selection: AgentExecution,
   revision: number,
   body: string,
-  resources: unknown = [],
   approvalQuestion = '',
   scheduledFor?: string,
 ) {
@@ -162,7 +176,6 @@ function schedule(
     request: body,
     approvalQuestion,
     scheduledFor,
-    resources: agentResources.snapshot(owner, id, resources),
     ...(id ? { task: task(owner, id) } : {}),
     history: messages(owner, id).slice(-16),
   });
@@ -210,7 +223,7 @@ export function queueDueChecks(now = new Date()) {
       const scheduledFor = new Date(current.nextCheck).toISOString();
       schedule(owner, id, current, current.revision + 1,
         'Scheduled check. Review previous findings and report only material changes or a need for input.',
-        [], '', scheduledFor);
+        '', scheduledFor);
     })();
   }
 }
@@ -309,9 +322,9 @@ export const agentService = {
     db().prepare('INSERT OR REPLACE INTO agent_settings VALUES (?,?)').run(owner, JSON.stringify(value));
     return value;
   },
-  message(owner: number, body: string, selection: AgentExecution, resources?: unknown) {
+  message(owner: number, body: string, selection: AgentExecution) {
     const message = addMessage(owner, '', 'user', body);
-    return { message, ...schedule(owner, '', selection, message, body, resources) };
+    return { message, ...schedule(owner, '', selection, message, body) };
   },
   create(owner: number, selection: AgentExecution, args: Record<string, unknown>) {
     const id = randomUUID();
@@ -340,7 +353,8 @@ export const agentService = {
     if (args.cron !== undefined) setTracking(owner, id, args.cron, args.timezone);
     addMessage(owner, '', 'assistant', '', id);
     addMessage(owner, id, 'user', requirement);
-    schedule(owner, id, selection, 1, requirement, args.resourceIds);
+    schedule(owner, id, selection, 1, requirement);
+    notifyTasksChanged(owner);
     return task(owner, id);
   },
   reply(owner: number, id: string, input: Record<string, unknown>) {
@@ -359,13 +373,13 @@ export const agentService = {
     db()
       .prepare(`UPDATE agent_tasks SET revision=revision+1, status=?, question=?, questionId=?, updated=? WHERE id=?`)
       .run(status, input.questionId ? '' : item.question, input.questionId ? '' : item.questionId, Date.now(), id);
+    notifyTasksChanged(owner);
     return schedule(
       owner,
       id,
       item,
       item.revision + 1,
       body,
-      input.resourceIds,
       input.questionId ? item.question : '',
     );
   },
@@ -375,6 +389,7 @@ export const agentService = {
       db().prepare("UPDATE agent_runs SET state='cancelled' WHERE task=? AND state='queued'").run(id);
       db().prepare("UPDATE agent_tasks SET deletion=1,status='stopping',revision=revision+1,updated=? WHERE id=?")
         .run(Date.now(), id);
+      notifyTasksChanged(owner);
       return task(owner, id);
     }
     if (item.deletion || item.status === 'stopping') invalid('waitStop', 409);
@@ -383,11 +398,13 @@ export const agentService = {
       if (!item.trackingCron || ['completed','stopped'].includes(item.status)) invalid('actionUnavailable', 409);
       setTracking(owner, id, input.cron, input.timezone);
       db().prepare('UPDATE agent_tasks SET revision=revision+1,updated=? WHERE id=?').run(Date.now(), id);
+      notifyTasksChanged(owner);
       return task(owner, id);
     }
     if (action === 'directory') {
       db().prepare('UPDATE agent_tasks SET cwd=?,revision=revision+1,updated=? WHERE id=?')
         .run(bounded(input.cwd, 'cwd', 4096, true), Date.now(), id);
+      notifyTasksChanged(owner);
       return task(owner, id);
     }
     if (action === 'model' || action === 'execution') {
@@ -397,6 +414,7 @@ export const agentService = {
           'UPDATE agent_tasks SET provider=?,model=?,effort=?,permissionMode=?,revision=revision+1,updated=? WHERE id=?',
         )
         .run(provider, model, effort, permissionMode, Date.now(), id);
+      notifyTasksChanged(owner);
       return task(owner, id);
     }
     const active = db().prepare("SELECT id FROM agent_runs WHERE task=? AND state='active'").get(id);
@@ -423,6 +441,7 @@ export const agentService = {
     db()
       .prepare('UPDATE agent_tasks SET status=?,revision=revision+1,updated=? WHERE id=?')
       .run(status, Date.now(), id);
+    notifyTasksChanged(owner);
     return task(owner, id);
   },
 };

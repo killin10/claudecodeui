@@ -1,6 +1,7 @@
 import type { OpenCodeClient } from '@opencode/client';
 
 import { assistantStrings } from '@/modules/database/index.js';
+import { invokeRegisteredAssistantMcp } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import { readObjectRecord } from '@/shared/utils.js';
 
 import { assistantInstructions } from '../../assistant-instructions.js';
@@ -59,16 +60,23 @@ export async function prepareAssistantHost(
   const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
   if (server?.type !== 'remote' || server.url !== url)
     throw new Error(assistantStrings(binding.owner).taskServer);
-  const response = await fetch(url, {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-    headers: { Authorization: 'Bearer ' + binding.capability, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-  });
-  if (!response.ok) throw new Error(assistantStrings(binding.owner).toolsOffline);
-  const reply = (await response.json()) as { result?: { tools?: unknown } } | null;
-  const tools = reply?.result?.tools;
+  let tools: unknown;
+  const local = await invokeRegisteredAssistantMcp(binding.capability, 'tools/list');
+  if (local) {
+    if (local.status !== 200) throw new Error(assistantStrings(binding.owner).toolsOffline);
+    tools = local.payload?.result?.tools;
+  } else {
+    const response = await fetch(url, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      headers: { Authorization: 'Bearer ' + binding.capability, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    if (!response.ok) throw new Error(assistantStrings(binding.owner).toolsOffline);
+    const reply = (await response.json()) as { result?: { tools?: unknown } } | null;
+    tools = reply?.result?.tools;
+  }
   // Probe the capabilities needed for this role. New tools may be registered independently.
   const required = binding.task ? ['notify_user', 'ask_user', 'deliver_result'] : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task'];
   const available = new Set(Array.isArray(tools) ? tools.map(tool => readObjectRecord(tool)?.name) : []);

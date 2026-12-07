@@ -1,4 +1,5 @@
 import { activeAssistantBinding, assistantStrings } from '@/modules/database/index.js';
+import { invokeRegisteredAssistantMcp } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import type { AnyRecord } from '@/shared/types.js';
 
 import { backgroundReportInstructions } from '../../assistant-report.js';
@@ -16,6 +17,14 @@ export class CodexAssistantHost {
   private async mcp(method: string, params: AnyRecord = {}) {
     if (!this.binding.capability)
       throw new Error(assistantStrings(this.binding.owner).taskToolsDenied);
+    const local = await invokeRegisteredAssistantMcp(this.binding.capability, method, params);
+    if (local) {
+      if (local.status !== 200) throw new Error(assistantStrings(this.binding.owner).toolsOffline);
+      if (local.payload?.error || !local.payload?.result) {
+        throw new Error(assistantStrings(this.binding.owner).toolFailed);
+      }
+      return local.payload.result;
+    }
     const response = await fetch(
       'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp',
       {

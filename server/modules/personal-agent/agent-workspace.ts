@@ -209,37 +209,15 @@ async function metadata(root: string, identity: string, initialize: boolean) {
   return directory;
 }
 
-async function snapshot(row: Workspace, root: string, initialize: boolean) {
+async function syncWorkspaceFiles(row: Workspace, root: string, initialize: boolean) {
   const meta = await metadata(root, row.identity, initialize);
   const db = getConnection();
   const data = db.transaction(() => ({
-    version: 1,
     settings: agentService.settings(row.owner),
-    messages: db.prepare('SELECT * FROM agent_messages WHERE owner=? ORDER BY id').all(row.owner),
-    tasks: db.prepare('SELECT * FROM agent_tasks WHERE owner=? AND deletion<>2').all(row.owner),
-    resources: db.prepare('SELECT * FROM agent_resources WHERE owner=?').all(row.owner) as {
-      id: string;
-      body: string;
-    }[],
-    taskResources: db
-      .prepare('SELECT l.* FROM agent_task_resources l JOIN agent_tasks t ON t.id=l.task WHERE t.owner=?')
-      .all(row.owner),
-    runs: db
-      .prepare(
-        'SELECT id,task,revision,model,input,state,error,provider,effort,permissionMode FROM agent_runs WHERE owner=?',
-      )
-      .all(row.owner),
-    files: db.prepare('SELECT f.* FROM agent_output_files f JOIN agent_tasks t ON t.id=f.task WHERE t.owner=?').all(row.owner),
     artifacts: db
-      .prepare('SELECT a.* FROM agent_artifacts a JOIN agent_tasks t ON t.id=a.task WHERE t.owner=?')
-      .all(row.owner) as { id: string; task: string; version: number; body: string }[],
+      .prepare('SELECT a.task,a.version,a.body FROM agent_artifacts a JOIN agent_tasks t ON t.id=a.task WHERE t.owner=?')
+      .all(row.owner) as { task: string; version: number; body: string }[],
   }))();
-  const resources = path.join(meta, 'resources');
-  await ensureDirectory(resources);
-  for (const item of data.resources) {
-    const file = path.join(resources, item.id + '.txt');
-    await immutableText(file, item.body, Boolean(row.target));
-  }
   for (const field of ['instructions', 'profile', 'memory'] as const) {
     await atomicFile(path.join(meta, field + '.md'), data.settings[field]);
   }
@@ -251,11 +229,6 @@ async function snapshot(row: Workspace, root: string, initialize: boolean) {
     const file = path.join(taskDir, artifact.version + '.md');
     await immutableText(file, artifact.body, Boolean(row.target));
   }
-  const serialized = JSON.stringify(data, null, 2);
-  const file = path.join(meta, 'assistant.json');
-  await atomicFile(file, serialized);
-  if (row.target && (await hash(file)) !== createHash('sha256').update(serialized).digest('hex'))
-    throw new Error(file);
 }
 
 async function immutableText(file: string, content: string, verify: boolean) {
@@ -327,11 +300,7 @@ async function switchDirectory(row: Workspace) {
 }
 
 async function process(row: Workspace) {
-  if (!row.target) {
-    await snapshot(row, row.directory, false);
-    getConnection().prepare('UPDATE agent_workspaces SET saved=? WHERE owner=?').run(row.revision, row.owner);
-    return;
-  }
+  if (!row.target) return;
   if (
     openingAssistantSession(row.owner) ||
     getConnection().prepare("SELECT 1 FROM agent_runs WHERE owner=? AND state='active'").get(row.owner)
@@ -352,12 +321,33 @@ async function process(row: Workspace) {
     }
     await copyEntry(entry.source, path.join(target, entry.relative));
   }
-  await snapshot(row, target, false);
+  await syncWorkspaceFiles(row, target, false);
   await switchDirectory(row);
 }
 
 /** The worker drains active runs before copying. Durable requests survive service restarts. */
 export const agentWorkspace = {
+  /** Updates human-readable settings markdown files when the owner has a configured workspace directory. */
+  async syncSettings(owner: number) {
+    const row = status(owner);
+    if (!row.directory || row.target) return;
+    const meta = await metadata(row.directory, row.identity, false);
+    const current = agentService.settings(owner);
+    for (const field of ['instructions', 'profile', 'memory'] as const) {
+      await atomicFile(path.join(meta, field + '.md'), current[field]);
+    }
+  },
+  /** Writes one immutable artifact markdown file into the owner's configured workspace directory if present. */
+  async writeArtifact(owner: number, taskId: string, version: number, body: string) {
+    const row = status(owner);
+    if (!row.directory || row.target) return;
+    const meta = await metadata(row.directory, row.identity, false);
+    const artifacts = path.join(meta, 'artifacts');
+    await ensureDirectory(artifacts);
+    const directory = path.join(artifacts, taskId);
+    await ensureDirectory(directory);
+    await immutableText(path.join(directory, version + '.md'), body, false);
+  },
   // Before a workspace is selected, historical text artifacts may exist only in SQLite.
   async preserveTaskArtifacts(owner: number, id: string) {
     const db = getConnection();
@@ -433,9 +423,7 @@ export const agentWorkspace = {
   },
   tick() {
     const rows = getConnection()
-      .prepare(
-        "SELECT * FROM agent_workspaces WHERE error='' AND (target<>'' OR (directory<>'' AND saved<>revision))",
-      )
+      .prepare("SELECT * FROM agent_workspaces WHERE error='' AND target<>''")
       .all() as Workspace[];
     for (const row of rows) {
       if (processing.has(row.owner)) continue;

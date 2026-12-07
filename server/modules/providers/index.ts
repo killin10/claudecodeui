@@ -40,3 +40,7 @@ export { relocateAssistantThread } from './services/assistant-directory.service.
 export { maintainOpenCodeBackgroundHost } from './list/opencode/opencode-report-host.provider.js';
 
 export { openAntigravityTerminal } from './list/antigravity/antigravity.provider.js';
+
+// registerAssistantMcpHandler: used by the server composition root so Codex and
+// OpenCode assistant hosts invoke personal-agent MCP tools in-process.
+export { registerAssistantMcpHandler } from './services/assistant-mcp-bridge.service.js';

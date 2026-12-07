@@ -47,11 +47,6 @@ const tools = [
         type: 'string',
         description: 'Optional reasoning effort explicitly requested for this task.',
       },
-      resourceIds: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Optional IDs of authorized source texts.',
-      },
     },
     ['title', 'requirement', 'criteria', 'requiresApproval'],
   ),
@@ -160,7 +155,6 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
       agentService.create(owner, selection, {
         ...args,
         cwd,
-        resourceIds: args.resourceIds ?? JSON.parse(run.input).resources?.map((r: { id: string }) => r.id),
       }),
     );
   }
@@ -230,44 +224,72 @@ function reportingRun(token: string) {
     ORDER BY r.rowid DESC LIMIT 1`).get(token) as (AgentRun & { capability: string }) | undefined;
 }
 
+/**
+ * Handles one authenticated personal-agent MCP JSON-RPC request in-process.
+ * Used by both `agentMcpRouter` (for external OpenCode subprocesses) and the
+ * composition root's in-process bridge for Codex and OpenCode host probes.
+ */
+export async function handleAssistantMcpJsonRpc(
+  bearerToken: string,
+  body: { id?: unknown; method?: unknown; params?: Record<string, unknown> } = {},
+): Promise<{ status: number; payload?: { jsonrpc: '2.0'; id: unknown; result?: Record<string, unknown>; error?: { code: number; message: string } } }> {
+  const run = /^[a-f0-9]{64}$/.test(bearerToken)
+    ? (liveRun(bearerToken) ?? reportingRun(bearerToken))
+    : undefined;
+  if (!run) {
+    return { status: 401 };
+  }
+  const { id, method, params } = body;
+  if (id === undefined) {
+    return { status: 202 };
+  }
+  const ok = (result: Record<string, unknown>) => ({ status: 200, payload: { jsonrpc: '2.0' as const, id, result } });
+  if (method === 'initialize') {
+    return ok({
+      protocolVersion: '2025-03-26',
+      capabilities: { tools: {} },
+      serverInfo: { name: 'cloudcli-assistant', version: '1' },
+    });
+  }
+  if (method === 'tools/list') {
+    return ok({ tools: run.task ? taskTools : tools });
+  }
+  if (method === 'ping') {
+    return ok({});
+  }
+  if (method === 'tools/call') {
+    try {
+      const meta = params?._meta as Record<string, unknown> | undefined;
+      const nativeSession = meta?.['ai.opencode/sessionID'];
+      if (nativeSession && !getConnection().prepare('SELECT 1 FROM sessions WHERE session_id=? AND provider_session_id=?').get(run.session, nativeSession))
+        throw new Error('This tool belongs to another session.');
+      const result = await invoke(run, String(params?.name ?? ''), (params?.arguments as Record<string, unknown> | undefined) ?? {});
+      return ok({ content: [{ type: 'text', text: JSON.stringify(result) }] });
+    } catch (err) {
+      return ok({
+        isError: true,
+        content: [{ type: 'text', text: err instanceof Error ? err.message : 'Tool failed.' }],
+      });
+    }
+  }
+  return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unknown method' } } };
+}
+
 /** A live submission can invoke the tools assigned to its main or task session. */
 export function agentMcpRouter() {
   const router = express.Router();
   router.post('/', async (req, res) => {
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.get('Authorization') ?? '');
-    const run = bearer && (liveRun(bearer[1]) ?? reportingRun(bearer[1]));
-    if (!run) {
+    if (!bearer) {
       res.sendStatus(401);
       return;
     }
-    const { id, method, params } = req.body ?? {};
-    if (id === undefined) {
-      res.sendStatus(202);
+    const response = await handleAssistantMcpJsonRpc(bearer[1], req.body ?? {});
+    if (response.payload === undefined) {
+      res.sendStatus(response.status);
       return;
     }
-    const send = (result: unknown) => res.json({ jsonrpc: '2.0', id, result });
-    if (method === 'initialize')
-      send({
-        protocolVersion: '2025-03-26',
-        capabilities: { tools: {} },
-        serverInfo: { name: 'cloudcli-assistant', version: '1' },
-      });
-    else if (method === 'tools/list') send({ tools: run.task ? taskTools : tools });
-    else if (method === 'ping') send({});
-    else if (method === 'tools/call') {
-      try {
-        const nativeSession = params?._meta?.['ai.opencode/sessionID'];
-        if (nativeSession && !getConnection().prepare('SELECT 1 FROM sessions WHERE session_id=? AND provider_session_id=?').get(run.session, nativeSession))
-          throw new Error('This tool belongs to another session.');
-        const result = await invoke(run, params.name, params.arguments ?? {});
-        send({ content: [{ type: 'text', text: JSON.stringify(result) }] });
-      } catch (err) {
-        send({
-          isError: true,
-          content: [{ type: 'text', text: err instanceof Error ? err.message : 'Tool failed.' }],
-        });
-      }
-    } else res.json({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Unknown method' } });
+    res.status(response.status).json(response.payload);
   });
   router.all('/', (_req, res) => {
     res.sendStatus(405);

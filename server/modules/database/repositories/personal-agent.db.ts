@@ -91,14 +91,11 @@ export function initializePersonalAgent(db: Database) {
       WHEN EXISTS(SELECT 1 FROM agent_bindings WHERE session=NEW.session_id AND cwd<>'' AND cwd<>NEW.project_path)
       BEGIN UPDATE sessions SET project_path=(SELECT cwd FROM agent_bindings WHERE session=NEW.session_id)
         WHERE session_id=NEW.session_id; END`);
-    // Every user-visible change schedules a fresh portable snapshot, in the same transaction.
+    // Remove legacy per-row snapshot triggers from earlier installs; artifacts and settings
+    // files are now written directly on demand instead of dumping all tables every tick.
     for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
       for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
-        const row = event === 'DELETE' ? 'OLD' : 'NEW';
-        const owner = ['artifacts', 'task_resources'].includes(table)
-          ? '(SELECT owner FROM agent_tasks WHERE id=' + row + '.task)' : row + '.owner';
-        db.exec(`CREATE TRIGGER IF NOT EXISTS agent_sync_${table}_${event} AFTER ${event} ON agent_${table}
-          BEGIN UPDATE agent_workspaces SET revision=revision+1 WHERE owner=${owner}; END`);
+        db.exec(`DROP TRIGGER IF EXISTS agent_sync_${table}_${event}`);
       }
     }
     for (const table of ['agent_tasks', 'agent_runs', 'agent_bindings']) {
@@ -114,7 +111,8 @@ export function initializePersonalAgent(db: Database) {
     const runs = db.pragma('table_info(agent_runs)') as { name: string }[];
     if (!runs.some(column => column.name === 'reported')) db.exec('ALTER TABLE agent_runs ADD COLUMN reported INTEGER NOT NULL DEFAULT 0');
     db.exec('CREATE INDEX IF NOT EXISTS agent_runs_by_task ON agent_runs(task)');
-    if (!bindings.some(column => column.name === 'reportToken')) {
+    const hadReportToken = bindings.some(column => column.name === 'reportToken');
+    if (!hadReportToken) {
       db.exec("ALTER TABLE agent_bindings ADD COLUMN reportToken TEXT NOT NULL DEFAULT ''");
       db.exec("CREATE UNIQUE INDEX agent_reporting_binding ON agent_bindings(reportToken) WHERE reportToken<>''");
     }
@@ -124,7 +122,7 @@ export function initializePersonalAgent(db: Database) {
         UPDATE agent_bindings SET legacyTools=1 WHERE provider='codex' AND session IN
           (SELECT session_id FROM sessions WHERE provider_session_id <> '');`);
     }
-    if (!bindings.some(column => column.name === 'reportToken')) {
+    if (!hadReportToken) {
       db.exec("UPDATE agent_bindings SET legacyTools=1 WHERE provider='codex' AND task<>'' AND session<>''");
     }
     if (!taskColumns.some(column => column.name === 'trackingCron')) {

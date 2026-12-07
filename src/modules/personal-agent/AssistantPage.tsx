@@ -5,6 +5,7 @@ import { NavLink, Link, useLocation, useMatch, useNavigate } from 'react-router-
 import ReactMarkdown from 'react-markdown';
 import { Activity, AlertCircle, ArrowLeft, Bot, CheckCircle2, ChevronRight, Clock, FileText, History, ListChecks, MessageCircle, PauseCircle, Settings2, Square } from 'lucide-react';
 
+import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { copyTextToClipboard, createClientToken } from '@/shared/utils';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import { AssistantSettings, ExecutionSelect } from '@/modules/personal-agent/AssistantSettings';
@@ -335,6 +336,7 @@ export function AssistantPage({ mobileMenu, children }: { mobileMenu?: ReactNode
 function AssistantTasks() {
   const { t } = useTranslation('assistant');
   const id = useMatch('/assistant/tasks/:id')?.params.id;
+  const socket = useOptionalWebSocket();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [detail, setDetail] = useState<AgentDetail>();
   const [error, setError] = useState('');
@@ -360,20 +362,31 @@ function AssistantTasks() {
       if (seq === ticket.current) setError((err as Error).message);
     }
   }, [id]);
+  const subscribe = socket?.subscribe;
+  const isConnected = socket?.isConnected ?? false;
   useEffect(() => {
     setLoaded(false);
     void refresh();
     const visible = () => {
       if (!document.hidden) void refresh();
     };
-    const timer = window.setInterval(visible, 2000);
+    const unsubscribe = subscribe?.(event => {
+      if (event.kind === 'assistant_task_event' || event.kind === 'assistant_task_deleted') {
+        void refresh();
+      }
+    });
+    // WS events drive live updates; keep only a slow safety fallback when disconnected or missed.
+    const timer = window.setInterval(visible, isConnected ? 30_000 : 5_000);
     window.addEventListener('focus', visible);
+    document.addEventListener('visibilitychange', visible);
     return () => {
       ++ticket.current;
+      unsubscribe?.();
       window.clearInterval(timer);
       window.removeEventListener('focus', visible);
+      document.removeEventListener('visibilitychange', visible);
     };
-  }, [refresh]);
+  }, [isConnected, refresh, subscribe]);
   return (
     <div className="flex-1 overflow-y-auto bg-muted/30">
       <div className="mx-auto max-w-3xl space-y-5 px-4 py-5 sm:px-6 sm:py-7">

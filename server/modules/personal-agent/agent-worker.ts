@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { assistantStrings, getConnection, sessionsDb } from '@/modules/database/index.js';
 import { maintainOpenCodeBackgroundHost, openCodeHistoryExists, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 
 import type { AgentRun } from '../../../shared/personal-agent.js';
 
@@ -11,11 +12,13 @@ import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError } from './agent-i18n.js';
 import { ensureBindingSession } from './agent-session.js';
 import { taskContext, referencedEvent } from './agent-events.js';
-import { agentService, queueDueChecks } from './agent.service.js';
+import { agentService, pruneOldCommands, queueDueChecks } from './agent.service.js';
 import { assistantText, settle } from './agent-results.js';
 
 const db = getConnection;
 const busy = new Set<string>();
+const COMMAND_PRUNE_INTERVAL_TICKS = 4800;
+let tickCount = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 function eligible() {
@@ -59,7 +62,10 @@ function claim(run: AgentRun) {
   db()
     .prepare("UPDATE agent_runs SET state='active',input=?,capability=? WHERE id=? AND state='queued'")
     .run(run.input, randomBytes(32).toString('hex'), run.id);
-  if (run.task) db().prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(run.task);
+  if (run.task) {
+    db().prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(run.task);
+    queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
+  }
 }
 
 async function submit(run: AgentRun) {
@@ -133,6 +139,15 @@ async function processRun(run: AgentRun) {
 }
 
 function tick() {
+  tickCount += 1;
+  if (tickCount >= COMMAND_PRUNE_INTERVAL_TICKS) {
+    tickCount = 0;
+    try {
+      pruneOldCommands();
+    } catch (error) {
+      console.error('[Assistant] Could not prune old command receipts', error);
+    }
+  }
   try {
     queueDueChecks();
   } catch (error) {
@@ -166,6 +181,11 @@ function tick() {
 /** Composition root starts the scanner only after submission recovery and closes admission before shutdown. */
 export const agentWorker = {
   start() {
+    try {
+      pruneOldCommands();
+    } catch (error) {
+      console.error('[Assistant] Could not prune old command receipts', error);
+    }
     if (!timer) timer = setInterval(tick, 750);
     timer.unref();
   },

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { WorkspacePathField } from '@/modules/project-creation-wizard';
 import { assistantApi } from '@/modules/personal-agent/assistant-api';
+import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { Button, Input } from '@/shared/ui';
 
 type Location = { displayDirectory: string; directory: string; target: string; error: string };
@@ -56,6 +57,9 @@ export function WorkspaceDirectory() {
   const [renames, setRenames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const socket = useOptionalWebSocket();
+  const subscribe = socket?.subscribe;
+  const isConnected = socket?.isConnected ?? false;
   const pending = Boolean(location?.target);
   useEffect(() => {
     let active = true;
@@ -68,12 +72,18 @@ export function WorkspaceDirectory() {
       }
     }
     void refresh();
-    const timer = pending ? setInterval(() => void refresh(), 1000) : undefined;
+    const unsubscribe = subscribe?.(event => {
+      if (event.kind === 'assistant_settings_changed') void refresh();
+    });
+    // Server broadcasts `assistant_settings_changed` when a move completes or fails;
+    // only poll gently while pending if the socket is offline.
+    const timer = pending && !isConnected ? setInterval(() => void refresh(), 5_000) : undefined;
     return () => {
       active = false;
+      unsubscribe?.();
       clearInterval(timer);
     };
-  }, [pending]);
+  }, [isConnected, pending, subscribe]);
   async function move(confirm: boolean) {
     setBusy(true);
     setError('');

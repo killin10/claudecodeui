@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Load environment variables before other imports execute.
 import './load-env.js';
-import { agentRouter, agentMcpRouter, agentWorker } from './modules/personal-agent/index.js';
+import { agentRouter, agentMcpRouter, agentWorker, handleAssistantMcpJsonRpc } from './modules/personal-agent/index.js';
 import fs, { promises as fsPromises } from 'fs';
 import path from 'path';
 import os from 'os';
@@ -16,6 +16,7 @@ import {
     initializeSessionsWatcher,
     providerRuntimeService,
     reapOrphanedOpenCodeServers,
+    registerAssistantMcpHandler,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
 
@@ -169,6 +170,7 @@ app.get('/health', (req, res) => {
 
 // Session automation authenticates a per-user UI API key, independently of the legacy API_KEY gate.
 app.use('/api/session-control/v1/schedules', createSchedulesRouter());
+registerAssistantMcpHandler(handleAssistantMcpJsonRpc);
 app.use('/api/personal-agent-mcp', parsePublicBody, agentMcpRouter());
 app.use('/api/session-control/v1', createSessionControlRouter());
 

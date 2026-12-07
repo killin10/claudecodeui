@@ -23,3 +23,37 @@ test('OpenCode main host accepts additional MCP tools and rejects a missing requ
   names[0] = 'unrelated_tool';
   await assert.rejects(probe, /task tools/);
 });
+
+test('OpenCode main host uses the registered in-process MCP handler without HTTP loopback', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-host-inproc-'));
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  const { closeConnection, initializeDatabase } = await import('@/modules/database/index.js');
+  const { registerAssistantMcpHandler } = await import('@/modules/providers/index.js');
+  t.after(async () => {
+    registerAssistantMcpHandler(null);
+    closeConnection();
+    await rm(root, { recursive: true, force: true });
+  });
+  await initializeDatabase();
+  const { prepareAssistantHost } = await import('../list/opencode/assistant-host.provider.js');
+  const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
+  const client = {
+    session: { instructions: { entry: { put: async () => {} } } },
+    config: { get: async () => [{ type: 'document', info: { mcp: { servers: { assistant: { type: 'remote', url } } } } }] },
+  } as unknown as Parameters<typeof prepareAssistantHost>[0];
+  let fetchCalled = false;
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetchCalled = true;
+    throw new Error('fetch should not be called when in-process handler is registered');
+  });
+  registerAssistantMcpHandler(async () => ({
+    status: 200,
+    payload: {
+      result: {
+        tools: ['create_task', 'list_tasks', 'get_task', 'reply_to_task', 'read_artifact'].map((name) => ({ name })),
+      },
+    },
+  }));
+  await prepareAssistantHost(client, root, 'main', { owner: 1, task: '', capability: 'test' }, new AbortController().signal);
+  assert.equal(fetchCalled, false);
+});

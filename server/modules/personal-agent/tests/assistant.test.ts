@@ -8,7 +8,6 @@ import { assistantStrings, closeConnection, getConnection, initializeDatabase, s
 import { createNormalizedMessage } from '@/shared/utils.js';
 
 import { AssistantError } from '../agent-i18n.js';
-import { agentResources } from '../agent-resources.js';
 import type { AgentExecution, AgentRun } from '../../../../shared/personal-agent.js';
 
 const execution = (model: string) => ({ provider: 'opencode' as const, model, effort: '', permissionMode: 'default' });
@@ -16,8 +15,8 @@ const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-agent-db-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
 await writeFile(process.env.DATABASE_PATH, '');
 // Provider imports can initialize auth at module load. Bind the fixture before loading them.
-const { agentService, command } = await import('../agent.service.js');
-const { settle } = await import('../agent-results.js');
+const { agentService, command, pruneOldCommands } = await import('../agent.service.js');
+const { reportResult, settle } = await import('../agent-results.js');
 before(async () => {
   assert.equal(getConnection().name, process.env.DATABASE_PATH);
   await initializeDatabase();
@@ -40,54 +39,15 @@ test('system messages use the owner’s current language and fall back for unkno
   assert.equal(assistantStrings(1).title, 'My assistant');
 });
 
-test('a main conversation previews only its running submission and replaces repeated text parts', async (t) => {
-  const { getAgentConversation } = await import('../agent-conversation.js');
-  const { chatRunRegistry } = await import('@/modules/websocket/index.js');
-  const sessionId = 'preview-session';
-  const submissionId = 'preview-submission';
-  const { run } = agentService.message(1, 'Preview question', execution('test-model'));
-  sessionsDb.createAppSession(sessionId, 'opencode', root);
-  const db = getConnection();
-  db.prepare(
-    `INSERT INTO session_submissions (id, session_id, user_id, content, options, state, created_at, updated_at)
-    VALUES (?, ?, 1, 'Preview question', '{}', 'running', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-  ).run(submissionId, sessionId);
-  db.prepare("UPDATE agent_runs SET session=?, submission=?, state='active' WHERE id=?").run(
-    sessionId,
-    submissionId,
-    run,
-  );
-  const live = chatRunRegistry.startRun({
-    appSessionId: sessionId,
-    providerSessionId: null,
-    provider: 'opencode',
-    connection: null,
-    userId: 1,
-  });
-  assert.ok(live);
-  t.after(() => chatRunRegistry.clearAll());
-  for (const [id, content] of [
-    ['a', 'Hel'],
-    ['a', 'Hello'],
-    ['b', 'world'],
-  ]) {
-    live.writer.send(
-      createNormalizedMessage({
-        id,
-        content,
-        sessionId,
-        provider: 'opencode',
-        kind: 'text',
-        role: 'assistant',
-      }),
-    );
+test('pruneOldCommands retains only the newest command receipts per owner', () => {
+  for (let i = 0; i < 5; i++) {
+    command(1, `prune-test-${i}`, { i }, () => ({ ok: i }));
   }
-  assert.equal(getAgentConversation(1).reply, 'Hello\nworld');
-  assert.equal(getAgentConversation(2).reply, '');
-  db.prepare("UPDATE session_submissions SET state='succeeded' WHERE id=?").run(submissionId);
-  assert.equal(getAgentConversation(1).reply, '');
-  db.prepare("UPDATE agent_runs SET state='succeeded' WHERE id=?").run(run);
-  assert.equal(getAgentConversation(1).pending, false);
+  pruneOldCommands(2);
+  const rows = getConnection()
+    .prepare("SELECT id FROM agent_commands WHERE owner=1 AND id LIKE 'prune-test-%' ORDER BY rowid")
+    .all() as { id: string }[];
+  assert.deepEqual(rows.map(row => row.id), ['prune-test-3', 'prune-test-4']);
 });
 
 test('replay returns one task and only the owner can read or revise it', () => {
@@ -134,36 +94,32 @@ test('stopping a queued task cancels its turns and prohibits later replies', () 
 });
 
 test('an in-flight supplement survives duplicate reconciliation and provider handoff', () => {
-  const source = agentResources.add(1, 'Reference', 'Original source body');
   const task = agentService.create(1, execution('A'), {
     title: 'Revisions',
     requirement: 'Deliver a label',
     criteria: 'Text',
     requiresApproval: true,
-    resourceIds: [source.id],
   });
   const active = getConnection()
     .prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *")
     .get(task.id) as AgentRun;
   const changed = agentService.change(1, task.id, { action: 'model', revision: 1, model: 'B' });
   agentService.reply(1, task.id, { revision: changed.revision, body: 'Include the updated location' });
-  const output = JSON.stringify({
+  reportResult(active, 'draft-1', {
     outcome: 'completed',
     summary: 'Draft ready',
     artifacts: [{ title: 'Draft', body: 'Original draft' }],
   });
-  settle(active, 'succeeded', output);
-  settle(active, 'succeeded', output);
+  settle(active, 'succeeded', '');
+  settle(active, 'succeeded', '');
   const saved = agentService.detail(1, task.id);
   assert.equal(saved.artifacts.length, 1);
   assert.equal(saved.runs.length, 2);
   assert.equal(saved.task.status, 'queued');
   const next = getConnection()
-    .prepare("SELECT model,input FROM agent_runs WHERE task=? AND state='queued'")
+    .prepare("SELECT model FROM agent_runs WHERE task=? AND state='queued'")
     .get(task.id) as AgentRun;
   assert.equal(next.model, 'B');
-  assert.deepEqual(JSON.parse(next.input).resources, [{ ...source, body: 'Original source body' }]);
-  assert.throws(() => agentResources.snapshot(2, '', [source.id]), /not found/);
 });
 
 test('a late foreground result honors end, while unverified cancellation stays interrupted', () => {
@@ -314,12 +270,11 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(bindingPath(job.id),destination);
   assert.equal(bindingPath(external.id),root);
   agentService.saveSettings(owner,{profile:'hello'});
-  await flush();
+  await agentWorkspace.syncSettings(owner);
   assert.equal(await read('.cloudcli-assistant/profile.md'),'hello');
-  const snapshot = JSON.parse(await read('.cloudcli-assistant/assistant.json'));
-  assert.equal(snapshot.tasks.length,2);
-  assert.ok(snapshot.messages.some((message:{body:string})=>message.body==='work in progress'));
-  assert.ok(snapshot.runs.every((entry:Record<string,unknown>)=>!('capability' in entry)));
+  await assert.rejects(read('.cloudcli-assistant/assistant.json'));
+  const syncTriggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'agent_sync_%'").all();
+  assert.deepEqual(syncTriggers, []);
   await assert.rejects(agentWorkspace.preview(owner,path.join(destination,'child')),AssistantError);
   const second = await fs.realpath(await mkdtemp(path.join(tmpdir(),'assistant-next-')));
   t.after(() => rm(second,{recursive:true,force:true}));
@@ -352,29 +307,30 @@ test('task questions survive supplements, validate references, and deliver a tex
   });
   const claim = () => db.prepare("UPDATE agent_runs SET state='active' WHERE id=(SELECT id FROM agent_runs WHERE task=? AND state='queued' ORDER BY rowid LIMIT 1) RETURNING *")
     .get(item.id) as AgentRun;
-  const waiting = JSON.stringify({ outcome: 'waiting', question: 'Which version?', summary: 'Need version', artifacts: [] });
   const first = claim();
-  settle(first, 'succeeded', waiting);
+  reportResult(first, 'q1', { outcome: 'waiting', question: 'Which version?', summary: 'Need version', artifacts: [] });
+  settle(first, 'succeeded', '');
   const pending = agentService.task(1, item.id);
   const question = taskEvents(1, 0).find(event => event.task === item.id)!;
   assert.equal(question.run, pending.questionId);
   assert.equal(question.body, pending.question);
   const quote = '[Delivery](/assistant#assistant-event-' + question.id + ') keep it';
-  assert.equal(referencedEvent(1, quote)?.reference, first.id);
+  assert.equal(referencedEvent(1, quote)?.reference, pending.questionId);
   assert.equal(referencedEvent(2, quote), undefined);
   agentService.reply(1, item.id, { revision: pending.revision, body: 'Keep it short' });
-  assert.equal(agentService.task(1, item.id).questionId, first.id);
+  assert.equal(agentService.task(1, item.id).questionId, pending.questionId);
   assert.ok(taskContext(1).questions.length);
   const second = claim();
-  settle(second, 'succeeded', waiting);
+  reportResult(second, 'q2', { outcome: 'waiting', question: 'Which version?', summary: 'Need version', artifacts: [] });
+  settle(second, 'succeeded', '');
   const revised = agentService.task(1, item.id);
-  assert.notEqual(revised.questionId, first.id);
-  assert.throws(() => agentService.reply(1, item.id, { revision: revised.revision, questionId: first.id, body: 'v2' }));
-  agentService.reply(1, item.id, { revision: revised.revision, questionId: second.id, body: 'v2' });
+  assert.notEqual(revised.questionId, pending.questionId);
+  assert.throws(() => agentService.reply(1, item.id, { revision: revised.revision, questionId: pending.questionId, body: 'v2' }));
+  agentService.reply(1, item.id, { revision: revised.revision, questionId: revised.questionId, body: 'v2' });
   const final = claim();
-  const output = 'Update sent.\n{"outcome":"completed","summary":"42","artifacts":[]}';
-  settle(final, 'succeeded', output);
-  settle(final, 'succeeded', output);
+  reportResult(final, 'done', { outcome: 'completed', summary: '42', artifacts: [] });
+  settle(final, 'succeeded', '');
+  settle(final, 'succeeded', '');
   assert.equal(agentService.task(1, item.id).status, 'completed');
   const deliveries = taskEvents(1, question.id).filter(event => event.task === item.id && event.kind === 'delivery');
   assert.equal(deliveries.length, 1);
@@ -557,7 +513,8 @@ test('a revision reuses the delivered task and binding; cancellation requires ex
   const db = getConnection();
   const first = db.prepare('SELECT * FROM agent_runs WHERE task=?').get(item.id) as AgentRun;
   db.prepare("UPDATE agent_runs SET state='active' WHERE id=?").run(first.id);
-  settle(first, 'succeeded', JSON.stringify({outcome:'completed', summary:'First report', artifacts:[{title:'Report',body:'Original'}]}));
+  reportResult(first, 'r1', { outcome: 'completed', summary: 'First report', artifacts: [{ title: 'Report', body: 'Original' }] });
+  settle(first, 'succeeded', '');
   const delivered = agentService.task(1, item.id);
   const revised = agentService.reply(1, item.id, {revision:delivered.revision,body:'Add mobile support'});
   const next = db.prepare('SELECT * FROM agent_runs WHERE id=?').get(revised.run) as AgentRun;

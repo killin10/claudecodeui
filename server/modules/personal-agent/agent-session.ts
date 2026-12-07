@@ -11,7 +11,6 @@ import type { AgentExecution, AgentRun } from '../../../shared/personal-agent.js
 
 import { taskContext, referencedEvent } from './agent-events.js';
 import { agentService } from './agent.service.js';
-import { agentResources } from './agent-resources.js';
 
 function initialSessionTitle(owner: number, bindingId: string): string | undefined {
   const receipt = sessionControlDb.receipt(owner, 'create', 'assistant.' + bindingId);
@@ -199,19 +198,15 @@ export async function runAssistantChat(
     const history = session?.provider_session_id ? undefined : agentService.messages(owner).slice(-16);
     const revision = agentService.addMessage(owner, '', 'user', content);
     const { instructions, profile, memory } = agentService.settings(owner);
-    const sources = agentResources.list(owner) as { id: string; name: string }[];
-    const selected = sources.filter((source) => content.includes(source.name)).map((source) => source.id);
-    const resources = agentResources.snapshot(owner, '', selected);
     const input = JSON.stringify({
+      interactive: true,
       instructions,
       profile,
       memory,
       history,
       taskUpdates: taskContext(owner),
       quotedEvent: referencedEvent(owner, content),
-      authorizedSources: sources,
       request: content,
-      resources,
     });
     db.prepare(
       `INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,session,submission,capability,provider,effort,permissionMode)

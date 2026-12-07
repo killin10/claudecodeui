@@ -2,12 +2,14 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import { assistantStrings, getConnection } from '@/modules/database/index.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 import type { AgentRun, AgentStatus } from '../../../shared/personal-agent.js';
 
 import { recordTaskEvent } from './agent-events.js';
 import { AssistantError } from './agent-i18n.js';
+import { agentWorkspace } from './agent-workspace.js';
 import { agentService, bounded } from './agent.service.js';
 
 const db = getConnection;
@@ -22,11 +24,6 @@ function assistantParts(events: NormalizedMessage[]) {
   return [...parts.values()];
 }
 
-/** The conversation view displays all user-visible assistant text parts. */
-export function collectAssistantText(events: NormalizedMessage[]) {
-  return assistantParts(events).join('\n');
-}
-
 /** The worker requires complete, nonempty text before persisting a final answer. */
 export function assistantText(events: NormalizedMessage[], taskResult = false) {
   if (events.some((item) => item.kind === 'history_truncated'))
@@ -39,22 +36,18 @@ export function assistantText(events: NormalizedMessage[], taskResult = false) {
   return bounded(output, 'assistant output', 180000);
 }
 
-function legacyResult(output: string) {
-  let result;
-  try {
-    // A provider may put a progress preamble ahead of its final JSON object.
-    const start = output.search(/^\s*\{/m);
-    if (start < 0) throw new Error('Missing result object');
-    result = JSON.parse(output.slice(start).replace(/\s*```\s*$/, ''));
-  } catch {
-    throw new AssistantError('invalidResult');
-  }
-  return result;
-}
+type ReportPayload = {
+  outcome?: unknown;
+  summary?: unknown;
+  question?: unknown;
+  approvalDecision?: unknown;
+  artifacts?: unknown;
+  files?: unknown;
+};
 
-function archive(run: AgentRun, result: ReturnType<typeof legacyResult>): { status: AgentStatus; summary: string; question: string } {
+function archive(run: AgentRun, result: ReportPayload): { status: AgentStatus; summary: string; question: string; savedArtifacts: Array<{ version: number; body: string }> } {
   if (
-    !result || !['waiting', 'completed'].includes(result.outcome) ||
+    !result || (result.outcome !== 'waiting' && result.outcome !== 'completed') ||
     !Array.isArray(result.artifacts) ||
     result.artifacts.length > 10
   ) {
@@ -68,23 +61,25 @@ function archive(run: AgentRun, result: ReturnType<typeof legacyResult>): { stat
     (Boolean(input.approvalQuestion) && result.approvalDecision === 'approved');
   const waiting = result.outcome === 'waiting' || !approved;
   const question = waiting ? bounded(result.question || assistantStrings(run.owner).reviewDraft, 'question', 8000) : '';
+  const savedArtifacts: Array<{ version: number; body: string }> = [];
   for (const entry of result.artifacts) {
     const title = bounded(entry.title, 'artifact title', 300);
     const body = bounded(entry.body, 'artifact', 120000);
-    db()
+    const inserted = db()
       .prepare(
         `INSERT INTO agent_artifacts(id,task,run,version,title,body) SELECT ?,?,?,COALESCE(MAX(version),0)+1,?,?
-      FROM agent_artifacts WHERE task=?`,
+      FROM agent_artifacts WHERE task=? RETURNING version`,
       )
-      .run(randomUUID(), run.task, run.id, title, body, run.task);
+      .get(randomUUID(), run.task, run.id, title, body, run.task) as { version: number };
+    savedArtifacts.push({ version: inserted.version, body });
   }
-  return { status: waiting ? 'waiting' : 'completed', summary, question };
+  return { status: waiting ? 'waiting' : 'completed', summary, question, savedArtifacts };
 }
 
 /** Apply a model's explicit task report in the MCP command receipt transaction. */
 export function reportResult(origin: AgentRun, reportId: string, result: Record<string, unknown>) {
   const run = { ...origin, id: origin.id + ':' + reportId };
-  const { status, summary, question } = archive(run, result);
+  const { status, summary, question, savedArtifacts } = archive(run, result);
   if (result.files !== undefined) {
     if (!Array.isArray(result.files) || result.files.length > 100) throw new AssistantError('invalidResult');
     for (const file of result.files) {
@@ -101,6 +96,13 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
   const next = paused && (queued || question) ? 'paused' : queued ? 'queued' : status;
   db().prepare('UPDATE agent_tasks SET status=?,question=?,questionId=?,summary=?,updated=?,revision=revision+1 WHERE id=?')
     .run(next, question, question ? run.id : '', summary, Date.now(), run.task);
+  for (const artifact of savedArtifacts) {
+    queueMicrotask(() => {
+      void agentWorkspace.writeArtifact(run.owner, run.task, artifact.version, artifact.body).catch((error) => {
+        console.warn('[Assistant] Could not write artifact file:', error);
+      });
+    });
+  }
   if (queued && !question) return { eventId: recordTaskEvent(run, 'progress', summary), status: next };
   agentService.addMessage(run.owner, run.task, 'assistant', summary);
   const eventId = recordTaskEvent(run, question ? 'question' : 'delivery', question || summary);
@@ -130,13 +132,13 @@ export function settle(run: AgentRun, state: string, output: string) {
     const reported = db().prepare('SELECT reported FROM agent_runs WHERE id=?').get(run.id) as { reported: number };
     if (reported.reported && current.status !== 'stopping') return;
     let status: AgentStatus = state === 'interrupted' ? 'interrupted' : 'failed';
-    let summary = output;
-    let question = '';
+    const summary = output;
+    const question = '';
     if (current.status === 'stopping') {
       status = state === 'interrupted' ? 'interrupted' : ending ? 'completed' : 'stopped';
     } else if (ok) {
-      if (JSON.parse(run.input).reporting === 'tools') return;
-      ({ status, summary, question } = archive(run, legacyResult(output)));
+      // Task runs report progress, questions, and deliverables via scoped MCP tools.
+      return;
     }
     const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
     const outcome = status;
@@ -146,10 +148,9 @@ export function settle(run: AgentRun, state: string, output: string) {
       .prepare(
         'UPDATE agent_tasks SET status=?,question=?,questionId=?,summary=?,updated=?,revision=revision+1 WHERE id=?',
       )
-      .run(status, question, question ? run.id : '', summary, Date.now(), run.task);
-    if (question) recordTaskEvent(run, 'question', question);
-    else if (outcome === 'completed' && !queued && current.status !== 'stopping') recordTaskEvent(run, 'delivery', summary);
-    else if (['failed', 'interrupted'].includes(outcome)) recordTaskEvent(run, 'issue', summary);
+      .run(status, question, '', summary, Date.now(), run.task);
+    if (['failed', 'interrupted'].includes(outcome)) recordTaskEvent(run, 'issue', summary);
+    else queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
     agentService.addMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);
   })();
 }
