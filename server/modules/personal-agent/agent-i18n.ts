@@ -1,7 +1,15 @@
-import { assistantStrings } from '@/modules/database/index.js';
+import { userPreferencesDb } from '@/modules/database/index.js';
 import { AppError } from '@/shared/utils.js';
 
 import { assistantLocales, type AssistantTextKey } from '../../../shared/i18n/personal-agent/index.js';
+
+/** Generates localized personal-agent system text using the owner's saved CloudCLI language. */
+export function assistantStrings(owner?: number) {
+  const language = owner === undefined ? undefined : userPreferencesDb.getPreferences(owner).userLanguage;
+  return typeof language === 'string' && Object.hasOwn(assistantLocales, language)
+    ? assistantLocales[language as keyof typeof assistantLocales]
+    : assistantLocales.en;
+}
 
 /** Carries validation and result errors to the HTTP or worker boundary, where the owner is known. */
 export class AssistantError extends AppError {

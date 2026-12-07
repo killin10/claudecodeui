@@ -1,9 +1,9 @@
-import { activeAssistantBinding, assistantStrings } from '@/modules/database/index.js';
-import { invokeRegisteredAssistantMcp } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+import { activeAssistantBinding } from '@/modules/database/index.js';
+import {
+  getAssistantProviderHooks,
+  invokeRegisteredAssistantMcp,
+} from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import type { AnyRecord } from '@/shared/types.js';
-
-import { backgroundReportInstructions } from '../../assistant-report.js';
-import { assistantInstructions } from '../../assistant-instructions.js';
 
 /** Adds assistant instructions and task tools to a native Codex thread and forwards its dynamic tools to the live submission's MCP endpoint. */
 export class CodexAssistantHost {
@@ -15,13 +15,14 @@ export class CodexAssistantHost {
   }
 
   private async mcp(method: string, params: AnyRecord = {}) {
+    const strings = getAssistantProviderHooks().strings(this.binding.owner);
     if (!this.binding.capability)
-      throw new Error(assistantStrings(this.binding.owner).taskToolsDenied);
+      throw new Error(strings.taskToolsDenied);
     const local = await invokeRegisteredAssistantMcp(this.binding.capability, method, params);
     if (local) {
-      if (local.status !== 200) throw new Error(assistantStrings(this.binding.owner).toolsOffline);
+      if (local.status !== 200) throw new Error(strings.toolsOffline);
       if (local.payload?.error || !local.payload?.result) {
-        throw new Error(assistantStrings(this.binding.owner).toolFailed);
+        throw new Error(strings.toolFailed);
       }
       return local.payload.result;
     }
@@ -35,17 +36,18 @@ export class CodexAssistantHost {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       },
     );
-    if (!response.ok) throw new Error(assistantStrings(this.binding.owner).toolsOffline);
+    if (!response.ok) throw new Error(strings.toolsOffline);
     const reply = (await response.json()) as { error?: unknown; result?: AnyRecord };
-    if (reply.error || !reply.result) throw new Error(assistantStrings(this.binding.owner).toolFailed);
+    if (reply.error || !reply.result) throw new Error(strings.toolFailed);
     return reply.result;
   }
 
   async threadOptions(resume: boolean) {
+    const hooks = getAssistantProviderHooks();
     const tools = !this.binding.capability || resume ? [] : (await this.mcp('tools/list')).tools;
     return {
-      developerInstructions: [assistantInstructions(this.binding.task),
-        this.binding.task && this.binding.capability ? await backgroundReportInstructions(this.session, this.binding.capability) : '',
+      developerInstructions: [hooks.instructions(this.binding.task),
+        this.binding.task && this.binding.capability ? await hooks.backgroundReportInstructions(this.session, this.binding.capability) : '',
       ].filter(Boolean).join(' '),
       ...(!resume && {
         dynamicTools: tools.map((tool: AnyRecord) => ({
@@ -67,7 +69,8 @@ export class CodexAssistantHost {
   }
 
   async toolCall(params: AnyRecord) {
-    if (!params.tool?.startsWith('assistant_')) throw new Error(assistantStrings(this.binding.owner).unknownTool);
+    const strings = getAssistantProviderHooks().strings(this.binding.owner);
+    if (!params.tool?.startsWith('assistant_')) throw new Error(strings.unknownTool);
     const result = await this.mcp('tools/call', {
       name: params.tool.slice('assistant_'.length),
       arguments: params.arguments,

@@ -23,7 +23,7 @@ export { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 export { sessionPinsDb } from '@/modules/database/repositories/session-pins.db.js';
 export { userDb } from '@/modules/database/repositories/users.js';
 // userPreferencesDb: used by the User module to persist the settings that used to live in browser localStorage.
-export { assistantStrings, userPreferencesDb } from '@/modules/database/repositories/user-preferences.db.js';
+export { userPreferencesDb } from '@/modules/database/repositories/user-preferences.db.js';
 export { vapidKeysDb } from '@/modules/database/repositories/vapid-keys.js';
 export { scheduledMessagesDb } from './repositories/scheduled-messages.db.js';
 export type { ScheduledMessageRow, ScheduledMessageStatus } from './repositories/scheduled-messages.db.js';
@@ -33,4 +33,4 @@ export { sessionControlDb } from './repositories/session-control.db.js';
 
 // Used by the built-in schedule service for task and trigger persistence.
 export { schedulesDb } from './repositories/schedules.db.js';
-export { assistantHistoryRequest, canAccessAssistantSession, activeAssistantBinding, assistantSession, assistantWorkspace, dispatchIdentity } from './repositories/assistant-binding.db.js';
+export { assistantHistoryRequest, canAccessAssistantSession, activeAssistantBinding, assistantSession, assistantWorkspace } from './repositories/assistant-binding.db.js';

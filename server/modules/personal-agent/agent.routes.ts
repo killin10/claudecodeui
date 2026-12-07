@@ -1,12 +1,11 @@
 import express from 'express';
 
-import { assistantStrings } from '@/modules/database/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
 
-import { AssistantError } from './agent-i18n.js';
+import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { agentService, bounded, command, parseExecution } from './agent.service.js';
 import { openAssistantSession } from './agent-session.js';
 import { taskEvents } from './agent-events.js';

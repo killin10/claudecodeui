@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { getConnection, getDatabasePath, projectsDb } from '@/modules/database/index.js';
+import { getConnection, getDatabasePath, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { relocateAssistantThread } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError } from '@/shared/utils.js';
@@ -277,7 +277,7 @@ async function switchDirectory(row: Workspace) {
     for (const binding of bindings) {
       db.prepare('UPDATE agent_bindings SET cwd=? WHERE id=?').run(row.target, binding.id);
       if (binding.session)
-        db.prepare('UPDATE sessions SET project_path=? WHERE session_id=?').run(row.target, binding.session);
+        sessionsDb.updateSessionProjectPath(binding.session, row.target);
     }
     db.prepare("UPDATE agent_workspaces SET directory=target,target='',error='',saved=? WHERE owner=?").run(
       row.revision,

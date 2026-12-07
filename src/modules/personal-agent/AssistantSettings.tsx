@@ -2,11 +2,11 @@ import { FolderOpen, BookOpen, Brain, ContactRound, Save, SlidersHorizontal, Use
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
+import { api, readPersonalAgentJson } from '@/shared/api';
 import { Button, SettingsCard, SettingsRow } from '@/shared/ui';
 import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import { createClientToken } from '@/shared/utils';
-import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import type { ProviderModelsDefinition } from '@/shared/types';
 import { assistantProviders, type AgentExecution, type AgentSettings } from '@shared/personal-agent';
 
@@ -62,7 +62,8 @@ export function ExecutionSelect({
     void loadCapabilities().then((matrix) => {
       if (active) setModes(matrix[value.provider]?.permissionModes ?? []);
     });
-    void assistantApi<ProviderModelsDefinition>('/models?provider=' + value.provider)
+    void api.personalAgent.models(value.provider)
+      .then((response) => readPersonalAgentJson<ProviderModelsDefinition>(response))
       .then((result) => {
         if (active) setCatalog(result);
       })
@@ -202,7 +203,8 @@ export function AssistantSettings() {
   const [justSaved, setJustSaved] = useState(false);
   useEffect(() => {
     let active = true;
-    void assistantApi<AgentSettings>('/settings')
+    void api.personalAgent.settings()
+      .then((response) => readPersonalAgentJson<AgentSettings>(response))
       .then((result) => {
         if (active) {
           setSaved(result);
@@ -238,10 +240,12 @@ export function AssistantSettings() {
     setSaving(true);
     setError('');
     try {
-      const result = await assistantApi<AgentSettings>('/settings', {
-        ...draft,
-        requestId: createClientToken(),
-      });
+      const result = await readPersonalAgentJson<AgentSettings>(
+        await api.personalAgent.saveSettings({
+          ...draft,
+          requestId: createClientToken(),
+        }),
+      );
       setSaved(result);
       setDraft(result);
       setJustSaved(true);

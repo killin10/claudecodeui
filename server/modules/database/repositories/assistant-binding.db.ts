@@ -1,12 +1,8 @@
 import path from 'node:path';
-import { AsyncLocalStorage } from 'node:async_hooks';
+
+import { AppError, dispatchIdentity } from '@/shared/index.js';
 
 import { getConnection, getDatabasePath } from '../connection.js';
-
-import { assistantStrings } from './user-preferences.db.js';
-
-/** Dispatcher supplies the authoritative submission identity to runtime adapters. */
-export const dispatchIdentity = new AsyncLocalStorage<string>();
 
 /** Provider and sidebar consumers identify assistant directories allocated exclusively by the task store. */
 export function assistantWorkspace(directory: string | null | undefined) {
@@ -38,9 +34,10 @@ export function activeAssistantBinding(directory: string, session: string | null
     | { owner: number; task: string; capability: string; context: string | null }
     | undefined;
   if (!row) {
-    const binding = getConnection().prepare('SELECT owner FROM agent_bindings WHERE session=?').get(session) as
-      | { owner: number } | undefined;
-    throw new Error(assistantStrings(binding?.owner).openFromAssistant);
+    throw new AppError('Open this conversation from Assistant.', {
+      statusCode: 403,
+      code: 'ASSISTANT_SESSION_LOCKED',
+    });
   }
   return row;
 }

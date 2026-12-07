@@ -2,9 +2,13 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'reac
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
-import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
-import { useTaskEvents } from '@/modules/personal-agent';
+import {
+  AssistantExecutionContext,
+  AssistantTaskEventCard,
+  replaceAssistantTaskReplyPrefix,
+  useTaskEvents,
+} from '@/modules/personal-agent';
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
@@ -501,6 +505,29 @@ function ChatInterface({
     t(`messageTypes.${provider}`, { defaultValue: provider });
 
   const events = useTaskEvents();
+  const quoteTaskEvent = useCallback((id: number, title: string) => {
+    setInput((value) => replaceAssistantTaskReplyPrefix(value, id, title));
+    textareaRef.current?.focus();
+  }, [setInput, textareaRef]);
+  useEffect(() => {
+    const match = /^#assistant-reply-(\d+)$/.exec(window.location.hash);
+    if (!match) return;
+    const event = events.find((item) => item.id === Number(match[1]));
+    if (!event || event.deleted) return;
+    quoteTaskEvent(event.id, event.title);
+    window.history.replaceState(window.history.state, '', '#assistant-event-' + event.id);
+  }, [events, quoteTaskEvent]);
+  const renderAssistantTaskEvent = useCallback((message: ChatMessage) => {
+    const event = message.assistantTaskEvent;
+    if (!event) return null;
+    return (
+      <AssistantTaskEventCard
+        event={event}
+        onFileOpen={onFileOpen ? (filePath) => onFileOpen(filePath) : undefined}
+        onReply={quoteTaskEvent}
+      />
+    );
+  }, [onFileOpen, quoteTaskEvent]);
   const timeline = useMemo(() => {
     if (!events.length) return visibleMessages;
     const rows: ChatMessage[] = [];
@@ -594,6 +621,7 @@ function ChatInterface({
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsMessageForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
+              renderTaskEvent={assistant ? renderAssistantTaskEvent : undefined}
             />
           </TranscriptSessionContext.Provider>
         </MarkdownWorkspaceContext.Provider>

@@ -5,9 +5,9 @@ import { NavLink, Link, useLocation, useMatch, useNavigate } from 'react-router-
 import ReactMarkdown from 'react-markdown';
 import { Activity, AlertCircle, ArrowLeft, Bot, CheckCircle2, ChevronRight, Clock, FileText, History, ListChecks, MessageCircle, PauseCircle, Settings2, Square } from 'lucide-react';
 
+import { api, readPersonalAgentJson } from '@/shared/api';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { copyTextToClipboard, createClientToken } from '@/shared/utils';
-import { assistantApi } from '@/modules/personal-agent/assistant-api';
 import { AssistantSettings, ExecutionSelect } from '@/modules/personal-agent/AssistantSettings';
 import { assistantProviders } from '@shared/personal-agent';
 import type {
@@ -125,12 +125,14 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
   const [cwd, setCwd] = useState<string>();
   async function change(action: string, selection?: AgentExecution | { cwd: string }) {
     try {
-      await assistantApi('/tasks/' + task.id + '/commands', {
-        requestId: createClientToken(),
-        revision: task.revision,
-        action,
-        ...selection,
-      });
+      await readPersonalAgentJson(
+        await api.personalAgent.taskCommand(task.id, {
+          requestId: createClientToken(),
+          revision: task.revision,
+          action,
+          ...selection,
+        }),
+      );
       if (action === 'delete') {
         navigate('/assistant/tasks', { replace: true });
         return;
@@ -348,11 +350,11 @@ function AssistantTasks() {
     const seq = ++ticket.current;
     try {
       if (id) {
-        const current = await assistantApi<AgentDetail>('/tasks/' + id);
+        const current = await readPersonalAgentJson<AgentDetail>(await api.personalAgent.taskDetail(id));
         if (ticket.current !== seq) return;
         setDetail(current);
       } else {
-        const items = await assistantApi<AgentTask[]>('/tasks');
+        const items = await readPersonalAgentJson<AgentTask[]>(await api.personalAgent.tasks());
         if (ticket.current !== seq) return;
         setTasks(items);
       }

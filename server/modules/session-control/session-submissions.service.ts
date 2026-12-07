@@ -1,4 +1,5 @@
-import { dispatchIdentity, sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
+import { sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
+import { dispatchIdentity } from '@/shared/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';

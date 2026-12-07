@@ -935,6 +935,16 @@ export const sessionsDb = {
     ).run(isArchived ? 1 : 0, sessionId);
   },
 
+  /** Updates a session's workspace directory when its workspace is relocated. Used by Personal Agent workspace moves. */
+  updateSessionProjectPath(sessionId: string, projectPath: string): void {
+    const db = getConnection();
+    db.prepare(
+      `UPDATE sessions
+       SET project_path = ?
+       WHERE session_id = ?`
+    ).run(projectPath, sessionId);
+  },
+
   deleteSessionById(sessionId: string): boolean {
     const db = getConnection();
     return db.prepare('DELETE FROM sessions WHERE session_id = ?').run(sessionId).changes > 0;

@@ -1,7 +1,17 @@
 #!/usr/bin/env node
 // Load environment variables before other imports execute.
 import './load-env.js';
-import { agentRouter, agentMcpRouter, agentWorker, handleAssistantMcpJsonRpc } from './modules/personal-agent/index.js';
+import {
+    agentRouter,
+    agentMcpRouter,
+    agentWorker,
+    assistantInstructions,
+    assistantStrings,
+    backgroundReportInstructions,
+    handleAssistantMcpJsonRpc,
+    resumeAssistantRun,
+    runAssistantChat,
+} from './modules/personal-agent/index.js';
 import fs, { promises as fsPromises } from 'fs';
 import path from 'path';
 import os from 'os';
@@ -16,7 +26,7 @@ import {
     initializeSessionsWatcher,
     providerRuntimeService,
     reapOrphanedOpenCodeServers,
-    registerAssistantMcpHandler,
+    registerAssistantProviderHooks,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
 
@@ -63,7 +73,13 @@ import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
 import { configureWebPush } from './modules/notifications/index.js';
-import { createSessionControlRouter, submissionDispatcher, resumeSessionsAfterRestart, stopSessionsForRestart } from './modules/session-control/index.js';
+import {
+    createSessionControlRouter,
+    registerAssistantRestartResumer,
+    resumeSessionsAfterRestart,
+    stopSessionsForRestart,
+    submissionDispatcher,
+} from './modules/session-control/index.js';
 
 const __dirname = getModuleDirectory(import.meta.url);
 // The server source runs from /server, while the compiled output runs from /dist-server/server.
@@ -170,7 +186,14 @@ app.get('/health', (req, res) => {
 
 // Session automation authenticates a per-user UI API key, independently of the legacy API_KEY gate.
 app.use('/api/session-control/v1/schedules', createSchedulesRouter());
-registerAssistantMcpHandler(handleAssistantMcpJsonRpc);
+registerAssistantProviderHooks({
+    handleMcp: handleAssistantMcpJsonRpc,
+    runChat: runAssistantChat,
+    instructions: assistantInstructions,
+    backgroundReportInstructions,
+    strings: assistantStrings,
+});
+registerAssistantRestartResumer(resumeAssistantRun);
 app.use('/api/personal-agent-mcp', parsePublicBody, agentMcpRouter());
 app.use('/api/session-control/v1', createSessionControlRouter());
 

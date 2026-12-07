@@ -2,11 +2,9 @@ import { useTranslation } from 'react-i18next';
 import { Bot, CircleAlert } from 'lucide-react';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
-import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
-
 import { usePaletteOps } from '@/modules/command-palette';
 import { SchedulesPage } from '@/modules/schedules';
-import { AssistantPage, type useAssistantSession } from '@/modules/personal-agent';
+import { AssistantExecutionContext, AssistantPage, type useAssistantSession } from '@/modules/personal-agent';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type {

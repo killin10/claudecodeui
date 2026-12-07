@@ -7,6 +7,17 @@ import { sessionControlService } from './session-control.service.js';
 
 const RESUME_MESSAGE = '上一轮执行因 CloudCLI 服务重启中断。请根据会话历史核对已完成的操作，继续完成尚未完成的任务，避免重复执行已经完成的操作。';
 
+type AssistantRestartResumer = (sessionId: string, instruction: string) => void;
+let assistantRestartResumer: AssistantRestartResumer | null = null;
+
+/**
+ * Registers the personal-agent restart handler from the composition root
+ * (`server/index.ts`) so Session Control never imports Personal Agent.
+ */
+export function registerAssistantRestartResumer(handler: AssistantRestartResumer | null): void {
+  assistantRestartResumer = handler;
+}
+
 /** Server startup calls this before opening execution admission and starting dispatchers. */
 export async function resumeSessionsAfterRestart(): Promise<void> {
   for (const session of sessionsDb.listRestartSessions()) {
@@ -22,14 +33,12 @@ export async function resumeSessionsAfterRestart(): Promise<void> {
         sessionsDb.setResumeAfterRestart(session.session_id, false);
         continue;
       }
-      const assistant = assistantSession(session.session_id)
-        ? await import('@/modules/personal-agent/index.js')
-        : null;
+      const isAssistant = assistantSession(session.session_id);
       getConnection().transaction(() => {
         const current = sessionsDb.getSessionById(session.session_id);
         if (!current?.resume_after_restart) return;
-        if (!current.isArchived && assistant) {
-          assistant.resumeAssistantRun(current.session_id, RESUME_MESSAGE);
+        if (!current.isArchived && isAssistant) {
+          assistantRestartResumer?.(current.session_id, RESUME_MESSAGE);
         } else if (!current.isArchived && !sessionControlDb.hasReadyFollowup(current.session_id)) {
           if (current.user_id === null || !userDb.getUserById(current.user_id)) {
             throw new Error('Session has no active owner');

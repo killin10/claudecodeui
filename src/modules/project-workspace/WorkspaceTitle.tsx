@@ -1,7 +1,7 @@
 import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
+import { AssistantExecutionContext } from '@/modules/personal-agent';
 import { LLMProviderLogo } from '@/shared/ui';
 import type { AppTab, Project, ProjectSession } from '@/shared/types';
 import { usePlugins } from '@/modules/plugins';

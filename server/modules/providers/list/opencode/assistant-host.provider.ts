@@ -1,11 +1,11 @@
 import type { OpenCodeClient } from '@opencode/client';
 
-import { assistantStrings } from '@/modules/database/index.js';
-import { invokeRegisteredAssistantMcp } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+import {
+  getAssistantProviderHooks,
+  invokeRegisteredAssistantMcp,
+} from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import { readObjectRecord } from '@/shared/utils.js';
 
-import { assistantInstructions } from '../../assistant-instructions.js';
-import { backgroundReportInstructions } from '../../assistant-report.js';
 import { parseOpenCodeJsonc } from './opencode-config.js';
 
 /** OpenCode launches a private host for each assistant run. Task reporting is bound to the execution session. */
@@ -40,11 +40,13 @@ export async function prepareAssistantHost(
   binding: { owner: number; task: string; capability: string },
   signal: AbortSignal,
 ) {
-  const background = binding.task && binding.capability ? await backgroundReportInstructions(sessionID, binding.capability) : '';
+  const hooks = getAssistantProviderHooks();
+  const strings = hooks.strings(binding.owner);
+  const background = binding.task && binding.capability ? await hooks.backgroundReportInstructions(sessionID, binding.capability) : '';
   await client.session.instructions.entry.put({
     sessionID,
     key: 'cloudcli-assistant',
-    value: [assistantInstructions(binding.task), background].filter(Boolean).join(' '),
+    value: [hooks.instructions(binding.task), background].filter(Boolean).join(' '),
   }, { signal });
   if (!binding.capability) return;
   // V2 creates its native MCP registry lazily during prompt execution. Check its effective config
@@ -59,11 +61,11 @@ export async function prepareAssistantHost(
     .at(-1);
   const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
   if (server?.type !== 'remote' || server.url !== url)
-    throw new Error(assistantStrings(binding.owner).taskServer);
+    throw new Error(strings.taskServer);
   let tools: unknown;
   const local = await invokeRegisteredAssistantMcp(binding.capability, 'tools/list');
   if (local) {
-    if (local.status !== 200) throw new Error(assistantStrings(binding.owner).toolsOffline);
+    if (local.status !== 200) throw new Error(strings.toolsOffline);
     tools = local.payload?.result?.tools;
   } else {
     const response = await fetch(url, {
@@ -73,7 +75,7 @@ export async function prepareAssistantHost(
       headers: { Authorization: 'Bearer ' + binding.capability, 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
-    if (!response.ok) throw new Error(assistantStrings(binding.owner).toolsOffline);
+    if (!response.ok) throw new Error(strings.toolsOffline);
     const reply = (await response.json()) as { result?: { tools?: unknown } } | null;
     tools = reply?.result?.tools;
   }
@@ -81,6 +83,6 @@ export async function prepareAssistantHost(
   const required = binding.task ? ['notify_user', 'ask_user', 'deliver_result'] : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task'];
   const available = new Set(Array.isArray(tools) ? tools.map(tool => readObjectRecord(tool)?.name) : []);
   if (!required.every(name => available.has(name))) {
-    throw new Error(assistantStrings(binding.owner).toolsOffline);
+    throw new Error(strings.toolsOffline);
   }
 }

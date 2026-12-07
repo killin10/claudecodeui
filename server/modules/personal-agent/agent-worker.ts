@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { assistantStrings, getConnection, sessionsDb } from '@/modules/database/index.js';
+import { getConnection, sessionsDb } from '@/modules/database/index.js';
 import { maintainOpenCodeBackgroundHost, openCodeHistoryExists, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
@@ -9,7 +9,7 @@ import type { AgentRun } from '../../../shared/personal-agent.js';
 
 import { processTaskDeletions } from './agent-deletion.js';
 import { agentWorkspace } from './agent-workspace.js';
-import { AssistantError } from './agent-i18n.js';
+import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { ensureBindingSession } from './agent-session.js';
 import { taskContext, referencedEvent } from './agent-events.js';
 import { agentService, pruneOldCommands, queueDueChecks } from './agent.service.js';

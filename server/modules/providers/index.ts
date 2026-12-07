@@ -41,6 +41,9 @@ export { maintainOpenCodeBackgroundHost } from './list/opencode/opencode-report-
 
 export { openAntigravityTerminal } from './list/antigravity/antigravity.provider.js';
 
-// registerAssistantMcpHandler: used by the server composition root so Codex and
-// OpenCode assistant hosts invoke personal-agent MCP tools in-process.
-export { registerAssistantMcpHandler } from './services/assistant-mcp-bridge.service.js';
+// registerAssistantProviderHooks: used by the server composition root so Providers
+// invokes personal-agent chat, prompt instructions, and MCP tools without importing it.
+export {
+  registerAssistantMcpHandler,
+  registerAssistantProviderHooks,
+} from './services/assistant-mcp-bridge.service.js';

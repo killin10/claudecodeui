@@ -4,10 +4,10 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, test } from 'node:test';
 
-import { assistantStrings, closeConnection, getConnection, initializeDatabase, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
-import { createNormalizedMessage } from '@/shared/utils.js';
+import { closeConnection, getConnection, initializeDatabase, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
+import { createNormalizedMessage, dispatchIdentity } from '@/shared/index.js';
 
-import { AssistantError } from '../agent-i18n.js';
+import { AssistantError, assistantStrings } from '../agent-i18n.js';
 import type { AgentExecution, AgentRun } from '../../../../shared/personal-agent.js';
 
 const execution = (model: string) => ({ provider: 'opencode' as const, model, effort: '', permissionMode: 'default' });
@@ -17,6 +17,7 @@ await writeFile(process.env.DATABASE_PATH, '');
 // Provider imports can initialize auth at module load. Bind the fixture before loading them.
 const { agentService, command, pruneOldCommands } = await import('../agent.service.js');
 const { reportResult, settle } = await import('../agent-results.js');
+const { resumeAssistantRun } = await import('../agent-session.js');
 before(async () => {
   assert.equal(getConnection().name, process.env.DATABASE_PATH);
   await initializeDatabase();
@@ -423,9 +424,11 @@ test('deleting a task drains its run and keeps its conversation, reported files 
 });
 
 test('restart continues an unfinished task once with its original session, execution settings and reporting tools', async t => {
-  const { activeAssistantBinding, dispatchIdentity, sessionControlDb } = await import('@/modules/database/index.js');
+  const { activeAssistantBinding, sessionControlDb } = await import('@/modules/database/index.js');
   const { sessionsService } = await import('@/modules/providers/index.js');
-  const { resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
+  const { registerAssistantRestartResumer, resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
+  registerAssistantRestartResumer(resumeAssistantRun);
+  t.after(() => registerAssistantRestartResumer(null));
   t.mock.method(sessionsService, 'fetchHistory', async () => ({ messages: [{ kind: 'text', content: 'work started' }] }));
   const db = getConnection();
   const selection = { ...execution('restart-model'), effort: 'high' };
@@ -479,9 +482,11 @@ test('restart continues an unfinished task once with its original session, execu
 });
 
 test('restart reattaches a main conversation to its existing context and tool receipts', async t => {
-  const { activeAssistantBinding, dispatchIdentity, sessionControlDb } = await import('@/modules/database/index.js');
+  const { activeAssistantBinding, sessionControlDb } = await import('@/modules/database/index.js');
   const { sessionsService } = await import('@/modules/providers/index.js');
-  const { resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
+  const { registerAssistantRestartResumer, resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
+  registerAssistantRestartResumer(resumeAssistantRun);
+  t.after(() => registerAssistantRestartResumer(null));
   t.mock.method(sessionsService, 'fetchHistory', async () => ({ messages: [{ kind: 'text', content: 'Original question' }] }));
   const db = getConnection();
   const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('restart-main','unused')").run().lastInsertRowid);

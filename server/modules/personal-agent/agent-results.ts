@@ -1,14 +1,14 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import { assistantStrings, getConnection } from '@/modules/database/index.js';
+import { getConnection } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 import type { AgentRun, AgentStatus } from '../../../shared/personal-agent.js';
 
 import { recordTaskEvent } from './agent-events.js';
-import { AssistantError } from './agent-i18n.js';
+import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { agentService, bounded } from './agent.service.js';
 

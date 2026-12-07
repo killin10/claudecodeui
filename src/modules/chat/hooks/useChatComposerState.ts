@@ -12,7 +12,7 @@ import type {
 import { useDropzone } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
 
-import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
+import { AssistantExecutionContext } from '@/modules/personal-agent';
 import { isProviderCommand } from '@/shared/utils';
 import { api, ApiRequestError } from '@/shared/api';
 import {

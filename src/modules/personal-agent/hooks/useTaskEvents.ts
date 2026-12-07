@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react';
 
-import { assistantApi } from '@/modules/personal-agent/assistant-api';
-import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
+import { AssistantExecutionContext } from '@/modules/personal-agent/context/AssistantExecutionContext';
+import { api, readPersonalAgentJson } from '@/shared/api';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import type { AgentTaskEvent } from '@shared/personal-agent';
 
@@ -27,7 +27,9 @@ export function useTaskEvents() {
       try {
         while (active && dirty) {
           dirty = false;
-          const page = await assistantApi<AgentTaskEvent[]>('/events?after=' + cursor);
+          const page = await readPersonalAgentJson<AgentTaskEvent[]>(
+            await api.personalAgent.events(cursor),
+          );
           if (!active) return;
           rows.push(...page);
           cursor = page[page.length - 1]?.id ?? cursor;

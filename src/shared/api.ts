@@ -687,7 +687,51 @@ export const api = {
   system: {
     update: () => post('/api/system/update'),
   },
+
+  // Personal assistant workspace, settings, tasks, events, and embedded session binding.
+  personalAgent: {
+    models: (provider: string, options: ApiRequestOptions = {}) =>
+      get(`/api/personal-agent/models${query({ provider })}`, options),
+    events: (after = 0, options: ApiRequestOptions = {}) =>
+      get(`/api/personal-agent/events${query({ after })}`, options),
+    workspace: (options: ApiRequestOptions = {}) =>
+      get('/api/personal-agent/workspace', options),
+    previewWorkspaceMove: (target: string, options: ApiRequestOptions = {}) =>
+      post('/api/personal-agent/workspace/preview', { target }, options),
+    moveWorkspace: (
+      payload: { source: string; target: string; renames: Record<string, string> },
+      options: ApiRequestOptions = {},
+    ) => post('/api/personal-agent/workspace/move', payload, options),
+    settings: (options: ApiRequestOptions = {}) =>
+      get('/api/personal-agent/settings', options),
+    saveSettings: (payload: Record<string, unknown>, options: ApiRequestOptions = {}) =>
+      post('/api/personal-agent/settings', payload, options),
+    openSession: (options: ApiRequestOptions = {}) =>
+      post('/api/personal-agent/session', {}, options),
+    tasks: (options: ApiRequestOptions = {}) =>
+      get('/api/personal-agent/tasks', options),
+    taskDetail: (taskId: string, options: ApiRequestOptions = {}) =>
+      get(`/api/personal-agent/tasks/${encodeURIComponent(taskId)}`, options),
+    taskCommand: (taskId: string, payload: Record<string, unknown>, options: ApiRequestOptions = {}) =>
+      post(`/api/personal-agent/tasks/${encodeURIComponent(taskId)}/commands`, payload, options),
+  },
 };
+
+/**
+ * Parses a `/api/personal-agent/*` JSON response and throws an Error carrying
+ * the server message and HTTP status when the response is not ok. Used by the
+ * `personal-agent` module's components and hooks.
+ */
+export async function readPersonalAgentJson<T>(response: Response): Promise<T> {
+  const result = (await response.json()) as { error?: { message?: string }; message?: string };
+  if (!response.ok) {
+    throw Object.assign(
+      new Error(result.error?.message ?? result.message ?? String(response.status)),
+      { status: response.status },
+    );
+  }
+  return result as T;
+}
 
 // ---------------------------
 

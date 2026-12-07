@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useId, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WorkspacePathField } from '@/modules/project-creation-wizard';
-import { assistantApi } from '@/modules/personal-agent/assistant-api';
+import { api, readPersonalAgentJson } from '@/shared/api';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { Button, Input } from '@/shared/ui';
 
@@ -61,46 +61,60 @@ export function WorkspaceDirectory() {
   const subscribe = socket?.subscribe;
   const isConnected = socket?.isConnected ?? false;
   const pending = Boolean(location?.target);
+  const refresh = useCallback(async (isActive: () => boolean) => {
+    try {
+      const next = await readPersonalAgentJson<Location>(await api.personalAgent.workspace());
+      if (isActive()) setLocation(next);
+    } catch (err) {
+      if (isActive()) setError((err as Error).message);
+    }
+  }, []);
   useEffect(() => {
     let active = true;
-    async function refresh() {
-      try {
-        const next = await assistantApi<Location>('/workspace');
-        if (active) setLocation(next);
-      } catch (err) {
-        if (active) setError((err as Error).message);
-      }
-    }
-    void refresh();
-    const unsubscribe = subscribe?.(event => {
-      if (event.kind === 'assistant_settings_changed') void refresh();
+    const isActive = () => active;
+    void refresh(isActive);
+    const unsubscribe = subscribe?.((event) => {
+      if (event.kind === 'assistant_settings_changed') void refresh(isActive);
     });
-    // Server broadcasts `assistant_settings_changed` when a move completes or fails;
-    // only poll gently while pending if the socket is offline.
-    const timer = pending && !isConnected ? setInterval(() => void refresh(), 5_000) : undefined;
     return () => {
       active = false;
       unsubscribe?.();
+    };
+  }, [refresh, subscribe]);
+  useEffect(() => {
+    // Server broadcasts `assistant_settings_changed` when a move completes or fails;
+    // only poll gently while pending if the socket is offline.
+    if (!pending || isConnected) return;
+    let active = true;
+    const timer = setInterval(() => void refresh(() => active), 5_000);
+    return () => {
+      active = false;
       clearInterval(timer);
     };
-  }, [isConnected, pending, subscribe]);
+  }, [isConnected, pending, refresh]);
   async function move(confirm: boolean) {
     setBusy(true);
     setError('');
     try {
       if (confirm && preview) {
         setLocation(
-          await assistantApi<Location>('/workspace/move', {
-            source: preview.source,
-            target: preview.target,
-            renames,
-          }),
+          await readPersonalAgentJson<Location>(
+            await api.personalAgent.moveWorkspace({
+              source: preview.source,
+              target: preview.target,
+              renames,
+            }),
+          ),
         );
         setPreview(undefined);
         setInput('');
       } else {
         setRenames({});
-        setPreview(await assistantApi<Preview>('/workspace/preview', { target: input }));
+        setPreview(
+          await readPersonalAgentJson<Preview>(
+            await api.personalAgent.previewWorkspaceMove(input),
+          ),
+        );
       }
     } catch (err) {
       setError((err as Error).message);

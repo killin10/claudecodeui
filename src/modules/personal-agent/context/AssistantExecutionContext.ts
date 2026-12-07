@@ -7,5 +7,9 @@ type AssistantComposerExecution = AgentExecution & {
   updateDefaults: (patch: Partial<Pick<AgentExecution, 'model' | 'effort' | 'permissionMode'>>) => void;
 };
 
-/** Allows the embedded chat to display and change the assistant's execution defaults. */
+/**
+ * Provided by `project-workspace` (`ProjectMainRegion`) when rendering the
+ * embedded personal-agent chat so `chat`, `project-workspace`, and `personal-agent`
+ * hooks can read and update the assistant's execution defaults.
+ */
 export const AssistantExecutionContext = createContext<AssistantComposerExecution | undefined>(undefined);

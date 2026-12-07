@@ -1,14 +1,16 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 
-import { assistantStrings, dispatchIdentity, getConnection, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
+import { getConnection, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
 import { providerModelsService, openCodeHistoryExists } from '@/modules/providers/index.js';
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
+import { dispatchIdentity } from '@/shared/index.js';
 import type { ProviderRuntimeWriter, SessionSubmission } from '@/shared/types.js';
 
 import type { AgentExecution, AgentRun } from '../../../shared/personal-agent.js';
 
+import { assistantStrings } from './agent-i18n.js';
 import { taskContext, referencedEvent } from './agent-events.js';
 import { agentService } from './agent.service.js';
 

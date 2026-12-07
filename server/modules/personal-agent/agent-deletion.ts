@@ -1,4 +1,4 @@
-import { getConnection, sessionsDb } from '@/modules/database/index.js';
+import { getConnection, scheduledMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { cancelAssistantAutomations, sessionsService } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 
@@ -24,7 +24,7 @@ async function removeTask(owner: number, id: string) {
       if (db.prepare("SELECT 1 FROM session_submissions WHERE session_id=? AND state IN ('queued','running','waiting-for-input')").get(session_id))
         throw new AssistantError('waitStop');
       sessionsDb.updateSessionIsArchived(session_id, true);
-      db.prepare("UPDATE scheduled_messages SET status='cancelled' WHERE session_id=? AND status='pending'").run(session_id);
+      scheduledMessagesDb.cancelPendingForSession(session_id);
     }
     // Keep the identity for historical chat references and workspace artifact snapshots.
     db.prepare(`UPDATE agent_tasks SET deletion=2,status='stopped',requirement='',criteria='',summary='',

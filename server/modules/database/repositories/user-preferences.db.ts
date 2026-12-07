@@ -1,7 +1,5 @@
 import { getConnection } from '@/modules/database/connection.js';
 
-import { assistantLocales } from '../../../../shared/i18n/personal-agent/index.js';
-
 type PreferenceRow = {
   preference_key: string;
   preference_value: string;
@@ -80,11 +78,3 @@ export const userPreferencesDb = {
     })();
   },
 };
-
-/** The chat runtime and worker generate system text using the owner's CloudCLI language. */
-export function assistantStrings(owner?: number) {
-  const language = owner === undefined ? undefined : userPreferencesDb.getPreferences(owner).userLanguage;
-  return typeof language === 'string' && Object.hasOwn(assistantLocales, language)
-    ? assistantLocales[language as keyof typeof assistantLocales]
-    : assistantLocales.en;
-}

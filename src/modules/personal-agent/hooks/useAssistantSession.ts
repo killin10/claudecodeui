@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { api, readPersonalAgentJson } from '@/shared/api';
 import { createClientToken } from '@/shared/utils';
 import type { ContextType } from 'react';
-import type { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
+import type { AssistantExecutionContext } from '@/modules/personal-agent/context/AssistantExecutionContext';
 import type { AssistantWorkspaceSelection, Project, ServerEvent } from '@/shared/types';
 import type { AgentExecution } from '@shared/personal-agent';
-import { assistantApi } from '@/modules/personal-agent/assistant-api';
 
 type OpenedSession = {
   sessionId: string;
@@ -38,7 +38,12 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);
     try {
-      await assistantApi('/settings', { ...patch, requestId: createClientToken() }, controller.signal);
+      await readPersonalAgentJson(
+        await api.personalAgent.saveSettings(
+          { ...patch, requestId: createClientToken() },
+          { signal: controller.signal },
+        ),
+      );
       retry();
     } catch (cause) {
       setBinding(previous => ({ ...previous, ready: false, error: controller.signal.aborted ? t('messages.networkError') : (cause as Error).message }));
@@ -55,7 +60,8 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     let current = true;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);
-    void assistantApi<OpenedSession>('/session', {}, controller.signal)
+    void api.personalAgent.openSession({ signal: controller.signal })
+      .then((response) => readPersonalAgentJson<OpenedSession>(response))
       .then(({ sessionId, execution, initialTitle, details }) => {
         if (!current || savingDefaults.current) return;
         const project = details?.project;
