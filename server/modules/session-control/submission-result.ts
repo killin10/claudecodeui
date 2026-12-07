@@ -70,11 +70,12 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
     finish(result: {
       started: boolean;
       error: string | null;
+      reason?: string;
     }, gatewayComplete?: NormalizedMessage) {
       if (gatewayComplete) {
         observe(gatewayComplete);
       }
-      if (!result.started && result.error?.includes('in progress')) {
+      if (!result.started && (result.reason === 'busy' || result.reason === 'restarting')) {
         transitionSubmission(row, ACTIVE, 'queued');
       }
       else if (!terminal) {

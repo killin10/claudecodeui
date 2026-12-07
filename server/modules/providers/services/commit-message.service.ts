@@ -34,7 +34,7 @@ export async function generateProviderCommitMessage(
         const reply = await client.session.generate({ sessionID: session.id, prompt }, { signal });
         return reply.text;
       } finally {
-        await client.session.remove({ sessionID: session.id }, { signal: AbortSignal.timeout(5_000) });
+        await client.session.remove({ sessionID: session.id }, { signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
       }
     } finally {
       server.close();

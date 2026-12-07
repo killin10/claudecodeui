@@ -66,8 +66,11 @@ export const sessionControlDb = {
     ];
     limit: number;
   }) {
-    const predicates = ["(provider <> 'antigravity' OR user_id=?)"];
-    const args: Array<string | number> = [input.userId];
+    const predicates = [
+      "(provider <> 'antigravity' OR user_id=?)",
+      'NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = sessions.session_id AND b.owner <> ?)',
+    ];
+    const args: Array<string | number> = [input.userId, input.userId];
     if (input.archiveState !== 'all') {
       predicates.push('isArchived=?');
       args.push(input.archiveState === 'archived' ? 1 : 0);

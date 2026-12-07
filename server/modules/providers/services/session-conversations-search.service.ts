@@ -1199,8 +1199,7 @@ export async function searchConversations(
     return { results: [], titleResults: [], totalMatches: 0, query: safeQuery };
   }
 
-  const activeSessions = sessionsDb.getAllSessions().filter(session =>
-    session.provider !== 'antigravity' || (userId != null && session.user_id === userId));
+  const activeSessions = sessionsDb.getAllSessions(userId ?? null);
   const titleResults = findSessionTitleResults(activeSessions, safeQuery, safeLimit);
   onTitleResults?.(titleResults);
 

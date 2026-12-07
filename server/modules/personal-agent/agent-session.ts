@@ -176,9 +176,17 @@ export async function runAssistantChat(
     .get(sessionId, owner) as (AgentExecution & { id: string }) | undefined;
   if (!binding) throw new Error(assistantStrings(owner).denied);
   const selection = await defaultExecution(owner);
-  if (agentService.moving(owner) || agentService.binding(owner, '', selection) !== binding.id)
-    throw new Error(assistantStrings(owner).defaultsChanged);
-  if (selection.provider !== binding.provider || selection.model !== binding.model)
+  const latest = agentService.findLatestBinding(owner, '');
+  const expectedCwd = agentService.workspacePath(owner);
+  if (
+    agentService.moving(owner) ||
+    !latest ||
+    latest.id !== binding.id ||
+    latest.legacyTools ||
+    latest.cwd !== expectedCwd ||
+    selection.provider !== binding.provider ||
+    selection.model !== binding.model
+  )
     throw new Error(assistantStrings(owner).defaultsChanged);
   const { model, provider, effort } = selection;
   const now = new Date().toISOString();
@@ -232,6 +240,7 @@ export async function runAssistantChat(
   if (existing) return run(writer, selection);
   const live = chatRunRegistry.getRun(sessionId);
   const tracker = createSubmissionResult(row, () => false);
+  let runError: string | null = null;
   try {
     await dispatchIdentity.run(row.submissionId, () =>
       run(
@@ -247,9 +256,12 @@ export async function runAssistantChat(
         selection,
       ),
     );
+  } catch (error) {
+    runError = error instanceof Error ? error.message : String(error);
+    throw error;
   } finally {
     tracker.finish(
-      { started: true, error: null },
+      { started: true, error: runError },
       chatRunRegistry.findCompleteEvent(live),
     );
   }

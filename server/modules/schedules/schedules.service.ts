@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  canAccessAssistantSession,
   getConnection,
   schedulesDb,
   sessionsDb,
@@ -48,9 +49,9 @@ function owned(userId: number, id: string, includeDeleted = false): Schedule {
     invalid('Schedule not found.', 'SCHEDULE_NOT_FOUND', 404);
   return task;
 }
-function activeSession(id: string) {
+function activeSession(userId: number, id: string) {
   const session = sessionsDb.getSessionById(id);
-  if (!session || session.isArchived)
+  if (!session || session.isArchived || !canAccessAssistantSession(id, userId))
     invalid('Target session is missing or archived.', 'SESSION_UNAVAILABLE', 409);
   if (chatRunRegistry.isMutationReserved(id))
     invalid('Target session is being modified.', 'SESSION_BUSY', 409);
@@ -184,13 +185,14 @@ export const schedulesService = {
       );
     }
     await sessionControlService.validateOverrides(
+      userId,
       definition.sessionId,
       definition.model,
       definition.permissionMode,
     );
     const created = getConnection().transaction(() =>
       receipt(userId, 'schedule.create', clientToken, request, () => {
-        activeSession(definition.sessionId);
+        activeSession(userId, definition.sessionId);
         const now = new Date();
         const nextRunAt = nextScheduleTime(definition, now);
         if (!nextRunAt) invalid('runAt must be in the future.');
@@ -228,6 +230,7 @@ export const schedulesService = {
     revision(expected, before);
     const definition = scheduleDefinition({ ...definitionOf(before), ...changes });
     await sessionControlService.validateOverrides(
+      userId,
       before.sessionId,
       definition.model,
       definition.permissionMode,
@@ -235,7 +238,7 @@ export const schedulesService = {
     const updated = getConnection().transaction(() => {
       const current = owned(userId, id);
       revision(expected, current);
-      activeSession(current.sessionId);
+      activeSession(userId, current.sessionId);
       const timingChanged =
         definition.cron !== current.cron ||
         definition.runAt !== current.runAt ||
@@ -254,7 +257,7 @@ export const schedulesService = {
       const task = owned(userId, id, action === 'delete');
       if (action === 'resume') {
         if (task.enabled) return task;
-        activeSession(task.sessionId);
+        activeSession(userId, task.sessionId);
         const nextRunAt = nextScheduleTime(task, new Date());
         if (!nextRunAt) invalid('Update the one-time runAt before resuming.');
         return save(task, { enabled: true, nextRunAt });
@@ -273,7 +276,7 @@ export const schedulesService = {
     const run = getConnection().transaction(() =>
       receipt(userId, 'schedule.run', input.clientToken, { scheduleId: id }, () => {
         const task = owned(userId, id);
-        activeSession(task.sessionId);
+        activeSession(userId, task.sessionId);
         if (schedulesDb.pending(id))
           invalid('The previous execution has not finished.', 'SCHEDULE_BUSY', 409);
         const now = new Date();
@@ -338,7 +341,7 @@ function dispatchOne(id: string, now: Date): number {
     return 0;
   if (chatRunRegistry.isMutationReserved(task.sessionId)) return 0;
   const session = sessionsDb.getSessionById(task.sessionId);
-  if (!session || session.isArchived) {
+  if (!session || session.isArchived || !canAccessAssistantSession(task.sessionId, task.userId)) {
     save(task, { enabled: false, nextRunAt: null }, now);
     return 0;
   }

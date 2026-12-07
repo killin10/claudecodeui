@@ -139,13 +139,17 @@ function workspacePath(owner: number) {
   return row?.directory ?? '';
 }
 
-function binding(owner: number, id: string, selection: AgentExecution, replace = false, directoryOverride?: string) {
-  const cwd = directoryOverride ?? ((id && task(owner, id).cwd) || workspacePath(owner));
-  const previous = db()
+function findLatestBinding(owner: number, id: string) {
+  return db()
     .prepare(
       'SELECT id,provider,model,cwd,legacyTools FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid DESC LIMIT 1',
     )
     .get(owner, id) as (AgentExecution & { id: string; cwd: string; legacyTools: number }) | undefined;
+}
+
+function binding(owner: number, id: string, selection: AgentExecution, replace = false, directoryOverride?: string) {
+  const cwd = directoryOverride ?? ((id && task(owner, id).cwd) || workspacePath(owner));
+  const previous = findLatestBinding(owner, id);
   if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
     return previous.id;
   const key = randomUUID();
@@ -294,6 +298,8 @@ export const agentService = {
   moving(owner: number) {
     return Boolean(db().prepare("SELECT 1 FROM agent_workspaces WHERE owner=? AND target<>''").get(owner));
   },
+  workspacePath,
+  findLatestBinding,
   binding,
   messages,
   list,

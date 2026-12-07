@@ -235,10 +235,10 @@ test('API authenticates CLI keys and browser users, rejects unknown fields, pagi
   await create();
   await create();
   const app = express();
-  app.use(express.json());
   app.use('/schedules', createSchedulesRouter());
   app.use(
     '/browser',
+    express.json(),
     (req, _res, next) => {
       Object.assign(req, { user: { id: user } });
       next();
@@ -274,7 +274,7 @@ test('API authenticates CLI keys and browser users, rejects unknown fields, pagi
 test('installed-shape CLI manages schedules through HTTP and returns actual execution state', async (t) => {
   const { user, id, home } = await fixture(t);
   const key = apiKeysDb.createApiKey(user, 'schedule-cli').apiKey;
-  const app = express().use(express.json()).use('/api/session-control/v1/schedules', createSchedulesRouter());
+  const app = express().use('/api/session-control/v1/schedules', createSchedulesRouter());
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });

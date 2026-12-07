@@ -53,6 +53,7 @@ const MODEL_PROVIDER_LABELS = {
   cursor: "Cursor",
   codex: "Codex",
   opencode: "OpenCode",
+  antigravity: "Antigravity",
 };
 
 const readModelProvider = (value) => {

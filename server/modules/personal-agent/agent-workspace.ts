@@ -9,7 +9,7 @@ import { relocateAssistantThread } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError } from '@/shared/utils.js';
 
-import { AssistantError } from './agent-i18n.js';
+import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { openingAssistantSession } from './agent-session.js';
 import { agentService } from './agent.service.js';
 
@@ -47,11 +47,20 @@ async function resolveDirectory(input: unknown, allowNew: boolean) {
   if (!path.isAbsolute(expanded)) throw new AssistantError('workspacePath');
   const directory = path.resolve(expanded);
   if (directory === path.dirname(directory)) throw new AssistantError('workspacePath');
-  if (allowNew && !(await stat(directory)))
-    return path.join(await fs.realpath(path.dirname(directory)), path.basename(directory));
-  const canonical = await fs.realpath(directory);
-  if (!(await fs.stat(canonical)).isDirectory()) throw new AssistantError('workspacePath');
-  return canonical;
+  try {
+    if (allowNew && !(await stat(directory)))
+      return path.join(await fs.realpath(path.dirname(directory)), path.basename(directory));
+    const canonical = await fs.realpath(directory);
+    if (!(await fs.stat(canonical)).isDirectory()) throw new AssistantError('workspacePath');
+    return canonical;
+  } catch (error) {
+    if (error instanceof AssistantError) throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES') {
+      throw new AssistantError('workspacePath');
+    }
+    throw error;
+  }
 }
 
 function contains(parent: string, child: string) {
@@ -357,8 +366,9 @@ export const agentWorkspace = {
     const row = status(owner);
     if (row.target) throw new AssistantError('workspaceBusy', 409);
     const binding = db.prepare('SELECT directory FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid LIMIT 1')
-      .get(owner, id) as { directory: string };
-    const root = row.directory || binding.directory;
+      .get(owner, id) as { directory: string } | undefined;
+    const root = row.directory || binding?.directory;
+    if (!root) return;
     if (!row.directory) await fs.mkdir(root, { recursive: true, mode: 0o700 });
     const meta = await metadata(root, row.identity, !row.directory);
     const artifacts = path.join(meta, 'artifacts');
@@ -430,9 +440,16 @@ export const agentWorkspace = {
       processing.add(row.owner);
       void process(row)
         .catch((error) => {
+          console.error('[Assistant] Workspace migration failed:', error);
+          const safeError =
+            error instanceof AssistantError
+              ? error.messageFor(row.owner)
+              : error instanceof AppError
+                ? error.message
+                : assistantStrings(row.owner).failed;
           getConnection()
             .prepare("UPDATE agent_workspaces SET target='',error=? WHERE owner=? AND target=?")
-            .run(String(error.message), row.owner, row.target);
+            .run(safeError, row.owner, row.target);
           broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed' }), row.owner);
         })
         .finally(() => processing.delete(row.owner));

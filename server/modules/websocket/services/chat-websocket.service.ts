@@ -238,6 +238,14 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
  * `extraRuntimeOptions` is how an edited message asks the provider to resume
  * partway instead of continuing from the tip; a normal send passes nothing.
  */
+export type DetachedChatTurnReason = 'busy' | 'restarting' | 'not_found' | 'provider_unavailable' | 'unauthorized';
+
+export type DetachedChatTurnResult = {
+  started: boolean;
+  error: string | null;
+  reason?: DetachedChatTurnReason;
+};
+
 async function dispatchRun(
   ws: WebSocket | null,
   userId: string | number | null,
@@ -248,14 +256,14 @@ async function dispatchRun(
   settingsPolicy: 'persist' | 'snapshot',
   extraRuntimeOptions: AnyRecord = {},
   beforeRun?: (run: NonNullable<ReturnType<typeof chatRunRegistry.startRun>>) => void | Promise<void>,
-): Promise<{ started: boolean; error: string | null }> {
+): Promise<DetachedChatTurnResult> {
   if (!chatRunRegistry.isAcceptingRuns()) {
     if (ws) sendProtocolError(ws, 'SERVER_RESTARTING', 'Server is restarting. Please retry after reconnecting.', sessionId);
-    return { started: false, error: 'Server is restarting.' };
+    return { started: false, error: 'Server is restarting.', reason: 'restarting' };
   }
   if (session.provider === 'antigravity' && (userId == null || session.user_id == null || session.user_id !== Number(userId))) {
     if (ws) sendProtocolError(ws, 'SESSION_NOT_FOUND', 'Session not found.', sessionId);
-    return { started: false, error: 'Antigravity requires the session owner.' };
+    return { started: false, error: 'Antigravity requires the session owner.', reason: 'unauthorized' };
   }
   if (userId !== null && Number.isSafeInteger(Number(userId))) {
     sessionsDb.assignOwner(sessionId, Number(userId));
@@ -279,7 +287,7 @@ async function dispatchRun(
         sessionId
       );
     }
-    return { started: false, error: 'A run is already in progress for this session.' };
+    return { started: false, error: 'A run is already in progress for this session.', reason: 'busy' };
   }
 
   sessionsDb.setResumeAfterRestart(sessionId, false);
@@ -326,7 +334,7 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
-    if (!chatRunRegistry.isAcceptingRuns()) return { started: false, error: 'Server is restarting.' };
+    if (!chatRunRegistry.isAcceptingRuns()) return { started: false, error: 'Server is restarting.', reason: 'restarting' };
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
@@ -910,26 +918,26 @@ export async function runDetachedChatTurn(
     interruptActiveRun?: boolean;
   },
   dependencies: ChatWebSocketDependencies,
-): Promise<{ started: boolean; error: string | null }> {
-  if (!chatRunRegistry.isAcceptingRuns()) return { started: false, error: 'Server is restarting.' };
+): Promise<DetachedChatTurnResult> {
+  if (!chatRunRegistry.isAcceptingRuns()) return { started: false, error: 'Server is restarting.', reason: 'restarting' };
   const session = sessionsDb.getSessionById(input.sessionId);
   if (!session) {
-    return { started: false, error: 'The session no longer exists.' };
+    return { started: false, error: 'The session no longer exists.', reason: 'not_found' };
   }
 
   const provider = session.provider as LLMProvider;
   // Verify ownership before a scheduled message can interrupt an existing turn.
-  if (provider === 'antigravity' && (input.userId == null || session.user_id !== Number(input.userId))) {
-    return { started: false, error: 'Session not found.' };
+  if (!canAccessAssistantSession(input.sessionId, input.userId)) {
+    return { started: false, error: 'Session not found.', reason: 'unauthorized' };
   }
   if (!dependencies.runtime.hasRuntime(provider)) {
-    return { started: false, error: `Provider "${provider}" is not available.` };
+    return { started: false, error: `Provider "${provider}" is not available.`, reason: 'provider_unavailable' };
   }
 
   const activeRun = chatRunRegistry.getRun(input.sessionId);
   if (activeRun && activeRun.status === 'running') {
     if (!input.interruptActiveRun) {
-      return { started: false, error: 'A run was already in progress for this session.' };
+      return { started: false, error: 'A run was already in progress for this session.', reason: 'busy' };
     }
     // Same shape as `chat.abort`: cancel the provider run and emit the
     // terminal `complete` on its behalf, so every watching client sees the

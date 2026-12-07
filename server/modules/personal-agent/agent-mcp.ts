@@ -275,9 +275,19 @@ export async function handleAssistantMcpJsonRpc(
   return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unknown method' } } };
 }
 
+const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
 /** A live submission can invoke the tools assigned to its main or task session. */
 export function agentMcpRouter() {
   const router = express.Router();
+  router.use((req, res, next) => {
+    const remoteAddress = req.socket?.remoteAddress;
+    if (!remoteAddress || !LOOPBACK_ADDRESSES.has(remoteAddress)) {
+      res.sendStatus(403);
+      return;
+    }
+    next();
+  });
   router.post('/', async (req, res) => {
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.get('Authorization') ?? '');
     if (!bearer) {

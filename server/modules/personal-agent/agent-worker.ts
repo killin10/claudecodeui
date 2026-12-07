@@ -34,8 +34,8 @@ function eligible() {
     .all() as AgentRun[];
 }
 
-function claim(run: AgentRun) {
-  if (run.state === 'active') return;
+function claim(run: AgentRun): boolean {
+  if (run.state === 'active') return true;
   const context = JSON.parse(run.input);
   if (run.task) {
     context.reporting = 'tools';
@@ -59,13 +59,15 @@ function claim(run: AgentRun) {
       .slice(-16);
   }
   run.input = JSON.stringify(context);
-  db()
+  const updated = db()
     .prepare("UPDATE agent_runs SET state='active',input=?,capability=? WHERE id=? AND state='queued'")
     .run(run.input, randomBytes(32).toString('hex'), run.id);
+  if (!updated.changes) return false;
   if (run.task) {
-    db().prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(run.task);
+    db().prepare("UPDATE agent_tasks SET status='running' WHERE id=? AND status IN ('queued','running') AND deletion=0").run(run.task);
     queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
   }
+  return true;
 }
 
 async function submit(run: AgentRun) {
@@ -162,7 +164,7 @@ function tick() {
   for (const run of eligible()) {
     if (run.state === 'queued' && agentService.moving(run.owner)) continue;
     if (busy.has(run.id)) continue;
-    db().transaction(() => claim(run))();
+    if (!db().transaction(() => claim(run))()) continue;
     busy.add(run.id);
     void processRun(run)
       .catch((error) => {

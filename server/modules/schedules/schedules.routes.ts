@@ -26,6 +26,20 @@ export function createSchedulesRouter(browser = false) {
     res.locals.scheduleUserId = Number(account.id);
     next();
   });
+  if (!browser) {
+    // The CLI router is mounted directly, outside the browser routes' body parsers.
+    const parseJson = express.json({ limit: '6mb' });
+    router.use((req, res, next) => {
+      parseJson(req, res, (error) => {
+        if (!error) return next();
+        const status = error.status ?? 400;
+        next(new AppError(status === 413 ? 'Request body is too large.' : 'Invalid JSON request body.', {
+          code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_ARGUMENT',
+          statusCode: status,
+        }));
+      });
+    });
+  }
   const user = (res: Response) => res.locals.scheduleUserId as number;
   const id = (req: Request, key = 'id') => stringField(req.params[key], key, true)!;
   router.get(

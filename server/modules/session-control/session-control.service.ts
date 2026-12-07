@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
+import { canAccessAssistantSession, getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { providerCapabilitiesService, providerModelsService, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import type { LLMProvider, SessionSubmission } from '@/shared/types.js';
@@ -28,7 +28,7 @@ function session(id: string) {
 
 function visibleSession(id: string, userId: number) {
   const row = session(id);
-  if (row.provider === 'antigravity' && row.user_id !== userId) {
+  if (!canAccessAssistantSession(id, userId)) {
     invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
   }
   return row;
@@ -238,8 +238,8 @@ export const sessionControlService = {
     return { submissionId: submission.submissionId, sessionId: id, state: submission.state, createdAt: now };
   },
   /** Schedule configuration validates overrides without changing the target session's own settings. */
-  async validateOverrides(id: string, model: string | null, permissionMode: string | null) {
-    const row = session(id);
+  async validateOverrides(userId: number, id: string, model: string | null, permissionMode: string | null) {
+    const row = visibleSession(id, userId);
     if (row.isArchived) invalid('Restore the archived session first.', 'SESSION_ARCHIVED', 409);
     const provider = row.provider as LLMProvider;
     const nativeMode = permissionMode ? resolveNativeMode(permissionMode) : undefined;

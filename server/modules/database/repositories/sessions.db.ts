@@ -89,12 +89,18 @@ function normalizeProjectPathForProvider(provider: string, projectPath: string):
   return normalizeProjectPath(projectPath);
 }
 
-function ownerVisibilityFilter(userId: number | undefined, alias = ''): { clause: string; params: number[] } {
+function ownerVisibilityFilter(userId: number | null | undefined, alias = ''): { clause: string; params: number[] } {
   if (userId === undefined) return { clause: '', params: [] };
   const prefix = alias ? `${alias}.` : '';
+  if (userId === null) {
+    return {
+      clause: ` AND ${prefix}provider <> 'antigravity' AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id)`,
+      params: [],
+    };
+  }
   return {
-    clause: ` AND (${prefix}provider <> 'antigravity' OR ${prefix}user_id = ?)`,
-    params: [userId],
+    clause: ` AND (${prefix}provider <> 'antigravity' OR ${prefix}user_id = ?) AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id AND b.owner <> ?)`,
+    params: [userId, userId],
   };
 }
 
@@ -756,15 +762,16 @@ export const sessionsDb = {
     return normalizeSessionRow(row) ?? null;
   },
 
-  getAllSessions(): SessionRow[] {
+  getAllSessions(userId?: number | null): SessionRow[] {
     const db = getConnection();
+    const ownerFilter = ownerVisibilityFilter(userId);
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
-         WHERE isArchived = 0`
+         WHERE isArchived = 0${ownerFilter.clause}`
       )
-      .all() as SessionRow[];
+      .all(...ownerFilter.params) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },

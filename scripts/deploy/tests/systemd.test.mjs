@@ -7,6 +7,7 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { initialize, paths, verifyServiceFile } from '../layout.mjs';
+import { latestDeployment, writeStatus } from '../deployment-state.mjs';
 import { renderUnit, unitQuote } from '../systemd-unit.mjs';
 import { checkSystemdEnvironment, createSystemdAdapter, insideService, jobStatus, userBusEnvironment } from '../systemd.mjs';
 import { backgroundArguments, startBackgroundDeployment } from '../background.mjs';
@@ -171,12 +172,28 @@ test('background deployment uses a collectible independent unit and literal argu
   assert.ok(!args.includes('--scope'));
 });
 
-test('failed background submission persists failure and does not claim completion', async t => {
+test('failed or concurrent Linux background submission preserves status and blocks retries', async t => {
   const p = await fixture(t);
-  await assert.rejects(startBackgroundDeployment(p, '/source', process.execPath, [], async () => { throw new Error('unit refused'); }), /unit refused/);
-  const [directory] = await fs.readdir(p.logs);
-  const status = JSON.parse(await fs.readFile(path.join(p.logs, directory, 'status.json')));
-  assert.equal(status.state, 'failed');
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let enteredResolve;
+  const entered = new Promise(resolve => { enteredResolve = resolve; });
+  const first = startBackgroundDeployment(p, '/source', process.execPath, [], async () => { enteredResolve(); await gate; });
+  await entered;
+  await assert.rejects(startBackgroundDeployment(p, '/source', process.execPath, [], async () => {}), /submission is locked/);
+  release();
+  await first;
+  await assert.rejects(startBackgroundDeployment(p, '/source', process.execPath, [], async () => {}), /already pending/);
+  const previous = await latestDeployment(p);
+  await writeStatus(previous.directory, { state: 'failed' });
+  await assert.rejects(
+    startBackgroundDeployment(p, '/source', process.execPath, [], async () => { throw new Error('unit refused'); }),
+    /could not be confirmed/,
+  );
+  const uncertain = await latestDeployment(p);
+  assert.equal(uncertain.state, 'queued');
+  assert.match(await fs.readFile(path.join(uncertain.directory, 'submission-error.txt'), 'utf8'), /unit refused/);
+  await assert.rejects(startBackgroundDeployment(p, '/source', process.execPath, [], async () => {}), /already pending/);
 });
 
 test('background worker persists success and failure after its child exits', async t => {

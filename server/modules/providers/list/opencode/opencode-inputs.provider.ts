@@ -32,8 +32,13 @@ async function readCatalog(directory: string) {
   try {
     const options = { signal };
     const location = { directory };
-    // A fresh host serves partial skill and command lists before it publishes its plugins.
-    while (!(await client.plugin.list({ location }, options)).data.length) {
+    // A fresh host can serve partial skill/command lists briefly before publishing its plugins,
+    // but an installation with zero configured plugins must not spin until the 60s timeout.
+    const pluginReadyDeadline = Date.now() + 3_000;
+    while (
+      !(await client.plugin.list({ location }, options)).data.length &&
+      Date.now() < pluginReadyDeadline
+    ) {
       await delay(200, undefined, { signal });
     }
     const [skills, commands] = await Promise.all([

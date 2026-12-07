@@ -1077,8 +1077,8 @@ router.post(
 
 router.get(
   '/sessions/running',
-  asyncHandler(async (_req: Request, res: Response) => {
-    const sessions = await sessionsService.listRunningSessions();
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessions = await sessionsService.listRunningSessions(readAuthenticatedUserId(req));
     res.json(createApiSuccessResponse({ sessions }));
   }),
 );
