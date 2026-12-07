@@ -19,6 +19,7 @@ export async function relocateAssistantThread(provider: string, thread: string, 
       await connection.dispose();
     }
   }
+  if (provider !== 'opencode') return false;
   const signal = AbortSignal.timeout(15000);
   const { server, client } = await acquireSharedOpenCodeServer(signal);
   try {

@@ -541,7 +541,7 @@ test('the running-sessions route reports a session held open for background work
         canInterrupt: false,
         tasks,
       }]);
-    });
+    }, 1);
   } finally {
     providerRegistry.listProviders = realListProviders;
   }

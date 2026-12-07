@@ -17,7 +17,7 @@ import {
   readOptionalString,
 } from '@/shared/utils.js';
 
-import { openCodeContextWindows, readOpenCodeModelCatalog } from './opencode-catalog.utils.js';
+import { openCodeContextWindows, readOpenCodeModelCatalog } from './opencode-catalog.provider.js';
 import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 /** Only native catalog fields used by the model picker; credentials remain in OpenCode. */

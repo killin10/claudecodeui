@@ -57,3 +57,17 @@ test('OpenCode main host uses the registered in-process MCP handler without HTTP
   await prepareAssistantHost(client, root, 'main', { owner: 1, task: '', capability: 'test' }, new AbortController().signal);
   assert.equal(fetchCalled, false);
 });
+
+test('relocateAssistantThread returns false for unsupported providers instead of falling into OpenCode', async () => {
+  const { relocateAssistantThread } = await import('@/modules/providers/index.js');
+  assert.equal(await relocateAssistantThread('antigravity', 'thread-1', '/tmp/next'), false);
+  assert.equal(await relocateAssistantThread('claude', 'thread-1', '/tmp/next'), false);
+  assert.equal(await relocateAssistantThread('antigravity', '', '/tmp/next'), true);
+});
+
+test('acquireSharedOpenCodeServer honors an aborted signal without spawning', async () => {
+  const { acquireSharedOpenCodeServer } = await import('../list/opencode/opencode-server.provider.js');
+  const controller = new AbortController();
+  controller.abort(new Error('cancelled'));
+  await assert.rejects(() => acquireSharedOpenCodeServer(controller.signal), /cancelled/);
+});

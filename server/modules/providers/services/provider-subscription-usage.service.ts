@@ -5,7 +5,7 @@ import { fetchAntigravitySubscriptionQuota } from '@/modules/providers/list/anti
 import { fetchCodexPlanUsage } from '@/modules/providers/list/codex/codex-plan-usage.provider.js';
 import { fetchZaiPlanUsage, getOpenCodeAuthFilePath } from '@/modules/providers/list/opencode/zai-plan-usage.provider.js';
 import type { SubscriptionUsage, SubscriptionUsageProvider, SubscriptionUsageReport } from '@/shared/types.js';
-import { getOpenCodeDatabasePath } from '@/shared/utils.js';
+import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
 
 type SubscriptionUsageReaders = Record<SubscriptionUsageProvider, () => Promise<SubscriptionUsage>>;
 
@@ -95,6 +95,13 @@ export function createProviderSubscriptionUsageService(
   }
 
   return {
+    /** Validates a single subscription-usage provider query parameter. */
+    parseProvider(value: unknown): SubscriptionUsageProvider {
+      if (typeof value === 'string' && PROVIDER_ORDER.includes(value as SubscriptionUsageProvider)) {
+        return value as SubscriptionUsageProvider;
+      }
+      throw new AppError('Unknown subscription provider.', { code: 'INVALID_PROVIDER', statusCode: 400 });
+    },
     getProviderUsage,
     /**
      * Plan quotas of every supported subscription. One provider failing or

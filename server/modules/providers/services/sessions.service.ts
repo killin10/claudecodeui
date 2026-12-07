@@ -1038,4 +1038,9 @@ export const sessionsService = {
     void broadcastSessionUpserted(sessionId, true).catch(error => console.error('[Sidebar] Failed to announce renamed session', error));
     return { sessionId, summary };
   },
+
+  /** Checks whether the authenticated user may access a private or assistant-bound session. */
+  canAccessSession(sessionId: string, owner: unknown): boolean {
+    return canAccessAssistantSession(sessionId, owner);
+  },
 };

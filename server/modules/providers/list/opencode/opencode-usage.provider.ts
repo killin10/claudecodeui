@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3';
 import type { AnyRecord } from '@/shared/types.js';
 import { readJsonRecord } from '@/shared/utils.js';
 
-import { openCodeContextWindows } from './opencode-catalog.utils.js';
+import { openCodeContextWindows } from './opencode-catalog.provider.js';
 import { openCodeModels } from './opencode-models.provider.js';
 
 const usageOf = (tokens: AnyRecord) => {

@@ -12,7 +12,7 @@ import type { IProviderAuth } from '@/shared/interfaces.js';
 import type { CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
 import { probeCliVersion, readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
-import { readOpenCodeConnectedIntegrations } from './opencode-catalog.utils.js';
+import { readOpenCodeConnectedIntegrations } from './opencode-catalog.provider.js';
 
 type OpenCodeCredentialsStatus = {
   authenticated: boolean;

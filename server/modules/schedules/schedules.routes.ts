@@ -1,44 +1,23 @@
 import express from 'express';
 import type { Request, Response } from 'express';
 
-import { apiKeysDb } from '@/modules/database/index.js';
+import {
+  createAutomationAuthMiddleware,
+  createAutomationErrorHandler,
+  createAutomationJsonParser,
+} from '@/modules/auth/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
-import { AppError, asyncHandler, fields, stringField } from '@/shared/utils.js';
+import { asyncHandler, fields, stringField } from '@/shared/utils.js';
 
 import { schedulesService } from './schedules.service.js';
 
 /** Mounted after browser JWT authentication, or directly for API-key CLI requests. */
 export function createSchedulesRouter(browser = false) {
   const router = express.Router();
-  router.use((req, res, next) => {
-    const key = req.headers['x-api-key'];
-    const account = browser
-      ? (req as Request & { user?: { id: number } }).user
-      : typeof key === 'string'
-        ? apiKeysDb.validateApiKey(key)
-        : null;
-    if (!account || !Number.isSafeInteger(Number(account.id))) {
-      res
-        .status(401)
-        .json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
-      return;
-    }
-    res.locals.scheduleUserId = Number(account.id);
-    next();
-  });
+  router.use(createAutomationAuthMiddleware({ browser, localsKey: 'scheduleUserId' }));
   if (!browser) {
     // The CLI router is mounted directly, outside the browser routes' body parsers.
-    const parseJson = express.json({ limit: '6mb' });
-    router.use((req, res, next) => {
-      parseJson(req, res, (error) => {
-        if (!error) return next();
-        const status = error.status ?? 400;
-        next(new AppError(status === 413 ? 'Request body is too large.' : 'Invalid JSON request body.', {
-          code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_ARGUMENT',
-          statusCode: status,
-        }));
-      });
-    });
+    router.use(createAutomationJsonParser());
   }
   const user = (res: Response) => res.locals.scheduleUserId as number;
   const id = (req: Request, key = 'id') => stringField(req.params[key], key, true)!;
@@ -124,17 +103,6 @@ export function createSchedulesRouter(browser = false) {
       res.json(await schedulesService.cancel(user(res), id(req), id(req, 'runId')));
     }),
   );
-  router.use((error: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
-    const known = error instanceof AppError;
-    if (!known) console.error('[Schedules]', error);
-    res
-      .status(known ? error.statusCode : 500)
-      .json({
-        error: {
-          code: known ? error.code : 'INTERNAL_ERROR',
-          message: known ? error.message : 'Internal server error.',
-        },
-      });
-  });
+  router.use(createAutomationErrorHandler('[Schedules]'));
   return router;
 }

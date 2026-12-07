@@ -1,16 +1,13 @@
 import express, { type Request, type Response } from 'express';
 
-import { canAccessAssistantSession } from '@/modules/database/index.js';
+import { providerExtensionRoutes } from '@/modules/providers/provider-extensions.routes.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
-import { opencodeSettingsPermissionsService } from '@/modules/providers/services/opencode-settings-permissions.service.js';
-import { opencodeAgentService } from '@/modules/providers/services/opencode-agent.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { providerCliService } from '@/modules/providers/services/provider-cli.service.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
-import { providerSubscriptionUsageService } from '@/modules/providers/services/provider-subscription-usage.service.js';
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
@@ -31,33 +28,15 @@ import { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATT
 const router = express.Router();
 
 router.param('sessionId', (req, res, next, id: string) => {
-  if (!canAccessAssistantSession(id, (req as Request & {user?: {id:number}}).user?.id)) {
+  if (!sessionsService.canAccessSession(id, (req as Request & { user?: { id: number } }).user?.id)) {
     res.sendStatus(404);
     return;
   }
   next();
 });
 
-router.get(
-  '/subscription-usage',
-  asyncHandler(async (req: Request, res: Response) => {
-    const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
-    const provider = req.query.provider;
-    if (provider !== undefined) {
-      if (provider !== 'antigravity' && provider !== 'codex' && provider !== 'zai') {
-        throw new AppError('Unknown subscription provider.', { code: 'INVALID_PROVIDER', statusCode: 400 });
-      }
-      const usage = await providerSubscriptionUsageService.getProviderUsage(provider, refresh);
-      res.json(createApiSuccessResponse(usage));
-      return;
-    }
-    res.json(createApiSuccessResponse(await providerSubscriptionUsageService.getSubscriptionUsage({ refresh })));
-  }),
-);
+router.use(providerExtensionRoutes);
 
-router.get('/opencode/sessions/:sessionId/agent',asyncHandler(async (req: Request, res: Response) => {
-  res.json(createApiSuccessResponse(opencodeAgentService.read(parseSessionId(req.params.sessionId))));
-}));
 function readAuthenticatedUserId(req: Request): number {
   const userId = Number((req as Request & { user?: { id?: unknown } }).user?.id);
   if (!Number.isSafeInteger(userId) || userId <= 0) {
@@ -1038,18 +1017,6 @@ router.get(
     res.json(createApiSuccessResponse({ sources }));
   }),
 );
-
-router.get('/opencode/settings-permissions', asyncHandler(async (req: Request, res: Response) => {
-  res.json(createApiSuccessResponse(await opencodeSettingsPermissionsService.read(readOptionalQueryString(req.query.workspacePath))));
-}));
-
-router.put('/opencode/settings-permissions', asyncHandler(async (req: Request, res: Response) => {
-  res.json(createApiSuccessResponse(await opencodeSettingsPermissionsService.save(req.body)));
-}));
-
-router.put('/opencode/settings-permissions/saved', asyncHandler(async (req: Request, res: Response) => {
-  res.json(createApiSuccessResponse(await opencodeSettingsPermissionsService.changeSaved(req.body)));
-}));
 
 // ----------------- Session routes -----------------
 /**

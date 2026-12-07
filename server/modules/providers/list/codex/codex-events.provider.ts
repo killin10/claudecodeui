@@ -1,7 +1,7 @@
 import type { AnyRecord, BackgroundTaskSummary, NormalizedMessage, ProviderRuntimeContext, ProviderRuntimeWriter, SubagentInfo } from '@/shared/types.js';
 import { createCompactionMessage, createNormalizedMessage, readCompactionDuration, readCodexContextUsage } from '@/shared/utils.js';
 
-import { unifiedDiffToTexts } from './codex-diff.utils.js';
+import { unifiedDiffToTexts } from './codex-diff.provider.js';
 import { rememberCodexWindow } from './codex-window.provider.js';
 
 /** Translates native app-server events into the same cards and task lifecycle used by Claude. */

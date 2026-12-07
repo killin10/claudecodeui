@@ -1,8 +1,12 @@
 import express from 'express';
 import type { Request, Response } from 'express';
 
-import { apiKeysDb } from '@/modules/database/index.js';
-import { AppError, asyncHandler, fields, invalid, stringField } from '@/shared/utils.js';
+import {
+  createAutomationAuthMiddleware,
+  createAutomationErrorHandler,
+  createAutomationJsonParser,
+} from '@/modules/auth/index.js';
+import { asyncHandler, fields, invalid, stringField } from '@/shared/utils.js';
 
 import { sessionControlService } from './session-control.service.js';
 import type { createSubmissionDispatcher } from './session-submissions.service.js';
@@ -16,28 +20,13 @@ function body(req: Request, allowed: string[]) { return fields(req.body ?? {}, a
 /** API-key authenticated session automation routes, mounted independently of browser JWT routes. */
 export function createSessionControlRouter(dispatcher: ReturnType<typeof createSubmissionDispatcher>) {
   const router = express.Router();
-  router.use((req, res, next) => {
-    const key = req.headers['x-api-key'];
-    const account = typeof key === 'string' ? apiKeysDb.validateApiKey(key) : null;
-    if (!account) {
-      res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'A valid x-api-key is required.' } });
-      return;
-    }
-    res.locals.sessionControlUserId = account.id;
-    next();
-  });
+  router.use(createAutomationAuthMiddleware({
+    localsKey: 'sessionControlUserId',
+    unauthorizedMessage: 'A valid x-api-key is required.',
+  }));
   // The CLI router is mounted directly, outside the browser routes' body parsers.
   // One million UTF-16 units may take six JSON bytes each when escaped.
-  const parseJson = express.json({ limit: '6mb' });
-  router.use((req, res, next) => {
-    parseJson(req, res, (error) => {
-      if (!error) return next();
-      const status = error.status ?? 400;
-      next(new AppError(status === 413 ? 'Request body is too large.' : 'Invalid JSON request body.', {
-        code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_ARGUMENT', statusCode: status,
-      }));
-    });
-  });
+  router.use(createAutomationJsonParser());
   router.get('/sessions', asyncHandler(async (req, res) => {
     const input = fields(req.query, ['provider', 'projectPath', 'search', 'archiveState', 'executionState', 'maxItems', 'startingToken']);
     res.json(await sessionControlService.list(user(res), input));
@@ -77,12 +66,6 @@ export function createSessionControlRouter(dispatcher: ReturnType<typeof createS
     body(req, []);
     res.json(await dispatcher.cancel(user(res), id(req), stringField(req.params.submissionId, 'submissionId', true)!));
   }));
-  router.use((error: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
-    const known = error instanceof AppError;
-    res.status(known ? error.statusCode : 500).json({ error: { code: known ? error.code : 'INTERNAL_ERROR', message: known ? error.message : 'Internal server error.' } });
-    if (!known) {
-      console.error('[SessionControl]', error);
-    }
-  });
+  router.use(createAutomationErrorHandler('[SessionControl]'));
   return router;
 }

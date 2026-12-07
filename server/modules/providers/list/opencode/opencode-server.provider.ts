@@ -109,6 +109,7 @@ export async function startOpenCodeServer(signal: AbortSignal, cwd?: string, con
 
 type SharedHostEntry = {
   key: string;
+  startController: AbortController;
   starting: Promise<{ server: ReturnType<typeof spawnTurnServer>['server']; client: ReturnType<typeof spawnTurnServer>['client'] }>;
   server?: ReturnType<typeof spawnTurnServer>['server'];
   refs: number;
@@ -134,6 +135,7 @@ function sharedHostKey(): string {
 function disposeSharedHost(entry: SharedHostEntry) {
   if (entry.closed) return;
   entry.closed = true;
+  entry.startController.abort();
   if (entry.idleTimer) {
     clearTimeout(entry.idleTimer);
     entry.idleTimer = undefined;
@@ -163,23 +165,29 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
     const startController = new AbortController();
     const created: SharedHostEntry = {
       key,
+      startController,
       refs: 0,
       closed: false,
       starting: undefined as unknown as SharedHostEntry['starting'],
     };
     created.starting = (async () => {
       const port = await reservePort();
+      if (created.closed || startController.signal.aborted) {
+        throw new Error('Shared OpenCode server was closed before spawning.');
+      }
       const running = spawnTurnServer(port, startController.signal);
       created.server = running.server;
       void running.server.closed.then(() => disposeSharedHost(created));
       try {
-        await awaitReady(running, AbortSignal.timeout(START_TIMEOUT_MS));
+        await awaitReady(running, AbortSignal.any([startController.signal, AbortSignal.timeout(START_TIMEOUT_MS)]));
         return { server: running.server, client: running.client };
       } catch (error) {
         disposeSharedHost(created);
         throw error;
       }
     })();
+    // Prevent unhandled rejections if every caller aborts before startup settles.
+    created.starting.catch(() => undefined);
     entry = created;
     sharedHosts.set(key, entry);
   }
@@ -201,6 +209,7 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
     }
   };
 
+  let onAbort: (() => void) | undefined;
   try {
     const host = await Promise.race([
       entry.starting,
@@ -209,7 +218,8 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
           reject(signal.reason);
           return;
         }
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
       }),
     ]);
     return {
@@ -223,5 +233,9 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
   } catch (error) {
     release();
     throw error;
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener('abort', onAbort);
+    }
   }
 }
