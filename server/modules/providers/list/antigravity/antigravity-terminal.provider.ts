@@ -4,31 +4,35 @@ import path from 'node:path';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 
 import { acpChatDb, assistantSession, sessionsDb } from '@/modules/database/index.js';
-import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
-import { antigravityApprovalArgs } from '@/shared/utils.js';
+import {
+  ANTIGRAVITY_DEFAULT_MODEL_ID,
+  antigravityApprovalArgs,
+  withSandboxedAcpClient,
+} from './antigravity-cli.js';
 
 const terminals = new Set<string>();
-const recovering = new Map<string, Promise<void>>();
+const recovering = new Map<string, Promise<boolean>>();
 
 async function readNativeHistory(executable: string, cwd: string, nativeId: string | null) {
   const events: SessionUpdate[] = [];
-  const client = new AcpClient(executable, ['acp', '--sandbox'], cwd, {
-    permission: async () => ({ outcome: { outcome: 'cancelled' } }),
-    update: ({ sessionId, update }) => {
-      if (sessionId === nativeId && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk',
-        'tool_call', 'tool_call_update'].includes(update.sessionUpdate)) events.push(update);
+  return withSandboxedAcpClient(
+    {
+      executable,
+      cwd,
+      onUpdate: ({ sessionId, update }) => {
+        if (sessionId === nativeId && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk',
+          'tool_call', 'tool_call_update'].includes(update.sessionUpdate)) events.push(update);
+      },
     },
-  });
-  try {
-    const { agentCapabilities } = await client.initialize();
-    const id = await client.open(nativeId, { loadSession: agentCapabilities?.loadSession });
-    return { id, events };
-  } finally {
-    await client.close();
-  }
+    async ({ client }) => {
+      const { agentCapabilities } = await client.initialize();
+      const id = await client.open(nativeId, { loadSession: agentCapabilities?.loadSession });
+      return { id, events };
+    },
+  );
 }
 
 function digest(events: SessionUpdate[]) {
@@ -36,9 +40,9 @@ function digest(events: SessionUpdate[]) {
 }
 
 /** Import only events after the saved prefix. Keep the checkpoint on a failed or divergent replay. */
-async function importTerminal(sessionId: string, executable: string) {
+async function importTerminal(sessionId: string, executable: string): Promise<boolean> {
   const checkpoint = acpChatDb.terminalCheckpoint(sessionId);
-  if (!checkpoint) return;
+  if (!checkpoint) return false;
   const row = sessionsDb.getSessionById(sessionId);
   if (!row?.project_path || row.provider_session_id !== checkpoint.native_id) throw new Error('Antigravity session identity changed.');
   const { events } = await readNativeHistory(executable, row.project_path, checkpoint.native_id);
@@ -52,22 +56,21 @@ async function importTerminal(sessionId: string, executable: string) {
     else transcript.update(event);
   }
   acpChatDb.finishTerminal(sessionId, checkpoint.native_id, [...messages.values()]);
-  if (messages.size) {
-    const { broadcastSessionUpserted } = await import('@/modules/websocket/index.js');
-    await broadcastSessionUpserted(sessionId);
-  }
+  return messages.size > 0;
 }
 
-export function recoverAntigravityTerminal(sessionId: string, launch: () => { executable: string }) {
+/** Replays any pending terminal checkpoint for an Antigravity session. Used by `antigravity.provider.ts` and tests. */
+export function recoverAntigravityTerminal(sessionId: string, launch: () => { executable: string }): Promise<boolean> {
   if (terminals.has(sessionId)) throw new Error('Disconnect the Antigravity terminal before continuing the chat.');
   const pending = recovering.get(sessionId);
   if (pending) return pending;
-  if (!acpChatDb.terminalCheckpoint(sessionId)) return;
+  if (!acpChatDb.terminalCheckpoint(sessionId)) return Promise.resolve(false);
   const work = importTerminal(sessionId, launch().executable).finally(() => recovering.delete(sessionId));
   recovering.set(sessionId, work);
   return work;
 }
 
+/** Reports whether a native Antigravity PTY currently holds the session. Used by `antigravity.provider.ts`. */
 export const antigravityTerminalOpen = (sessionId: string) => terminals.has(sessionId);
 
 /** Reserve an owner-bound session until its PTY exits and its native history is durable. */
@@ -89,16 +92,16 @@ export async function prepareAntigravityTerminal(sessionId: string, cwd: string,
     if (!row.provider_session_id) sessionsDb.assignProviderSessionId(sessionId, nativeId);
     acpChatDb.startTerminal(sessionId, nativeId, events.length, digest(events));
     const args = ['--conversation', nativeId, ...antigravityApprovalArgs(row.permission_mode)];
-    if (row.model && row.model !== 'acp-default') args.push('--model', row.model);
+    if (row.model && row.model !== ANTIGRAVITY_DEFAULT_MODEL_ID) args.push('--model', row.model);
     if (row.effort && row.effort !== 'default') args.push('--effort', row.effort);
     if (row.permission_mode && ['acceptEdits', 'plan', 'auto'].includes(row.permission_mode)) {
       args.push('--mode', row.permission_mode === 'acceptEdits' ? 'accept-edits' : row.permission_mode);
     }
-    let finished: Promise<void> | undefined;
+    let finished: Promise<boolean> | undefined;
     return { args, finish: () => {
       if (!finished) {
         terminals.delete(sessionId);
-        finished = Promise.resolve(recoverAntigravityTerminal(sessionId, () => ({ executable })));
+        finished = recoverAntigravityTerminal(sessionId, () => ({ executable }));
       }
       return finished;
     } };

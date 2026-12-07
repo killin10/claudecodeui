@@ -7,6 +7,16 @@ import type {
   AgentCapabilities, ContentBlock, ClientConnection, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionNotification,
 } from '@agentclientprotocol/sdk';
 
+/** Provider-supplied configuration values applied to an opened ACP session. */
+export type AcpConfigureOptions = {
+  model?: string;
+  defaultModelId?: string;
+  mode?: string;
+  mapMode?: (mode: string) => string;
+  effort?: string;
+  effortConfigId?: string;
+};
+
 /** The provider runtime owns one stdio connection per turn; no command is read from chat options. */
 export class AcpClient {
   private readonly connection: ClientConnection;
@@ -91,28 +101,23 @@ export class AcpClient {
     return result.sessionId;
   }
 
-  async configure(sessionId: string, model?: string, mode?: string, effort?: string) {
+  async configure(sessionId: string, options: AcpConfigureOptions = {}) {
     let appliedModel = this.openedModel;
-    if (model && model !== 'acp-default') {
-      await this.connection.agent.request('session/set_model', { sessionId, modelId: model }, this.deadline(30_000));
-      appliedModel = model;
+    if (options.model && options.model !== options.defaultModelId) {
+      await this.connection.agent.request('session/set_model', { sessionId, modelId: options.model }, this.deadline(30_000));
+      appliedModel = options.model;
     }
-    if (effort && effort !== 'default') {
+    if (options.effort && options.effort !== 'default' && options.effortConfigId) {
       const { configOptions } = await this.connection.agent.request('session/set_config_option',
-        { sessionId, configId: 'thought_level', value: effort }, this.deadline(30_000));
+        { sessionId, configId: options.effortConfigId, value: options.effort }, this.deadline(30_000));
       appliedModel = this.readModel(configOptions) ?? appliedModel;
-      const applied = configOptions.find(option => option.id === 'thought_level');
-      if (!applied || !('currentValue' in applied) || applied.currentValue !== effort) {
-        throw new Error(`Antigravity did not apply reasoning effort "${effort}".`);
+      const applied = configOptions.find(option => option.id === options.effortConfigId);
+      if (!applied || !('currentValue' in applied) || applied.currentValue !== options.effort) {
+        throw new Error(`ACP agent did not apply ${options.effortConfigId} "${options.effort}".`);
       }
     }
-    // Approval bypass is a process flag. Leave plan/edit mode when resuming under that flag.
-    if (mode === 'bypassPermissions') mode = 'default';
-    if (mode && !['default', 'acceptEdits', 'auto', 'plan'].includes(mode)) {
-      throw new Error(`Unsupported Antigravity permission mode: ${mode}`);
-    }
-    if (mode) {
-      const modeId = mode === 'acceptEdits' ? 'accept-edits' : mode;
+    if (options.mode) {
+      const modeId = options.mapMode ? options.mapMode(options.mode) : options.mode;
       await this.connection.agent.request('session/set_mode', { sessionId, modeId }, this.deadline(30_000));
     }
     return appliedModel;

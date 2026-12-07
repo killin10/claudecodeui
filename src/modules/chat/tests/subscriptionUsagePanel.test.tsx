@@ -8,7 +8,7 @@ import type { SubscriptionUsageReport } from '@/shared/types';
 
 const subscriptionUsage = vi.hoisted(() => vi.fn());
 
-const auth = vi.hoisted(() => ({ user: {} }));
+const auth = vi.hoisted(() => ({ user: { id: 0 } }));
 vi.mock('@/modules/auth', () => ({ useAuth: () => auth }));
 
 vi.mock('@/shared/api', () => ({
@@ -66,9 +66,11 @@ function deferredResponse() {
 }
 
 describe('SubscriptionUsagePanel', () => {
+  let nextUserId = 1;
+
   beforeEach(() => {
     vi.spyOn(Date, 'now').mockReturnValue(NOW);
-    auth.user = {};
+    auth.user = { id: nextUserId++ };
     subscriptionUsage.mockReset();
     subscriptionUsage.mockImplementation(async provider => jsonResponse({ success: true, data: report.subscriptions.find(entry => entry.provider === provider) }));
   });
@@ -103,24 +105,22 @@ describe('SubscriptionUsagePanel', () => {
     assert.equal(subscriptionUsage.mock.calls[3][1], true);
   });
 
-  it('renders quotas independently, releases refresh before the tier arrives and restores the last snapshot on reopen', async () => {
+  it('renders quotas independently, isolates per-provider errors, and restores the last snapshot on reopen across user object re-creation', async () => {
     const slowQuota = deferredResponse();
-    const slowTier = deferredResponse();
     const agy = report.subscriptions[0];
-    subscriptionUsage.mockImplementation(async (provider, _refresh, tier) => {
+    subscriptionUsage.mockImplementation(async (provider) => {
       if (provider === 'codex') return slowQuota.promise;
-      if (provider === 'antigravity' && tier) return slowTier.promise;
-      return jsonResponse({ data: provider === 'antigravity' ? { ...agy, plan: null } : report.subscriptions[2] });
+      return jsonResponse({ data: provider === 'antigravity' ? agy : report.subscriptions[2] });
     });
     const first = render(<SubscriptionUsagePanel />);
     await first.findByText('92%');
-    assert.equal(first.queryByText('Google AI Pro'), null);
+    await first.findByText('Google AI Pro');
     slowQuota.reject(new Error('offline'));
     await first.findByText('chat:subscriptionUsage.loadFailed');
     assert.equal((first.getByRole('button') as HTMLButtonElement).disabled, false);
-    slowTier.resolve(jsonResponse({ data: agy }));
-    await first.findByText('Google AI Pro');
     first.unmount();
+    // Simulate AuthContext returning a fresh user object with the same account id.
+    auth.user = { id: auth.user.id };
     subscriptionUsage.mockImplementation(() => new Promise(() => {}));
     const reopened = render(<SubscriptionUsagePanel />);
     reopened.getByText('Google AI Pro');

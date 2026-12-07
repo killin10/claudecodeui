@@ -337,7 +337,7 @@ async function dispatchRun(
     // "processing" forever on every connected client. Scoped to THIS run —
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
-    if (provider !== 'antigravity' || !run.userCancelling) chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    if (!run.userCancelling) chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
   }
 
   return { started: true, error: failure };
@@ -941,6 +941,9 @@ export async function runDetachedChatTurn(
     let aborted: boolean;
     try {
       aborted = await dependencies.runtime.abort(activeRun.provider, input.sessionId);
+    } catch (error) {
+      chatRunRegistry.completeRunIfCurrent(activeRun, { exitCode: 1, aborted: true });
+      throw error;
     } finally {
       activeRun.userCancelling = false;
     }

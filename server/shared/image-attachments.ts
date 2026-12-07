@@ -352,27 +352,27 @@ export function toImageAttachments(imagePaths: string[]): Array<{ path: string }
   return imagePaths.map((imagePath) => ({ path: toPosixPath(imagePath) }));
 }
 
-type ClaudeContentBlock =
-  | { type: 'text'; text: string }
-  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
+/** Provider-neutral base64 image payload read from the validated attachment roots. */
+export type Base64ImageAttachment = {
+  mediaType: string;
+  data: string;
+};
 
 /**
- * Builds the Claude user-message content list: the prompt text followed by one
- * base64 `image` block per attachment. Images the Claude API cannot accept
- * (e.g. SVG) or that fail to read are skipped with a warning so the prompt
- * itself still goes through.
+ * Reads supported image attachments from the validated asset/workspace roots
+ * and returns their base64 payloads. Used by provider runtimes (Claude and ACP)
+ * that transmit inline image bytes instead of local file paths.
  */
-export async function buildClaudeUserContent(
-  prompt: string,
+export async function readBase64ImageAttachments(
   images: unknown,
   cwd?: string,
-): Promise<ClaudeContentBlock[]> {
-  const blocks: ClaudeContentBlock[] = [{ type: 'text', text: prompt }];
+): Promise<Base64ImageAttachment[]> {
+  const attachments: Base64ImageAttachment[] = [];
 
   for (const descriptor of normalizeImageDescriptors(images)) {
     const mediaType = resolveImageMediaType(descriptor);
     if (!mediaType || !CLAUDE_IMAGE_MEDIA_TYPES.has(mediaType)) {
-      console.warn(`[Images] Skipping unsupported Claude image type for ${descriptor.path}`);
+      console.warn(`[Images] Skipping unsupported inline image type for ${descriptor.path}`);
       continue;
     }
 
@@ -390,13 +390,9 @@ export async function buildClaudeUserContent(
       }
 
       const bytes = await fs.readFile(canonicalPath);
-      blocks.push({
-        type: 'image',
-        source: {
-          type: 'base64',
-          media_type: mediaType,
-          data: bytes.toString('base64'),
-        },
+      attachments.push({
+        mediaType,
+        data: bytes.toString('base64'),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -404,7 +400,36 @@ export async function buildClaudeUserContent(
     }
   }
 
-  return blocks;
+  return attachments;
+}
+
+type ClaudeContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
+
+/**
+ * Builds the Claude user-message content list: the prompt text followed by one
+ * base64 `image` block per attachment. Images the Claude API cannot accept
+ * (e.g. SVG) or that fail to read are skipped with a warning so the prompt
+ * itself still goes through.
+ */
+export async function buildClaudeUserContent(
+  prompt: string,
+  images: unknown,
+  cwd?: string,
+): Promise<ClaudeContentBlock[]> {
+  const attachments = await readBase64ImageAttachments(images, cwd);
+  return [
+    { type: 'text', text: prompt },
+    ...attachments.map((attachment): ClaudeContentBlock => ({
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: attachment.mediaType,
+        data: attachment.data,
+      },
+    })),
+  ];
 }
 
 type CodexInputItem =

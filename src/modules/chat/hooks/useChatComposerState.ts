@@ -86,6 +86,8 @@ type UseChatComposerStateArgs = {
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
   /** From the capability matrix, exactly like `supportsSessionForking`; false until it has loaded. Gates the `/btw` branch. */
   supportsSideQuestions?: boolean;
+  /** From the capability matrix: when true, slash commands are handled natively by the provider instead of intercepted by CloudCLI. */
+  usesNativeSlashCommands?: boolean;
 };
 
 type MentionableFile = {
@@ -255,6 +257,7 @@ export function useChatComposerState({
   sendMessage,
   isConnected = true,
   supportsSideQuestions = false,
+  usesNativeSlashCommands = false,
   sendByCtrlEnter,
   supportsSteering = false,
   onSessionProcessing,
@@ -1186,7 +1189,7 @@ export function useChatComposerState({
       // would otherwise allocate a session and send the raw `/btw ...` text
       // as a turn. A queued re-dispatch never carries this prefix, so it is
       // skipped.
-      const interceptCommands = provider !== 'antigravity' && !submitOptions?.skipCommandInterception;
+      const interceptCommands = !usesNativeSlashCommands && !submitOptions?.skipCommandInterception;
       if (!queuedSubmission && !submitOptions?.skipCommandInterception) {
         if (currentInput.trimEnd() === '/clear' && onClearContext) {
           // A context reset belongs to CloudCLI even before the command menu has loaded.
@@ -1523,6 +1526,7 @@ export function useChatComposerState({
       steerIntoRunningTurn,
       supportsSteering,
       t,
+      usesNativeSlashCommands,
     ],
   );
 

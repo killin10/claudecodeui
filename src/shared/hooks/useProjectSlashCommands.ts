@@ -112,14 +112,17 @@ export function useProjectSlashCommands(
 
       try {
         const workspacePath = selectedProject.fullPath || selectedProject.path || '';
+        const capabilities = await loadCapabilities();
+        const providerCapabilities = capabilities[provider];
+        const usesNativeSlashCommands = providerCapabilities?.usesNativeSlashCommands === true;
         let data: { builtIn?: SlashCommand[]; custom?: SlashCommand[] } = {};
-        if (provider !== 'antigravity') {
+        if (!usesNativeSlashCommands) {
           const response = await api.commands.list(workspacePath || selectedProject.path);
           if (!response.ok) throw new Error('Failed to fetch commands');
           data = await response.json();
         }
         const skillsResponse = await api.providers.skills(provider, { workspacePath });
-        if ((provider === 'opencode' || provider === 'antigravity') && !skillsResponse.ok) throw new Error('Failed to fetch native commands');
+        if ((provider === 'opencode' || usesNativeSlashCommands) && !skillsResponse.ok) throw new Error('Failed to fetch native commands');
         const skillsData = skillsResponse.ok
           ? ((await skillsResponse.json()) as ProviderSkillsResponse)
           : null;
@@ -128,15 +131,14 @@ export function useProjectSlashCommands(
           type: entry.kind === 'skill' ? 'skill' : 'native', namespace: provider,
         }));
         // CloudCLI owns /clear for providers that can rotate a session's context.
-        const capabilities = await loadCapabilities();
-        const providerCommands = nativeCommands?.filter(command => command.name !== '/clear' || !capabilities[provider]?.supportsContextClearing);
+        const providerCommands = nativeCommands?.filter(command => command.name !== '/clear' || !providerCapabilities?.supportsContextClearing);
         const skillCommands = dedupeProviderSkills(skillsData?.data?.skills || [])
           .map(mapSkillToSlashCommand);
-        const appCommands: SlashCommand[] = capabilities[provider]?.supportsSideQuestions ? [{
+        const appCommands: SlashCommand[] = providerCapabilities?.supportsSideQuestions ? [{
           name: '/btw', description: 'Ask a side question without interrupting the current task',
           namespace: 'builtin', type: 'built-in', metadata: { type: 'builtin', inputOnly: true },
         }] : [];
-        if (provider === 'antigravity' && capabilities[provider]?.supportsContextClearing) {
+        if (usesNativeSlashCommands && providerCapabilities?.supportsContextClearing) {
           appCommands.push({ name: '/clear', description: 'Start a fresh context and keep the chat history',
             namespace: 'builtin', type: 'built-in', metadata: { type: 'builtin' } });
         }

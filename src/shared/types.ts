@@ -321,6 +321,8 @@ export type ProviderCapabilities = {
   supportsSteering?: boolean;
   mcp?: ProviderMcpCapabilities;
   supportsContextClearing?: boolean;
+  usesNativeSlashCommands?: boolean;
+  nativeEffortLevelsOnly?: boolean;
 };
 
 /** Permission preset a provider runs a turn under ('default', 'acceptEdits', 'auto', 'bypassPermissions' or 'plan'), chosen in the composer and sent with each message; the backend capability matrix decides which values a given provider accepts. */

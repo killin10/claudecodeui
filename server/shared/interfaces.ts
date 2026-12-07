@@ -289,6 +289,18 @@ export interface IProviderSessions {
   rewindSession?(sessionId: string, keepThroughId: string | null): Promise<void>;
 
   /**
+   * Synchronizes any deferred native session state (such as a terminal handoff
+   * checkpoint) before mutating the session context.
+   */
+  prepareSessionAccess?(sessionId: string): void | Promise<void>;
+
+  /**
+   * Returns true while an interactive native terminal holds exclusive access to
+   * this session and must disconnect before destructive actions run.
+   */
+  isTerminalAttached?(sessionId: string): boolean;
+
+  /**
    * Reads what one agent of a workflow run did, from the transcript the run
    * wrote for it, with the status its journal gives it. Returns `null` when the
    * run left no transcript for that agent.

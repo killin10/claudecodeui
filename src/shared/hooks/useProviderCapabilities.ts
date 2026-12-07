@@ -16,6 +16,7 @@ type ProviderCapabilityRow = {
   supportsSessionForking?: boolean;
   supportsSideQuestions?: boolean;
   supportsContextClearing?: boolean;
+  usesNativeSlashCommands?: boolean;
 };
 
 /**

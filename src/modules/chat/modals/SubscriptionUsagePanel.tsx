@@ -2,7 +2,7 @@ import { Loader2, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
-import { subscriptionProviders, useSubscriptionUsage } from '@/modules/chat/hooks/useSubscriptionUsage';
+import { SUBSCRIPTION_PROVIDERS, useSubscriptionUsage } from '@/modules/chat/hooks/useSubscriptionUsage';
 import { Badge, Button, LLMProviderLogo } from '@/shared/ui';
 import type { SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types';
 
@@ -150,7 +150,7 @@ export default function SubscriptionUsagePanel() {
       </div>
 
       <div className="grid gap-3 md:grid-cols-3">
-        {subscriptionProviders.map(provider => (
+        {SUBSCRIPTION_PROVIDERS.map(provider => (
           <div key={provider}>
             {values[provider]
               ? <SubscriptionCard usage={values[provider]} now={now} />

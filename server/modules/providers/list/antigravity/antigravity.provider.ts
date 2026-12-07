@@ -1,17 +1,22 @@
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import path from 'node:path';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { promisify } from 'node:util';
 
 import { acpChatDb } from '@/modules/database/index.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
-import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
-import { deleteNativeSession, findAgy, launch } from './antigravity-cli.js';
+import {
+  ANTIGRAVITY_DEFAULT_MODEL_ID,
+  ANTIGRAVITY_EFFORT_CONFIG_ID,
+  deleteNativeSession,
+  findAgy,
+  launch,
+  mapAntigravityPermissionMode,
+  withSandboxedAcpClient,
+} from './antigravity-cli.js';
 import { antigravityTerminalOpen, prepareAntigravityTerminal, recoverAntigravityTerminal } from './antigravity-terminal.provider.js';
 import { AntigravitySkillsProvider } from './antigravity-skills.provider.js';
 import { AntigravityMcpProvider } from './antigravity-mcp.provider.js';
@@ -21,35 +26,34 @@ const run = promisify(execFile);
 
 /** Git's draft generator supplies the staged diff and needs only the assistant's final text. */
 export async function generateAntigravityDraft(model: string, prompt: string, effort?: string | null) {
-  const { executable } = launch();
-  const cwd = await mkdtemp(path.join(tmpdir(), 'cloudcli-agy-draft-'));
-  let client: AcpClient | undefined;
-  let draftId: string | undefined;
   let text = '';
-  try {
-    client = new AcpClient(executable, ['acp', '--sandbox'], cwd, {
-      update: ({ update }) => {
+  return withSandboxedAcpClient(
+    {
+      tempDirPrefix: 'cloudcli-agy-draft-',
+      onUpdate: ({ update }) => {
         if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') text += update.content.text;
       },
-      permission: async () => ({ outcome: { outcome: 'cancelled' } }),
-    });
-    await client.initialize();
-    draftId = await client.open(null);
-    await client.configure(draftId, model, 'plan', effort ?? undefined);
-    const result = await client.prompt(draftId, [{ type: 'text', text: prompt }], 120_000);
-    if (result.stopReason !== 'end_turn') throw new Error(`Antigravity draft stopped: ${result.stopReason}`);
-    return text.trim();
-  } finally {
-    await client?.close();
-    try {
-      if (draftId) await deleteNativeSession(draftId);
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  }
+    },
+    async ({ client, trackEphemeralSession }) => {
+      await client.initialize();
+      const draftId = await client.open(null);
+      trackEphemeralSession(draftId);
+      await client.configure(draftId, {
+        model,
+        defaultModelId: ANTIGRAVITY_DEFAULT_MODEL_ID,
+        mode: 'plan',
+        mapMode: mapAntigravityPermissionMode,
+        effort: effort ?? undefined,
+        effortConfigId: ANTIGRAVITY_EFFORT_CONFIG_ID,
+      });
+      const result = await client.prompt(draftId, [{ type: 'text', text: prompt }], 120_000);
+      if (result.stopReason !== 'end_turn') throw new Error(`Antigravity draft stopped: ${result.stopReason}`);
+      return text.trim();
+    },
+  );
 }
 
-const defaultModel = { value: 'acp-default', label: 'Antigravity CLI default' };
+const defaultModel = { value: ANTIGRAVITY_DEFAULT_MODEL_ID, label: 'Antigravity CLI default' };
 
 /** Builds the model picker from agy's installed catalog while keeping concrete IDs valid for saved selections. */
 export function parseAntigravityModels(stdout: string): ProviderModelOption[] {
@@ -105,69 +109,79 @@ async function askSideQuestion(request: SideQuestionRequest, sink: SideQuestionS
   if (!request.providerSessionId || !request.projectPath) {
     return { status: 'error', error: 'Start the Antigravity conversation before asking a side question.', answer: '' };
   }
-  const { executable } = launch();
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]);
-  signal.throwIfAborted();
   let branch: string | undefined;
   let answer = '';
-  const client = new AcpClient(executable, ['acp', '--sandbox'], request.projectPath, {
-    update: ({ sessionId, update }) => {
-      if (sessionId !== branch || signal.aborted || update.sessionUpdate !== 'agent_message_chunk' || update.content.type !== 'text') return;
-      answer += update.content.text;
-      sink.delta(update.content.text);
-    },
-    permission: async () => ({ outcome: { outcome: 'cancelled' } }),
-  });
-  const stop = () => { void client.close(); };
   try {
-    branch = await client.fork(request.providerSessionId);
     signal.throwIfAborted();
-    signal.addEventListener('abort', stop, { once: true });
-    await client.configure(branch, request.model ?? undefined, 'plan');
-    const text = SIDE_CONVERSATION_BOUNDARY_PROMPT + '\n\n' + request.question;
-    const result = await client.prompt(branch, [{ type: 'text', text }], 300_000);
-    if (result.stopReason !== 'end_turn' || !answer.trim()) throw new Error('Antigravity did not finish the side question.');
-    return { status: 'done', answer };
+    return await withSandboxedAcpClient(
+      {
+        cwd: request.projectPath,
+        onUpdate: ({ sessionId, update }) => {
+          if (sessionId !== branch || signal.aborted || update.sessionUpdate !== 'agent_message_chunk' || update.content.type !== 'text') return;
+          answer += update.content.text;
+          sink.delta(update.content.text);
+        },
+      },
+      async ({ client, trackEphemeralSession }) => {
+        const stop = () => { void client.close(); };
+        try {
+          branch = await client.fork(request.providerSessionId!);
+          // Clean accepts filters and IDs. Track only the exact UUID returned for this new branch.
+          trackEphemeralSession(branch);
+          signal.throwIfAborted();
+          signal.addEventListener('abort', stop, { once: true });
+          await client.configure(branch, {
+            model: request.model ?? undefined,
+            defaultModelId: ANTIGRAVITY_DEFAULT_MODEL_ID,
+            mode: 'plan',
+            mapMode: mapAntigravityPermissionMode,
+          });
+          const text = SIDE_CONVERSATION_BOUNDARY_PROMPT + '\n\n' + request.question;
+          const result = await client.prompt(branch, [{ type: 'text', text }], 300_000);
+          if (result.stopReason !== 'end_turn' || !answer.trim()) throw new Error('Antigravity did not finish the side question.');
+          return { status: 'done', answer } as SideQuestionOutcome;
+        } finally {
+          signal.removeEventListener('abort', stop);
+        }
+      },
+    );
   } catch (error) {
     return { status: 'error', error: errorMessage(error), answer };
-  } finally {
-    signal.removeEventListener('abort', stop);
-    await client.close();
-    // Clean accepts filters and IDs. Pass only the exact UUID returned for this new branch.
-    if (branch) await deleteNativeSession(branch);
   }
 }
 
 const pendingCatalogs = new Map<string, Promise<ProviderInvocation[]>>();
 
 async function readInvocations(cwd: string): Promise<ProviderInvocation[]> {
-  const { executable } = launch();
   let receive!: (commands: ProviderInvocation[]) => void;
   const commands = new Promise<ProviderInvocation[]>(resolve => { receive = resolve; });
-  const client = new AcpClient(executable, ['acp', '--sandbox'], cwd, {
-    update: ({ update }) => {
-      if (update.sessionUpdate === 'available_commands_update') {
-        receive(update.availableCommands.map(command => ({
-          name: '/' + command.name, description: command.description, kind: 'command',
-        })));
+  return withSandboxedAcpClient(
+    {
+      cwd,
+      onUpdate: ({ update }) => {
+        if (update.sessionUpdate === 'available_commands_update') {
+          receive(update.availableCommands.map(command => ({
+            name: '/' + command.name, description: command.description, kind: 'command',
+          })));
+        }
+      },
+    },
+    async ({ client, trackEphemeralSession }) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await client.initialize();
+        const probeId = await client.open(null);
+        trackEphemeralSession(probeId);
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Antigravity command discovery timed out.')), 10_000);
+        });
+        return await Promise.race([commands, timeout]);
+      } finally {
+        clearTimeout(timer);
       }
     },
-    permission: async () => ({ outcome: { outcome: 'cancelled' } }),
-  });
-  let probeId: string | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await client.initialize();
-    probeId = await client.open(null);
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Antigravity command discovery timed out.')), 10_000);
-    });
-    return await Promise.race([commands, timeout]);
-  } finally {
-    clearTimeout(timer);
-    await client.close();
-    if (probeId) await deleteNativeSession(probeId);
-  }
+  );
 }
 
 function listInvocations(options?: { workspacePath?: string }) {
@@ -179,8 +193,21 @@ function listInvocations(options?: { workspacePath?: string }) {
   return pending;
 }
 
-export const finishAntigravityTerminalHistory = (sessionId: string) => recoverAntigravityTerminal(sessionId, launch);
-const runtime = new AcpRuntime('antigravity', launch, acpChatDb.save, acpChatDb.saveUsage, askSideQuestion, finishAntigravityTerminalHistory);
+const finishAntigravityTerminalHistory = async (sessionId: string): Promise<void> => {
+  await recoverAntigravityTerminal(sessionId, launch);
+};
+
+const runtime = new AcpRuntime({
+  provider: 'antigravity',
+  launch,
+  save: acpChatDb.save,
+  saveUsage: acpChatDb.saveUsage,
+  askSideQuestion,
+  beforeNativeAccess: finishAntigravityTerminalHistory,
+  defaultModelId: ANTIGRAVITY_DEFAULT_MODEL_ID,
+  effortConfigId: ANTIGRAVITY_EFFORT_CONFIG_ID,
+  mapPermissionMode: mapAntigravityPermissionMode,
+});
 
 /** The shell gateway supplies authenticated identity and launches only the returned native conversation. */
 export async function openAntigravityTerminal(sessionId: string, cwd: string, owner: unknown) {
@@ -219,10 +246,12 @@ export const antigravityProvider: IProvider = {
   },
   models: {
     getSupportedModels,
-    getCurrentActiveModel: async () => ({ model: 'acp-default', isFallback: true }),
+    getCurrentActiveModel: async () => ({ model: ANTIGRAVITY_DEFAULT_MODEL_ID, isFallback: true }),
   },
   sessions: {
     normalizeMessage: () => [],
+    prepareSessionAccess: finishAntigravityTerminalHistory,
+    isTerminalAttached: antigravityTerminalOpen,
     async fetchHistory(id, options) {
       if (!antigravityTerminalOpen(id)) {
         try {

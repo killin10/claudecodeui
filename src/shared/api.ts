@@ -483,8 +483,8 @@ export const api = {
     sessionTokenUsage: (sessionId: string) =>
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/token-usage`),
     // Antigravity / Codex / Z.ai plan quotas. The server caches for a minute; `refresh` bypasses it.
-    subscriptionUsage: (provider: 'antigravity' | 'codex' | 'zai', refresh = false, tier = false) =>
-      get(`/api/providers/subscription-usage${query({ provider, refresh: refresh && 1, tier: tier && 1 })}`),
+    subscriptionUsage: (provider: 'antigravity' | 'codex' | 'zai', refresh = false) =>
+      get(`/api/providers/subscription-usage${query({ provider, refresh: refresh && 1 })}`),
     sessionActiveModel: (provider: string, sessionId: string, options: ApiRequestOptions = {}) =>
       get(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-model`, options),
     setSessionActiveModel: (provider: string, sessionId: string, model: string) =>

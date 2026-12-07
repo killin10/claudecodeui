@@ -47,7 +47,7 @@ router.get(
       if (provider !== 'antigravity' && provider !== 'codex' && provider !== 'zai') {
         throw new AppError('Unknown subscription provider.', { code: 'INVALID_PROVIDER', statusCode: 400 });
       }
-      const usage = await providerSubscriptionUsageService.getProviderUsage(provider, refresh, req.query.tier === '1');
+      const usage = await providerSubscriptionUsageService.getProviderUsage(provider, refresh);
       res.json(createApiSuccessResponse(usage));
       return;
     }

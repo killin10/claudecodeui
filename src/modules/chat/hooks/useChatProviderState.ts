@@ -497,6 +497,7 @@ export function useChatProviderState({
   const supportsSideQuestions = Boolean(providerCapabilities?.[provider]?.supportsSideQuestions);
   const supportsSteering = Boolean(providerCapabilities?.[provider]?.supportsSteering);
   const supportsContextClearing = Boolean(providerCapabilities?.[provider]?.supportsContextClearing);
+  const usesNativeSlashCommands = Boolean(providerCapabilities?.[provider]?.usesNativeSlashCommands);
 
   const resolvePermissionModeForProvider = useCallback((
     targetProvider: LLMProvider,
@@ -1327,5 +1328,6 @@ export function useChatProviderState({
     supportsSideQuestions,
     supportsSteering,
     supportsContextClearing,
+    usesNativeSlashCommands,
   };
 }

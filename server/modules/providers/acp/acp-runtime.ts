@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 
-import { appendFilesInputTag, buildClaudeUserContent, normalizeAttachmentDescriptors } from '@/shared/image-attachments.js';
+import { appendFilesInputTag, normalizeAttachmentDescriptors, readBase64ImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
@@ -19,6 +19,19 @@ type ActiveTurn = {
   prompt?: Promise<unknown>;
 };
 
+/** Configuration supplied by a concrete ACP provider adapter when constructing `AcpRuntime`. */
+export type AcpRuntimeOptions = {
+  provider: LLMProvider;
+  launch: (permissionMode?: string) => { executable: string; args: string[] };
+  save: (message: NormalizedMessage) => void;
+  saveUsage?: (sessionId: string, used: number, total: number) => void;
+  askSideQuestion?: IProviderRuntime['askSideQuestion'];
+  beforeNativeAccess?: (id: string) => void | Promise<void>;
+  defaultModelId?: string;
+  effortConfigId?: string;
+  mapPermissionMode?: (mode: string) => string;
+};
+
 function validateChatOptions(command: string, options: AnyRecord, writer: ProviderRuntimeWriter) {
   if (!options.sessionId || !writer.setSessionId) throw new Error('ACP needs a Chat session.');
   if (!command.trim() && !options.images?.length && !options.files?.length) throw new Error('ACP needs text or an attachment.');
@@ -28,12 +41,27 @@ function validateChatOptions(command: string, options: AnyRecord, writer: Provid
 export class AcpRuntime implements IProviderRuntime {
   private forking = new Set<string>();
   private active = new Map<string, ActiveTurn>();
+  private readonly provider: LLMProvider;
+  private readonly launch: (permissionMode?: string) => { executable: string; args: string[] };
+  private readonly save: (message: NormalizedMessage) => void;
+  private readonly saveUsage?: (sessionId: string, used: number, total: number) => void;
+  readonly askSideQuestion?: IProviderRuntime['askSideQuestion'];
+  private readonly beforeNativeAccess?: (id: string) => void | Promise<void>;
+  private readonly defaultModelId?: string;
+  private readonly effortConfigId?: string;
+  private readonly mapPermissionMode?: (mode: string) => string;
 
-  constructor(private provider: LLMProvider, private launch: (permissionMode?: string) => { executable: string; args: string[] },
-    private save: (message: NormalizedMessage) => void,
-    private saveUsage?: (sessionId: string, used: number, total: number) => void,
-    readonly askSideQuestion?: IProviderRuntime['askSideQuestion'],
-    private beforeNativeAccess?: (id: string) => void | Promise<void>) {}
+  constructor(options: AcpRuntimeOptions) {
+    this.provider = options.provider;
+    this.launch = options.launch;
+    this.save = options.save;
+    this.saveUsage = options.saveUsage;
+    this.askSideQuestion = options.askSideQuestion;
+    this.beforeNativeAccess = options.beforeNativeAccess;
+    this.defaultModelId = options.defaultModelId;
+    this.effortConfigId = options.effortConfigId;
+    this.mapPermissionMode = options.mapPermissionMode;
+  }
 
   isBusy(sessionId: string) { return this.active.has(sessionId) || this.forking.has(sessionId); }
 
@@ -100,7 +128,14 @@ export class AcpRuntime implements IProviderRuntime {
     if (turn.cancelled) return;
     // Enable live projection only after load (and all of its historical updates) has completed.
     turn.nativeId = nativeId;
-    transcript.model = await turn.client.configure(nativeId, options.model, options.permissionMode, options.effort);
+    transcript.model = await turn.client.configure(nativeId, {
+      model: options.model,
+      defaultModelId: this.defaultModelId,
+      mode: options.permissionMode,
+      mapMode: this.mapPermissionMode,
+      effort: options.effort,
+      effortConfigId: this.effortConfigId,
+    });
     if (turn.cancelled) return;
     const images = normalizeAttachmentDescriptors(options.images);
     const files = normalizeAttachmentDescriptors(options.files);
@@ -108,11 +143,16 @@ export class AcpRuntime implements IProviderRuntime {
       throw new Error('This ACP agent does not accept images.');
     }
     const text = appendFilesInputTag(command, files);
-    const blocks = await buildClaudeUserContent(text, images, options.projectPath);
-    if (blocks.length !== images.length + 1) throw new Error('One or more attached images could not be read.');
-    const input: ContentBlock[] = blocks.map(block => block.type === 'text' ? block : {
-      type: 'image', mimeType: block.source.media_type, data: block.source.data,
-    });
+    const encodedImages = await readBase64ImageAttachments(images, options.projectPath);
+    if (encodedImages.length !== images.length) throw new Error('One or more attached images could not be read.');
+    const input: ContentBlock[] = [
+      { type: 'text', text },
+      ...encodedImages.map((image): ContentBlock => ({
+        type: 'image',
+        mimeType: image.mediaType,
+        data: image.data,
+      })),
+    ];
     if (turn.cancelled) return;
     transcript.user(command, images, files);
     const prompt = turn.client.prompt(nativeId, input);

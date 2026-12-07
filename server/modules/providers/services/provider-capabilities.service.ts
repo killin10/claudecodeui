@@ -69,6 +69,17 @@ type ProviderCapabilities = {
    * longer points at, and an indexer that leaves such a transcript alone.
    */
   supportsContextClearing: boolean;
+  /**
+   * True when the provider owns its slash-command catalog natively and CloudCLI
+   * should forward slash commands directly instead of loading/intercepting
+   * Claude-style filesystem commands.
+   */
+  usesNativeSlashCommands?: boolean;
+  /**
+   * True when model reasoning-effort presets come strictly from the provider's
+   * native model catalog and cannot be customized per custom model entry.
+   */
+  nativeEffortLevelsOnly?: boolean;
 };
 
 /**
@@ -96,6 +107,8 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSideQuestions: true,
     supportsSteering: false,
     supportsContextClearing: true,
+    usesNativeSlashCommands: true,
+    nativeEffortLevelsOnly: true,
     mcp: { scopes: ['user'], transports: ['stdio', 'http'], fields: [] },
   },
   claude: {

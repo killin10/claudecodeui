@@ -184,6 +184,7 @@ function ChatInterface({
     supportsSideQuestions,
     supportsSteering,
     supportsContextClearing,
+    usesNativeSlashCommands,
   } = useChatProviderState({
     selectedSession,
     selectedProject,
@@ -337,6 +338,7 @@ function ChatInterface({
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
     supportsSideQuestions,
+    usesNativeSlashCommands,
   });
 
   // On WebSocket reconnect, request a bounded persisted-tail sync (deferred

@@ -4,8 +4,6 @@ import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
-import { finishAntigravityTerminalHistory } from '@/modules/providers/list/antigravity/antigravity.provider.js';
-import { antigravityTerminalOpen } from '@/modules/providers/list/antigravity/antigravity-terminal.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyCodexCliSessions } from '@/modules/providers/services/codex-cli-liveness.service.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
@@ -729,8 +727,9 @@ export const sessionsService = {
       });
     }
 
-    if (provider === 'antigravity') await finishAntigravityTerminalHistory(sessionId);
-    const hasBackgroundWork = (providerRegistry.resolveProvider(provider).runtime.listBackgroundWork?.() ?? [])
+    const providerAdapter = providerRegistry.resolveProvider(provider);
+    await providerAdapter.sessions.prepareSessionAccess?.(sessionId);
+    const hasBackgroundWork = (providerAdapter.runtime.listBackgroundWork?.() ?? [])
       .some((entry) => entry.sessionId === sessionId);
     if (chatRunRegistry.isProcessing(sessionId) || hasBackgroundWork) {
       throw new AppError('Wait for the session to finish, or stop it, before clearing its context.', {
@@ -960,8 +959,9 @@ export const sessionsService = {
 
     // Reject permanent deletion only while a live terminal PTY holds this session;
     // do not block force-deletion on replaying a checkpoint that is about to be cascade-deleted.
-    if (session.provider === 'antigravity' && antigravityTerminalOpen(sessionId)) {
-      throw new AppError('Disconnect the Antigravity terminal before permanently deleting this session.', {
+    const providerAdapter = providerRegistry.resolveProvider(session.provider as LLMProvider);
+    if (providerAdapter.sessions.isTerminalAttached?.(sessionId)) {
+      throw new AppError('Disconnect the active terminal before permanently deleting this session.', {
         code: 'SESSION_BUSY',
         statusCode: 409,
       });

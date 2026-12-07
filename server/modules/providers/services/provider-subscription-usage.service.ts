@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { fetchAntigravitySubscriptionQuota, withAntigravityTier } from '@/modules/providers/list/antigravity/antigravity-plan-usage.provider.js';
+import { fetchAntigravitySubscriptionQuota } from '@/modules/providers/list/antigravity/antigravity-plan-usage.provider.js';
 import { fetchCodexPlanUsage } from '@/modules/providers/list/codex/codex-plan-usage.provider.js';
 import { fetchZaiPlanUsage, getOpenCodeAuthFilePath } from '@/modules/providers/list/opencode/zai-plan-usage.provider.js';
 import type { SubscriptionUsage, SubscriptionUsageProvider, SubscriptionUsageReport } from '@/shared/types.js';
@@ -90,9 +90,8 @@ export function createProviderSubscriptionUsageService(
     return lookup;
   }
 
-  async function getProviderUsage(provider: SubscriptionUsageProvider, refresh: boolean, includeTier: boolean) {
-    const usage = await readProvider(provider, refresh);
-    return provider === 'antigravity' ? withAntigravityTier(usage, includeTier) : usage;
+  async function getProviderUsage(provider: SubscriptionUsageProvider, refresh: boolean) {
+    return readProvider(provider, refresh);
   }
 
   return {
@@ -103,7 +102,7 @@ export function createProviderSubscriptionUsageService(
      */
     async getSubscriptionUsage(options: { refresh?: boolean } = {}): Promise<SubscriptionUsageReport> {
       const refresh = options.refresh === true;
-      const subscriptions = await Promise.all(PROVIDER_ORDER.map((provider) => getProviderUsage(provider, refresh, true)));
+      const subscriptions = await Promise.all(PROVIDER_ORDER.map((provider) => getProviderUsage(provider, refresh)));
       return { subscriptions };
     },
   };

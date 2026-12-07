@@ -7,6 +7,7 @@ import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
 import { openAntigravityTerminal, resolveCodexCommandLine } from '@/modules/providers/index.js';
+import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
 type ShellIncomingMessage = {
@@ -582,7 +583,8 @@ export function handleShellConnection(
           try {
             const handoff = await openAntigravityTerminal(sessionId, projectPath, owner);
             if (ws.readyState !== WebSocket.OPEN) {
-              await handoff.finish();
+              const imported = await handoff.finish();
+              if (imported) await broadcastSessionUpserted(sessionId);
               return;
             }
             try {
@@ -591,7 +593,8 @@ export function handleShellConnection(
                 env: { ...process.env, TERM: 'xterm-256color' },
               });
             } catch (error) {
-              await handoff.finish();
+              const imported = await handoff.finish();
+              if (imported) await broadcastSessionUpserted(sessionId);
               throw error;
             }
             shellProcess.onData(chunk => {
@@ -599,7 +602,9 @@ export function handleShellConnection(
             });
             shellProcess.onExit(() => {
               shellProcess = null;
-              void handoff.finish().catch(error => console.error('[Antigravity] Terminal history sync failed:', error))
+              void handoff.finish()
+                .then(imported => (imported ? broadcastSessionUpserted(sessionId) : undefined))
+                .catch(error => console.error('[Antigravity] Terminal history sync failed:', error))
                 .finally(() => ws.close());
             });
           } catch (error) {

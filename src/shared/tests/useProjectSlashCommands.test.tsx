@@ -94,7 +94,9 @@ test('no project yields an empty list without a request', async () => {
 });
 
 test('Antigravity text chat does not load another provider’s commands', async () => {
-  capabilities.mockResolvedValue({ antigravity: { supportsSideQuestions: true, supportsContextClearing: true } });
+  capabilities.mockResolvedValue({
+    antigravity: { supportsSideQuestions: true, supportsContextClearing: true, usesNativeSlashCommands: true },
+  });
   listSkills.mockResolvedValue(jsonResponse({ data: { invocations: [
     { name: '/plan', description: 'Plan', kind: 'command' },
   ] } }));

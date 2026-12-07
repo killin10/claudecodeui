@@ -6,9 +6,13 @@ import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
+import {
+  ANTIGRAVITY_DEFAULT_MODEL_ID,
+  ANTIGRAVITY_EFFORT_CONFIG_ID,
+  antigravityApprovalArgs,
+  mapAntigravityPermissionMode,
+} from '@/modules/providers/list/antigravity/antigravity-cli.js';
 import type { NormalizedMessage } from '@/shared/types.js';
-
-import { antigravityApprovalArgs } from '@/shared/utils.js';
 
 function fixture(t: TestContext, mode = '', previousId: string | null = null) {
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'acp-fixture-'));
@@ -18,8 +22,15 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
   const frames: NormalizedMessage[] = [];
   const visibleHistory: Array<string | undefined> = [];
   const usage: Array<[string, number, number]> = [];
-  const runtime = new AcpRuntime('antigravity', launch, row => transcript.set(row.id, row),
-    (id, used, total) => usage.push([id, used, total]));
+  const runtime = new AcpRuntime({
+    provider: 'antigravity',
+    launch,
+    save: row => transcript.set(row.id, row),
+    saveUsage: (id, used, total) => usage.push([id, used, total]),
+    defaultModelId: ANTIGRAVITY_DEFAULT_MODEL_ID,
+    effortConfigId: ANTIGRAVITY_EFFORT_CONFIG_ID,
+    mapPermissionMode: mapAntigravityPermissionMode,
+  });
   const sessionId = 'app-id';
   const options = { projectPath: cwd, sessionId };
   let nativeId = previousId;
