@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { FormAnswer, FormInfo } from '@opencode/client';
 
 import type { PermissionPanelProps } from '@/shared/types';
-import { safeHttpUrl } from '@/modules/chat/tools/InteractiveRenderers/urlUtils';
+import { safeHttpUrl } from '@/shared/utils';
 
 type Field = FormInfo['fields'][number];
 type ControlProps<T extends Field = Field> = {

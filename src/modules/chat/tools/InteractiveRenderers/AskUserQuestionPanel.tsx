@@ -2,7 +2,7 @@ import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { PermissionPanelProps, Question } from '@/shared/types';
-import { safeHttpUrl } from '@/modules/chat/tools/InteractiveRenderers/urlUtils';
+import { safeHttpUrl } from '@/shared/utils';
 
 /** Stable fallback so the memoized handlers below are not invalidated on every
  *  render by a fresh `[]` literal when a request carries no questions. */

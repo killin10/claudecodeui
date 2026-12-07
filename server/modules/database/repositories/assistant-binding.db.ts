@@ -48,14 +48,17 @@ export function canAccessAssistantSession(session: string, owner: unknown) {
     .prepare(
       `SELECT s.provider, s.user_id, b.owner AS binding_owner
        FROM sessions s LEFT JOIN agent_bindings b ON b.session=s.session_id
-       WHERE (s.session_id=? OR s.provider_session_id=?) AND (s.provider='antigravity' OR b.owner IS NOT NULL) LIMIT 1`,
+       WHERE s.session_id=? OR s.provider_session_id=?
+       ORDER BY (s.session_id = ?) DESC LIMIT 1`,
     )
-    .get(session, session) as { provider: string; user_id: number | null; binding_owner: number | null } | undefined;
+    .get(session, session, session) as { provider: string; user_id: number | null; binding_owner: number | null } | undefined;
   if (!row) return true;
+  const ownerScoped = isOwnerScopedProvider(row.provider);
+  if (!ownerScoped && row.binding_owner == null) return true;
   const ownerId =
     typeof owner === 'number' || (typeof owner === 'string' && owner.trim() !== '') ? Number(owner) : NaN;
   if (!Number.isSafeInteger(ownerId)) return false;
-  if (isOwnerScopedProvider(row.provider) && row.user_id !== ownerId) return false;
+  if (ownerScoped && row.user_id !== ownerId) return false;
   if (row.binding_owner != null && row.binding_owner !== ownerId) return false;
   return true;
 }

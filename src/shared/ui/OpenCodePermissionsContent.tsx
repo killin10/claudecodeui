@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { OpenCodeSavedApproval } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodeSavedApproval';
-import { useOpenCodePermissions } from '@/modules/settings/hooks/useOpenCodePermissions';
+import { useOpenCodePermissions } from '@/shared/hooks/useOpenCodePermissions';
 import type { AgentSettingsProject, OpenCodePermissionRule, OpenCodePermissionSettings } from '@/shared/types';
-import { Button, Input } from '@/shared/ui';
+import { Button } from '@/shared/ui/Button';
+import { Input } from '@/shared/ui/Input';
+import { OpenCodeSavedApproval } from '@/shared/ui/OpenCodeSavedApproval';
 
 function RuleList({ rules }: { rules: OpenCodePermissionRule[] }) {
   return <ul className="space-y-1 text-xs">
@@ -83,11 +84,10 @@ function RuleSources({ settings }: { settings: OpenCodePermissionSettings }) {
       </div>)}
       {!settings.sources.length && <p className="text-sm text-muted-foreground">{t('opencodePermissions.empty', 'No configured rules for this directory.')}</p>}
     </section>
-
   </>;
 }
 
-/** Settings and chat's denial recovery dialog use this native permission editor. A fixed workspace keeps recovery scoped to its conversation. */
+/** Used by the settings and chat modules to edit native OpenCode permission rules and saved approvals. A fixed workspace keeps chat recovery scoped to its conversation. */
 export function OpenCodePermissionsContent({ projects, fixedWorkspacePath }: { projects: AgentSettingsProject[]; fixedWorkspacePath?: string }) {
   const { t } = useTranslation('settings');
   // A directory determines which project config and saved approvals OpenCode applies.

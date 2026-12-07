@@ -1,10 +1,9 @@
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import Database from 'better-sqlite3';
-
 import type { AnyRecord, SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types.js';
+
+import { withOpenCodeDb } from './opencode-db.provider.js';
 
 /**
  * OpenCode integration ids of the GLM Coding Plan and the quota API host of
@@ -42,28 +41,24 @@ function readApiKey(value: unknown): string | null {
 export async function readZaiCodingPlanCredential(databasePath: string, authFilePath: string): Promise<ZaiCredential | null> {
   const integrationIds = Object.keys(ZAI_CODING_PLAN_HOSTS);
 
-  if (fs.existsSync(databasePath)) {
-    const database = new Database(databasePath, { readonly: true, fileMustExist: true });
-    try {
-      const hasCredentialTable = database.prepare("SELECT name FROM sqlite_master WHERE name = 'credential'").get();
-      if (hasCredentialTable) {
-        for (const integrationId of integrationIds) {
-          const row = database
-            .prepare('SELECT value FROM credential WHERE integration_id = ? AND active = 1 ORDER BY time_updated DESC LIMIT 1')
-            .get(integrationId) as { value: string } | undefined;
-          let apiKey: string | null = null;
-          try {
-            apiKey = row ? readApiKey(JSON.parse(row.value)) : null;
-          } catch {
-            apiKey = null;
-          }
-          if (apiKey) return { integrationId, apiKey };
-        }
+  const fromDb = withOpenCodeDb((database) => {
+    const hasCredentialTable = database.prepare("SELECT name FROM sqlite_master WHERE name = 'credential'").get();
+    if (!hasCredentialTable) return null;
+    for (const integrationId of integrationIds) {
+      const row = database
+        .prepare('SELECT value FROM credential WHERE integration_id = ? AND active = 1 ORDER BY time_updated DESC LIMIT 1')
+        .get(integrationId) as { value: string } | undefined;
+      let apiKey: string | null = null;
+      try {
+        apiKey = row ? readApiKey(JSON.parse(row.value)) : null;
+      } catch {
+        apiKey = null;
       }
-    } finally {
-      database.close();
+      if (apiKey) return { integrationId, apiKey };
     }
-  }
+    return null;
+  }, databasePath);
+  if (fromDb) return fromDb;
 
   try {
     const auth = JSON.parse(await fsp.readFile(authFilePath, 'utf8')) as AnyRecord;

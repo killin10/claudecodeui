@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { OpenCodeSavedPermission } from '@/shared/types';
-import { Button, Input } from '@/shared/ui';
+import { Button } from '@/shared/ui/Button';
+import { Input } from '@/shared/ui/Input';
 
-/** Permissions content renders one native approval with independent, retryable edits. */
+/** Used by `OpenCodePermissionsContent` to render one native approval with independent, retryable edits. */
 export function OpenCodeSavedApproval({ approval, busy, onChange }: {
   approval: OpenCodeSavedPermission;
   busy: boolean;

@@ -321,3 +321,21 @@ export async function fetchSessionListPrefix<T>(
   }
   throw new Error('Session list kept changing during pagination; retry the snapshot');
 }
+
+// ---------------------------
+
+//----------------- URL SAFETY ------------
+
+/**
+ * Parses a URL string and returns its normalized href only when the protocol is
+ * `http:` or `https:`. Used by interactive chat panels before rendering external links.
+ */
+export function safeHttpUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}

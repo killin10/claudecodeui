@@ -945,6 +945,16 @@ export const sessionsDb = {
     ).run(isArchived ? 1 : 0, sessionId);
   },
 
+  /** Checks whether `sessionId` is bound to `providerSessionId`. Used by Personal Agent MCP session verification. */
+  matchesProviderSessionId(sessionId: string, providerSessionId: string): boolean {
+    const db = getConnection();
+    return Boolean(
+      db
+        .prepare('SELECT 1 FROM sessions WHERE session_id = ? AND provider_session_id = ?')
+        .get(sessionId, providerSessionId),
+    );
+  },
+
   /** Updates a session's workspace directory when its workspace is relocated. Used by Personal Agent workspace moves. */
   updateSessionProjectPath(sessionId: string, projectPath: string): void {
     const db = getConnection();

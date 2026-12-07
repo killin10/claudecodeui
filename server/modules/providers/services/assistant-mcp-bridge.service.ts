@@ -59,7 +59,7 @@ export function registerAssistantMcpHandler(handler: AssistantMcpJsonRpcHandler 
 }
 
 /** Invokes the registered in-process MCP handler if present, or returns `null`. */
-export async function invokeRegisteredAssistantMcp(
+async function invokeRegisteredAssistantMcp(
   bearerToken: string,
   method: string,
   params: AnyRecord = {},

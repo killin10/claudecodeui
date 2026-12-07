@@ -25,7 +25,7 @@ import { fetchAntigravityPlanUsage } from './antigravity-plan-usage.provider.js'
 const run = promisify(execFile);
 
 /** Git's draft generator supplies the staged diff and needs only the assistant's final text. */
-export async function generateAntigravityDraft(model: string, prompt: string, effort?: string | null) {
+async function generateAntigravityDraft(model: string, prompt: string, effort?: string | null) {
   let text = '';
   return withSandboxedAcpClient(
     {

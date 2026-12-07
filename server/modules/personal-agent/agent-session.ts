@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 
 import { getConnection, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
-import { providerModelsService, openCodeHistoryExists } from '@/modules/providers/index.js';
+import { isProviderNativeHistoryAvailable, providerModelsService } from '@/modules/providers/index.js';
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
@@ -48,7 +48,7 @@ export async function ensureBindingSession(owner: number, id: string) {
 }
 
 /** Resolve an owner's default model through the selected executor's own catalog. */
-export async function defaultExecution(owner: number): Promise<AgentExecution> {
+async function defaultExecution(owner: number): Promise<AgentExecution> {
   const { provider, model, effort, permissionMode } = agentService.settings(owner);
   return {
     provider,
@@ -96,9 +96,7 @@ async function openSession(owner: number) {
       if (
         !session ||
         session.isArchived ||
-        (session.provider === 'opencode' &&
-          session.provider_session_id &&
-          !openCodeHistoryExists(session.provider_session_id))
+        !isProviderNativeHistoryAvailable(session.provider, session.provider_session_id)
       ) {
         key = agentService.binding(owner, '', selection, true);
       }

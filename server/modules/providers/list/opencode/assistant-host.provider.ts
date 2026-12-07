@@ -39,10 +39,13 @@ export async function prepareAssistantHost(
   sessionID: string,
   binding: { owner: number; task: string; capability: string },
   signal: AbortSignal,
+  appSessionId?: string | null,
 ) {
   const hooks = getAssistantProviderHooks();
   const strings = hooks.strings(binding.owner);
-  const background = binding.task && binding.capability ? await hooks.backgroundReportInstructions(sessionID, binding.capability) : '';
+  // Key report credentials by CloudCLI's app session id (matching Codex) so task deletion cleans them up reliably.
+  const reportSessionId = appSessionId || sessionID;
+  const background = binding.task && binding.capability ? await hooks.backgroundReportInstructions(reportSessionId, binding.capability) : '';
   await client.session.instructions.entry.put({
     sessionID,
     key: 'cloudcli-assistant',

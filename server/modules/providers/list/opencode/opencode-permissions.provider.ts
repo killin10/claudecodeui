@@ -37,6 +37,7 @@ type PendingOpenCodePrompt = {
   requestId: string;
   /** Session the chat knows the prompt by: the app session id when there is one. */
   sessionId: string | null;
+  ownerUserId: string | number | null;
   toolName: string;
   input: unknown;
   context: AnyRecord;
@@ -228,6 +229,7 @@ export class OpenCodePermissionGateway {
     aborted: boolean;
   }, private readonly context: {
     appSessionId: string | null;
+    userId?: string | number | null;
     directory: string;
     permissionMode: unknown;
     sessionSummary: unknown;
@@ -315,6 +317,7 @@ export class OpenCodePermissionGateway {
       requestId: prompt.requestId,
       // Keyed by the app session id so `chat.subscribe` can find it after a refresh.
       sessionId: this.context.appSessionId ?? this.host.providerSessionId,
+      ownerUserId: this.context.userId ?? null,
       toolName: prompt.toolName,
       input: prompt.input,
       context: prompt.context,
@@ -451,7 +454,11 @@ export class OpenCodePermissionGateway {
 
 /** Runtime permission responses reach the gateway for the owning turn. */
 export function resolveOpenCodePrompt(requestId: string, decision: ProviderPermissionDecision): void {
-  pendingPrompts.get(requestId)?.answer(decision);
+  const pending = pendingPrompts.get(requestId);
+  if (!pending) return;
+  if (decision.sessionId && pending.sessionId && decision.sessionId !== pending.sessionId) return;
+  if (decision.userId != null && pending.ownerUserId != null && String(decision.userId) !== String(pending.ownerUserId)) return;
+  pending.answer(decision);
 }
 
 /**

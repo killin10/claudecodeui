@@ -6,6 +6,7 @@ import { createNormalizedMessage, readObjectRecord } from '@/shared/utils.js';
 import type { CodexRpcConnection } from '@/modules/providers/list/codex/codex-app-server.client.js';
 type PendingApproval = {
   sessionId: string;
+  ownerUserId: string | number | null;
   nativeId: string | number;
   threadId: string;
   request: AnyRecord;
@@ -45,7 +46,11 @@ function approvalReply(method: string, params: AnyRecord, decision: ProviderPerm
 /** UI approval gateway; pending requests are replayable to reconnecting clients. */
 export const codexPermissions = {
   resolve(requestId: string, decision: ProviderPermissionDecision): void {
-    pending.get(requestId)?.reply(decision);
+    const entry = pending.get(requestId);
+    if (!entry) return;
+    if (decision.sessionId && decision.sessionId !== entry.sessionId) return;
+    if (decision.userId != null && entry.ownerUserId != null && String(decision.userId) !== String(entry.ownerUserId)) return;
+    entry.reply(decision);
   },
   listPending(sessionId: string): unknown[] {
     return [...pending.values()].filter(entry => entry.sessionId === sessionId).map(entry => entry.request);
@@ -82,7 +87,7 @@ export class CodexRunPermissions {
       context: question ? { answerFormat: 'label-lists' } : { provider: 'codex', reason: params.reason, ...(persistentRule ? { always: [JSON.stringify(persistentRule)], patterns: [params.command] } : {}), approvalPersistence: !persistentRule && (!Array.isArray(params.availableDecisions) || params.availableDecisions.includes('acceptForSession')) ? 'session' : 'none' },
     });
     pending.set(requestId, {
-      sessionId: this.sessionId(), nativeId, threadId: params.threadId, request,
+      sessionId: this.sessionId(), ownerUserId: this.writer.userId ?? null, nativeId, threadId: params.threadId, request,
       reply: decision => {
         if (!pending.delete(requestId)) {
           return;
@@ -98,7 +103,7 @@ export class CodexRunPermissions {
     const requestId = `codex:plan:${randomUUID()}`;
     const request = createNormalizedMessage({ provider: 'codex', sessionId: this.sessionId(), kind: 'permission_request', requestId, toolName: 'ExitPlanMode', input: { plan } });
     pending.set(requestId, {
-      sessionId: this.sessionId(), nativeId: requestId, threadId: '', request,
+      sessionId: this.sessionId(), ownerUserId: this.writer.userId ?? null, nativeId: requestId, threadId: '', request,
       reply: decision => {
         if (!pending.delete(requestId)) {
           return;

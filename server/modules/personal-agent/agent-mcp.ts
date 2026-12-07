@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import express from 'express';
 
-import { getConnection } from '@/modules/database/index.js';
+import { getConnection, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 
 import { assistantProviders, type AgentRun } from '../../../shared/personal-agent.js';
@@ -261,7 +261,7 @@ export async function handleAssistantMcpJsonRpc(
     try {
       const meta = params?._meta as Record<string, unknown> | undefined;
       const nativeSession = meta?.['ai.opencode/sessionID'];
-      if (nativeSession && !getConnection().prepare('SELECT 1 FROM sessions WHERE session_id=? AND provider_session_id=?').get(run.session, nativeSession))
+      if (typeof nativeSession === 'string' && nativeSession && !sessionsDb.matchesProviderSessionId(run.session, nativeSession))
         throw new Error('This tool belongs to another session.');
       const result = await invoke(run, String(params?.name ?? ''), (params?.arguments as Record<string, unknown> | undefined) ?? {});
       return ok({ content: [{ type: 'text', text: JSON.stringify(result) }] });

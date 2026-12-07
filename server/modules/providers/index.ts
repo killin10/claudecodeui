@@ -14,7 +14,6 @@ export { sessionsService } from './services/sessions.service.js';
 // reapOrphanedOpenCodeServers: used by the server entrypoint at startup to stop
 // OpenCode turn servers a killed CloudCLI process left running.
 export { reapOrphanedOpenCodeServers } from './list/opencode/opencode-runtime.provider.js';
-export { openCodeHistoryExists, cancelAssistantAutomations } from './list/opencode/opencode-sessions.provider.js';
 
 // resolveCodexCommandLine: used by the websocket module's Shell tab to start
 // the same Codex install that chats run.
@@ -35,7 +34,12 @@ export {
 
 export { generateProviderCommitMessage } from './services/commit-message.service.js';
 
-export { relocateAssistantThread } from './services/assistant-directory.service.js';
+// Personal Agent provider-neutral helpers for workspace relocation, history checks, and automation cleanup.
+export {
+  cancelProviderAssistantAutomations,
+  isProviderNativeHistoryAvailable,
+  relocateAssistantThread,
+} from './services/assistant-directory.service.js';
 
 export { maintainOpenCodeBackgroundHost } from './list/opencode/opencode-report-host.provider.js';
 

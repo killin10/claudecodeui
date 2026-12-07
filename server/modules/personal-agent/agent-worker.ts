@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { getConnection, sessionsDb } from '@/modules/database/index.js';
-import { maintainOpenCodeBackgroundHost, openCodeHistoryExists, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
+import { isProviderNativeHistoryAvailable, maintainOpenCodeBackgroundHost, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 
@@ -86,9 +86,7 @@ async function submit(run: AgentRun) {
     if (
       binding.legacyTools || !session ||
       session.isArchived ||
-      (session.provider === 'opencode' &&
-        session.provider_session_id &&
-        !openCodeHistoryExists(session.provider_session_id))
+      !isProviderNativeHistoryAvailable(session.provider, session.provider_session_id)
     ) {
       agentService.replaceBinding(run);
       return;

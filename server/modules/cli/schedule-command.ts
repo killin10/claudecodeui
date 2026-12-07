@@ -48,7 +48,7 @@ export type CliCommandFamily = {
 };
 
 /** Session CLI's common parser uses these named-only schedule commands. */
-export const SCHEDULE_COMMANDS: Record<string, CliCommandDefinition> = {
+const SCHEDULE_COMMANDS: Record<string, CliCommandDefinition> = {
   create: {
     options: [...DEFINITION, 'session-id', 'paused', 'client-token'],
     required: ['name', 'session-id', 'timezone'],

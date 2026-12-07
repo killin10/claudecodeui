@@ -8,8 +8,8 @@ type AssistantComposerExecution = AgentExecution & {
 };
 
 /**
- * Provided by `project-workspace` (`ProjectMainRegion`) when rendering the
- * embedded personal-agent chat so `chat`, `project-workspace`, and `personal-agent`
- * hooks can read and update the assistant's execution defaults.
+ * Provided by `AssistantPage` when rendering the embedded personal-agent chat so
+ * `WorkspaceTitle` and `useTaskEvents` can detect the active assistant session
+ * and read or update its execution defaults.
  */
 export const AssistantExecutionContext = createContext<AssistantComposerExecution | undefined>(undefined);

@@ -885,7 +885,8 @@ function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDe
 
   dependencies.runtime.resolveToolApproval(data.requestId, {
     allow: data.allow,
-    ...(typeof data.sessionId === 'string' ? { sessionId: data.sessionId, userId } : {}),
+    userId,
+    ...(typeof data.sessionId === 'string' ? { sessionId: data.sessionId } : {}),
     updatedInput: data.updatedInput,
     message: typeof data.message === 'string' ? data.message : undefined,
     rememberEntry: data.rememberEntry,

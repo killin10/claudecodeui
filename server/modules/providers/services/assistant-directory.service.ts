@@ -2,6 +2,27 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { codexAppServer } from '../list/codex/codex-app-server.client.js';
 import { acquireSharedOpenCodeServer } from '../list/opencode/opencode-server.provider.js';
+import { cancelAssistantAutomations, openCodeHistoryExists } from '../list/opencode/opencode-sessions.provider.js';
+
+/** Reports whether a provider's native history is still present when an external store can be pruned. Used by Personal Agent. */
+export function isProviderNativeHistoryAvailable(
+  provider: string,
+  providerSessionId: string | null | undefined,
+): boolean {
+  if (!providerSessionId) return true;
+  if (provider === 'opencode') return openCodeHistoryExists(providerSessionId);
+  return true;
+}
+
+/** Cancels provider-managed background automations owned by an assistant session. Used by Personal Agent task deletion. */
+export async function cancelProviderAssistantAutomations(
+  provider: string,
+  providerSessionId: string | null | undefined,
+): Promise<void> {
+  if (provider === 'opencode' && providerSessionId) {
+    await cancelAssistantAutomations(providerSessionId);
+  }
+}
 
 /** The assistant migrator retains a native binding only after the executor confirms its new location. */
 export async function relocateAssistantThread(provider: string, thread: string, directory: string) {

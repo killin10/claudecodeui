@@ -35,9 +35,6 @@ export class AcpTranscript {
   constructor(private provider: LLMProvider, private sessionId: string,
     private send: (message: NormalizedMessage) => void, private save: (message: NormalizedMessage) => void) {}
 
-  /** No-op lifecycle hook preserved for callers finalizing a turn or replay. */
-  flush() {}
-
   user(content: string, images: ChatAttachmentDescriptor[], files: ChatAttachmentDescriptor[]) {
     this.text = undefined;
     this.save(createNormalizedMessage({ provider: this.provider, sessionId: this.sessionId, kind: 'text', role: 'user', content, images, files }));

@@ -1,5 +1,5 @@
-import { getConnection, scheduledMessagesDb, sessionsDb } from '@/modules/database/index.js';
-import { cancelAssistantAutomations, sessionsService } from '@/modules/providers/index.js';
+import { getConnection, scheduledMessagesDb, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
+import { cancelProviderAssistantAutomations, sessionsService } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 
 import { cleanupReportClient } from './agent-report.js';
@@ -16,13 +16,12 @@ async function removeTask(owner: number, id: string) {
   const running = await sessionsService.listRunningSessions();
   for (const session of bindings) {
     if (running.some(item => item.sessionId === session.session_id)) throw new AssistantError('cancelUnverified');
-    if (session.provider === 'opencode' && session.provider_session_id)
-      await cancelAssistantAutomations(session.provider_session_id);
+    await cancelProviderAssistantAutomations(session.provider, session.provider_session_id);
   }
   await agentWorkspace.preserveTaskArtifacts(owner, id);
   db.transaction(() => {
     for (const { session_id } of bindings) {
-      if (db.prepare("SELECT 1 FROM session_submissions WHERE session_id=? AND state IN ('queued','running','waiting-for-input')").get(session_id))
+      if (sessionControlDb.pending(session_id) > 0)
         throw new AssistantError('waitStop');
       sessionsDb.updateSessionIsArchived(session_id, true);
       scheduledMessagesDb.cancelPendingForSession(session_id);
@@ -38,7 +37,14 @@ async function removeTask(owner: number, id: string) {
     db.prepare('DELETE FROM agent_runs WHERE owner=? AND task=?').run(owner, id);
     db.prepare('DELETE FROM agent_messages WHERE owner=? AND task=?').run(owner, id);
   })();
-  await Promise.all(bindings.map(({ session_id }) => cleanupReportClient(session_id)));
+  const reportKeys = new Set(
+    bindings.flatMap(({ session_id, provider_session_id }) =>
+      provider_session_id && provider_session_id !== session_id
+        ? [session_id, provider_session_id]
+        : [session_id],
+    ),
+  );
+  await Promise.all([...reportKeys].map((key) => cleanupReportClient(key)));
   broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_deleted', task: id }), owner);
 }
 

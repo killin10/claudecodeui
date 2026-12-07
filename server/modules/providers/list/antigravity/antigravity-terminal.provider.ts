@@ -55,7 +55,6 @@ async function importTerminal(sessionId: string, executable: string): Promise<bo
     if (event.sessionUpdate === 'user_message_chunk' && event.content.type === 'text') transcript.user(event.content.text, [], []);
     else transcript.update(event);
   }
-  transcript.flush();
   acpChatDb.finishTerminal(sessionId, checkpoint.native_id, [...messages.values()]);
   return messages.size > 0;
 }

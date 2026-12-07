@@ -1,9 +1,7 @@
-import fsSync from 'node:fs';
 import { readdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import Database from 'better-sqlite3';
 import { activeAssistantBinding } from '@/modules/database/index.js';
 import { assistantHostConfig, prepareAssistantHost } from './assistant-host.provider.js';
 import type {
@@ -23,7 +21,6 @@ import {
 import {
   createCompleteMessage,
   createNormalizedMessage,
-  getOpenCodeDatabasePath,
   readOpenCodeErrorMessage,
 } from '@/shared/utils.js';
 import type {
@@ -37,6 +34,7 @@ import { readOpenCodeModelCatalog } from './opencode-catalog.provider.js';
 import { prepareOpenCodeSession } from './opencode-agent.provider.js';
 import { sendOpenCodeInput } from './opencode-inputs.provider.js';
 import { readOpenCodeCompletion } from './opencode-completion.provider.js';
+import { withOpenCodeDb } from './opencode-db.provider.js';
 import { OpenCodeBackgroundWork } from './opencode-background.provider.js';
 import { startOpenCodeServer } from './opencode-server.provider.js';
 import { readOpenCodeUsage, recordOpenCodeContextWindows } from './opencode-usage.provider.js';
@@ -105,19 +103,11 @@ const liveTurns = new Set<OpenCodeTurn>();
 
 /** Reads the latest native context budget for completion/status events. */
 function readOpenCodeTokenUsage(sessionId: string | null) {
-  const dbPath = getOpenCodeDatabasePath();
-  if (!sessionId || !fsSync.existsSync(dbPath)) {
-    return null;
-  }
-
-  let db: Database.Database | null = null;
+  if (!sessionId) return null;
   try {
-    db = new Database(dbPath, { readonly: true, fileMustExist: true });
-    return readOpenCodeUsage(db, sessionId);
+    return withOpenCodeDb((db) => readOpenCodeUsage(db, sessionId)) ?? null;
   } catch {
     return null;
-  } finally {
-    db?.close();
   }
 }
 
@@ -300,7 +290,7 @@ class OpenCodeRun {
       })),
     });
     this.gateway = new OpenCodePermissionGateway(this.turn, {
-      appSessionId: this.appSessionId, directory: this.directory,
+      appSessionId: this.appSessionId, userId: writer.userId ?? null, directory: this.directory,
       permissionMode: options.permissionMode, sessionSummary: options.sessionSummary,
       sessionId: this.sessionId, projectId: () => this.projectId, stopped: () => this.ended,
       send: this.send, fail: this.fail, notify: this.notify,
@@ -399,19 +389,15 @@ class OpenCodeRun {
     if (!this.turn.work.pending && !this.completeSent) return;
     this.reconciling = true;
     try {
-      const db = new Database(getOpenCodeDatabasePath(), { readonly: true, fileMustExist: true });
-      let changed: boolean;
-      try {
-        changed = db.transaction(() => {
+      const changed = withOpenCodeDb((db) =>
+        db.transaction(() => {
           const rootCompletion = readOpenCodeCompletion(db, this.turn.providerSessionId!, this.startedAt);
           const updated = this.turn.work.reconcile(db);
           // A recovered host may still be processing the parent's followup.
           this.rootIdle = Boolean(rootCompletion);
           return updated;
-        })();
-      } finally {
-        db.close();
-      }
+        })(),
+      ) ?? false;
       if (!this.ended) {
         if (changed) await this.events.refreshBackgroundCards();
         this.settleBackground();
@@ -518,7 +504,7 @@ class OpenCodeRun {
       permissionMode: this.options.permissionMode, permissionModeExplicit: this.options.permissionModeExplicit === true, model,
     }, signal);
     this.projectId = nativeSession.projectID;
-    if (assistant) await prepareAssistantHost(client, this.directory, nativeSession.id, assistant, signal);
+    if (assistant) await prepareAssistantHost(client, this.directory, nativeSession.id, assistant, signal, this.appSessionId);
     if (!this.turn.providerSessionId) this.registerSession(nativeSession.id);
     signal.throwIfAborted();
     await recordOpenCodeContextWindows(client, this.turn.providerSessionId!, this.directory, signal)
