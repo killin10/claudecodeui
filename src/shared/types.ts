@@ -666,7 +666,7 @@ export type NormalizedMessage = {
   toolId?: string;
   /** Latest transient output while a tool is still running. */
   toolProgress?: string;
-  toolResult?: { content: string; isError: boolean; errorType?: string; toolUseResult?: unknown } | null;
+  toolResult?: { content?: string; isError: boolean; errorType?: string; toolUseResult?: unknown } | null;
   /** A `tool_result` row's structured output — a launch acknowledgement's task id and metadata, a search's file list. */
   toolUseResult?: unknown;
   isError?: boolean;

@@ -92,6 +92,23 @@ test('rebuilds a tool-use UI message when its separately received result changes
   assert.equal(afterResultChange[0]?.toolResult?.content, 'updated file contents');
 });
 
+test.each([false, true])('renders AGY history after an outputless tool call (isError=%s)', (isError) => {
+  const tool = message('tool', {
+    provider: 'antigravity',
+    kind: 'tool_use',
+    toolId: 'call',
+    toolName: 'Run manage_task',
+    status: isError ? 'error' : 'completed',
+    toolResult: { isError },
+  });
+  const [card, reply] = normalizedToChatMessages([tool, message('next reply', { provider: 'antigravity' })]);
+
+  assert.equal(card.toolResult?.content, '');
+  assert.equal(card.toolResult?.isError, isError);
+  assert.equal(card.toolStatus, tool.status);
+  assert.equal(reply.content, 'next reply');
+});
+
 test('preserves existing UI objects when an older message is prepended', () => {
   const first = message('first', { content: 'First loaded message' });
   const second = message('second', { content: 'Second loaded message' });
