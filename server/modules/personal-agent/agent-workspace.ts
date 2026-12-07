@@ -11,6 +11,7 @@ import { AppError } from '@/shared/utils.js';
 
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { openingAssistantSession } from './agent-session.js';
+import { wakeAgentWorker } from './agent-wake.js';
 import { agentService } from './agent.service.js';
 
 const META = '.cloudcli-assistant';
@@ -189,14 +190,7 @@ async function copyEntry(source: string, target: string): Promise<void> {
     if (existing.isFile() && (await hash(source)) === (await hash(target))) return;
     throw new Error(target);
   }
-  const temporary = path.join(path.dirname(target), '.assistant-copy-' + randomUUID());
-  try {
-    await fs.copyFile(source, temporary, fs.constants.COPYFILE_EXCL);
-    if ((await hash(source)) !== (await hash(temporary))) throw new Error(source);
-    await fs.link(temporary, target);
-  } finally {
-    await fs.rm(temporary, { force: true });
-  }
+  await fs.copyFile(source, target, fs.constants.COPYFILE_EXCL);
 }
 
 async function metadata(root: string, identity: string, initialize: boolean) {
@@ -429,6 +423,7 @@ export const agentWorkspace = {
         target,
       ).changes;
     if (!changed) throw new AssistantError('workspaceBusy', 409);
+    wakeAgentWorker();
     return this.status(owner);
   },
   tick() {

@@ -2,6 +2,7 @@ import { getConnection, scheduledMessagesDb, sessionsDb } from '@/modules/databa
 import { cancelAssistantAutomations, sessionsService } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 
+import { cleanupReportClient } from './agent-report.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError } from './agent-i18n.js';
 
@@ -36,8 +37,8 @@ async function removeTask(owner: number, id: string) {
       WHERE owner=? AND card=? AND eventTime>0 AND eventProvider IS NULL`).run(owner, id);
     db.prepare('DELETE FROM agent_runs WHERE owner=? AND task=?').run(owner, id);
     db.prepare('DELETE FROM agent_messages WHERE owner=? AND task=?').run(owner, id);
-    db.prepare('DELETE FROM agent_task_resources WHERE task=?').run(id);
   })();
+  await Promise.all(bindings.map(({ session_id }) => cleanupReportClient(session_id)));
   broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_deleted', task: id }), owner);
 }
 

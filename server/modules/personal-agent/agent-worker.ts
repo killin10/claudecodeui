@@ -14,12 +14,17 @@ import { ensureBindingSession } from './agent-session.js';
 import { taskContext, referencedEvent } from './agent-events.js';
 import { agentService, pruneOldCommands, queueDueChecks } from './agent.service.js';
 import { assistantText, settle } from './agent-results.js';
+import { registerAgentWorkerWaker } from './agent-wake.js';
 
 const db = getConnection;
 const busy = new Set<string>();
-const COMMAND_PRUNE_INTERVAL_TICKS = 4800;
-let tickCount = 0;
-let timer: ReturnType<typeof setInterval> | undefined;
+const ACTIVE_POLL_MS = 750;
+const IDLE_SWEEP_MS = 60_000;
+const COMMAND_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
+let lastPruneAt = 0;
+let running = false;
+let timer: ReturnType<typeof setTimeout> | undefined;
 
 function eligible() {
   return db()
@@ -90,7 +95,7 @@ async function submit(run: AgentRun) {
     }
   }
   run.session = await ensureBindingSession(run.owner, run.binding);
-  if (!timer) return;
+  if (!running) return;
   db().prepare('UPDATE agent_runs SET session=? WHERE id=?').run(run.session, run.id);
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.
   db().transaction(() => {
@@ -107,10 +112,10 @@ async function submit(run: AgentRun) {
 
 async function quiescent({ session, provider }: AgentRun, stop: boolean) {
   if (!session) return true;
-  const running = (await sessionsService.listRunningSessions()).find((item) => item.sessionId === session);
-  if (!running) return true;
+  const runningSessions = (await sessionsService.listRunningSessions()).find((item) => item.sessionId === session);
+  if (!runningSessions) return true;
   if (stop) {
-    for (const task of running.tasks ?? []) {
+    for (const task of runningSessions.tasks ?? []) {
       if (!(await providerRuntimeService.stopBackgroundTask(provider, session, task.taskId)))
         throw new AssistantError('cancelUnverified');
     }
@@ -140,10 +145,46 @@ async function processRun(run: AgentRun) {
   }
 }
 
+function nextScheduleDelayMs(): number {
+  if (busy.size > 0) return ACTIVE_POLL_MS;
+  const conn = db();
+  const hasWork = conn
+    .prepare(
+      `SELECT 1 WHERE
+        EXISTS (SELECT 1 FROM agent_runs WHERE state IN ('active','queued'))
+        OR EXISTS (SELECT 1 FROM agent_tasks WHERE deletion=1)
+        OR EXISTS (SELECT 1 FROM agent_workspaces WHERE error='' AND target<>'')`,
+    )
+    .get();
+  if (hasWork) return ACTIVE_POLL_MS;
+
+  const due = conn
+    .prepare(
+      `SELECT MIN(nextCheck) AS nextCheck FROM agent_tasks
+       WHERE nextCheck>0 AND status='running' AND deletion=0 AND question=''`,
+    )
+    .get() as { nextCheck: number | null } | undefined;
+  if (due?.nextCheck) {
+    return Math.min(IDLE_SWEEP_MS, Math.max(ACTIVE_POLL_MS, due.nextCheck - Date.now()));
+  }
+  return IDLE_SWEEP_MS;
+}
+
+function scheduleNext(delayMs: number) {
+  if (!running) return;
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(() => {
+    timer = undefined;
+    tick();
+  }, delayMs);
+  timer.unref();
+}
+
 function tick() {
-  tickCount += 1;
-  if (tickCount >= COMMAND_PRUNE_INTERVAL_TICKS) {
-    tickCount = 0;
+  if (!running) return;
+  const now = Date.now();
+  if (now - lastPruneAt >= COMMAND_PRUNE_INTERVAL_MS) {
+    lastPruneAt = now;
     try {
       pruneOldCommands();
     } catch (error) {
@@ -176,24 +217,35 @@ function tick() {
             error instanceof Error ? error.message : assistantStrings(run.owner).failed,
         );
       })
-      .finally(() => busy.delete(run.id));
+      .finally(() => {
+        busy.delete(run.id);
+        if (running) scheduleNext(ACTIVE_POLL_MS);
+      });
   }
+  scheduleNext(nextScheduleDelayMs());
 }
 
 /** Composition root starts the scanner only after submission recovery and closes admission before shutdown. */
 export const agentWorker = {
   start() {
+    if (running) return;
+    running = true;
+    lastPruneAt = Date.now();
     try {
       pruneOldCommands();
     } catch (error) {
       console.error('[Assistant] Could not prune old command receipts', error);
     }
-    if (!timer) timer = setInterval(tick, 750);
-    timer.unref();
+    registerAgentWorkerWaker(() => scheduleNext(10));
+    scheduleNext(10);
   },
   close() {
+    running = false;
+    registerAgentWorkerWaker(null);
     maintainOpenCodeBackgroundHost(false, true);
-    clearInterval(timer);
-    timer = undefined;
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
   },
 };

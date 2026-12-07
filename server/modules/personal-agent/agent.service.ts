@@ -18,6 +18,7 @@ import type {
 } from '../../../shared/personal-agent.js';
 
 import { AssistantError } from './agent-i18n.js';
+import { wakeAgentWorker } from './agent-wake.js';
 
 const defaults: AgentSettings = {
   provider: 'opencode',
@@ -330,7 +331,9 @@ export const agentService = {
   },
   message(owner: number, body: string, selection: AgentExecution) {
     const message = addMessage(owner, '', 'user', body);
-    return { message, ...schedule(owner, '', selection, message, body) };
+    const result = { message, ...schedule(owner, '', selection, message, body) };
+    wakeAgentWorker();
+    return result;
   },
   create(owner: number, selection: AgentExecution, args: Record<string, unknown>) {
     const id = randomUUID();
@@ -361,6 +364,7 @@ export const agentService = {
     addMessage(owner, id, 'user', requirement);
     schedule(owner, id, selection, 1, requirement);
     notifyTasksChanged(owner);
+    wakeAgentWorker();
     return task(owner, id);
   },
   reply(owner: number, id: string, input: Record<string, unknown>) {
@@ -380,7 +384,7 @@ export const agentService = {
       .prepare(`UPDATE agent_tasks SET revision=revision+1, status=?, question=?, questionId=?, updated=? WHERE id=?`)
       .run(status, input.questionId ? '' : item.question, input.questionId ? '' : item.questionId, Date.now(), id);
     notifyTasksChanged(owner);
-    return schedule(
+    const result = schedule(
       owner,
       id,
       item,
@@ -388,6 +392,8 @@ export const agentService = {
       body,
       input.questionId ? item.question : '',
     );
+    wakeAgentWorker();
+    return result;
   },
   change(owner: number, id: string, input: Record<string, unknown>) {
     const item = checkRevision(owner, id, input.revision);
@@ -396,6 +402,7 @@ export const agentService = {
       db().prepare("UPDATE agent_tasks SET deletion=1,status='stopping',revision=revision+1,updated=? WHERE id=?")
         .run(Date.now(), id);
       notifyTasksChanged(owner);
+      wakeAgentWorker();
       return task(owner, id);
     }
     if (item.deletion || item.status === 'stopping') invalid('waitStop', 409);
@@ -448,6 +455,7 @@ export const agentService = {
       .prepare('UPDATE agent_tasks SET status=?,revision=revision+1,updated=? WHERE id=?')
       .run(status, Date.now(), id);
     notifyTasksChanged(owner);
+    wakeAgentWorker();
     return task(owner, id);
   },
 };

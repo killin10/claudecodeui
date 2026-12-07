@@ -133,22 +133,20 @@ export function settle(run: AgentRun, state: string, output: string) {
     if (reported.reported && current.status !== 'stopping') return;
     let status: AgentStatus = state === 'interrupted' ? 'interrupted' : 'failed';
     const summary = output;
-    const question = '';
     if (current.status === 'stopping') {
       status = state === 'interrupted' ? 'interrupted' : ending ? 'completed' : 'stopped';
     } else if (ok) {
-      // Task runs report progress, questions, and deliverables via scoped MCP tools.
+      // Task runs report progress, questions, and deliverables via scoped MCP tools
+      // (including asynchronous follow-up reports after the initial turn ends).
       return;
     }
-    const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
     const outcome = status;
-    if (queued && ok && current.status !== 'stopping') status = 'queued';
     if (current.status === 'paused') status = 'paused';
     db()
       .prepare(
         'UPDATE agent_tasks SET status=?,question=?,questionId=?,summary=?,updated=?,revision=revision+1 WHERE id=?',
       )
-      .run(status, question, '', summary, Date.now(), run.task);
+      .run(status, '', '', summary, Date.now(), run.task);
     if (['failed', 'interrupted'].includes(outcome)) recordTaskEvent(run, 'issue', summary);
     else queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
     agentService.addMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);

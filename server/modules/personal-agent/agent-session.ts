@@ -12,6 +12,7 @@ import type { AgentExecution, AgentRun } from '../../../shared/personal-agent.js
 
 import { assistantStrings } from './agent-i18n.js';
 import { taskContext, referencedEvent } from './agent-events.js';
+import { wakeAgentWorker } from './agent-wake.js';
 import { agentService } from './agent.service.js';
 
 function initialSessionTitle(owner: number, bindingId: string): string | undefined {
@@ -147,6 +148,7 @@ export function resumeAssistantRun(session: string, instruction: string) {
   // Interactive main sessions supply input as native context, so include the instruction there too.
   db.prepare("UPDATE agent_runs SET submission=?, capability=?, input=json_set(input,'$.restartInstruction',?) WHERE id=?")
     .run(next.submissionId, randomBytes(32).toString('hex'), instruction, run.id);
+  wakeAgentWorker();
 }
 
 /** Records a native chat turn under the owning assistant and scopes MCP access to its running submission. */

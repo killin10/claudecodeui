@@ -560,3 +560,26 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
   queueDueChecks(after);
   assert.equal(agentService.detail(1,item.id).runs.length,2);
 });
+
+test('background reporting uses one static helper script with separate private token files and cleans up on deletion', async () => {
+  const { readFile, stat, writeFile } = await import('node:fs/promises');
+  const { randomBytes } = await import('node:crypto');
+  const { getDatabasePath } = await import('@/modules/database/index.js');
+  const { backgroundReportInstructions, cleanupReportClient } = await import('../agent-report.js');
+  const session = 'report-static-test';
+  const token = randomBytes(32).toString('hex');
+  const dir = path.join(path.dirname(getDatabasePath()), 'assistant-report-clients');
+  const legacyFile = path.join(dir, `${session}.cjs`);
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(dir, { recursive: true });
+  await writeFile(legacyFile, '// legacy');
+  const instructions = await backgroundReportInstructions(session, token);
+  assert.ok(!instructions.includes(token), 'bearer token must never be embedded in prompt instructions');
+  assert.ok(instructions.includes('report.cjs'));
+  const script = await readFile(path.join(dir, 'report.cjs'), 'utf8');
+  assert.ok(!script.includes(token), 'bearer token must never be embedded in static helper script');
+  assert.equal((await readFile(path.join(dir, `${session}.token`), 'utf8')).trim(), token);
+  await assert.rejects(stat(legacyFile), { code: 'ENOENT' });
+  await cleanupReportClient(session);
+  await assert.rejects(stat(path.join(dir, `${session}.token`)), { code: 'ENOENT' });
+});
