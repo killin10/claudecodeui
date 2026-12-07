@@ -4,7 +4,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ensurePortFree, rotateLogs } from './service-health.mjs';
-export { checkHttp, databaseState, ensurePortFree, localUrl } from './service-health.mjs';
 import { LABEL, readConfig, renderPlist, verifyPlist } from './layout.mjs';
 
 import { createManagedAdapter } from './managed-service.mjs';

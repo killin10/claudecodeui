@@ -195,7 +195,7 @@ registerAssistantProviderHooks({
 });
 registerAssistantRestartResumer(resumeAssistantRun);
 app.use('/api/personal-agent-mcp', parsePublicBody, agentMcpRouter());
-app.use('/api/session-control/v1', createSessionControlRouter());
+app.use('/api/session-control/v1', createSessionControlRouter(submissionDispatcher));
 
 // Optional API key validation (if configured)
 app.use('/api', validateApiKey);

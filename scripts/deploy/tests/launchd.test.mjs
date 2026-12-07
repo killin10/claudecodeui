@@ -6,7 +6,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { checkHttp, databaseState, ensurePortFree } from '../launchd.mjs';
+import { checkHttp, databaseState, ensurePortFree } from '../service-health.mjs';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const require = createRequire(import.meta.url);

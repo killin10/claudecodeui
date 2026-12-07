@@ -3,6 +3,22 @@ import path from 'node:path';
 import { userBusEnvironment } from './systemd.mjs';
 import { assertOwned, exists, readConfig, resolveRelease } from './layout.mjs';
 
+const INSTALLED_RUNTIME_SCRIPTS = [
+  'activation.mjs',
+  'cli.mjs',
+  'cloudcli.mjs',
+  'launch.mjs',
+  'launchd.mjs',
+  'layout.mjs',
+  'managed-service.mjs',
+  'release.mjs',
+  'runtime.mjs',
+  'service-health.mjs',
+  'service-manager.mjs',
+  'systemd-unit.mjs',
+  'systemd.mjs',
+];
+
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 export function shellLauncher(node, script, home) {
   return `#!/bin/sh\nset -eu\nexec ${quote(node)} ${quote(script)} ${quote(home)} "$@"\n`;
@@ -11,13 +27,11 @@ export function shellLauncher(node, script, home) {
 export async function installCommands(p, source) {
   await checkCliLink(p);
   const { runtime } = await readConfig(p);
-  for (const entry of await fs.readdir(source, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith('.mjs') && entry.name !== 'deploy.mjs') {
-      const destination = path.join(p.bin, entry.name);
-      const temp = `${destination}.next`;
-      await fs.copyFile(path.join(source, entry.name), temp);
-      await fs.rename(temp, destination);
-    }
+  for (const name of INSTALLED_RUNTIME_SCRIPTS) {
+    const destination = path.join(p.bin, name);
+    const temp = `${destination}.next`;
+    await fs.copyFile(path.join(source, name), temp);
+    await fs.rename(temp, destination);
   }
   for (const [name, script] of [['cloudcli-service', 'cli.mjs'], ['launch.sh', 'launch.mjs'], ['cloudcli', 'cloudcli.mjs']]) {
     const temp = path.join(p.bin, `${name}.next`);

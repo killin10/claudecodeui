@@ -6,6 +6,8 @@ import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import type { LLMProvider, NormalizedMessage } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
+const SAVE_COALESCE_MS = 250;
+
 function toolPresentation(tool: ToolCallUpdate) {
   const diffs = tool.content?.filter(part => part.type === 'diff') ?? [];
   if (diffs.length === 1) {
@@ -29,13 +31,29 @@ function toolOutput(tool: ToolCallUpdate) {
 export class AcpTranscript {
   model?: string;
   private text?: NormalizedMessage;
+  private pendingSave?: NormalizedMessage;
+  private saveTimer?: ReturnType<typeof setTimeout>;
   private tools = new Map<string, ToolCallUpdate & { timestamp: string }>();
   private readonly turnId = randomUUID();
 
   constructor(private provider: LLMProvider, private sessionId: string,
     private send: (message: NormalizedMessage) => void, private save: (message: NormalizedMessage) => void) {}
 
+  /** Flushes any coalesced streaming text snapshot to persistence immediately. */
+  flush() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = undefined;
+    }
+    if (this.pendingSave) {
+      const toSave = this.pendingSave;
+      this.pendingSave = undefined;
+      this.save(toSave);
+    }
+  }
+
   user(content: string, images: ChatAttachmentDescriptor[], files: ChatAttachmentDescriptor[]) {
+    this.flush();
     this.text = undefined;
     this.save(createNormalizedMessage({ provider: this.provider, sessionId: this.sessionId, kind: 'text', role: 'user', content, images, files }));
   }
@@ -48,17 +66,40 @@ export class AcpTranscript {
         return;
       case 'tool_call':
       case 'tool_call_update':
+        this.flush();
         this.text = undefined;
         this.tool(update);
     }
   }
 
+  private scheduleSave(message: NormalizedMessage) {
+    this.pendingSave = message;
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined;
+      if (!this.pendingSave) return;
+      const toSave = this.pendingSave;
+      this.pendingSave = undefined;
+      this.save(toSave);
+    }, SAVE_COALESCE_MS);
+    this.saveTimer.unref?.();
+  }
+
   private chunk(kind: 'text' | 'thinking', delta: string) {
-    const previous = this.text?.kind === kind ? this.text : undefined;
+    const isSameBlock = this.text?.kind === kind;
+    if (!isSameBlock) {
+      this.flush();
+    }
+    const previous = isSameBlock ? this.text : undefined;
     this.text = createNormalizedMessage({ ...previous, provider: this.provider, sessionId: this.sessionId, kind,
       role: 'assistant', model: this.model, content: (previous?.content ?? '') + delta });
-    // A reconnect can fetch history as soon as the browser sees this snapshot.
-    this.save(this.text);
+    // Persist the first chunk of each block immediately so a reconnect finds the row,
+    // then coalesce rapid subsequent deltas while keeping live streaming immediate.
+    if (!isSameBlock) {
+      this.save(this.text);
+    } else {
+      this.scheduleSave(this.text);
+    }
     this.send(this.text);
   }
 

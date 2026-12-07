@@ -102,15 +102,18 @@ export class AcpRuntime implements IProviderRuntime {
       turn = this.start(sessionId, options.projectPath, writer, transcript, options.permissionMode);
       await this.beforeNativeAccess?.(sessionId);
       await this.prompt(turn, sessionId, command, options, transcript, writer, context);
+      transcript.flush();
       if (turn.cancelled) return;
       writer.send(createCompleteMessage({ ...base, exitCode: 0 }));
     } catch (error) {
+      transcript.flush();
       if (turn?.cancelled) return;
       const content = errorMessage(error);
       writer.send(createNormalizedMessage({ ...base, kind: 'error', content }));
       writer.send(createCompleteMessage({ ...base, exitCode: 1 }));
       throw error;
     } finally {
+      transcript.flush();
       if (turn) {
         turn.approvals.cancel();
         void turn.client.close();

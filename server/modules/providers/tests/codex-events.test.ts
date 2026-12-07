@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { unifiedDiffToTexts } from '@/shared/utils.js';
+import { unifiedDiffToTexts } from '@/modules/providers/list/codex/codex-diff.utils.js';
 import { CodexRunEvents } from '@/modules/providers/list/codex/codex-events.provider.js';
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import type { AnyRecord, ProviderRuntimeContext } from '@/shared/types.js';

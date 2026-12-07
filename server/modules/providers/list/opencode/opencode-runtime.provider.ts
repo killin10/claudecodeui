@@ -25,7 +25,6 @@ import {
   createNormalizedMessage,
   getOpenCodeDatabasePath,
   readOpenCodeErrorMessage,
-  readOpenCodeModelCatalog,
 } from '@/shared/utils.js';
 import type {
   AnyRecord,
@@ -34,6 +33,7 @@ import type {
 } from '@/shared/types.js';
 
 import { askOpenCodeSideQuestion } from './opencode-side-question.provider.js';
+import { readOpenCodeModelCatalog } from './opencode-catalog.utils.js';
 import { prepareOpenCodeSession } from './opencode-agent.provider.js';
 import { sendOpenCodeInput } from './opencode-inputs.provider.js';
 import { readOpenCodeCompletion } from './opencode-completion.provider.js';

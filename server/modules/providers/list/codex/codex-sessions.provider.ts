@@ -8,6 +8,7 @@ import { readCodexOwnedThreadIds } from '@/modules/providers/services/codex-cli-
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import { CodexCompactionHistory } from '@/modules/providers/list/codex/codex-compaction.provider.js';
+import { unifiedDiffToTexts } from '@/modules/providers/list/codex/codex-diff.utils.js';
 import { parseFilesInputTag, toImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import { prepareTranscriptMessages } from '@/shared/message-unification.js';
@@ -28,7 +29,6 @@ import {
   generateMessageId,
   readObjectRecord,
   readCodexContextUsage,
-  unifiedDiffToTexts,
   sliceTailPage,
   truncateSubagentActivity,
 } from '@/shared/utils.js';

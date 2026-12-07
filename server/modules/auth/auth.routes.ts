@@ -14,7 +14,9 @@ type AuthenticatedRequest = express.Request & { user?: unknown };
 export function createAuthRouter(
   service: ReturnType<typeof createAuthService>,
   authenticateToken: RequestHandler,
+  options: { isPlatform?: boolean } = {},
 ): express.Router {
+  const isPlatform = options.isPlatform ?? IS_PLATFORM;
   const router = express.Router();
 
   router.get('/status', (_req, res, next) => {
@@ -47,7 +49,7 @@ export function createAuthRouter(
     res.json(service.getCurrentUser((req as AuthenticatedRequest).user));
   });
 
-  if (!IS_PLATFORM) {
+  if (!isPlatform) {
     router.post('/password', authenticateToken, async (req, res, next) => {
       try {
         const { username } = (req as express.Request & { user: { username: string } }).user;

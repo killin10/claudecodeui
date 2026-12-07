@@ -497,6 +497,10 @@ export const sessionsService = {
    * comes directly from the first visible CloudCLI message and is limited to
    * four whole words before any provider-owned storage exists.
    */
+  assignSessionOwner(sessionId: string, ownerId: number): void {
+    sessionsDb.assignOwner(sessionId, ownerId);
+  },
+
   createAppSession(
     provider: LLMProvider,
     projectPath: string,

@@ -7,8 +7,7 @@ import { assertOwned, exists, initialize, paths, readConfig, withLock } from './
 import { installCommands } from './runtime.mjs';
 import { pruneReleases, run, stageRelease } from './release.mjs';
 import { activate } from './activation.mjs';
-import { createServiceAdapter } from './service-manager.mjs';
-import { checkSystemdEnvironment, insideService } from './systemd.mjs';
+import { checkEnvironment, createServiceAdapter, isInsideService } from './service-manager.mjs';
 import { startBackgroundDeployment } from './background.mjs';
 import { startLaunchdDeployment } from './background-launchd.mjs';
 import { isDeploymentWorker, latestDeployment } from './deployment-state.mjs';
@@ -49,7 +48,7 @@ async function main() {
     else throw new Error(`Unknown argument: ${args[i]}`);
   }
   const p = paths(os.homedir());
-  if (p.platform === 'linux') await checkSystemdEnvironment();
+  await checkEnvironment(p);
   if (await exists(p.root)) await assertOwned(p);
   if (await exists(p.service)) {
     const saved = (await readConfig(p)).runtime.node;
@@ -82,7 +81,7 @@ async function main() {
   if (p.platform === 'darwin' && !await isDeploymentWorker()) {
     return startLaunchdDeployment(p, source, selected, args.filter(arg => arg !== '--background'));
   }
-  if (p.platform === 'linux' && (background || await insideService())) {
+  if (p.platform === 'linux' && (background || await isInsideService(p))) {
     return startBackgroundDeployment(p, source, selected, args.filter(arg => arg !== '--background'));
   }
   await withLock(p, async () => {

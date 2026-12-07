@@ -68,6 +68,39 @@ export async function invokeRegisteredAssistantMcp(
   return registeredHooks.handleMcp(bearerToken, { id: 1, method, params });
 }
 
+/**
+ * Calls the personal-agent MCP endpoint, preferring the registered in-process
+ * handler and falling back to loopback HTTP when running standalone/in tests.
+ */
+export async function callAssistantMcp(
+  bearerToken: string,
+  method: string,
+  params: AnyRecord = {},
+  options: { owner?: number; signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<AnyRecord> {
+  const strings = getAssistantProviderHooks().strings(options.owner);
+  const local = await invokeRegisteredAssistantMcp(bearerToken, method, params);
+  if (local) {
+    if (local.status !== 200) throw new Error(strings.toolsOffline);
+    if (local.payload?.error || !local.payload?.result) throw new Error(strings.toolFailed);
+    return local.payload.result;
+  }
+  const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const response = await fetch(url, {
+    method: 'POST',
+    redirect: 'error',
+    signal,
+    headers: { Authorization: 'Bearer ' + bearerToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  if (!response.ok) throw new Error(strings.toolsOffline);
+  const reply = (await response.json()) as { error?: unknown; result?: AnyRecord } | null;
+  if (!reply || reply.error || !reply.result) throw new Error(strings.toolFailed);
+  return reply.result;
+}
+
 /** Reads the currently registered assistant provider hooks with safe fallback strings. */
 export function getAssistantProviderHooks() {
   return {

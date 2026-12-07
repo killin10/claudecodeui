@@ -7,7 +7,9 @@ import { providerCapabilitiesService, providerModelsService, providerRuntimeServ
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import type { LLMProvider, SessionSubmission } from '@/shared/types.js';
 
-import { cursor, enumField, fingerprint, invalid, pageSize, readCursor, stringField } from './session-control.validation.js';
+import { cursor, enumField, fingerprint, invalid, pageSize, readCursor, stringField } from '@/shared/utils.js';
+
+import { runWithReceipt } from './idempotency.js';
 
 type SubmissionAcknowledgement = Pick<SessionSubmission, 'submissionId' | 'sessionId' | 'state' | 'createdAt'>;
 
@@ -56,29 +58,19 @@ function permission(userId: number, provider: LLMProvider, id?: string, preferen
 }
 
 function receipt<T>(userId: number, operation: string, token: string | undefined, input: unknown, execute: () => T): T {
-  if (!token) {
-    return execute();
-  }
-  if (token.length > 128 || !/^[\w.:-]+$/.test(token)) {
-    invalid('clientToken must contain 1–128 letters, digits, underscores, dots, colons or hyphens.');
-  }
-  return getConnection().transaction(() => {
-    const hash = fingerprint(input);
-    const saved = sessionControlDb.receipt(userId, operation, token);
-    if (saved) {
-      if (saved.fingerprint !== hash) {
-        invalid('clientToken was already used with different input.', 'IDEMPOTENCY_CONFLICT', 409);
+  return runWithReceipt({
+    userId,
+    operation,
+    token,
+    input,
+    execute,
+    validateReplay(response) {
+      const record = response as { deleted?: boolean; sessionId?: string };
+      if (record.deleted) {
+        invalid(`Original session ${record.sessionId} was permanently deleted; this token cannot recreate it.`, 'RESOURCE_DELETED', 410);
       }
-      const response = JSON.parse(saved.response);
-      if (response.deleted) {
-        invalid(`Original session ${response.sessionId} was permanently deleted; this token cannot recreate it.`, 'RESOURCE_DELETED', 410);
-      }
-      return response as T;
-    }
-    const result = execute();
-    sessionControlDb.saveReceipt(userId, operation, token, hash, result);
-    return result;
-  })();
+    },
+  });
 }
 
 async function busyIds(): Promise<Set<string>> {
@@ -265,11 +257,7 @@ export const sessionControlService = {
       if (running.has(id) || chatRunRegistry.isProcessing(id) || sessionControlDb.pending(id) || sessionControlDb.hasOtherPending(id)) {
         invalid('Session has active work or pending messages. Stop or cancel them first.', 'SESSION_BUSY', 409);
       }
-      const result = await sessionsService.deleteOrArchiveSessionById(id, { force: action === 'delete', deletedFromDisk: action === 'delete' });
-      if (action === 'archive') {
-        await broadcastSessionUpserted(id);
-      }
-      return result;
+      return await sessionsService.deleteOrArchiveSessionById(id, { force: action === 'delete', deletedFromDisk: action === 'delete' });
     } finally {
       chatRunRegistry.releaseMutation(id);
     }

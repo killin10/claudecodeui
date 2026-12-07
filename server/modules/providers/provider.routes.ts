@@ -1,6 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
-import { canAccessAssistantSession, sessionsDb } from '@/modules/database/index.js';
+import { canAccessAssistantSession } from '@/modules/database/index.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
 import { opencodeSettingsPermissionsService } from '@/modules/providers/services/opencode-settings-permissions.service.js';
@@ -1067,7 +1067,7 @@ router.post(
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage : '';
     const owner = provider === 'antigravity' ? readAuthenticatedUserId(req) : null;
     const result = sessionsService.createAppSession(provider, projectPath, initialMessage,
-      owner === null ? undefined : id => sessionsDb.assignOwner(id, owner));
+      owner === null ? undefined : id => sessionsService.assignSessionOwner(id, owner));
     // The client switches to the new id before its first send records the
     // selection, so the row has to answer with it from the start.
     providerModelsService.recordSessionSelection(provider, result.sessionId, body);

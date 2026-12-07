@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { generateAntigravityDraft } from '@/modules/providers/list/antigravity/antigravity.provider.js';
 
+import { generateAntigravityDraft } from '@/modules/providers/list/antigravity/antigravity.provider.js';
 import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { parseOpenCodeModel } from '@/modules/providers/list/opencode/opencode-config.js';
 import { startOpenCodeServer } from '@/modules/providers/list/opencode/opencode-server.provider.js';
@@ -32,7 +32,10 @@ export async function generateProviderCommitMessage(
       }, { signal });
       try {
         const reply = await client.session.generate({ sessionID: session.id, prompt }, { signal });
-        return reply.text;
+        // OpenCode sometimes wraps plain-text drafts in its SEARCH/REPLACE edit protocol.
+        return reply.text
+          .replace(/<{7} SEARCH[\s\S]*?^={7}[ \t]*$([\s\S]*?)>{7} REPLACE/gm, '$1')
+          .replace(/<{7} SEARCH([\s\S]*?)>{7} REPLACE/g, '$1');
       } finally {
         await client.session.remove({ sessionID: session.id }, { signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
       }

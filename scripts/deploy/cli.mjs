@@ -1,9 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { assertOwned, exists, paths, readConfig, resolveRelease, withLock } from './layout.mjs';
-import { createServiceAdapter, disableService, jobStatus, removeService } from './service-manager.mjs';
+import {
+  assertOutsideService,
+  createServiceAdapter,
+  disableService,
+  enableService,
+  jobStatus,
+  removeService,
+} from './service-manager.mjs';
 import { localUrl } from './service-health.mjs';
-import { assertOutsideService, systemctl } from './systemd.mjs';
 import { activate } from './activation.mjs';
 import { run } from './release.mjs';
 
@@ -40,7 +46,7 @@ async function main() {
     console.log(JSON.stringify({ ...state, listen: `${config.host}:${config.port}`, current: release, previous: await resolveRelease(p, 'previous'), runtime: config.runtime, health, config: p.config, logs: p.logs }, null, 2));
     return;
   }
-  if (p.platform === 'linux') await assertOutsideService();
+  await assertOutsideService(p);
   await withLock(p, async () => {
     const current = await resolveRelease(p);
     if (command === 'uninstall') {
@@ -78,7 +84,7 @@ async function main() {
     await adapter.preflight();
     if (command === 'restart') await adapter.stop();
     if (!(await jobStatus(p)).loaded) await adapter.start();
-    if (p.platform === 'linux') await systemctl(['enable', 'local.cloudcli.service']);
+    await enableService(p);
     await adapter.check(current);
     console.log(`Running ${current} at ${config.host}:${config.port}`);
   });

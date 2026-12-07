@@ -2,8 +2,9 @@ import type { OpenCodeClient } from '@opencode/client';
 import type Database from 'better-sqlite3';
 
 import type { AnyRecord } from '@/shared/types.js';
-import { openCodeContextWindows, readJsonRecord } from '@/shared/utils.js';
+import { readJsonRecord } from '@/shared/utils.js';
 
+import { openCodeContextWindows } from './opencode-catalog.utils.js';
 import { openCodeModels } from './opencode-models.provider.js';
 
 const usageOf = (tokens: AnyRecord) => {

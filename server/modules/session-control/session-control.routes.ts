@@ -2,15 +2,10 @@ import express from 'express';
 import type { Request, Response } from 'express';
 
 import { apiKeysDb } from '@/modules/database/index.js';
-import { providerRuntimeService } from '@/modules/providers/index.js';
-import { AppError, asyncHandler } from '@/shared/utils.js';
+import { AppError, asyncHandler, fields, invalid, stringField } from '@/shared/utils.js';
 
 import { sessionControlService } from './session-control.service.js';
-import { createSubmissionDispatcher } from './session-submissions.service.js';
-import { fields, invalid, stringField } from './session-control.validation.js';
-
-/** One dispatcher for the API router and server startup. */
-export const submissionDispatcher = createSubmissionDispatcher(providerRuntimeService);
+import type { createSubmissionDispatcher } from './session-submissions.service.js';
 
 function user(res: Response): number { return res.locals.sessionControlUserId as number; }
 
@@ -19,7 +14,7 @@ function id(req: Request): string { return stringField(req.params.sessionId, 'se
 function body(req: Request, allowed: string[]) { return fields(req.body ?? {}, allowed); }
 
 /** API-key authenticated session automation routes, mounted independently of browser JWT routes. */
-export function createSessionControlRouter(dispatcher = submissionDispatcher) {
+export function createSessionControlRouter(dispatcher: ReturnType<typeof createSubmissionDispatcher>) {
   const router = express.Router();
   router.use((req, res, next) => {
     const key = req.headers['x-api-key'];

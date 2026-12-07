@@ -1,7 +1,7 @@
 import { activeAssistantBinding } from '@/modules/database/index.js';
 import {
+  callAssistantMcp,
   getAssistantProviderHooks,
-  invokeRegisteredAssistantMcp,
 } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import type { AnyRecord } from '@/shared/types.js';
 
@@ -18,28 +18,10 @@ export class CodexAssistantHost {
     const strings = getAssistantProviderHooks().strings(this.binding.owner);
     if (!this.binding.capability)
       throw new Error(strings.taskToolsDenied);
-    const local = await invokeRegisteredAssistantMcp(this.binding.capability, method, params);
-    if (local) {
-      if (local.status !== 200) throw new Error(strings.toolsOffline);
-      if (local.payload?.error || !local.payload?.result) {
-        throw new Error(strings.toolFailed);
-      }
-      return local.payload.result;
-    }
-    const response = await fetch(
-      'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp',
-      {
-        method: 'POST',
-        redirect: 'error',
-        signal: AbortSignal.timeout(10000),
-        headers: { Authorization: 'Bearer ' + this.binding.capability, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      },
-    );
-    if (!response.ok) throw new Error(strings.toolsOffline);
-    const reply = (await response.json()) as { error?: unknown; result?: AnyRecord };
-    if (reply.error || !reply.result) throw new Error(strings.toolFailed);
-    return reply.result;
+    return callAssistantMcp(this.binding.capability, method, params, {
+      owner: this.binding.owner,
+      timeoutMs: 10_000,
+    });
   }
 
   async threadOptions(resume: boolean) {

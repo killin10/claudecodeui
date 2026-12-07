@@ -10,8 +10,9 @@ import {
 } from '@/modules/providers/list/opencode/opencode-config.js';
 import type { IProviderAuth } from '@/shared/interfaces.js';
 import type { CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
-import { readOpenCodeConnectedIntegrations } from '@/shared/index.js';
 import { probeCliVersion, readObjectRecord, readOptionalString } from '@/shared/utils.js';
+
+import { readOpenCodeConnectedIntegrations } from './opencode-catalog.utils.js';
 
 type OpenCodeCredentialsStatus = {
   authenticated: boolean;

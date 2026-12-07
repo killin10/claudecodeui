@@ -1,5 +1,6 @@
 import { sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
+import { invalid } from '@/shared/utils.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
@@ -8,7 +9,6 @@ import type { SessionSubmission } from '@/shared/types.js';
 import { sessionControlService } from './session-control.service.js';
 import { createSubmissionResult } from './submission-result.js';
 import { transitionSubmission } from './submission-transition.js';
-import { invalid } from './session-control.validation.js';
 
 const ACTIVE: SessionSubmission['state'][] = ['running', 'waiting-for-input'];
 

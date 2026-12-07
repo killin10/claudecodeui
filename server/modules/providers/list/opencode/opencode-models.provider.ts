@@ -12,13 +12,12 @@ import type {
 } from '@/shared/types.js';
 import {
   buildDefaultProviderCurrentActiveModel,
-  openCodeContextWindows,
   getOpenCodeDatabasePath,
   readObjectRecord,
-  readOpenCodeModelCatalog,
   readOptionalString,
 } from '@/shared/utils.js';
 
+import { openCodeContextWindows, readOpenCodeModelCatalog } from './opencode-catalog.utils.js';
 import { startOpenCodeServer } from './opencode-server.provider.js';
 
 /** Only native catalog fields used by the model picker; credentials remain in OpenCode. */

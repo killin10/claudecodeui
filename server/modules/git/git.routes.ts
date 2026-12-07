@@ -1142,10 +1142,7 @@ Generate the commit message:`;
 
   if (provider === 'codex' || provider === 'opencode' || provider === 'antigravity') {
     const text = await dependencies.generateProviderCommitMessage(provider, prompt, projectPath, sessionId, model);
-    // OpenCode sometimes wraps the body in its edit protocol, even for a plain-text draft.
-    const draft = text.replace(/<{7} SEARCH[\s\S]*?^={7}[ \t]*$([\s\S]*?)>{7} REPLACE/gm, '$1')
-      .replace(/<{7} SEARCH([\s\S]*?)>{7} REPLACE/g, '$1');
-    const message = cleanCommitMessage(draft);
+    const message = cleanCommitMessage(text);
     if (!message) throw new Error('The model returned an empty commit message.');
     return message;
   }

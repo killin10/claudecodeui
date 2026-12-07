@@ -7,14 +7,13 @@ import {
   sessionsDb,
   sessionControlDb,
 } from '@/modules/database/index.js';
-import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
+import { runWithReceipt, sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients, chatRunRegistry } from '@/modules/websocket/index.js';
 import type { Schedule, ScheduleRun } from '@/shared/types.js';
 import {
   AppError,
   cursor,
   fields,
-  fingerprint,
   invalid,
   pageSize,
   readCursor,
@@ -77,22 +76,20 @@ function receipt<T>(
   input: unknown,
   perform: () => T,
 ): T {
-  if (token === undefined) return perform();
-  if (typeof token !== 'string' || !/^[\w.:-]{1,128}$/.test(token)) invalid('Invalid clientToken.');
-  const hash = fingerprint(input);
-  const saved = sessionControlDb.receipt(userId, operation, token);
-  if (saved) {
-    if (saved.fingerprint !== hash)
-      invalid('clientToken was already used with different input.', 'IDEMPOTENCY_CONFLICT', 409);
-    const result = JSON.parse(saved.response);
-    const current = schedulesDb.get(result.scheduleId);
-    if (result.deleted || !current || current.deleted)
-      invalid('Schedule or session was deleted.', 'RESOURCE_DELETED', 410);
-    return result as T;
-  }
-  const result = perform();
-  sessionControlDb.saveReceipt(userId, operation, token, hash, result);
-  return result;
+  return runWithReceipt({
+    userId,
+    operation,
+    token,
+    input,
+    execute: perform,
+    transactional: false,
+    validateReplay(result) {
+      const record = result as { scheduleId: string; deleted?: boolean };
+      const current = schedulesDb.get(record.scheduleId);
+      if (record.deleted || !current || current.deleted)
+        invalid('Schedule or session was deleted.', 'RESOURCE_DELETED', 410);
+    },
+  });
 }
 function record(
   task: Schedule,

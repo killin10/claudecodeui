@@ -1,15 +1,17 @@
 import express from 'express';
 
-import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
-import { sessionControlService } from '@/modules/session-control/index.js';
-import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, asyncHandler } from '@/shared/utils.js';
 
-import { AssistantError, assistantStrings } from './agent-i18n.js';
-import { agentService, bounded, command, parseExecution } from './agent.service.js';
-import { openAssistantSession } from './agent-session.js';
+import {
+  executeTaskCommand,
+  listAssistantModels,
+  openAssistantSessionWithDetails,
+  saveValidatedSettings,
+} from './agent-actions.js';
 import { taskEvents } from './agent-events.js';
+import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { agentWorkspace } from './agent-workspace.js';
+import { agentService } from './agent.service.js';
 
 /** Mounted by the composition root after authentication and bounded JSON parsing. */
 export function agentRouter() {
@@ -32,18 +34,9 @@ export function agentRouter() {
     }
     return req.body as Record<string, unknown>;
   };
-  const mutate = (req: express.Request, body: Record<string, unknown>, apply: () => unknown) =>
-    command(owner(req), 'web:' + bounded(body.requestId, 'requestId', 128), [req.path, body], apply);
-  router.get(
-    '/models',
-    asyncHandler(async (req, res) => {
-      const { provider } = parseExecution(
-        { provider: req.query.provider },
-        agentService.settings(owner(req)),
-      );
-      res.json(await providerModelsService.getProviderModels(provider));
-    }),
-  );
+
+  router.get('/models', asyncHandler(async (req, res) =>
+    res.json(await listAssistantModels(owner(req), req.query.provider))));
   router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0))));
   router.get('/workspace', (req, res) => res.json(agentWorkspace.status(owner(req))));
   router.post('/workspace/preview', asyncHandler(async (req, res) => {
@@ -60,34 +53,10 @@ export function agentRouter() {
     res.json(await agentWorkspace.request(owner(req), body.target, body.source, renames));
   }));
   router.get('/settings', (req, res) => res.json(agentService.settings(owner(req))));
-  router.post(
-    '/settings',
-    asyncHandler(async (req, res) => {
-      const user = owner(req);
-      const body = plainBody(req);
-      const selection = parseExecution(body, agentService.settings(user));
-      await sessionControlService.validateModel(
-        selection.provider,
-        undefined,
-        selection.model || undefined,
-        selection.effort,
-      );
-      const settings = mutate(req, body, () => agentService.saveSettings(user, { ...body, ...selection }));
-      void agentWorkspace.syncSettings(user).catch((error) => {
-        console.warn('[Assistant] Could not sync settings markdown files:', error);
-      });
-      broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed' }), user);
-      res.json(settings);
-    }),
-  );
-  router.post(
-    '/session',
-    asyncHandler(async (req, res) => {
-      const binding = await openAssistantSession(owner(req));
-      const details = sessionsService.getSessionDetailsById(binding.sessionId);
-      res.json({ ...binding, details });
-    }),
-  );
+  router.post('/settings', asyncHandler(async (req, res) =>
+    res.json(await saveValidatedSettings(owner(req), req.path, plainBody(req)))));
+  router.post('/session', asyncHandler(async (req, res) =>
+    res.json(await openAssistantSessionWithDetails(owner(req)))));
   router.get('/tasks', (req, res) =>
     res.json(
       agentService.list(
@@ -99,29 +68,9 @@ export function agentRouter() {
     ),
   );
   router.get('/tasks/:id', (req, res) => res.json(agentService.detail(owner(req), String(req.params.id))));
-  router.post(
-    '/tasks/:id/commands',
-    asyncHandler(async (req, res) => {
-      const user = owner(req);
-      const task = String(req.params.id);
-      const body = plainBody(req);
-      let input: Record<string, unknown> = body;
-      if (input.action === 'directory') {
-        input = { ...input, cwd: input.cwd === '' ? '' : await agentWorkspace.resolveDirectory(input.cwd, false) };
-      }
-      if (['model', 'execution'].includes(String(body.action))) {
-        const selection = parseExecution(body, agentService.task(user, task));
-        const model = await sessionControlService.validateModel(
-          selection.provider,
-          undefined,
-          selection.model || undefined,
-          selection.effort,
-        );
-        input = { ...input, ...selection, model };
-      }
-      res.json(mutate(req, body, () => agentService.change(user, task, input)));
-    }),
-  );
+  router.post('/tasks/:id/commands', asyncHandler(async (req, res) =>
+    res.json(await executeTaskCommand(owner(req), String(req.params.id), req.path, plainBody(req)))));
+
   router.use((error: unknown, req: express.Request, _res: express.Response, next: express.NextFunction) => {
     if (error instanceof AppError) {
       const userId = (req as express.Request & { user?: { id: number } }).user?.id;
