@@ -1,63 +1,85 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { LLMProvider } from '@/shared/types';
+import type { LLMProvider, ProviderCapabilities } from '@/shared/types';
 
-/**
- * The backend-owned answer to "what can this provider actually do".
- *
- * Only the fields consumers outside chat need are declared; the matrix itself
- * is larger and lives in `provider-capabilities.service.ts`.
- */
-type ProviderCapabilityRow = {
-  provider: LLMProvider;
-  /** Permission modes the provider accepts, in the provider's own spelling; the schedules form filters its picker by it. */
-  permissionModes?: string[];
-  supportsSessionForking?: boolean;
-  supportsSideQuestions?: boolean;
-  supportsContextClearing?: boolean;
-  usesNativeSlashCommands?: boolean;
+type CapabilitiesApiResponse = {
+  success?: boolean;
+  data?: { providers?: ProviderCapabilities[] };
 };
+
+export type ProviderCapabilitiesMap = Partial<Record<LLMProvider, ProviderCapabilities>>;
 
 /**
  * Cached at module scope because the matrix is static for the life of the
- * server process and more than one part of the UI asks for it. Without this,
- * opening the sidebar would refetch it on every mount.
+ * server process and multiple modules (sidebar, chat, schedules, MCP, personal-agent)
+ * read it. One shared request serves the whole page lifetime.
  */
-let cachedCapabilities: Partial<Record<LLMProvider, ProviderCapabilityRow>> | null = null;
-let inFlightRequest: Promise<Partial<Record<LLMProvider, ProviderCapabilityRow>>> | null = null;
+let cachedCapabilities: ProviderCapabilitiesMap | null = null;
+let inFlightRequest: Promise<ProviderCapabilitiesMap> | null = null;
 
-/** Shared by capability hooks and the project command list to reuse the backend capability matrix. */
-export async function loadCapabilities(): Promise<Partial<Record<LLMProvider, ProviderCapabilityRow>>> {
+/** Returns the already-loaded capability matrix synchronously, or null before the first load finishes. */
+export function getCachedCapabilities(): ProviderCapabilitiesMap | null {
+  return cachedCapabilities;
+}
+
+/**
+ * Fetches and caches the backend capability matrix, throwing when the endpoint
+ * fails or returns an invalid payload (used by MCP settings to surface load errors).
+ */
+export function fetchCapabilitiesStrict(): Promise<ProviderCapabilitiesMap> {
   if (cachedCapabilities) {
-    return cachedCapabilities;
+    return Promise.resolve(cachedCapabilities);
   }
-  if (inFlightRequest) {
-    return inFlightRequest;
-  }
-
-  inFlightRequest = (async () => {
-    try {
+  if (!inFlightRequest) {
+    inFlightRequest = (async () => {
       const response = await api.providers.capabilities();
-      const body = (await response.json()) as { success?: boolean; data?: { providers?: ProviderCapabilityRow[] } };
-      const rows = body.success && Array.isArray(body.data?.providers) ? body.data.providers : [];
-      const byProvider: Partial<Record<LLMProvider, ProviderCapabilityRow>> = {};
-      for (const row of rows) {
+      const body = (await response.json()) as CapabilitiesApiResponse;
+      if (response.ok === false || !body.success || !Array.isArray(body.data?.providers)) {
+        throw new Error('Failed to load provider capabilities');
+      }
+      const byProvider: ProviderCapabilitiesMap = {};
+      for (const row of body.data.providers) {
         byProvider[row.provider] = row;
       }
       cachedCapabilities = byProvider;
       return byProvider;
-    } catch (error) {
-      console.error('Error loading provider capabilities:', error);
-      // Not cached: a transient failure should not disable affordances for the
-      // rest of the session.
-      return {};
-    } finally {
+    })().finally(() => {
       inFlightRequest = null;
-    }
-  })();
-
+    });
+  }
   return inFlightRequest;
+}
+
+/** Shared by capability hooks, composer, schedules, and slash-command loaders; tolerates transient failures. */
+export async function loadCapabilities(): Promise<ProviderCapabilitiesMap> {
+  try {
+    return await fetchCapabilitiesStrict();
+  } catch (error) {
+    console.error('Error loading provider capabilities:', error);
+    // Not cached: a transient failure should not disable affordances for the rest of the session.
+    return {};
+  }
+}
+
+/** Subscribes a component to the shared provider capability matrix, returning null until loaded. */
+export function useProviderCapabilities(): ProviderCapabilitiesMap | null {
+  // Starts from the module cache when already resolved so remounts render immediately.
+  const [capabilities, setCapabilities] = useState<ProviderCapabilitiesMap | null>(cachedCapabilities);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadCapabilities().then((loaded) => {
+      if (!cancelled && Object.keys(loaded).length > 0) {
+        setCapabilities(loaded);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return capabilities;
 }
 
 /**

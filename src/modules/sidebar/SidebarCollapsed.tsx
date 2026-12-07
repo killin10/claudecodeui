@@ -1,5 +1,5 @@
 import { Bot, Clock, Settings, Sparkles, PanelLeftOpen, AlertTriangle } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import type { TFunction } from 'i18next';
 
 import { ScheduleLink } from '@/modules/schedules';
@@ -35,9 +35,16 @@ export default function SidebarCollapsed({
       </button>
 
       <div className="nav-divider my-1 w-6" />
-      <Link to="/assistant" title={t('assistant:title')} aria-label={t('assistant:title')} className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-accent">
+      <NavLink
+        to="/assistant"
+        title={t('assistant:title')}
+        aria-label={t('assistant:title')}
+        className={({ isActive }) =>
+          `flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${isActive ? 'bg-accent text-foreground' : 'hover:bg-accent'}`
+        }
+      >
         <Bot aria-hidden="true" className="h-4 w-4" />
-      </Link>
+      </NavLink>
 
       <ScheduleLink
         title={t('common:schedules.title')}

@@ -6,7 +6,7 @@ import type { CodeEditorSettingsState, ProjectSortOrder, ThemeMode } from '@/sha
 import { LanguageSelector } from '@/modules/i18n';
 import SettingsCard from '@/shared/ui/SettingsCard';
 import SettingsRow from '@/shared/ui/SettingsRow';
-import SettingsSection from '@/shared/ui/SettingsSection';
+import SettingsSection from '@/modules/settings/components/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 
 type AppearanceSettingsTabProps = {

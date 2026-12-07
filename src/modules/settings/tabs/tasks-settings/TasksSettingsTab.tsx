@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useTasksSettings } from '@/modules/task-master';
 import SettingsCard from '@/shared/ui/SettingsCard';
 import SettingsRow from '@/shared/ui/SettingsRow';
-import SettingsSection from '@/shared/ui/SettingsSection';
+import SettingsSection from '@/modules/settings/components/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 
 /** Rendered by Settings for the "tasks" tab, configuring task tracking preferences. */

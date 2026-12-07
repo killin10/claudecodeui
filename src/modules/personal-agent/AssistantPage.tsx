@@ -1,14 +1,15 @@
 import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ContextType, ReactNode } from 'react';
 import { NavLink, Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
-import { Activity, AlertCircle, ArrowLeft, Bot, CheckCircle2, ChevronRight, Clock, FileText, History, ListChecks, MessageCircle, PauseCircle, Settings2, Square } from 'lucide-react';
+import { Activity, AlertCircle, ArrowLeft, Bot, CheckCircle2, ChevronRight, CircleAlert, Clock, FileText, History, ListChecks, MessageCircle, PauseCircle, Settings2, Square } from 'lucide-react';
 
 import { api, readPersonalAgentJson } from '@/shared/api';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { copyTextToClipboard, createClientToken } from '@/shared/utils';
 import { AssistantSettings, ExecutionSelect } from '@/modules/personal-agent/AssistantSettings';
+import { AssistantExecutionContext } from '@/modules/personal-agent/context/AssistantExecutionContext';
 import { assistantProviders } from '@shared/personal-agent';
 import type {
   AgentDetail,
@@ -286,11 +287,28 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
   );
 }
 
+export type AssistantSessionShellState = {
+  hasSession: boolean;
+  ready: boolean;
+  error: string;
+  execution?: ContextType<typeof AssistantExecutionContext>;
+  retry: () => void;
+};
+
 /** Keeps navigation visible while the conversation uses the standard workspace and session binding. */
-export function AssistantPage({ mobileMenu, children }: { mobileMenu?: ReactNode; children: ReactNode }) {
+export function AssistantPage({
+  mobileMenu,
+  sessionState,
+  children,
+}: {
+  mobileMenu?: ReactNode;
+  sessionState?: AssistantSessionShellState;
+  children: ReactNode;
+}) {
   const { t } = useTranslation('assistant');
   const main = Boolean(useMatch('/assistant'));
   const settings = Boolean(useMatch('/assistant/settings'));
+  const ready = sessionState ? sessionState.hasSession && sessionState.ready : true;
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
       <header className="pwa-header-safe flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/95 px-3 py-1.5 backdrop-blur-sm sm:px-4 sm:py-2">
@@ -320,7 +338,43 @@ export function AssistantPage({ mobileMenu, children }: { mobileMenu?: ReactNode
           ))}
         </nav>
       </header>
-      <div className={main ? 'min-h-0 flex-1' : 'hidden'}>{children}</div>
+      <div className={main ? 'min-h-0 flex-1' : 'hidden'}>
+        {sessionState ? (
+          <>
+            {sessionState.hasSession && (
+              <AssistantExecutionContext.Provider value={sessionState.execution}>
+                <div className={ready ? 'h-full' : 'hidden'}>{children}</div>
+              </AssistantExecutionContext.Provider>
+            )}
+            {!ready && (
+              <div className="flex h-full flex-col items-center justify-center gap-4 px-6 pb-[8vh] text-center">
+                {sessionState.error ? (
+                  <div role="alert" className="flex max-w-sm flex-col items-center gap-3">
+                    <CircleAlert aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
+                    <p className="text-sm text-muted-foreground">{sessionState.error}</p>
+                    <button
+                      onClick={sessionState.retry}
+                      className="rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {t('common:buttons.retry')}
+                    </button>
+                  </div>
+                ) : (
+                  <div role="status" className="flex flex-col items-center gap-4 motion-safe:animate-[settings-fade-in_180ms_ease-out_150ms_both]">
+                    <span aria-hidden="true" className="relative grid h-14 w-14 place-items-center rounded-full bg-primary/5 text-primary">
+                      <span className="absolute inset-0 rounded-full border-2 border-primary/10 border-t-primary/70 motion-safe:animate-[spin_1.6s_linear_infinite]" />
+                      <Bot className="h-6 w-6" strokeWidth={1.6} />
+                    </span>
+                    <span className="text-sm font-medium text-muted-foreground">{t('openConversation')}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          children
+        )}
+      </div>
       {!main &&
         (settings ? (
           <div className="flex-1 overflow-y-auto bg-muted/45">

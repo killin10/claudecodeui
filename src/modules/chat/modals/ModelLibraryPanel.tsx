@@ -12,6 +12,8 @@ import {
   X,
 } from 'lucide-react';
 
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
+import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { Badge, Button, Input, LLMProviderLogo } from '@/shared/ui';
 import type {
   CustomProviderModelInput,
@@ -21,13 +23,9 @@ import type {
   ProviderModelsDefinition,
 } from '@/shared/types';
 
-const PROVIDERS: Array<{ id: LLMProvider; label: string }> = [
-  { id: 'claude', label: 'Claude' },
-  { id: 'codex', label: 'Codex' },
-  { id: 'cursor', label: 'Cursor' },
-  { id: 'opencode', label: 'OpenCode' },
-  { id: 'antigravity', label: 'Antigravity' },
-];
+const PROVIDERS: Array<{ id: LLMProvider; label: string }> = (
+  ['claude', 'codex', 'cursor', 'opencode', 'antigravity'] as const
+).map((id) => ({ id, label: PROVIDER_DISPLAY_NAMES[id] }));
 
 type ModelLibraryPanelProps = {
   initialProvider: LLMProvider;
@@ -96,8 +94,10 @@ export default function ModelLibraryPanel({
   // its built-in models, whose effort metadata depends on which upstream
   // providers this machine has connected (OpenCode). Empty for providers
   // without effort support, which hides the section entirely.
+  const providerCapabilities = useProviderCapabilities();
   const providerEffortLevels = providerModelCatalog[selectedProvider]?.EFFORT_LEVELS ?? [];
-  const nativeEffort = selectedProvider === 'antigravity' || editing?.effortReadOnly === true && modelId.trim() === editing.value;
+  const nativeEffortOnly = providerCapabilities?.[selectedProvider]?.nativeEffortLevelsOnly ?? selectedProvider === 'antigravity';
+  const nativeEffort = nativeEffortOnly || (editing?.effortReadOnly === true && modelId.trim() === editing.value);
   const selectedProviderLabel = PROVIDERS.find((entry) => entry.id === selectedProvider)?.label;
   const customModelsOnly = providerModelCatalog[selectedProvider]?.CUSTOM_MODELS_ONLY === true;
   // The server only hides the built-ins while a custom model exists.

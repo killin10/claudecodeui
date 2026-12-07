@@ -8,7 +8,7 @@ import {
   AssistantTaskEventCard,
   formatAssistantTaskReplyPrefix,
   replaceAssistantTaskReplyPrefix,
-} from '@/modules/personal-agent';
+} from '@/modules/personal-agent/AssistantTaskEventCard';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import type { AgentTaskEvent } from '@shared/personal-agent';
 

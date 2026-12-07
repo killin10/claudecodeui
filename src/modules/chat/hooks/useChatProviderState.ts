@@ -6,6 +6,7 @@ import { api } from '@/shared/api';
 import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, ProviderCapabilities, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
 import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
+import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { readUserPreference, subscribeToUserPreferences } from '@/shared/userSettings';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
@@ -67,13 +68,6 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   codex: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
   opencode: [...OPENCODE_PERMISSION_MODES],
   antigravity: [...ANTIGRAVITY_PERMISSION_MODES],
-};
-
-type ProviderCapabilitiesApiResponse = {
-  success?: boolean;
-  data?: {
-    providers?: ProviderCapabilities[];
-  };
 };
 
 type UseChatProviderStateArgs = {
@@ -290,25 +284,13 @@ export function useChatProviderState({
   useEffect(() => {
     let cancelled = false;
 
-    const loadCapabilities = async () => {
-      try {
-        const response = await api.providers.capabilities();
-        const body = (await response.json()) as ProviderCapabilitiesApiResponse;
-        if (cancelled || !body.success || !Array.isArray(body.data?.providers)) {
-          return;
-        }
-
-        const byProvider: Partial<Record<LLMProvider, ProviderCapabilities>> = {};
-        for (const capabilities of body.data.providers) {
-          byProvider[capabilities.provider] = capabilities;
-        }
-        setProviderCapabilities(byProvider);
-      } catch (error) {
-        console.error('Error loading provider capabilities:', error);
+    void loadCapabilities().then((byProvider) => {
+      if (cancelled || Object.keys(byProvider).length === 0) {
+        return;
       }
-    };
+      setProviderCapabilities(byProvider);
+    });
 
-    void loadCapabilities();
     return () => {
       cancelled = true;
     };

@@ -6,7 +6,7 @@ import { Button } from '@/shared/ui';
 import { api, readApiJson, ApiRequestError } from '@/shared/api';
 import SettingsCard from '@/shared/ui/SettingsCard';
 import SettingsRow from '@/shared/ui/SettingsRow';
-import SettingsSection from '@/shared/ui/SettingsSection';
+import SettingsSection from '@/modules/settings/components/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 
 type BrowserUseSettings = {

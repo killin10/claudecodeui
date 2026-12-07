@@ -1,79 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
 import { api, readApiJson } from '@/shared/api';
-import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { Badge, Button, Shimmer } from '@/shared/ui';
-import type { ScheduleRun, ServerEvent } from '@/shared/types';
+import type { ScheduleRun } from '@/shared/types';
+import { useScheduleFeed } from '@/modules/schedules/hooks/useScheduleFeed';
 import { ScheduleTime } from '@/modules/schedules/ScheduleTime';
 import { ScheduleStatus } from '@/modules/schedules/ScheduleStatus';
 import { isRunInProgress } from '@/modules/schedules/utils/scheduleTiming';
 
-const REFRESH_KINDS = new Set(['schedules_changed', 'session_submission_changed', 'websocket_reconnected']);
-
 /** Task history lists each run's state and failure reason; the reply itself is read in the session. */
 export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
   const { t } = useTranslation('common');
-  // The loaded history pages are refreshed together so pagination never silently drops older rows.
-  const [page, setPage] = useState<{ items: ScheduleRun[]; nextToken: string | null } | null>(null);
-  // Errors preserve existing history and remain distinguishable from a valid empty history.
+  // Action errors stay separate from feed fetch errors so a background refresh never hides a cancel failure.
   const [error, setError] = useState('');
-  // Fetch failures and action failures have separate lifetimes: a refresh must not clear a cancellation error.
-  const [fetchError, setFetchError] = useState('');
-  // A reload request follows load-more, cancellation or a realtime change.
-  const [refresh, setRefresh] = useState(0);
   // Prevents simultaneous cancel actions in this history view.
   const [busy, setBusy] = useState(false);
-  const pages = useRef(1);
-  const socket = useOptionalWebSocket();
-  const subscribe = socket?.subscribe;
 
-  useEffect(() => {
-    let disposed = false;
-    async function load() {
-      try {
-        let nextToken: string | null = null;
-        const items: ScheduleRun[] = [];
-        for (let i = 0; i < pages.current; i++) {
-          const result: NonNullable<typeof page> = await readApiJson(
-            await api.schedules.runs(scheduleId, nextToken ?? undefined),
-          );
-          if (disposed) return;
-          items.push(...result.items);
-          nextToken = result.nextToken;
-          if (!nextToken) break;
-        }
-        setPage({ items, nextToken });
-        setFetchError('');
-      } catch (e) {
-        if (!disposed) setFetchError((e as Error).message);
-      }
-    }
-    void load();
-    // Run progress normally arrives over the socket; this covers a frame lost while it was down.
-    const timer = setInterval(() => void load(), 60_000);
-    return () => {
-      disposed = true;
-      clearInterval(timer);
-    };
-  }, [scheduleId, refresh]);
-
-  useEffect(() => {
-    if (!subscribe) return;
-    let pending: ReturnType<typeof setTimeout> | null = null;
-    const unsubscribe = subscribe((event: ServerEvent) => {
-      if (!REFRESH_KINDS.has(String(event.kind)) || pending) return;
-      pending = setTimeout(() => {
-        pending = null;
-        setRefresh((value) => value + 1);
-      }, 150);
-    });
-    return () => {
-      unsubscribe();
-      if (pending) clearTimeout(pending);
-    };
-  }, [subscribe]);
+  const fetchRuns = useCallback(
+    async (token?: string) =>
+      readApiJson<{ items: ScheduleRun[]; nextToken: string | null }>(
+        await api.schedules.runs(scheduleId, token),
+      ),
+    [scheduleId],
+  );
+  const { page, error: fetchError, refresh, more } = useScheduleFeed(fetchRuns);
 
   async function cancel(run: ScheduleRun) {
     if (busy) return;
@@ -81,7 +33,7 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
     setBusy(true);
     try {
       await readApiJson(await api.schedules.cancel(scheduleId, run.runId));
-      setRefresh((v) => v + 1);
+      await refresh();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -141,14 +93,7 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
         ))}
       </div>
       {page?.nextToken && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            pages.current++;
-            setRefresh((v) => v + 1);
-          }}
-        >
+        <Button size="sm" variant="ghost" onClick={() => void more()}>
           {t('schedules.loadMore')}
         </Button>
       )}

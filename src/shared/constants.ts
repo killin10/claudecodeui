@@ -9,6 +9,7 @@ import {
   Palette,
   Plug,
   Server,
+  User,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 
@@ -57,7 +58,7 @@ type SettingsMainTabMeta = {
  * the command palette turns each entry into an "open settings" command, so both stay in sync.
  */
 export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
-  ...(IS_PLATFORM ? [] : [{ id: 'account' as const, label: 'Account', keywords: 'account password login', icon: KeyRound }]),
+  ...(IS_PLATFORM ? [] : [{ id: 'account' as const, label: 'Account', keywords: 'account password login', icon: User }]),
   { id: 'agents', label: 'Agents', keywords: 'agents subagents claude code', icon: Bot },
   { id: 'mcp', label: 'MCP Servers', keywords: 'mcp servers tools model context protocol', icon: Server },
   { id: 'appearance', label: 'Appearance', keywords: 'appearance theme dark light language', icon: Palette },
@@ -134,14 +135,17 @@ export const FILE_STATUS_GROUPS: GitStatusGroupEntry[] = [
 /** Every provider that can host MCP servers, in the order the settings page lists them; what a provider accepts comes from the capabilities endpoint, not from here. */
 export const MCP_PROVIDERS: McpProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
 
-/** Display name for each provider that can host MCP servers, used in headings, chips and error messages. */
-export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
+/** Canonical display name for each LLM provider, shared across chat, MCP, settings, and model library UI. */
+export const PROVIDER_DISPLAY_NAMES: Record<LLMProvider, string> = {
   antigravity: 'Antigravity',
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',
   opencode: 'OpenCode',
 };
+
+/** Display name for each provider that can host MCP servers, used in headings, chips and error messages. */
+export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = PROVIDER_DISPLAY_NAMES;
 
 /**
  * Tool name the backend gives an MCP server's request for input ("elicitation") when it
@@ -208,6 +212,7 @@ export const CODE_EDITOR_DEFAULTS = {
 /** OpenCode chat modes used by the settings cards and composer before capability discovery. */
 export const OPENCODE_PERMISSION_MODES = ['default', 'acceptEdits', 'bypassPermissions', 'plan'] as const;
 
+/** Antigravity chat modes used by the settings cards and composer before capability discovery. */
 export const ANTIGRAVITY_PERMISSION_MODES = ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'] as const;
 
 /**

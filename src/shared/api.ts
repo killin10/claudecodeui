@@ -723,10 +723,18 @@ export const api = {
  * `personal-agent` module's components and hooks.
  */
 export async function readPersonalAgentJson<T>(response: Response): Promise<T> {
-  const result = (await response.json()) as { error?: { message?: string }; message?: string };
+  let result: { error?: { message?: string }; message?: string } | null = null;
+  try {
+    result = (await response.json()) as { error?: { message?: string }; message?: string };
+  } catch {
+    if (!response.ok) {
+      throw Object.assign(new Error(response.statusText || String(response.status)), { status: response.status });
+    }
+    throw Object.assign(new Error('Invalid JSON response'), { status: response.status });
+  }
   if (!response.ok) {
     throw Object.assign(
-      new Error(result.error?.message ?? result.message ?? String(response.status)),
+      new Error(result?.error?.message ?? result?.message ?? (response.statusText || String(response.status))),
       { status: response.status },
     );
   }
