@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-import type { PermissionMode } from '@/shared/types';
+import type { PermissionMode, LLMProvider } from '@/shared/types';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
 import { usePermissionNameFit } from '@/modules/chat/hooks/usePermissionNameFit';
 import {
@@ -83,6 +83,7 @@ type ComposerPermissionMenuProps = {
   /** Modes the active provider supports, in the order the backend reports them. */
   permissionModes: PermissionMode[];
   onSelectPermissionMode: (mode: PermissionMode) => void;
+  provider?: LLMProvider;
   providerLabel: string;
 };
 
@@ -94,6 +95,7 @@ function ComposerPermissionMenu({
   permissionMode,
   permissionModes,
   onSelectPermissionMode,
+  provider,
   providerLabel,
 }: ComposerPermissionMenuProps) {
   const { t } = useTranslation('chat');
@@ -166,7 +168,9 @@ function ComposerPermissionMenu({
                 key={mode}
                 icon={<ModeIcon className="h-4 w-4" />}
                 label={modeLabel(mode)}
-                description={t(`codex.descriptions.${mode}`, { defaultValue: '' }) || undefined}
+                description={provider === 'antigravity' || provider === 'opencode'
+                  ? t(`settings:defaultChatMode.${provider}.${mode}`)
+                  : t(`codex.descriptions.${mode}`, { defaultValue: '' }) || undefined}
                 isSelected={mode === permissionMode}
                 onSelect={() => {
                   onSelectPermissionMode(mode);

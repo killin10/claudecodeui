@@ -29,7 +29,7 @@ export class AcpRuntime implements IProviderRuntime {
   private forking = new Set<string>();
   private active = new Map<string, ActiveTurn>();
 
-  constructor(private provider: LLMProvider, private launch: () => { executable: string; args: string[] },
+  constructor(private provider: LLMProvider, private launch: (permissionMode?: string) => { executable: string; args: string[] },
     private save: (message: NormalizedMessage) => void,
     private saveUsage?: (sessionId: string, used: number, total: number) => void,
     readonly askSideQuestion?: IProviderRuntime['askSideQuestion'],
@@ -71,7 +71,7 @@ export class AcpRuntime implements IProviderRuntime {
     let turn: ActiveTurn | undefined;
     try {
       validateChatOptions(command, options, writer);
-      turn = this.start(sessionId, options.projectPath, writer, transcript);
+      turn = this.start(sessionId, options.projectPath, writer, transcript, options.permissionMode);
       await this.beforeNativeAccess?.(sessionId);
       await this.prompt(turn, sessionId, command, options, transcript, writer, context);
       if (turn.cancelled) return;
@@ -121,9 +121,9 @@ export class AcpRuntime implements IProviderRuntime {
     if (stopReason !== 'end_turn' && !turn.cancelled) throw new Error(`ACP turn stopped: ${stopReason}`);
   }
 
-  private start(sessionId: string, cwd: string, writer: ProviderRuntimeWriter, transcript: AcpTranscript) {
+  private start(sessionId: string, cwd: string, writer: ProviderRuntimeWriter, transcript: AcpTranscript, permissionMode?: string) {
     const approvals = new AcpPermissions(this.provider, sessionId, writer);
-    const { executable, args } = this.launch();
+    const { executable, args } = this.launch(permissionMode);
     const turn: ActiveTurn = {
       nativeId: null, cancelled: false, approvals,
       client: new AcpClient(executable, args, cwd, {

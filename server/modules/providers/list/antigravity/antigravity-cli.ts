@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { AppError } from '@/shared/utils.js';
+import { antigravityApprovalArgs, AppError } from '@/shared/utils.js';
 
 const run = promisify(execFile);
 
@@ -22,10 +22,10 @@ export function findAgy() {
   return null;
 }
 
-export function launch() {
+export function launch(permissionMode?: string) {
   const executable = findAgy();
   if (!executable) throw new Error('Antigravity CLI (agy) was not found on the CloudCLI server PATH.');
-  return { executable, args: ['acp'] };
+  return { executable, args: ['acp', ...antigravityApprovalArgs(permissionMode)] };
 }
 
 export async function deleteNativeSession(id: string): Promise<boolean> {

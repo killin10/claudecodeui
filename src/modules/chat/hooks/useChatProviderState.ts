@@ -1,12 +1,12 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { AssistantExecutionContext } from '@/shared/context/AssistantExecutionContext';
 import { useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
 import { api } from '@/shared/api';
 import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, ProviderCapabilities, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
-import { ANTIGRAVITY_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
-import { readUserPreference, USER_PREFERENCES_CHANGED_EVENT } from '@/shared/userSettings';
+import { readUserPreference, subscribeToUserPreferences } from '@/shared/userSettings';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -65,7 +65,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   claude: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
-  opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+  opencode: [...OPENCODE_PERMISSION_MODES],
   antigravity: [...ANTIGRAVITY_PERMISSION_MODES],
 };
 
@@ -173,7 +173,7 @@ export function useChatProviderState({
   // by an effect, so nothing ever sees the composer's previous provider for a
   // render after navigation and saves a selection under the wrong one.
   const provider = selectedSession?.__provider ?? storedProvider;
-  const permissionScope = `${provider}:${selectedProject?.projectId ?? ''}:${selectedSession?.id ?? 'draft'}`;
+  const permissionScope = `${provider}:${selectedProject?.projectId ?? ''}:${selectedSession?.id ?? `draft-${newSessionTrigger ?? ''}`}`;
   if (explicitPermissionChoice && explicitPermissionChoice.scope !== permissionScope) {
     setExplicitPermissionChoice(null);
   }
@@ -703,47 +703,49 @@ export function useChatProviderState({
     };
   }, [newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
 
+  const sessionSavedMode = selectedSessionId
+    ? (activeSessionSelection?.permissionMode ?? localStorage.getItem(`permissionMode-${selectedSessionId}`))
+    : null;
+  // An account default can arrive after the draft has opened.
+  const configuredMode = useSyncExternalStore(subscribeToUserPreferences, () => {
+    if (provider === 'codex') {
+      return readUserPreference<{ permissionMode?: string } | null>('codexPermissions', null)?.permissionMode ?? '';
+    }
+    if (provider === 'antigravity' || provider === 'opencode') {
+      return readUserPreference<string>(`${provider}DefaultMode`, '');
+    }
+    return '';
+  });
   const { permissionModeExplicit: openCodePermissionModeExplicit, markExplicit } = useOpenCodeAgentMode(
-    provider, selectedSessionId ?? undefined, setPermissionMode, getPermissionModesForProvider(provider),
+    provider, selectedSessionId ?? undefined, setPermissionMode, getPermissionModesForProvider(provider), sessionSavedMode, permissionScope,
   );
+  const useConfiguredOpenCodeMode = provider === 'opencode' && !composerSession
+    && !activeProjectSelection?.permissionMode && configuredMode === permissionMode;
   const permissionModeExplicit = provider === 'codex'
     ? explicitPermissionChoice?.scope === permissionScope
-    : openCodePermissionModeExplicit;
+    : openCodePermissionModeExplicit || useConfiguredOpenCodeMode;
 
   useEffect(() => {
     // Native OpenCode agent state owns passive resume; a later row load must
     // not reset its plan mode while the user has made no explicit selection.
     if (openCodePermissionModeExplicit || (provider === 'opencode' && selectedSessionId)) return;
     const validModes = getPermissionModesForProvider(provider);
-    // The per-session key answers until the backend row has loaded, and for
-    // sessions from before the backend recorded modes.
-    const sessionSavedMode = selectedSessionId
-      ? (activeSessionSelection?.permissionMode ?? localStorage.getItem(`permissionMode-${selectedSessionId}`))
-      : null;
     // Fall back to the last mode picked for this provider: a brand-new chat
     // only receives its session id after the first send, so without this the
     // mode chosen beforehand would snap back to the default as soon as the
     // session id appears.
-    const synchronize = () => {
-      const providerSavedMode = provider === 'codex'
-        ? readUserPreference<{ permissionMode?: PermissionMode } | null>('codexPermissions', null)?.permissionMode
-        : localStorage.getItem(`permissionMode-last-${provider}`) as PermissionMode | null;
-      const configuredMode = provider === 'antigravity' ? readUserPreference('antigravityDefaultMode', '') : null;
-      const draftMode = explicitPermissionChoice?.mode;
-      const savedMode = [draftMode, sessionSavedMode, activeProjectSelection?.permissionMode, configuredMode, providerSavedMode].find(
-        (mode): mode is PermissionMode => Boolean(mode && validModes.includes(mode as PermissionMode)),
-      );
-      setPermissionMode(savedMode ?? getDefaultPermissionModeForProvider(provider));
-    };
-    synchronize();
-    window.addEventListener(USER_PREFERENCES_CHANGED_EVENT, synchronize);
-    return () => window.removeEventListener(USER_PREFERENCES_CHANGED_EVENT, synchronize);
+    const lastMode = provider === 'codex' ? null : localStorage.getItem(`permissionMode-last-${provider}`);
+    const savedMode = [explicitPermissionChoice?.mode, sessionSavedMode, activeProjectSelection?.permissionMode, configuredMode, lastMode].find(
+      (mode): mode is PermissionMode => Boolean(mode && validModes.includes(mode as PermissionMode)),
+    );
+    setPermissionMode(savedMode ?? getDefaultPermissionModeForProvider(provider));
   }, [
     explicitPermissionChoice,
     openCodePermissionModeExplicit,
     selectedSessionId,
     provider,
-    activeSessionSelection?.permissionMode,
+    sessionSavedMode,
+    configuredMode,
     activeProjectSelection?.permissionMode,
     getDefaultPermissionModeForProvider,
     getPermissionModesForProvider,

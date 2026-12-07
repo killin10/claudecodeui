@@ -8,10 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
+import { antigravityApprovalArgs } from '@/shared/utils.js';
+
 function fixture(t: TestContext, mode = '', previousId: string | null = null) {
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'acp-fixture-'));
   const script = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
-  const launch = () => ({ executable: process.execPath, args: [script, mode] });
+  const launch = (permissionMode?: string) => ({ executable: process.execPath, args: [script, mode, ...antigravityApprovalArgs(permissionMode)] });
   const transcript = new Map<string, NormalizedMessage>();
   const frames: NormalizedMessage[] = [];
   const visibleHistory: Array<string | undefined> = [];
@@ -82,6 +84,18 @@ test('a resumed turn applies its selected model and native permission mode befor
   await done;
   assert.equal([...f.transcript.values()].find(row => row.role === 'assistant')?.model, 'model-high');
   assert.deepEqual(f.requests(), ['initialize', 'session/load', 'session/set_model', 'session/set_mode', 'session/prompt']);
+});
+
+test('Antigravity bypass applies to one process and the next default turn asks again', async t => {
+  const f = fixture(t, 'load');
+  await f.run({ permissionMode: 'bypassPermissions' });
+  assert.equal(f.frames.filter(row => row.kind === 'permission_request').length, 0);
+  assert.equal(f.frames.at(-1)?.success, true);
+  const next = f.run({ permissionMode: 'default' });
+  const requestId = await f.permission;
+  f.runtime.permissions.resolve(requestId, { sessionId: f.sessionId, userId: 1, allow: false });
+  await next;
+  assert.equal(f.frames.at(-1)?.success, true);
 });
 
 test('ACP sends image bytes and file references and keeps both attachments in history', async t => {

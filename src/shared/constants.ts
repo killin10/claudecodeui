@@ -205,7 +205,10 @@ export const CODE_EDITOR_DEFAULTS = {
 
 //----------------- PROVIDER TOOL SETTINGS STORAGE ------------
 
-export const ANTIGRAVITY_PERMISSION_MODES = ['default', 'auto', 'acceptEdits', 'plan'] as const;
+/** OpenCode chat modes used by the settings cards and composer before capability discovery. */
+export const OPENCODE_PERMISSION_MODES = ['default', 'acceptEdits', 'bypassPermissions', 'plan'] as const;
+
+export const ANTIGRAVITY_PERMISSION_MODES = ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'] as const;
 
 /**
  * Per-provider preference key holding that provider's tool-permission

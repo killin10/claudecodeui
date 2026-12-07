@@ -10,6 +10,7 @@ vi.mock('@/shared/api', () => ({ api: {
   user: { savePreferences: () => response() },
   providers: {
     models: () => response(), capabilities: () => response(), sessionActiveModel: () => response(),
+    opencodeSessionAgent: () => response({ agent: 'build' }),
     setSessionActivePermissionMode: () => response(),
   },
 } }));
@@ -85,4 +86,21 @@ test('Antigravity uses the account default, keeps explicit draft choices and res
   await waitFor(() => expect(view.result.current.permissionMode).toBe('default'));
   act(() => writeUserPreference('antigravityDefaultMode', ''));
   expect(view.result.current.permissionMode).toBe('acceptEdits');
+});
+
+test('OpenCode applies its configured mode to new chats and restores the opened session policy', async () => {
+  writeUserPreference('selectedProvider', 'opencode');
+  localStorage.setItem('permissionMode-last-opencode', 'acceptEdits');
+  const view = renderState();
+  await waitFor(() => expect(view.result.current.permissionMode).toBe('acceptEdits'));
+  act(() => writeUserPreference('opencodeDefaultMode', 'bypassPermissions'));
+  expect(view.result.current.permissionMode).toBe('bypassPermissions');
+  expect(view.result.current.permissionModeExplicit).toBe(true);
+  view.rerender({ selectedSession: { id: 'existing', __provider: 'opencode' } });
+  await waitFor(() => expect(view.result.current.permissionMode).toBe('default'));
+  expect(view.result.current.permissionModeExplicit).toBe(false);
+  view.rerender({ selectedSession: null });
+  act(() => view.result.current.selectPermissionMode('plan'));
+  act(() => writeUserPreference('opencodeDefaultMode', 'default'));
+  expect(view.result.current.permissionMode).toBe('plan');
 });

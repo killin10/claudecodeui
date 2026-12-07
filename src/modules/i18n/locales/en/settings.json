@@ -1,6 +1,23 @@
 {
-  "antigravityDefaultMode": "Default permission mode for new chats",
-  "antigravityLastMode": "Use the last selected mode",
+  "defaultChatMode": {
+    "title": "Default permission mode for new chats",
+    "description": "Applies when the project has no saved mode.",
+    "last": "Use the last selected mode",
+    "lastDescription": "Reuse the last mode you selected for this agent on this device.",
+    "antigravity": {
+      "bypassPermissions": "Automatically approve all tool permission requests. Terminal sandbox restrictions still apply.",
+      "default": "Use Antigravity’s default approval behavior.",
+      "auto": "Let Antigravity decide which tool actions need approval.",
+      "acceptEdits": "Allow Antigravity to accept file edits automatically.",
+      "plan": "Start in planning mode to work out an approach before making changes."
+    },
+    "opencode": {
+      "default": "Follow OpenCode’s permission rules and show requests that need approval.",
+      "acceptEdits": "Automatically approve edit requests. Other requests still prompt you.",
+      "bypassPermissions": "Automatically approve every request that OpenCode sends to CloudCLI. Native deny rules still apply.",
+      "plan": "Start the chat with OpenCode’s plan agent."
+    }
+  },
   "opencodePermissions": {
     "updateSaved": "Update approval",
     "revoke": "Revoke approval",

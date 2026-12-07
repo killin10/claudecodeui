@@ -106,6 +106,8 @@ export class AcpClient {
         throw new Error(`Antigravity did not apply reasoning effort "${effort}".`);
       }
     }
+    // Approval bypass is a process flag. Leave plan/edit mode when resuming under that flag.
+    if (mode === 'bypassPermissions') mode = 'default';
     if (mode && !['default', 'acceptEdits', 'auto', 'plan'].includes(mode)) {
       throw new Error(`Unsupported Antigravity permission mode: ${mode}`);
     }

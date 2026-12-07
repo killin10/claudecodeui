@@ -1,6 +1,23 @@
 {
-  "antigravityDefaultMode": "新会话的默认权限模式",
-  "antigravityLastMode": "沿用上次选择的模式",
+  "defaultChatMode": {
+    "title": "新会话的默认权限模式",
+    "description": "项目没有已保存的权限模式时，使用这里的选择。",
+    "last": "沿用上次选择的模式",
+    "lastDescription": "使用你在此设备上为该智能体上次选择的模式。",
+    "antigravity": {
+      "bypassPermissions": "自动批准所有工具权限请求，终端仍受沙箱限制。",
+      "default": "按 Antigravity 的默认方式处理审批。",
+      "auto": "由 Antigravity 判断哪些工具操作需要审批。",
+      "acceptEdits": "允许 Antigravity 自动接受文件编辑。",
+      "plan": "先在计划模式中拟定方案，再开始修改。"
+    },
+    "opencode": {
+      "default": "按 OpenCode 的权限规则执行，需要审批时询问你。",
+      "acceptEdits": "自动批准文件编辑请求，其他审批请求仍会询问你。",
+      "bypassPermissions": "自动批准 OpenCode 发给 CloudCLI 的所有审批请求。原生拒绝规则仍然生效。",
+      "plan": "使用 OpenCode 的计划智能体开始会话。"
+    }
+  },
   "opencodePermissions": {
     "updateSaved": "修改授权",
     "revoke": "撤销授权",

@@ -2,15 +2,17 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 import { OpenCodePermissionsContent } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodePermissionsContent';
+import DefaultPermissionModeContent from '@/modules/settings/tabs/agents-settings/sections/content/DefaultPermissionModeContent';
 import AgentCategoryContentSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryContentSection';
 import type { OpenCodePermissionSettings } from '@/shared/types';
+import { readUserPreference, resetUserPreferences } from '@/shared/userSettings';
 import type * as SharedApi from '@/shared/api';
 import '@/modules/i18n';
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), change: vi.fn() }));
+const mocks = vi.hoisted(() => ({ preference: vi.fn(), load: vi.fn(), save: vi.fn(), change: vi.fn() }));
 vi.mock('@/shared/api', async (original) => {
   const actual = await original<typeof SharedApi>();
-  return { ...actual, api: { ...actual.api, providers: { ...actual.api.providers,
+  return { ...actual, api: { ...actual.api, user: { ...actual.api.user, savePreferences: mocks.preference }, providers: { ...actual.api.providers,
     opencodeSettingsPermissions: mocks.load, saveOpenCodeSettingsPermissions: mocks.save, changeOpenCodeSavedPermission: mocks.change,
   } } };
 });
@@ -24,6 +26,7 @@ const settings: OpenCodePermissionSettings = {
 const success = (data: unknown) => new Response(JSON.stringify({ success: true, data }), { status: 200 });
 
 beforeEach(() => {
+  mocks.preference.mockReset().mockImplementation(async preferences => Response.json({ success: true, preferences }));
   mocks.load.mockReset().mockImplementation(async () => success(settings));
   mocks.change.mockReset().mockImplementation(async () => success({ id: 'saved_1' }));
   mocks.save.mockReset().mockImplementation(async () => success(settings.editable));
@@ -36,6 +39,53 @@ test('OpenCode permissions category renders its native settings panel', async ()
   expect(await screen.findByText(settings.editable.path)).toBeTruthy();
   expect(screen.getByText('/project/opencode.json')).toBeTruthy();
   expect(screen.getByText('shell · pwd → allow')).toBeTruthy();
+  const modes = screen.getAllByRole('radio') as HTMLInputElement[];
+  expect(modes.map(input => input.value)).toEqual(['', 'default', 'acceptEdits', 'bypassPermissions', 'plan']);
+  fireEvent.click(modes[4]);
+  expect(modes[4].checked).toBe(true);
+  expect(readUserPreference('opencodeDefaultMode', '')).toBe('plan');
+  await waitFor(() => expect(modes[4].matches(':disabled')).toBe(false));
+  expect(mocks.preference).toHaveBeenCalledWith({ opencodeDefaultMode: 'plan' });
+  expect(mocks.save).not.toHaveBeenCalled();
+  resetUserPreferences();
+});
+
+test('Antigravity cards persist its own mode and can restore the last-selected behavior', async () => {
+  render(<DefaultPermissionModeContent provider="antigravity" />);
+  const modes = screen.getAllByRole('radio') as HTMLInputElement[];
+  expect(modes.map(input => input.value)).toEqual(['', 'default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan']);
+  fireEvent.click(modes[2]);
+  expect(readUserPreference('antigravityDefaultMode', '')).toBe('auto');
+  await waitFor(() => expect(modes[0].matches(':disabled')).toBe(false));
+  fireEvent.click(modes[0]);
+  await waitFor(() => expect(modes[0].matches(':disabled')).toBe(false));
+  expect(mocks.preference).toHaveBeenLastCalledWith({ antigravityDefaultMode: '' });
+  expect(readUserPreference('antigravityDefaultMode', '')).toBe('');
+  resetUserPreferences();
+});
+
+test('OpenCode rejects a successful HTTP response missing the requested mode', async () => {
+  mocks.preference.mockResolvedValueOnce(Response.json({ success: true, preferences: {} }));
+  render(<DefaultPermissionModeContent provider="opencode" />);
+  const modes = screen.getAllByRole('radio') as HTMLInputElement[];
+  fireEvent.click(modes[3]);
+  await screen.findByRole('alert');
+  expect(modes[0].checked).toBe(true);
+  expect(readUserPreference('opencodeDefaultMode', '')).toBe('');
+});
+
+test('failed permission save restores the confirmed mode and permits retry', async () => {
+  mocks.preference.mockResolvedValueOnce(new Response(null, { status: 500 }));
+  render(<DefaultPermissionModeContent provider="antigravity" />);
+  const modes = screen.getAllByRole('radio') as HTMLInputElement[];
+  fireEvent.click(modes[4]);
+  await screen.findByRole('alert');
+  expect(modes[0].checked).toBe(true);
+  fireEvent.click(modes[4]);
+  await waitFor(() => expect(modes[4].matches(':disabled')).toBe(false));
+  expect(modes[4].checked).toBe(true);
+  expect(screen.queryByRole('alert')).toBeNull();
+  resetUserPreferences();
 });
 
 test('rule edits save typed native rules and revision; a conflict keeps the draft', async () => {

@@ -31,7 +31,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: {} });
       break;
     case 'session/set_mode':
-      if (params.modeId !== 'accept-edits') throw new Error('Incorrect mode');
+      if (!['accept-edits', 'default'].includes(params.modeId)) throw new Error('Incorrect mode');
       send({ id, result: {} });
       break;
     case 'session/prompt':
@@ -45,6 +45,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       chunk('Hello');
       chunk(' world');
       update({ sessionUpdate: 'tool_call', toolCallId: 'edit', title: 'Edit note', kind: 'edit', status: 'pending' });
+      if (process.argv.includes('--dangerously-skip-permissions')) {
+        if (!process.argv.includes('--sandbox')) throw new Error('Missing terminal sandbox');
+        finish('end_turn');
+        break;
+      }
       send({ id: 'permission', method: 'session/request_permission', params: { sessionId,
         toolCall: { toolCallId: 'edit', title: 'Edit note' },
         options: [

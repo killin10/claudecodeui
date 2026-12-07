@@ -25,6 +25,7 @@ export type UserPreferences = {
   cursorPermissions: unknown;
   codexPermissions: unknown;
   opencodePermissions: unknown;
+  opencodeDefaultMode: string;
   antigravityDefaultMode: string;
   codeEditorSettings: unknown;
   uiPreferences: unknown;
@@ -63,6 +64,7 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   cursorPermissions: 'cursor-tools-settings',
   codexPermissions: 'codex-settings',
   opencodePermissions: 'opencode-settings',
+  opencodeDefaultMode: '',
   antigravityDefaultMode: '',
   // Unused: the four code-editor settings never shared one key, so they are
   // read by readLegacyCodeEditorSettings instead.
@@ -74,6 +76,10 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
 const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];
 
 type PreferenceRecord = Partial<Record<UserPreferenceKey, unknown>>;
+
+type DefaultModeKey = 'antigravityDefaultMode' | 'opencodeDefaultMode';
+const pendingModes = new Map<UserPreferenceKey, string>();
+let confirmedModes: Partial<Record<DefaultModeKey, number>> = {};
 
 const listeners = new Set<() => void>();
 
@@ -155,8 +161,44 @@ function queueServerWrite(updates: PreferenceRecord): void {
  * `useState` initial values that run before any fetch could resolve.
  */
 export function readUserPreference<T>(key: UserPreferenceKey, fallback: T): T {
-  const value = preferences[key];
+  const value = pendingModes.get(key) ?? preferences[key];
   return value === undefined || value === null ? fallback : (value as T);
+}
+
+async function readPreferencesResponse(response: Response): Promise<PreferenceRecord> {
+  if (!response.ok) throw new Error(`User preferences request failed (HTTP ${response.status})`);
+  const payload: unknown = await response.json();
+  if (!isRecord(payload) || payload.success === false || !isRecord(payload.preferences)) {
+    throw new Error('Invalid user preferences response');
+  }
+  return payload.preferences;
+}
+
+export function isDefaultModeSaving(key: DefaultModeKey): boolean {
+  return pendingModes.has(key);
+}
+
+/** Send the selection immediately without keepalive (which mobile WebViews can drop). Show it optimistically until acknowledged. */
+export async function saveDefaultMode(key: DefaultModeKey, mode: string): Promise<void> {
+  if (pendingModes.has(key)) return;
+  const account = confirmedModes;
+  pendingModes.set(key, mode);
+  notifyListeners();
+  try {
+    const response = await api.user.savePreferences({ [key]: mode });
+    const saved = await readPreferencesResponse(response);
+    if (saved[key] !== mode) throw new Error('Permission mode was not saved');
+    if (account === confirmedModes) {
+      confirmedModes[key] = (confirmedModes[key] ?? 0) + 1;
+      preferences[key] = mode;
+      writeMirror();
+    }
+  } finally {
+    if (account === confirmedModes) {
+      pendingModes.delete(key);
+      notifyListeners();
+    }
+  }
 }
 
 /** Writes one preference through to the mirror, the listeners and the server. */
@@ -281,16 +323,11 @@ function readLegacyCodeEditorSettings(): unknown {
  * settings an existing install already had survive the move.
  */
 export async function hydrateUserPreferences(): Promise<void> {
+  const modesAtRequest = { ...confirmedModes };
   let serverPreferences: PreferenceRecord = {};
 
   try {
-    const response = await api.user.preferences();
-    if (response.ok) {
-      const payload = (await response.json()) as { preferences?: unknown };
-      if (isRecord(payload.preferences)) {
-        serverPreferences = payload.preferences as PreferenceRecord;
-      }
-    }
+    serverPreferences = await readPreferencesResponse(await api.user.preferences());
   } catch (error) {
     // Keep whatever the mirror holds; an offline load must still render the
     // user's own theme and language rather than snapping back to defaults.
@@ -321,6 +358,10 @@ export async function hydrateUserPreferences(): Promise<void> {
     delete pendingServerWrites[key];
   }
 
+  // A preferences GET may finish after a newer mode PATCH has been acknowledged.
+  for (const key of Object.keys(confirmedModes) as DefaultModeKey[]) {
+    if (confirmedModes[key] !== modesAtRequest[key]) serverPreferences[key] = preferences[key];
+  }
   preferences = { ...serverPreferences, ...migrated };
   hasHydrated = true;
   writeMirror();
@@ -343,6 +384,8 @@ export function hasHydratedUserPreferences(): boolean {
  */
 export function resetUserPreferences(): void {
   preferences = {};
+  pendingModes.clear();
+  confirmedModes = {};
   pendingServerWrites = {};
   hasHydrated = false;
   if (serverWriteTimer !== null) {

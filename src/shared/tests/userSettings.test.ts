@@ -32,7 +32,7 @@ vi.mock('@/shared/api', () => ({
       },
       savePreferences: async (updates: SavedPayload) => {
         saved.push(updates);
-        return new Response('{}', { status: 200 });
+        return Response.json({ success: true, preferences: { ...serverPreferences, ...updates } });
       },
     },
   },
@@ -114,6 +114,33 @@ test('hydrate adopts the server copy over the local mirror', async () => {
   assert.equal(store.readUserPreference('theme', 'light'), 'light');
   assert.equal(store.hasHydratedUserPreferences(), true);
 });
+
+test('a delayed preferences response cannot undo a newly confirmed permission mode', async () => {
+  const store = await loadStore();
+  const { api } = await import('@/shared/api');
+  let resolveRead!: (response: Response) => void;
+  const read = vi.spyOn(api.user, 'preferences').mockImplementationOnce(
+    () => new Promise<Response>(resolve => { resolveRead = resolve; }),
+  );
+  const loading = store.hydrateUserPreferences();
+  await store.saveDefaultMode('antigravityDefaultMode', 'auto');
+  resolveRead(new Response(JSON.stringify({ success: true, preferences: { antigravityDefaultMode: 'default' } })));
+  await loading;
+  expect(store.readUserPreference('antigravityDefaultMode', '')).toBe('auto');
+  read.mockRestore();
+});
+
+test.each([new Response(null, { status: 503 }), Response.json({})])(
+  'a failed or malformed refresh preserves the confirmed OpenCode mode', async response => {
+    const store = await loadStore();
+    await store.saveDefaultMode('opencodeDefaultMode', 'bypassPermissions');
+    const reloaded = await loadStore();
+    const { api } = await import('@/shared/api');
+    vi.spyOn(api.user, 'preferences').mockResolvedValueOnce(response);
+    await reloaded.hydrateUserPreferences();
+    expect(reloaded.readUserPreference('opencodeDefaultMode', '')).toBe('bypassPermissions');
+  },
+);
 
 test('hydrate seeds a preference the server has never seen from its legacy key', async () => {
   localStorage.setItem('theme', 'dark');

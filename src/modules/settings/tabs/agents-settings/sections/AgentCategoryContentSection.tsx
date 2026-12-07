@@ -1,6 +1,6 @@
 import type { AgentCategory, AgentContextByProvider, AgentProvider, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, SkillsProject } from '@/shared/types';
 import { ProviderSkills } from '@/modules/skills';
-import AntigravityPermissionsContent from '@/modules/settings/tabs/agents-settings/sections/content/AntigravityPermissionsContent';
+import DefaultPermissionModeContent from '@/modules/settings/tabs/agents-settings/sections/content/DefaultPermissionModeContent';
 import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
 import PermissionsContent from '@/modules/settings/tabs/agents-settings/sections/content/PermissionsContent';
 import { OpenCodePermissionsContent } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodePermissionsContent';
@@ -87,10 +87,13 @@ export default function AgentCategoryContentSection({
       )}
 
       {selectedCategory === 'permissions' && selectedAgent === 'opencode' && (
-        <OpenCodePermissionsContent projects={projects} />
+        <div className="space-y-6">
+          <DefaultPermissionModeContent provider="opencode" />
+          <OpenCodePermissionsContent projects={projects} />
+        </div>
       )}
 
-      {selectedCategory === 'permissions' && selectedAgent === 'antigravity' && <AntigravityPermissionsContent />}
+      {selectedCategory === 'permissions' && selectedAgent === 'antigravity' && <DefaultPermissionModeContent provider="antigravity" />}
 
       {selectedCategory === 'skills' && (
         <ProviderSkills

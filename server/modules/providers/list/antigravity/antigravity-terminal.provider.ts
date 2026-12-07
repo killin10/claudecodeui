@@ -8,6 +8,8 @@ import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
+import { antigravityApprovalArgs } from '@/shared/utils.js';
+
 const terminals = new Set<string>();
 const recovering = new Map<string, Promise<void>>();
 
@@ -86,7 +88,7 @@ export async function prepareAntigravityTerminal(sessionId: string, cwd: string,
     }
     if (!row.provider_session_id) sessionsDb.assignProviderSessionId(sessionId, nativeId);
     acpChatDb.startTerminal(sessionId, nativeId, events.length, digest(events));
-    const args = ['--conversation', nativeId];
+    const args = ['--conversation', nativeId, ...antigravityApprovalArgs(row.permission_mode)];
     if (row.model && row.model !== 'acp-default') args.push('--model', row.model);
     if (row.effort && row.effort !== 'default') args.push('--effort', row.effort);
     if (row.permission_mode && ['acceptEdits', 'plan', 'auto'].includes(row.permission_mode)) {

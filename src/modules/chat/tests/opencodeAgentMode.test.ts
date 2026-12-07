@@ -42,5 +42,5 @@ test('late native reads cannot overwrite an explicit selection and intent does n
   readAgent.mockResolvedValue(response('reviewer'));
   hook.rerender({ id: 'two' });
   await waitFor(() => expect(hook.result.current.permissionModeExplicit).toBe(false));
-  expect(hook.result.current.mode).toBe('acceptEdits');
+  expect(hook.result.current.mode).toBe('default');
 });
