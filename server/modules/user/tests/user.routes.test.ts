@@ -19,6 +19,7 @@ async function withUserServer(run: (baseUrl: string, calls: DraftCall[]) => Prom
   const unexpected = () => {
     throw new Error('Unexpected user service call');
   };
+  const storedPreferences: Record<string, unknown> = { theme: 'light' };
   const dependencies: UserDependencies = {
     users: {
       getGitConfig: unexpected,
@@ -26,7 +27,13 @@ async function withUserServer(run: (baseUrl: string, calls: DraftCall[]) => Prom
       completeOnboarding: unexpected,
       hasCompletedOnboarding: unexpected,
     },
-    preferences: { getPreferences: unexpected, savePreferences: unexpected },
+    preferences: {
+      getPreferences: () => ({ ...storedPreferences }),
+      savePreferences: (userId, updates) => {
+        calls.push(['savePreferences', userId, updates]);
+        Object.assign(storedPreferences, updates);
+      },
+    },
     drafts: {
       getDrafts: () => [],
       saveDraft: (...args) => { calls.push(['saveDraft', ...args]); },
@@ -136,3 +143,31 @@ test('PUT /drafts without a queued message writes only the text', async () => {
     assert.deepEqual(calls, [['saveDraftText', USER_ID, 'session-a', 'typing']]);
   });
 });
+
+test('GET /preferences returns stored preferences with no-store cache headers', async () => {
+  await withUserServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/user/preferences`);
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+    assert.deepEqual(await response.json(), { success: true, preferences: { theme: 'light' } });
+  });
+});
+
+for (const method of ['POST', 'PATCH'] as const) {
+  test(`${method} /preferences saves updates and disables caching`, async () => {
+    await withUserServer(async (baseUrl, calls) => {
+      const response = await send(`${baseUrl}/api/user/preferences`, method, {
+        opencodeDefaultMode: 'acceptEdits',
+      });
+
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+      assert.deepEqual(await response.json(), {
+        success: true,
+        preferences: { theme: 'light', opencodeDefaultMode: 'acceptEdits' },
+      });
+      assert.deepEqual(calls, [['savePreferences', USER_ID, { opencodeDefaultMode: 'acceptEdits' }]]);
+    });
+  });
+}

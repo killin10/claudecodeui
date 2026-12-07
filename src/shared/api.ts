@@ -580,10 +580,11 @@ export const api = {
 
     // Preferences and chat drafts live server-side so they follow the user
     // from one device to another. `savePreferences` is a merge-patch: only the
-    // keys it is given are written.
+    // keys it is given are written. Uses POST rather than PATCH for mobile
+    // browser/proxy compatibility (the server accepts both).
     preferences: () => get('/api/user/preferences'),
     savePreferences: (updates: Record<string, unknown>) =>
-      patch('/api/user/preferences', updates),
+      post('/api/user/preferences', updates),
     drafts: () => get('/api/user/drafts'),
     // Without `queuedMessage` only the text is written; the stored queued
     // message is left as it is.

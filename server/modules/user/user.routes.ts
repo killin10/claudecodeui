@@ -48,19 +48,26 @@ export function createUserRouter(service: ReturnType<typeof createUserService>):
 
   router.get('/preferences', (req, res, next) => {
     try {
+      // Prevent mobile WebViews and proxies from serving stale preference snapshots.
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.json(service.getPreferences(readUserId(req)));
     } catch (error) {
       next(error);
     }
   });
 
-  router.patch('/preferences', (req, res, next) => {
+  const handleSavePreferences: express.RequestHandler = (req, res, next) => {
     try {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.json(service.savePreferences(readUserId(req), req.body));
     } catch (error) {
       next(error);
     }
-  });
+  };
+
+  // Accept POST alongside PATCH because some mobile browsers/proxies drop PATCH requests.
+  router.patch('/preferences', handleSavePreferences);
+  router.post('/preferences', handleSavePreferences);
 
   router.get('/drafts', (req, res, next) => {
     try {
