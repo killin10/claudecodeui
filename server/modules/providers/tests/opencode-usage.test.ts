@@ -3,7 +3,8 @@ import { test } from 'node:test';
 
 import Database from 'better-sqlite3';
 
-import { readOpenCodeUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
+import { openCodeModels } from '@/modules/providers/list/opencode/opencode-models.provider.js';
+import { readOpenCodeHistoryUsage, readOpenCodeUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 
 test('OpenCode current context is the last request, with compaction invalidation and independent cumulative usage', () => {
   const db = new Database(':memory:');
@@ -40,4 +41,32 @@ test('OpenCode current context is the last request, with compaction invalidation
   } finally {
     db.close();
   }
+});
+
+test('historical usage resolves a stale saved window by project and uses the saved value when offline', async (t) => {
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE session_v2 (id TEXT, directory TEXT, model TEXT, metadata TEXT);
+    CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, data TEXT);`);
+  db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?)').run('session', '/project', null,
+    JSON.stringify({ cloudcliModelInputWindows: { 'zhipu/glm': 1_000_000 } }));
+  db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?)').run('session', 'assistant', 1,
+    JSON.stringify({ model: { providerID: 'zhipu', id: 'glm' }, tokens: { input: 12, output: 3 } }));
+
+  let current: number | undefined;
+  t.mock.method(openCodeModels, 'getCachedContextWindow', (directory: string, model: string) => {
+    assert.equal(directory, '/project');
+    assert.equal(model, 'zhipu/glm');
+    return current;
+  });
+  const discovery = t.mock.method(openCodeModels, 'getSupportedModels', async () => { current = 300_000; });
+  assert.equal(readOpenCodeUsage(db, 'session', true), undefined);
+  const usage = await readOpenCodeHistoryUsage(db, 'session');
+  assert.equal(usage?.total, 300_000);
+  assert.equal(usage.used, 15);
+  assert.deepEqual(readOpenCodeUsage(db, 'session', true), usage);
+
+  current = undefined;
+  discovery.mock.mockImplementation(async () => { throw new Error('offline'); });
+  assert.equal((await readOpenCodeHistoryUsage(db, 'session'))?.total, 1_000_000);
 });

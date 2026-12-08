@@ -223,6 +223,22 @@ test('cold catalog retries preserve the selected variant and send one prompt', a
   assert.equal(turn.requests.filter((entry) => entry.path.endsWith('/prompt')).length, 1);
 });
 
+test('a turn records project model limits even when the nonempty catalog still reports built-in defaults', async () => {
+  const turn = await runTurn({ scenario: {
+    steps: [],
+    models: [
+      { providerID: 'zhipu', id: 'glm', limit: { context: 1_000_000 } },
+      { providerID: 'other', id: 'glm', limit: { input: 272_000, context: 400_000 } },
+    ],
+    configEntries: [500_000, 300_000].map((context) => ({
+      type: 'document', info: { providers: { zhipu: { models: { glm: { limit: { context } } } } } },
+    })),
+  } });
+  assert.equal(turn.error, null);
+  const update = turn.requests.find((entry) => entry.method === 'PATCH' && entry.body.metadata?.cloudcliModelInputWindows);
+  assert.deepEqual(update?.body.metadata.cloudcliModelInputWindows, { 'zhipu/glm': 300_000, 'other/glm': 272_000 });
+});
+
 test('failed catalog validation reports the reason before dispatch', async () => {
   const native = { id: 'gpt-5.6-terra', providerID: 'github-copilot', variants: [{ id: 'low' }] };
   for (const { models, expected } of [

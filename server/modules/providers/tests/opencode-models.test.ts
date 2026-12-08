@@ -60,7 +60,8 @@ const nativeModel = (id: string, variants: string[] = [], enabled = true) => ({
 
 test('native models and variants survive without credential or static-catalog filtering', async () => {
   const adapter = new OpenCodeProviderModels(async () => ({
-    models: [{ ...nativeModel('reasoner', ['low', 'high', 'custom-depth']), limit: { input: 272000, context: 400000, output: 128000 } }, nativeModel('disabled', [], false)],
+    models: [nativeModel('reasoner', ['low', 'high', 'custom-depth']), nativeModel('disabled', [], false)],
+    windows: { 'custom/reasoner': 272000 },
     defaultId: 'custom/reasoner',
   }));
   const catalog = await adapter.getSupportedModels('/project');

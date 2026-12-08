@@ -1,7 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { withOpenCodeDb } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import type { ModelInfo } from '@opencode/client';
 
 import { sessionsDb } from '@/modules/database/index.js';
@@ -16,12 +15,14 @@ import {
   readOptionalString,
 } from '@/shared/utils.js';
 
-import { openCodeContextWindows, readOpenCodeModelCatalog } from './opencode-catalog.provider.js';
+import { readOpenCodeCatalogWithWindows } from './opencode-catalog.provider.js';
+import { withOpenCodeDb } from './opencode-db.provider.js';
 import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 /** Only native catalog fields used by the model picker; credentials remain in OpenCode. */
 type NativeCatalog = {
-  models: (Pick<ModelInfo, 'id' | 'providerID' | 'name' | 'variants' | 'enabled'> & Partial<Pick<ModelInfo, 'limit'>>)[];
+  models: Pick<ModelInfo, 'id' | 'providerID' | 'name' | 'variants' | 'enabled'>[];
+  windows?: Record<string, number> | null;
   defaultId?: string;
 };
 
@@ -30,10 +31,10 @@ async function readNativeCatalog(directory: string): Promise<NativeCatalog> {
   const { client, server } = await acquireSharedOpenCodeServer(signal);
   try {
     const location = { directory };
-    const models = await readOpenCodeModelCatalog(client, directory, signal);
+    const catalog = await readOpenCodeCatalogWithWindows(client, directory, signal);
     const selected = await client.model.default({ location }, { signal });
     return {
-      models,
+      ...catalog,
       defaultId: selected.data ? `${selected.data.providerID}/${selected.data.id}` : undefined,
     };
   } finally {
@@ -127,9 +128,9 @@ export class OpenCodeProviderModels implements IProviderModels {
     const request = this.readModels(directory).then((native) => {
       const value = projectNativeCatalog(native);
       // A still-empty native response cannot distinguish slow startup from a genuinely empty project.
-      if (native.models.length === 0) return value;
+      if (native.models.length === 0 || native.windows === null) return value;
       this.catalogs.delete(directory);
-      this.catalogs.set(directory, { value, windows: openCodeContextWindows(native.models), expiresAt: this.now() + 60_000 });
+      this.catalogs.set(directory, { value, windows: native.windows ?? {}, expiresAt: this.now() + 60_000 });
       if (this.catalogs.size > 64) this.catalogs.delete(this.catalogs.keys().next().value!);
       return value;
     }).finally(() => this.pending.delete(directory));

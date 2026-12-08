@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 
-import type { FormInfo, ModelRef, SessionInfo } from '@opencode/client';
+import type { ConfigEntry, FormInfo, ModelRef, SessionInfo } from '@opencode/client';
 
 type PermissionRule = { permission: string; pattern: string; action: string };
 type StoredSession = Partial<Pick<SessionInfo, 'agent' | 'model' | 'metadata' | 'parentID'>> & { permission?: PermissionRule[] };
@@ -41,6 +41,7 @@ type Scenario = {
   events?: Array<{ type: string; data: Record<string, unknown>; location?: { directory: string } }>;
   agents?: Array<{ name: string; permission: PermissionRule[] }>;
   defaultAgent?: string;
+  configEntries?: ConfigEntry[];
   messages?: Record<string, any>;
   skills?: unknown[];
   commands?: unknown[];
@@ -491,7 +492,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (req.method === 'GET' && path === '/config') {
-    sendJson(res, 200, [{ type: 'document', info: { default_agent: scenario.defaultAgent ?? 'build' } }]);
+    sendJson(res, 200, scenario.configEntries ?? [{ type: 'document', info: { default_agent: scenario.defaultAgent ?? 'build' } }]);
     return;
   }
 

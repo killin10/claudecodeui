@@ -1,20 +1,30 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
-import type { OpenCodeClient } from '@opencode/client';
+import type { ConfigEntry, ModelInfo, OpenCodeClient } from '@opencode/client';
 
 import { withOpenCodeDb } from './opencode-db.provider.js';
 
-/**
- * Builds the model-to-window lookup used by OpenCode live sessions and history.
- * A model's input cap takes precedence over its combined context capacity.
- */
-export function openCodeContextWindows(models: ReadonlyArray<{
-  id: string; providerID: string; limit?: { input?: number; context: number };
-}>): Record<string, number> {
+function contextWindows(models: ModelInfo[], entries: ConfigEntry[]): Record<string, number> {
+  const limits = new Map<string, { context?: number; input?: number }>();
+  for (const model of models) {
+    if (model.limit) limits.set(`${model.providerID}/${model.id}`, model.limit);
+  }
+  // On a fresh host model.list can return built-in limits before project overrides are applied.
+  // OpenCode supplies the config documents in precedence order, including project-local ones.
+  for (const entry of entries) {
+    if (entry.type !== 'document') continue;
+    for (const [provider, config] of Object.entries(entry.info.providers ?? {})) {
+      for (const [id, model] of Object.entries(config.models ?? {})) {
+        if (!model.limit) continue;
+        const key = `${provider}/${id}`;
+        limits.set(key, { ...limits.get(key), ...model.limit });
+      }
+    }
+  }
   const windows: Record<string, number> = {};
-  for (const { providerID, id, limit } of models) {
-    const capacity = limit?.input && limit.input > 0 ? limit.input : limit?.context;
-    if (capacity && Number.isSafeInteger(capacity) && capacity > 0) windows[`${providerID}/${id}`] = capacity;
+  for (const [key, { input, context }] of limits) {
+    const capacity = input && input > 0 ? input : context;
+    if (capacity && Number.isSafeInteger(capacity) && capacity > 0) windows[key] = capacity;
   }
   return windows;
 }
@@ -33,6 +43,16 @@ export async function readOpenCodeModelCatalog(client: OpenCodeClient, directory
     catalog = await client.model.list({ location }, { signal });
   }
   return catalog.data;
+}
+
+/** The picker and turn runtime share the same project-specific limits for usage reporting. */
+export async function readOpenCodeCatalogWithWindows(client: OpenCodeClient, directory: string, signal: AbortSignal) {
+  const [models, entries] = await Promise.all([
+    readOpenCodeModelCatalog(client, directory, signal),
+    client.config.get({ location: { directory } }, { signal }).catch(() => null),
+  ]);
+  // Model selection can continue when config discovery fails. Leave limits unresolved for a retry.
+  return { models, windows: entries && contextWindows(models, entries) };
 }
 
 /**

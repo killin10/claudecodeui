@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3';
 import type { AnyRecord } from '@/shared/types.js';
 import { readJsonRecord } from '@/shared/utils.js';
 
-import { openCodeContextWindows } from './opencode-catalog.provider.js';
+import { readOpenCodeCatalogWithWindows } from './opencode-catalog.provider.js';
 import { openCodeModels } from './opencode-models.provider.js';
 
 const usageOf = (tokens: AnyRecord) => {
@@ -47,28 +47,26 @@ function readUsageSnapshot(db: Database.Database, sessionId: string) {
 /** Read usage for live events or message pages without delaying chat for model discovery. */
 export function readOpenCodeUsage(db: Database.Database, sessionId: string, forHistory = false) {
   const snapshot = readUsageSnapshot(db, sessionId);
-  if (!forHistory || !snapshot || snapshot.usage.total || !snapshot.modelKey || !snapshot.directory) return snapshot?.usage;
+  if (!forHistory || !snapshot?.modelKey || !snapshot.directory) return snapshot?.usage;
   const window = openCodeModels.getCachedContextWindow(snapshot.directory, snapshot.modelKey);
   // The separate token-usage request resolves a cold catalog. Omit partial
   // history metadata so a later page cannot overwrite that request's result.
   return window ? { ...snapshot.usage, total: window } : undefined;
 }
 
-/** Runtime records the native model catalog's windows so history remains accurate after a CloudCLI restart. */
+/** The turn runtime records configured windows for live events and offline history. */
 export async function recordOpenCodeContextWindows(client: OpenCodeClient, sessionID: string, directory: string, signal: AbortSignal): Promise<void> {
   const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) };
-  const catalog = await client.model.list({ location: { directory } }, options);
-  const windows = openCodeContextWindows(catalog.data);
-  if (Object.keys(windows).length === 0) return;
+  const { windows } = await readOpenCodeCatalogWithWindows(client, directory, options.signal);
+  if (!windows || Object.keys(windows).length === 0) return;
   const session = await client.session.get({ sessionID }, options);
   await client.session.update({ sessionID, metadata: { ...session.metadata, cloudcliModelInputWindows: windows } }, options);
 }
 
-/** Older sessions stored only the combined limit. Resolve their actual model
- * from the same project catalog as the picker without modifying the transcript. */
+/** The token endpoint prefers current project limits over possibly stale saved windows. */
 export async function readOpenCodeHistoryUsage(db: Database.Database, sessionId: string) {
   const snapshot = readUsageSnapshot(db, sessionId);
-  if (!snapshot || snapshot.usage.total || !snapshot.modelKey || !snapshot.directory) return snapshot?.usage;
+  if (!snapshot?.modelKey || !snapshot.directory) return snapshot?.usage;
   await openCodeModels.getSupportedModels(snapshot.directory).catch(() => undefined);
   const window = openCodeModels.getCachedContextWindow(snapshot.directory, snapshot.modelKey);
   return window ? { ...snapshot.usage, total: window } : snapshot.usage;
