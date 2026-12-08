@@ -112,10 +112,14 @@ export function useMcpServers({ currentProjects }: UseMcpServersArgs) {
 
   // Changing what the page looks at closes the form and clears the stale action error with it.
   const changeViewScope = useCallback((nextScope: McpViewScope) => {
-    currentViewRef.current = {
+    const nextTarget: McpViewTarget = {
       viewScope: nextScope,
       workspacePath: nextScope === 'project' ? selectedProjectPath : '',
     };
+    if (isSameView(currentViewRef.current, nextTarget)) {
+      return;
+    }
+    currentViewRef.current = nextTarget;
     activeLoadIdRef.current += 1;
     setViewScope(nextScope);
     setServerForm(null);
@@ -123,10 +127,14 @@ export function useMcpServers({ currentProjects }: UseMcpServersArgs) {
   }, [selectedProjectPath]);
 
   const changeSelectedProjectPath = useCallback((nextPath: string) => {
-    currentViewRef.current = {
+    const nextTarget: McpViewTarget = {
       viewScope: currentViewRef.current.viewScope,
       workspacePath: currentViewRef.current.viewScope === 'project' ? nextPath : '',
     };
+    if (isSameView(currentViewRef.current, nextTarget)) {
+      return;
+    }
+    currentViewRef.current = nextTarget;
     activeLoadIdRef.current += 1;
     setPickedProjectPath(nextPath);
     setServerForm(null);

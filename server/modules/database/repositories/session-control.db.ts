@@ -94,12 +94,12 @@ export const sessionControlDb = {
       args.push(...input.idleIds);
     }
     if (input.cursor) {
-      predicates.push('(julianday(COALESCE(updated_at, created_at)), session_id) < (julianday(?), ?)');
+      predicates.push("(julianday(COALESCE(updated_at, created_at, '1970-01-01T00:00:00.000Z')), session_id) < (julianday(?), ?)");
       args.push(...input.cursor);
     }
     const rows = getConnection()
       .prepare(
-        `SELECT * FROM sessions ${predicates.length ? 'WHERE ' + predicates.join(' AND ') : ''} ORDER BY julianday(COALESCE(updated_at, created_at)) DESC, session_id DESC LIMIT ?`,
+        `SELECT * FROM sessions ${predicates.length ? 'WHERE ' + predicates.join(' AND ') : ''} ORDER BY julianday(COALESCE(updated_at, created_at, '1970-01-01T00:00:00.000Z')) DESC, session_id DESC LIMIT ?`,
       )
       .all(...args, input.limit) as NonNullable<ReturnType<typeof sessionsDb.getSessionById>>[];
     return normalizeSessionRows(rows);

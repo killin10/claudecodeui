@@ -494,6 +494,14 @@ function ChatInterface({
     pickProviderModel(provider, model);
   }, [hostExecution, pickProviderModel, provider]);
 
+  const handleSelectModalModel = useCallback(async (targetProvider: LLMProvider, model: string) => {
+    if (hostExecution) {
+      await hostExecution.updateDefaults({ model });
+      return { scope: 'session' as const, model };
+    }
+    return selectProviderModel(targetProvider, model);
+  }, [hostExecution, selectProviderModel]);
+
   const handleSelectComposerEffort = useCallback(async (effort: string) => {
     if (hostExecution) return hostExecution.updateDefaults({ effort: effort === DEFAULT_EFFORT_VALUE ? '' : effort });
     try {
@@ -731,7 +739,7 @@ function ChatInterface({
         activeProvider={provider}
         activeProviderModel={currentProviderModel}
         savesPickOnSession={savesPickOnSession}
-        onSelectProviderModel={selectProviderModel}
+        onSelectProviderModel={handleSelectModalModel}
       />
     </PermissionContext.Provider>
   );

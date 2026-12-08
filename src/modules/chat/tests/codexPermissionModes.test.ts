@@ -145,3 +145,51 @@ test('ChatHostExtensionContext overrides provider consistently for permission mo
   act(() => view.result.current.cyclePermissionMode());
   expect(updateDefaults).toHaveBeenCalledWith({ permissionMode: 'acceptEdits' });
 });
+
+test('returning to an OpenCode session after leaving does not resurrect a prior visit explicit plan pick over native build', async () => {
+  writeUserPreference('selectedProvider', 'opencode');
+  const sessionOne: ProjectSession = { id: 'opencode-s1', __provider: 'opencode' };
+  const sessionTwo: ProjectSession = { id: 'opencode-s2', __provider: 'opencode' };
+
+  const view = renderState(sessionOne);
+  await waitFor(() => expect(view.result.current.permissionMode).toBe('default'));
+
+  act(() => view.result.current.selectPermissionMode('plan'));
+  expect(view.result.current.permissionMode).toBe('plan');
+  expect(view.result.current.permissionModeExplicit).toBe(true);
+
+  view.rerender({ selectedSession: sessionTwo });
+  await waitFor(() => expect(view.result.current.permissionMode).toBe('default'));
+  expect(view.result.current.permissionModeExplicit).toBe(false);
+
+  // Re-entering S1 must resolve from S1's native build agent ('default'), not the previous visit's 'plan'.
+  view.rerender({ selectedSession: sessionOne });
+  await waitFor(() => expect(view.result.current.permissionMode).toBe('default'));
+  expect(view.result.current.permissionModeExplicit).toBe(false);
+});
+
+test('picking a permission mode while a seeded Antigravity session is not yet selected is not shadowed by the account default', async () => {
+  writeUserPreference('selectedProvider', 'antigravity');
+  writeUserPreference('antigravityDefaultMode', 'plan');
+
+  const view = renderHook(
+    ({ selectedSession, currentSessionId }: { selectedSession: ProjectSession | null; currentSessionId: string | null }) =>
+      useChatProviderState({ selectedSession, selectedProject: null, currentSessionId }),
+    { initialProps: { selectedSession: null, currentSessionId: 'seeded-ag-1' } },
+  );
+
+  await waitFor(() => expect(view.result.current.permissionMode).toBe('plan'));
+
+  act(() => {
+    view.result.current.seedSessionSelection({
+      provider: 'antigravity',
+      sessionId: 'seeded-ag-1',
+      selection: { permissionMode: 'plan' },
+      projectPath: null,
+      newSessionTrigger: undefined,
+    });
+  });
+
+  act(() => view.result.current.selectPermissionMode('acceptEdits'));
+  expect(view.result.current.permissionMode).toBe('acceptEdits');
+});

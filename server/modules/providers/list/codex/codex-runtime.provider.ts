@@ -378,6 +378,8 @@ class CodexRun {
     const turn = new Promise<void>((resolve, reject) => {
       this.currentTurn = { resolve, reject };
     });
+    // Prevent an unhandled rejection if runHost() fails while prepare() or turn/start is awaited.
+    turn.catch(() => undefined);
     this.mainComplete = false;
     this.generation++;
     this.reportedComplete = false;
@@ -385,11 +387,12 @@ class CodexRun {
     this.settleTimer = undefined;
     this.steering.clear();
     this.resetDeadline();
-    this.permissions?.resolved();
+    // Retract only stale parent-thread approvals; keep live background child-thread approvals answerable.
+    this.permissions?.resolved(undefined, this.threadId);
     this.options = options;
     this.writer = writer;
     this.context = context;
-    this.permissions = new CodexRunPermissions(this.connection!, this.output, () => this.sessionId, options.permissionMode ?? 'default');
+    this.permissions?.setPermissionMode(options.permissionMode ?? 'default');
     try {
       this.turnOptions = await this.prepare(command);
       if (this.stopped) {

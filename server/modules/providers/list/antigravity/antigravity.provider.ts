@@ -33,8 +33,8 @@ async function generateAntigravityDraft(model: string, prompt: string, effort?: 
       onUpdate: ({ update }) => {
         if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') text += update.content.text;
       },
-      onCleanupError: (cleanupError) => {
-        console.warn('[Antigravity] Could not remove ephemeral draft conversation:', cleanupError);
+      onCleanupError: (kind, cleanupError) => {
+        console.warn(`[Antigravity] Could not remove ephemeral draft ${kind}:`, cleanupError);
       },
     },
     async ({ client, trackEphemeralSession }) => {
@@ -125,8 +125,8 @@ async function askSideQuestion(request: SideQuestionRequest, sink: SideQuestionS
           answer += update.content.text;
           sink.delta(update.content.text);
         },
-        onCleanupError: (cleanupError) => {
-          console.warn('[Antigravity] Could not remove ephemeral side-question branch:', cleanupError);
+        onCleanupError: (kind, cleanupError) => {
+          console.warn(`[Antigravity] Could not remove ephemeral side-question ${kind}:`, cleanupError);
         },
       },
       async ({ client, trackEphemeralSession }) => {
@@ -174,8 +174,8 @@ async function readInvocations(cwd: string): Promise<ProviderInvocation[]> {
           })));
         }
       },
-      onCleanupError: (cleanupError) => {
-        console.warn('[Antigravity] Could not remove ephemeral command-discovery conversation:', cleanupError);
+      onCleanupError: (kind, cleanupError) => {
+        console.warn(`[Antigravity] Could not remove ephemeral command-discovery ${kind}:`, cleanupError);
       },
     },
     async ({ client, trackEphemeralSession }) => {

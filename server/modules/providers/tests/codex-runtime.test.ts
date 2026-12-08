@@ -5,6 +5,7 @@ import test, { type TestContext } from 'node:test';
 import { appConfigDb } from '@/modules/database/index.js';
 import { CodexAssistantHost } from '@/modules/providers/list/codex/codex-assistant.provider.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { CodexRpcConnection } from '@/modules/providers/list/codex/codex-rpc.connection.js';
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import type { AnyRecord, ProviderRuntimeContext } from '@/shared/types.js';
@@ -383,7 +384,7 @@ test('continueRun isolates turn 2 failures from turn 1 and clears stale approval
   await first;
   await assert.rejects(second, /turn 2 boom/);
   assert.equal(codexRuntime.permissions.listPending('app-session').length, 0);
-  assert.ok(messages.some(message => message.kind === 'permission_cancelled'));
+  assert.ok(secondMessages.some(message => message.kind === 'permission_cancelled'));
   assert.ok(secondMessages.some(message => message.kind === 'error' && message.content === 'turn 2 boom'));
   assert.ok(secondMessages.some(message => message.kind === 'complete' && message.exitCode === 1));
   assert.equal(rpc.closed, true);
@@ -447,4 +448,136 @@ test('untagged steer calls are not cached under undefined or empty messageId', a
 
   rpc.complete();
   await running;
+});
+
+test('continueRun does not emit unhandledRejection when runHost fails during async prepare()', async t => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => { process.off('unhandledRejection', onUnhandled); });
+
+  let turns = 0;
+  const { run, rpc, context } = fixture(t, rpc => {
+    turns += 1;
+    if (turns === 1) {
+      rpc.emit('item/completed', { threadId: 'native-thread', item: { type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', receiverThreadIds: ['child'], agentsStates: { child: { status: 'running' } } } });
+      rpc.complete();
+    }
+  });
+  const first = run();
+  await new Promise(resolve => setImmediate(resolve));
+
+  context.resolveProviderSessionId = () => 'native-thread';
+  let releasePrepare!: () => void;
+  const prepareGate = new Promise<void>(resolve => { releasePrepare = resolve; });
+  context.resolveResumeModel = async () => {
+    await prepareGate;
+    return 'test-model';
+  };
+
+  const second = codexRuntime.run(
+    'Follow up while disconnecting',
+    { sessionId: 'app-session', cwd: process.cwd() },
+    { send: () => {} },
+    context,
+  );
+  // Let continueRun enter await this.prepare(command), then disconnect the host before prepare resolves.
+  await new Promise(resolve => setImmediate(resolve));
+  rpc.close();
+  // Yield across timer/microtask turns before releasing prepare() so an unguarded turn rejection would fire unhandledRejection.
+  await new Promise(resolve => setTimeout(resolve, 25));
+  releasePrepare();
+
+  await first;
+  await assert.rejects(second, /closed/);
+  assert.deepEqual(unhandled, []);
+});
+
+test('continueRun retracts stale parent approvals while keeping live child-thread approvals answerable', async t => {
+  let turns = 0;
+  const { run, rpc, messages, context } = fixture(t, rpc => {
+    turns += 1;
+    if (turns === 1) {
+      rpc.emit('item/completed', { threadId: 'native-thread', item: { type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', receiverThreadIds: ['child'], agentsStates: { child: { status: 'running' } } } });
+      rpc.complete();
+    }
+  });
+  const first = run({ permissionMode: 'default' });
+  await new Promise(resolve => setImmediate(resolve));
+
+  // Emit a live child-thread approval and a stale parent-thread approval after Turn 1 completed.
+  rpc.emit('item/commandExecution/requestApproval', { threadId: 'child', command: 'echo child' }, 101);
+  rpc.emit('item/commandExecution/requestApproval', { threadId: 'native-thread', command: 'echo stale-parent' }, 102);
+  const childReq = messages.find(m => m.kind === 'permission_request' && m.input?.command === 'echo child')!;
+  const parentReq = messages.find(m => m.kind === 'permission_request' && m.input?.command === 'echo stale-parent')!;
+  assert.ok(childReq && parentReq);
+  assert.equal(codexRuntime.permissions.listPending('app-session').length, 2);
+
+  context.resolveProviderSessionId = () => 'native-thread';
+  const secondMessages: AnyRecord[] = [];
+  const second = codexRuntime.run(
+    'Follow up in acceptEdits mode',
+    { sessionId: 'app-session', cwd: process.cwd(), permissionMode: 'acceptEdits' },
+    { send: message => secondMessages.push(message as AnyRecord) },
+    context,
+  );
+  await new Promise(resolve => setImmediate(resolve));
+
+  // Parent approval was retracted, while child approval remains pending and answerable over JSON-RPC.
+  assert.ok(messages.some(m => m.kind === 'permission_cancelled' && m.requestId === parentReq.requestId));
+  assert.ok(!messages.some(m => m.kind === 'permission_cancelled' && m.requestId === childReq.requestId));
+  assert.equal(codexRuntime.permissions.listPending('app-session').length, 1);
+
+  codexRuntime.permissions.resolve(childReq.requestId, { allow: true });
+  assert.deepEqual(rpc.replies[0], { id: 101, result: { decision: 'accept' } });
+  assert.ok(secondMessages.some(m => m.kind === 'permission_resolved' && m.requestId === childReq.requestId));
+  assert.equal(codexRuntime.permissions.listPending('app-session').length, 0);
+
+  // Updated permission mode ('acceptEdits') applies to Turn 2 on the reused permissions instance.
+  rpc.emit('item/fileChange/requestApproval', { threadId: 'native-thread' }, 103);
+  assert.deepEqual(rpc.replies[1], { id: 103, result: { decision: 'accept' } });
+
+  await codexRuntime.abort('app-session');
+  await Promise.all([first, second]);
+});
+
+test('CodexRpcConnection.dispose completes quickly even when a grandchild inherits stdout/stderr', async () => {
+  const script = `
+    const { spawn } = require('node:child_process');
+    const readline = require('node:readline');
+    const grandchild = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], {
+      stdio: ['ignore', 1, 2],
+      detached: true,
+    });
+    grandchild.unref();
+    const rl = readline.createInterface({ input: process.stdin });
+    rl.on('line', (line) => {
+      const msg = JSON.parse(line);
+      if (msg.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');
+      } else if (msg.method === 'test/grandchildPid') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { pid: grandchild.pid } }) + '\\n');
+      }
+    });
+    setTimeout(() => {}, 10000);
+  `;
+
+  let grandchildPid: number | undefined;
+  const connection = await CodexRpcConnection.open({
+    resolveCommand: () => ({ command: process.execPath, args: ['-e', script], env: process.env }),
+  });
+  try {
+    const response = await connection.call('test/grandchildPid', {});
+    grandchildPid = response.pid;
+    assert.equal(typeof grandchildPid, 'number');
+
+    const startedAt = Date.now();
+    await connection.dispose();
+    const elapsedMs = Date.now() - startedAt;
+    assert.ok(elapsedMs < 3000, `Expected dispose() to settle promptly without waiting on grandchild stdio, took ${elapsedMs}ms`);
+  } finally {
+    if (grandchildPid) {
+      try { process.kill(grandchildPid, 'SIGKILL'); } catch { /* already exited */ }
+    }
+  }
 });

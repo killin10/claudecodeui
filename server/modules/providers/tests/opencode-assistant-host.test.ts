@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -76,6 +76,67 @@ test('acquireSharedOpenCodeServer honors an aborted signal without spawning', as
   const controller = new AbortController();
   controller.abort(new Error('cancelled'));
   await assert.rejects(() => acquireSharedOpenCodeServer(controller.signal), /cancelled/);
+});
+
+test('maintainOpenCodeBackgroundHost(false, true) immediately disposes a starting shared host without idling 2s', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cloudcli-opencode-shutdown-'));
+  const pidFile = path.join(dir, 'opencode.pid');
+  const binPath = path.join(dir, 'opencode');
+  await writeFile(
+    binPath,
+    `#!${process.execPath}\nconst fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetTimeout(() => {}, 30000);\n`,
+  );
+  await chmod(binPath, 0o755);
+
+  const prevPath = process.env.PATH;
+  const prevScenario = process.env.FAKE_OPENCODE_SCENARIO;
+  process.env.PATH = `${dir}${path.delimiter}${prevPath ?? ''}`;
+  process.env.FAKE_OPENCODE_SCENARIO = `shutdown-race-${Date.now()}`;
+  let spawnedPid: number | undefined;
+
+  t.after(async () => {
+    const { maintainOpenCodeBackgroundHost } = await import('../list/opencode/opencode-server.provider.js');
+    maintainOpenCodeBackgroundHost(false, true);
+    if (spawnedPid) {
+      try { process.kill(spawnedPid, 'SIGKILL'); } catch { /* already exited */ }
+    }
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+    if (prevScenario === undefined) delete process.env.FAKE_OPENCODE_SCENARIO;
+    else process.env.FAKE_OPENCODE_SCENARIO = prevScenario;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const { maintainOpenCodeBackgroundHost } = await import('../list/opencode/opencode-server.provider.js');
+  maintainOpenCodeBackgroundHost(true);
+
+  // Wait until the fake opencode server has actually spawned and is still in awaitReady().
+  for (let i = 0; i < 100; i++) {
+    const raw = await readFile(pidFile, 'utf8').catch(() => '');
+    if (raw.trim()) {
+      spawnedPid = Number(raw.trim());
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.ok(spawnedPid && Number.isInteger(spawnedPid), 'fake opencode server should have spawned');
+
+  const shutdownAt = Date.now();
+  maintainOpenCodeBackgroundHost(false, true);
+
+  let exited = false;
+  for (let i = 0; i < 60; i++) {
+    try {
+      process.kill(spawnedPid, 0);
+    } catch {
+      exited = true;
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const elapsedMs = Date.now() - shutdownAt;
+  assert.equal(exited, true, 'starting shared host should be killed immediately on shutdown');
+  assert.ok(elapsedMs < 1200, `Expected immediate disposal without 2s idle timer, took ${elapsedMs}ms`);
 });
 
 test('OpenCode task host keys background report instructions by appSessionId when supplied', async (t) => {

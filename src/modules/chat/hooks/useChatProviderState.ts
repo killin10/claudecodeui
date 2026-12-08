@@ -164,9 +164,6 @@ export function useChatProviderState({
   const assistant = useContext(ChatHostExtensionContext)?.execution;
   // Bumped when selectPermissionMode or its rollback updates localStorage so resolvedPermissionMode re-evaluates.
   const [, setPermissionModeRevision] = useState(0);
-  // Preserve an explicit draft choice through preference/capability hydration,
-  // without treating another conversation's last choice as this one's default.
-  const [explicitPermissionChoice, setExplicitPermissionChoice] = useState<{ scope: string; mode: PermissionMode } | null>(null);
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   // The provider the composer sends under. Held here rather than read from
   // storage per render because switching it has to reset the model menu, the
@@ -178,6 +175,15 @@ export function useChatProviderState({
   const provider = selectedSession?.__provider ?? storedProvider;
   const effectiveProvider = assistant?.provider ?? provider;
   const permissionScope = `${provider}:${selectedProject?.projectId ?? ''}:${selectedSession?.id ?? `draft-${newSessionTrigger ?? ''}`}`;
+  // Preserve an explicit choice within the current scope visit through preference/capability
+  // hydration, resetting on scope exit so returning later does not resurrect an earlier pick.
+  const [explicitPermissionChoice, setExplicitPermissionChoice] = useState<{
+    scope: string;
+    mode: PermissionMode | null;
+  }>({ scope: permissionScope, mode: null });
+  if (explicitPermissionChoice.scope !== permissionScope) {
+    setExplicitPermissionChoice({ scope: permissionScope, mode: null });
+  }
   // Every provider's chosen model, not just the active one: switching provider
   // must restore the model that provider was last used with, and the catalogue
   // that validates them arrives asynchronously per provider.
@@ -669,8 +675,15 @@ export function useChatProviderState({
     };
   }, [newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
 
-  const sessionSavedMode = selectedSessionId
-    ? (activeSessionSelection?.permissionMode ?? localStorage.getItem(`permissionMode-${selectedSessionId}`))
+  const activeSessionId = selectedSessionId ?? composerSession?.sessionId ?? null;
+  const activeSessionPermissionMode = sessionSelection
+    && activeSessionId
+    && sessionSelection.sessionId === activeSessionId
+    && sessionSelection.provider === provider
+    ? sessionSelection.permissionMode
+    : null;
+  const sessionSavedMode = activeSessionId
+    ? (activeSessionPermissionMode ?? localStorage.getItem(`permissionMode-${activeSessionId}`))
     : null;
   // An account default can arrive after the draft has opened.
   const configuredMode = useSyncExternalStore(
@@ -678,8 +691,8 @@ export function useChatProviderState({
     () => readProviderConfiguredPermissionMode(provider),
   );
   const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, selectedSessionId ?? undefined);
-  const hasExplicitScopeChoice = explicitPermissionChoice?.scope === permissionScope;
-  const scopedExplicitChoiceMode = hasExplicitScopeChoice ? explicitPermissionChoice.mode : undefined;
+  const hasExplicitScopeChoice = explicitPermissionChoice.scope === permissionScope && explicitPermissionChoice.mode !== null;
+  const scopedExplicitChoiceMode = hasExplicitScopeChoice ? explicitPermissionChoice.mode ?? undefined : undefined;
   const resolvedPermissionMode = resolveEffectivePermissionMode({
     provider,
     selectedSessionId,
@@ -714,7 +727,7 @@ export function useChatProviderState({
       return;
     }
     const trackedExplicitChoice = shouldTrackExplicitPermissionChoice(provider, Boolean(composerSessionRef.current));
-    const previousExplicitChoice = hasExplicitScopeChoice ? explicitPermissionChoice : null;
+    const previousExplicitMode = hasExplicitScopeChoice ? explicitPermissionChoice.mode : null;
     if (trackedExplicitChoice) {
       setExplicitPermissionChoice({ scope: permissionScope, mode: nextMode });
     }
@@ -769,7 +782,9 @@ export function useChatProviderState({
       }
       if (trackedExplicitChoice) {
         setExplicitPermissionChoice((current) =>
-          current?.scope === permissionScope && current.mode === nextMode ? previousExplicitChoice : current,
+          current.scope === permissionScope && current.mode === nextMode
+            ? { scope: permissionScope, mode: previousExplicitMode }
+            : current,
         );
       }
       setSessionSelection((current) => (

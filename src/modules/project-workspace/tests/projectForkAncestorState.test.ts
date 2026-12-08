@@ -206,3 +206,181 @@ test('loadMoreProjectSessions does not double-replay cross-project deltas or can
   assert.equal(hook.result.current.isLoadingProjects, false);
   assert.equal(hook.result.current.projects.some((p) => p.projectId === 'project-c'), true);
 });
+
+test('fetchProjects ignores unrelated project WS deltas when refreshing an expanded project prefix', async () => {
+  const projectA: Project = {
+    projectId: 'project-a',
+    displayName: 'Project A',
+    path: '/repo-a',
+    fullPath: '/repo-a',
+    sessions: [{ id: 'a1', summary: 'A1', provider: 'claude' }],
+    sessionMeta: { total: 2, hasMore: true },
+  };
+  const projectB: Project = {
+    projectId: 'project-b',
+    displayName: 'Project B',
+    path: '/repo-b',
+    fullPath: '/repo-b',
+    sessions: [{ id: 'b1', summary: 'B1', provider: 'claude' }],
+    sessionMeta: { total: 1, hasMore: false },
+  };
+  mocks.projects.mockResolvedValueOnce({ ok: true, json: async () => [projectA, projectB] });
+
+  const hook = renderHook(() => useProjectsState({
+    sessionId: undefined, navigate: vi.fn(), subscribe, isMobile: false, isSessionProcessing: () => false,
+  }));
+  await waitFor(() => assert.equal(hook.result.current.projects.length, 2));
+
+  // Expand project-a to 2 sessions so subsequent fetchProjects refreshes its 2-session prefix.
+  mocks.projectSessions.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      sessions: [
+        { id: 'a1', summary: 'A1', provider: 'claude' },
+        { id: 'a2', summary: 'A2', provider: 'claude' },
+      ],
+      sessionMeta: { total: 2, hasMore: false },
+    }),
+  });
+  await act(async () => {
+    await hook.result.current.loadMoreProjectSessions('project-a');
+  });
+  assert.deepEqual(
+    hook.result.current.projects.find((p) => p.projectId === 'project-a')?.sessions?.map((s) => s.id),
+    ['a1', 'a2'],
+  );
+
+  // During fetchProjects, every prefix read for project-a sees an unrelated WS delta on project-b.
+  mocks.projectSessions.mockClear();
+  let deltaCount = 0;
+  mocks.projectSessions.mockImplementation(async () => {
+    deltaCount += 1;
+    emit({
+      kind: 'session_upserted',
+      sessionId: `b-live-${deltaCount}`,
+      providerSessionId: `native-b-${deltaCount}`,
+      provider: 'claude',
+      session: { id: `b-live-${deltaCount}`, summary: `B Live ${deltaCount}`, provider: 'claude' },
+      project: { projectId: 'project-b', path: '/repo-b', fullPath: '/repo-b', displayName: 'Project B', isStarred: false },
+    });
+    return {
+      ok: true,
+      json: async () => ({
+        sessions: [
+          { id: 'a1', summary: 'A1', provider: 'claude' },
+          { id: 'a2', summary: 'A2', provider: 'claude' },
+        ],
+        sessionMeta: { total: 2, hasMore: false },
+      }),
+    };
+  });
+  mocks.projects.mockResolvedValueOnce({ ok: true, json: async () => [projectA, projectB] });
+
+  await act(async () => {
+    await hook.result.current.fetchProjects({ showLoadingState: false });
+  });
+
+  // Unrelated project-b deltas must not force retries or collapse project-a back to page 1.
+  assert.equal(mocks.projectSessions.mock.calls.length, 1);
+  const refreshedA = hook.result.current.projects.find((p) => p.projectId === 'project-a')!;
+  const refreshedB = hook.result.current.projects.find((p) => p.projectId === 'project-b')!;
+  assert.deepEqual(refreshedA.sessions?.map((s) => s.id), ['a1', 'a2']);
+  assert.equal(refreshedA.sessionMeta?.hasMore, false);
+  assert.equal(refreshedB.sessions?.some((s) => s.id === 'b-live-1'), true);
+});
+
+test('an in-flight fetchProjects does not collapse a page loaded by a concurrent loadMoreProjectSessions', async () => {
+  const projectA: Project = {
+    projectId: 'project-a',
+    displayName: 'Project A',
+    path: '/repo-a',
+    fullPath: '/repo-a',
+    sessions: [{ id: 'a1', summary: 'A1', provider: 'claude' }],
+    sessionMeta: { total: 2, hasMore: true },
+  };
+  const projectB: Project = {
+    projectId: 'project-b',
+    displayName: 'Project B',
+    path: '/repo-b',
+    fullPath: '/repo-b',
+    sessions: [{ id: 'b1', summary: 'B1', provider: 'claude' }],
+    sessionMeta: { total: 2, hasMore: true },
+  };
+  mocks.projects.mockResolvedValueOnce({ ok: true, json: async () => [projectA, projectB] });
+
+  const hook = renderHook(() => useProjectsState({
+    sessionId: undefined, navigate: vi.fn(), subscribe, isMobile: false, isSessionProcessing: () => false,
+  }));
+  await waitFor(() => assert.equal(hook.result.current.projects.length, 2));
+
+  // Expand project-b so fetchProjects will pause while refreshing project-b's prefix,
+  // after api.projects() has already resolved with project-a still at 1 session.
+  mocks.projectSessions.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      sessions: [
+        { id: 'b1', summary: 'B1', provider: 'claude' },
+        { id: 'b2', summary: 'B2', provider: 'claude' },
+      ],
+      sessionMeta: { total: 2, hasMore: false },
+    }),
+  });
+  await act(async () => {
+    await hook.result.current.loadMoreProjectSessions('project-b');
+  });
+
+  let resolveProjectBRefresh!: (response: unknown) => void;
+  mocks.projects.mockResolvedValueOnce({
+    ok: true,
+    json: async () => [{ ...projectA, displayName: 'Project A Renamed' }, projectB],
+  });
+  mocks.projectSessions.mockImplementationOnce(() => new Promise((resolve) => {
+    resolveProjectBRefresh = resolve;
+  }));
+
+  let fullFetchPromise!: Promise<void>;
+  act(() => {
+    fullFetchPromise = hook.result.current.fetchProjects({ showLoadingState: false });
+  });
+  // Wait until fetchProjects has started refreshing project-b (meaning it already skipped project-a).
+  await waitFor(() => assert.equal(typeof resolveProjectBRefresh, 'function'));
+
+  // Now expand project-a while fetchProjects is still in flight.
+  mocks.projectSessions.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      sessions: [
+        { id: 'a1', summary: 'A1', provider: 'claude' },
+        { id: 'a2', summary: 'A2', provider: 'claude' },
+      ],
+      sessionMeta: { total: 2, hasMore: false },
+    }),
+  });
+  await act(async () => {
+    await hook.result.current.loadMoreProjectSessions('project-a');
+  });
+  assert.deepEqual(
+    hook.result.current.projects.find((p) => p.projectId === 'project-a')?.sessions?.map((s) => s.id),
+    ['a1', 'a2'],
+  );
+
+  // Let the earlier fetchProjects commit: project-a must keep its newly loaded page AND pick up its new displayName.
+  await act(async () => {
+    resolveProjectBRefresh({
+      ok: true,
+      json: async () => ({
+        sessions: [
+          { id: 'b1', summary: 'B1', provider: 'claude' },
+          { id: 'b2', summary: 'B2', provider: 'claude' },
+        ],
+        sessionMeta: { total: 2, hasMore: false },
+      }),
+    });
+    await fullFetchPromise;
+  });
+
+  const finalA = hook.result.current.projects.find((p) => p.projectId === 'project-a')!;
+  assert.equal(finalA.displayName, 'Project A Renamed');
+  assert.deepEqual(finalA.sessions?.map((s) => s.id), ['a1', 'a2']);
+  assert.deepEqual(finalA.sessionMeta, { total: 2, hasMore: false });
+});

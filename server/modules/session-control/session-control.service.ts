@@ -133,7 +133,7 @@ export const sessionControlService = {
     const preferences = userPreferencesDb.getPreferences(userId);
     const items = rows.slice(0, limit).map((row) => describe(row.session_id, userId, running, row, preferences));
     const last = rows[limit - 1];
-    return { items, nextToken: rows.length > limit ? cursor(scope, [last.updated_at ?? last.created_at, last.session_id]) : null };
+    return { items, nextToken: rows.length > limit ? cursor(scope, [last.updated_at ?? last.created_at ?? '1970-01-01T00:00:00.000Z', last.session_id]) : null };
   },
   async show(userId: number, id: string) {
     visibleSession(id, userId);

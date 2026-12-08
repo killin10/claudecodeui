@@ -79,6 +79,7 @@ type ForkShutdownHooks = {
   setAcceptingRuns: (accepting: boolean) => void;
   closeSubmissionDispatcher: () => void;
   closeScheduleDispatcher: () => void;
+  stopAgentWorkerScheduling: () => void;
   stopSessionsForRestart: (runtime: ProviderRuntimeGateway) => Promise<void>;
   closeAgentWorker: () => Promise<void>;
   agentWorkerCloseTimeoutMs?: number;
@@ -98,6 +99,7 @@ export async function shutdownForkServices(
     setAcceptingRuns: (accepting) => chatRunRegistry.setAcceptingRuns(accepting),
     closeSubmissionDispatcher: () => submissionDispatcher.close(),
     closeScheduleDispatcher,
+    stopAgentWorkerScheduling: () => agentWorker.stopScheduling(),
     stopSessionsForRestart,
     closeAgentWorker: () => agentWorker.close(),
     agentWorkerCloseTimeoutMs: DEFAULT_AGENT_WORKER_CLOSE_TIMEOUT_MS,
@@ -107,6 +109,7 @@ export async function shutdownForkServices(
   hooks.setAcceptingRuns(false);
   hooks.closeSubmissionDispatcher();
   hooks.closeScheduleDispatcher();
+  hooks.stopAgentWorkerScheduling();
 
   // Snapshot restart candidates and abort active provider turns BEFORE waiting
   // on agentWorker.close(), whose in-flight runs only settle once aborted.

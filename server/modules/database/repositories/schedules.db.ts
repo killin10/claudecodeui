@@ -4,7 +4,7 @@ import { getConnection } from '@/modules/database/connection.js';
 import type { Schedule, ScheduleRun } from '@/shared/index.js';
 
 /** Database initialization installs task/run storage and lifecycle guards for every session deletion path. */
-export const SCHEDULES_SCHEMA = `
+const SCHEDULES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS schedules (
  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
  session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,

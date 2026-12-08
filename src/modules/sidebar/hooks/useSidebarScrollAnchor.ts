@@ -26,16 +26,16 @@ export function useSidebarScrollAnchor(viewKey: string, listRevision?: unknown) 
   // Geometry is captured after layout and on user scroll, before the next list commit.
   const container = useRef<HTMLDivElement>(null);
   const previous = useRef<{ key: string; anchors: Anchor[]; scrollTop: number } | null>(null);
+  const rafIdRef = useRef<number | null>(null);
   const anchorRevision = listRevision === undefined ? Symbol() : listRevision;
 
   useEffect(() => {
     const node = container.current;
     if (!node) return;
-    let rafId: number | null = null;
     const handleScroll = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
+      if (rafIdRef.current !== null) return;
+      rafIdRef.current = window.requestAnimationFrame(() => {
+        rafIdRef.current = null;
         previous.current = {
           key: viewKey,
           scrollTop: node.scrollTop,
@@ -46,8 +46,9 @@ export function useSidebarScrollAnchor(viewKey: string, listRevision?: unknown) 
     node.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
       node.removeEventListener('scroll', handleScroll);
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
       }
     };
   }, [viewKey]);
@@ -55,6 +56,18 @@ export function useSidebarScrollAnchor(viewKey: string, listRevision?: unknown) 
   useLayoutEffect(() => {
     const node = container.current;
     if (!node) return;
+    // A user scroll landed before its rAF updated `previous.current`: cancel the
+    // stale frame and snapshot current geometry instead of snapping back to pre-scroll.
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+      previous.current = {
+        key: viewKey,
+        scrollTop: node.scrollTop,
+        anchors: captureVisibleAnchors(node),
+      };
+      return;
+    }
     const saved = previous.current;
     if (saved?.key === viewKey && saved.scrollTop > 0 && saved.anchors.length > 0) {
       const wanted = new Map(saved.anchors.map((anchor, index) => [anchor.id, { anchor, index }]));

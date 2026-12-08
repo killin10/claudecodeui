@@ -222,7 +222,7 @@ export const agentWorker = {
     registerAgentWorkerWaker(() => scheduleNext(10));
     scheduleNext(10, true);
   },
-  async close(): Promise<void> {
+  stopScheduling(): void {
     running = false;
     registerAgentWorkerWaker(null);
     if (timer) {
@@ -230,6 +230,9 @@ export const agentWorker = {
       timer = undefined;
     }
     nextScheduledAt = Number.POSITIVE_INFINITY;
+  },
+  async close(): Promise<void> {
+    agentWorker.stopScheduling();
     try {
       maintainAssistantBackgroundHosts(new Set(), true);
     } catch (error) {

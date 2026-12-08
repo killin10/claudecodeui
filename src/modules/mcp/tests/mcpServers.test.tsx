@@ -17,6 +17,7 @@ type Call = { name: string; args: unknown[] };
 const calls: Call[] = [];
 let scopes: Record<McpScope, AggregatedMcpServer[]> = { user: [], project: [], local: [] };
 let scopesByWorkspace: Record<string, Record<McpScope, AggregatedMcpServer[]>> = {};
+let aggregatedGate: (() => Promise<void>) | null = null;
 let saveMcpServerGate: (() => Promise<void>) | null = null;
 let deleteEverywhereGate: (() => Promise<void>) | null = null;
 
@@ -46,6 +47,9 @@ vi.mock('@/shared/api', async (importOriginal) => {
         }),
         aggregatedMcpServers: async (...args: unknown[]) => {
           calls.push({ name: 'aggregated', args });
+          if (aggregatedGate) {
+            await aggregatedGate();
+          }
           const params = (args[0] ?? {}) as { workspacePath?: string };
           const selectedScopes = (params.workspacePath && scopesByWorkspace[params.workspacePath]) || scopes;
           return json({ scopes: selectedScopes });
@@ -98,6 +102,7 @@ const chip = (rowElement: HTMLElement, provider: string) => within(rowElement).g
 
 beforeEach(() => {
   calls.length = 0;
+  aggregatedGate = null;
   saveMcpServerGate = null;
   deleteEverywhereGate = null;
   scopesByWorkspace = {};
@@ -265,4 +270,40 @@ test('switching projects while a delete is in flight never clobbers the newly se
   await waitFor(() => assert.equal(screen.getByText('beta-tool').textContent, 'beta-tool'));
   assert.equal(screen.queryByText('repo-tool'), null);
   assert.equal(calls.filter((call) => call.name === 'aggregated').length, loadsBeforeResolve);
+});
+
+test('clicking the already-active scope pill while a fetch is pending does not freeze loading state', async () => {
+  let resolveInitialLoad!: () => void;
+  aggregatedGate = () => new Promise<void>((resolve) => {
+    resolveInitialLoad = resolve;
+  });
+
+  renderPage();
+  await waitFor(() => assert.equal(calls.filter((call) => call.name === 'aggregated').length, 1));
+  assert.ok(screen.getByText(/loading/i));
+
+  // Clicking the already-active User pill must be a no-op rather than invalidating the in-flight load.
+  fireEvent.click(screen.getByRole('button', { name: 'User' }));
+
+  resolveInitialLoad();
+  await screen.findByText('shared');
+  assert.equal(screen.queryByText(/loading/i), null);
+  assert.equal(calls.filter((call) => call.name === 'aggregated').length, 1);
+
+  // Repeat for the Project scope: clicking Project or re-selecting the active project while pending keeps it loading cleanly.
+  let resolveProjectLoad!: () => void;
+  aggregatedGate = () => new Promise<void>((resolve) => {
+    resolveProjectLoad = resolve;
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Project' }));
+  await waitFor(() => assert.equal(calls.filter((call) => call.name === 'aggregated').length, 2));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Project' }));
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: '/work/alpha' } });
+
+  resolveProjectLoad();
+  await screen.findByText('repo-tool');
+  assert.equal(screen.queryByText(/loading/i), null);
+  assert.equal(calls.filter((call) => call.name === 'aggregated').length, 2);
 });

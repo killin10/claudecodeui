@@ -453,3 +453,33 @@ test('active submission cancellation preserves buffered assistant messages', asy
   await eventually(() => !chatRunRegistry.isProcessing(session.sessionId));
   assert.equal(sessionControlDb.get(queued.submissionId, userId)?.result[0]?.content, 'partial answer before cancel');
 });
+
+test('listing paginates cleanly across legacy sessions with NULL updated_at and created_at', async (t) => {
+  const { create, userId } = await fixture(t);
+  const recent = await create({ title: 'recent-session' });
+  const legacyA = await create({ title: 'legacy-a' });
+  const legacyB = await create({ title: 'legacy-b' });
+  const legacyC = await create({ title: 'legacy-c' });
+
+  const db = getConnection();
+  db.prepare('UPDATE sessions SET created_at = ?, updated_at = ? WHERE session_id = ?')
+    .run('2026-04-10T12:00:00.000Z', '2026-04-10T12:00:00.000Z', recent.sessionId);
+  for (const row of [legacyA, legacyB, legacyC]) {
+    db.prepare('UPDATE sessions SET created_at = NULL, updated_at = NULL WHERE session_id = ?')
+      .run(row.sessionId);
+  }
+
+  const expectedLegacyOrder = [legacyA.sessionId, legacyB.sessionId, legacyC.sessionId].sort((a, b) => (a < b ? 1 : -1));
+  const expectedOrder = [recent.sessionId, ...expectedLegacyOrder];
+
+  const collected: string[] = [];
+  let token: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    const page = await sessionControlService.list(userId, { maxItems: 1, ...(token ? { startingToken: token } : {}) });
+    collected.push(...page.items.map((item) => item.sessionId));
+    if (!page.nextToken) break;
+    token = page.nextToken;
+  }
+
+  assert.deepEqual(collected, expectedOrder);
+});

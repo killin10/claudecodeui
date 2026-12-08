@@ -58,7 +58,11 @@ export const codexPermissions = {
 };
 /** Owns native requests for one run and retracts prompts on cancellation or native resolution. */
 export class CodexRunPermissions {
-  constructor(private readonly connection: CodexRpcConnection, private readonly writer: ProviderRuntimeWriter, private readonly sessionId: () => string, private readonly mode: string) {
+  constructor(private readonly connection: CodexRpcConnection, private readonly writer: ProviderRuntimeWriter, private readonly sessionId: () => string, private mode: string) {
+  }
+
+  setPermissionMode(mode: string): void {
+    this.mode = mode;
   }
 
   handle(nativeId: string | number, method: string, params: AnyRecord): void {

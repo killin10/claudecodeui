@@ -114,6 +114,7 @@ type SharedHostEntry = {
   server?: ReturnType<typeof spawnTurnServer>['server'];
   refs: number;
   idleTimer?: ReturnType<typeof setTimeout>;
+  disposeWhenIdle: boolean;
   closed: boolean;
 };
 
@@ -152,6 +153,11 @@ function disposeSharedHost(entry: SharedHostEntry) {
 }
 
 function releaseBackgroundHost(forceDispose = false): void {
+  if (forceDispose) {
+    for (const entry of sharedHosts.values()) {
+      entry.disposeWhenIdle = true;
+    }
+  }
   backgroundHostController?.abort();
   backgroundHostController = undefined;
   backgroundHostLease?.close();
@@ -227,6 +233,7 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
       key,
       startController,
       refs: 0,
+      disposeWhenIdle: false,
       closed: false,
       starting: undefined as unknown as SharedHostEntry['starting'],
     };
@@ -256,6 +263,7 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
     clearTimeout(entry.idleTimer);
     entry.idleTimer = undefined;
   }
+  entry.disposeWhenIdle = false;
   entry.refs += 1;
 
   let released = false;
@@ -264,6 +272,10 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
     released = true;
     entry.refs = Math.max(0, entry.refs - 1);
     if (entry.refs === 0 && !entry.closed) {
+      if (entry.disposeWhenIdle) {
+        disposeSharedHost(entry);
+        return;
+      }
       entry.idleTimer = setTimeout(() => disposeSharedHost(entry), SHARED_HOST_IDLE_MS);
       entry.idleTimer.unref();
     }
@@ -278,7 +290,10 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
           reject(signal.reason);
           return;
         }
-        onAbort = () => reject(signal.reason);
+        onAbort = () => {
+          release();
+          reject(signal.reason);
+        };
         signal.addEventListener('abort', onAbort, { once: true });
       }),
     ]);

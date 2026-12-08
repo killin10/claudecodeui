@@ -289,7 +289,7 @@ test('session_submission_changed broadcasts only to the owning user', async t =>
   assert.deepEqual(bobFrames, []);
 });
 
-test('shutdownForkServices snapshots/aborts sessions before worker close and bounds hanging or throwing close', async () => {
+test('shutdownForkServices stops worker scheduling before restart snapshot and bounds hanging or throwing close', async () => {
   const order: string[] = [];
   const fakeRuntime = { abort: async () => true } as unknown as ProviderRuntimeGateway;
 
@@ -297,6 +297,7 @@ test('shutdownForkServices snapshots/aborts sessions before worker close and bou
     setAcceptingRuns: (accepting) => order.push(`accepting:${accepting}`),
     closeSubmissionDispatcher: () => order.push('closeSubmissionDispatcher'),
     closeScheduleDispatcher: () => order.push('closeScheduleDispatcher'),
+    stopAgentWorkerScheduling: () => order.push('stopAgentWorkerScheduling'),
     stopSessionsForRestart: async () => { order.push('stopSessionsForRestart'); },
     closeAgentWorker: () => new Promise<void>(() => { order.push('closeAgentWorker:hang'); }),
     agentWorkerCloseTimeoutMs: 25,
@@ -306,6 +307,7 @@ test('shutdownForkServices snapshots/aborts sessions before worker close and bou
     'accepting:false',
     'closeSubmissionDispatcher',
     'closeScheduleDispatcher',
+    'stopAgentWorkerScheduling',
     'stopSessionsForRestart',
     'closeAgentWorker:hang',
   ]);
@@ -315,6 +317,7 @@ test('shutdownForkServices snapshots/aborts sessions before worker close and bou
     setAcceptingRuns: () => {},
     closeSubmissionDispatcher: () => {},
     closeScheduleDispatcher: () => {},
+    stopAgentWorkerScheduling: () => { errorOrder.push('stopAgentWorkerScheduling'); },
     stopSessionsForRestart: async () => { errorOrder.push('stopSessionsForRestart'); },
     closeAgentWorker: async () => {
       errorOrder.push('closeAgentWorker:throw');
@@ -322,5 +325,9 @@ test('shutdownForkServices snapshots/aborts sessions before worker close and bou
     },
     agentWorkerCloseTimeoutMs: 50,
   });
-  assert.deepEqual(errorOrder, ['stopSessionsForRestart', 'closeAgentWorker:throw']);
+  assert.deepEqual(errorOrder, [
+    'stopAgentWorkerScheduling',
+    'stopSessionsForRestart',
+    'closeAgentWorker:throw',
+  ]);
 });

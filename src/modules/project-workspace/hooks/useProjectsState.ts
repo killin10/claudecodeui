@@ -521,6 +521,9 @@ export function useProjectsState({
     // loading flag is only ever cleared by the response that actually wrote
     // `projects`.
     const requestId = (projectsRequestIdRef.current += 1);
+    // Snapshot each project's pagination counter before the request starts so a
+    // concurrent `loadMoreProjectSessions` cannot be collapsed by this snapshot.
+    const pageRequestsBeforeFetch = new Map(projectPageRequestsRef.current);
     const deltas: ServerEvent[] = [];
     sidebarSnapshotsRef.current.add(deltas);
 
@@ -534,7 +537,15 @@ export function useProjectsState({
       const expandedResults = await Promise.allSettled(projectData.map(async project => {
         const loaded = projectsRef.current.find(row => row.projectId === project.projectId)?.sessions?.length ?? 0;
         return loaded > (project.sessions?.length ?? 0)
-          ? { ...project, ...await readProjectPrefix(project.projectId, loaded, () => deltas.length) } : project;
+          ? {
+            ...project,
+            ...await readProjectPrefix(
+              project.projectId,
+              loaded,
+              () => deltas.filter((event) => isProjectDelta(event, project.projectId)).length,
+            ),
+          }
+          : project;
       }));
       const expandedData = expandedResults.map((result, index) =>
         result.status === 'fulfilled' ? result.value : projectData[index],
@@ -546,7 +557,22 @@ export function useProjectsState({
 
       const freshProjects = deltas.reduce(applySidebarDelta, expandedData);
       setProjects((prevProjects) => {
-        const mergedProjects = mergeTaskMasterCache(freshProjects, prevProjects);
+        const mergedProjects = mergeTaskMasterCache(freshProjects, prevProjects).map((project) => {
+          const currentPageRequest = projectPageRequestsRef.current.get(project.projectId) ?? 0;
+          const snapshotPageRequest = pageRequestsBeforeFetch.get(project.projectId) ?? 0;
+          if (currentPageRequest === snapshotPageRequest) {
+            return project;
+          }
+          const prevProject = prevProjects.find((candidate) => candidate.projectId === project.projectId);
+          if (!prevProject) {
+            return project;
+          }
+          return {
+            ...project,
+            sessions: prevProject.sessions,
+            sessionMeta: prevProject.sessionMeta,
+          };
+        });
 
         if (prevProjects.length === 0) {
           return mergedProjects;

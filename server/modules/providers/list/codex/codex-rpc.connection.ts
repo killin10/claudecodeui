@@ -65,7 +65,16 @@ export class CodexRpcConnection {
     this.signal = options.signal;
     const launch = options.resolveCommand();
     this.child = spawn(launch.command, [...launch.args, 'app-server'], { env: launch.env, stdio: ['pipe', 'pipe', 'pipe'] });
-    this.exited = new Promise(resolve => this.child.once('close', () => resolve()));
+    this.exited = new Promise(resolve => {
+      let settled = false;
+      const settle = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      this.child.once('exit', settle);
+      this.child.once('close', settle);
+    });
     this.reader = readline.createInterface({ input: this.child.stdout });
     this.reader.on('line', line => this.receive(line));
     this.child.on('error', error => this.close(this.formatTransportError(error.message)));
@@ -181,6 +190,11 @@ export class CodexRpcConnection {
     }
     this.pending.clear();
     this.reader.close();
+    for (const stream of [this.child.stdin, this.child.stdout, this.child.stderr]) {
+      if (stream && !stream.destroyed) {
+        stream.destroy();
+      }
+    }
     this.child.kill();
     for (const listener of this.closeListeners) {
       listener(error);
