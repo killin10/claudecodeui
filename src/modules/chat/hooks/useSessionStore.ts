@@ -668,27 +668,28 @@ export function useSessionStore() {
       if (!slot.hasMore || !canRequest()) return { slot, prependedCount };
 
       try {
-        // A tail-relative offset can shift while JSONL is still growing. One
-        // bounded latest-page reconciliation realigns the cache, after which
-        // the older-page request is retried once with the new raw-row offset.
-        for (let attempt = 0; attempt < 2 && slot.hasMore; attempt++) {
-          if (!canRequest()) break;
-
+        let refreshedTail = false;
+        while (slot.hasMore && canRequest()) {
           const cachedMessages = slot.serverMessages;
-          const expectedTotal = slot.total;
+          const offset = slot.offset;
           const data = await requestSessionHistoryPage(sessionId, {
             limit: opts.limit ?? SESSION_MESSAGES_PAGE_SIZE,
-            offset: slot.offset,
+            offset,
           });
+          if (!canRequest()) break;
           const olderMerge = mergeOlderServerPage(cachedMessages, data.messages);
+          // Even if the tail grows again after a refresh, a matching suffix
+          // on the returned page proves its new rows join the cached prefix.
+          const anchoredGrowth = data.total > slot.total && olderMerge.overlapLength > 0 && olderMerge.prependedCount > 0;
           const shiftedWhileFetching = (
-            data.total !== expectedTotal
+            data.total !== slot.total
             || olderMerge.overlapLength > 0
             || !olderPagePrecedesCachedHistory(data.messages, cachedMessages)
           );
 
-          if (shiftedWhileFetching) {
-            if (attempt > 0 || !canRequest()) break;
+          if (shiftedWhileFetching && !(refreshedTail && anchoredGrowth)) {
+            if (refreshedTail) break;
+            refreshedTail = true;
             const latestResult = await refreshLatestSlotFromServer(
               sessionId,
               slot,
@@ -700,18 +701,23 @@ export function useSessionStore() {
             continue;
           }
 
+          // A live turn may already be on screen for several pages before
+          // the cached history starts. Adopt those pages but keep paging
+          // until the reader actually gains history or reaches its start.
+          const liveIds = new Set(slot.realtimeMessages.map(message => message.id));
+          prependedCount = data.messages.slice(0, olderMerge.prependedCount)
+            .filter(message => !liveIds.has(message.id)).length;
           slot.realtimeMessages = pruneRealtimeSupersededByServer(cachedMessages, olderMerge.messages, slot.realtimeMessages);
           slot.serverMessages = olderMerge.messages;
           slot.hasMore = data.hasMore;
           slot.total = data.total;
-          slot.offset = slot.serverMessages.length;
-          prependedCount = olderMerge.prependedCount;
+          slot.offset = offset + data.messages.length;
           if (data.tokenUsage !== undefined) {
             slot.tokenUsage = data.tokenUsage;
           }
           recomputeMergedIfNeeded(slot);
           changed = true;
-          break;
+          if (prependedCount > 0 || olderMerge.prependedCount === 0) break;
         }
 
         if (changed) notify(sessionId);
