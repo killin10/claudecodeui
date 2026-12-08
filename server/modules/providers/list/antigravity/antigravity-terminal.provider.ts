@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 
-import { acpChatDb, assistantSession, sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
+import { assistantSession, sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
@@ -92,7 +92,7 @@ async function importTerminal(sessionId: string, executable: string): Promise<bo
     else transcript.update(event);
   }
   transcript.flush();
-  acpChatDb.finishTerminal(sessionId, checkpoint.native_id, [...messages.values()]);
+  sessionMessagesDb.finishTerminal(sessionId, checkpoint.native_id, [...messages.values()]);
   return messages.size > 0;
 }
 

@@ -6,7 +6,7 @@ import { spawn } from 'cross-spawn';
 import { rgPath } from '@vscode/ripgrep';
 
 import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js';
-import { acpChatDb, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { projectsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { readOpenCodeSearchMessages } from '@/modules/providers/list/opencode/opencode-search.provider.js';
 
 type AnyRecord = Record<string, any>;
@@ -1134,7 +1134,7 @@ async function parseDatabaseSessionMatches(
     return null;
   }
   const messages = session.provider === 'antigravity'
-    ? acpChatDb.searchMessages(session.session_id, runtime.userId as number, runtime.isAborted)
+    ? sessionMessagesDb.searchMessages(session.session_id, runtime.userId as number, runtime.isAborted)
     : readOpenCodeSearchMessages(session.provider_session_id!, runtime.isAborted);
   for await (const message of messages) {
     if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) break;

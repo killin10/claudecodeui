@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { acpChatDb, sessionExtensionsDb } from '@/modules/database/index.js';
+import { sessionExtensionsDb, sessionMessagesDb } from '@/modules/database/index.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
@@ -220,7 +220,7 @@ const finishAntigravityTerminalHistory = async (sessionId: string): Promise<void
 const runtime = new AcpRuntime({
   provider: 'antigravity',
   launch,
-  save: acpChatDb.save,
+  save: sessionMessagesDb.save,
   saveUsage: sessionExtensionsDb.saveUsage,
   askSideQuestion,
   beforeNativeAccess: finishAntigravityTerminalHistory,
@@ -286,7 +286,7 @@ export const antigravityProvider: IProvider = {
           console.warn('[Antigravity] Terminal history is pending for', id, errorMessage(error));
         }
       }
-      return acpChatDb.fetchHistory(id, options);
+      return sessionMessagesDb.fetchHistory(id, options);
     },
     deleteSessionData: deleteNativeSession,
   },

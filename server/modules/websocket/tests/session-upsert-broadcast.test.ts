@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { acpChatDb, closeConnection, getConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, sessionMessagesDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import {
   broadcastSessionUpserted,
   broadcastSessionUpsertedBatch,
@@ -241,7 +241,7 @@ test('resuming an Antigravity turn updates activity and announces session_upsert
             sawMidTurnBroadcast = upserts.some(
               frame => String((frame.session as { lastActivity?: string })?.lastActivity ?? '') > '2026-07-18T09:00:00.000Z',
             );
-            acpChatDb.save(createNormalizedMessage({
+            sessionMessagesDb.save(createNormalizedMessage({
               id: 'agy-reply-1',
               sessionId: String(options.sessionId),
               provider: 'antigravity',

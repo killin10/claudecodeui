@@ -1,8 +1,8 @@
 import { getConnection } from '@/modules/database/connection.js';
 import { hasAgentBindingsTable } from '@/modules/database/repositories/assistant-binding.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
-import { acpChatDb } from '@/modules/database/repositories/acp-chat.db.js';
 import { sessionExtensionsDb } from '@/modules/database/repositories/session-extensions.db.js';
+import { sessionMessagesDb } from '@/modules/database/repositories/session-messages.db.js';
 import { isAcpStoredProvider, isOwnerScopedProvider, normalizeProjectPath } from '@/shared/index.js';
 import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
 
@@ -348,7 +348,7 @@ export const sessionsDb = {
           FROM sessions WHERE session_id = ? AND provider = 'antigravity' AND user_id IS NOT NULL`)
           .run(input.sessionId, input.providerSessionId, input.customName, input.forkedFromSessionId);
         if (inserted.changes !== 1) throw new Error('The original Antigravity chat is unavailable.');
-        acpChatDb.copySessionData(input.forkedFromSessionId, input.sessionId);
+        sessionMessagesDb.copySessionData(input.forkedFromSessionId, input.sessionId);
       })();
       return input.sessionId;
     }
@@ -512,8 +512,8 @@ export const sessionsDb = {
         reason: 'context_cleared',
       });
       if (isAcpStoredProvider(session.provider)) {
-        // ACP keeps one paginated transcript across native conversations.
-        acpChatDb.recordContextCleared(sessionId, session.provider_session_id);
+        // Managed-transcript providers keep one paginated transcript across native conversations.
+        sessionMessagesDb.recordContextCleared(sessionId, session.provider_session_id);
       } else {
         sessionExtensionsDb.clearContextState(sessionId);
       }

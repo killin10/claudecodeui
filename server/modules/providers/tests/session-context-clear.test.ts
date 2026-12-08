@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
-import { acpChatDb, closeConnection, initializeDatabase, sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
@@ -270,7 +270,7 @@ test('Antigravity rotates native IDs while paging one durable transcript across 
     sessionsDb.createAppSession(id, 'antigravity', PROJECT_PATH);
     for (const n of ['one', 'two']) {
       sessionsDb.assignProviderSessionId(id, n);
-      acpChatDb.save({ provider: 'antigravity', id: n, sessionId: id, kind: 'text',
+      sessionMessagesDb.save({ provider: 'antigravity', id: n, sessionId: id, kind: 'text',
         role: 'user', content: n, timestamp: new Date().toISOString() });
       sessionExtensionsDb.saveUsage(id, 271, 1000);
       assert.equal((await sessionsService.clearSessionContext(id)).cleared, true);

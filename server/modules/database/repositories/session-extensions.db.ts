@@ -239,7 +239,7 @@ export function initializeSessionExtensionsSchema(db: Database): void {
 /**
  * Unified 1:1 session extension store for provider context usage/window budgets,
  * OpenCode plan-mode recovery agent, and Antigravity terminal handoff checkpoints.
- * Consumed by `acp-chat.db.ts`, `sessions.db.ts`, and `providers` runtime/usage adapters.
+ * Consumed by `session-messages.db.ts`, `sessions.db.ts`, and `providers` runtime/usage adapters.
  */
 export const sessionExtensionsDb = {
   /** Returns persisted `{ used, total }` token usage for a session (used by ACP/Antigravity). */

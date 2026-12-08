@@ -1,6 +1,6 @@
 export { initializeDatabase } from '@/modules/database/init-db.js';
-// acpChatDb: used by Providers and Database sessions repository for ACP SQLite conversation transcripts.
-export { acpChatDb } from '@/modules/database/repositories/acp-chat.db.js';
+// sessionMessagesDb: used by Providers and Database sessions repository for managed SQLite conversation transcripts.
+export { sessionMessagesDb } from '@/modules/database/repositories/session-messages.db.js';
 export { closeConnection, getConnection, getDatabasePath } from '@/modules/database/connection.js';
 export { apiKeysDb } from '@/modules/database/repositories/api-keys.js';
 export { appConfigDb } from '@/modules/database/repositories/app-config.js';

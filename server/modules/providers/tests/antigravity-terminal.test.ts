@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { acpChatDb, closeConnection, initializeDatabase, sessionExtensionsDb, sessionsDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, sessionExtensionsDb, sessionMessagesDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import { prepareAntigravityTerminal, recoverAntigravityTerminal } from '@/modules/providers/list/antigravity/antigravity-terminal.provider.js';
 
 test('terminal handoff retains its checkpoint after a failed replay and imports identical consecutive prompts once', {
@@ -51,7 +51,7 @@ lines.on('line', line => {
     await writeFile(history, JSON.stringify(['old', 'same', 'same']));
     await Promise.all([recoverAntigravityTerminal(id, launch), recoverAntigravityTerminal(id, launch)]);
     assert.equal(sessionExtensionsDb.getTerminalCheckpoint(id), undefined);
-    assert.deepEqual((await acpChatDb.fetchHistory(id)).messages.map(row => row.content), ['same', 'same']);
+    assert.deepEqual((await sessionMessagesDb.fetchHistory(id)).messages.map(row => row.content), ['same', 'same']);
     sessionsDb.createAppSession('empty', 'antigravity', dir);
     sessionsDb.assignOwner('empty', Number(owner));
     await writeFile(history, '[]');
@@ -62,7 +62,7 @@ lines.on('line', line => {
     assert.equal(sessionsDb.getSessionById('empty')?.provider_session_id, 'new-native');
     await writeFile(history, JSON.stringify(['first terminal prompt']));
     await first.finish();
-    assert.deepEqual((await acpChatDb.fetchHistory('empty')).messages.map(row => row.content), ['first terminal prompt']);
+    assert.deepEqual((await sessionMessagesDb.fetchHistory('empty')).messages.map(row => row.content), ['first terminal prompt']);
   } finally {
     closeConnection();
     if (previousPath === undefined) delete process.env.DATABASE_PATH;
@@ -112,7 +112,7 @@ lines.on('line', line => {
       { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'after-reorder' } },
     ]));
     await handoff.finish();
-    assert.deepEqual((await acpChatDb.fetchHistory(id)).messages.map(row => row.content), ['after-reorder']);
+    assert.deepEqual((await sessionMessagesDb.fetchHistory(id)).messages.map(row => row.content), ['after-reorder']);
 
     // Legacy checkpoint compatibility: an unsorted JSON.stringify digest stored by an older version still verifies.
     // The ACP SDK emits `content`, `_meta`, `sessionUpdate` (preserving `_meta` key insertion order),
@@ -134,7 +134,7 @@ lines.on('line', line => {
     ]));
     await recoverAntigravityTerminal(id, launch);
     assert.deepEqual(
-      (await acpChatDb.fetchHistory(id)).messages.map(row => row.content),
+      (await sessionMessagesDb.fetchHistory(id)).messages.map(row => row.content),
       ['after-reorder', 'from-legacy-checkpoint'],
     );
   } finally {

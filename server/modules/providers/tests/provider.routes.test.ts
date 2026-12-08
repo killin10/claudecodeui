@@ -9,7 +9,7 @@ import test from 'node:test';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import Database from 'better-sqlite3';
 
-import { acpChatDb, closeConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, sessionMessagesDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -708,11 +708,11 @@ test('Antigravity search streams only the signed-in owner’s titles and convers
     for (const [id, owner] of [['mine', first], ['other', second], ['archived', first]] as const) {
       sessionsDb.createAppSession(id, 'antigravity', workspace, 'matching title ' + id);
       sessionsDb.assignOwner(id, Number(owner));
-      acpChatDb.save({ id: id + '-reply', sessionId: id, provider: 'antigravity', kind: 'text',
+      sessionMessagesDb.save({ id: id + '-reply', sessionId: id, provider: 'antigravity', kind: 'text',
         role: 'assistant', content: 'matching answer ' + id, timestamp: new Date().toISOString() });
     }
     sessionsDb.updateSessionIsArchived('archived', true);
-    acpChatDb.save({ id: 'tool', sessionId: 'mine', provider: 'antigravity', kind: 'tool_use',
+    sessionMessagesDb.save({ id: 'tool', sessionId: 'mine', provider: 'antigravity', kind: 'tool_use',
       content: 'matching tool payload', timestamp: new Date().toISOString() });
     const response = await fetch(baseUrl + '/api/providers/search/sessions?q=matching');
     assert.equal(response.status, 200);

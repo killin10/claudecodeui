@@ -9,7 +9,7 @@ import { initializeDatabase } from '@/modules/database/init-db.js';
 import { hasAgentBindingsTable } from '@/modules/database/repositories/assistant-binding.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
-import { acpChatDb, userDb } from '@/modules/database/index.js';
+import { sessionMessagesDb, userDb } from '@/modules/database/index.js';
 import { createNormalizedMessage } from '@/shared/index.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
@@ -324,7 +324,7 @@ test('owner-scoped queries hide other users Antigravity sessions across recent, 
   });
 });
 
-test('acpChatDb.save and touchSession advance Antigravity updated_at ahead of newer sessions', async () => {
+test('sessionMessagesDb.save and touchSession advance Antigravity updated_at ahead of newer sessions', async () => {
   await withIsolatedDatabase(() => {
     const project = '/workspace/agy-ordering';
     const alice = Number(userDb.createUser('alice', 'hash').id);
@@ -339,7 +339,7 @@ test('acpChatDb.save and touchSession advance Antigravity updated_at ahead of ne
       ['claude-mid', 'agy-old'],
     );
 
-    acpChatDb.save(createNormalizedMessage({
+    sessionMessagesDb.save(createNormalizedMessage({
       id: 'msg-1', sessionId: 'agy-old', provider: 'antigravity', kind: 'text', role: 'user', content: 'follow up',
     }));
 
@@ -417,10 +417,10 @@ test('session lookups use julianday sorting, hide assistant bindings, and parame
       ['visible-session'],
     );
 
-    // acpChatDb.recordContextCleared defaults to antigravity and honors explicit provider.
-    acpChatDb.recordContextCleared('visible-session', 'native-1');
-    acpChatDb.recordContextCleared('visible-session', 'native-2', 'opencode');
-    const history = await acpChatDb.fetchHistory('visible-session');
+    // sessionMessagesDb.recordContextCleared defaults to antigravity and honors explicit provider.
+    sessionMessagesDb.recordContextCleared('visible-session', 'native-1');
+    sessionMessagesDb.recordContextCleared('visible-session', 'native-2', 'opencode');
+    const history = await sessionMessagesDb.fetchHistory('visible-session');
     assert.equal(history.messages[0]?.provider, 'antigravity');
     assert.equal(history.messages[1]?.provider, 'opencode');
   });

@@ -5,13 +5,13 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
-  acpChatDb,
   appConfigDb,
   closeConnection,
   getConnection,
   initializeDatabase,
   scheduledMessagesDb,
   sessionExtensionsDb,
+  sessionMessagesDb,
   sessionsDb,
   userDb,
 } from '@/modules/database/index.js';
@@ -78,9 +78,12 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     const before = snapshot();
     const names = new Set(before.map((row) => row.name));
     assert.ok(names.has('session_extensions'));
-    assert.ok(names.has('acp_chat_messages'));
-    assert.ok(names.has('idx_acp_chat_session'));
+    assert.ok(names.has('session_messages'));
+    assert.ok(names.has('idx_session_messages_session_seq'));
+    assert.ok(names.has('idx_session_messages_search'));
     assert.ok(names.has('agent_session_directory'));
+    assert.ok(!names.has('acp_chat_messages'));
+    assert.ok(!names.has('idx_acp_chat_session'));
     assert.ok(!names.has('acp_terminal_checkpoints'));
     assert.ok(!names.has('acp_context_usage'));
 
@@ -89,7 +92,7 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
   });
 });
 
-test('initializeDatabase migrates legacy acp_* tables and app_config window caches into session_extensions', async () => {
+test('initializeDatabase migrates legacy acp_* tables and app_config window caches into session_messages and session_extensions', async () => {
   await withIsolatedDatabase(async () => {
     const db = getConnection();
     const owner = Number(userDb.createUser('mig-user', 'hash').id);
@@ -103,6 +106,14 @@ test('initializeDatabase migrates legacy acp_* tables and app_config window cach
     // Simulate a pre-migration database state.
     db.exec(`
       DROP TABLE session_extensions;
+      DROP TABLE session_messages;
+      CREATE TABLE acp_chat_messages (
+        session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+        message_id TEXT NOT NULL,
+        message TEXT NOT NULL,
+        UNIQUE(session_id, message_id)
+      );
+      CREATE INDEX idx_acp_chat_session ON acp_chat_messages(session_id);
       CREATE TABLE acp_context_usage (
         session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
         used INTEGER NOT NULL,
@@ -115,6 +126,21 @@ test('initializeDatabase migrates legacy acp_* tables and app_config window cach
         digest TEXT NOT NULL
       );
     `);
+    db.prepare('INSERT INTO acp_chat_messages VALUES (?, ?, ?)').run(
+      'agy-1',
+      'm-1',
+      JSON.stringify({ id: 'm-1', sessionId: 'agy-1', provider: 'antigravity', kind: 'text', role: 'user', content: 'first', timestamp: '2026-01-01T00:00:01.000Z' }),
+    );
+    db.prepare('INSERT INTO acp_chat_messages VALUES (?, ?, ?)').run(
+      'agy-1',
+      'm-tool',
+      JSON.stringify({ id: 'm-tool', sessionId: 'agy-1', provider: 'antigravity', kind: 'tool_use', content: 'big diff', timestamp: '2026-01-01T00:00:02.000Z' }),
+    );
+    db.prepare('INSERT INTO acp_chat_messages VALUES (?, ?, ?)').run(
+      'agy-1',
+      'm-2',
+      JSON.stringify({ id: 'm-2', sessionId: 'agy-1', provider: 'antigravity', kind: 'text', role: 'assistant', content: 'second', timestamp: '2026-01-01T00:00:03.000Z' }),
+    );
     db.prepare('INSERT INTO acp_context_usage VALUES (?, ?, ?)').run('agy-1', 1200, 1000000);
     db.prepare('INSERT INTO acp_terminal_checkpoints VALUES (?, ?, ?, ?)').run('agy-1', 'native-agy', 4, 'deadbeef');
     appConfigDb.set('claude-window:claude-native-1', '1000000');
@@ -131,6 +157,8 @@ test('initializeDatabase migrates legacy acp_* tables and app_config window cach
         .map((row) => row.name),
     );
     assert.ok(tableNames.has('session_extensions'));
+    assert.ok(tableNames.has('session_messages'));
+    assert.ok(!tableNames.has('acp_chat_messages'));
     assert.ok(!tableNames.has('acp_context_usage'));
     assert.ok(!tableNames.has('acp_terminal_checkpoints'));
     assert.equal(appConfigDb.get('claude-window:claude-native-1'), null);
@@ -138,7 +166,25 @@ test('initializeDatabase migrates legacy acp_* tables and app_config window cach
     assert.equal(appConfigDb.get(JSON.stringify(['codex-window', 'codex-thread-1', 'gpt-5.4', 258400])), null);
     assert.equal(appConfigDb.get('unrelated_setting'), 'keep-me');
 
-    // Migrated values are readable via sessionExtensionsDb.
+    // Migrated messages preserve exact insertion order, extracted columns, and search filtering.
+    const history = await sessionMessagesDb.fetchHistory('agy-1');
+    assert.deepEqual(history.messages.map((m) => m.id), ['m-1', 'm-tool', 'm-2']);
+    assert.deepEqual(history.tokenUsage, { used: 1200, total: 1000000 });
+    const rawCols = db
+      .prepare('SELECT message_id, kind, role, created_at FROM session_messages WHERE session_id = ? ORDER BY id ASC')
+      .all('agy-1') as Array<{ message_id: string; kind: string; role: string | null; created_at: string }>;
+    assert.deepEqual(rawCols, [
+      { message_id: 'm-1', kind: 'text', role: 'user', created_at: '2026-01-01T00:00:01.000Z' },
+      { message_id: 'm-tool', kind: 'tool_use', role: null, created_at: '2026-01-01T00:00:02.000Z' },
+      { message_id: 'm-2', kind: 'text', role: 'assistant', created_at: '2026-01-01T00:00:03.000Z' },
+    ]);
+    const searchable: string[] = [];
+    for await (const row of sessionMessagesDb.searchMessages('agy-1', owner, () => false)) {
+      searchable.push(`${row.id}:${row.text}`);
+    }
+    assert.deepEqual(searchable, ['m-1:first', 'm-2:second']);
+
+    // Migrated extension values are readable via sessionExtensionsDb.
     assert.deepEqual(sessionExtensionsDb.readUsage('agy-1'), { used: 1200, total: 1000000 });
     assert.deepEqual(sessionExtensionsDb.getTerminalCheckpoint('agy-1'), {
       native_id: 'native-agy',
@@ -179,7 +225,7 @@ test('session_extensions follows session lifecycle across fork, dedup replacemen
     sessionsDb.assignProviderSessionId('agy-src', 'agy-native-src');
     sessionExtensionsDb.saveUsage('agy-src', 500, 1000000);
     sessionExtensionsDb.startTerminalCheckpoint('agy-src', 'agy-native-src', 2, 'abc123');
-    acpChatDb.save({
+    sessionMessagesDb.save({
       provider: 'antigravity',
       id: 'm1',
       sessionId: 'agy-src',
