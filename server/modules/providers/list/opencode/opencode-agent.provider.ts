@@ -1,6 +1,6 @@
 import type { OpenCodeClient, SessionInfo, ModelRef } from '@opencode/client';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
 import { AppError } from '@/shared/utils.js';
 
 import { withOpenCodeDb } from './opencode-db.provider.js';
@@ -38,31 +38,46 @@ function initialAgent(mode: unknown, explicit: boolean, configured: string): str
   return explicit ? nonPlanDefault(configured) : configured;
 }
 
-function resumedAgent(existing: SessionInfo, mode: unknown, explicit: boolean, configured: string): string {
+function resumedAgent(
+  existing: SessionInfo,
+  mode: unknown,
+  explicit: boolean,
+  configured: string,
+  savedPreviousAgent: string | null,
+): string {
   if (!explicit) return existing.agent ?? configured;
   if (mode === 'plan') return 'plan';
   if (existing.agent !== 'plan') return existing.agent ?? configured;
-  const previous = existing.metadata?.cloudcliPreviousAgent;
-  if (typeof previous === 'string' && previous !== 'plan') return previous;
+  const previous = savedPreviousAgent
+    ?? (typeof existing.metadata?.cloudcliPreviousAgent === 'string' ? existing.metadata.cloudcliPreviousAgent : null);
+  if (previous && previous !== 'plan') return previous;
   return nonPlanDefault(configured);
 }
 
-async function switchAgent(client: OpenCodeClient, existing: SessionInfo, agent: string,
-  previousAgent: string, explicit: boolean, signal: AbortSignal): Promise<void> {
+async function switchAgent(
+  client: OpenCodeClient,
+  existing: SessionInfo,
+  agent: string,
+  previousAgent: string,
+  explicit: boolean,
+  appSessionId: string | null,
+  signal: AbortSignal,
+): Promise<void> {
   if (agent !== existing.agent) {
     if (agent === 'plan') {
-      await client.session.update({ sessionID: existing.id, metadata: {
-        ...existing.metadata, cloudcliPreviousAgent: previousAgent,
-      } }, { signal });
+      sessionExtensionsDb.setPreviousAgent(existing.id, previousAgent, {
+        provider: 'opencode',
+        appSessionId,
+      });
     }
     await client.session.switchAgent({ sessionID: existing.id, agent }, { signal });
   }
-  // Keep recovery metadata until the native switch succeeds. If only this
-  // cleanup fails, an explicit retry can clear it without switching again.
-  if (explicit && agent !== 'plan' && existing.metadata?.cloudcliPreviousAgent != null) {
-    await client.session.update({ sessionID: existing.id, metadata: {
-      ...existing.metadata, cloudcliPreviousAgent: null,
-    } }, { signal });
+  // Keep recovery metadata until the native switch succeeds.
+  if (explicit && agent !== 'plan') {
+    sessionExtensionsDb.setPreviousAgent(existing.id, null, {
+      provider: 'opencode',
+      appSessionId,
+    });
   }
 }
 
@@ -78,22 +93,40 @@ export async function prepareOpenCodeSession(client: OpenCodeClient, input: {
 }, signal: AbortSignal): Promise<SessionInfo> {
   const configured = await defaultAgent(client, input.directory, signal);
   if (!input.sessionID) {
-    return client.session.create({
+    const created = await client.session.create({
       location: { directory: input.directory },
       agent: initialAgent(input.permissionMode, input.permissionModeExplicit, configured),
       model: input.model,
-      metadata: {
-        ...(input.appSessionId ? { cloudcliSessionId: input.appSessionId } : {}),
-        ...(input.permissionMode === 'plan' ? { cloudcliPreviousAgent: nonPlanDefault(configured) } : {}),
-      },
+      metadata: input.appSessionId ? { cloudcliSessionId: input.appSessionId } : {},
     }, { signal });
+    if (input.permissionMode === 'plan') {
+      sessionExtensionsDb.setPreviousAgent(created.id, nonPlanDefault(configured), {
+        provider: 'opencode',
+        appSessionId: input.appSessionId,
+      });
+    }
+    return created;
   }
   const existing = await client.session.get({ sessionID: input.sessionID }, { signal });
+  const savedPreviousAgent = sessionExtensionsDb.getPreviousAgent(existing.id, {
+    provider: 'opencode',
+    appSessionId: input.appSessionId,
+  });
   // Earlier assistant sessions used a private agent. Resume them under the user's native agent.
   const nativeAgent = (name: string) => input.assistantSession && name === 'cloudcli-assistant'
     ? nonPlanDefault(configured) : name;
-  const agent = nativeAgent(resumedAgent(existing, input.permissionMode, input.permissionModeExplicit, configured));
-  await switchAgent(client, existing, agent, nativeAgent(existing.agent ?? configured), input.permissionModeExplicit, signal);
+  const agent = nativeAgent(
+    resumedAgent(existing, input.permissionMode, input.permissionModeExplicit, configured, savedPreviousAgent),
+  );
+  await switchAgent(
+    client,
+    existing,
+    agent,
+    nativeAgent(existing.agent ?? configured),
+    input.permissionModeExplicit,
+    input.appSessionId,
+    signal,
+  );
   if (input.model) {
     const sameModel = input.model.providerID === existing.model?.providerID && input.model.id === existing.model.id;
     const model = sameModel && input.model.variant === undefined && existing.model?.variant

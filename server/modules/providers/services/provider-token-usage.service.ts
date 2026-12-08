@@ -6,7 +6,7 @@ import path from 'node:path';
 import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import { openOpenCodeDbReadonly } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
-import { acpChatDb, appConfigDb, sessionsDb } from '@/modules/database/index.js';
+import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { AppError, getOpenCodeDatabasePath, readCodexContextUsage } from '@/shared/utils.js';
 
@@ -27,7 +27,7 @@ type ProviderTokenUsageServiceDependencies = {
   readTextFile: (filePath: string) => Promise<string>;
   readTextFileTail: (filePath: string, maxBytes: number) => Promise<FileTail>;
   getClaudeContextWindow: () => string | undefined;
-  getReportedClaudeContextWindow: (providerSessionId: string) => number | undefined;
+  getReportedClaudeContextWindow: (providerSessionId: string, appSessionId?: string | null) => number | undefined;
   isProviderSessionSuperseded: (providerSessionId: string, provider: string) => boolean;
   /** Whether the session has earlier parts its context was cleared off. */
   hasClearedContext: (sessionId: string) => boolean;
@@ -89,7 +89,8 @@ const defaultDependencies: ProviderTokenUsageServiceDependencies = {
     }
   },
   getClaudeContextWindow: () => process.env.CONTEXT_WINDOW,
-  getReportedClaudeContextWindow: (providerSessionId) => getReportedClaudeContextWindow(providerSessionId),
+  getReportedClaudeContextWindow: (providerSessionId, appSessionId) =>
+    getReportedClaudeContextWindow(providerSessionId, appSessionId),
   isProviderSessionSuperseded: (providerSessionId, provider) =>
     sessionsDb.isProviderSessionSuperseded(providerSessionId, provider),
   hasClearedContext: (sessionId) => sessionsDb.getClearedContextSegments(sessionId).length > 0,
@@ -109,24 +110,27 @@ const reportedClaudeContextWindows = new Map<string, number>();
 
 /** One number per session; the cap only bounds a long-lived server's memory. */
 const MAX_REPORTED_CLAUDE_CONTEXT_WINDOWS = 1000;
-const CLAUDE_WINDOW_CONFIG_PREFIX = 'claude-window:';
-/** Matches `codex-window.provider.ts` so persisted `claude-window:*` entries in `app_config` stay bounded. */
-const MAX_CLAUDE_WINDOW_ENTRIES = 500;
 
 /**
  * Used by the Claude runtime provider to record the window the SDK reported for
  * a session's turn. Non-positive or non-numeric values are ignored so a build
  * that reports no window never overwrites one that did.
  */
-export function rememberClaudeContextWindow(providerSessionId: string, contextWindow: number): void {
+export function rememberClaudeContextWindow(
+  providerSessionId: string,
+  contextWindow: number,
+  appSessionId?: string | null,
+): void {
   if (!providerSessionId || !Number.isFinite(contextWindow) || contextWindow <= 0) {
     return;
   }
 
   if (reportedClaudeContextWindows.get(providerSessionId) === contextWindow) return;
   try {
-    appConfigDb.set(`${CLAUDE_WINDOW_CONFIG_PREFIX}${providerSessionId}`, String(contextWindow));
-    appConfigDb.prunePrefix(CLAUDE_WINDOW_CONFIG_PREFIX, MAX_CLAUDE_WINDOW_ENTRIES);
+    sessionExtensionsDb.setContextWindow(providerSessionId, contextWindow, {
+      provider: 'claude',
+      appSessionId,
+    });
   } catch (error) {
     console.warn('[Claude] Could not save the session context window:', error);
   }
@@ -146,11 +150,17 @@ export function rememberClaudeContextWindow(providerSessionId: string, contextWi
  * session last reported), the Claude history reader, and this service's usage
  * lookup. Returns undefined when no run has reported a window for the session.
  */
-export function getReportedClaudeContextWindow(providerSessionId: string | null | undefined): number | undefined {
-  if (!providerSessionId) return undefined;
-  const window = reportedClaudeContextWindows.get(providerSessionId)
-    ?? Number(appConfigDb.get(`${CLAUDE_WINDOW_CONFIG_PREFIX}${providerSessionId}`));
-  return window > 0 ? window : undefined;
+export function getReportedClaudeContextWindow(
+  providerSessionId: string | null | undefined,
+  appSessionId?: string | null,
+): number | undefined {
+  if (!providerSessionId && !appSessionId) return undefined;
+  const cached = providerSessionId ? reportedClaudeContextWindows.get(providerSessionId) : undefined;
+  if (cached && cached > 0) return cached;
+  return sessionExtensionsDb.getContextWindow(providerSessionId ?? appSessionId ?? '', {
+    provider: 'claude',
+    appSessionId,
+  });
 }
 
 function readUsageNumber(value: unknown): number {
@@ -191,7 +201,12 @@ async function findCodexSessionFile(
 }
 
 /** Newest `token_count` snapshot in the given JSONL text, or null when it has none. */
-async function findCodexTokenUsage(fileContent: string, thread: string, complete: boolean): Promise<TokenUsageResult | null> {
+async function findCodexTokenUsage(
+  fileContent: string,
+  thread: string,
+  complete: boolean,
+  appSessionId?: string | null,
+): Promise<TokenUsageResult | null> {
   const lines = fileContent.trim().split('\n');
 
   let info: AnyRecord | undefined;
@@ -202,7 +217,10 @@ async function findCodexTokenUsage(fileContent: string, thread: string, complete
         info = entry.payload.info ?? undefined;
       }
       if (info && entry.type === 'turn_context') {
-        return readCodexContextUsage(info, await historicalCodexWindow(thread, entry.payload.model, entry.payload.cwd, info));
+        return readCodexContextUsage(
+          info,
+          await historicalCodexWindow(thread, entry.payload.model, entry.payload.cwd, info, appSessionId),
+        );
       }
       if (info && entry.type === 'event_msg' && entry.payload?.type === 'task_started') break;
     } catch { /* Skip partial JSONL rows. */ }
@@ -323,13 +341,17 @@ function claudeEntriesHaveUsage(entries: AnyRecord[]): boolean {
   return entries.some((entry) => entry?.type === 'assistant' && entry.message?.usage);
 }
 
-async function readOpenCodeTokenUsage(databasePath: string, providerSessionId: string): Promise<TokenUsageResult> {
+async function readOpenCodeTokenUsage(
+  databasePath: string,
+  providerSessionId: string,
+  appSessionId?: string | null,
+): Promise<TokenUsageResult> {
   const database = openOpenCodeDbReadonly(databasePath);
   if (!database) {
     throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
   }
   try {
-    const usage = await readOpenCodeHistoryUsage(database, providerSessionId);
+    const usage = await readOpenCodeHistoryUsage(database, providerSessionId, appSessionId);
     if (!usage) {
       throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
     }
@@ -389,7 +411,7 @@ export function createProviderTokenUsageService(
       const providerSessionId = session.provider_session_id || sessionId;
 
       if (session.provider === 'antigravity') {
-        return acpChatDb.readUsage(sessionId) ?? { used: 0, contextUnavailable: true };
+        return sessionExtensionsDb.readUsage(sessionId) ?? { used: 0, contextUnavailable: true };
       }
 
       if (session.provider === 'cursor') {
@@ -414,7 +436,7 @@ export function createProviderTokenUsageService(
           });
         }
 
-        return readOpenCodeTokenUsage(databasePath, providerSessionId);
+        return readOpenCodeTokenUsage(databasePath, providerSessionId, session.session_id);
       }
 
       if (session.provider === 'codex') {
@@ -435,15 +457,19 @@ export function createProviderTokenUsageService(
         }
 
         const tail = await dependencies.readTextFileTail(sessionFilePath, TOKEN_USAGE_TAIL_BYTES);
-        const tailUsage = await findCodexTokenUsage(tail.content, providerSessionId, tail.isComplete);
+        const tailUsage = await findCodexTokenUsage(tail.content, providerSessionId, tail.isComplete, session.session_id);
         if (tailUsage || tail.isComplete) {
           return tailUsage ?? emptyCodexTokenUsage();
         }
 
         // A tail this large with no token_count row is pathological, but the
         // whole file is still authoritative when it happens.
-        return await findCodexTokenUsage(await dependencies.readTextFile(sessionFilePath), providerSessionId, true)
-          ?? emptyCodexTokenUsage();
+        return await findCodexTokenUsage(
+          await dependencies.readTextFile(sessionFilePath),
+          providerSessionId,
+          true,
+          session.session_id,
+        ) ?? emptyCodexTokenUsage();
       }
 
       let sessionFilePath = session.jsonl_path;
@@ -488,7 +514,7 @@ export function createProviderTokenUsageService(
       return summarizeClaudeTokenUsage(
         entries,
         dependencies.getClaudeContextWindow(),
-        dependencies.getReportedClaudeContextWindow(providerSessionId),
+        dependencies.getReportedClaudeContextWindow(providerSessionId, session.session_id),
       );
     },
   };

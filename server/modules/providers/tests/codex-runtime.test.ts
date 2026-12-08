@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import { appConfigDb } from '@/modules/database/index.js';
+import { sessionExtensionsDb } from '@/modules/database/index.js';
 import { CodexAssistantHost } from '@/modules/providers/list/codex/codex-assistant.provider.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { CodexRpcConnection } from '@/modules/providers/list/codex/codex-rpc.connection.js';
@@ -12,7 +12,7 @@ import type { AnyRecord, ProviderRuntimeContext } from '@/shared/types.js';
 
 function fixture(t: TestContext, script?: (rpc: ReturnType<typeof fakeConnection>) => void, resumed = false) {
   const rpc = fakeConnection(script);
-  t.mock.method(appConfigDb, 'set', () => {});
+  t.mock.method(sessionExtensionsDb, 'setContextWindowMeta', () => false);
   t.mock.method(codexAppServer, 'connect', async () => rpc as any);
   const messages: AnyRecord[] = [];
   const context: ProviderRuntimeContext = {
@@ -402,7 +402,7 @@ test('starting a new turn recovers cleanly when the previous run is failing and 
     firstRpc.close();
   };
   const secondRpc = fakeConnection();
-  t.mock.method(appConfigDb, 'set', () => {});
+  t.mock.method(sessionExtensionsDb, 'setContextWindowMeta', () => false);
   t.mock.method(codexAppServer, 'connect', async () => (++connectCount === 1 ? firstRpc : secondRpc) as any);
   const context: ProviderRuntimeContext = {
     resolveProviderSessionId: () => null,

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after, before, mock } from 'node:test';
 
-import { appConfigDb } from '@/modules/database/index.js';
+import { sessionExtensionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
 import { queryClaudeSDK } from '@/modules/providers/list/claude/claude-runtime.provider.js';
@@ -19,10 +19,13 @@ import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.j
  * runs that report no window.
  */
 
-const settings = new Map<string, string>();
+const windows = new Map<string, number>();
 before(() => {
-  mock.method(appConfigDb, 'get', (key: string) => settings.get(key) ?? null);
-  mock.method(appConfigDb, 'set', (key: string, value: string) => settings.set(key, value));
+  mock.method(sessionExtensionsDb, 'getContextWindow', (id: string) => windows.get(id));
+  mock.method(sessionExtensionsDb, 'setContextWindow', (id: string, value: number) => {
+    windows.set(id, value);
+    return true;
+  });
 });
 after(() => mock.restoreAll());
 

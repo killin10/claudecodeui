@@ -1162,7 +1162,7 @@ async function queryClaudeSDK(
   // starts from the one its last run reported), the model the main thread's
   // assistant rows name, and the budget last published — re-sent with the
   // right total when the turn's `result` is the first to state the window.
-  let reportedContextWindow: number | null = getReportedClaudeContextWindow(providerSessionId) ?? null;
+  let reportedContextWindow: number | null = getReportedClaudeContextWindow(providerSessionId, sessionKey()) ?? null;
   let mainThreadModel: string | null = null;
   let lastSentTokenBudget: TokenBudget | null = null;
 
@@ -1651,7 +1651,7 @@ async function queryClaudeSDK(
       const contextWindowChanged = Boolean(turnContextWindow) && turnContextWindow !== reportedContextWindow;
       if (turnContextWindow) {
         reportedContextWindow = turnContextWindow;
-        rememberClaudeContextWindow(message.session_id || capturedSessionId, turnContextWindow);
+        rememberClaudeContextWindow(message.session_id || capturedSessionId, turnContextWindow, sessionKey());
         if (contextWindowChanged && sessionKey()) {
           // A history page cached before this turn ended carries the old total.
           sessionHistoryCache.invalidate(sessionKey());

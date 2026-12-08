@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { acpChatDb, closeConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
+import { acpChatDb, closeConnection, initializeDatabase, sessionExtensionsDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import { prepareAntigravityTerminal, recoverAntigravityTerminal } from '@/modules/providers/list/antigravity/antigravity-terminal.provider.js';
 
 test('terminal handoff retains its checkpoint after a failed replay and imports identical consecutive prompts once', {
@@ -47,10 +47,10 @@ lines.on('line', line => {
     await assert.rejects(recoverAntigravityTerminal(id, launch), /Disconnect/);
     await writeFile(history, JSON.stringify(['diverged']));
     await assert.rejects(handoff.finish(), /transcript changed/);
-    assert.ok(acpChatDb.terminalCheckpoint(id));
+    assert.ok(sessionExtensionsDb.getTerminalCheckpoint(id));
     await writeFile(history, JSON.stringify(['old', 'same', 'same']));
     await Promise.all([recoverAntigravityTerminal(id, launch), recoverAntigravityTerminal(id, launch)]);
-    assert.equal(acpChatDb.terminalCheckpoint(id), undefined);
+    assert.equal(sessionExtensionsDb.getTerminalCheckpoint(id), undefined);
     assert.deepEqual((await acpChatDb.fetchHistory(id)).messages.map(row => row.content), ['same', 'same']);
     sessionsDb.createAppSession('empty', 'antigravity', dir);
     sessionsDb.assignOwner('empty', Number(owner));
@@ -127,7 +127,7 @@ lines.on('line', line => {
       { content: { text: 'after-reorder', type: 'text' }, sessionUpdate: 'user_message_chunk' },
     ])).digest('hex');
     assert.notEqual(legacyHash, canonicalHash);
-    acpChatDb.startTerminal(id, 'native-canonical', legacySdkEvents.length, legacyHash);
+    sessionExtensionsDb.startTerminalCheckpoint(id, 'native-canonical', legacySdkEvents.length, legacyHash);
     await writeFile(history, JSON.stringify([
       ...legacySdkEvents,
       { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'from-legacy-checkpoint' } },

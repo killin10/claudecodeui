@@ -14,10 +14,6 @@ import { getConnection } from '@/modules/database/connection.js';
 // Queries
 // ---------------------------------------------------------------------------
 
-function escapeLikePrefix(prefix: string): string {
-  return prefix.replace(/[\\%_]/g, '\\$&');
-}
-
 export const appConfigDb = {
   /** Returns the stored value for a config key, or null if missing. */
   get(key: string): string | null {
@@ -33,26 +29,12 @@ export const appConfigDb = {
     }
   },
 
-  /**
-   * Inserts or replaces a config key. Using `INSERT OR REPLACE` advances `rowid`
-   * and `created_at` on updates without altering table schema, so `prunePrefix`
-   * retains recently updated keys instead of evicting hot entries as oldest.
-   */
+  /** Inserts or updates a config key (upsert). */
   set(key: string, value: string): void {
     const db = getConnection();
-    db.prepare('INSERT OR REPLACE INTO app_config (key, value) VALUES (?, ?)').run(key, value);
-  },
-
-  /** Retains only the newest `maxKeep` entries matching `prefix` so ephemeral caches stay bounded. */
-  prunePrefix(prefix: string, maxKeep: number): void {
-    const db = getConnection();
-    const pattern = `${escapeLikePrefix(prefix)}%`;
-    const keep = Math.max(0, Math.floor(maxKeep));
     db.prepare(
-      `DELETE FROM app_config WHERE key LIKE ? ESCAPE '\\' AND rowid NOT IN (
-         SELECT rowid FROM app_config WHERE key LIKE ? ESCAPE '\\' ORDER BY rowid DESC LIMIT ?
-       )`
-    ).run(pattern, pattern, keep);
+      'INSERT INTO app_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).run(key, value);
   },
 
   /**

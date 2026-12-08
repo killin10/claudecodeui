@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import type { OpenCodeClient } from '@opencode/client';
 
+import { closeConnection, initializeDatabase, sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
 import type { ProviderPermissionDecision, ProviderRuntimeContext } from '@/shared/types.js';
 
 /**
@@ -83,9 +84,13 @@ before(async () => {
   setEnv('HOME', tempRoot);
   setEnv('USERPROFILE', tempRoot);
   setEnv('OPENCODE_SERVER_PASSWORD', undefined);
+  setEnv('DATABASE_PATH', path.join(tempRoot, 'cloudcli.db'));
+  closeConnection();
+  await initializeDatabase();
 });
 
 after(async () => {
+  closeConnection();
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) {
       delete process.env[name];
@@ -120,6 +125,7 @@ type TurnOptions = {
   scenario: Record<string, unknown>;
   appSessionId?: string;
   resumeSessionId?: string | null;
+  preserveExtensions?: boolean;
   command?: string;
   permissionMode?: string;
   permissionModeExplicit?: boolean;
@@ -136,6 +142,17 @@ async function runTurn(options: TurnOptions) {
   setEnv('FAKE_OPENCODE_SCENARIO', JSON.stringify(options.scenario));
   setEnv('FAKE_OPENCODE_LOG', logPath);
 
+  const appSessionId = options.appSessionId ?? 'app-session';
+  if (!sessionsDb.getSessionById(appSessionId)) {
+    sessionsDb.createAppSession(appSessionId, 'opencode', projectDir);
+  }
+  if (!options.preserveExtensions) {
+    sessionExtensionsDb.clearContextState(appSessionId);
+  }
+  if (options.resumeSessionId) {
+    sessionsDb.assignProviderSessionId(appSessionId, options.resumeSessionId);
+  }
+
   const frames: Frame[] = [];
   const writer = {
     userId: null,
@@ -150,6 +167,7 @@ async function runTurn(options: TurnOptions) {
     },
     setSessionId(sessionId: string) {
       this.sessionId = sessionId;
+      sessionsDb.assignProviderSessionId(appSessionId, sessionId);
     },
   };
   const context: ProviderRuntimeContext = {
@@ -160,7 +178,6 @@ async function runTurn(options: TurnOptions) {
     isProviderInstalled: async () => options.installed ?? true,
   };
 
-  const appSessionId = options.appSessionId ?? 'app-session';
   const running = opencodeRuntime.run(options.command ?? 'Hi', {
     sessionId: appSessionId,
     cwd: projectDir,
@@ -237,8 +254,8 @@ test('a turn records project model limits even when the nonempty catalog still r
     })),
   } });
   assert.equal(turn.error, null);
-  const update = turn.requests.find((entry) => entry.method === 'PATCH' && entry.body.metadata?.cloudcliModelInputWindows);
-  assert.deepEqual(update?.body.metadata.cloudcliModelInputWindows, {
+  assert.ok(!turn.requests.some((entry) => entry.method === 'PATCH' && entry.body?.metadata?.cloudcliModelInputWindows));
+  assert.deepEqual(sessionExtensionsDb.getContextWindowMeta('app-session'), {
     'zhipu/glm': 300_000, 'other/glm': 400_000, 'openai/astra': 272_000,
   });
 });
@@ -249,6 +266,7 @@ test('an unconfirmed plugin catalog does not overwrite session windows or block 
   } });
   assert.equal(turn.error, null);
   assert.ok(!turn.requests.some((entry) => entry.body?.metadata?.cloudcliModelInputWindows));
+  assert.equal(sessionExtensionsDb.getContextWindowMeta('app-session'), undefined);
   assert.equal(turn.requests.filter((entry) => entry.path.endsWith('/prompt')).length, 1);
 });
 
@@ -591,7 +609,8 @@ test('plan mode prompts the plan agent', async () => {
   const turn = await runTurn({ permissionMode: 'plan', scenario: { defaultAgent: 'review', steps: [{ type: 'text', text: 'a plan' }] } });
 
   assert.equal(findRequest(turn.requests, 'POST', /^\/api\/session$/)?.body.agent, 'plan');
-  assert.equal(findRequest(turn.requests, 'POST', /^\/api\/session$/)?.body.metadata.cloudcliPreviousAgent, 'review');
+  assert.equal(findRequest(turn.requests, 'POST', /^\/api\/session$/)?.body.metadata?.cloudcliPreviousAgent, undefined);
+  assert.equal(sessionExtensionsDb.getPreviousAgent('app-session'), 'review');
 });
 
 test('normal mode uses the configured V2 default agent', async () => {
@@ -1047,31 +1066,36 @@ test('new sessions distinguish explicit normal mode from the configured plan def
   });
 });
 
-for (const failure of ['agentSwitchFailures', 'metadataUpdateFailures']) {
-  test(`leaving plan preserves recovery state across ${failure} and retry`, async () => {
-    await withNativeClient({ [failure]: 1, sessions: {
-      ses_plan: { agent: 'plan', metadata: { cloudcliPreviousAgent: 'reviewer', unrelated: 'keep' } },
-    } }, async (client) => {
-      const input = { sessionID: 'ses_plan', appSessionId: 'app', directory: projectDir,
-        permissionMode: 'default', permissionModeExplicit: true };
-      await assert.rejects(prepareOpenCodeSession(client, input, AbortSignal.timeout(5000)));
-      const failed = await client.session.get({ sessionID: 'ses_plan' });
-      assert.equal(failed.agent, failure === 'agentSwitchFailures' ? 'plan' : 'reviewer');
-      assert.equal(failed.metadata?.cloudcliPreviousAgent, 'reviewer');
-      await prepareOpenCodeSession(client, input, AbortSignal.timeout(5000));
-      const resumed = await client.session.get({ sessionID: 'ses_plan' });
-      assert.equal(resumed.agent, 'reviewer');
-      assert.equal(resumed.metadata?.cloudcliPreviousAgent, null);
-      assert.equal(resumed.metadata?.unrelated, 'keep');
-    });
+test('leaving plan preserves recovery state across agentSwitchFailures and retry without mutating OpenCode metadata', async () => {
+  const appId = 'app-plan-retry';
+  sessionsDb.createAppSession(appId, 'opencode', projectDir);
+  sessionsDb.assignProviderSessionId(appId, 'ses_plan');
+  sessionExtensionsDb.setPreviousAgent(appId, 'reviewer', { provider: 'opencode', appSessionId: appId });
+  await withNativeClient({ agentSwitchFailures: 1, sessions: {
+    ses_plan: { agent: 'plan', metadata: { unrelated: 'keep' } },
+  } }, async (client) => {
+    const input = { sessionID: 'ses_plan', appSessionId: appId, directory: projectDir,
+      permissionMode: 'default', permissionModeExplicit: true };
+    await assert.rejects(prepareOpenCodeSession(client, input, AbortSignal.timeout(5000)));
+    const failed = await client.session.get({ sessionID: 'ses_plan' });
+    assert.equal(failed.agent, 'plan');
+    assert.equal(sessionExtensionsDb.getPreviousAgent(appId), 'reviewer');
+    await prepareOpenCodeSession(client, input, AbortSignal.timeout(5000));
+    const resumed = await client.session.get({ sessionID: 'ses_plan' });
+    assert.equal(resumed.agent, 'reviewer');
+    assert.equal(sessionExtensionsDb.getPreviousAgent(appId), null);
+    assert.equal(resumed.metadata?.unrelated, 'keep');
   });
-}
+});
 
 test('legacy assistant resumes the configured native agent, including after a plan turn', async () => {
+  const appId = 'app-legacy-assistant';
+  sessionsDb.createAppSession(appId, 'opencode', projectDir);
+  sessionsDb.assignProviderSessionId(appId, 'ses_legacy');
   await withNativeClient({ defaultAgent: 'reviewer', sessions: {
     ses_legacy: { agent: 'cloudcli-assistant' },
   } }, async (client) => {
-    const input = { sessionID: 'ses_legacy', appSessionId: 'app', directory: projectDir,
+    const input = { sessionID: 'ses_legacy', appSessionId: appId, directory: projectDir,
       permissionMode: 'default', permissionModeExplicit: true, assistantSession: true };
     for (const [mode, agent] of [['default', 'reviewer'], ['plan', 'plan'], ['default', 'reviewer']]) {
       await prepareOpenCodeSession(client, { ...input, permissionMode: mode }, AbortSignal.timeout(5000));
@@ -1135,38 +1159,69 @@ test('a native plan session is preserved on passive resume', async () => {
 });
 
 test('leaving a CloudCLI plan restores the saved agent instead of the current default', async () => {
+  const appId = 'app-leave-plan';
+  sessionsDb.createAppSession(appId, 'opencode', projectDir);
+  sessionsDb.assignProviderSessionId(appId, 'ses_plan');
+  sessionExtensionsDb.setPreviousAgent(appId, 'reviewer', { provider: 'opencode', appSessionId: appId });
   const turn = await runTurn({
+    appSessionId: appId,
+    preserveExtensions: true,
     resumeSessionId: 'ses_plan', permissionMode: 'default', permissionModeExplicit: true,
     scenario: {
       defaultAgent: 'build',
-      sessions: { ses_plan: { agent: 'plan', metadata: { cloudcliPreviousAgent: 'reviewer' } } },
+      sessions: { ses_plan: { agent: 'plan' } },
       steps: [],
     },
   });
   assert.equal(turn.error, null);
   assert.equal(findRequest(turn.requests, 'POST', /\/agent$/)?.body.agent, 'reviewer');
-  assert.equal(findRequest(turn.requests, 'PATCH', /\/ses_plan$/)?.body.metadata.cloudcliPreviousAgent, null);
+  assert.equal(findRequest(turn.requests, 'PATCH', /\/ses_plan$/), undefined);
+  assert.equal(sessionExtensionsDb.getPreviousAgent(appId), null);
+});
+
+test('leaving a legacy OpenCode plan still reads metadata.cloudcliPreviousAgent read-only without patching OpenCode', async () => {
+  const turn = await runTurn({
+    appSessionId: 'app-legacy-plan',
+    resumeSessionId: 'ses_legacy_plan', permissionMode: 'default', permissionModeExplicit: true,
+    scenario: {
+      defaultAgent: 'build',
+      sessions: { ses_legacy_plan: { agent: 'plan', metadata: { cloudcliPreviousAgent: 'reviewer' } } },
+      steps: [],
+    },
+  });
+  assert.equal(turn.error, null);
+  assert.equal(findRequest(turn.requests, 'POST', /\/agent$/)?.body.agent, 'reviewer');
+  assert.equal(findRequest(turn.requests, 'PATCH', /\/ses_legacy_plan$/), undefined);
 });
 
 test('passive resume preserves plan metadata and ignores stale local plan selections', async () => {
   for (const agent of ['plan', 'reviewer']) {
+    const appId = `app-passive-${agent}`;
+    sessionsDb.createAppSession(appId, 'opencode', projectDir);
+    sessionsDb.assignProviderSessionId(appId, `ses_passive_${agent}`);
+    sessionExtensionsDb.setPreviousAgent(appId, 'reviewer', { provider: 'opencode', appSessionId: appId });
     const turn = await runTurn({
-      resumeSessionId: 'ses_passive', permissionMode: agent === 'plan' ? 'default' : 'plan',
-      scenario: { sessions: { ses_passive: { agent, metadata: { cloudcliPreviousAgent: 'reviewer' } } }, steps: [] },
+      appSessionId: appId,
+      preserveExtensions: true,
+      resumeSessionId: `ses_passive_${agent}`, permissionMode: agent === 'plan' ? 'default' : 'plan',
+      scenario: { sessions: { [`ses_passive_${agent}`]: { agent } }, steps: [] },
     });
     assert.equal(turn.error, null);
     assert.equal(findRequest(turn.requests, 'POST', /\/agent$/), undefined);
+    assert.equal(sessionExtensionsDb.getPreviousAgent(appId), 'reviewer');
   }
 });
 
 test('explicitly entering plan remembers the native custom agent', async () => {
   const turn = await runTurn({
+    appSessionId: 'app-enter-plan',
     resumeSessionId: 'ses_review', permissionMode: 'plan', permissionModeExplicit: true,
     scenario: { sessions: { ses_review: { agent: 'reviewer' } }, steps: [] },
   });
   assert.equal(turn.error, null);
   assert.equal(findRequest(turn.requests, 'POST', /\/agent$/)?.body.agent, 'plan');
-  assert.equal(findRequest(turn.requests, 'PATCH', /\/ses_review$/)?.body.metadata.cloudcliPreviousAgent, 'reviewer');
+  assert.equal(findRequest(turn.requests, 'PATCH', /\/ses_review$/), undefined);
+  assert.equal(sessionExtensionsDb.getPreviousAgent('app-enter-plan'), 'reviewer');
 });
 
 for (const configured of ['reviewer', 'plan']) {

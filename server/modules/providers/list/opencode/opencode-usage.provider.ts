@@ -1,6 +1,7 @@
 import type { OpenCodeClient } from '@opencode/client';
 import type Database from 'better-sqlite3';
 
+import { sessionExtensionsDb } from '@/modules/database/index.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { readJsonRecord } from '@/shared/utils.js';
 
@@ -14,7 +15,7 @@ const usageOf = (tokens: AnyRecord) => {
 };
 
 /** Used by OpenCode live events, history and the token endpoint; one request is not the cumulative bill. */
-function readUsageSnapshot(db: Database.Database, sessionId: string) {
+function readUsageSnapshot(db: Database.Database, sessionId: string, appSessionId?: string | null) {
   const row = db.prepare('SELECT * FROM session_v2 WHERE id = ?').get(sessionId) as AnyRecord | undefined;
   if (!row) return undefined;
   const latest = db.prepare(`
@@ -28,7 +29,10 @@ function readUsageSnapshot(db: Database.Database, sessionId: string) {
   // Until the next model request measures it, explicitly report unavailable.
   const contextUnavailable = !message || latest?.type === 'compaction';
   const model = message?.model ?? readJsonRecord(row.model);
-  const limits = readJsonRecord(row.metadata)?.cloudcliModelInputWindows;
+  // Prefer CloudCLI's own session_extensions; fall back read-only to legacy OpenCode metadata for older sessions.
+  const limits =
+    sessionExtensionsDb.getContextWindowMeta(sessionId, { provider: 'opencode', appSessionId })
+    ?? readJsonRecord(row.metadata)?.cloudcliModelInputWindows;
   const modelKey = model?.providerID && model?.id ? `${model.providerID}/${model.id}` : undefined;
   const total = modelKey ? limits?.[modelKey] : undefined;
   const cumulative = usageOf({
@@ -45,8 +49,13 @@ function readUsageSnapshot(db: Database.Database, sessionId: string) {
 }
 
 /** Read usage for live events or message pages without delaying chat for model discovery. */
-export function readOpenCodeUsage(db: Database.Database, sessionId: string, forHistory = false) {
-  const snapshot = readUsageSnapshot(db, sessionId);
+export function readOpenCodeUsage(
+  db: Database.Database,
+  sessionId: string,
+  forHistory = false,
+  appSessionId?: string | null,
+) {
+  const snapshot = readUsageSnapshot(db, sessionId, appSessionId);
   if (!forHistory || !snapshot?.modelKey || !snapshot.directory) return snapshot?.usage;
   const window = openCodeModels.getCachedContextWindow(snapshot.directory, snapshot.modelKey);
   // The separate token-usage request resolves a cold catalog. Omit partial
@@ -54,18 +63,30 @@ export function readOpenCodeUsage(db: Database.Database, sessionId: string, forH
   return window ? { ...snapshot.usage, total: window } : undefined;
 }
 
-/** The turn runtime records configured windows for live events and offline history. */
-export async function recordOpenCodeContextWindows(client: OpenCodeClient, sessionID: string, directory: string, signal: AbortSignal): Promise<void> {
+/** The turn runtime records configured windows in CloudCLI's session_extensions for live events and offline history. */
+export async function recordOpenCodeContextWindows(
+  client: OpenCodeClient,
+  sessionID: string,
+  directory: string,
+  signal: AbortSignal,
+  appSessionId?: string | null,
+): Promise<void> {
   const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) };
   const { windows } = await readOpenCodeCatalogWithWindows(client, directory, options.signal);
   if (!windows || Object.keys(windows).length === 0) return;
-  const session = await client.session.get({ sessionID }, options);
-  await client.session.update({ sessionID, metadata: { ...session.metadata, cloudcliModelInputWindows: windows } }, options);
+  sessionExtensionsDb.setContextWindowMeta(sessionID, windows, {
+    provider: 'opencode',
+    appSessionId,
+  });
 }
 
 /** The token endpoint prefers current project limits over possibly stale saved windows. */
-export async function readOpenCodeHistoryUsage(db: Database.Database, sessionId: string) {
-  const snapshot = readUsageSnapshot(db, sessionId);
+export async function readOpenCodeHistoryUsage(
+  db: Database.Database,
+  sessionId: string,
+  appSessionId?: string | null,
+) {
+  const snapshot = readUsageSnapshot(db, sessionId, appSessionId);
   if (!snapshot?.modelKey || !snapshot.directory) return snapshot?.usage;
   await openCodeModels.getSupportedModels(snapshot.directory).catch(() => undefined);
   const window = openCodeModels.getCachedContextWindow(snapshot.directory, snapshot.modelKey);

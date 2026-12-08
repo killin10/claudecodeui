@@ -6,6 +6,7 @@ import { initializeAcpChatSchema } from './repositories/acp-chat.db.js';
 import { initializePersonalAgent } from './repositories/personal-agent.db.js';
 import { initializeSchedulesSchema } from './repositories/schedules.db.js';
 import { SESSION_CONTROL_SCHEMA } from './repositories/session-control.db.js';
+import { initializeSessionExtensionsSchema } from './repositories/session-extensions.db.js';
 
 // Initialize database with schema
 export const initializeDatabase = async () => {
@@ -15,6 +16,7 @@ export const initializeDatabase = async () => {
         console.log('Database schema applied');
         runMigrations(db);
         initializeAcpChatSchema(db);
+        initializeSessionExtensionsSchema(db);
         db.exec(SESSION_CONTROL_SCHEMA);
         initializeSchedulesSchema(db);
         initializePersonalAgent(db);

@@ -102,10 +102,10 @@ type OpenCodeTurn = {
 const liveTurns = new Set<OpenCodeTurn>();
 
 /** Reads the latest native context budget for completion/status events. */
-function readOpenCodeTokenUsage(sessionId: string | null) {
+function readOpenCodeTokenUsage(sessionId: string | null, appSessionId?: string | null) {
   if (!sessionId) return null;
   try {
-    return withOpenCodeDb((db) => readOpenCodeUsage(db, sessionId)) ?? null;
+    return withOpenCodeDb((db) => readOpenCodeUsage(db, sessionId, false, appSessionId)) ?? null;
   } catch {
     return null;
   }
@@ -354,7 +354,7 @@ class OpenCodeRun {
   };
 
   private sendTokenUsage = () => {
-    const tokenBudget = readOpenCodeTokenUsage(this.turn.providerSessionId);
+    const tokenBudget = readOpenCodeTokenUsage(this.turn.providerSessionId, this.appSessionId);
     if (tokenBudget) this.send(createNormalizedMessage({
       kind: 'status', text: 'token_budget', tokenBudget, sessionId: this.sessionId(), provider: PROVIDER,
     }));
@@ -507,7 +507,7 @@ class OpenCodeRun {
     if (assistant) await prepareAssistantHost(client, this.directory, nativeSession.id, assistant, signal, this.appSessionId);
     if (!this.turn.providerSessionId) this.registerSession(nativeSession.id);
     signal.throwIfAborted();
-    await recordOpenCodeContextWindows(client, this.turn.providerSessionId!, this.directory, signal)
+    await recordOpenCodeContextWindows(client, this.turn.providerSessionId!, this.directory, signal, this.appSessionId)
       .catch((error) => console.warn('[OpenCode] Could not record model context windows:', error));
     if (assistant) {
       await client.session.prompt({ sessionID: this.turn.providerSessionId!, text: assistant.context ?? text, ...(files.length ? { files } : {}) },{signal});

@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 
 import TOML from '@iarna/toml';
 
-import { appConfigDb } from '@/modules/database/index.js';
+import { sessionExtensionsDb } from '@/modules/database/index.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { readObjectRecord } from '@/shared/utils.js';
 
@@ -59,19 +59,27 @@ export async function codexContextWindow(model: unknown, cwd?: string, nativeCon
 
 /** The event window identifies the historical configuration when a thread has
  * used several. Its numeric value never serves as the displayed capacity. */
-function snapshotKey(thread: string, model: string, info: AnyRecord): string {
-  return JSON.stringify(['codex-window', thread, model, info.model_context_window ?? info.modelContextWindow ?? null]);
+function snapshotField(model: string, info: AnyRecord): string {
+  return JSON.stringify([model, info.model_context_window ?? info.modelContextWindow ?? null]);
 }
 
-const MAX_SAVED_CODEX_WINDOWS = 500;
-
 /** Store a raw window on first observation, so changing config cannot rewrite history. */
-export function rememberCodexWindow(thread: string, model: string, info: AnyRecord, window: number): void {
-  const key = snapshotKey(thread, model, info);
+export function rememberCodexWindow(
+  thread: string,
+  model: string,
+  info: AnyRecord,
+  window: number,
+  appSessionId?: string | null,
+): void {
+  const field = snapshotField(model, info);
   try {
-    if (Number(appConfigDb.get(key)) !== window) {
-      appConfigDb.set(key, String(window));
-      appConfigDb.prunePrefix('["codex-window",', MAX_SAVED_CODEX_WINDOWS);
+    const existing = sessionExtensionsDb.getContextWindowMeta(thread, { provider: 'codex', appSessionId });
+    if (existing?.[field] !== window) {
+      sessionExtensionsDb.setContextWindowMeta(
+        thread,
+        { [field]: window },
+        { provider: 'codex', appSessionId, merge: true, latestWindow: window },
+      );
     }
   } catch (error) {
     console.warn('[Codex] Could not save the session context window:', error);
@@ -79,7 +87,15 @@ export function rememberCodexWindow(thread: string, model: string, info: AnyReco
 }
 
 /** Historical reads first use the configuration observed during the turn. */
-export function historicalCodexWindow(thread: string, model: string | undefined, cwd: string | undefined, info: AnyRecord) {
-  const saved = model ? Number(appConfigDb.get(snapshotKey(thread, model, info))) : 0;
-  return saved > 0 ? saved : codexContextWindow(model, cwd);
+export function historicalCodexWindow(
+  thread: string,
+  model: string | undefined,
+  cwd: string | undefined,
+  info: AnyRecord,
+  appSessionId?: string | null,
+) {
+  const saved = model
+    ? sessionExtensionsDb.getContextWindowMeta(thread, { provider: 'codex', appSessionId })?.[snapshotField(model, info)]
+    : undefined;
+  return saved && saved > 0 ? saved : codexContextWindow(model, cwd);
 }

@@ -1882,7 +1882,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       tokenUsage: summarizeClaudeTokenUsage(
         rawMessages,
         undefined,
-        getReportedClaudeContextWindow(providerSessionId),
+        getReportedClaudeContextWindow(providerSessionId, sessionId),
       ),
     };
   }

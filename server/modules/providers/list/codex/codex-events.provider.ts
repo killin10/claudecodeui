@@ -42,7 +42,7 @@ export class CodexRunEvents {
     }
     if (method === 'thread/tokenUsage/updated' && threadId === this.rootThread()) {
       if (this.model && this.contextWindow && params.tokenUsage) {
-        rememberCodexWindow(threadId, this.model, params.tokenUsage, this.contextWindow);
+        rememberCodexWindow(threadId, this.model, params.tokenUsage, this.contextWindow, this.sessionId());
       }
       this.emit({ kind: 'status', text: 'token_budget', tokenBudget: readCodexContextUsage(params.tokenUsage, this.contextWindow) });
     }

@@ -3,22 +3,12 @@ import { setImmediate } from 'node:timers/promises';
 import type { Database } from 'better-sqlite3';
 
 import { getConnection } from '@/modules/database/connection.js';
+import { sessionExtensionsDb } from '@/modules/database/repositories/session-extensions.db.js';
 import type { FetchHistoryOptions, LLMProvider, NormalizedMessage } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
 const ACP_CHAT_SCHEMA_SQL = `
 -- Rows actually observed by CloudCLI; resuming an ACP session need not replay them.
-CREATE TABLE IF NOT EXISTS acp_terminal_checkpoints (
-  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
-  native_id TEXT NOT NULL,
-  event_count INTEGER NOT NULL,
-  digest TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS acp_context_usage (
-  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
-  used INTEGER NOT NULL,
-  total INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS acp_chat_messages (
   session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
   message_id TEXT NOT NULL,
@@ -28,19 +18,13 @@ CREATE TABLE IF NOT EXISTS acp_chat_messages (
 CREATE INDEX IF NOT EXISTS idx_acp_chat_session ON acp_chat_messages(session_id);
 `;
 
-/** Creates the ACP transcript, checkpoint, and token-usage tables. Consumed by `init-db.ts`. */
+/** Creates the ACP transcript table. Consumed by `init-db.ts`. */
 export function initializeAcpChatSchema(db: Database): void {
   db.exec(ACP_CHAT_SCHEMA_SQL);
 }
 
 /** Providers use this transcript for CloudCLI-originated ACP turns. Updates retain their original row order. */
-function readUsage(sessionId: string) {
-  return getConnection().prepare('SELECT used, total FROM acp_context_usage WHERE session_id = ?')
-    .get(sessionId) as { used: number; total: number } | undefined;
-}
-
 export const acpChatDb = {
-  readUsage,
   /** Stream visible conversation text in bounded pages, without materializing tool payloads in the server. */
   async *searchMessages(sessionId: string, userId: number, isAborted: () => boolean) {
     const page = getConnection().prepare(`SELECT m.rowid AS cursor, m.message_id AS id,
@@ -66,25 +50,12 @@ export const acpChatDb = {
       await setImmediate();
     }
   },
-  terminalCheckpoint(sessionId: string) {
-    return getConnection().prepare('SELECT native_id, event_count, digest FROM acp_terminal_checkpoints WHERE session_id = ?')
-      .get(sessionId) as { native_id: string; event_count: number; digest: string } | undefined;
-  },
-  startTerminal(sessionId: string, nativeId: string, count: number, digest: string) {
-    getConnection().prepare('INSERT INTO acp_terminal_checkpoints VALUES (?, ?, ?, ?)').run(sessionId, nativeId, count, digest);
-  },
   finishTerminal(sessionId: string, nativeId: string, messages: NormalizedMessage[]) {
     const db = getConnection();
     db.transaction(() => {
-      if (!db.prepare('DELETE FROM acp_terminal_checkpoints WHERE session_id = ? AND native_id = ?')
-        .run(sessionId, nativeId).changes) return;
+      if (!sessionExtensionsDb.clearTerminalCheckpoint(sessionId, nativeId)) return;
       for (const message of messages) this.save(message);
     })();
-  },
-  saveUsage(sessionId: string, used: number, total: number) {
-    getConnection().prepare(`INSERT INTO acp_context_usage(session_id, used, total) VALUES (?, ?, ?)
-      ON CONFLICT(session_id) DO UPDATE SET used = excluded.used, total = excluded.total`)
-      .run(sessionId, used, total);
   },
   save(message: NormalizedMessage) {
     const db = getConnection();
@@ -106,16 +77,15 @@ export const acpChatDb = {
       content: 'Context cleared',
       contextCleared: true,
     }));
-    getConnection().prepare('DELETE FROM acp_context_usage WHERE session_id = ?').run(sessionId);
+    sessionExtensionsDb.clearContextState(sessionId);
   },
-  /** Copies transcript messages and token usage when forking an ACP session. Used by `sessionsDb.createForkedSession`. */
+  /** Copies transcript messages and extension context state when forking an ACP session. Used by `sessionsDb.createForkedSession`. */
   copySessionData(sourceSessionId: string, targetSessionId: string) {
     const db = getConnection();
     db.prepare(`INSERT INTO acp_chat_messages(session_id, message_id, message)
       SELECT ?, message_id, json_set(message, '$.sessionId', ?) FROM acp_chat_messages WHERE session_id = ? ORDER BY rowid`)
       .run(targetSessionId, targetSessionId, sourceSessionId);
-    db.prepare(`INSERT INTO acp_context_usage(session_id, used, total)
-      SELECT ?, used, total FROM acp_context_usage WHERE session_id = ?`).run(targetSessionId, sourceSessionId);
+    sessionExtensionsDb.copyContextState(sourceSessionId, targetSessionId);
   },
   async fetchHistory(sessionId: string, { limit = null, offset = 0 }: FetchHistoryOptions = {}) {
     const db = getConnection();
@@ -124,6 +94,6 @@ export const acpChatDb = {
     const rows = db.prepare('SELECT message FROM acp_chat_messages WHERE session_id = ? ORDER BY rowid DESC LIMIT ? OFFSET ?')
       .all(sessionId, limit ?? -1, offset) as { message: string }[];
     const messages = rows.reverse().map(row => JSON.parse(row.message) as NormalizedMessage);
-    return { messages, total, offset, limit, tokenUsage: readUsage(sessionId) ?? null, hasMore: offset + messages.length < total };
+    return { messages, total, offset, limit, tokenUsage: sessionExtensionsDb.readUsage(sessionId) ?? null, hasMore: offset + messages.length < total };
   },
 };

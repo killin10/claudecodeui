@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import Database from 'better-sqlite3';
 
+import { sessionExtensionsDb } from '@/modules/database/index.js';
 import { openCodeModels } from '@/modules/providers/list/opencode/opencode-models.provider.js';
 import { readOpenCodeHistoryUsage, readOpenCodeUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 
@@ -69,4 +70,8 @@ test('historical usage resolves a stale saved window by project and uses the sav
   current = undefined;
   discovery.mock.mockImplementation(async () => { throw new Error('offline'); });
   assert.equal((await readOpenCodeHistoryUsage(db, 'session'))?.total, 1_000_000);
+
+  // CloudCLI's session_extensions window map takes precedence over legacy opencode.db metadata.
+  t.mock.method(sessionExtensionsDb, 'getContextWindowMeta', () => ({ 'zhipu/glm': 512_000 }));
+  assert.equal((await readOpenCodeHistoryUsage(db, 'session'))?.total, 512_000);
 });

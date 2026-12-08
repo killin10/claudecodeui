@@ -2,6 +2,7 @@ import { getConnection } from '@/modules/database/connection.js';
 import { hasAgentBindingsTable } from '@/modules/database/repositories/assistant-binding.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { acpChatDb } from '@/modules/database/repositories/acp-chat.db.js';
+import { sessionExtensionsDb } from '@/modules/database/repositories/session-extensions.db.js';
 import { isAcpStoredProvider, isOwnerScopedProvider, normalizeProjectPath } from '@/shared/index.js';
 import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
 
@@ -34,16 +35,18 @@ type RecentSessionsPage = {
   total: number;
 };
 
-// The caller's transaction replaces a duplicate row; preserve pin ordering and
-// collapse per-user duplicates after the canonical target exists.
+// The caller's transaction replaces a duplicate row; preserve pin ordering,
+// collapse per-user duplicates, and keep session extension metadata after the canonical target exists.
 function preservePinsOnReplacement(sourceId: string, targetId: string, replace: () => void): void {
   const db = getConnection();
   const pins = sourceId === targetId ? [] : db.prepare(
     'SELECT pin_id, user_id FROM session_pins WHERE session_id = ?'
   ).all(sourceId) as Array<{ pin_id: number; user_id: number }>;
+  const extension = sourceId === targetId ? undefined : sessionExtensionsDb.captureForReplacement(sourceId);
   replace();
   const restore = db.prepare('INSERT OR IGNORE INTO session_pins (pin_id, user_id, session_id) VALUES (?, ?, ?)');
   for (const pin of pins) restore.run(pin.pin_id, pin.user_id, targetId);
+  sessionExtensionsDb.restoreAfterReplacement(targetId, extension);
 }
 
 const SESSION_ROW_COLUMNS =
@@ -371,6 +374,7 @@ export const sessionsDb = {
         input.permissionMode ?? null,
         input.forkedFromSessionId,
       );
+      sessionExtensionsDb.copyContextState(input.forkedFromSessionId, input.sessionId);
     }))();
 
     return input.sessionId;
@@ -510,6 +514,8 @@ export const sessionsDb = {
       if (isAcpStoredProvider(session.provider)) {
         // ACP keeps one paginated transcript across native conversations.
         acpChatDb.recordContextCleared(sessionId, session.provider_session_id);
+      } else {
+        sessionExtensionsDb.clearContextState(sessionId);
       }
       sessionsDb.detachProviderSession(sessionId);
       return true;

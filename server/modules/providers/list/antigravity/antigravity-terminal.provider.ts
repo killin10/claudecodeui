@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 
-import { acpChatDb, assistantSession, sessionsDb } from '@/modules/database/index.js';
+import { acpChatDb, assistantSession, sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
@@ -75,7 +75,7 @@ function legacyDigest(events: SessionUpdate[]): string {
 
 /** Import only events after the saved prefix. Keep the checkpoint on a failed or divergent replay. */
 async function importTerminal(sessionId: string, executable: string): Promise<boolean> {
-  const checkpoint = acpChatDb.terminalCheckpoint(sessionId);
+  const checkpoint = sessionExtensionsDb.getTerminalCheckpoint(sessionId);
   if (!checkpoint) return false;
   const row = sessionsDb.getSessionById(sessionId);
   if (!row?.project_path || row.provider_session_id !== checkpoint.native_id) throw new Error('Antigravity session identity changed.');
@@ -101,7 +101,7 @@ export async function recoverAntigravityTerminal(sessionId: string, launch: () =
   if (terminals.has(sessionId)) throw new Error('Disconnect the Antigravity terminal before continuing the chat.');
   const pending = recovering.get(sessionId);
   if (pending) return pending;
-  if (!acpChatDb.terminalCheckpoint(sessionId)) return false;
+  if (!sessionExtensionsDb.getTerminalCheckpoint(sessionId)) return false;
   const work = importTerminal(sessionId, launch().executable).finally(() => recovering.delete(sessionId));
   recovering.set(sessionId, work);
   return work;
@@ -132,7 +132,7 @@ export async function prepareAntigravityTerminal(sessionId: string, cwd: string,
       sessionsDb.assignProviderSessionId(sessionId, nativeId);
       createdNativeId = null;
     }
-    acpChatDb.startTerminal(sessionId, nativeId, events.length, digest(events));
+    sessionExtensionsDb.startTerminalCheckpoint(sessionId, nativeId, events.length, digest(events));
     const args = ['--conversation', nativeId, ...antigravityApprovalArgs(row.permission_mode)];
     if (row.model && row.model !== ANTIGRAVITY_DEFAULT_MODEL_ID) args.push('--model', row.model);
     if (row.effort && row.effort !== 'default') args.push('--effort', row.effort);

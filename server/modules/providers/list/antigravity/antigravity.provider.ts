@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { acpChatDb } from '@/modules/database/index.js';
+import { acpChatDb, sessionExtensionsDb } from '@/modules/database/index.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
@@ -221,7 +221,7 @@ const runtime = new AcpRuntime({
   provider: 'antigravity',
   launch,
   save: acpChatDb.save,
-  saveUsage: acpChatDb.saveUsage,
+  saveUsage: sessionExtensionsDb.saveUsage,
   askSideQuestion,
   beforeNativeAccess: finishAntigravityTerminalHistory,
   defaultModelId: ANTIGRAVITY_DEFAULT_MODEL_ID,
