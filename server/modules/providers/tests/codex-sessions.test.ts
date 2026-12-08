@@ -642,8 +642,13 @@ test('Codex history restores user prompts from typed item_completed rows', { con
   }
 });
 
-for (const [eventType, expected] of [['turn_aborted', 'stopped'], ['task_complete', 'completed'], ['turn_failed', 'failed']]) {
-  test(`Codex child ${eventType} is terminal without a delivered parent answer`, async () => {
+for (const [eventType, expected] of [
+  ['turn_aborted', 'stopped'],
+  ['task_complete', 'completed'],
+  ['turn_failed', 'failed'],
+  [undefined, 'completed'],
+] as const) {
+  test(`Codex history restores child status without a delivered answer (${eventType ?? 'no child rollout'})`, async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), 'codex-terminal-'));
     const restore = patchHomeDir(home);
     try {
@@ -651,17 +656,22 @@ for (const [eventType, expected] of [['turn_aborted', 'stopped'], ['task_complet
       await writeFile(parent, [
         { type: 'session_meta', payload: { id: 'terminal-parent', cwd: home } },
         { type: 'response_item', payload: { type: 'function_call', name: 'spawn_agent', call_id: 'spawn', arguments: '{}' } },
-        { type: 'event_msg', payload: { type: 'sub_agent_activity', kind: 'started', event_id: 'spawn', agent_thread_id: 'terminal-child' } },
+        { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'SubAgentActivity', kind: 'started', id: 'spawn', agent_thread_id: 'terminal-child' } } },
+        { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'SubAgentActivity', kind: 'completed', id: 'completion', agent_thread_id: 'terminal-child' } } },
       ].map(row => JSON.stringify(row)).join('\n'));
-      await writeFile(path.join(path.dirname(parent), 'rollout-terminal-child.jsonl'), JSON.stringify({
-        type: 'event_msg', payload: { type: eventType },
-      }));
+      if (eventType) {
+        await writeFile(path.join(path.dirname(parent), 'rollout-terminal-child.jsonl'), JSON.stringify({
+          type: 'event_msg', payload: { type: eventType },
+        }));
+      }
       await withIsolatedDatabase(async () => {
         sessionsDb.createAppSession('terminal-app', 'codex', home);
         sessionsDb.assignProviderSessionId('terminal-app', 'terminal-parent');
         await new CodexSessionSynchronizer().synchronize();
         const result = await new CodexSessionsProvider().fetchHistory('terminal-app');
-        assert.equal(result.messages.find(row => row.toolName === 'Task')?.subagent?.status, expected);
+        const child = result.messages.find(row => row.toolName === 'Task')?.subagent;
+        assert.equal(child?.id, 'terminal-child');
+        assert.equal(child?.status, expected);
       });
     } finally {
       restore();

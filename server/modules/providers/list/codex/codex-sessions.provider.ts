@@ -934,6 +934,7 @@ type CodexSubagentRecord = {
   message: AnyRecord;
   agentPath?: string;
   agentThreadId?: string;
+  activityStatus?: SubagentInfo['status'];
   isComplete: boolean;
 };
 
@@ -1301,6 +1302,7 @@ async function getCodexSessionMessages(sessionId: string, transcriptPath?: strin
 
   const subagentsByCallId = new Map<string, CodexSubagentRecord>();
   const subagentsByPath = new Map<string, CodexSubagentRecord>();
+  const subagentsByThread = new Map<string, CodexSubagentRecord>();
   const turns = createCodexTurnTracker();
   /** Turns whose prompt already carries the anchor, so only the first does. */
   const anchoredTurnIds = new Set<string>();
@@ -1364,17 +1366,27 @@ async function getCodexSessionMessages(sessionId: string, transcriptPath?: strin
         continue;
       }
 
-      if (payload.type === 'sub_agent_activity' && payload.kind === 'started') {
-        const eventId = readNonEmptyString(payload.event_id);
-        const agentPath = readNonEmptyString(payload.agent_path);
-        const agentThreadId = readNonEmptyString(payload.agent_thread_id);
-        const subagent = eventId ? subagentsByCallId.get(eventId) : undefined;
-        if (subagent) {
-          subagent.agentThreadId = agentThreadId ?? subagent.agentThreadId;
-          if (agentPath) {
-            subagent.agentPath = agentPath;
-            subagentsByPath.set(agentPath, subagent);
+      const activity = payload.type === 'item_completed' ? payload.item : payload;
+      if (activity?.type === 'SubAgentActivity' || activity?.type === 'sub_agent_activity') {
+        const threadId = readNonEmptyString(activity.agent_thread_id);
+        if (activity.kind === 'started') {
+          // Only the start item shares its ID with the spawn tool call.
+          const callId = readNonEmptyString(activity.event_id ?? activity.id);
+          const record = callId && subagentsByCallId.get(callId);
+          if (!record) continue;
+          if (threadId) {
+            record.agentThreadId = threadId;
+            subagentsByThread.set(threadId, record);
           }
+          const agentPath = readNonEmptyString(activity.agent_path);
+          if (agentPath) {
+            record.agentPath = agentPath;
+            subagentsByPath.set(agentPath, record);
+          }
+        } else if (threadId) {
+          const record = subagentsByThread.get(threadId);
+          if (record && activity.kind === 'completed') record.activityStatus = 'completed';
+          if (record && activity.kind === 'interrupted') record.activityStatus = 'stopped';
         }
         continue;
       }
@@ -1913,7 +1925,7 @@ async function attachCodexSubagentTranscripts(
     const subagent: SubagentInfo = {
       id: record.agentThreadId ?? record.toolCallId,
       description: readNonEmptyString(parsedInput.description as string | undefined) ?? agentName,
-      status: record.isComplete ? 'completed' : 'running',
+      status: record.activityStatus ?? (record.isComplete ? 'completed' : 'running'),
     };
 
     if (record.agentThreadId) {
