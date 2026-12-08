@@ -317,7 +317,6 @@ export default function SidebarContent({
                     return (
                       <SidebarSessionTooltip name={session.sessionTitle} key={`${session.provider}-${session.sessionId}`}>
                       <div
-                        key={`${session.provider}-${session.sessionId}`}
                         className="flex items-center rounded-lg pr-2 transition-colors hover:bg-accent/60"
                       >
                         <button

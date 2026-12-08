@@ -19,13 +19,6 @@ import type { UserPreferenceKey } from '@/shared/userSettings';
 /** The four buckets the git changes view sorts working-tree files into. */
 type GitStatusFileGroup = 'modified' | 'added' | 'deleted' | 'untracked';
 
-//----------------- DEPLOYMENT MODE ------------
-
-/** Selects hosted or self-hosted features for this build. */
-export const IS_PLATFORM = import.meta.env?.VITE_IS_PLATFORM === 'true';
-
-// ---------------------------
-
 //----------------- BRANDING ------------
 
 /**
@@ -64,7 +57,7 @@ type SettingsMainTabMeta = {
  * the command palette turns each entry into an "open settings" command, so both stay in sync.
  */
 export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
-  ...(IS_PLATFORM ? [] : [{ id: 'account' as const, label: 'Account', keywords: 'account password login', icon: User }]),
+  { id: 'account', label: 'Account', keywords: 'account password login', icon: User },
   { id: 'agents', label: 'Agents', keywords: 'agents subagents claude code', icon: Bot },
   { id: 'mcp', label: 'MCP Servers', keywords: 'mcp servers tools model context protocol', icon: Server },
   { id: 'appearance', label: 'Appearance', keywords: 'appearance theme dark light language', icon: Palette },

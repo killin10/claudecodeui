@@ -5,7 +5,12 @@ import { twMerge } from 'tailwind-merge';
 import { PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
 import type { Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
 
-export { IS_PLATFORM } from '@/shared/constants';
+//----------------- DEPLOYMENT MODE ------------
+
+/** Selects hosted or self-hosted features for this build. */
+export const IS_PLATFORM = import.meta.env?.VITE_IS_PLATFORM === 'true';
+
+// ---------------------------
 
 //----------------- REQUEST IDEMPOTENCY ------------
 

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { getConnection, sessionsDb } from '@/modules/database/index.js';
+import { getConnection, personalAgentDb, sessionsDb } from '@/modules/database/index.js';
 import { isProviderNativeHistoryAvailable, maintainOpenCodeBackgroundHost, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
@@ -27,16 +27,7 @@ let running = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function eligible() {
-  return db()
-    .prepare(
-      `SELECT r.* FROM agent_runs r LEFT JOIN agent_tasks t ON t.id=r.task
-    WHERE (r.state='active' AND NOT EXISTS (SELECT 1 FROM sessions s
-      WHERE s.session_id=r.session AND s.resume_after_restart=1)) OR (r.state='queued' AND (r.task='' OR t.status IN ('queued','running'))
-      AND NOT EXISTS(SELECT 1 FROM agent_runs earlier WHERE earlier.owner=r.owner AND earlier.task=r.task
-        AND earlier.rowid<r.rowid AND earlier.state IN ('active','queued')))
-    ORDER BY r.rowid`,
-    )
-    .all() as AgentRun[];
+  return personalAgentDb.listEligibleRuns();
 }
 
 function claim(run: AgentRun): boolean {
@@ -44,17 +35,11 @@ function claim(run: AgentRun): boolean {
   const context = JSON.parse(run.input);
   if (run.task) {
     context.reporting = 'tools';
-    db().prepare("UPDATE agent_bindings SET reportToken=? WHERE id=? AND reportToken=''")
-      .run(randomBytes(32).toString('hex'), run.binding);
+    personalAgentDb.ensureBindingReportToken(run.binding, randomBytes(32).toString('hex'));
     const current = agentService.task(run.owner, run.task);
     context.task.question = current.question;
     context.task.questionId = current.questionId;
-    context.latestArtifacts = db()
-      .prepare(
-        `SELECT title,body,version FROM agent_artifacts WHERE run=(
-      SELECT run FROM agent_artifacts WHERE task=? ORDER BY version DESC LIMIT 1) ORDER BY version`,
-      )
-      .all(run.task);
+    context.latestArtifacts = personalAgentDb.listLatestRunArtifacts(run.task);
   } else {
     context.quotedEvent = referencedEvent(run.owner, context.request);
     context.taskUpdates = taskContext(run.owner);
@@ -64,12 +49,9 @@ function claim(run: AgentRun): boolean {
       .slice(-16);
   }
   run.input = JSON.stringify(context);
-  const updated = db()
-    .prepare("UPDATE agent_runs SET state='active',input=?,capability=? WHERE id=? AND state='queued'")
-    .run(run.input, randomBytes(32).toString('hex'), run.id);
-  if (!updated.changes) return false;
+  if (!personalAgentDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'))) return false;
   if (run.task) {
-    db().prepare("UPDATE agent_tasks SET status='running' WHERE id=? AND status IN ('queued','running') AND deletion=0").run(run.task);
+    personalAgentDb.markTaskRunningIfQueued(run.task);
     queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
   }
   return true;
@@ -77,10 +59,7 @@ function claim(run: AgentRun): boolean {
 
 async function submit(run: AgentRun) {
   if (run.input.length > 1000000) throw new AssistantError('inputLimit');
-  const binding = db().prepare('SELECT session,legacyTools FROM agent_bindings WHERE id=?').get(run.binding) as {
-    session: string;
-    legacyTools: number;
-  };
+  const binding = personalAgentDb.getBindingSessionAndLegacy(run.binding);
   if (binding.session) {
     const session = sessionsDb.getSessionById(binding.session);
     if (
@@ -94,7 +73,7 @@ async function submit(run: AgentRun) {
   }
   run.session = await ensureBindingSession(run.owner, run.binding);
   if (!running) return;
-  db().prepare('UPDATE agent_runs SET session=? WHERE id=?').run(run.session, run.id);
+  personalAgentDb.setRunSession(run.id, run.session);
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.
   db().transaction(() => {
     if (run.task && agentService.task(run.owner, run.task).status === 'stopping') return;
@@ -104,7 +83,7 @@ async function submit(run: AgentRun) {
       effort: run.effort,
       permissionMode: run.permissionMode,
     });
-    db().prepare('UPDATE agent_runs SET submission=? WHERE id=?').run(ack.submissionId, run.id);
+    personalAgentDb.setRunSubmission(run.id, ack.submissionId);
   })();
 }
 
@@ -145,25 +124,11 @@ async function processRun(run: AgentRun) {
 
 function nextScheduleDelayMs(): number {
   if (busy.size > 0) return ACTIVE_POLL_MS;
-  const conn = db();
-  const hasWork = conn
-    .prepare(
-      `SELECT 1 WHERE
-        EXISTS (SELECT 1 FROM agent_runs WHERE state IN ('active','queued'))
-        OR EXISTS (SELECT 1 FROM agent_tasks WHERE deletion=1)
-        OR EXISTS (SELECT 1 FROM agent_workspaces WHERE error='' AND target<>'')`,
-    )
-    .get();
-  if (hasWork) return ACTIVE_POLL_MS;
+  if (personalAgentDb.hasAnyOpenWork()) return ACTIVE_POLL_MS;
 
-  const due = conn
-    .prepare(
-      `SELECT MIN(nextCheck) AS nextCheck FROM agent_tasks
-       WHERE nextCheck>0 AND status='running' AND deletion=0 AND question=''`,
-    )
-    .get() as { nextCheck: number | null } | undefined;
-  if (due?.nextCheck) {
-    return Math.min(IDLE_SWEEP_MS, Math.max(ACTIVE_POLL_MS, due.nextCheck - Date.now()));
+  const nextCheck = personalAgentDb.findNextDueCheckTime();
+  if (nextCheck) {
+    return Math.min(IDLE_SWEEP_MS, Math.max(ACTIVE_POLL_MS, nextCheck - Date.now()));
   }
   return IDLE_SWEEP_MS;
 }
@@ -196,10 +161,7 @@ function tick() {
   }
   agentWorkspace.tick();
   void processTaskDeletions();
-  const background = db().prepare(`SELECT 1 FROM agent_tasks t WHERE t.status='running' AND EXISTS (
-    SELECT 1 FROM agent_runs r WHERE r.task=t.id AND r.provider='opencode' AND r.state='succeeded'
-    AND json_extract(r.input,'$.reporting')='tools' AND r.rowid=(SELECT max(rowid) FROM agent_runs WHERE task=t.id)) LIMIT 1`).get();
-  maintainOpenCodeBackgroundHost(Boolean(background));
+  maintainOpenCodeBackgroundHost(personalAgentDb.hasActiveOpenCodeToolReportingTask());
   for (const run of eligible()) {
     if (run.state === 'queued' && agentService.moving(run.owner)) continue;
     if (busy.has(run.id)) continue;

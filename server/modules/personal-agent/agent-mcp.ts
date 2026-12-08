@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import express from 'express';
 
-import { getConnection, sessionsDb } from '@/modules/database/index.js';
+import { personalAgentDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 
 import { assistantProviders, type AgentRun } from '../../../shared/personal-agent.js';
@@ -176,13 +176,8 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
     const quote = referencedEvent(owner, JSON.parse(run.input).request);
     if (quote && (quote.taskId !== id || (quote.kind === 'question' && args.questionId !== quote.reference)))
       throw new Error('The reply must target the quoted task and its original question. Check its current state.');
-    const createdNow = getConnection()
-      .prepare(
-        `SELECT 1 FROM agent_commands WHERE owner=? AND id LIKE ?
-      AND json_extract(result,'$.id')=? LIMIT 1`,
-      )
-      .get(owner, run.id + ':create:%', id);
-    if (createdNow) throw new Error('This task was just accepted. Wait for a new user reply.');
+    if (personalAgentDb.hasCommandCreatedTask(owner, run.id, id))
+      throw new Error('This task was just accepted. Wait for a new user reply.');
     return command(owner, run.id + ':reply:' + id, args, () => {
       agentService.reply(owner, id, args);
       return { taskId: id, accepted: true, status: agentService.task(owner, id).status, effective: 'next_run' };
@@ -207,21 +202,12 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
 }
 
 function liveRun(capability: string) {
-  return getConnection()
-    .prepare(
-      `SELECT r.* FROM agent_runs r JOIN session_submissions s ON s.id=r.submission
-     WHERE r.capability=? AND s.user_id=r.owner AND s.session_id=r.session AND r.state='active' AND s.state='running'`,
-    )
-    .get(capability) as (AgentRun & { capability: string }) | undefined;
+  return personalAgentDb.findLiveRunByCapability(capability);
 }
 
 /** Resolve background reports only for the most recent binding of this task. */
 function reportingRun(token: string) {
-  return getConnection().prepare(`SELECT r.*,b.reportToken AS capability FROM agent_bindings b
-    JOIN agent_runs r ON r.binding=b.id AND r.session=b.session AND r.owner=b.owner AND r.task=b.task
-    WHERE b.reportToken=? AND b.task<>'' AND b.session<>'' AND r.state IN ('active','succeeded')
-    AND b.rowid=(SELECT max(rowid) FROM agent_bindings WHERE owner=b.owner AND task=b.task)
-    ORDER BY r.rowid DESC LIMIT 1`).get(token) as (AgentRun & { capability: string }) | undefined;
+  return personalAgentDb.findReportingRunByToken(token);
 }
 
 /**

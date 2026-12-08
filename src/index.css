@@ -637,11 +637,6 @@
     }
 
     /* Chat message improvements */
-    /* LazyMessageRow measures mounted content to preserve the reading position. */
-    .chat-messages-pane .chat-message {
-      content-visibility: visible;
-    }
-
     .chat-message.user {
       @apply justify-end;
     }

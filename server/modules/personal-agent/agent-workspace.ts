@@ -4,7 +4,14 @@ import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { getConnection, getDatabasePath, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import {
+  getConnection,
+  getDatabasePath,
+  personalAgentDb,
+  projectsDb,
+  sessionsDb,
+  type PersonalAgentWorkspaceRow,
+} from '@/modules/database/index.js';
 import { relocateAssistantThread } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError } from '@/shared/utils.js';
@@ -15,22 +22,11 @@ import { wakeAgentWorker } from './agent-wake.js';
 import { agentService } from './agent.service.js';
 
 const META = '.cloudcli-assistant';
-type Workspace = {
-  owner: number;
-  directory: string;
-  target: string;
-  error: string;
-  revision: number;
-  saved: number;
-  renames: string;
-  identity: string;
-};
+type Workspace = PersonalAgentWorkspaceRow;
 const processing = new Set<number>();
 
 function status(owner: number): Workspace {
-  const db = getConnection();
-  db.prepare('INSERT OR IGNORE INTO agent_workspaces(owner,identity) VALUES (?,?)').run(owner, randomUUID());
-  return db.prepare('SELECT * FROM agent_workspaces WHERE owner=?').get(owner) as Workspace;
+  return personalAgentDb.ensureWorkspace(owner, randomUUID());
 }
 
 async function stat(file: string) {
@@ -73,9 +69,7 @@ function contains(parent: string, child: string) {
 
 function sources(row: Workspace) {
   if (row.directory) return [{ source: row.directory, prefix: '' }];
-  const legacy = getConnection()
-    .prepare("SELECT id,directory,task FROM agent_bindings WHERE owner=? AND cwd='' ORDER BY rowid DESC")
-    .all(row.owner) as { id: string; directory: string; task: string }[];
+  const legacy = personalAgentDb.listLegacyBindings(row.owner);
   const main = legacy.find((item) => !item.task);
   return legacy.map((item) => ({
     source: item.directory,
@@ -84,9 +78,7 @@ function sources(row: Workspace) {
 }
 
 function checkOtherOwners(owner: number, target: string) {
-  const rows = getConnection()
-    .prepare('SELECT directory,target FROM agent_workspaces WHERE owner<>?')
-    .all(owner) as Workspace[];
+  const rows = personalAgentDb.listOtherOwnerWorkspaces(owner);
   if (
     rows.some((row) =>
       [row.directory, row.target].some((dir) => dir && (contains(dir, target) || contains(target, dir))),
@@ -214,12 +206,9 @@ async function metadata(root: string, identity: string, initialize: boolean) {
 
 async function syncWorkspaceFiles(row: Workspace, root: string, initialize: boolean) {
   const meta = await metadata(root, row.identity, initialize);
-  const db = getConnection();
-  const data = db.transaction(() => ({
+  const data = getConnection().transaction(() => ({
     settings: agentService.settings(row.owner),
-    artifacts: db
-      .prepare('SELECT a.task,a.version,a.body FROM agent_artifacts a JOIN agent_tasks t ON t.id=a.task WHERE t.owner=?')
-      .all(row.owner) as { task: string; version: number; body: string }[],
+    artifacts: personalAgentDb.listOwnerArtifacts(row.owner),
   }))();
   for (const field of ['instructions', 'profile', 'memory'] as const) {
     await atomicFile(path.join(meta, field + '.md'), data.settings[field]);
@@ -251,20 +240,7 @@ async function atomicFile(file: string, content: string) {
 }
 
 async function switchDirectory(row: Workspace) {
-  const db = getConnection();
-  const candidates = db
-    .prepare(
-      `SELECT b.id,b.session,b.provider,s.provider_session_id AS thread
-    FROM agent_bindings b LEFT JOIN sessions s ON s.session_id=b.session LEFT JOIN agent_tasks t ON t.id=b.task
-    WHERE b.owner=? AND b.cwd=? AND coalesce(t.cwd,'')='' AND b.rowid=(SELECT max(other.rowid) FROM agent_bindings other
-    WHERE other.owner=b.owner AND other.task=b.task)`,
-    )
-    .all(row.owner, row.directory) as {
-    id: string;
-    session: string;
-    provider: string;
-    thread: string | null;
-  }[];
+  const candidates = personalAgentDb.listRelocationCandidates(row.owner, row.directory);
   const bindings: typeof candidates = [];
   for (const candidate of candidates) {
     try {
@@ -275,28 +251,18 @@ async function switchDirectory(row: Workspace) {
       console.warn('[Assistant] Could not relocate native session', candidate.session, String(error));
     }
   }
-  db.transaction(() => {
+  getConnection().transaction(() => {
     projectsDb.createProjectPath(row.target);
     for (const binding of bindings) {
-      db.prepare('UPDATE agent_bindings SET cwd=? WHERE id=?').run(row.target, binding.id);
+      personalAgentDb.updateBindingCwd(binding.id, row.target);
       if (binding.session)
         sessionsDb.updateSessionProjectPath(binding.session, row.target);
     }
-    db.prepare("UPDATE agent_workspaces SET directory=target,target='',error='',saved=? WHERE owner=?").run(
-      row.revision,
-      row.owner,
-    );
-    const queued = db
-      .prepare(
-        `SELECT r.* FROM agent_runs r JOIN agent_bindings b ON b.id=r.binding
-      WHERE r.owner=? AND r.state='queued' AND b.cwd=? ORDER BY r.rowid`,
-      )
-      .all(row.owner, row.directory) as (Parameters<typeof agentService.replaceBinding>[0] & {
-      id: string;
-    })[];
+    personalAgentDb.completeWorkspaceMove(row.owner, row.revision);
+    const queued = personalAgentDb.listQueuedRunsForBindingCwd(row.owner, row.directory);
     for (const run of queued) {
       const binding = agentService.binding(row.owner, run.task, run, false, row.target);
-      db.prepare('UPDATE agent_runs SET binding=? WHERE id=?').run(binding, run.id);
+      personalAgentDb.updateRunBinding(run.id, binding);
     }
   })();
   broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed' }), row.owner);
@@ -306,7 +272,7 @@ async function process(row: Workspace) {
   if (!row.target) return;
   if (
     openingAssistantSession(row.owner) ||
-    getConnection().prepare("SELECT 1 FROM agent_runs WHERE owner=? AND state='active'").get(row.owner)
+    personalAgentDb.hasActiveOwnerRun(row.owner)
   )
     return;
   const { target, entries } = await plan(row, row.target, JSON.parse(row.renames));
@@ -353,15 +319,12 @@ export const agentWorkspace = {
   },
   // Before a workspace is selected, historical text artifacts may exist only in SQLite.
   async preserveTaskArtifacts(owner: number, id: string) {
-    const db = getConnection();
-    const records = db.prepare('SELECT version,body FROM agent_artifacts WHERE task=? ORDER BY version')
-      .all(id) as { version: number; body: string }[];
+    const records = personalAgentDb.listTaskArtifactVersions(id);
     if (!records.length) return;
     const row = status(owner);
     if (row.target) throw new AssistantError('workspaceBusy', 409);
-    const binding = db.prepare('SELECT directory FROM agent_bindings WHERE owner=? AND task=? ORDER BY rowid LIMIT 1')
-      .get(owner, id) as { directory: string } | undefined;
-    const root = row.directory || binding?.directory;
+    const bindingDirectory = personalAgentDb.getFirstTaskBindingDirectory(owner, id);
+    const root = row.directory || bindingDirectory;
     if (!root) return;
     if (!row.directory) await fs.mkdir(root, { recursive: true, mode: 0o700 });
     const meta = await metadata(root, row.identity, !row.directory);
@@ -373,16 +336,14 @@ export const agentWorkspace = {
   },
   status(owner: number) {
     const { directory, target, error, saved, revision } = status(owner);
-    const main = getConnection()
-      .prepare("SELECT directory FROM agent_bindings WHERE owner=? AND task='' ORDER BY rowid DESC LIMIT 1")
-      .get(owner) as { directory: string } | undefined;
+    const mainDirectory = personalAgentDb.getLatestMainBindingDirectory(owner);
     return {
       directory,
       target,
       error,
       saved,
       revision,
-      displayDirectory: directory || main?.directory || '',
+      displayDirectory: directory || mainDirectory || '',
     };
   },
   resolveDirectory,
@@ -411,25 +372,18 @@ export const agentWorkspace = {
           code: 'DIRECTORY_CONFLICT',
         });
     checkOtherOwners(owner, target);
-    const changed = getConnection()
-      .prepare(
-        "UPDATE agent_workspaces SET target=?,renames=?,error='' WHERE owner=? AND directory=? AND (target='' OR target=?)",
-      )
-      .run(
-        target,
-        JSON.stringify(renames),
-        owner,
-        typeof expected === 'string' ? expected : '',
-        target,
-      ).changes;
+    const changed = personalAgentDb.requestWorkspaceMove(
+      owner,
+      target,
+      JSON.stringify(renames),
+      typeof expected === 'string' ? expected : '',
+    );
     if (!changed) throw new AssistantError('workspaceBusy', 409);
     wakeAgentWorker();
     return this.status(owner);
   },
   tick() {
-    const rows = getConnection()
-      .prepare("SELECT * FROM agent_workspaces WHERE error='' AND target<>''")
-      .all() as Workspace[];
+    const rows = personalAgentDb.listPendingWorkspaceMoves();
     for (const row of rows) {
       if (processing.has(row.owner)) continue;
       processing.add(row.owner);
@@ -442,9 +396,7 @@ export const agentWorkspace = {
               : error instanceof AppError
                 ? error.message
                 : assistantStrings(row.owner).failed;
-          getConnection()
-            .prepare("UPDATE agent_workspaces SET target='',error=? WHERE owner=? AND target=?")
-            .run(safeError, row.owner, row.target);
+          personalAgentDb.failWorkspaceMove(row.owner, row.target, safeError);
           broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed' }), row.owner);
         })
         .finally(() => processing.delete(row.owner));

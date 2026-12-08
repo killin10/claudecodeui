@@ -1,14 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 
-import { getConnection, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
+import { getConnection, personalAgentDb, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
 import { isProviderNativeHistoryAvailable, providerModelsService } from '@/modules/providers/index.js';
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
 import type { ProviderRuntimeWriter, SessionSubmission } from '@/shared/types.js';
 
-import type { AgentExecution, AgentRun } from '../../../shared/personal-agent.js';
+import type { AgentExecution } from '../../../shared/personal-agent.js';
 
 import { assistantStrings } from './agent-i18n.js';
 import { taskContext, referencedEvent } from './agent-events.js';
@@ -22,10 +22,7 @@ function initialSessionTitle(owner: number, bindingId: string): string | undefin
 
 /** Worker and interactive entry share an idempotent allocation per assistant binding. */
 export async function ensureBindingSession(owner: number, id: string) {
-  const db = getConnection();
-  const binding = db
-    .prepare('SELECT coalesce(nullif(cwd,\'\'),directory) AS directory,provider,model,effort,permissionMode,session,task FROM agent_bindings WHERE owner=? AND id=?')
-    .get(owner, id) as AgentExecution & { directory: string; session: string; task: string };
+  const binding = personalAgentDb.getBindingForSessionEnsure(owner, id);
   if (binding.session) return binding.session;
   await mkdir(binding.directory, { recursive: true, mode: 0o700 });
   const token = 'assistant.' + id;
@@ -33,7 +30,7 @@ export async function ensureBindingSession(owner: number, id: string) {
   const previousTitle = initialSessionTitle(owner, id);
   const title = previousTitle ?? assistantStrings(owner)[binding.task ? 'taskSession' : 'title'];
   // Persist ownership before the session service can publish a sidebar event in a shared project.
-  const bind = (sessionId:string) => db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(sessionId,id);
+  const bind = (sessionId: string) => personalAgentDb.setBindingSession(id, sessionId);
   const created = await sessionControlService.create(owner, {
     provider: binding.provider,
     effort: binding.effort || undefined,
@@ -79,20 +76,16 @@ export async function openAssistantSession(owner:number) {
 async function openSession(owner: number) {
   const selection = await defaultExecution(owner);
   if (agentService.moving(owner)) {
-    const active = getConnection().prepare(`SELECT session,binding,provider,model,effort,permissionMode
-      FROM agent_runs WHERE owner=? AND task='' AND state='active' AND session<>'' ORDER BY rowid DESC LIMIT 1`)
-      .get(owner) as (AgentExecution & {session:string; binding:string}) | undefined;
+    const active = personalAgentDb.getLatestActiveMainRun(owner);
     if (!active) throw new Error(assistantStrings(owner).workspaceBusy);
     const { session, binding, ...execution } = active;
     return { sessionId: session, initialTitle: initialSessionTitle(owner,binding), execution };
   }
   const id = getConnection().transaction(() => {
     let key = agentService.binding(owner, '', selection);
-    const row = getConnection().prepare('SELECT session FROM agent_bindings WHERE id=?').get(key) as {
-      session: string;
-    };
-    if (row.session) {
-      const session = sessionsDb.getSessionById(row.session);
+    const existingSession = personalAgentDb.getBindingSession(key);
+    if (existingSession) {
+      const session = sessionsDb.getSessionById(existingSession);
       if (
         !session ||
         session.isArchived ||
@@ -115,25 +108,14 @@ async function openSession(owner: number) {
 
 /** Session restart recovery calls this inside the transaction that consumes the native session marker. */
 export function resumeAssistantRun(session: string, instruction: string) {
-  const db = getConnection();
-  const run = db.prepare(`
-    SELECT r.* FROM agent_runs r
-    JOIN agent_bindings b ON b.id=r.binding AND b.session=r.session AND b.owner=r.owner AND b.task=r.task
-    JOIN session_submissions s ON s.id=r.submission AND s.session_id=r.session AND s.user_id=r.owner
-    JOIN users u ON u.id=r.owner
-    LEFT JOIN agent_tasks t ON t.id=r.task AND t.owner=r.owner
-    WHERE r.session=? AND r.state='active' AND r.reported=0
-      AND s.state IN ('running','interrupted','failed','cancelled')
-      AND (r.task='' OR (t.status IN ('running','queued') AND t.deletion=0))
-      AND r.rowid=(SELECT max(rowid) FROM agent_runs WHERE session=r.session AND submission<>'')
-  `).get(session) as AgentRun | undefined;
+  const run = personalAgentDb.findResumableRun(session);
   if (!run) return;
 
   const { owner } = run;
   // User instructions already waiting on this task take over on the worker's next tick.
-  const queued = db.prepare("SELECT 1 FROM agent_runs WHERE owner=? AND task=? AND state='queued'").get(owner, run.task);
+  const queued = personalAgentDb.hasQueuedRunForOwnerTask(owner, run.task);
   if (queued || (!run.task && sessionControlDb.hasReadyFollowup(session))) {
-    db.prepare("UPDATE agent_runs SET state='interrupted', capability='' WHERE id=?").run(run.id);
+    personalAgentDb.markRunInterrupted(run.id);
     return;
   }
 
@@ -144,8 +126,7 @@ export function resumeAssistantRun(session: string, instruction: string) {
     permissionMode: run.permissionMode,
   });
   // Interactive main sessions supply input as native context, so include the instruction there too.
-  db.prepare("UPDATE agent_runs SET submission=?, capability=?, input=json_set(input,'$.restartInstruction',?) WHERE id=?")
-    .run(next.submissionId, randomBytes(32).toString('hex'), instruction, run.id);
+  personalAgentDb.updateRunForRestart(run.id, next.submissionId, randomBytes(32).toString('hex'), instruction);
   wakeAgentWorker();
 }
 
@@ -157,23 +138,16 @@ export async function runAssistantChat(
   writer: ProviderRuntimeWriter,
   run: (writer: ProviderRuntimeWriter, execution: AgentExecution) => Promise<unknown>,
 ) {
-  const db = getConnection();
   const submitted = dispatchIdentity.getStore();
   const existing = submitted ? sessionControlDb.get(submitted, owner) : null;
   if (submitted && (existing?.sessionId !== sessionId || existing.state !== 'running')) {
     throw new Error(assistantStrings(owner).badSubmission);
   }
-  if (existing) {
-    const snapshot = db
-      .prepare(
-        "SELECT provider,model,effort,permissionMode FROM agent_runs WHERE session=? AND submission=? AND owner=? AND state='active'",
-      )
-      .get(sessionId, submitted, owner) as AgentExecution | undefined;
+  if (existing && submitted) {
+    const snapshot = personalAgentDb.getActiveRunExecutionSnapshot(sessionId, submitted, owner);
     if (snapshot) return run(writer, snapshot);
   }
-  const binding = db
-    .prepare("SELECT id,provider,model FROM agent_bindings WHERE session=? AND owner=? AND task=''")
-    .get(sessionId, owner) as (AgentExecution & { id: string }) | undefined;
+  const binding = personalAgentDb.findMainBindingBySession(sessionId, owner);
   if (!binding) throw new Error(assistantStrings(owner).denied);
   const selection = await defaultExecution(owner);
   const latest = agentService.findLatestBinding(owner, '');
@@ -202,7 +176,7 @@ export async function runAssistantChat(
     createdAt: now,
     updatedAt: now,
   };
-  db.transaction(() => {
+  getConnection().transaction(() => {
     if (!existing) sessionControlDb.insert(row);
     const session = sessionsDb.getSessionById(sessionId);
     const history = session?.provider_session_id ? undefined : agentService.messages(owner).slice(-16);
@@ -218,23 +192,20 @@ export async function runAssistantChat(
       quotedEvent: referencedEvent(owner, content),
       request: content,
     });
-    db.prepare(
-      `INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,session,submission,capability,provider,effort,permissionMode)
-      VALUES (?,?,'',?,?,?,?,'active',?,?,?,?,?,?)`,
-    ).run(
-      randomUUID(),
+    personalAgentDb.insertActiveMainRun({
+      id: randomUUID(),
       owner,
       revision,
       model,
       input,
-      binding.id,
-      sessionId,
-      row.submissionId,
-      randomBytes(32).toString('hex'),
+      binding: binding.id,
+      session: sessionId,
+      submission: row.submissionId,
+      capability: randomBytes(32).toString('hex'),
       provider,
       effort,
-      selection.permissionMode,
-    );
+      permissionMode: selection.permissionMode,
+    });
   })();
   // The outer dispatcher already tracks queued and scheduled turns.
   if (existing) return run(writer, selection);

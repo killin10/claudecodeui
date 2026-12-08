@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 
 import type { BackgroundTaskSummary,
@@ -162,16 +162,22 @@ function ChatMessagesPane({
   // Mount an ordinary prepended page at its real height before scroll restoration.
   // Bulk history stays virtualized so loading all does not mount the entire transcript.
   const firstKey = visibleMessages.length ? getIntrinsicMessageKey(visibleMessages[0]) : null;
-  const previousFirstKey = useRef(firstKey);
+  // Tracks the prior render's leading message key so a newly prepended page mounts at real height.
+  const [leadingKeyState, setLeadingKeyState] = useState<{ current: string | null; previous: string | null }>(() => ({
+    current: firstKey,
+    previous: null,
+  }));
+  let previousFirstKey = leadingKeyState.previous;
+  if (leadingKeyState.current !== firstKey) {
+    previousFirstKey = leadingKeyState.current;
+    setLeadingKeyState({ current: firstKey, previous: leadingKeyState.current });
+  }
   let prependedMessages: Set<ChatMessage> | undefined;
-  if (previousFirstKey.current !== null && previousFirstKey.current !== firstKey) {
+  if (previousFirstKey !== null && previousFirstKey !== firstKey) {
     const page = visibleMessages.slice(0, SESSION_MESSAGES_PAGE_SIZE + 1);
-    const boundary = page.findIndex(message => getIntrinsicMessageKey(message) === previousFirstKey.current);
+    const boundary = page.findIndex(message => getIntrinsicMessageKey(message) === previousFirstKey);
     if (boundary > 0) prependedMessages = new Set(page.slice(0, boundary));
   }
-  useLayoutEffect(() => {
-    previousFirstKey.current = firstKey;
-  }, [firstKey]);
 
   // Stable, deterministic keys for the messages rendered this pass.
   //

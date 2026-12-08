@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import { getConnection } from '@/modules/database/index.js';
+import { getConnection, personalAgentDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
@@ -11,8 +11,6 @@ import { recordTaskEvent } from './agent-events.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { agentService, bounded } from './agent.service.js';
-
-const db = getConnection;
 
 /** OpenCode emits cumulative snapshots per native part. Replace snapshots and preserve part order. */
 function assistantParts(events: NormalizedMessage[]) {
@@ -65,13 +63,8 @@ function archive(run: AgentRun, result: ReportPayload): { status: AgentStatus; s
   for (const entry of result.artifacts) {
     const title = bounded(entry.title, 'artifact title', 300);
     const body = bounded(entry.body, 'artifact', 120000);
-    const inserted = db()
-      .prepare(
-        `INSERT INTO agent_artifacts(id,task,run,version,title,body) SELECT ?,?,?,COALESCE(MAX(version),0)+1,?,?
-      FROM agent_artifacts WHERE task=? RETURNING version`,
-      )
-      .get(randomUUID(), run.task, run.id, title, body, run.task) as { version: number };
-    savedArtifacts.push({ version: inserted.version, body });
+    const version = personalAgentDb.insertArtifact(randomUUID(), run.task, run.id, title, body);
+    savedArtifacts.push({ version, body });
   }
   return { status: waiting ? 'waiting' : 'completed', summary, question, savedArtifacts };
 }
@@ -86,16 +79,14 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
       const location = bounded(file?.path, 'path', 4096);
       if (!path.isAbsolute(location) || !['created','modified'].includes(file.change))
         throw new AssistantError('invalidResult');
-      db().prepare('INSERT OR REPLACE INTO agent_output_files VALUES (?,?,?,?)')
-        .run(run.task, run.id, location, file.change);
+      personalAgentDb.upsertOutputFile(run.task, run.id, location, file.change);
     }
   }
-  db().prepare('UPDATE agent_runs SET reported=1 WHERE id=?').run(origin.id);
-  const queued = db().prepare("SELECT 1 FROM agent_runs WHERE task=? AND state='queued'").get(run.task);
+  personalAgentDb.markRunReported(origin.id);
+  const queued = personalAgentDb.hasQueuedTaskRun(run.task);
   const paused = agentService.task(run.owner,run.task).status === 'paused';
   const next = paused && (queued || question) ? 'paused' : queued ? 'queued' : status;
-  db().prepare('UPDATE agent_tasks SET status=?,question=?,questionId=?,summary=?,updated=?,revision=revision+1 WHERE id=?')
-    .run(next, question, question ? run.id : '', summary, Date.now(), run.task);
+  personalAgentDb.updateTaskReport(run.task, next, question, question ? run.id : '', summary, Date.now());
   for (const artifact of savedArtifacts) {
     queueMicrotask(() => {
       void agentWorkspace.writeArtifact(run.owner, run.task, artifact.version, artifact.body).catch((error) => {
@@ -106,19 +97,16 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
   if (queued && !question) return { eventId: recordTaskEvent(run, 'progress', summary), status: next };
   agentService.addMessage(run.owner, run.task, 'assistant', summary);
   const eventId = recordTaskEvent(run, question ? 'question' : 'delivery', question || summary);
-  if (Array.isArray(result.files)) db().prepare('UPDATE agent_messages SET filesReported=1 WHERE id=?').run(eventId);
+  if (Array.isArray(result.files)) personalAgentDb.markMessageFilesReported(eventId);
   return { eventId, status: next };
 }
 
 /** The worker reconciles each durable submission exactly once, including after a process restart. */
 export function settle(run: AgentRun, state: string, output: string) {
-  db().transaction(() => {
+  getConnection().transaction(() => {
     const ok = state === 'succeeded';
-    const ending = db().prepare("SELECT 1 FROM agent_runs WHERE id=? AND error='end_requested'").get(run.id);
-    const changed = db()
-      .prepare("UPDATE agent_runs SET state=?,capability='',error=? WHERE id=? AND state='active'")
-      .run(state, ok ? '' : output, run.id);
-    if (!changed.changes) return;
+    const ending = personalAgentDb.isRunEndRequested(run.id);
+    if (!personalAgentDb.settleActiveRun(run.id, state, ok ? '' : output)) return;
     if (!run.task) {
       agentService.addMessage(run.owner, '', ok ? 'assistant' : 'error', output);
       return;
@@ -126,11 +114,10 @@ export function settle(run: AgentRun, state: string, output: string) {
     const current = agentService.task(run.owner, run.task);
     if (current.deletion) {
       if (state === 'interrupted' || state === 'failed')
-        db().prepare("UPDATE agent_tasks SET deletion=0,status='interrupted',summary=?,revision=revision+1 WHERE id=?").run(output, run.task);
+        personalAgentDb.revertDeletingTaskToInterrupted(run.task, output);
       return;
     }
-    const reported = db().prepare('SELECT reported FROM agent_runs WHERE id=?').get(run.id) as { reported: number };
-    if (reported.reported && current.status !== 'stopping') return;
+    if (personalAgentDb.getRunReportedFlag(run.id) && current.status !== 'stopping') return;
     let status: AgentStatus = state === 'interrupted' ? 'interrupted' : 'failed';
     const summary = output;
     if (current.status === 'stopping') {
@@ -142,11 +129,7 @@ export function settle(run: AgentRun, state: string, output: string) {
     }
     const outcome = status;
     if (current.status === 'paused') status = 'paused';
-    db()
-      .prepare(
-        'UPDATE agent_tasks SET status=?,question=?,questionId=?,summary=?,updated=?,revision=revision+1 WHERE id=?',
-      )
-      .run(status, '', '', summary, Date.now(), run.task);
+    personalAgentDb.updateTaskReport(run.task, status, '', '', summary, Date.now());
     if (['failed', 'interrupted'].includes(outcome)) recordTaskEvent(run, 'issue', summary);
     else queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
     agentService.addMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);
