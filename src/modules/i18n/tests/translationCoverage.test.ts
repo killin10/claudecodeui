@@ -6,28 +6,19 @@ import { describe, expect, test } from 'vitest';
 
 import { i18n } from '@/modules/i18n';
 import { languages } from '@/modules/i18n/languages';
+import koGit from '@/modules/i18n/locales/ko/git.json';
 import zhCNGit from '@/modules/i18n/locales/zh-CN/git.json';
 import zhTWGit from '@/modules/i18n/locales/zh-TW/git.json';
 
-/**
- * Guards the class of bug behind the "Git panel is still English in Chinese"
- * report: `fallbackLng: 'en'` makes a missing key render English silently, so a
- * locale that simply never shipped a namespace looks like a translation-quality
- * problem instead of the missing-file problem it is.
- *
- * The Git namespace is the one these assertions cover because it is the
- * namespace the Chinese locales were missing entirely. Other namespaces still
- * have known gaps in other languages; asserting on them here would fail for
- * reasons unrelated to this file's purpose.
- */
-
+// A missing Git bundle silently falls back to English. Check the registered
+// resources as well as their contents.
 const LOCALES_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
   'locales',
 );
 
-const CHINESE_LOCALES = ['zh-CN', 'zh-TW'] as const;
+const GIT_LOCALES = ['zh-CN', 'zh-TW', 'ko'] as const;
 
 /** Flattens a bundle into `a.b.c` -> leaf value, the form i18next resolves. */
 const flatten = (
@@ -54,12 +45,13 @@ const placeholdersOf = (text: string): string[] =>
 /** Rich-text tags a translation must keep balanced and identical in count. */
 const refTagsOf = (text: string): number => (text.match(/<\/?ref>/g) ?? []).length;
 
-const zhGitBundles = {
+const gitBundles = {
+  ko: koGit,
   'zh-CN': zhCNGit,
   'zh-TW': zhTWGit,
 } as const;
 
-describe('Chinese locales ship a complete Git namespace', () => {
+describe('Git namespace coverage', () => {
   // Without this floor every assertion below would pass vacuously if the
   // resource bundles silently stopped importing (an empty bundle has no
   // missing keys and no blank values).
@@ -67,30 +59,30 @@ describe('Chinese locales ship a complete Git namespace', () => {
     expect(flatten(i18n.getResourceBundle('en', 'git')).size).toBeGreaterThan(150);
   });
 
-  test.each(CHINESE_LOCALES)('%s registers the git namespace', locale => {
+  test.each(GIT_LOCALES)('%s registers the git namespace', locale => {
     expect(i18n.hasResourceBundle(locale, 'git')).toBe(true);
   });
 
-  test.each(CHINESE_LOCALES)('%s translates every English git key', locale => {
+  test.each(GIT_LOCALES)('%s translates every English git key', locale => {
     const en = flatten(i18n.getResourceBundle('en', 'git'));
-    const localized = flatten(zhGitBundles[locale]);
+    const localized = flatten(gitBundles[locale]);
 
     const missing = [...en.keys()].filter(key => !localized.has(key));
 
     expect(missing, `missing ${locale} git keys: ${missing.join(', ')}`).toEqual([]);
   });
 
-  test.each(CHINESE_LOCALES)('%s has no empty git translation', locale => {
-    const blank = [...flatten(zhGitBundles[locale])]
+  test.each(GIT_LOCALES)('%s has no empty git translation', locale => {
+    const blank = [...flatten(gitBundles[locale])]
       .filter(([, text]) => text.trim() === '')
       .map(([key]) => key);
 
     expect(blank, `blank ${locale} git keys: ${blank.join(', ')}`).toEqual([]);
   });
 
-  test.each(CHINESE_LOCALES)('%s keeps the git placeholders intact', locale => {
+  test.each(GIT_LOCALES)('%s keeps the git placeholders intact', locale => {
     const en = flatten(i18n.getResourceBundle('en', 'git'));
-    const localized = flatten(zhGitBundles[locale]);
+    const localized = flatten(gitBundles[locale]);
 
     const drifted: string[] = [];
 
@@ -119,7 +111,7 @@ describe('Chinese locales ship a complete Git namespace', () => {
  * A key can exist and still resolve to English if it lands in the wrong nesting
  * level, which the flatten-based checks above cannot see.
  */
-describe('the Git panel resolves Chinese text, not the English fallback', () => {
+describe('the Git panel resolves localized text', () => {
   // Labels taken verbatim from the reported screen: the tab strip, the commit
   // composer, the staged-file list and the status legend.
   const PANEL_KEYS = [
@@ -135,7 +127,7 @@ describe('the Git panel resolves Chinese text, not the English fallback', () => 
     'legend.title',
   ] as const;
 
-  test.each(CHINESE_LOCALES)('%s renders those labels in Chinese', async locale => {
+  test.each(GIT_LOCALES)('%s renders localized Git labels', async locale => {
     const previous = i18n.language;
     await i18n.changeLanguage(locale);
 
@@ -153,8 +145,8 @@ describe('the Git panel resolves Chinese text, not the English fallback', () => 
         if (rendered === read(english, key)) {
           return true;
         }
-        // A Chinese locale must actually contain CJK somewhere in the string.
-        return !/[\u4e00-\u9fff]/.test(rendered);
+        const script = locale === 'ko' ? /[가-힣]/ : /[\u4e00-\u9fff]/;
+        return !script.test(rendered);
       });
 
       expect(
@@ -172,7 +164,7 @@ describe('locale bundles on disk match what i18n registers', () => {
   // never imported a git namespace for these locales. Checking the registered
   // namespace set against the directory contents catches the second half, which
   // a file-existence assertion alone would miss.
-  test.each(CHINESE_LOCALES)('%s has a bundle for every namespace file', locale => {
+  test.each(GIT_LOCALES)('%s has a bundle for every namespace file', locale => {
     const onDisk = fs
       .readdirSync(path.join(LOCALES_DIR, locale))
       .filter(entry => entry.endsWith('.json'))
@@ -191,8 +183,8 @@ describe('locale bundles on disk match what i18n registers', () => {
     expect(namespaces).toEqual([...onDisk, 'assistant'].sort());
   });
 
-  test('the git bundle is committed for both Chinese locales', () => {
-    for (const locale of CHINESE_LOCALES) {
+  test('each covered locale has a Git bundle on disk', () => {
+    for (const locale of GIT_LOCALES) {
       expect(
         fs.existsSync(path.join(LOCALES_DIR, locale, 'git.json')),
         `${locale}/git.json is missing`,
@@ -200,7 +192,6 @@ describe('locale bundles on disk match what i18n registers', () => {
     }
   });
 });
-
 
 describe('assistant translations', () => {
   test.each(languages.map(({ value }) => value))('%s registers every message and interpolation', locale => {
@@ -214,4 +205,13 @@ describe('assistant translations', () => {
       expect(placeholdersOf(value).sort(), key).toEqual(placeholdersOf(template).sort());
     }
   });
+});
+
+test('Korean renders the sidebar setting, browser tab and Git counts', () => {
+  const t = i18n.getFixedT('ko');
+  expect(t('settings:appearanceSettings.keepProjectsExpanded.label')).toBe('프로젝트 펼침 상태 유지');
+  expect(t('common:tabs.browser')).toBe('브라우저');
+  expect(t('settings:browserUseSettings.enableLabel')).toBe('브라우저 사용');
+  expect(t('git:worktrees.count', { count: 1 })).toBe('워크트리 1개');
+  expect(t('git:worktrees.count', { count: 2 })).toBe('워크트리 2개');
 });

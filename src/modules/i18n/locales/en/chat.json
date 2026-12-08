@@ -213,7 +213,8 @@
       "uncertain": "Delivery unconfirmed; check the conversation before resending",
       "disconnected": "Reconnect before sending a steering message.",
       "cancelled": "Cancelled before delivery"
-    }
+    },
+    "routeSessionUnresolved": "This conversation is still loading. Please wait a moment, or reopen it from the sidebar, then send again."
   },
   "composer": {
     "reasoning": "Reasoning",
