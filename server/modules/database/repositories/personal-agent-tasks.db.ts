@@ -45,6 +45,14 @@ export const personalAgentTasksDb = {
       .get(id, owner) as AgentTask | undefined;
   },
 
+  isTaskCreatedByRun(owner: number, taskId: string, runId: string): boolean {
+    return Boolean(
+      getConnection()
+        .prepare('SELECT 1 FROM agent_tasks WHERE id = ? AND owner = ? AND created_by_run_id = ? LIMIT 1')
+        .get(taskId, owner, runId),
+    );
+  },
+
   insertTask(input: {
     id: string;
     owner: number;
@@ -58,10 +66,11 @@ export const personalAgentTasksDb = {
     effort: string;
     permissionMode: string;
     cwd: string;
+    createdByRunId?: string | null;
   }) {
     getConnection()
       .prepare(
-        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort,permissionMode,cwd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort,permissionMode,cwd,created_by_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.id,
@@ -76,6 +85,7 @@ export const personalAgentTasksDb = {
         input.effort,
         input.permissionMode,
         input.cwd,
+        input.createdByRunId ?? null,
       );
   },
 

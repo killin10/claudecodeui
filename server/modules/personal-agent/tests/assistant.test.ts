@@ -46,9 +46,9 @@ test('pruneOldCommands retains only the newest command receipts per owner', () =
   }
   pruneOldCommands(2);
   const rows = getConnection()
-    .prepare("SELECT id FROM agent_commands WHERE owner=1 AND id LIKE 'prune-test-%' ORDER BY rowid")
-    .all() as { id: string }[];
-  assert.deepEqual(rows.map(row => row.id), ['prune-test-3', 'prune-test-4']);
+    .prepare("SELECT token FROM idempotency_receipts WHERE user_id=1 AND scope='agent.command' AND token LIKE 'prune-test-%' ORDER BY rowid")
+    .all() as { token: string }[];
+  assert.deepEqual(rows.map(row => row.token), ['prune-test-3', 'prune-test-4']);
 });
 
 test('replay returns one task and only the owner can read or revise it', () => {

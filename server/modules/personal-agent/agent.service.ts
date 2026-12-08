@@ -128,9 +128,9 @@ function notifyTasksChanged(owner: number) {
   afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), owner));
 }
 
-/** Retains the newest command receipts per owner so `agent_commands` stays bounded. Used by `agent-worker.ts` and tests. */
-export function pruneOldCommands(keepPerOwner = 1000) {
-  personalAgentDb.pruneOldCommands(keepPerOwner);
+/** Retains the newest command receipts per owner so `idempotency_receipts` stays bounded. Used by `agent-worker.ts` and tests. */
+export function pruneOldCommands(keepPerOwner = 1000, maxAgeDays = 30, nowMs = Date.now()) {
+  personalAgentDb.pruneOldCommands(keepPerOwner, maxAgeDays, nowMs);
 }
 
 function invalid(key: AssistantTextKey, statusCode = 400): never {
@@ -358,7 +358,7 @@ export const agentService = {
     personalAgentDb.saveSettingsJson(owner, JSON.stringify(value));
     return value;
   },
-  create(owner: number, selection: AgentExecution, args: Record<string, unknown>) {
+  create(owner: number, selection: AgentExecution, args: Record<string, unknown>, createdByRunId?: string | null) {
     return runCommittedTransaction(() => {
       const id = randomUUID();
       const title = bounded(args.title, 'title', 200);
@@ -378,6 +378,7 @@ export const agentService = {
         effort: selection.effort,
         permissionMode: selection.permissionMode,
         cwd: bounded(args.cwd, 'cwd', 4096, true),
+        createdByRunId: createdByRunId ?? null,
       });
       if (args.cron !== undefined) setTracking(owner, id, args.cron, args.timezone);
       personalAgentDb.insertMessage(owner, '', 'assistant', '', id);

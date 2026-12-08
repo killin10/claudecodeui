@@ -149,10 +149,15 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
     const cwd = args.cwd ? await agentWorkspace.resolveDirectory(args.cwd, false) : '';
     if (!liveRun(run.capability)) throw new Error('Assistant turn has ended.');
     return command(owner, run.id + ':create:' + bounded(args.title, 'title', 200), args, () =>
-      agentService.create(owner, selection, {
-        ...args,
-        cwd,
-      }),
+      agentService.create(
+        owner,
+        selection,
+        {
+          ...args,
+          cwd,
+        },
+        run.id,
+      ),
     );
   }
   const id = bounded(args.taskId, 'taskId', 80);
@@ -173,7 +178,7 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
     const quote = referencedEvent(owner, parseAgentRunInput(run.input).request);
     if (quote && (quote.taskId !== id || (quote.kind === 'question' && args.questionId !== quote.reference)))
       throw new Error('The reply must target the quoted task and its original question. Check its current state.');
-    if (personalAgentDb.hasCommandCreatedTask(owner, run.id, id))
+    if (personalAgentDb.isTaskCreatedByRun(owner, id, run.id))
       throw new Error('This task was just accepted. Wait for a new user reply.');
     return command(owner, run.id + ':reply:' + id, args, () => {
       agentService.reply(owner, id, args);

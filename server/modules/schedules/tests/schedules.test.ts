@@ -443,19 +443,42 @@ test('dispatchSchedules counts only enqueued submissions, excluding skipped or f
   assert.equal(schedulesService.runs(user, failingTask.scheduleId, {}).items[0]?.state, 'skipped');
 });
 
-test('replaying schedule.create after session deletion returns 410 and schedulesDb.save stores only definition fields', async (t) => {
-  const { id, create } = await fixture(t);
+test('replaying schedule.create after session deletion returns 410 and schedulesDb.save stores flattened definition columns', async (t) => {
+  const { id, create, user } = await fixture(t);
   const created = await create({ clientToken: 'tok-deleted-session' });
+  const disabled = await create({ name: 'Already disabled', enabled: false });
 
   const rawRow = getConnection()
-    .prepare('SELECT definition FROM schedules WHERE id = ?')
-    .get(created.scheduleId) as { definition: string };
-  const storedDefinition = JSON.parse(rawRow.definition) as Record<string, unknown>;
-  assert.equal('sessionId' in storedDefinition, false);
-  assert.equal(storedDefinition.name, created.name);
+    .prepare('SELECT name, message, cron, timezone, misfire_policy, model, permission_mode FROM schedules WHERE id = ?')
+    .get(created.scheduleId) as {
+      name: string;
+      message: string;
+      cron: string | null;
+      timezone: string;
+      misfire_policy: string;
+      model: string | null;
+      permission_mode: string | null;
+    };
+  assert.equal(rawRow.name, created.name);
+  assert.equal(rawRow.message, created.message);
+  assert.equal(rawRow.cron, created.cron);
+  assert.equal(rawRow.timezone, created.timezone);
+  assert.equal(rawRow.misfire_policy, created.misfirePolicy);
 
-  // Deleting the target session triggers session_control_delete_receipts, rewriting
-  // the receipt response to `{ sessionId, deleted: true }` with no `scheduleId`.
+  // Archiving the session disables active schedules without mutating already-disabled schedules.
+  const disabledBefore = schedulesDb.get(disabled.scheduleId)!;
+  getConnection().prepare('UPDATE sessions SET isArchived = 1 WHERE session_id = ?').run(id);
+  assert.equal(schedulesDb.get(created.scheduleId)?.enabled, false);
+  assert.equal(schedulesDb.get(created.scheduleId)?.revision, created.revision + 1);
+  assert.equal(schedulesDb.get(disabled.scheduleId)?.revision, disabledBefore.revision);
+  assert.equal(schedulesDb.get(disabled.scheduleId)?.updatedAt, disabledBefore.updatedAt);
+
+  // Deleting the target session triggers idempotency_receipts_delete_session via explicit session_id column,
+  // rewriting the receipt response to `{ sessionId, deleted: true }` with no `scheduleId`.
+  const receiptBefore = getConnection()
+    .prepare("SELECT session_id FROM idempotency_receipts WHERE user_id = ? AND scope = 'schedule.create' AND token = 'tok-deleted-session'")
+    .get(user) as { session_id: string | null };
+  assert.equal(receiptBefore.session_id, id);
   getConnection().prepare('DELETE FROM sessions WHERE session_id = ?').run(id);
 
   await assert.rejects(

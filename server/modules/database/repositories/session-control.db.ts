@@ -1,32 +1,39 @@
+import type { Database } from 'better-sqlite3';
+
 import { getConnection } from '@/modules/database/connection.js';
 import type { SessionSubmission } from '@/shared/index.js';
 
+import { idempotencyReceiptsDb } from './idempotency-receipts.db.js';
 import { normalizeSessionRows, ownerVisibilityFilter, sessionsDb } from './sessions.db.js';
 
-/** Schema consumed by database initialization; receipts intentionally survive session deletion. */
-export const SESSION_CONTROL_SCHEMA = `
-CREATE TABLE IF NOT EXISTS session_control_receipts (
- user_id INTEGER NOT NULL, operation TEXT NOT NULL, token TEXT NOT NULL,
- fingerprint TEXT NOT NULL, response TEXT NOT NULL,
- PRIMARY KEY(user_id, operation, token)
-);
+/** Schema consumed by database initialization for durable session submissions. */
+const SESSION_CONTROL_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS session_submissions (
- id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
- user_id INTEGER NOT NULL, content TEXT NOT NULL, options TEXT NOT NULL,
- state TEXT NOT NULL, result TEXT, error TEXT,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  options TEXT NOT NULL,
+  state TEXT NOT NULL,
+  result TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
-CREATE TRIGGER IF NOT EXISTS session_control_delete_receipts AFTER DELETE ON sessions
-BEGIN
- UPDATE session_control_receipts
- SET response=json_object('sessionId', OLD.session_id, 'deleted', json('true'))
- WHERE json_extract(response, '$.sessionId')=OLD.session_id;
-END;
-CREATE INDEX IF NOT EXISTS session_control_receipt_session ON session_control_receipts(json_extract(response, '$.sessionId'));
-CREATE INDEX IF NOT EXISTS sessions_control_listing ON sessions(isArchived, updated_at DESC, session_id DESC);
 CREATE INDEX IF NOT EXISTS session_submissions_queue ON session_submissions(state, created_at, id);
 CREATE INDEX IF NOT EXISTS session_submissions_session ON session_submissions(session_id, state);
 `;
+
+/**
+ * Initializes `session_submissions` and drops the dead `sessions_control_listing` index.
+ * Consumed by `init-db.ts` right after `initializeIdempotencyReceiptsSchema`.
+ */
+export function initializeSessionControlSchema(db: Database): void {
+  db.transaction(() => {
+    db.exec(SESSION_CONTROL_TABLES_SQL);
+    db.exec('DROP INDEX IF EXISTS sessions_control_listing');
+  })();
+}
 
 type SubmissionRow = {
   id: string;
@@ -117,15 +124,17 @@ export const sessionControlDb = {
       || db.prepare("SELECT 1 FROM scheduled_messages WHERE session_id=? AND status='pending' LIMIT 1").get(sessionId));
   },
   receipt(userId: number, operation: string, token: string) {
-    return getConnection().prepare('SELECT fingerprint, response FROM session_control_receipts WHERE user_id=? AND operation=? AND token=?')
-      .get(userId, operation, token) as {
-      fingerprint: string;
-      response: string;
-    } | undefined;
+    return idempotencyReceiptsDb.get(userId, operation, token);
   },
-  saveReceipt(userId: number, operation: string, token: string, fingerprint: string, response: unknown) {
-    getConnection().prepare('INSERT INTO session_control_receipts VALUES (?, ?, ?, ?, ?)')
-      .run(userId, operation, token, fingerprint, JSON.stringify(response));
+  saveReceipt(
+    userId: number,
+    operation: string,
+    token: string,
+    fingerprint: string,
+    response: unknown,
+    sessionId?: string | null,
+  ) {
+    idempotencyReceiptsDb.save(userId, operation, token, fingerprint, response, sessionId);
   },
   insert(row: SessionSubmission) {
     getConnection().prepare('INSERT INTO session_submissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -154,25 +163,8 @@ export const sessionControlDb = {
     getConnection().prepare("UPDATE session_submissions SET state='interrupted', error='Server restarted during execution; inspect history before resubmitting.', updated_at=? WHERE state IN ('running','waiting-for-input')")
       .run(new Date().toISOString());
   },
-  /**
-   * Retains the newest `keep` non-assistant receipts so idempotency storage stays bounded.
-   * Assistant binding creation receipts (`operation = 'create' AND token LIKE 'assistant.%'`)
-   * are preserved because Personal Agent uses them to look up `initialTitle`.
-   */
-  pruneOldReceipts(keep = 2000): number {
-    const limit = Math.max(0, Math.floor(keep));
-    return getConnection()
-      .prepare(
-        `DELETE FROM session_control_receipts
-         WHERE NOT (operation = 'create' AND token LIKE 'assistant.%')
-           AND rowid NOT IN (
-             SELECT rowid FROM session_control_receipts
-             WHERE NOT (operation = 'create' AND token LIKE 'assistant.%')
-             ORDER BY rowid DESC
-             LIMIT ?
-           )`,
-      )
-      .run(limit).changes;
+  pruneOldReceipts(keep = 2000, maxAgeDays = 30, nowMs = Date.now()): number {
+    return idempotencyReceiptsDb.pruneSessionControl(keep, maxAgeDays, nowMs);
   },
   /**
    * Retains the newest `keep` settled submissions that are no longer referenced by

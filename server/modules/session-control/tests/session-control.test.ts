@@ -133,8 +133,10 @@ test('listing paginates within filters and rejects reuse with another filter', a
   assert.equal(second.nextToken, null);
   assert.notEqual(first.items[0].sessionId, second.items[0].sessionId);
   await assert.rejects(sessionControlService.list(userId, { search: 'different', startingToken: first.nextToken }), /Invalid starting-token/);
-  const plan = getConnection().prepare("EXPLAIN QUERY PLAN SELECT * FROM sessions WHERE isArchived=0 ORDER BY updated_at DESC,session_id DESC LIMIT 10").all();
-  assert.match(JSON.stringify(plan), /sessions_control_listing/);
+  const deadIndex = getConnection()
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'sessions_control_listing'")
+    .get();
+  assert.equal(deadIndex, undefined);
 });
 
 test('messages persist, execute once, return their own result and survive failed response retries', async (t) => {
@@ -649,13 +651,24 @@ test('queued() uses session_submissions_queue without temp sort and history prun
   assert.ok(plan.some((step) => step.detail.includes('session_submissions_queue')));
   assert.ok(!plan.some((step) => step.detail.includes('USE TEMP B-TREE FOR ORDER BY')));
 
-  // Receipts: preserve assistant create receipts while pruning older ordinary receipts.
+  // Receipts: preserve assistant create receipts while pruning expired and excess ordinary receipts.
   sessionControlDb.saveReceipt(userId, 'create', 'assistant.bind-1', 'fp-a', { sessionId: session.sessionId, title: 'Assistant' });
-  sessionControlDb.saveReceipt(userId, 'send', 'tok-1', 'fp-1', { submissionId: 's1' });
-  sessionControlDb.saveReceipt(userId, 'send', 'tok-2', 'fp-2', { submissionId: 's2' });
-  sessionControlDb.saveReceipt(userId, 'send', 'tok-3', 'fp-3', { submissionId: 's3' });
-  assert.equal(sessionControlDb.pruneOldReceipts(2), 1);
+  sessionControlDb.saveReceipt(userId, 'send', 'tok-expired', 'fp-0', { sessionId: session.sessionId, submissionId: 's0' });
+  sessionControlDb.saveReceipt(userId, 'send', 'tok-1', 'fp-1', { sessionId: session.sessionId, submissionId: 's1' });
+  sessionControlDb.saveReceipt(userId, 'send', 'tok-2', 'fp-2', { sessionId: session.sessionId, submissionId: 's2' });
+  sessionControlDb.saveReceipt(userId, 'send', 'tok-3', 'fp-3', { sessionId: session.sessionId, submissionId: 's3' });
+  db.prepare("UPDATE idempotency_receipts SET created_at = '2020-01-01T00:00:00.000Z' WHERE token IN ('assistant.bind-1', 'tok-expired')").run();
+  db.prepare("UPDATE idempotency_receipts SET created_at = '2026-06-01T00:00:01.000Z' WHERE token = 'tok-1'").run();
+  db.prepare("UPDATE idempotency_receipts SET created_at = '2026-06-01T00:00:02.000Z' WHERE token = 'tok-2'").run();
+  db.prepare("UPDATE idempotency_receipts SET created_at = '2026-06-01T00:00:03.000Z' WHERE token = 'tok-3'").run();
+  const storedReceipt = db
+    .prepare("SELECT session_id, created_at FROM idempotency_receipts WHERE token = 'tok-2'")
+    .get() as { session_id: string | null; created_at: string };
+  assert.equal(storedReceipt.session_id, session.sessionId);
+  assert.equal(storedReceipt.created_at, '2026-06-01T00:00:02.000Z');
+  assert.equal(sessionControlDb.pruneOldReceipts(2, 30, Date.parse('2026-06-02T00:00:00.000Z')), 2);
   assert.ok(sessionControlDb.receipt(userId, 'create', 'assistant.bind-1'));
+  assert.equal(sessionControlDb.receipt(userId, 'send', 'tok-expired'), undefined);
   assert.equal(sessionControlDb.receipt(userId, 'send', 'tok-1'), undefined);
   assert.ok(sessionControlDb.receipt(userId, 'send', 'tok-2'));
   assert.ok(sessionControlDb.receipt(userId, 'send', 'tok-3'));
@@ -674,8 +687,8 @@ test('queued() uses session_submissions_queue without temp sort and history prun
   db.prepare("UPDATE session_submissions SET updated_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(newSettled.submissionId);
 
   db.prepare(
-    `INSERT INTO schedules(id, user_id, session_id, definition, enabled, deleted, revision, next_run_at, created_at, updated_at)
-     VALUES ('sched-1', ?, ?, '{}', 1, 0, 1, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    `INSERT INTO schedules(id, user_id, session_id, name, message, cron, run_at, timezone, misfire_policy, model, permission_mode, enabled, deleted, revision, next_run_at, created_at, updated_at)
+     VALUES ('sched-1', ?, ?, 'Test', 'hello', '0 * * * *', NULL, 'UTC', 'skip', NULL, NULL, 1, 0, 1, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
   ).run(userId, session.sessionId);
   db.prepare(
     `INSERT INTO schedule_runs(id, schedule_id, session_id, occurrence_key, scheduled_for, source, state, reason, submission_id, snapshot, created_at)

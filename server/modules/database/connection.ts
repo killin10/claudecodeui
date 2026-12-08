@@ -143,3 +143,17 @@ export function closeConnection(): void {
     console.log('Database connection closed');
   }
 }
+
+/**
+ * Installs or replaces a SQLite trigger only when missing or when its DDL differs,
+ * ensuring schema upgrades apply cleanly while repeated initialization stays idempotent.
+ * Used by database repositories and `migrations.ts`.
+ */
+export function ensureTrigger(db: Database.Database, name: string, createSql: string): void {
+  const expected = createSql.trim().replace(/;$/, '');
+  const existing = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?")
+    .get(name) as { sql: string | null } | undefined;
+  if (existing?.sql?.trim() === expected) return;
+  db.exec(`DROP TRIGGER IF EXISTS ${name}; ${expected};`);
+}

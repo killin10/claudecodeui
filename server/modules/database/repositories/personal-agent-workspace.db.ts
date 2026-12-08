@@ -1,46 +1,29 @@
 import { getConnection } from '@/modules/database/connection.js';
 import type { PersonalAgentWorkspaceRow } from '@/shared/index.js';
 
+import { idempotencyReceiptsDb } from './idempotency-receipts.db.js';
+
+const AGENT_COMMAND_SCOPE = 'agent.command';
+
 /**
- * Persistence for Personal Agent command receipts, user settings, and workspace
- * relocation state (`agent_commands`, `agent_settings`, `agent_workspaces`).
+ * Persistence for Personal Agent command receipts (backed by `idempotency_receipts`),
+ * user settings, and workspace relocation state (`agent_settings`, `agent_workspaces`).
  * Composed into `personalAgentDb` for `server/modules/personal-agent/`.
  */
 export const personalAgentWorkspaceDb = {
   //----------------- COMMAND RECEIPTS ------------
 
   getCommand(owner: number, key: string) {
-    return getConnection()
-      .prepare('SELECT fingerprint,result FROM agent_commands WHERE owner=? AND id=?')
-      .get(owner, key) as { fingerprint: string; result: string } | undefined;
+    const receipt = idempotencyReceiptsDb.get(owner, AGENT_COMMAND_SCOPE, key);
+    return receipt ? { fingerprint: receipt.fingerprint, result: receipt.response } : undefined;
   },
 
   insertCommand(owner: number, key: string, fingerprint: string, resultJson: string) {
-    getConnection()
-      .prepare('INSERT INTO agent_commands(owner,id,fingerprint,result) VALUES (?,?,?,?)')
-      .run(owner, key, fingerprint, resultJson);
+    idempotencyReceiptsDb.save(owner, AGENT_COMMAND_SCOPE, key, fingerprint, resultJson);
   },
 
-  pruneOldCommands(keepPerOwner: number) {
-    const db = getConnection();
-    const owners = db.prepare('SELECT DISTINCT owner FROM agent_commands').all() as { owner: number }[];
-    const stmt = db.prepare(`DELETE FROM agent_commands WHERE owner=? AND rowid NOT IN (
-      SELECT rowid FROM agent_commands WHERE owner=? ORDER BY rowid DESC LIMIT ?
-    )`);
-    for (const { owner } of owners) {
-      stmt.run(owner, owner, keepPerOwner);
-    }
-  },
-
-  hasCommandCreatedTask(owner: number, runId: string, taskId: string): boolean {
-    return Boolean(
-      getConnection()
-        .prepare(
-          `SELECT 1 FROM agent_commands WHERE owner=? AND id LIKE ?
-           AND json_extract(result,'$.id')=? LIMIT 1`,
-        )
-        .get(owner, `${runId}:create:%`, taskId),
-    );
+  pruneOldCommands(keepPerOwner: number, maxAgeDays = 30, nowMs = Date.now()) {
+    idempotencyReceiptsDb.pruneAgentCommands(keepPerOwner, maxAgeDays, nowMs);
   },
 
   //----------------- SETTINGS ------------

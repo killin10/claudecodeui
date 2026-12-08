@@ -1,5 +1,6 @@
 import type { Database } from 'better-sqlite3';
 
+import { ensureTrigger } from '@/modules/database/connection.js';
 import {
   APP_CONFIG_TABLE_SCHEMA_SQL,
   LAST_SCANNED_AT_SQL,
@@ -549,12 +550,6 @@ const addSessionRestartFields = (db: Database): void => {
     db.exec(`
       UPDATE sessions SET user_id = (SELECT MIN(id) FROM users WHERE is_active = 1 HAVING COUNT(*) = 1)
       WHERE user_id IS NULL;
-      CREATE TRIGGER IF NOT EXISTS sessions_assign_owner AFTER INSERT ON sessions
-      WHEN NEW.user_id IS NULL
-      BEGIN
-        UPDATE sessions SET user_id = (SELECT MIN(id) FROM users WHERE is_active = 1 HAVING COUNT(*) = 1)
-        WHERE session_id = NEW.session_id;
-      END;
       CREATE TRIGGER IF NOT EXISTS sessions_assign_first_user AFTER INSERT ON users
       WHEN NEW.is_active = 1 AND (SELECT COUNT(*) FROM users WHERE is_active = 1) = 1
       BEGIN
@@ -562,6 +557,16 @@ const addSessionRestartFields = (db: Database): void => {
       END;
       DROP TABLE IF EXISTS compaction_metrics;
     `);
+    ensureTrigger(
+      db,
+      'sessions_assign_owner',
+      `CREATE TRIGGER sessions_assign_owner AFTER INSERT ON sessions
+      WHEN NEW.user_id IS NULL AND (SELECT COUNT(*) FROM users WHERE is_active = 1) = 1
+      BEGIN
+        UPDATE sessions SET user_id = (SELECT MIN(id) FROM users WHERE is_active = 1)
+        WHERE session_id = NEW.session_id;
+      END`,
+    );
   })();
 };
 

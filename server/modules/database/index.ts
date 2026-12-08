@@ -31,6 +31,9 @@ export { vapidKeysDb } from '@/modules/database/repositories/vapid-keys.js';
 export { scheduledMessagesDb } from './repositories/scheduled-messages.db.js';
 export type { ScheduledMessageRow, ScheduledMessageStatus } from './repositories/scheduled-messages.db.js';
 
+// Unified idempotency receipts shared by session-control, schedules, and personal-agent.
+export { idempotencyReceiptsDb } from './repositories/idempotency-receipts.db.js';
+
 // Session control API and chat gateway share durable submission and permission state.
 export { sessionControlDb } from './repositories/session-control.db.js';
 

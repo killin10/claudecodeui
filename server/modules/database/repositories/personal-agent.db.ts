@@ -1,5 +1,7 @@
 import type { Database } from 'better-sqlite3';
 
+import { ensureTrigger } from '@/modules/database/connection.js';
+
 import { personalAgentRunsDb } from './personal-agent-runs.db.js';
 import { personalAgentTasksDb } from './personal-agent-tasks.db.js';
 import { personalAgentWorkspaceDb } from './personal-agent-workspace.db.js';
@@ -26,7 +28,7 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
  cwd TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT 'opencode',
  permissionMode TEXT NOT NULL DEFAULT 'default', effort TEXT NOT NULL DEFAULT '',
  trackingCron TEXT NOT NULL DEFAULT '', trackingZone TEXT NOT NULL DEFAULT '',
- nextCheck INTEGER NOT NULL DEFAULT 0
+ nextCheck INTEGER NOT NULL DEFAULT 0, created_by_run_id TEXT
 );
 CREATE INDEX IF NOT EXISTS agent_task_list ON agent_tasks(owner,updated DESC);
 CREATE TABLE IF NOT EXISTS agent_messages (
@@ -59,10 +61,6 @@ CREATE TABLE IF NOT EXISTS agent_artifacts (
 CREATE TABLE IF NOT EXISTS agent_output_files (
  task TEXT NOT NULL REFERENCES agent_tasks(id), run TEXT NOT NULL, path TEXT NOT NULL,
  change TEXT NOT NULL, PRIMARY KEY(task,run,path)
-);
-CREATE TABLE IF NOT EXISTS agent_commands (
- owner INTEGER NOT NULL, id TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL,
- PRIMARY KEY(owner,id)
 );
 `;
 
@@ -99,12 +97,24 @@ export function initializePersonalAgent(db: Database) {
     }
     db.exec('CREATE INDEX IF NOT EXISTS agent_bound_session ON agent_bindings(session)');
     // Native transcripts can retain the directory recorded at thread creation. Indexing one must
-    // preserve the live, verified cwd of the bound app session after a workspace move.
-    db.exec(`CREATE TRIGGER IF NOT EXISTS agent_session_directory AFTER UPDATE OF project_path ON sessions
-      WHEN EXISTS(SELECT 1 FROM agent_bindings WHERE session=NEW.session_id AND cwd<>'' AND cwd<>NEW.project_path)
-      BEGIN UPDATE sessions SET project_path=(
-        SELECT cwd FROM agent_bindings WHERE session=NEW.session_id AND cwd<>'' ORDER BY rowid DESC LIMIT 1
-      ) WHERE session_id=NEW.session_id; END`);
+    // preserve the live, verified cwd of the bound app session after a workspace move, while
+    // guarding against FK violations when the target cwd is not present in projects.
+    ensureTrigger(
+      db,
+      'agent_session_directory',
+      `CREATE TRIGGER agent_session_directory AFTER UPDATE OF project_path ON sessions
+      WHEN EXISTS(
+        SELECT 1 FROM agent_bindings b
+        JOIN projects p ON p.project_path = b.cwd
+        WHERE b.session = NEW.session_id AND b.cwd <> '' AND b.cwd <> NEW.project_path
+      )
+      BEGIN UPDATE sessions SET project_path = (
+        SELECT b.cwd FROM agent_bindings b
+        JOIN projects p ON p.project_path = b.cwd
+        WHERE b.session = NEW.session_id AND b.cwd <> ''
+        ORDER BY b.rowid DESC LIMIT 1
+      ) WHERE session_id = NEW.session_id; END`,
+    );
     // Remove legacy per-row snapshot triggers from earlier installs.
     for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
       for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
@@ -126,6 +136,10 @@ export function initializePersonalAgent(db: Database) {
       db.exec('ALTER TABLE agent_runs ADD COLUMN reported INTEGER NOT NULL DEFAULT 0');
     }
     db.exec('CREATE INDEX IF NOT EXISTS agent_runs_by_task ON agent_runs(task)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_binding ON agent_runs(binding)');
+    db.exec("CREATE INDEX IF NOT EXISTS idx_agent_runs_session ON agent_runs(session) WHERE session <> ''");
+    db.exec('CREATE INDEX IF NOT EXISTS idx_agent_artifacts_run ON agent_artifacts(run)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_agent_output_files_run ON agent_output_files(run)');
     const hadReportToken = bindings.some(column => column.name === 'reportToken');
     if (!hadReportToken) {
       db.exec("ALTER TABLE agent_bindings ADD COLUMN reportToken TEXT NOT NULL DEFAULT ''");
@@ -144,6 +158,9 @@ export function initializePersonalAgent(db: Database) {
         ALTER TABLE agent_tasks ADD COLUMN trackingZone TEXT NOT NULL DEFAULT '';
         ALTER TABLE agent_tasks ADD COLUMN nextCheck INTEGER NOT NULL DEFAULT 0;
         UPDATE agent_bindings SET legacyTools=1 WHERE task='' AND provider='codex' AND session<>'';`);
+    }
+    if (!taskColumns.some(column => column.name === 'created_by_run_id')) {
+      db.exec('ALTER TABLE agent_tasks ADD COLUMN created_by_run_id TEXT');
     }
     db.exec('CREATE INDEX IF NOT EXISTS agent_due_checks ON agent_tasks(nextCheck) WHERE nextCheck>0');
     db.exec('DROP TABLE IF EXISTS agent_task_resources; DROP TABLE IF EXISTS agent_resources;');

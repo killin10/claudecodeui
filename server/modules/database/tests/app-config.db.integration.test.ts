@@ -8,8 +8,13 @@ import {
   appConfigDb,
   closeConnection,
   getConnection,
+  idempotencyReceiptsDb,
   initializeDatabase,
+  personalAgentDb,
+  projectsDb,
   scheduledMessagesDb,
+  schedulesDb,
+  sessionControlDb,
   sessionExtensionsDb,
   sessionMessagesDb,
   sessionsDb,
@@ -79,9 +84,23 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     const names = new Set(before.map((row) => row.name));
     assert.ok(names.has('session_extensions'));
     assert.ok(names.has('session_messages'));
+    assert.ok(names.has('idempotency_receipts'));
     assert.ok(names.has('idx_session_messages_session_seq'));
     assert.ok(names.has('idx_session_messages_search'));
+    assert.ok(names.has('idx_idempotency_receipts_session'));
+    assert.ok(names.has('idx_idempotency_receipts_created'));
+    assert.ok(names.has('idempotency_receipts_delete_session'));
+    assert.ok(names.has('idx_schedule_runs_session'));
+    assert.ok(names.has('idx_agent_runs_binding'));
+    assert.ok(names.has('idx_agent_runs_session'));
+    assert.ok(names.has('idx_agent_artifacts_run'));
+    assert.ok(names.has('idx_agent_output_files_run'));
     assert.ok(names.has('agent_session_directory'));
+    assert.ok(!names.has('session_control_receipts'));
+    assert.ok(!names.has('session_control_delete_receipts'));
+    assert.ok(!names.has('agent_commands'));
+    assert.ok(!names.has('sessions_control_listing'));
+    assert.ok(!names.has('session_control_receipt_session'));
     assert.ok(!names.has('acp_chat_messages'));
     assert.ok(!names.has('idx_acp_chat_session'));
     assert.ok(!names.has('acp_terminal_checkpoints'));
@@ -262,5 +281,154 @@ test('session_extensions follows session lifecycle across fork, dedup replacemen
       db.prepare('SELECT 1 FROM session_extensions WHERE session_id = ?').get('agy-fork'),
       undefined,
     );
+  });
+});
+
+test('initializeDatabase migrates legacy schedules.definition, session_control_receipts, and agent_commands into unified schema', async () => {
+  await withIsolatedDatabase(async () => {
+    const db = getConnection();
+    const owner = Number(userDb.createUser('ddl-user', 'hash').id);
+    sessionsDb.createAppSession('sched-mig', 'claude', '/workspace/ddl');
+    sessionsDb.assignOwner('sched-mig', owner);
+
+    // Simulate pre-migration schedules (with definition JSON), linked schedule_runs, and both legacy receipt tables.
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      db.exec(`
+        DROP TABLE schedule_runs;
+        DROP TABLE schedules;
+        DROP TABLE idempotency_receipts;
+        DROP TRIGGER IF EXISTS idempotency_receipts_delete_session;
+        CREATE TABLE schedules (
+          id TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+          session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+          definition TEXT NOT NULL, enabled INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+          revision INTEGER NOT NULL, next_run_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE schedule_runs (
+          id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+          session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+          occurrence_key TEXT NOT NULL, scheduled_for TEXT NOT NULL, source TEXT NOT NULL,
+          state TEXT NOT NULL, reason TEXT, submission_id TEXT REFERENCES session_submissions(id) ON DELETE SET NULL,
+          snapshot TEXT NOT NULL, created_at TEXT NOT NULL,
+          UNIQUE(schedule_id, occurrence_key)
+        );
+        CREATE TABLE session_control_receipts (
+          user_id INTEGER NOT NULL, operation TEXT NOT NULL, token TEXT NOT NULL,
+          fingerprint TEXT NOT NULL, response TEXT NOT NULL,
+          PRIMARY KEY(user_id, operation, token)
+        );
+        CREATE TABLE agent_commands (
+          owner INTEGER NOT NULL, id TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL,
+          PRIMARY KEY(owner, id)
+        );
+        CREATE INDEX sessions_control_listing ON sessions(isArchived, updated_at DESC, session_id DESC);
+        CREATE INDEX session_control_receipt_session ON session_control_receipts(json_extract(response, '$.sessionId'));
+      `);
+      db.prepare(
+        `INSERT INTO schedules VALUES (?, ?, ?, ?, 1, 0, 2, '2026-07-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z')`,
+      ).run(
+        'sch-legacy',
+        owner,
+        'sched-mig',
+        JSON.stringify({
+          name: 'Morning Check',
+          message: 'Check status',
+          cron: '0 9 * * *',
+          runAt: null,
+          timezone: 'Asia/Shanghai',
+          misfirePolicy: 'latest',
+          model: 'claude-sonnet-4',
+          permissionMode: 'plan',
+        }),
+      );
+      db.prepare(
+        `INSERT INTO schedule_runs VALUES ('srun-1', 'sch-legacy', 'sched-mig', 'k1', '2026-06-01T09:00:00.000Z', 'scheduled', 'succeeded', NULL, NULL, '{}', '2026-06-01T09:00:00.000Z')`,
+      ).run();
+      db.prepare(
+        `INSERT INTO session_control_receipts VALUES (?, 'create', 'legacy-tok', 'fp', ?)`,
+      ).run(owner, JSON.stringify({ sessionId: 'sched-mig', title: 'Legacy' }));
+      db.prepare(
+        `INSERT INTO agent_commands VALUES (?, 'report:abc', 'fp-cmd', ?)`,
+      ).run(owner, JSON.stringify({ eventId: 42 }));
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+
+    await initializeDatabase();
+
+    // Flattened schedules preserved all fields and kept schedule_runs intact.
+    const schedule = schedulesDb.get('sch-legacy');
+    assert.ok(schedule);
+    assert.equal(schedule.name, 'Morning Check');
+    assert.equal(schedule.message, 'Check status');
+    assert.equal(schedule.cron, '0 9 * * *');
+    assert.equal(schedule.runAt, null);
+    assert.equal(schedule.timezone, 'Asia/Shanghai');
+    assert.equal(schedule.misfirePolicy, 'latest');
+    assert.equal(schedule.model, 'claude-sonnet-4');
+    assert.equal(schedule.permissionMode, 'plan');
+    assert.ok(schedulesDb.run('srun-1'));
+    assert.equal(
+      (db.pragma('table_info(schedules)') as Array<{ name: string }>).some((c) => c.name === 'definition'),
+      false,
+    );
+
+    // Both legacy receipt tables migrated into idempotency_receipts and dropped.
+    const receiptRow = db
+      .prepare("SELECT scope, session_id, created_at FROM idempotency_receipts WHERE token = 'legacy-tok'")
+      .get() as { scope: string; session_id: string | null; created_at: string };
+    assert.equal(receiptRow.scope, 'create');
+    assert.equal(receiptRow.session_id, 'sched-mig');
+    assert.ok(receiptRow.created_at.length > 0);
+    assert.deepEqual(idempotencyReceiptsDb.get(owner, 'agent.command', 'report:abc'), {
+      fingerprint: 'fp-cmd',
+      response: JSON.stringify({ eventId: 42 }),
+    });
+    assert.equal(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('session_control_receipts', 'agent_commands', 'sessions_control_listing', 'session_control_receipt_session')").get(),
+      undefined,
+    );
+
+    // agent_tasks.created_by_run_id tracks originating run independently of receipt pruning.
+    personalAgentDb.insertTask({
+      id: 'task-origin',
+      owner,
+      title: 'Origin',
+      requirement: 'req',
+      criteria: 'crit',
+      approval: 0,
+      model: 'm',
+      updated: Date.now(),
+      provider: 'opencode',
+      effort: '',
+      permissionMode: 'default',
+      cwd: '',
+      createdByRunId: 'run-origin-1',
+    });
+    assert.equal(personalAgentDb.isTaskCreatedByRun(owner, 'task-origin', 'run-origin-1'), true);
+    assert.equal(personalAgentDb.isTaskCreatedByRun(owner, 'task-origin', 'run-other'), false);
+
+    // agent_session_directory does not crash when agent_bindings.cwd is absent from projects,
+    // and enforces the bound cwd once that project exists.
+    projectsDb.createProjectPath('/workspace/other');
+    db.prepare(
+      `INSERT INTO agent_bindings(id, owner, task, model, directory, session, cwd)
+       VALUES ('b-missing', ?, '', 'm', '/tmp/b-missing', 'sched-mig', '/workspace/not-in-projects')`,
+    ).run(owner);
+    assert.doesNotThrow(() => {
+      db.prepare("UPDATE sessions SET project_path = '/workspace/other' WHERE session_id = 'sched-mig'").run();
+    });
+    assert.equal(sessionsDb.getSessionById('sched-mig')?.project_path, '/workspace/other');
+
+    projectsDb.createProjectPath('/workspace/real-cwd');
+    db.prepare("UPDATE agent_bindings SET cwd = '/workspace/real-cwd' WHERE id = 'b-missing'").run();
+    db.prepare("UPDATE sessions SET project_path = '/workspace/ddl' WHERE session_id = 'sched-mig'").run();
+    assert.equal(sessionsDb.getSessionById('sched-mig')?.project_path, '/workspace/real-cwd');
+
+    // Deleting the session marks the explicit-session_id receipt as deleted.
+    db.prepare("DELETE FROM sessions WHERE session_id = 'sched-mig'").run();
+    const deletedReceipt = sessionControlDb.receipt(owner, 'create', 'legacy-tok');
+    assert.deepEqual(JSON.parse(deletedReceipt!.response), { sessionId: 'sched-mig', deleted: true });
   });
 });
