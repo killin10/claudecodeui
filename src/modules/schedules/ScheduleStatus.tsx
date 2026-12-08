@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/shared/ui';
 import { cn } from '@/shared/utils';
-import type { ScheduleTaskStatus } from '@/modules/schedules/utils/scheduleTiming';
+import type { ScheduleTaskStatus } from '@/shared/types';
 
 const TASK_STATUS_CLASSES: Record<ScheduleTaskStatus, string> = {
   enabled: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',

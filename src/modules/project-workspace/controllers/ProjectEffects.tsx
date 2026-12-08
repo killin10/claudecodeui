@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
-import { useLocation, useMatch } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 
 import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 import { useProjectEffectsState } from '@/modules/project-workspace/context/ProjectsStateContext';
+import { useWorkspaceRouteMode } from '@/modules/project-workspace/hooks/useWorkspaceRouteMode';
 import type { LLMProvider, ProjectWorkspaceShellProps } from '@/shared/types';
 
 /** Headless controller rendered by ProjectWorkspaceShell to register palette operations and handle service-worker navigation messages. */
@@ -18,8 +19,7 @@ export default function ProjectEffects({
   } = useProjectEffectsState();
 
   const location = useLocation();
-  const isSchedules = Boolean(useMatch('/schedules'));
-  const isAssistant = Boolean(useMatch('/assistant/*'));
+  const { isSchedules, isAssistant } = useWorkspaceRouteMode();
   useEffect(() => {
     if (isSchedules || isAssistant) setSidebarOpen(false);
   }, [isSchedules, isAssistant, location.pathname, location.search, setSidebarOpen]);

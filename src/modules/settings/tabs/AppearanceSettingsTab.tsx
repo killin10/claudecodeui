@@ -4,9 +4,8 @@ import { useUiPreferences, useSetUiPreference } from '@/shared/context/UiPrefere
 import { useTheme } from '@/shared/context/ThemeContext';
 import type { CodeEditorSettingsState, ProjectSortOrder, ThemeMode } from '@/shared/types';
 import { LanguageSelector } from '@/modules/i18n';
-import SettingsCard from '@/shared/ui/SettingsCard';
-import SettingsRow from '@/shared/ui/SettingsRow';
-import SettingsSection from '@/modules/settings/components/SettingsSection';
+import { SettingsCard, SettingsRow } from '@/shared/ui';
+import SettingsSection from '@/modules/settings/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 
 type AppearanceSettingsTabProps = {

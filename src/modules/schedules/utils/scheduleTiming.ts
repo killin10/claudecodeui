@@ -1,25 +1,7 @@
 import cronstrue from 'cronstrue';
 import 'cronstrue/locales/zh_CN';
 
-import type { Schedule } from '@/shared/types';
-
-/** Where a task stands as the card shows it: firing, stopped by hand or the system, or a one-time task that already fired. */
-export type ScheduleTaskStatus = 'enabled' | 'paused' | 'completed';
-
-/** The repeat patterns the cron helper can write; anything else is edited as raw cron. */
-export type CronHelperFrequency = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'hourly';
-
-/**
- * The cron helper's controls. They only ever produce a cron string; the cron
- * field stays the one value that is saved. Days of week use cron's 0 = Sunday.
- */
-export type CronHelperState = {
-  frequency: CronHelperFrequency;
-  hour: number;
-  minute: number;
-  weekdays: number[];
-  dayOfMonth: number;
-};
+import type { CronHelperState, Schedule, ScheduleTaskStatus } from '@/shared/types';
 
 /** What a new task starts from: weekdays at 09:00. */
 export const DEFAULT_CRON_HELPER: CronHelperState = { frequency: 'weekdays', hour: 9, minute: 0, weekdays: [1], dayOfMonth: 1 };

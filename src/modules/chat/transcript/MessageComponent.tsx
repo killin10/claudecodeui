@@ -311,7 +311,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                 </div>
               ) : (
                 <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full p-1 text-sm text-foreground">
-                  {message.assistantTaskEvent && !provider ? <Bot className="h-full w-full" /> : <LLMProviderLogo provider={provider} className="h-full w-full" />}
+                  {message.hostEvent && !provider ? <Bot className="h-full w-full" /> : <LLMProviderLogo provider={provider} className="h-full w-full" />}
                 </div>
               )}
               <div className="text-sm font-medium text-gray-900 dark:text-white">
@@ -319,7 +319,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                   ? t('messageTypes.error')
                   : message.type === 'tool'
                     ? t('messageTypes.tool')
-                    : message.assistantTaskEvent && !provider ? t('assistant:title')
+                    : message.hostEvent && !provider ? (message.hostEvent.authorLabel ?? '')
                     : t(`messageTypes.${provider || 'claude'}`, { defaultValue: provider })}
               </div>
             </div>

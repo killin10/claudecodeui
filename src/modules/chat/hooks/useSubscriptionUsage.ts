@@ -2,10 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/modules/auth';
 import { api, readApiJson } from '@/shared/api';
+import { SUBSCRIPTION_PROVIDERS } from '@/shared/constants';
 import type { SubscriptionUsage } from '@/shared/types';
-
-/** Ordered list of subscription quota providers shown by `SubscriptionUsagePanel`. */
-export const SUBSCRIPTION_PROVIDERS = ['antigravity', 'codex', 'zai'] as const;
 
 type Provider = SubscriptionUsage['provider'];
 type Snapshot = Partial<Record<Provider, SubscriptionUsage>>;
@@ -58,9 +56,12 @@ export function useSubscriptionUsage() {
   }, [userKey]);
 
   useEffect(() => {
+    if (!userKey) {
+      snapshotsByUserId.clear();
+    }
     void request(false);
     return () => { generation.current++; };
-  }, [request]);
+  }, [request, userKey]);
 
   return { values, errors, isLoading, refresh: () => request(true) };
 }

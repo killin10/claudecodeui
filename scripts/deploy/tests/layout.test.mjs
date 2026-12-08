@@ -3,7 +3,17 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { initialize, paths, readConfig, renderPlist, resolveRelease, runtimeManifest, selectRelease, withLock } from '../layout.mjs';
+import {
+  initialize,
+  inspectCliLink,
+  paths,
+  readConfig,
+  resolveRelease,
+  runtimeManifest,
+  selectRelease,
+  withLock,
+  writeFileAtomic,
+} from '../layout.mjs';
 
 async function fixture(t) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'cloudcli home & '));
@@ -25,17 +35,12 @@ test('initialization generates absolute paths, private config and preserves edit
   assert.equal((await readConfig(p)).port, 4321);
 });
 
-test('foreign installation and foreign plist are rejected without changing them', async (t) => {
+test('foreign installation is rejected without changing it', async (t) => {
   const p = await fixture(t);
   await fs.mkdir(p.root, { recursive: true });
   await fs.writeFile(path.join(p.root, 'precious'), 'untouched');
   await assert.rejects(initialize(p, runtime), /not managed/);
   assert.equal(await fs.readFile(path.join(p.root, 'precious'), 'utf8'), 'untouched');
-  await fs.rm(p.root, { recursive: true });
-  await fs.mkdir(path.dirname(p.plist), { recursive: true });
-  await fs.writeFile(p.plist, 'foreign');
-  await assert.rejects(initialize(p, runtime), /LaunchAgent/);
-  assert.equal(await fs.readFile(p.plist, 'utf8'), 'foreign');
 });
 
 test('configuration rejects shell-style database paths and invalid ports', async (t) => {
@@ -60,28 +65,52 @@ test('release selection is atomic and refuses links outside owned releases', asy
   await assert.rejects(selectRelease(p, 'current', p.home), /outside/);
 });
 
-test('deployment lock prevents overlap and is released on failure', async (t) => {
+test('deployment lock prevents overlap, supports named locks, and is released on failure', async (t) => {
   const p = await fixture(t);
   await initialize(p, runtime);
   await assert.rejects(withLock(p, async () => {
     await assert.rejects(withLock(p, async () => {}), /locked/);
+    await withLock(p, async () => {
+      await assert.rejects(
+        withLock(p, async () => {}, { name: 'custom.lock', lockedMessage: lock => `Custom busy: ${lock}` }),
+        /Custom busy/,
+      );
+    }, { name: 'custom.lock' });
     throw new Error('abort');
   }), /abort/);
   await withLock(p, async () => assert.equal(true, true));
 });
 
-test('plist round-trips paths containing spaces and XML characters through plutil', async (t) => {
+test('writeFileAtomic writes with requested permissions and cleans up temporary files on failure', async (t) => {
   const p = await fixture(t);
-  if (process.platform !== 'darwin') return t.skip('macOS plist validation');
-  await fs.mkdir(path.dirname(p.plist), { recursive: true });
-  await fs.writeFile(p.plist, renderPlist(p));
-  const { execFileSync } = await import('node:child_process');
-  const plist = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', p.plist], { encoding: 'utf8' }));
-  assert.equal(plist.Label, 'local.cloudcli');
-  assert.deepEqual(plist.ProgramArguments, ['/bin/sh', path.join(p.bin, 'launch.sh')]);
-  assert.equal(plist.StandardOutPath, path.join(p.logs, 'stdout.log'));
-  assert.equal(plist.KeepAlive, true);
-  assert.equal(plist.RunAtLoad, true);
+  await initialize(p, runtime);
+  const file = path.join(p.run, 'state.json');
+  await writeFileAtomic(file, '{"ok":true}\n', { mode: 0o600 });
+  assert.equal(await fs.readFile(file, 'utf8'), '{"ok":true}\n');
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+
+  // Renaming a file over an existing directory fails on POSIX; ensure no .tmp file is left behind.
+  const directoryTarget = path.join(p.run, 'target-dir');
+  await fs.mkdir(directoryTarget);
+  await assert.rejects(writeFileAtomic(directoryTarget, 'data', { mode: 0o600 }));
+  const leftovers = (await fs.readdir(p.run)).filter(name => name.endsWith('.tmp'));
+  assert.deepEqual(leftovers, []);
+});
+
+test('inspectCliLink distinguishes missing, owned, and foreign cli links', async (t) => {
+  const p = await fixture(t);
+  await initialize(p, runtime);
+  assert.deepEqual(await inspectCliLink(p), {
+    file: p.cliLink, target: path.join(p.bin, 'cloudcli'), exists: false, owned: false,
+  });
+  await fs.mkdir(path.dirname(p.cliLink), { recursive: true });
+  await fs.symlink(path.join(p.bin, 'cloudcli'), p.cliLink);
+  assert.equal((await inspectCliLink(p)).owned, true);
+  await fs.unlink(p.cliLink);
+  await fs.writeFile(p.cliLink, 'foreign');
+  assert.deepEqual(await inspectCliLink(p), {
+    file: p.cliLink, target: path.join(p.bin, 'cloudcli'), exists: true, owned: false,
+  });
 });
 
 test('staged manifest removes developer lifecycle hooks without mutating source manifest', () => {

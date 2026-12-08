@@ -1,13 +1,12 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import fsSync from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { isSessionNotFoundError } from '@opencode/client';
 
 import { assistantHistoryRequest } from '@/modules/database/index.js';
-import { withOpenCodeDb } from '@/modules/providers/list/opencode/opencode-db.provider.js';
+import { openOpenCodeDbReadonly, withOpenCodeDb } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { readOpenCodeUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 import { OpenCodeForkProvider } from '@/modules/providers/list/opencode/opencode-fork.provider.js';
 import { isOpenCodeSessionActive } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
@@ -187,15 +186,6 @@ function readHistoryRows(db: Database.Database, sessionId: string): OpenCodeHist
     return messageRows(message);
   });
 }
-
-const openOpenCodeDatabase = (): Database.Database | null => {
-  const dbPath = getOpenCodeDatabasePath();
-  if (!fsSync.existsSync(dbPath)) {
-    return null;
-  }
-
-  return new Database(dbPath, { readonly: true, fileMustExist: true });
-};
 
 /** Assistant handoff only replaces a binding after a successful native history lookup. */
 export function openCodeHistoryExists(sessionId: string): boolean {
@@ -441,7 +431,7 @@ const attachOpenCodeSubagent = (
 /** Opens the shared database for a live event, or null when it cannot be read right now. */
 const openOpenCodeDatabaseForLiveEvent = (): Database.Database | null => {
   try {
-    return openOpenCodeDatabase();
+    return openOpenCodeDbReadonly();
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     console.warn('[OpenCodeProvider] Failed to open opencode.db for a live event:', reason);
@@ -510,7 +500,7 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
     // OpenCode's shared sqlite database keys messages by the provider-native
     // session id, not the app-facing id this method is addressed with.
     const providerSessionId = options.providerSessionId ?? sessionId;
-    const db = openOpenCodeDatabase();
+    const db = openOpenCodeDbReadonly();
     if (!db) {
       return { messages: [], total: 0, hasMore: false, offset: 0, limit: null };
     }

@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
+import { assistantSession, getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { providerCapabilitiesService, providerModelsService, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { LLM_PROVIDERS } from '@/shared/index.js';
 import type { LLMProvider, SessionSubmission } from '@/shared/types.js';
 
 import {
@@ -19,11 +20,9 @@ import {
   stringField,
 } from '@/shared/utils.js';
 
-import { runWithReceipt } from './idempotency.js';
+import { peekReceipt, runWithReceipt } from './idempotency.js';
 
 type SubmissionAcknowledgement = Pick<SessionSubmission, 'submissionId' | 'sessionId' | 'state' | 'createdAt'>;
-
-const PROVIDERS = ['claude', 'codex', 'opencode', 'cursor', 'antigravity'] as const;
 
 const NATIVE_MODES = new Set(Object.values(AUTOMATION_PERMISSION_MODE_MAP));
 
@@ -37,9 +36,9 @@ function session(id: string) {
   return sessionsDb.getSessionById(id) ?? invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
 }
 
-function visibleSession(id: string, userId: number) {
+function visibleSession(id: string, userId: number, options: { allowAssistant?: boolean } = {}) {
   const row = session(id);
-  if (!sessionsDb.canAccessSession(id, userId)) {
+  if (!sessionsDb.canAccessSession(id, userId) || (!options.allowAssistant && assistantSession(id))) {
     invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
   }
   return row;
@@ -66,6 +65,13 @@ function permission(userId: number, provider: LLMProvider, id?: string, preferen
   return stored ?? defaultMode ?? settings?.permissionMode ?? 'default';
 }
 
+function validateSessionReplay(response: unknown) {
+  const record = response as { deleted?: boolean; sessionId?: string };
+  if (record.deleted) {
+    invalid(`Original session ${record.sessionId} was permanently deleted; this token cannot recreate it.`, 'RESOURCE_DELETED', 410);
+  }
+}
+
 function receipt<T>(userId: number, operation: string, token: string | undefined, input: unknown, execute: () => T): T {
   return runWithReceipt({
     userId,
@@ -73,12 +79,7 @@ function receipt<T>(userId: number, operation: string, token: string | undefined
     token,
     input,
     execute,
-    validateReplay(response) {
-      const record = response as { deleted?: boolean; sessionId?: string };
-      if (record.deleted) {
-        invalid(`Original session ${record.sessionId} was permanently deleted; this token cannot recreate it.`, 'RESOURCE_DELETED', 410);
-      }
-    },
+    validateReplay: validateSessionReplay,
   });
 }
 
@@ -109,7 +110,7 @@ export const sessionControlService = {
   validateModel: validatedModel,
   async list(userId: number, input: Record<string, unknown>) {
     const filter = {
-      provider: input.provider === undefined ? undefined : enumField(input.provider, 'provider', PROVIDERS),
+      provider: input.provider === undefined ? undefined : enumField(input.provider, 'provider', LLM_PROVIDERS),
       projectPath: stringField(input.projectPath, 'projectPath'),
       search: stringField(input.search, 'search'),
       archiveState: enumField(input.archiveState, 'archiveState', ['active', 'archived', 'all'], 'active'),
@@ -139,7 +140,7 @@ export const sessionControlService = {
     return describe(id, userId, await busyIds());
   },
   async create(userId: number, input: Record<string, unknown>, beforeAnnouncement?: (sessionId:string) => void) {
-    const provider = enumField(input.provider, 'provider', PROVIDERS);
+    const provider = enumField(input.provider, 'provider', LLM_PROVIDERS);
     const projectPath = stringField(input.projectPath, 'projectPath', true)!;
     if (!path.isAbsolute(projectPath)) {
       invalid('projectPath must be absolute on the server.');
@@ -152,9 +153,15 @@ export const sessionControlService = {
     const token = stringField(input.clientToken, 'clientToken');
     const request = { provider, projectPath: path.resolve(projectPath), title, model: requestedModel, effort, permissionMode: mode ? permissionOption(resolveNativeMode(mode)!) : undefined };
     // Check receipts before filesystem/catalog probes: retries must retain the original result even after deletion.
-    const saved = token ? sessionControlDb.receipt(userId, 'create', token) : undefined;
-    if (saved) {
-      return receipt<ReturnType<typeof describe>>(userId, 'create', token, request, () => invalid('Receipt is missing.'));
+    const replayed = peekReceipt<ReturnType<typeof describe>>({
+      userId,
+      operation: 'create',
+      token,
+      input: request,
+      validateReplay: validateSessionReplay,
+    });
+    if (replayed) {
+      return replayed;
     }
     if (!(await fs.stat(projectPath).catch(() => null))?.isDirectory()) {
       invalid('projectPath is not an existing directory.');
@@ -193,8 +200,15 @@ export const sessionControlService = {
     const effort = stringField(input.effort, 'effort')?.trim();
     const request = { sessionId: id, content, ifBusy, effort };
     // Check receipts before session visibility so retries after permanent deletion return 410 RESOURCE_DELETED.
-    if (token && sessionControlDb.receipt(userId, 'send', token)) {
-      return receipt<SubmissionAcknowledgement>(userId, 'send', token, request, () => invalid('Unreachable'));
+    const replayed = peekReceipt<SubmissionAcknowledgement>({
+      userId,
+      operation: 'send',
+      token,
+      input: request,
+      validateReplay: validateSessionReplay,
+    });
+    if (replayed) {
+      return replayed;
     }
     visibleSession(id, userId);
     let model: string | undefined;
@@ -224,8 +238,8 @@ export const sessionControlService = {
    * `recordResult: false` (schedules) keeps only the submission's state and
    * error; the reply stays in the session transcript instead of a second copy.
    */
-  enqueue(userId: number, id: string, content: string, overrides: { model?: string | null; effort?: string; permissionMode?: string | null; recordResult?: boolean } = {}): SubmissionAcknowledgement {
-    const row = visibleSession(id, userId);
+  enqueue(userId: number, id: string, content: string, overrides: { model?: string | null; effort?: string; permissionMode?: string | null; recordResult?: boolean; allowAssistant?: boolean } = {}): SubmissionAcknowledgement {
+    const row = visibleSession(id, userId, { allowAssistant: overrides.allowAssistant });
     if (row.isArchived) invalid('Restore the archived session before sending.', 'SESSION_ARCHIVED', 409);
     if (chatRunRegistry.isMutationReserved(id)) invalid('Session is being modified.', 'SESSION_BUSY', 409);
     const now = new Date().toISOString();

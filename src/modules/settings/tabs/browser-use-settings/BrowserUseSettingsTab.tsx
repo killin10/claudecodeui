@@ -2,11 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, Loader2 } from 'lucide-react';
 
-import { Button } from '@/shared/ui';
+import { Button, SettingsCard, SettingsRow } from '@/shared/ui';
 import { api, readApiJson, ApiRequestError } from '@/shared/api';
-import SettingsCard from '@/shared/ui/SettingsCard';
-import SettingsRow from '@/shared/ui/SettingsRow';
-import SettingsSection from '@/modules/settings/components/SettingsSection';
+import SettingsSection from '@/modules/settings/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 
 type BrowserUseSettings = {

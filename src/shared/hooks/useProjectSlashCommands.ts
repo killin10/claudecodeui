@@ -122,7 +122,7 @@ export function useProjectSlashCommands(
           data = await response.json();
         }
         const skillsResponse = await api.providers.skills(provider, { workspacePath });
-        if ((provider === 'opencode' || usesNativeSlashCommands) && !skillsResponse.ok) throw new Error('Failed to fetch native commands');
+        if (usesNativeSlashCommands && !skillsResponse.ok) throw new Error('Failed to fetch native commands');
         const skillsData = skillsResponse.ok
           ? ((await skillsResponse.json()) as ProviderSkillsResponse)
           : null;
@@ -149,7 +149,7 @@ export function useProjectSlashCommands(
             type: 'built-in',
           })),
           ...(providerCommands ?? skillCommands),
-          ...((provider === 'opencode' ? [] : data.custom || []) as SlashCommand[]).map((command) => ({
+          ...((usesNativeSlashCommands || providerCommands !== undefined ? [] : data.custom || []) as SlashCommand[]).map((command) => ({
             ...command,
             type: 'custom',
           })),

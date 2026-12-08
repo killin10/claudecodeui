@@ -15,7 +15,7 @@ import { createNormalizedMessage } from '@/shared/utils.js';
 import { resumeSessionsAfterRestart, stopSessionsForRestart } from '../session-restart.service.js';
 import { createSubmissionDispatcher } from '../session-submissions.service.js';
 import { sessionControlService } from '../session-control.service.js';
-import { transitionSubmission } from '../submission-transition.js';
+import { transitionSubmission } from '../submission-result.js';
 
 async function fixture(t: test.TestContext) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'session-restart-'));

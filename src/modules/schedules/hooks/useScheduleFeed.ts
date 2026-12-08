@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
+import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import type { ServerEvent } from '@/shared/types';
 
 const REFRESH_KINDS = new Set(['schedules_changed', 'session_submission_changed', 'websocket_reconnected']);
@@ -10,13 +10,21 @@ type PaginatedResult<T> = {
   nextToken: string | null;
 };
 
+type UseScheduleFeedOptions = {
+  /** Optional predicate overriding which WebSocket events trigger a debounced refresh. */
+  shouldRefreshOnEvent?: (event: ServerEvent) => boolean;
+};
+
+const defaultShouldRefreshOnEvent = (event: ServerEvent) => REFRESH_KINDS.has(String(event.kind));
+
 /**
  * Shared paginated live-feed hook for schedules and schedule execution history.
  * Re-reads all loaded pages on mutation, realtime WebSocket event (debounced),
- * or 60s safety poll while discarding stale out-of-order responses.
+ * or visibility-aware 60s safety poll while discarding stale out-of-order responses.
  */
 export function useScheduleFeed<T>(
   fetchPage: (token?: string) => Promise<PaginatedResult<T>>,
+  options?: UseScheduleFeedOptions,
 ) {
   // Loaded server records and continuation cursor; null until the first fetch succeeds.
   const [page, setPage] = useState<PaginatedResult<T> | null>(null);
@@ -27,57 +35,55 @@ export function useScheduleFeed<T>(
   const pages = useRef(1);
   const generation = useRef(0);
   const loadingMore = useRef(false);
-  // Optional so schedule views also render cleanly outside WebSocketProvider in tests.
-  const socket = useOptionalWebSocket();
-  const subscribe = socket?.subscribe;
 
-  const refresh = useCallback(async () => {
-    const current = ++generation.current;
-    try {
+  const loadPages = useCallback(
+    async (targetPages: number, currentGeneration: number): Promise<PaginatedResult<T> | null> => {
       let nextToken: string | null = null;
       const items: T[] = [];
-      for (let i = 0; i < pages.current; i++) {
+      for (let i = 0; i < targetPages; i++) {
         const result = await fetchPage(nextToken ?? undefined);
-        if (generation.current !== current) return;
+        if (generation.current !== currentGeneration) return null;
         items.push(...result.items);
         nextToken = result.nextToken;
         if (!nextToken) break;
       }
-      setPage({ items, nextToken });
+      return { items, nextToken };
+    },
+    [fetchPage],
+  );
+
+  const refresh = useCallback(async () => {
+    const current = ++generation.current;
+    try {
+      const result = await loadPages(pages.current, current);
+      if (!result) return;
+      setPage(result);
       setError('');
     } catch (e) {
       if (generation.current === current) setError((e as Error).message);
     } finally {
       if (generation.current === current) setLoading(false);
     }
-  }, [fetchPage]);
+  }, [loadPages]);
 
   useEffect(() => {
     const requestEpoch = generation;
     pages.current = 1;
     void refresh();
-    const timer = setInterval(() => void refresh(), 60_000);
     return () => {
-      clearInterval(timer);
       requestEpoch.current++;
     };
   }, [refresh]);
 
-  useEffect(() => {
-    if (!subscribe) return;
-    let pending: ReturnType<typeof setTimeout> | null = null;
-    const unsubscribe = subscribe((event: ServerEvent) => {
-      if (!REFRESH_KINDS.has(String(event.kind)) || pending) return;
-      pending = setTimeout(() => {
-        pending = null;
-        void refresh();
-      }, 150);
-    });
-    return () => {
-      unsubscribe();
-      if (pending) clearTimeout(pending);
-    };
-  }, [refresh, subscribe]);
+  useRealtimePolling({
+    enabled: true,
+    onRefresh: refresh,
+    shouldRefreshOnEvent: options?.shouldRefreshOnEvent ?? defaultShouldRefreshOnEvent,
+    eventDebounceMs: 150,
+    connectedPollMs: 60_000,
+    disconnectedPollMs: 60_000,
+    refreshOnFocus: false,
+  });
 
   const more = useCallback(async () => {
     if (loadingMore.current) return;
@@ -86,16 +92,9 @@ export function useScheduleFeed<T>(
     pages.current = previousPages + 1;
     const current = ++generation.current;
     try {
-      let nextToken: string | null = null;
-      const items: T[] = [];
-      for (let i = 0; i < pages.current; i++) {
-        const result = await fetchPage(nextToken ?? undefined);
-        if (generation.current !== current) return;
-        items.push(...result.items);
-        nextToken = result.nextToken;
-        if (!nextToken) break;
-      }
-      setPage({ items, nextToken });
+      const result = await loadPages(pages.current, current);
+      if (!result) return;
+      setPage(result);
       setError('');
     } catch (e) {
       pages.current = previousPages;
@@ -104,7 +103,7 @@ export function useScheduleFeed<T>(
       loadingMore.current = false;
       if (generation.current === current) setLoading(false);
     }
-  }, [fetchPage]);
+  }, [loadPages]);
 
   return {
     page,

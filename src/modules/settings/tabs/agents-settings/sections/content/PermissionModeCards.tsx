@@ -10,7 +10,7 @@ type Props<T extends string> = {
   onChange: (value: T) => void;
 };
 
-/** Displays each provider's supported modes as a keyboard-accessible radio group. */
+/** Rendered by `PermissionsContent` and `DefaultPermissionModeContent` to display each provider's supported modes as a keyboard-accessible radio group. */
 export default function PermissionModeCards<T extends string>({ title, description, options, value, onChange, disabled }: Props<T>) {
   const group = useId();
   return (

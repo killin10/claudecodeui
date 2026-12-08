@@ -11,6 +11,7 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL_ID,
   antigravityApprovalArgs,
   deleteNativeSession,
+  mapAntigravityPermissionMode,
   withSandboxedAcpClient,
 } from './antigravity-cli.js';
 
@@ -61,11 +62,11 @@ async function importTerminal(sessionId: string, executable: string): Promise<bo
 }
 
 /** Replays any pending terminal checkpoint for an Antigravity session. Used by `antigravity.provider.ts` and tests. */
-export function recoverAntigravityTerminal(sessionId: string, launch: () => { executable: string }): Promise<boolean> {
+export async function recoverAntigravityTerminal(sessionId: string, launch: () => { executable: string }): Promise<boolean> {
   if (terminals.has(sessionId)) throw new Error('Disconnect the Antigravity terminal before continuing the chat.');
   const pending = recovering.get(sessionId);
   if (pending) return pending;
-  if (!acpChatDb.terminalCheckpoint(sessionId)) return Promise.resolve(false);
+  if (!acpChatDb.terminalCheckpoint(sessionId)) return false;
   const work = importTerminal(sessionId, launch().executable).finally(() => recovering.delete(sessionId));
   recovering.set(sessionId, work);
   return work;
@@ -100,8 +101,9 @@ export async function prepareAntigravityTerminal(sessionId: string, cwd: string,
     const args = ['--conversation', nativeId, ...antigravityApprovalArgs(row.permission_mode)];
     if (row.model && row.model !== ANTIGRAVITY_DEFAULT_MODEL_ID) args.push('--model', row.model);
     if (row.effort && row.effort !== 'default') args.push('--effort', row.effort);
-    if (row.permission_mode && ['acceptEdits', 'plan', 'auto'].includes(row.permission_mode)) {
-      args.push('--mode', row.permission_mode === 'acceptEdits' ? 'accept-edits' : row.permission_mode);
+    const mappedMode = row.permission_mode ? mapAntigravityPermissionMode(row.permission_mode) : null;
+    if (mappedMode && mappedMode !== 'default') {
+      args.push('--mode', mappedMode);
     }
     let finished: Promise<boolean> | undefined;
     return { args, finish: () => {

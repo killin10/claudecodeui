@@ -2,10 +2,17 @@ import { FolderOpen, Globe, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import { MCP_PROVIDER_NAMES, MCP_PROVIDERS } from '@/shared/constants';
 import { Button, Input, LLMProviderLogo } from '@/shared/ui';
 import { cn } from '@/shared/utils';
-import type { AggregatedMcpServer, McpFormState, McpScope, SaveMcpServerPayload } from '@/shared/types';
-import type { McpCapabilitiesByProvider } from '@/modules/mcp/hooks/useMcpCapabilities';
+import type {
+  AggregatedMcpServer,
+  McpCapabilitiesByProvider,
+  McpFormState,
+  McpProviderField,
+  McpScope,
+  SaveMcpServerPayload,
+} from '@/shared/types';
 import { useMcpServerForm } from '@/modules/mcp/hooks/useMcpServerForm';
 
 type McpServerFormModalProps = {
@@ -17,6 +24,16 @@ type McpServerFormModalProps = {
   onClose: () => void;
   onSubmit: (payload: SaveMcpServerPayload) => Promise<void>;
 };
+
+const providersSupportingField = (
+  field: McpProviderField,
+  capabilities: McpCapabilitiesByProvider,
+): string => (
+  MCP_PROVIDERS
+    .filter((provider) => capabilities[provider]?.fields.includes(field))
+    .map((provider) => MCP_PROVIDER_NAMES[provider])
+    .join(', ')
+);
 
 const FIELD_CLASSES = 'w-full rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary';
 
@@ -230,7 +247,7 @@ export default function McpServerFormModal({
                 <div>
                   <label className="mb-2 block text-sm font-medium text-foreground">{t('mcpForm.workingDirectory')}</label>
                   <Input value={formData.cwd} onChange={(event) => updateForm('cwd', event.target.value)} placeholder="." />
-                  <p className="mt-1 text-xs text-muted-foreground">{t('mcpForm.providerOnlyField', { providers: 'Codex, Cursor' })}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{t('mcpForm.providerOnlyField', { providers: providersSupportingField('cwd', capabilities) })}</p>
                 </div>
               )}
             </div>
@@ -287,7 +304,7 @@ export default function McpServerFormModal({
                 rows={3}
                 placeholder="GITHUB_TOKEN&#10;API_KEY"
               />
-              <p className="mt-1 text-xs text-muted-foreground">{t('mcpForm.providerOnlyField', { providers: 'Codex' })}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t('mcpForm.providerOnlyField', { providers: providersSupportingField('envVars', capabilities) })}</p>
             </div>
           )}
 
@@ -299,7 +316,7 @@ export default function McpServerFormModal({
                 onChange={(event) => updateForm('bearerTokenEnvVar', event.target.value)}
                 placeholder="MCP_TOKEN"
               />
-              <p className="mt-1 text-xs text-muted-foreground">{t('mcpForm.providerOnlyField', { providers: 'Codex' })}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t('mcpForm.providerOnlyField', { providers: providersSupportingField('bearerTokenEnvVar', capabilities) })}</p>
             </div>
           )}
 

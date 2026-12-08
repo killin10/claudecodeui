@@ -215,7 +215,11 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
         console.warn(`Login process exited with code ${exitCode}; refreshing auth status before setting save status.`);
       }
 
-      setSaveStatus(authStatus.authenticated ? 'success' : 'error');
+      // Tri-state auth (`null` when provider status cannot be verified remotely, e.g. Antigravity)
+      // falls back to the login process exit code instead of always reporting an error banner.
+      const loginSucceeded = authStatus.authenticated === true
+        || (authStatus.authenticated === null && exitCode === 0);
+      setSaveStatus(loginSucceeded ? 'success' : 'error');
     })();
   }, [checkProviderAuthStatus, loginProvider]);
 

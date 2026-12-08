@@ -1,7 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldAlertIcon } from 'lucide-react';
-import type { FormInfo } from '@opencode/client';
 
 import type { PendingPermissionRequest } from '@/shared/types';
 import { buildClaudeToolPermissionEntry, formatToolInputForDisplay } from '@/modules/chat/utils/chatPermissions';
@@ -10,7 +9,7 @@ import { getPermissionPanel, registerPermissionPanel } from '@/modules/chat/tool
 import { AskUserQuestionPanel } from '@/modules/chat/tools/InteractiveRenderers/AskUserQuestionPanel';
 import { OpenCodeFormPanel } from '@/modules/chat/tools/InteractiveRenderers/OpenCodeFormPanel';
 import { McpElicitationPanel } from '@/modules/chat/tools/InteractiveRenderers/McpElicitationPanel';
-import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
+import { MCP_ELICITATION_TOOL_NAME, OPENCODE_FORM_TOOL_NAME } from '@/shared/constants';
 import {
   Confirmation,
   ConfirmationAction,
@@ -21,6 +20,7 @@ import {
 
 registerPermissionPanel('AskUserQuestion', AskUserQuestionPanel);
 registerPermissionPanel(MCP_ELICITATION_TOOL_NAME, McpElicitationPanel);
+registerPermissionPanel(OPENCODE_FORM_TOOL_NAME, OpenCodeFormPanel);
 
 type PermissionRequestsBannerProps = {
   pendingPermissionRequests: PendingPermissionRequest[];
@@ -76,11 +76,10 @@ export default function PermissionRequestsBanner({
   return (
     <div className="mb-3 max-h-[calc((100dvh-var(--keyboard-height,0px))*0.45)] min-w-0 space-y-2 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
       {filteredRequests.map((request) => {
-        const form = (request.input as { form?: FormInfo } | undefined)?.form;
-        if (form) {
-          return <OpenCodeFormPanel key={request.requestId} request={request} form={form} agentLabel={providerLabel} onDecision={handlePermissionDecision} />;
-        }
-        const CustomPanel = getPermissionPanel(request.toolName);
+        const panelKey = (request.input as { form?: unknown } | undefined)?.form
+          ? OPENCODE_FORM_TOOL_NAME
+          : request.toolName;
+        const CustomPanel = getPermissionPanel(panelKey);
         if (CustomPanel) {
           return (
             <CustomPanel

@@ -147,9 +147,10 @@ test('a late foreground result honors end, while unverified cancellation stays i
 
 test('opening a bound chat reuses its session and native sends use an owner-scoped MCP capability', async () => {
   const { openAssistantSession, runAssistantChat } = await import('../agent-session.js');
-  const { activeAssistantBinding, sessionControlDb, sessionsDb } = await import(
+  const { sessionControlDb, sessionsDb } = await import(
     '@/modules/database/index.js'
   );
+  const { resolveActiveAssistantBinding } = await import('@/modules/providers/index.js');
   agentService.saveSettings(1, { model: 'test-chat-model', profile: 'test profile' });
   const id = agentService.binding(1, '', execution('test-chat-model'));
   const db = getConnection();
@@ -169,7 +170,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   await assert.rejects(runAssistantChat(sessionId, 2, 'private', writer, async () => {}));
   await runAssistantChat(sessionId, 1, 'Hello', writer, async (output, selection) => {
     assert.equal(selection.permissionMode, 'plan');
-    const binding = activeAssistantBinding(directory, sessionId);
+    const binding = resolveActiveAssistantBinding(directory, sessionId);
     assert.equal(JSON.parse(binding!.context!).profile, 'test profile');
     assert.match(binding!.capability, /^[a-f0-9]{64}$/);
     output.send(
@@ -187,7 +188,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
     submission: string;
   };
   assert.equal(sessionControlDb.get(row.submission, 1)?.state, 'succeeded');
-  assert.throws(() => activeAssistantBinding(directory, sessionId));
+  assert.throws(() => resolveActiveAssistantBinding(directory, sessionId));
 });
 
 test('executor switches preserve earlier run settings while effort changes resume the task binding', () => {
@@ -344,7 +345,7 @@ test('task questions survive supplements, validate references, and deliver a tex
 test('a bound task can report after its submission ends and retry a delivered occurrence', async () => {
   const { default: express } = await import('express');
   const { randomBytes } = await import('node:crypto');
-  const { agentMcpRouter } = await import('../agent-mcp.js');
+  const { agentMcpRouter } = await import('../agent-mcp.routes.js');
   const { taskEvents } = await import('../agent-events.js');
   const row = agentService.create(1, execution('background'), {
     title: 'Background task', requirement: 'Check later', criteria: 'Notify', requiresApproval: false,
@@ -426,8 +427,8 @@ test('deleting a task drains its run and keeps its conversation, reported files 
 });
 
 test('restart continues an unfinished task once with its original session, execution settings and reporting tools', async t => {
-  const { activeAssistantBinding, sessionControlDb } = await import('@/modules/database/index.js');
-  const { sessionsService } = await import('@/modules/providers/index.js');
+  const { sessionControlDb } = await import('@/modules/database/index.js');
+  const { resolveActiveAssistantBinding, sessionsService } = await import('@/modules/providers/index.js');
   const { registerAssistantRestartResumer, resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
   registerAssistantRestartResumer(resumeAssistantRun);
   t.after(() => registerAssistantRestartResumer(null));
@@ -473,7 +474,7 @@ test('restart continues an unfinished task once with its original session, execu
   assert.equal(detail.runs.length, 1);
   assert.equal(detail.runs[0].id, active.run.id);
   assert.equal(detail.runs[0].submission, resume.submissionId);
-  const binding = dispatchIdentity.run(resume.submissionId, () => activeAssistantBinding(root, active.session));
+  const binding = dispatchIdentity.run(resume.submissionId, () => resolveActiveAssistantBinding(root, active.session));
   assert.equal(binding?.task, active.task.id);
   assert.ok(binding?.capability);
   assert.equal(sessionControlDb.get(active.prior.submissionId, 1)?.state, 'failed');
@@ -484,8 +485,8 @@ test('restart continues an unfinished task once with its original session, execu
 });
 
 test('restart reattaches a main conversation to its existing context and tool receipts', async t => {
-  const { activeAssistantBinding, sessionControlDb } = await import('@/modules/database/index.js');
-  const { sessionsService } = await import('@/modules/providers/index.js');
+  const { sessionControlDb } = await import('@/modules/database/index.js');
+  const { resolveActiveAssistantBinding, sessionsService } = await import('@/modules/providers/index.js');
   const { registerAssistantRestartResumer, resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
   registerAssistantRestartResumer(resumeAssistantRun);
   t.after(() => registerAssistantRestartResumer(null));
@@ -519,7 +520,7 @@ test('restart reattaches a main conversation to its existing context and tool re
   await resumeSessionsAfterRestart();
   const [next] = sessionControlDb.queued().filter(row => row.sessionId === session);
   assert.equal(next.userId, owner);
-  const binding = dispatchIdentity.run(next.submissionId, () => activeAssistantBinding(root, session));
+  const binding = dispatchIdentity.run(next.submissionId, () => resolveActiveAssistantBinding(root, session));
   assert.ok(binding?.capability);
   const context = JSON.parse(binding.context!);
   assert.equal(context.request, 'Original question');

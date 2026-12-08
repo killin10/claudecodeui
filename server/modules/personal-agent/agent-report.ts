@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { getDatabasePath } from '@/modules/database/index.js';
@@ -44,14 +44,29 @@ function reportClientsDir() {
 
 async function atomicWritePrivate(file: string, content: string, mode = 0o600) {
   const temporary = `${file}.${randomUUID()}`;
-  await writeFile(temporary, content, { mode });
-  await rename(temporary, file);
+  try {
+    await writeFile(temporary, content, { mode, flag: 'wx' });
+    await rename(temporary, file);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+async function ensureStaticReportScript(scriptPath: string) {
+  try {
+    const existing = await readFile(scriptPath, 'utf8');
+    if (existing === STATIC_REPORT_SCRIPT) return;
+  } catch {
+    // Write below if missing or unreadable.
+  }
+  await atomicWritePrivate(scriptPath, STATIC_REPORT_SCRIPT, 0o700);
 }
 
 /**
  * Detached task turns can run outside the original MCP host. Installs one static
  * helper script and stores the session's bearer token in a separate 0600 `.token`
  * file so secrets are never embedded in generated JavaScript or CLI arguments.
+ * Used by `personal-agent/index.ts` (via provider hooks).
  */
 export async function backgroundReportInstructions(session: string, token: string) {
   if (!/^[\w-]+$/.test(session) || !/^[a-f0-9]{64}$/.test(token)) {
@@ -62,7 +77,7 @@ export async function backgroundReportInstructions(session: string, token: strin
   const scriptPath = path.join(directory, 'report.cjs');
   const tokenPath = path.join(directory, `${session}.token`);
   await Promise.all([
-    atomicWritePrivate(scriptPath, STATIC_REPORT_SCRIPT, 0o700),
+    ensureStaticReportScript(scriptPath),
     atomicWritePrivate(tokenPath, token, 0o600),
     // Remove any legacy per-session generated client script from older releases.
     rm(path.join(directory, `${session}.cjs`), { force: true }),
@@ -72,7 +87,7 @@ export async function backgroundReportInstructions(session: string, token: strin
   return `For autonomous background turns, use this session's local reporting tool through the shell: ${command} TOOL_NAME, where TOOL_NAME is notify_user, ask_user or deliver_result, with the JSON arguments on stdin (a quoted heredoc works). Include this exact command and the required arguments in scheduled prompts. It calls the same CloudCLI tools and returns the delivery receipt. Keep the client private.`;
 }
 
-/** Removes the private reporting token (and any legacy script) once a task is deleted. */
+/** Removes the private reporting token (and any legacy script) once a task is deleted. Used by `agent-deletion.ts`. */
 export async function cleanupReportClient(session: string) {
   if (!/^[\w-]+$/.test(session)) return;
   const directory = reportClientsDir();

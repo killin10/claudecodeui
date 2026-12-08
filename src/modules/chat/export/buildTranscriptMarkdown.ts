@@ -1,3 +1,4 @@
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import type { ChatMessage, DiffLine, LLMProvider } from '@/shared/types';
 import { getToolConfig } from '@/modules/chat/tools';
 import { parseToolPayload, summarizeDiff } from '@/modules/chat/utils/messageTransforms';
@@ -10,13 +11,7 @@ type BuildTranscriptMarkdownInput = {
   createDiff: (oldStr: string, newStr: string) => DiffLine[];
 };
 
-const PROVIDER_LABELS: Record<string, string> = {
-  antigravity: 'Antigravity',
-  claude: 'Claude',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  opencode: 'OpenCode',
-};
+const PROVIDER_LABELS: Record<string, string> = PROVIDER_DISPLAY_NAMES;
 
 /** Fenced blocks need a longer fence than anything they contain. */
 function fence(content: string): string {

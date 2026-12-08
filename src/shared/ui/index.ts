@@ -33,4 +33,3 @@ export { Shimmer } from '@/shared/ui/Shimmer';
 export { Tooltip } from '@/shared/ui/Tooltip';
 export { default as SettingsCard } from '@/shared/ui/SettingsCard';
 export { default as SettingsRow } from '@/shared/ui/SettingsRow';
-export { OpenCodePermissionsContent } from '@/shared/ui/OpenCodePermissionsContent';

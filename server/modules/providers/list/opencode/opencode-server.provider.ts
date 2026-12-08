@@ -118,6 +118,10 @@ type SharedHostEntry = {
 };
 
 const sharedHosts = new Map<string, SharedHostEntry>();
+let backgroundHostController: AbortController | undefined;
+let backgroundHostServer: ReturnType<typeof spawnTurnServer>['server'] | undefined;
+let backgroundHostLastNeeded = 0;
+let backgroundHostRetryAt = 0;
 
 function sharedHostKey(): string {
   return Object.entries(process.env)
@@ -125,7 +129,8 @@ function sharedHostKey(): string {
       key === 'PATH'
       || key.startsWith('XDG_')
       || key.startsWith('OPENCODE_')
-      || key.startsWith('FAKE_OPENCODE_'),
+      // Allow test suites switching fake opencode scenarios in-process to isolate host pools.
+      || (process.env.FAKE_OPENCODE_SCENARIO !== undefined && key.startsWith('FAKE_OPENCODE_')),
     )
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => `${key}=${value ?? ''}`)
@@ -150,7 +155,56 @@ process.once('exit', () => {
   for (const entry of sharedHosts.values()) {
     disposeSharedHost(entry);
   }
+  backgroundHostController?.abort();
+  backgroundHostController = undefined;
+  backgroundHostServer?.close();
+  backgroundHostServer = undefined;
 });
+
+/**
+ * Keeps native OpenCode automations dispatchable after the last foreground host exits.
+ * Guarantees child cleanup on both graceful shutdown and non-graceful process exit.
+ * Used by Personal Agent's background worker via `providers/index.ts`.
+ */
+export function maintainOpenCodeBackgroundHost(needed: boolean, shutdown = false): void {
+  const now = Date.now();
+  if (!needed) {
+    // A tool receipt can close the last task while its native turn is still unwinding.
+    if (shutdown || now - backgroundHostLastNeeded > 60_000) {
+      backgroundHostController?.abort();
+      backgroundHostController = undefined;
+      backgroundHostServer?.close();
+      backgroundHostServer = undefined;
+    }
+    return;
+  }
+  backgroundHostLastNeeded = now;
+  if ((backgroundHostController && !backgroundHostController.signal.aborted) || now < backgroundHostRetryAt) return;
+  const controller = new AbortController();
+  backgroundHostController = controller;
+  void startOpenCodeServer(controller.signal)
+    .then(({ server }) => {
+      if (controller.signal.aborted) {
+        server.close();
+        return;
+      }
+      backgroundHostServer = server;
+      return server.closed;
+    })
+    .catch(error => {
+      if (!controller.signal.aborted) {
+        backgroundHostRetryAt = Date.now() + 3000;
+        console.error('[OpenCode] Could not start background host', error);
+      }
+    })
+    .finally(() => {
+      if (backgroundHostController === controller) {
+        backgroundHostController = undefined;
+        backgroundHostServer = undefined;
+      }
+      if (!controller.signal.aborted) backgroundHostRetryAt = Date.now() + 3000;
+    });
+}
 
 /**
  * Ref-counted, idle-reaped shared OpenCode V2 host for standard (default-env, no custom config)

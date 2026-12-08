@@ -153,3 +153,52 @@ test('live deltas add, reorder and remove conversations without fetching the fee
   assert.deepEqual(result.current.recentConversations.map(row => row.sessionId), ['session-2']);
   assert.equal(result.current.recentConversationsTotal, 1);
 });
+
+test('session deltas do not update unloaded recentConversations when on the projects tab', async () => {
+  let listener: (event: any) => void = () => {};
+  const subscribe = (fn: typeof listener) => { listener = fn; return () => {}; };
+  let rejectInitial!: (reason: Error) => void;
+  recentConversationsResponse.mockImplementationOnce(() => new Promise((_, reject) => { rejectInitial = reject; }));
+  const projects: Project[] = [];
+
+  const { result } = renderHook(() => useSidebarController({
+    subscribe,
+    projects,
+    selectedProject: null,
+    selectedSession: null,
+    activeSessions: new Set<string>(),
+    backgroundSessionIds: new Set<string>(),
+    isLoading: false,
+    isMobile: false,
+    t,
+    onRefresh: vi.fn(),
+    onProjectSelect: vi.fn(),
+    onSessionSelect: vi.fn(),
+    setCurrentProject: vi.fn(),
+    setSidebarVisible: vi.fn(),
+    sidebarVisible: true,
+  }));
+
+  act(() => {
+    result.current.setSearchMode('projects');
+  });
+  await act(async () => {
+    rejectInitial(new Error('offline'));
+  });
+
+  const rowsBefore = result.current.recentConversations;
+  act(() => {
+    listener({
+      kind: 'session_upserted',
+      sessionId: 'ignored',
+      provider: 'claude',
+      total: 9,
+      project: { projectId: 'project-1', displayName: 'repo' },
+      session: { id: 'ignored', summary: 'Should not load', lastActivity: '2026-11-05T00:00:00Z' },
+    });
+  });
+
+  assert.equal(result.current.recentConversations, rowsBefore);
+  assert.equal(result.current.recentConversations.length, 0);
+  assert.equal(result.current.recentConversationsTotal, 0);
+});

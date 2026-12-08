@@ -3,22 +3,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { assertOwned, exists, initialize, paths, readConfig, withLock } from './layout.mjs';
+import { assertOwned, exists, initialize, paths, readConfig, runCommand, withLock, writeFileAtomic } from './layout.mjs';
 import { installCommands } from './runtime.mjs';
-import { pruneReleases, run, stageRelease } from './release.mjs';
+import { checkCurrentDeployment, configurationFingerprint, pruneReleases, stageRelease } from './release.mjs';
 import { activate } from './activation.mjs';
-import { checkEnvironment, createServiceAdapter, isInsideService } from './service-manager.mjs';
-import { startBackgroundDeployment } from './background-systemd.mjs';
-import { startLaunchdDeployment } from './background-launchd.mjs';
-import { isDeploymentWorker, latestDeployment } from './deployment-state.mjs';
-import { checkCurrentDeployment, configurationFingerprint } from './current-deployment.mjs';
+import {
+  checkEnvironment,
+  createServiceAdapter,
+  defaultServicePath,
+  shouldRunInBackground,
+  startBackgroundDeployment,
+  verifyServiceFile,
+} from './service-manager.mjs';
+import { isDeploymentWorker, latestDeployment } from './background-submit.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(scriptDir, '../..');
 
 async function main() {
-  if (!['darwin', 'linux'].includes(process.platform)) throw new Error('Local deployment requires macOS or Linux with systemd');
-  if (process.platform === 'linux' && !['arm64', 'x64'].includes(process.arch)) throw new Error('Linux deployment requires a 64-bit OS and Node (arm64 or x64)');
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--status') {
     const p = paths(os.homedir());
@@ -69,20 +71,18 @@ async function main() {
   const info = JSON.parse(execFileSync(selected, ['-p', 'JSON.stringify({version:process.version,lts:process.release.lts})'], { encoding: 'utf8' }));
   if (!info.lts || !/^v(22|24)\./.test(info.version)) throw new Error('Use Node 22 or 24 LTS for the locked native dependencies');
   if (await fs.realpath(process.execPath) !== selected) {
-    return run(selected, [fileURLToPath(import.meta.url), ...args], { env: { ...process.env, PATH: `${path.dirname(selected)}:${process.env.PATH || '/usr/bin:/bin'}` } });
+    return runCommand(selected, [fileURLToPath(import.meta.url), ...args], { env: { ...process.env, PATH: `${path.dirname(selected)}:${process.env.PATH || '/usr/bin:/bin'}` } });
   }
   const runtime = {
-    node: selected, nodeVersion: info.version,
-    path: [...new Set([path.dirname(selected), ...(p.platform === 'darwin' ? ['/opt/homebrew/bin'] : []), '/usr/local/bin', path.join(p.home, '.local/bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].join(':'),
+    node: selected,
+    nodeVersion: info.version,
+    path: defaultServicePath(p, selected),
   };
   // With no existing database, first-run setup stays private until the operator creates an account.
   const firstSetup = !await exists(path.join(p.home, '.cloudcli/auth.db'));
-  await initialize(p, runtime, { setupLocal: setupLocal || firstSetup });
+  await initialize(p, runtime, { setupLocal: setupLocal || firstSetup, verifyService: verifyServiceFile });
   const inWorker = await isDeploymentWorker();
-  if (p.platform === 'darwin' && !inWorker) {
-    return startLaunchdDeployment(p, source, selected, args.filter(arg => arg !== '--background'));
-  }
-  if (p.platform === 'linux' && !inWorker && (background || await isInsideService(p))) {
+  if (!inWorker && await shouldRunInBackground(p, { background })) {
     return startBackgroundDeployment(p, source, selected, args.filter(arg => arg !== '--background'));
   }
   await withLock(p, async () => {
@@ -94,10 +94,10 @@ async function main() {
     const metadataFile = path.join(release, 'release.json');
     const metadata = JSON.parse(await fs.readFile(metadataFile, 'utf8'));
     metadata.configurationFingerprint = await configurationFingerprint(p);
-    await fs.writeFile(metadataFile, `${JSON.stringify(metadata, null, 2)}\n`);
+    await writeFileAtomic(metadataFile, `${JSON.stringify(metadata, null, 2)}\n`);
     // Helpers are installed only after the new release has passed build/native checks.
     await installCommands(p, scriptDir);
-    await activate(p, release, await createServiceAdapter(p, release));
+    await activate(p, release, await createServiceAdapter(p));
     await pruneReleases(p);
     console.log(`Installed: ${release}\nService: ${path.join(p.bin, 'cloudcli-service')}\nListening: ${config.host}:${config.port}`);
     if (['127.0.0.1', '::1'].includes(config.host)) {

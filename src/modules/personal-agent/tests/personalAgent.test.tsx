@@ -1,28 +1,52 @@
 import assert from 'node:assert/strict';
 
-import { fireEvent, render, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
+import { useContext, useEffect } from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, it, vi } from 'vitest';
 
+import { ChatHostExtensionContext } from '@/modules/chat';
+import { AssistantPage } from '@/modules/personal-agent/AssistantPage';
+import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
 import {
   AssistantTaskEventCard,
   formatAssistantTaskReplyPrefix,
   replaceAssistantTaskReplyPrefix,
 } from '@/modules/personal-agent/AssistantTaskEventCard';
+import { useAssistantSession } from '@/modules/personal-agent/hooks/useAssistantSession';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
+import type { ChatHostExtension } from '@/shared/types';
 import type { AgentTaskEvent } from '@shared/personal-agent';
 
 const personalAgentApi = vi.hoisted(() => ({
   workspace: vi.fn(),
   previewWorkspaceMove: vi.fn(),
   moveWorkspace: vi.fn(),
+  settings: vi.fn(),
+  saveSettings: vi.fn(),
+  models: vi.fn(),
+  openSession: vi.fn(),
+  events: vi.fn(),
 }));
 
 const wsListeners = vi.hoisted(() => new Set<(event: { kind?: string }) => void>());
 
 vi.mock('@/shared/api', () => ({
   api: { personalAgent: personalAgentApi },
-  readApiJson: async (response: Response) => response.json(),
+  readApiJson: async (response: Response) => {
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.error?.message ?? data?.error ?? 'Request failed');
+    }
+    return data;
+  },
+}));
+
+vi.mock('@/shared/hooks/useProviderCapabilities', () => ({
+  useProviderCapabilities: () => ({
+    codex: { provider: 'codex', permissionModes: ['default', 'bypassPermissions'], defaultPermissionMode: 'bypassPermissions' },
+    opencode: { provider: 'opencode', permissionModes: ['default', 'plan'], defaultPermissionMode: 'plan' },
+  }),
 }));
 
 const wsSubscribe = vi.hoisted(() => (listener: (event: { kind?: string }) => void) => {
@@ -37,14 +61,23 @@ vi.mock('@/shared/context/WebSocketContext', () => ({
   }),
 }));
 
+vi.mock('@/modules/chat', async () => {
+  const { createContext } = await import('react');
+  return {
+    ChatHostExtensionContext: createContext<ChatHostExtension | undefined>(undefined),
+  };
+});
+
 vi.mock('@/modules/project-creation-wizard', () => ({
   WorkspacePathField: ({ value, onChange }: { value: string; onChange: (next: string) => void }) => (
     <input aria-label="workspace-path" value={value} onChange={(e) => onChange(e.target.value)} />
   ),
 }));
 
+const mockT = vi.hoisted(() => (key: string) => key);
+
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: mockT }),
 }));
 
 describe('personal-agent UI', () => {
@@ -52,6 +85,11 @@ describe('personal-agent UI', () => {
     personalAgentApi.workspace.mockReset();
     personalAgentApi.previewWorkspaceMove.mockReset();
     personalAgentApi.moveWorkspace.mockReset();
+    personalAgentApi.settings.mockReset();
+    personalAgentApi.saveSettings.mockReset();
+    personalAgentApi.models.mockReset();
+    personalAgentApi.openSession.mockReset();
+    personalAgentApi.events.mockReset();
     wsListeners.clear();
   });
 
@@ -129,5 +167,180 @@ describe('personal-agent UI', () => {
 
     await waitFor(() => assert.equal(personalAgentApi.workspace.mock.calls.length, 2));
     await findByText('currentDirectory');
+  });
+
+  it('WorkspaceDirectory ignores stale out-of-order HTTP responses', async () => {
+    let resolveFirst!: (response: Response) => void;
+    personalAgentApi.workspace
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ displayDirectory: '/newest', directory: '/newest', target: '', error: '' })),
+      );
+
+    const { findByText, queryByText } = render(<WorkspaceDirectory />);
+    for (const listener of wsListeners) {
+      listener({ kind: 'assistant_settings_changed' });
+    }
+    await findByText('/newest');
+
+    await act(async () => {
+      resolveFirst(
+        new Response(JSON.stringify({ displayDirectory: '/stale', directory: '/stale', target: '', error: '' })),
+      );
+    });
+    await findByText('/newest');
+    assert.equal(queryByText('/stale'), null);
+  });
+
+  it('AssistantSettings retains idempotency requestId across retries and derives provider default permission mode', async () => {
+    personalAgentApi.workspace.mockResolvedValue(
+      new Response(JSON.stringify({ displayDirectory: '/ws', directory: '/ws', target: '', error: '' })),
+    );
+    personalAgentApi.settings.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          provider: 'codex',
+          model: '',
+          effort: '',
+          permissionMode: 'default',
+          instructions: 'Initial',
+          profile: '',
+          memory: '',
+        }),
+      ),
+    );
+    personalAgentApi.models.mockResolvedValue(
+      new Response(JSON.stringify({ DEFAULT: 'gpt-5', OPTIONS: [{ value: 'gpt-5', label: 'GPT-5' }] })),
+    );
+    personalAgentApi.saveSettings
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Temporary failure' }), { status: 500 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            provider: 'opencode',
+            model: '',
+            effort: '',
+            permissionMode: 'plan',
+            instructions: 'Initial',
+            profile: '',
+            memory: '',
+          }),
+        ),
+      );
+
+    const { findByLabelText, getByRole, findByText } = render(<AssistantSettings />);
+    const executorSelect = await findByLabelText('executor');
+    fireEvent.change(executorSelect, { target: { value: 'opencode' } });
+
+    const submitButton = getByRole('button', { name: 'saveSettings' });
+    fireEvent.click(submitButton);
+    await findByText('Temporary failure');
+
+    // Retry without changing inputs: must keep identical requestId and derived defaultPermissionMode ('plan').
+    fireEvent.click(submitButton);
+    await waitFor(() => assert.equal(personalAgentApi.saveSettings.mock.calls.length, 2));
+    const firstPayload = personalAgentApi.saveSettings.mock.calls[0][0] as {
+      requestId: string;
+      permissionMode: string;
+      provider: string;
+    };
+    const secondPayload = personalAgentApi.saveSettings.mock.calls[1][0] as {
+      requestId: string;
+      permissionMode: string;
+      provider: string;
+    };
+    assert.equal(firstPayload.provider, 'opencode');
+    assert.equal(firstPayload.permissionMode, 'plan');
+    assert.equal(secondPayload.requestId, firstPayload.requestId);
+  });
+
+  it('useAssistantSession preserves initialTitle in execution override', async () => {
+    personalAgentApi.openSession.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          sessionId: 'assistant-1',
+          initialTitle: 'Personal Assistant',
+          execution: { provider: 'codex', model: 'gpt-5', effort: 'high', permissionMode: 'default' },
+          details: {
+            project: { projectId: 'proj-a', displayName: 'Assistant', fullPath: '/assistant' },
+            summary: 'Personal Assistant',
+            createdAt: null,
+            lastActivity: null,
+          },
+        }),
+      ),
+    );
+
+    const { result } = renderHook(() => useAssistantSession(true, wsSubscribe));
+    await waitFor(() => assert.equal(result.current.ready, true));
+    assert.equal(result.current.execution?.initialTitle, 'Personal Assistant');
+  });
+
+  it('AssistantPage exposes generic hostEvent timeline items and syncs React Router hash on transform apply', async () => {
+    const taskEvent: AgentTaskEvent = {
+      id: 77,
+      task: 'task-77',
+      title: 'Nightly Check',
+      kind: 'question',
+      body: 'Approve deploy?',
+      time: 2000,
+      run: 'run-77',
+      artifacts: [],
+    };
+    personalAgentApi.events.mockResolvedValue(new Response(JSON.stringify([taskEvent])));
+
+    let capturedExtension: ChatHostExtension | undefined;
+    let capturedHash = '';
+    function Probe({ onInspect }: { onInspect: (ext: ChatHostExtension | undefined, hash: string) => void }) {
+      const extension = useContext(ChatHostExtensionContext);
+      const { hash } = useLocation();
+      useEffect(() => {
+        onInspect(extension, hash);
+      }, [extension, hash, onInspect]);
+      return <div>probe</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/assistant#assistant-reply-77']}>
+        <AssistantPage
+          sessionState={{
+            hasSession: true,
+            ready: true,
+            error: '',
+            execution: {
+              provider: 'codex',
+              model: 'gpt-5',
+              effort: '',
+              permissionMode: 'default',
+              updateDefaults: () => {},
+            },
+            retry: () => {},
+          }}
+        >
+          <Probe
+            onInspect={(ext, hash) => {
+              capturedExtension = ext;
+              capturedHash = hash;
+            }}
+          />
+        </AssistantPage>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => assert.equal(capturedExtension?.timelineEvents?.length, 1));
+    const injected = capturedExtension!.timelineEvents![0];
+    assert.deepEqual(injected.hostEvent, {
+      id: '77',
+      anchorId: 'assistant-event-77',
+      authorLabel: 'assistant:title',
+      data: taskEvent,
+    });
+    assert.equal(capturedExtension?.pendingComposerTransform?.id, '77');
+
+    act(() => {
+      capturedExtension?.onComposerTransformApplied?.('77');
+    });
+    await waitFor(() => assert.equal(capturedHash, '#assistant-event-77'));
+    assert.equal(capturedExtension?.pendingComposerTransform, null);
   });
 });

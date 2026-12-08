@@ -1,10 +1,11 @@
-import type { SessionCliOptions } from '@/shared/types.js';
+import type { SessionCliOptions } from '@/shared/index.js';
+
+import type { CliCommandDefinition, CliCommandFamily } from './cli-command-framework.js';
+import { kebabToCamelCase, MESSAGE_SOURCE_OPTIONS } from './cli-command-framework.js';
 
 const DEFINITION = [
   'name',
-  'message',
-  'message-file',
-  'stdin',
+  ...MESSAGE_SOURCE_OPTIONS,
   'cron',
   'run-at',
   'timezone',
@@ -14,38 +15,6 @@ const DEFINITION = [
 ];
 const ID = ['schedule-id'];
 const PAGE = ['max-items', 'starting-token'];
-const MESSAGE_SOURCES = ['message', 'message-file', 'stdin'];
-
-export type CliCommandDefinition = {
-  options: string[];
-  required?: string[];
-  description: string;
-};
-
-export type CliExecutionContext = {
-  request: (method: string, resource: string, body?: unknown, timeoutMs?: number) => Promise<Record<string, unknown>>;
-  list: (resource: string, options: SessionCliOptions) => Promise<{ items: unknown[]; nextToken: string | null }>;
-  message: (options: SessionCliOptions) => Promise<string>;
-  wait: (resource: string, options: SessionCliOptions) => Promise<Record<string, unknown>>;
-  numberOption: (options: SessionCliOptions, name: string, fallback: number) => number;
-  fail: (code: string, message: string, exitCode?: number) => never;
-};
-
-export type CliCommandFamily = {
-  commands: Record<string, CliCommandDefinition>;
-  booleans: readonly string[];
-  helpLines: readonly string[];
-  validate: (
-    command: string,
-    options: SessionCliOptions,
-    fail: (code: string, message: string) => never,
-  ) => void;
-  execute: (
-    command: string,
-    options: SessionCliOptions,
-    context: CliExecutionContext,
-  ) => Promise<unknown>;
-};
 
 /** Session CLI's common parser uses these named-only schedule commands. */
 const SCHEDULE_COMMANDS: Record<string, CliCommandDefinition> = {
@@ -99,14 +68,18 @@ const SCHEDULE_COMMANDS: Record<string, CliCommandDefinition> = {
   },
 };
 
-async function buildScheduleInput(command: string, options: SessionCliOptions, context: CliExecutionContext) {
+async function buildScheduleInput(
+  command: string,
+  options: SessionCliOptions,
+  context: Parameters<CliCommandFamily['execute']>[2],
+) {
   const input: Record<string, unknown> = {};
   for (const key of ['name', 'session-id', 'cron', 'run-at', 'timezone', 'misfire-policy', 'model', 'permission-mode', 'client-token']) {
     if (options[key] !== undefined) {
-      input[key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = options[key];
+      input[kebabToCamelCase(key)] = options[key];
     }
   }
-  if (MESSAGE_SOURCES.some((key) => options[key] !== undefined)) {
+  if (MESSAGE_SOURCE_OPTIONS.some((key) => options[key] !== undefined)) {
     input.message = await context.message(options);
   }
   if (options.cron) input.runAt = null;
@@ -118,10 +91,11 @@ async function buildScheduleInput(command: string, options: SessionCliOptions, c
   return input;
 }
 
-/** Self-contained CLI command family descriptor for `cloudcli schedule`, consumed by `session-command.ts` and `session-cli.ts`. */
+// Consumed by session-command.ts to register the `cloudcli schedule` command family.
 export const SCHEDULE_COMMAND_FAMILY: CliCommandFamily = {
   commands: SCHEDULE_COMMANDS,
   booleans: ['stdin', 'paused', 'inherit-model', 'inherit-permission-mode'],
+  listQueryKeys: ['starting-token'],
   helpLines: [
     'Timing: exactly one of --cron (five numeric fields) or --run-at (ISO timestamp with offset), plus --timezone.',
     'Missed occurrences: --misfire-policy skip|latest (default skip). An unfinished previous execution skips the next trigger.',
@@ -130,7 +104,7 @@ export const SCHEDULE_COMMAND_FAMILY: CliCommandFamily = {
     'Pause/delete only stop future triggers; use run cancel to stop an existing execution.',
   ],
   validate(command, options, fail) {
-    const messages = MESSAGE_SOURCES.filter((key) => options[key] !== undefined).length;
+    const messages = MESSAGE_SOURCE_OPTIONS.filter((key) => options[key] !== undefined).length;
     if ((command === 'create' && messages !== 1) || messages > 1) {
       fail('INVALID_ARGUMENT', 'Specify exactly one message source when creating; at most one when updating.');
     }

@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { readFileTailUtf8 } from '@/shared/index.js';
 import type { AnyRecord, SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types.js';
 
 /** The newest rate-limit row sits at the end of a rollout; this much tail always holds the last turns. */
@@ -150,16 +151,7 @@ export function findCodexPlanUsage(fileContent: string): SubscriptionUsage | nul
 }
 
 async function readTail(filePath: string): Promise<string> {
-  const handle = await fsp.open(filePath, 'r');
-  try {
-    const { size } = await handle.stat();
-    const length = Math.min(size, ROLLOUT_TAIL_BYTES);
-    const buffer = Buffer.alloc(length);
-    await handle.read(buffer, 0, length, size - length);
-    return buffer.toString('utf8');
-  } finally {
-    await handle.close();
-  }
+  return readFileTailUtf8(filePath, ROLLOUT_TAIL_BYTES);
 }
 
 async function listDescending(directoryPath: string): Promise<string[]> {

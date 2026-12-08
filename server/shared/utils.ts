@@ -18,7 +18,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import spawn from 'cross-spawn';
-import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 
 import { parseFrontMatter } from '@/shared/frontmatter.js';
 import type {
@@ -1645,6 +1645,7 @@ export function findApplicationRoot(startDirectory: string): string {
     : parentDirectory;
 }
 
+// ---------------------------
 //----------------- OPENCODE TRANSPORT ERRORS ------------
 /** Runtime and permission gateway use the native error payload without discarding its message. */
 export function readOpenCodeErrorMessage(error: unknown): string {
@@ -1673,6 +1674,7 @@ export function isOpenCodeNotFoundError(error: unknown): boolean {
     || (error instanceof Error && error.name === 'NotFoundError');
 }
 
+// ---------------------------
 //----------------- CODEX CONTEXT USAGE ------------
 /**
  * Used by Codex history, live events and usage queries. Native `last` usage
@@ -1699,6 +1701,7 @@ export function readCodexContextUsage(value: unknown, rawWindow?: number) {
   };
 }
 
+// ---------------------------
 //----------------- AUTOMATION INPUT VALIDATION ------------
 /** Validation helpers shared by session-control and schedules; failures retain HTTP status and code. */
 export function invalid(message: string, code = 'INVALID_ARGUMENT', statusCode = 400): never {
@@ -1784,7 +1787,6 @@ export function pageSize(value: unknown): number {
 }
 
 // ---------------------------
-// ---------------------------
 //----------------- SIDE-QUESTION ID VALIDATION ------------
 /**
  * Shape a `chat.side_question` side-question id must satisfy end to end: the websocket
@@ -1844,7 +1846,20 @@ export const SIDE_CONVERSATION_BOUNDARY_PROMPT = "Side conversation boundary.\n\
 export const dispatchIdentity = new AsyncLocalStorage<string>();
 
 // ---------------------------
+// ---------------------------
 //----------------- PROVIDER POLICY PREDICATES ------------
+/** Canonical list of supported LLM provider identifiers used across routes and services. */
+export const LLM_PROVIDERS = ['claude', 'codex', 'opencode', 'cursor', 'antigravity'] as const;
+
+/** Human-readable provider display names for backend command output and diagnostics. */
+export const LLM_PROVIDER_LABELS: Readonly<Record<(typeof LLM_PROVIDERS)[number], string>> = {
+  claude: 'Claude',
+  cursor: 'Cursor',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+};
+
 /**
  * Returns true for providers whose sessions are strictly scoped to the creating
  * user across REST queries, WebSocket broadcasts, side questions, and search.
@@ -1856,13 +1871,96 @@ export function isOwnerScopedProvider(provider: string | null | undefined): bool
 }
 
 /**
+ * Returns true for providers whose conversation transcript is persisted in the
+ * local ACP SQLite store (`acp_chat_*` tables) rather than native JSONL/provider DBs.
+ * Kept distinct from `isOwnerScopedProvider` because storage engine and ownership
+ * policy are orthogonal traits.
+ */
+export function isAcpStoredProvider(provider: string | null | undefined): boolean {
+  return provider === 'antigravity';
+}
+
+/**
  * Returns true for providers whose transcripts are synced from disk or a native
  * store by `sessions-watcher`. Watcher-less providers (ACP) persist turns
  * directly and must explicitly touch and broadcast sidebar activity.
  */
 export function hasExternalTranscriptWatcher(provider: string | null | undefined): boolean {
-  return provider !== 'antigravity';
+  return !isAcpStoredProvider(provider);
 }
+
+// ---------------------------
+//----------------- AUTOMATION HTTP MIDDLEWARES ------------
+/**
+ * Parses JSON bodies for CLI-mounted automation routers that sit outside the browser body parser.
+ * Used by `schedules` and `session-control` routers.
+ */
+export function createAutomationJsonParser(limit = '6mb') {
+  const parseJson = express.json({ limit });
+  return (req: Request, res: Response, next: NextFunction) => {
+    parseJson(req, res, (error) => {
+      if (!error) return next();
+      const status = (error as { status?: number }).status ?? 400;
+      next(new AppError(status === 413 ? 'Request body is too large.' : 'Invalid JSON request body.', {
+        code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_ARGUMENT',
+        statusCode: status,
+      }));
+    });
+  };
+}
+
+/**
+ * Formats structured `{ error: { code, message } }` responses for automation routers.
+ * Used by `schedules` and `session-control` routers.
+ */
+export function createAutomationErrorHandler(logPrefix: string) {
+  return (error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const known = error instanceof AppError;
+    if (!known) console.error(logPrefix, error);
+    res.status(known ? error.statusCode : 500).json({
+      error: {
+        code: known ? error.code : 'INTERNAL_ERROR',
+        message: known ? error.message : 'Internal server error.',
+      },
+    });
+  };
+}
+
+// ---------------------------
+//----------------- TAIL FILE READING ------------
+/**
+ * Reads up to `maxBytes` from the tail of a file asynchronously.
+ * Used by Codex rollout readers (`provider-token-usage`, `codex-plan-usage`,
+ * `codex-cli-liveness`) so large session logs are inspected without loading full files.
+ */
+export async function readFileTailUtf8(
+  filePath: string,
+  maxBytes: number,
+  options: { dropPartialFirstLine?: boolean } = {},
+): Promise<string> {
+  const handle = await fs.promises.open(filePath, 'r');
+  try {
+    const { size } = await handle.stat();
+    if (size === 0) return '';
+    const start = Math.max(0, size - maxBytes);
+    const length = size - start;
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, start);
+    const text = buffer.toString('utf8', 0, bytesRead);
+    if (options.dropPartialFirstLine && start > 0) {
+      const firstNewline = text.indexOf('\n');
+      return firstNewline >= 0 ? text.slice(firstNewline + 1) : '';
+    }
+    return text;
+  } finally {
+    await handle.close();
+  }
+}
+
+// ---------------------------
+//----------------- PERSONAL AGENT PROVIDERS ------------
+/** Supported Personal Agent executor providers re-exported through the server shared layer. */
+export { assistantProviders } from '../../shared/personal-agent.js';
 
 // ---------------------------
 //----------------- AUTOMATION PERMISSION MODES ------------

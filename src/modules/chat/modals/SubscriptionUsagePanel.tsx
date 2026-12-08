@@ -1,14 +1,16 @@
+import { useEffect, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
-import { SUBSCRIPTION_PROVIDERS, useSubscriptionUsage } from '@/modules/chat/hooks/useSubscriptionUsage';
+import { useSubscriptionUsage } from '@/modules/chat/hooks/useSubscriptionUsage';
+import { PROVIDER_DISPLAY_NAMES, SUBSCRIPTION_PROVIDERS } from '@/shared/constants';
 import { Badge, Button, LLMProviderLogo } from '@/shared/ui';
 import type { SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types';
 
 const SUBSCRIPTION_NAMES: Record<SubscriptionUsage['provider'], string> = {
-  antigravity: 'Antigravity',
-  codex: 'Codex',
+  antigravity: PROVIDER_DISPLAY_NAMES.antigravity,
+  codex: PROVIDER_DISPLAY_NAMES.codex,
   zai: 'Z.ai Coding Plan',
 };
 
@@ -126,8 +128,12 @@ function SubscriptionCard({ usage, now }: { usage: SubscriptionUsage; now: numbe
 export default function SubscriptionUsagePanel() {
   const { t } = useTranslation();
   const { values, errors, isLoading, refresh } = useSubscriptionUsage();
-
-  const now = Date.now();
+  // Keeps reset countdowns fresh while the modal remains open.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   return (
     <section className="space-y-3" aria-busy={isLoading}>

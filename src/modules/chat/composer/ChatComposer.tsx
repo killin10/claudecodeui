@@ -63,7 +63,6 @@ type ChatComposerProps = {
   onAbortSession: () => void;
   /** Whether the viewed session can currently be interrupted; threaded to the send menu's Stop row, which otherwise looks actionable while `onAbortSession` already no-ops. Defaults to true so existing callers and tests, which never had a non-interruptible turn, keep working. */
   canAbortSession?: boolean;
-  supportsQueue?: boolean;
   permissionMode: PermissionMode;
   availablePermissionModes: PermissionMode[];
   onSelectPermissionMode: (mode: PermissionMode) => void;
@@ -155,7 +154,6 @@ export default function ChatComposer({
   isLoading,
   onAbortSession,
   canAbortSession = true,
-  supportsQueue = true,
   permissionMode,
   availablePermissionModes,
   onSelectPermissionMode,
@@ -281,9 +279,12 @@ export default function ChatComposer({
   const isTranscribing = voiceState === 'transcribing';
 
   // Detect if an interactive panel that takes the person's answer is active:
-  // a question from the agent, or an MCP server's request for input.
+  // a question from the agent, an MCP elicitation, or an OpenCode structured form.
   const hasQuestionPanel = pendingPermissionRequests.some(
-    (r) => r.toolName === 'AskUserQuestion' || r.toolName === MCP_ELICITATION_TOOL_NAME
+    (r) =>
+      r.toolName === 'AskUserQuestion'
+      || r.toolName === MCP_ELICITATION_TOOL_NAME
+      || Boolean((r.input as { form?: unknown } | undefined)?.form),
   );
 
   // Hide the thinking/status bar while any permission request is pending
@@ -292,7 +293,7 @@ export default function ChatComposer({
 
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
-  const canQueueDraft = supportsQueue && isLoading && hasAnyInput;
+  const canQueueDraft = isLoading && hasAnyInput;
   const submitHint = canQueueDraft
     ? hasQueuedDraft
       ? t('input.hintText.appendQueued', { defaultValue: 'Enter to add to the queued message' })
@@ -303,7 +304,7 @@ export default function ChatComposer({
   // With an empty composer during a turn the green button is the one-tap Stop,
   // so it says so to screen readers as it did before the send menu existed.
   const submitAriaLabel =
-    isLoading && (!hasAnyInput || !supportsQueue) && !isRecording && !isTranscribing ? t('input.stop') : t('input.send');
+    isLoading && !hasAnyInput && !isRecording && !isTranscribing ? t('input.stop') : t('input.send');
 
   return (
     <div className={`chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6 ${
@@ -378,7 +379,7 @@ export default function ChatComposer({
 
       {/* The question panel replaces the input, but how to answer often depends on
           how much context is left, so the token usage stays reachable below it. */}
-      {hasQuestionPanel && (
+      {hasQuestionPanel && onShowTokenUsage && (
         <div className="mx-auto flex chat-content-width justify-end">
           <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
         </div>
@@ -576,7 +577,7 @@ export default function ChatComposer({
               providerLabel={providerLabel}
             />
 
-            {supportsQueue && (isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
+            {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
               // The caret-trigger menu only replaces the plain button when there is
               // something to send: an empty composer during a turn keeps the
               // one-tap ■ Stop below, and an empty composer during background

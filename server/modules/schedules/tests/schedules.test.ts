@@ -26,9 +26,13 @@ import {
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
 
-import { schedulesService, dispatchSchedules } from '../schedules.service.js';
+import {
+  closeScheduleDispatcher,
+  dispatchSchedules,
+  schedulesService,
+  startScheduleDispatcher,
+} from '../schedules.service.js';
 import { createSchedulesRouter } from '../schedules.routes.js';
-import { startScheduleDispatcher, closeScheduleDispatcher } from '../schedule-dispatcher.js';
 
 async function fixture(t: test.TestContext) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'schedules-'));

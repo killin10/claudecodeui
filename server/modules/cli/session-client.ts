@@ -2,11 +2,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { SessionCliOptions } from '@/shared/types.js';
+import type { SessionCliOptions } from '@/shared/index.js';
 
-import { SessionCliError } from './session-command.js';
+import { SessionCliError } from './cli-command-framework.js';
 
-/** Loads CLI-only config without importing the server or opening its database. */
+// Consumed by session-cli.ts to send authenticated HTTP requests without importing server or database modules.
 export async function createSessionClient(options: SessionCliOptions) {
   const file = String(options['config-file'] ?? path.join(os.homedir(), '.config/cloudcli/cli.json'));
   let config: {

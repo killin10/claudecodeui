@@ -3,11 +3,14 @@ import { useTranslation } from 'react-i18next';
 
 import { WorkspacePathField } from '@/modules/project-creation-wizard';
 import { api, readApiJson } from '@/shared/api';
-import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
+import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
+import type { ServerEvent } from '@/shared/types';
 import { Button, Input } from '@/shared/ui';
 
 type Location = { displayDirectory: string; directory: string; target: string; error: string };
 type Preview = { sources: string[]; source: string; target: string; files: string[]; conflicts: string[] };
+
+const isAssistantSettingsEvent = (event: ServerEvent) => event.kind === 'assistant_settings_changed';
 
 function PathText({ path }: { path: string }) {
   return (
@@ -47,66 +50,69 @@ function hasUnresolvedConflicts(preview: Preview, renames: Record<string, string
   return new Set(destinations).size !== destinations.length;
 }
 
-/** Settings uses a separate confirmation step for moving the assistant's files and sessions. */
+/** Rendered by AssistantSettings to inspect and relocate the personal agent's workspace directory with conflict preview. */
 export function WorkspaceDirectory() {
   const { t } = useTranslation('assistant');
   const inputId = useId();
   const inputRef = useRef('');
+  const requestSeqRef = useRef(0);
+  // Latest server-reported workspace path and pending move status.
   const [location, setLocation] = useState<Location>();
+  // Controlled target directory path typed or browsed by the user before previewing a move.
   const [input, setInput] = useState('');
+  // Pending move preview returned by the server, shown until confirmed or dismissed.
   const [preview, setPreview] = useState<Preview>();
+  // Per-file rename overrides resolving filename collisions reported in `preview.conflicts`.
   const [renames, setRenames] = useState<Record<string, string>>({});
+  // Disables preview/confirm controls while a workspace move request is in flight.
   const [busy, setBusy] = useState(false);
+  // Displays transient load, preview, or move failure messages inline.
   const [error, setError] = useState('');
-  const socket = useOptionalWebSocket();
-  const subscribe = socket?.subscribe;
-  const isConnected = socket?.isConnected ?? false;
   const pending = Boolean(location?.target);
-  const refresh = useCallback(async (isActive: () => boolean) => {
+
+  const refresh = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     try {
       const next = await readApiJson<Location>(await api.personalAgent.workspace());
-      if (isActive()) setLocation(next);
+      if (requestSeqRef.current !== seq) return;
+      setLocation(next);
     } catch (err) {
-      if (isActive()) setError((err as Error).message);
+      if (requestSeqRef.current === seq) setError((err as Error).message);
     }
   }, []);
+
   useEffect(() => {
-    let active = true;
-    const isActive = () => active;
-    void refresh(isActive);
-    const unsubscribe = subscribe?.((event) => {
-      if (event.kind === 'assistant_settings_changed') void refresh(isActive);
-    });
+    void refresh();
     return () => {
-      active = false;
-      unsubscribe?.();
+      requestSeqRef.current += 1;
     };
-  }, [refresh, subscribe]);
-  useEffect(() => {
-    // Server broadcasts `assistant_settings_changed` when a move completes or fails;
-    // only poll gently while pending if the socket is offline.
-    if (!pending || isConnected) return;
-    let active = true;
-    const timer = setInterval(() => void refresh(() => active), 5_000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [isConnected, pending, refresh]);
+  }, [refresh]);
+
+  useRealtimePolling({
+    enabled: true,
+    onRefresh: refresh,
+    shouldRefreshOnEvent: isAssistantSettingsEvent,
+    connectedPollMs: 0,
+    disconnectedPollMs: pending ? 5_000 : 0,
+    refreshOnFocus: false,
+  });
+
   async function move(confirm: boolean, targetOverride?: string) {
     setBusy(true);
     setError('');
     try {
       if (confirm && preview) {
-        setLocation(
-          await readApiJson<Location>(
-            await api.personalAgent.moveWorkspace({
-              source: preview.source,
-              target: preview.target,
-              renames,
-            }),
-          ),
+        const seq = ++requestSeqRef.current;
+        const nextLocation = await readApiJson<Location>(
+          await api.personalAgent.moveWorkspace({
+            source: preview.source,
+            target: preview.target,
+            renames,
+          }),
         );
+        if (requestSeqRef.current === seq) {
+          setLocation(nextLocation);
+        }
         setPreview(undefined);
         setInput('');
       } else {

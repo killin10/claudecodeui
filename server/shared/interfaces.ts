@@ -22,6 +22,8 @@ import type {
   SideQuestionOutcome,
   SideQuestionRequest,
   SideQuestionSink,
+  SubscriptionUsage,
+  SubscriptionUsageProvider,
   UpsertProviderMcpServerInput,
   WorkflowAgentActivity,
 } from '@/shared/types.js';
@@ -117,6 +119,23 @@ export interface IProvider {
     readonly label: string;
     listBusySessions(): Promise<Array<{ providerSessionId: string; startedAt: number }>>;
   };
+  /**
+   * Optional hooks used by Personal Agent to check native history presence,
+   * cancel background automations, and relocate a native thread when moving
+   * an assistant workspace.
+   */
+  readonly assistantLifecycle?: {
+    isNativeHistoryAvailable?(providerSessionId: string): boolean;
+    cancelAutomations?(providerSessionId: string): Promise<void>;
+    relocateThread?(thread: string, directory: string): Promise<boolean>;
+  };
+  /**
+   * Optional subscription/plan quota reader surfaced in the Token Usage modal.
+   */
+  readonly subscriptionUsage?: {
+    readonly provider: SubscriptionUsageProvider;
+    fetch(): Promise<SubscriptionUsage>;
+  };
 }
 
 // ---------------------------
@@ -156,7 +175,21 @@ export interface IProviderFork {
  * provider-native session state. The Providers service merges these immutable
  * source-controlled definitions with user-created SQLite rows at read time.
  */
+/** Policy flags controlling how `providerModelsService` merges native and custom models for a provider. */
+export type ProviderModelCatalogPolicy = {
+  /** Merge saved custom rows with native options, retaining native effort variants. */
+  readonly usesNativeOptions?: boolean;
+  /** Restrict custom rows to aliases of native catalog models and expose `NATIVE_MODEL_LIBRARY`. */
+  readonly nativeAliasOnly?: boolean;
+  /** When deleting a custom row, resolve fallback per session directory and preserve native IDs. */
+  readonly directoryScopedFallback?: boolean;
+  /** Enrich recorded session selection with provider-native effort when absent. */
+  readonly readNativeEffort?: boolean;
+};
+
 export interface IProviderModels {
+  /** Optional policy customizing catalog merge, alias validation, deletion fallback, and native effort lookup. */
+  readonly catalogPolicy?: ProviderModelCatalogPolicy;
   /**
    * Returns this provider's catalog. Native catalogs may depend on the absolute
    * workspace directory; omitted directories use the provider's global context.
@@ -188,6 +221,11 @@ export interface IProviderAuth {
    * Checks whether the provider is installed and has usable credentials.
    */
   getStatus(): Promise<ProviderAuthStatus>;
+  /**
+   * Optional workspace-scoped availability probe called only when an explicit
+   * `workspacePath` is requested by the client.
+   */
+  checkProjectAvailability?(status: ProviderAuthStatus, workspacePath: string): Promise<ProviderAuthStatus>;
   /**
    * Runs `--version` on the CLI this provider's chats use: the same check
    * `getStatus()` reports as `installed` and `installedVersion`, without the
@@ -257,6 +295,8 @@ export interface IProviderMcp {
  * shared transport shapes consumed by API routes and realtime streams.
  */
 export interface IProviderSessions {
+  /** True when the provider stores session transcripts in per-session files indexed via `jsonl_path`. */
+  readonly usesTranscriptFile?: boolean;
   normalizeMessage(raw: unknown, sessionId: string | null): NormalizedMessage[];
   fetchHistory(sessionId: string, options?: FetchHistoryOptions): Promise<FetchHistoryResult>;
 

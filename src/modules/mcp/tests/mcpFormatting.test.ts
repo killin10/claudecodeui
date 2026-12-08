@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from 'vitest';
 
-import type { McpCapabilitiesByProvider } from '@/modules/mcp/hooks/useMcpCapabilities';
+import type { McpCapabilitiesByProvider } from '@/shared/types';
 import { createMcpPayloadFromForm, getProviderRejection, getSupportedFields } from '@/modules/mcp/utils/mcpFormatting';
 import type { McpFormState } from '@/shared/types';
 

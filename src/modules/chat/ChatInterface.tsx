@@ -611,7 +611,7 @@ function ChatInterface({
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsMessageForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
-              renderTaskEvent={hostRenderTimelineEvent ? renderHostTimelineEvent : undefined}
+              renderHostEvent={hostRenderTimelineEvent ? renderHostTimelineEvent : undefined}
             />
           </TranscriptSessionContext.Provider>
         </MarkdownWorkspaceContext.Provider>

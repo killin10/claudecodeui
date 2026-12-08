@@ -6,7 +6,7 @@ import { sessionControlService, submissionDispatcher } from '@/modules/session-c
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { AgentRun } from '@/shared/index.js';
 
-import { processTaskDeletions } from './agent-deletion.js';
+import { drainTaskDeletions, processTaskDeletions } from './agent-deletion.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { ensureBindingSession } from './agent-session.js';
@@ -17,6 +17,8 @@ import { registerAgentWorkerWaker } from './agent-wake.js';
 
 const db = getConnection;
 const busy = new Set<string>();
+const inFlightRuns = new Set<Promise<void>>();
+const MAX_CONCURRENT_RUNS = 8;
 const ACTIVE_POLL_MS = 750;
 const IDLE_SWEEP_MS = 60_000;
 const COMMAND_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
@@ -24,6 +26,7 @@ const COMMAND_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 let lastPruneAt = 0;
 let running = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let nextScheduledAt = Number.POSITIVE_INFINITY;
 
 function eligible() {
   return personalAgentDb.listEligibleRuns();
@@ -81,6 +84,7 @@ async function submit(run: AgentRun) {
       model: run.model || undefined,
       effort: run.effort,
       permissionMode: run.permissionMode,
+      allowAssistant: true,
     });
     personalAgentDb.setRunSubmission(run.id, ack.submissionId);
   })();
@@ -132,11 +136,17 @@ function nextScheduleDelayMs(): number {
   return IDLE_SWEEP_MS;
 }
 
-function scheduleNext(delayMs: number) {
+function scheduleNext(delayMs: number, force = false) {
   if (!running) return;
+  const targetAt = Date.now() + delayMs;
+  if (!force && timer && nextScheduledAt <= targetAt) {
+    return;
+  }
   if (timer) clearTimeout(timer);
+  nextScheduledAt = targetAt;
   timer = setTimeout(() => {
     timer = undefined;
+    nextScheduledAt = Number.POSITIVE_INFINITY;
     tick();
   }, delayMs);
   timer.unref();
@@ -164,11 +174,12 @@ function tick() {
   });
   maintainOpenCodeBackgroundHost(personalAgentDb.hasActiveToolReportingTaskForProvider('opencode'));
   for (const run of eligible()) {
+    if (busy.size >= MAX_CONCURRENT_RUNS) break;
     if (run.state === 'queued' && personalAgentDb.isWorkspaceMoving(run.owner)) continue;
     if (busy.has(run.id)) continue;
     if (!runCommittedTransaction(() => claim(run))) continue;
     busy.add(run.id);
-    void processRun(run)
+    const work = processRun(run)
       .catch((error) => {
         const stopping = Boolean(run.task && personalAgentDb.getTask(run.owner, run.task)?.status === 'stopping');
         settle(
@@ -180,13 +191,15 @@ function tick() {
       })
       .finally(() => {
         busy.delete(run.id);
+        inFlightRuns.delete(work);
         if (running) scheduleNext(ACTIVE_POLL_MS);
       });
+    inFlightRuns.add(work);
   }
-  scheduleNext(nextScheduleDelayMs());
+  scheduleNext(nextScheduleDelayMs(), true);
 }
 
-/** Composition root starts the scanner only after submission recovery and closes admission before shutdown. */
+/** Composition root starts the scanner only after submission recovery and drains in-flight work before shutdown. */
 export const agentWorker = {
   start() {
     if (running) return;
@@ -198,9 +211,9 @@ export const agentWorker = {
       console.error('[Assistant] Could not prune old command receipts', error);
     }
     registerAgentWorkerWaker(() => scheduleNext(10));
-    scheduleNext(10);
+    scheduleNext(10, true);
   },
-  close() {
+  async close(): Promise<void> {
     running = false;
     registerAgentWorkerWaker(null);
     maintainOpenCodeBackgroundHost(false, true);
@@ -208,5 +221,11 @@ export const agentWorker = {
       clearTimeout(timer);
       timer = undefined;
     }
+    nextScheduledAt = Number.POSITIVE_INFINITY;
+    await Promise.allSettled([
+      ...inFlightRuns,
+      drainTaskDeletions(),
+      agentWorkspace.drain(),
+    ]);
   },
 };

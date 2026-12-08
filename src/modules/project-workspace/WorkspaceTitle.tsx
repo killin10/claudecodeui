@@ -1,7 +1,7 @@
 import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { AssistantExecutionContext } from '@/modules/personal-agent';
+import { ChatHostExtensionContext } from '@/modules/chat';
 import { LLMProviderLogo } from '@/shared/ui';
 import type { AppTab, Project, ProjectSession } from '@/shared/types';
 import { usePlugins } from '@/modules/plugins';
@@ -62,7 +62,7 @@ export default function WorkspaceTitle({
 
   const showSessionIcon = activeTab === 'chat' && Boolean(selectedSession);
   const showChatNewSession = activeTab === 'chat' && !selectedSession;
-  const assistant = useContext(AssistantExecutionContext);
+  const assistant = useContext(ChatHostExtensionContext)?.execution;
   const storedTitle = selectedSession ? getSessionTitle(selectedSession) : '';
   const sessionTitle = assistant?.initialTitle === storedTitle ? t('assistant:title') : storedTitle;
 

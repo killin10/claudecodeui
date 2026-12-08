@@ -3,13 +3,14 @@
 // them for exactly this tree. Any later edit changes the hash.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run, treeFingerprint, writeVerifiedStamp } from './release.mjs';
+import { runCommand } from './layout.mjs';
+import { treeFingerprint, writeVerifiedStamp } from './release.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 try {
   const before = await treeFingerprint(source);
-  for (const script of ['typecheck', 'lint']) await run('npm', ['run', script], { cwd: source });
+  for (const script of ['typecheck', 'lint']) await runCommand('npm', ['run', script], { cwd: source });
   // An edit made while the checks ran was not necessarily checked.
   if (await treeFingerprint(source) !== before) throw new Error('Files changed while checks ran; run npm run verify again.');
   await writeVerifiedStamp(source, before);

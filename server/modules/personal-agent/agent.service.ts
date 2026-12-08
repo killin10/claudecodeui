@@ -3,20 +3,21 @@ import path from 'node:path';
 
 import { nextScheduleTime, scheduleTiming } from '@/modules/schedules/index.js';
 import { providerCapabilitiesService } from '@/modules/providers/index.js';
-import { getConnection, getDatabasePath, personalAgentDb } from '@/modules/database/index.js';
+import { getConnection, personalAgentDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
+import {
+  assistantProviders,
+  type AgentDetail,
+  type AgentExecution,
+  type AgentSettings,
+  type AgentTask,
+} from '@/shared/index.js';
 
 import type { AssistantTextKey } from '../../../shared/i18n/personal-agent/index.js';
-import { assistantProviders } from '../../../shared/personal-agent.js';
-import type {
-  AgentDetail,
-  AgentExecution,
-  AgentSettings,
-  AgentTask,
-} from '../../../shared/personal-agent.js';
 
 import { AssistantError } from './agent-i18n.js';
 import { wakeAgentWorker } from './agent-wake.js';
+import { assistantArtifactPath, assistantWorkspacesRoot } from './agent-workspace.js';
 
 const defaults: AgentSettings = {
   provider: 'opencode',
@@ -137,7 +138,7 @@ function binding(owner: number, id: string, selection: AgentExecution, replace =
   if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
     return previous.id;
   const key = randomUUID();
-  const directory = path.join(path.dirname(getDatabasePath()), 'assistant-workspaces', key);
+  const directory = path.join(assistantWorkspacesRoot(), key);
   personalAgentDb.insertBinding({
     id: key,
     owner,
@@ -237,7 +238,7 @@ function detail(owner: number, id: string): AgentDetail {
   const artifacts = personalAgentDb.listTaskArtifacts(id);
   const directory = personalAgentDb.getWorkspacePath(owner);
   if (directory) {
-    for (const artifact of artifacts) artifact.path = path.join(directory, '.cloudcli-assistant', 'artifacts', id, artifact.version + '.md');
+    for (const artifact of artifacts) artifact.path = assistantArtifactPath(directory, id, artifact.version);
   }
   const runs = personalAgentDb.listTaskRuns(owner, id);
   const conversationEvent = personalAgentDb.getLatestTaskConversationEventId(owner, id, item.questionId);

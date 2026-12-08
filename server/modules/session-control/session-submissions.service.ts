@@ -7,8 +7,7 @@ import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import type { SessionSubmission } from '@/shared/types.js';
 
 import { sessionControlService } from './session-control.service.js';
-import { createSubmissionResult } from './submission-result.js';
-import { transitionSubmission } from './submission-transition.js';
+import { createSubmissionResult, transitionSubmission } from './submission-result.js';
 
 const ACTIVE: SessionSubmission['state'][] = ['running', 'waiting-for-input'];
 
@@ -93,9 +92,9 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
   }
   return {
     poll,
-    /** Triggers an immediate poll only when this dispatcher has been started by the server. */
-    wake() {
-      if (timer && !closed) {
+    /** Triggers an immediate poll when started (or forced by an explicit send request). */
+    wake(force = false) {
+      if ((force || timer) && !closed) {
         void poll().catch((error) => console.error('[SessionControl] Dispatch failed', error));
       }
     },

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { getConnection } from '@/modules/database/connection.js';
+import { hasAgentBindingsTable } from '@/modules/database/repositories/assistant-binding.db.js';
 import type { CreateProjectPathResult, ProjectRepositoryRow } from '@/shared/types.js';
 import { normalizeProjectPath } from '@/shared/utils.js';
 
@@ -88,11 +89,13 @@ export const projectsDb = {
 
     getProjectPaths(): ProjectRepositoryRow[] {
         const db = getConnection();
+        const assistantExclusion = hasAgentBindingsTable()
+            ? ' AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.directory=projects.project_path)'
+            : '';
         return db.prepare(`
             SELECT project_id, project_path, custom_project_name, isStarred, isArchived
             FROM projects
-            WHERE isArchived = 0
-              AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.directory=projects.project_path)
+            WHERE isArchived = 0${assistantExclusion}
         `).all() as ProjectRepositoryRow[];
     },
 

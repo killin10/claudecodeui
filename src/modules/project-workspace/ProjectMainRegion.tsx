@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useState } from 'react';
-import { useLocation, useMatch } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { usePaletteOps } from '@/modules/command-palette';
 import { SchedulesPage } from '@/modules/schedules';
 import { AssistantPage, type useAssistantSession } from '@/modules/personal-agent';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
+import { useWorkspaceRouteMode } from '@/modules/project-workspace/hooks/useWorkspaceRouteMode';
 import type {
   AppTab,
   SessionEstablishedContext,
@@ -22,8 +23,7 @@ function ProjectMainRegion({
   navigate,
 }: ProjectWorkspaceShellProps & { assistant?: ReturnType<typeof useAssistantSession> }) {
   const location = useLocation();
-  const isSchedules = Boolean(useMatch('/schedules'));
-  const conversation = Boolean(useMatch('/assistant'));
+  const { isSchedules, isAssistantConversation } = useWorkspaceRouteMode();
   // The embedded workspace opens on chat independently of the last project tab.
   const [assistantTab, setAssistantTab] = useState<AppTab>('chat');
   const {
@@ -69,10 +69,10 @@ function ProjectMainRegion({
   const { openFileInEditor } = usePaletteOps();
   const outputPath = location.state?.assistantOutputPath;
   useEffect(() => {
-    if (!conversation || !assistant?.ready || selectedSession?.id !== assistant.id || typeof outputPath !== 'string') return;
+    if (!isAssistantConversation || !assistant?.ready || selectedSession?.id !== assistant.id || typeof outputPath !== 'string') return;
     openFileInEditor(outputPath);
     navigate('/assistant', { replace: true, state: null });
-  }, [assistant?.ready, assistant?.id, conversation, selectedSession?.id, navigate, outputPath, openFileInEditor]);
+  }, [assistant?.ready, assistant?.id, isAssistantConversation, selectedSession?.id, navigate, outputPath, openFileInEditor]);
 
   if (isSchedules) {
     return (
@@ -88,7 +88,7 @@ function ProjectMainRegion({
       selectedProject={selectedProject}
       selectedSession={selectedSession}
       routeSessionId={routeSessionId}
-      isVisible={!assistant || (conversation && assistant.ready)}
+      isVisible={!assistant || (isAssistantConversation && assistant.ready)}
       activeTab={assistant ? assistantTab : activeTab}
       setActiveTab={assistant ? setAssistantTab : setActiveTab}
       ws={ws}

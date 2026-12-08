@@ -1,7 +1,7 @@
 import { appConfigDb, providerModelsDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
-import type { IProvider } from '@/shared/interfaces.js';
+import type { IProvider, ProviderModelCatalogPolicy } from '@/shared/interfaces.js';
 import type {
   CustomProviderModelInput,
   CustomProviderModelRecord,
@@ -114,9 +114,11 @@ const mergeProviderModels = (
   predefined: ProviderModelsDefinition,
   custom: CustomProviderModelRecord[],
   customModelsOnly: boolean,
+  policy: ProviderModelCatalogPolicy = {},
 ): ProviderModelsDefinition => {
   const nativeById = new Map(predefined.OPTIONS.map((option) => [option.value, option]));
-  const usesNativeOptions = provider === 'opencode' || provider === 'antigravity';
+  const usesNativeOptions = Boolean(policy.usesNativeOptions);
+  const nativeAliasOnly = Boolean(policy.nativeAliasOnly);
   const savedOptions = custom.map((record) => {
     const option = toCustomProviderModelOption(record);
     const native = usesNativeOptions ? nativeById.get(option.value) : undefined;
@@ -124,15 +126,15 @@ const mergeProviderModels = (
     // remain authoritative for a model the current project can actually run.
     return native ? { ...native, ...option, effort: native.effort, effortReadOnly: true } : option;
   });
-  const customOptions = provider === 'antigravity'
+  const customOptions = nativeAliasOnly
     ? savedOptions.filter((option) => nativeById.has(option.value)) : savedOptions;
   const customIds = new Set(customOptions.map((option) => option.value));
-  // OpenCode custom rows retain native variants; other providers prefer built-ins.
+  // Native-backed custom rows retain native variants; other providers prefer built-ins.
   const visibleCustomOptions = usesNativeOptions
     ? customOptions : customOptions.filter((option) => !nativeById.has(option.value));
   const listOnlyCustomModels = customModelsOnly && customOptions.length > 0;
   return {
-    ...(provider === 'antigravity' ? {
+    ...(nativeAliasOnly ? {
       NATIVE_MODEL_LIBRARY: { available: predefined.OPTIONS.filter((option) => !option.presetFor), saved: savedOptions },
     } : {}),
     OPTIONS: listOnlyCustomModels
@@ -210,6 +212,9 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     settings.get(customModelsOnlyConfigKey(provider)) === 'true'
   );
 
+  const catalogPolicyFor = (provider: LLMProvider): ProviderModelCatalogPolicy =>
+    resolveProvider(provider).models.catalogPolicy ?? {};
+
   /** Merges the adapter catalog with the provider's stored custom rows and flag. */
   const readMergedCatalog = (
     provider: LLMProvider,
@@ -219,6 +224,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     predefined,
     catalog.listCustomProviderModels(provider),
     isCustomModelsOnly(provider),
+    catalogPolicyFor(provider),
   );
 
   const getProviderModels = async (provider: LLMProvider, workspacePath?: string): Promise<ProviderModelsDefinition> => {
@@ -270,7 +276,8 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     const existing = currentRecordId === undefined ? null : catalog.getCustomProviderModel(provider, currentRecordId);
     const modelId = input.id;
     const retainedNativeId = existing?.modelId === modelId;
-    if (provider === 'antigravity') {
+    const policy = catalogPolicyFor(provider);
+    if (policy.nativeAliasOnly) {
       if (input.effort != null || (existing && !retainedNativeId)) {
         throw new AppError('Only the display name can be changed for an Antigravity model.', { code: 'INVALID_MODEL', statusCode: 400 });
       }
@@ -366,16 +373,17 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     // Sessions on the deleted model move to the default of the catalog left
     // behind: the first remaining custom model (the new DEFAULT) while only
     // custom models are listed, or the built-in default once none remain.
+    const policy = catalogPolicyFor(provider);
     const remaining = catalog.listCustomProviderModels(provider).filter((record) => record.recordId !== recordId);
     const fallbackFor = (definition: ProviderModelsDefinition) => {
-      if (provider === 'antigravity') return existing.modelId;
-      if (provider === 'opencode' && definition.OPTIONS.some((option) => option.value === existing.modelId)) {
+      if (policy.nativeAliasOnly) return existing.modelId;
+      if (policy.directoryScopedFallback && definition.OPTIONS.some((option) => option.value === existing.modelId)) {
         return existing.modelId;
       }
-      return mergeProviderModels(provider, definition, remaining, isCustomModelsOnly(provider)).DEFAULT;
+      return mergeProviderModels(provider, definition, remaining, isCustomModelsOnly(provider), policy).DEFAULT;
     };
     let fallback: string | Map<string, string> = fallbackFor(predefined);
-    if (provider === 'opencode') {
+    if (policy.directoryScopedFallback) {
       fallback = new Map();
       for (const directory of catalog.getCustomModelSessionDirectories(provider, existing.modelId)) {
         const projectModels = await resolveProvider(provider).models.getSupportedModels(directory);
@@ -411,7 +419,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   };
 
   const readNativeEffort = async (provider: LLMProvider, sessionId: string, model: string): Promise<string | null> => {
-    if (provider !== 'opencode') return null;
+    if (!catalogPolicyFor(provider).readNativeEffort) return null;
     // Optional enrichment must not hide an already recorded model when the
     // native database or host is unavailable, or borrow another model's variant.
     const native = await getCurrentActiveModel(provider, sessionId).catch(() => null);

@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { initialize, paths, selectRelease } from '../layout.mjs';
-import { renderDeploymentPlist, startLaunchdDeployment } from '../background-launchd.mjs';
-import { isDeploymentWorker, latestDeployment, writeStatus } from '../deployment-state.mjs';
-import { checkCurrentDeployment, configurationFingerprint } from '../current-deployment.mjs';
+import { renderDeploymentPlist, startLaunchdDeployment } from '../launchd.mjs';
+import { isDeploymentWorker, latestDeployment, writeStatus } from '../background-submit.mjs';
+import { checkCurrentDeployment, configurationFingerprint } from '../release.mjs';
+import { shouldRunInBackground, startBackgroundDeployment } from '../service-manager.mjs';
 
 const exec = promisify(execFile);
 const worker = fileURLToPath(new URL('../background-worker.mjs', import.meta.url));
@@ -33,6 +34,16 @@ test('macOS plist is one-shot, uses literal arguments, and only forwards selecte
   assert.doesNotMatch(plist, /secret|StartInterval|WatchPaths/);
   await fs.writeFile(file, plist);
   if (process.platform === 'darwin') await exec('/usr/bin/plutil', ['-lint', file]);
+});
+
+test('service-manager routes background decision and submission by platform', async t => {
+  const p = await fixture(t);
+  assert.equal(await shouldRunInBackground(p, { background: false }), true);
+  const calls = [];
+  await startBackgroundDeployment(p, p.home, process.execPath, [], async (command, args) => {
+    calls.push([command, args[0]]);
+  });
+  assert.deepEqual(calls, [['/usr/bin/plutil', '-lint'], ['/bin/launchctl', 'bootstrap']]);
 });
 
 test('concurrent and queued submissions cannot schedule a second deployment', async t => {
@@ -125,13 +136,13 @@ async function waitFor(read, predicate) {
 async function launchdIntegration(t, exitCode) {
   const p = await fixture(t);
   const directory = path.join(p.home, 'scripts/deploy');
-  for (const name of ['background-worker.mjs', 'deployment-state.mjs']) {
+  for (const name of ['background-worker.mjs', 'background-submit.mjs', 'layout.mjs']) {
     await fs.copyFile(fileURLToPath(new URL(`../${name}`, import.meta.url)), path.join(directory, name));
   }
   await fs.writeFile(path.join(directory, 'deploy.mjs'), `import fs from 'node:fs'; fs.appendFileSync('counter', 'x'); setTimeout(() => process.exit(${exitCode}), 2500);`);
   const submitter = `local.cloudcli.test-submitter-${path.basename(p.home)}`;
   const domain = `gui/${process.getuid()}`;
-  const moduleUrl = new URL('../background-launchd.mjs', import.meta.url).href;
+  const moduleUrl = new URL('../launchd.mjs', import.meta.url).href;
   const caller = path.join(p.home, 'caller.mjs');
   await fs.writeFile(caller, `import { startLaunchdDeployment } from ${JSON.stringify(moduleUrl)}; await startLaunchdDeployment(${JSON.stringify(p)}, ${JSON.stringify(p.home)}, process.execPath, []); setInterval(() => {}, 1000);`);
   const plist = path.join(p.home, 'caller.plist');

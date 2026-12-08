@@ -22,6 +22,7 @@ import {
 import { readUserPreference } from '@/shared/userSettings';
 import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
+import { shouldTrackExplicitPermissionChoice } from '@/modules/chat/utils/providerPermissionPolicy';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
 import {
   appendQueuedMessage,
@@ -1462,7 +1463,7 @@ export function useChatComposerState({
 
         // Bind the draft's policy before navigation/hydration reads the new
         // session, so the first reply cannot reset it to the global default.
-        if (provider === 'codex' && (queuedSubmission?.options?.permissionModeExplicit ?? permissionModeExplicit)) {
+        if (shouldTrackExplicitPermissionChoice(provider, false) && (queuedSubmission?.options?.permissionModeExplicit ?? permissionModeExplicit)) {
           const mode = queuedSubmission?.options?.permissionMode ?? sendOptions.permissionMode;
           if (typeof mode === 'string') {
             localStorage.setItem(`permissionMode-${targetSessionId}`, mode);

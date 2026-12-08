@@ -1,12 +1,8 @@
 import { createHash } from 'node:crypto';
 
-import express from 'express';
-
 import { personalAgentDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
-import { asyncHandler, type AgentRun } from '@/shared/index.js';
-
-import { assistantProviders } from '../../../shared/personal-agent.js';
+import { assistantProviders, type AgentRun } from '@/shared/index.js';
 
 import { reportResult } from './agent-results.js';
 import { recordTaskEvent, referencedEvent } from './agent-events.js';
@@ -262,34 +258,9 @@ export async function handleAssistantMcpJsonRpc(
   return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unknown method' } } };
 }
 
-const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
-
-/** A live submission can invoke the tools assigned to its main or task session. */
-export function agentMcpRouter() {
-  const router = express.Router();
-  router.use((req, res, next) => {
-    const remoteAddress = req.socket?.remoteAddress;
-    if (!remoteAddress || !LOOPBACK_ADDRESSES.has(remoteAddress)) {
-      res.sendStatus(403);
-      return;
-    }
-    next();
-  });
-  router.post('/', asyncHandler(async (req, res) => {
-    const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.get('Authorization') ?? '');
-    if (!bearer) {
-      res.sendStatus(401);
-      return;
-    }
-    const response = await handleAssistantMcpJsonRpc(bearer[1], req.body ?? {});
-    if (response.payload === undefined) {
-      res.sendStatus(response.status);
-      return;
-    }
-    res.status(response.status).json(response.payload);
-  }));
-  router.all('/', (_req, res) => {
-    res.sendStatus(405);
-  });
-  return router;
+/** Returns the required MCP tool names for the assistant role (`task` non-empty vs main conversation). Used by `personal-agent/index.ts`. */
+export function requiredAssistantTools(task: string): readonly string[] {
+  return task
+    ? ['notify_user', 'ask_user', 'deliver_result']
+    : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task'];
 }

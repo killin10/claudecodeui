@@ -1955,6 +1955,7 @@ async function attachCodexSubagentTranscripts(
 
 /** The provider registry uses this reader for session history and message edits. */
 export class CodexSessionsProvider implements IProviderSessions {
+  readonly usesTranscriptFile = true;
   /**
    * Resolves the last turn to keep when the turn `anchorId` names is replaced.
    *

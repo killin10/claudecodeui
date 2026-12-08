@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '@/shared/api';
 import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
+import { useSessionHistoryPolling } from '@/modules/chat/hooks/useSessionHistoryPolling';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { createMessageHistoryRefreshCoordinator } from '@/modules/chat/utils/messageHistoryRefreshCoordinator';
 import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransforms';
@@ -833,39 +834,17 @@ export function useChatSessionState({
     sessionStore,
   ]);
 
-  const waitingSession = useRef<string | null>(null);
   const viewedSession = isActive ? selectedSession?.id : undefined;
   const hasRows = chatMessages.length > 0;
-  useEffect(() => {
-    const wasWaiting = viewedSession !== undefined && waitingSession.current === viewedSession;
-    waitingSession.current = null;
-    if (!viewedSession) return;
-    const controller = new AbortController();
-    if (!isProcessing || hasRows) {
-      if (wasWaiting && !sessionStore.getSessionSlot(viewedSession)?.serverMessages?.length) {
-        void loadFirstPage(viewedSession, controller.signal);
-      }
-      return () => controller.abort();
-    }
-
-    waitingSession.current = viewedSession;
-    let timer: ReturnType<typeof setTimeout>;
-    // A CLI-created session can precede the native transcript by over 90s.
-    const delays = [2000, 4000, 8000, 16000, 20000, 20000, 20000, 20000, 20000];
-    const schedule = (attempt: number) => {
-      timer = setTimeout(async () => {
-        const slot = await loadFirstPage(viewedSession, controller.signal);
-        if (!slot || controller.signal.aborted || slot.status === 'error' || slot.merged?.length) return;
-        if (attempt + 1 === delays.length) setRetrySession(viewedSession);
-        else schedule(attempt + 1);
-      }, delays[attempt]);
-    };
-    schedule(0);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [viewedSession, isProcessing, hasRows, reloadCount, loadFirstPage, sessionStore]);
+  useSessionHistoryPolling({
+    viewedSession,
+    isProcessing,
+    hasRows,
+    reloadCount,
+    loadFirstPage,
+    getSessionSlot: sessionStore.getSessionSlot,
+    onPollingExhausted: setRetrySession,
+  });
 
   // Hidden refresh signals are coalesced. An initial page load supersedes a
   // pending latest refresh for an unhydrated/loading slot; otherwise activation

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { writeStatus } from './deployment-state.mjs';
+import { spawnProcess } from './layout.mjs';
+import { writeStatus } from './background-submit.mjs';
 
 const [directory, source, ...args] = process.argv.slice(2);
 const startedAt = new Date().toISOString();
@@ -24,13 +24,9 @@ async function record(data) {
 
 await record({ state: 'running', pid: process.pid });
 try {
-  const result = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(source, 'scripts/deploy/deploy.mjs'), ...args], {
-      cwd: source, stdio: 'inherit',
-      env: { ...process.env, CLOUDCLI_DEPLOY_WORKER: directory },
-    });
-    child.once('error', reject);
-    child.once('close', (code, signal) => resolve({ code, signal }));
+  const result = await spawnProcess(process.execPath, [path.join(source, 'scripts/deploy/deploy.mjs'), ...args], {
+    cwd: source,
+    env: { ...process.env, CLOUDCLI_DEPLOY_WORKER: directory },
   });
   await record({ state: result.code === 0 ? 'succeeded' : 'failed', ...result, finishedAt: new Date().toISOString() });
   process.exitCode = result.code === 0 ? 0 : 1;

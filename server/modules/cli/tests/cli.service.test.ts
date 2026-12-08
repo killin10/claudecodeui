@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import type { CliEnvironment, CliOutput } from '@/shared/types.js';
 
+import type { CliCommandFamilyName } from '../cli-command-framework.js';
 import { createCliService } from '../cli.service.js';
+import { createCliApplication } from '../index.js';
+
+const testDirectory = path.dirname(fileURLToPath(import.meta.url));
+const applicationRoot = path.resolve(testDirectory, '..', '..', '..', '..');
 
 function createHarness() {
   const logMessages: string[] = [];
@@ -15,6 +23,7 @@ function createHarness() {
   };
   let serverStarts = 0;
   let sandboxArguments: string[] = [];
+  let sessionCall: { argumentsList: string[]; family: CliCommandFamilyName } | null = null;
   const service = createCliService({
     applicationRoot: '/application',
     defaultDatabasePath: '/home/user/.cloudcli/auth.db',
@@ -36,6 +45,10 @@ function createHarness() {
         return 7;
       },
     },
+    runSessionCommand: async (argumentsList, family) => {
+      sessionCall = { argumentsList, family };
+      return 9;
+    },
     getLatestPackageVersion: async () => '1.2.3',
     updateGlobalPackage: () => undefined,
     startServer: async () => {
@@ -51,6 +64,7 @@ function createHarness() {
     errorMessages,
     getServerStarts: () => serverStarts,
     getSandboxArguments: () => sandboxArguments,
+    getSessionCall: () => sessionCall,
   };
 }
 
@@ -85,4 +99,74 @@ test('returns a failure code for an unknown command without exiting the process'
 
   assert.equal(exitCode, 1);
   assert.match(harness.errorMessages[0], /Unknown command: unknown/);
+});
+
+test('routes session and schedule subcommands including leading global flags', async () => {
+  const harness = createHarness();
+
+  const sessionCode = await harness.service.run(['--port', '8080', 'session', 'list', '--output', 'tsv']);
+  assert.equal(sessionCode, 9);
+  assert.equal(harness.environment.SERVER_PORT, '8080');
+  assert.deepEqual(harness.getSessionCall(), {
+    argumentsList: ['list', '--output', 'tsv'],
+    family: 'session',
+  });
+
+  const scheduleCode = await harness.service.run(['--port=9090', 'schedule', '--help']);
+  assert.equal(scheduleCode, 9);
+  assert.equal(harness.environment.SERVER_PORT, '9090');
+  assert.deepEqual(harness.getSessionCall(), {
+    argumentsList: ['--help'],
+    family: 'schedule',
+  });
+});
+
+test('preserves top-level help and sandbox argument delegation ahead of session token', async () => {
+  const harness = createHarness();
+
+  const helpCode = await harness.service.run(['--help', 'session', 'list']);
+  assert.equal(helpCode, 0);
+  assert.equal(harness.getSessionCall(), null);
+  assert.match(harness.logMessages.join('\n'), /CloudCLI - Command Line Tool/);
+
+  const sandboxCode = await harness.service.run(['sandbox', 'session']);
+  assert.equal(sandboxCode, 7);
+  assert.deepEqual(harness.getSandboxArguments(), ['session']);
+  assert.equal(harness.getSessionCall(), null);
+});
+
+test('public barrel createCliApplication().run supports session and schedule subcommands', async () => {
+  const chunks: string[] = [];
+  const originalWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    chunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+    return true;
+  }) as typeof process.stdout.write;
+  try {
+    const app = createCliApplication();
+    assert.equal(await app.run(['session', '--help']), 0);
+    assert.equal(await app.run(['schedule', '--help']), 0);
+  } finally {
+    process.stdout.write = originalWrite;
+  }
+  const output = chunks.join('');
+  assert.match(output, /Usage: cloudcli session <command>/);
+  assert.match(output, /Usage: cloudcli schedule <command>/);
+});
+
+test('cli.ts fast path handles global flags before session and schedule subcommands', () => {
+  const runCli = (args: string[]) => execFileSync(
+    process.execPath,
+    [
+      path.join(applicationRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
+      '--tsconfig',
+      path.join(applicationRoot, 'server', 'tsconfig.json'),
+      path.join(applicationRoot, 'server', 'modules', 'cli', 'cli.ts'),
+      ...args,
+    ],
+    { cwd: applicationRoot, encoding: 'utf8', timeout: 30_000 },
+  );
+
+  assert.match(runCli(['--port', '8080', 'session', '--help']), /Usage: cloudcli session <command>/);
+  assert.match(runCli(['--port=8080', 'schedule', '--help']), /Usage: cloudcli schedule <command>/);
 });

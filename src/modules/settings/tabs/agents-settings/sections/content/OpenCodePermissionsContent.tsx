@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useOpenCodePermissions } from '@/shared/hooks/useOpenCodePermissions';
+import { useOpenCodePermissions } from '@/modules/settings/hooks/useOpenCodePermissions';
+import { OpenCodeSavedApproval } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodeSavedApproval';
 import type { AgentSettingsProject, OpenCodePermissionRule, OpenCodePermissionSettings } from '@/shared/types';
-import { Button } from '@/shared/ui/Button';
-import { Input } from '@/shared/ui/Input';
-import { OpenCodeSavedApproval } from '@/shared/ui/OpenCodeSavedApproval';
+import { Button, Input } from '@/shared/ui';
 
 function RuleList({ rules }: { rules: OpenCodePermissionRule[] }) {
   return <ul className="space-y-1 text-xs">
@@ -87,11 +86,12 @@ function RuleSources({ settings }: { settings: OpenCodePermissionSettings }) {
   </>;
 }
 
-/** Used by the settings and chat modules to edit native OpenCode permission rules and saved approvals. A fixed workspace keeps chat recovery scoped to its conversation. */
+/** Used by `AgentCategoryContentSection` (settings) and `OpenCodePermissionRecovery` (chat) to edit native OpenCode permission rules and saved approvals. */
 export function OpenCodePermissionsContent({ projects, fixedWorkspacePath }: { projects: AgentSettingsProject[]; fixedWorkspacePath?: string }) {
   const { t } = useTranslation('settings');
-  // A directory determines which project config and saved approvals OpenCode applies.
-  const [workspacePath, setWorkspacePath] = useState(fixedWorkspacePath ?? '');
+  // User-selected directory when rendered in global Settings; overridden whenever `fixedWorkspacePath` is supplied.
+  const [selectedWorkspacePath, setSelectedWorkspacePath] = useState('');
+  const workspacePath = fixedWorkspacePath ?? selectedWorkspacePath;
   const { settings, rules, setRules, status, error, reload, save, changeSaved } = useOpenCodePermissions(workspacePath);
   const busy = status !== 'ready';
   return <div className="space-y-5">
@@ -100,7 +100,7 @@ export function OpenCodePermissionsContent({ projects, fixedWorkspacePath }: { p
     {fixedWorkspacePath === undefined && <label className="block space-y-1 text-sm">
       <span>{t('opencodePermissions.directory', 'Inspect rules for')}</span>
       <select aria-label={t('opencodePermissions.directory', 'Inspect rules for')} disabled={busy} value={workspacePath} onChange={(event) => {
-        setWorkspacePath(event.target.value);
+        setSelectedWorkspacePath(event.target.value);
       }} className="w-full rounded border bg-background p-2">
         <option value="">{t('opencodePermissions.home', 'Home directory')}</option>
         {projects.map((project) => <option key={project.name} value={project.fullPath || project.path}>{project.displayName || project.name}</option>)}

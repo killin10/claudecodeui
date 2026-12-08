@@ -1,15 +1,14 @@
 import path from 'node:path';
 
-import { AppError, dispatchIdentity } from '@/shared/index.js';
-
 import { getConnection, getDatabasePath } from '../connection.js';
 
-function hasAgentBindingsTable(): boolean {
+/** Checks whether the optional Personal Agent `agent_bindings` table has been initialized. */
+export function hasAgentBindingsTable(): boolean {
   return Boolean(getConnection().prepare("SELECT 1 FROM sqlite_master WHERE name='agent_bindings'").get());
 }
 
 /** Provider and sidebar consumers identify assistant directories allocated exclusively by the task store. */
-export function assistantWorkspace(directory: string | null | undefined) {
+export function assistantWorkspace(directory: string | null | undefined): boolean {
   return Boolean(
     directory &&
       path.dirname(path.resolve(directory)) ===
@@ -18,7 +17,7 @@ export function assistantWorkspace(directory: string | null | undefined) {
 }
 
 /** Shared project directories can contain ordinary and assistant sessions side by side. */
-export function assistantSession(session: string | null | undefined) {
+export function assistantSession(session: string | null | undefined): boolean {
   if (!session || !hasAgentBindingsTable()) return false;
   return Boolean(
     getConnection()
@@ -30,9 +29,12 @@ export function assistantSession(session: string | null | undefined) {
   );
 }
 
-/** Only a dispatched run may activate tools for a managed assistant session. */
-export function activeAssistantBinding(directory: string, session: string | null) {
-  if (!assistantWorkspace(directory) && !assistantSession(session)) return null;
+/** Pure persistence lookup for an active assistant run matching `(directory, session, submissionId)`. */
+export function findActiveAssistantBinding(
+  directory: string,
+  session: string | null,
+  submissionId: string,
+): { owner: number; task: string; capability: string; context: string | null } | null {
   if (!hasAgentBindingsTable()) return null;
   const resolvedDirectory = path.resolve(directory);
   const row = getConnection()
@@ -40,20 +42,14 @@ export function activeAssistantBinding(directory: string, session: string | null
       `SELECT r.owner,r.task,CASE WHEN r.task<>'' AND json_extract(r.input,'$.reporting')='tools' THEN b.reportToken ELSE r.capability END AS capability,CASE WHEN json_extract(r.input,'$.interactive')=1 OR json_type(r.input,'$.authorizedSources')='array' THEN r.input END AS context FROM agent_runs r JOIN agent_bindings b ON b.id=r.binding
        WHERE COALESCE(NULLIF(b.cwd,''),b.directory) IN (?, ?) AND b.session=? AND r.submission=? AND r.state='active' AND r.session=b.session`,
     )
-    .get(resolvedDirectory, directory, session, dispatchIdentity.getStore() ?? '') as
+    .get(resolvedDirectory, directory, session, submissionId) as
     | { owner: number; task: string; capability: string; context: string | null }
     | undefined;
-  if (!row) {
-    throw new AppError('Open this conversation from Assistant.', {
-      statusCode: 403,
-      code: 'ASSISTANT_SESSION_LOCKED',
-    });
-  }
-  return row;
+  return row ?? null;
 }
 
 /** Older dispatcher turns stored their full context as native prompt text. Display the recorded user request. */
-export function assistantHistoryRequest(session: string, content: string) {
+export function assistantHistoryRequest(session: string, content: string): string {
   if (!content.startsWith('{"instructions":') || !hasAgentBindingsTable()) return content;
   const row = getConnection()
     .prepare(

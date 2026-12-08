@@ -16,7 +16,7 @@ type WorkspacePathFieldProps = {
   onAdvanceToConfirm: () => void;
 };
 
-/** Rendered by StepConfiguration to enter the workspace path with folder autocompletion and a browse button. */
+/** Rendered by StepConfiguration and personal-agent/WorkspaceDirectory to enter a workspace path with folder autocompletion and a browse button. */
 export default function WorkspacePathField({
   inputId,
   value,
@@ -25,8 +25,11 @@ export default function WorkspacePathField({
   onAdvanceToConfirm,
 }: WorkspacePathFieldProps) {
   const { t } = useTranslation();
+  // Autocomplete directory entries returned for the user's current path prefix.
   const [pathSuggestions, setPathSuggestions] = useState<FolderSuggestion[]>([]);
+  // Tracks the latest manually typed value so suggestions only display while typing and close on selection/blur.
   const [typedPath, setTypedPath] = useState<string | null>(null);
+  // Controls whether the modal filesystem browser is currently open.
   const [showFolderBrowser, setShowFolderBrowser] = useState(false);
 
   useEffect(() => {

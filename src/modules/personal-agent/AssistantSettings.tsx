@@ -1,10 +1,10 @@
 import { FolderOpen, BookOpen, Brain, ContactRound, Save, SlidersHorizontal, UserRound, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { api, readApiJson } from '@/shared/api';
 import { Button, SettingsCard, SettingsRow } from '@/shared/ui';
-import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
+import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import { createClientToken } from '@/shared/utils';
 import type { ProviderModelsDefinition } from '@/shared/types';
@@ -42,7 +42,7 @@ function ExecutionField({
   );
 }
 
-/** Settings and task details share the executor catalog and its model-specific effort levels. */
+/** Used by AssistantSettings and AssistantTasksView to pick an executor, model, effort level, and permission mode. */
 export function ExecutionSelect({
   value,
   change,
@@ -54,18 +54,17 @@ export function ExecutionSelect({
 }) {
   const { t } = useTranslation('assistant');
   const id = useId();
-  const [modes, setModes] = useState<string[]>([]);
+  const capabilities = useProviderCapabilities();
+  const modes = capabilities?.[value.provider]?.permissionModes ?? [];
   // Tracks loaded model catalog and errors tagged by provider so switching providers never flashes stale options.
   const [catalogState, setCatalogState] = useState<{
     provider: AgentExecution['provider'];
     catalog?: ProviderModelsDefinition;
     error: string;
   } | null>(null);
+
   useEffect(() => {
     let active = true;
-    void loadCapabilities().then((matrix) => {
-      if (active) setModes(matrix[value.provider]?.permissionModes ?? []);
-    });
     void api.personalAgent.models(value.provider)
       .then((response) => readApiJson<ProviderModelsDefinition>(response))
       .then((result) => {
@@ -78,6 +77,7 @@ export function ExecutionSelect({
       active = false;
     };
   }, [value.provider]);
+
   const catalog = catalogState?.provider === value.provider ? catalogState.catalog : undefined;
   const error = catalogState?.provider === value.provider ? catalogState.error : '';
   const { provider, model: modelId, effort, permissionMode } = value;
@@ -91,17 +91,18 @@ export function ExecutionSelect({
           id={id + 'provider'}
           className={FIELD_STYLE}
           value={value.provider}
-          onChange={(event) =>
+          onChange={(event) => {
+            const nextProvider = event.target.value as AgentExecution['provider'];
             change({
-              provider: event.target.value as AgentExecution['provider'],
-              permissionMode: 'default',
+              provider: nextProvider,
+              permissionMode: capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
               model: '',
               effort: '',
-            })
-          }
+            });
+          }}
         >
-          {Object.entries(assistantProviders).map(([id, label]) => (
-            <option key={id} value={id}>
+          {Object.entries(assistantProviders).map(([providerId, label]) => (
+            <option key={providerId} value={providerId}>
               {label}
             </option>
           ))}
@@ -198,15 +199,22 @@ function PreferenceSection({ title, description, icon: Icon, accent, children }:
   );
 }
 
-/** Edits the owner's defaults and preferences together in the assistant's Settings tab. */
+/** Rendered by AssistantPage on `/assistant/settings` to edit execution defaults, personalization, and workspace directory. */
 export function AssistantSettings() {
   const { t } = useTranslation('assistant');
   // Compare edits with the last server-confirmed settings, including server normalization.
   const [saved, setSaved] = useState<AgentSettings>();
+  // Controlled form draft edited locally before saving back to the server.
   const [draft, setDraft] = useState<AgentSettings>();
+  // Disables form controls and prevents duplicate save submissions while a write is in flight.
   const [saving, setSaving] = useState(false);
+  // Displays load or save failure messages without discarding the user's draft.
   const [error, setError] = useState('');
+  // Shows transient saved confirmation feedback until the user makes another edit.
   const [justSaved, setJustSaved] = useState(false);
+  // Retains one idempotency token across retries of the same unsaved draft; rotated on edit or after success.
+  const saveTokenRef = useRef<string | null>(null);
+
   useEffect(() => {
     let active = true;
     void api.personalAgent.settings()
@@ -224,6 +232,7 @@ export function AssistantSettings() {
       active = false;
     };
   }, []);
+
   if (!draft || !saved)
     return error ? (
       <p role="alert" className="text-sm text-destructive">
@@ -237,6 +246,7 @@ export function AssistantSettings() {
 
   const dirty = (Object.keys(saved) as (keyof AgentSettings)[]).some((key) => saved[key] !== draft[key]);
   function edit(patch: Partial<AgentSettings>) {
+    saveTokenRef.current = null;
     setDraft((previous) => previous && { ...previous, ...patch });
     setError('');
     setJustSaved(false);
@@ -245,13 +255,15 @@ export function AssistantSettings() {
     if (!dirty || saving) return;
     setSaving(true);
     setError('');
+    saveTokenRef.current ??= createClientToken();
     try {
       const result = await readApiJson<AgentSettings>(
         await api.personalAgent.saveSettings({
           ...draft,
-          requestId: createClientToken(),
+          requestId: saveTokenRef.current,
         }),
       );
+      saveTokenRef.current = null;
       setSaved(result);
       setDraft(result);
       setJustSaved(true);

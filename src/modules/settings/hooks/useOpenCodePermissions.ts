@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, readApiJson } from '@/shared/api';
 import type { OpenCodePermissionRule, OpenCodePermissionSettings, OpenCodeSavedPermission } from '@/shared/types';
 
-/** Used by shared `OpenCodePermissionsContent` (rendered in `settings` and `chat`) to load native sources and save user rules with conflict detection. */
+/** Used by `OpenCodePermissionsContent` in the settings module to load native sources and save user rules with conflict detection. */
 export function useOpenCodePermissions(workspacePath: string) {
   // Server snapshot tagged with its workspace so switching projects clears stale rules immediately.
   const [snapshot, setSnapshot] = useState<{ workspacePath: string; settings: OpenCodePermissionSettings } | null>(null);

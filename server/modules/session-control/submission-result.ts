@@ -1,8 +1,33 @@
+import { sessionControlDb } from '@/modules/database/index.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { NormalizedMessage, SessionSubmission } from '@/shared/types.js';
 
-import { transitionSubmission } from './submission-transition.js';
-
 const ACTIVE: SessionSubmission['state'][] = ['running', 'waiting-for-input'];
+
+/**
+ * Moves a submission between states and, when the row actually changed, tells
+ * open sockets which session's submission moved so schedules refresh without polling.
+ * Used by the submission result tracker and the submission dispatcher.
+ */
+export function transitionSubmission(
+  row: Pick<SessionSubmission, 'submissionId' | 'sessionId' | 'userId'>,
+  from: SessionSubmission['state'][],
+  state: SessionSubmission['state'],
+  result: unknown = null,
+  error: string | null = null,
+): boolean {
+  const changed = sessionControlDb.transition(row.submissionId, from, state, result, error);
+  if (changed) {
+    broadcastToConnectedClients(JSON.stringify({
+      kind: 'session_submission_changed',
+      sessionId: row.sessionId,
+      submissionId: row.submissionId,
+      state,
+      timestamp: new Date().toISOString(),
+    }), row.userId);
+  }
+  return changed;
+}
 
 /**
  * Accumulates bounded final responses and translates provider events for the

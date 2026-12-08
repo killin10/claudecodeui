@@ -1,14 +1,10 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { renderUnit } from './systemd-unit.mjs';
+import { spawn } from 'node:child_process';
 
 const OWNER = 'cloudcli-local-deployment-v1';
 export const LABEL = 'local.cloudcli';
-
-export function userBusEnvironment(env = process.env, uid = process.getuid()) {
-  const directory = env.XDG_RUNTIME_DIR || `/run/user/${uid}`;
-  return { ...env, XDG_RUNTIME_DIR: directory, DBUS_SESSION_BUS_ADDRESS: env.DBUS_SESSION_BUS_ADDRESS || `unix:path=${directory}/bus` };
-}
 
 export function paths(home, platform = process.platform) {
   if (!['darwin', 'linux'].includes(platform)) throw new Error('Local deployment requires macOS or Linux with systemd');
@@ -22,6 +18,7 @@ export function paths(home, platform = process.platform) {
     unit: path.join(home, '.config/systemd/user/local.cloudcli.service'),
     serviceFile: path.join(home, platform === 'linux' ? '.config/systemd/user/local.cloudcli.service' : 'Library/LaunchAgents/local.cloudcli.plist'),
     plist: path.join(home, 'Library/LaunchAgents/local.cloudcli.plist'),
+    cliLink: path.join(home, '.local/bin/cloudcli'),
     env: path.join(config, 'server.env'), service: path.join(config, 'service.json'),
   };
 }
@@ -33,10 +30,47 @@ export async function exists(file) {
   }
 }
 
-async function noSymlink(file) {
+export async function noSymlink(file) {
   if (await exists(file) && (await fs.lstat(file)).isSymbolicLink()) {
     throw new Error(`Refusing symbolic link: ${file}`);
   }
+}
+
+export async function writeFileAtomic(file, content, { mode } = {}) {
+  const temporary = path.join(
+    path.dirname(file),
+    `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
+  );
+  try {
+    await fs.writeFile(temporary, content, mode === undefined ? undefined : { mode });
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.rm(temporary, { force: true }).catch(() => {});
+  }
+}
+
+export function spawnProcess(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: 'inherit', ...options });
+    child.once('error', reject);
+    child.once('close', (code, signal) => resolve({ code, signal }));
+  });
+}
+
+export async function runCommand(command, args, options = {}) {
+  const { code, signal } = await spawnProcess(command, args, options);
+  if (code !== 0) {
+    throw new Error(`${path.basename(command)} ${args.join(' ')} failed (${signal || code})`);
+  }
+}
+
+export async function inspectCliLink(p) {
+  const file = p.cliLink || path.join(p.home, '.local/bin/cloudcli');
+  const target = path.join(p.bin, 'cloudcli');
+  if (!await exists(file)) return { file, target, exists: false, owned: false };
+  const stat = await fs.lstat(file);
+  const owned = stat.isSymbolicLink() && path.resolve(path.dirname(file), await fs.readlink(file)) === target;
+  return { file, target, exists: true, owned };
 }
 
 export async function assertOwned(p) {
@@ -53,40 +87,9 @@ export function runtimeManifest(source) {
   return result;
 }
 
-export function renderPlist(p) {
-  const xml = (value) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key><array><string>/bin/sh</string><string>${xml(path.join(p.bin, 'launch.sh'))}</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>15</integer>
-  <key>ExitTimeOut</key><integer>30</integer>
-  <key>StandardOutPath</key><string>${xml(path.join(p.logs, 'stdout.log'))}</string>
-  <key>StandardErrorPath</key><string>${xml(path.join(p.logs, 'stderr.log'))}</string>
-</dict></plist>
-`;
-}
-
-export async function verifyPlist(p) {
-  await noSymlink(p.plist);
-  if (await exists(p.plist) && await fs.readFile(p.plist, 'utf8') !== renderPlist(p)) {
-    throw new Error(`LaunchAgent is not managed or was edited: ${p.plist}`);
-  }
-}
-
-export async function verifyServiceFile(p) {
-  if (p.platform === 'darwin') return verifyPlist(p);
-  await noSymlink(p.unit);
-  if (await exists(p.unit) && await fs.readFile(p.unit, 'utf8') !== renderUnit(p)) {
-    throw new Error(`Systemd unit is not managed or was edited: ${p.unit}`);
-  }
-}
-
-export async function initialize(p, runtime, { setupLocal = false } = {}) {
-  await verifyServiceFile(p);
+export async function initialize(p, runtime, { setupLocal = false, verifyService } = {}) {
+  await noSymlink(p.serviceFile);
+  if (verifyService) await verifyService(p);
   if (await exists(p.root)) await assertOwned(p);
   for (const target of [p.config, p.env, p.service, p.logs]) await noSymlink(target);
   await fs.mkdir(p.root, { recursive: true, mode: 0o700 });
@@ -113,7 +116,7 @@ export async function readConfig(p) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
     const index = trimmed.indexOf('=');
-    if (index < 1) throw new Error(`Invalid server.env line: expected KEY=value`);
+    if (index < 1) throw new Error('Invalid server.env line: expected KEY=value');
     const key = trimmed.slice(0, index);
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error('Invalid environment key');
     // Match server/load-env.ts: no shell expansion and no quote removal.
@@ -149,22 +152,30 @@ export async function selectRelease(p, name, release) {
   const target = await fs.realpath(release);
   if (path.dirname(target) !== await fs.realpath(p.releases)) throw new Error('Release is outside managed releases');
   await resolveRelease(p, name);
-  const temp = path.join(p.root, `.${name}-${process.pid}-${Date.now()}`);
+  const temp = path.join(p.root, `.${name}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
   try {
     await fs.symlink(path.relative(await fs.realpath(p.root), target), temp);
     await fs.rename(temp, path.join(p.root, name));
   } finally { await fs.rm(temp, { force: true }); }
 }
 
-export async function withLock(p, action) {
+export async function withLock(p, action, { name = 'operation.lock', lockedMessage } = {}) {
   await assertOwned(p);
-  const lock = path.join(p.run, 'operation.lock');
+  const lock = path.join(p.run, name);
   try { await fs.mkdir(lock, { mode: 0o700 }); } catch (error) {
-    if (error.code === 'EEXIST') throw new Error(`Deployment is locked: ${lock}. Check the owner.json PID before removing a stale lock.`);
+    if (error.code === 'EEXIST') {
+      throw new Error(lockedMessage
+        ? lockedMessage(lock)
+        : `Deployment is locked: ${lock}. Check the owner.json PID before removing a stale lock.`);
+    }
     throw error;
   }
   try {
-    await fs.writeFile(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+    await writeFileAtomic(
+      path.join(lock, 'owner.json'),
+      JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }),
+      { mode: 0o600 },
+    );
     return await action();
   } finally { await fs.rm(lock, { recursive: true, force: true }); }
 }

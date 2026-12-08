@@ -22,15 +22,16 @@ async function fixture(t, { first = false, fail = false, changedSchema = false, 
   let schema = 'schema-v1';
   const operations = [];
   const adapter = {
-    async preflight() { operations.push('preflight'); },
+    async preflight(release) { assert.equal(release, next); operations.push('preflight'); },
     async stop() { operations.push('stop'); running = null; },
-    async backup() {
+    async backup(release) {
+      assert.equal(release, next);
       assert.equal(running, null, 'backup must run after stop');
       operations.push('backup');
       if (backupFail) throw new Error('backup failed');
       return '/backup/auth.db';
     },
-    async schema() { return schema; },
+    async schema(release) { assert.equal(release, next); return schema; },
     async start() {
       running = await resolveRelease(p);
       operations.push(`start:${path.basename(running)}`);

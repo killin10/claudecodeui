@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import {
   Activity,
   BadgeCheck,
@@ -54,13 +55,7 @@ type CommandEntry = {
   namespace?: string;
 };
 
-const PROVIDER_LABELS: Record<string, string> = {
-  antigravity: 'Antigravity',
-  claude: 'Claude',
-  cursor: 'Cursor',
-  codex: 'Codex',
-  opencode: 'OpenCode',
-};
+const PROVIDER_LABELS: Record<string, string> = PROVIDER_DISPLAY_NAMES;
 
 const FALLBACK_COMMANDS: CommandEntry[] = [
   { name: '/models', descriptionKey: 'chat:misc.fallbackCommands.models' },

@@ -200,11 +200,7 @@ function publishSandboxPort(
   }
 }
 
-/**
- * Creates the Sandbox command service used by the CLI composition root and
- * focused unit tests. Filesystem, subprocess, clock, home, and output access are
- * all required adapters so the service has no production singleton fallbacks.
- */
+// Consumed by cli.module.ts and sandbox.service.test.ts to execute `cloudcli sandbox` subcommands with injected adapters.
 export function createSandboxCommandService(
   dependencies: SandboxServiceDependencies,
 ): SandboxCommandService {

@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { assertOwned, exists } from './layout.mjs';
-import { latestDeployment, writeStatus } from './deployment-state.mjs';
+import { exists, withLock, writeFileAtomic } from './layout.mjs';
 
 export const FORWARDED_DEPLOYMENT_ENV = [
   'SSH_AUTH_SOCK',
@@ -18,6 +17,38 @@ export const FORWARDED_DEPLOYMENT_ENV = [
 ];
 
 const MAX_TERMINAL_DEPLOY_LOGS = 10;
+
+export async function writeStatus(directory, data) {
+  await writeFileAtomic(path.join(directory, 'status.json'), JSON.stringify(data, null, 2), { mode: 0o600 });
+}
+
+export async function latestDeployment(p) {
+  let directory;
+  try {
+    directory = (await fs.readFile(path.join(p.run, 'deployment-latest'), 'utf8')).trim();
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (path.dirname(directory) !== p.logs || !path.basename(directory).startsWith('deploy-')) {
+    throw new Error('Invalid deployment record directory');
+  }
+  const status = JSON.parse(await fs.readFile(path.join(directory, 'status.json'), 'utf8'));
+  return { ...status, directory, log: path.join(directory, 'deploy.log') };
+}
+
+// Only the child of a worker holding its permanent execution claim may bypass
+// background submission. Do not inherit an arbitrary boolean environment flag.
+export async function isDeploymentWorker(env = process.env, parentPid = process.ppid) {
+  if (!env.CLOUDCLI_DEPLOY_WORKER) return false;
+  const directory = env.CLOUDCLI_DEPLOY_WORKER;
+  const claim = JSON.parse(await fs.readFile(path.join(directory, 'started.json'), 'utf8'));
+  const status = JSON.parse(await fs.readFile(path.join(directory, 'status.json'), 'utf8'));
+  if (claim.pid !== parentPid || status.pid !== parentPid || status.state !== 'running') {
+    throw new Error('Invalid deployment worker claim');
+  }
+  return true;
+}
 
 async function pruneOldDeploymentLogs(p, keepDirectory) {
   try {
@@ -59,17 +90,14 @@ async function submitLocked(p, source, { statusFields, launch, formatSubmitted, 
   const directory = await fs.mkdtemp(path.join(p.logs, 'deploy-'));
   const fields = statusFields(directory);
   await writeStatus(directory, { state: 'queued', ...fields, source, at: new Date().toISOString() });
-  const latest = path.join(p.run, 'deployment-latest');
-  const nextLatest = `${latest}.${process.pid}.next`;
-  await fs.writeFile(nextLatest, directory, { mode: 0o600 });
-  await fs.rename(nextLatest, latest);
+  await writeFileAtomic(path.join(p.run, 'deployment-latest'), directory, { mode: 0o600 });
   const worker = path.join(source, 'scripts/deploy/background-worker.mjs');
   try {
     await launch({ directory, worker, ...fields });
   } catch (error) {
     // A timed-out or interrupted submission may still have started the worker.
     // Never overwrite status.json or permit automatic resubmission with an uncertain outcome.
-    await fs.writeFile(path.join(directory, 'submission-error.txt'), error.stack || String(error), { mode: 0o600 });
+    await writeFileAtomic(path.join(directory, 'submission-error.txt'), error.stack || String(error), { mode: 0o600 });
     throw new Error(`Deployment submission could not be confirmed; inspect ${directory}/status.json and submission-error.txt before retrying.`, { cause: error });
   }
   await pruneOldDeploymentLogs(p, directory);
@@ -78,20 +106,10 @@ async function submitLocked(p, source, { statusFields, launch, formatSubmitted, 
 }
 
 export async function submitBackgroundDeployment(p, source, handlers) {
-  await assertOwned(p);
   // Separate from operation.lock: the worker must be able to acquire that lock
   // immediately, even before submission returns to the calling process.
-  const lock = path.join(p.run, 'deployment-submit.lock');
-  try {
-    await fs.mkdir(lock, { mode: 0o700 });
-  } catch (error) {
-    if (error.code === 'EEXIST') throw new Error(`Deployment submission is locked: ${lock}`);
-    throw error;
-  }
-  try {
-    await fs.writeFile(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid }));
-    return await submitLocked(p, source, handlers);
-  } finally {
-    await fs.rm(lock, { recursive: true, force: true });
-  }
+  return withLock(p, () => submitLocked(p, source, handlers), {
+    name: 'deployment-submit.lock',
+    lockedMessage: lock => `Deployment submission is locked: ${lock}`,
+  });
 }

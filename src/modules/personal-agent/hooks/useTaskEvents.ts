@@ -1,69 +1,79 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { AssistantExecutionContext } from '@/modules/personal-agent/context/AssistantExecutionContext';
 import { api, readApiJson } from '@/shared/api';
-import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
+import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
+import type { ServerEvent } from '@/shared/types';
 import type { AgentTaskEvent } from '@shared/personal-agent';
 
 /** The assistant's native transcript reads durable events on mount, reconnect and notification. */
-export function useTaskEvents() {
-  const enabled = Boolean(useContext(AssistantExecutionContext));
-  const ws = useOptionalWebSocket();
-  const subscribe = ws?.subscribe;
+export function useTaskEvents(enabled: boolean) {
   // The cursor and displayed events advance together, including when multiple socket frames arrive.
   const [events, setEvents] = useState<AgentTaskEvent[]>([]);
-  // Reload historical links and file locations when a task is removed on any device.
+  // Reload historical links and file locations from cursor 0 when a task is removed on any device.
   const [revision, setRevision] = useState(0);
   const cursorRef = useRef(0);
   const rowsRef = useRef<AgentTaskEvent[]>([]);
+  const generationRef = useRef(0);
+  const inFlightGenRef = useRef(0);
+  const dirtyRef = useRef(false);
 
-  useEffect(() => {
-    if (!enabled) return;
-    let active = true;
-    cursorRef.current = 0;
-    rowsRef.current = [];
-    let reading = false;
-    let dirty = false;
-    async function refresh() {
-      dirty = true;
-      if (reading) return;
-      reading = true;
-      try {
-        while (active && dirty) {
-          dirty = false;
-          const page = await readApiJson<AgentTaskEvent[]>(
-            await api.personalAgent.events(cursorRef.current),
-          );
-          if (!active) return;
-          if (page.length) {
-            rowsRef.current = [...rowsRef.current, ...page];
-            cursorRef.current = page[page.length - 1].id;
-            setEvents(rowsRef.current);
-          } else if (cursorRef.current === 0) {
-            setEvents([]);
-          }
-          if (page.length === 100) dirty = true;
+  const fetchEvents = useCallback(async () => {
+    const gen = generationRef.current;
+    dirtyRef.current = true;
+    if (inFlightGenRef.current === gen) return;
+    inFlightGenRef.current = gen;
+    try {
+      while (generationRef.current === gen && dirtyRef.current) {
+        dirtyRef.current = false;
+        const page = await readApiJson<AgentTaskEvent[]>(
+          await api.personalAgent.events(cursorRef.current),
+        );
+        if (generationRef.current !== gen) return;
+        if (page.length) {
+          rowsRef.current = [...rowsRef.current, ...page];
+          cursorRef.current = page[page.length - 1].id;
+          setEvents(rowsRef.current);
+        } else if (cursorRef.current === 0) {
+          setEvents([]);
         }
-      } catch (error) {
-        console.error('Could not load assistant task updates', error);
-      } finally {
-        reading = false;
+        if (page.length === 100) dirtyRef.current = true;
+      }
+    } catch (error) {
+      console.error('Could not load assistant task updates', error);
+    } finally {
+      if (inFlightGenRef.current === gen) {
+        inFlightGenRef.current = 0;
       }
     }
-    void refresh();
-    const unsubscribe = subscribe?.(event => {
-      if (event.kind === 'assistant_task_event' || event.kind === 'websocket_reconnected') void refresh();
-      if (event.kind === 'assistant_task_deleted') setRevision(value => value + 1);
-    });
-    const focus = () => void refresh();
-    window.addEventListener('focus', focus);
-    const retry = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
+  }, []);
+
+  useEffect(() => {
+    generationRef.current += 1;
+    if (!enabled) return;
+    cursorRef.current = 0;
+    rowsRef.current = [];
+    void fetchEvents();
     return () => {
-      active = false;
-      unsubscribe?.();
-      clearInterval(retry);
-      window.removeEventListener('focus', focus);
+      generationRef.current += 1;
     };
-  }, [enabled, subscribe, revision]);
+  }, [enabled, revision, fetchEvents]);
+
+  const shouldRefreshOnEvent = useCallback((event: ServerEvent) => {
+    if (event.kind === 'assistant_task_deleted') {
+      setRevision((value) => value + 1);
+      return false;
+    }
+    return event.kind === 'assistant_task_event' || event.kind === 'websocket_reconnected';
+  }, []);
+
+  useRealtimePolling({
+    enabled,
+    onRefresh: fetchEvents,
+    shouldRefreshOnEvent,
+    connectedPollMs: 30_000,
+    disconnectedPollMs: 30_000,
+    refreshOnFocus: true,
+  });
+
   return enabled ? events : [];
 }

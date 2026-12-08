@@ -1,7 +1,11 @@
 import express, { type Request, type Response } from 'express';
 
-import { opencodeAgentService } from '@/modules/providers/services/opencode-agent.service.js';
-import { opencodeSettingsPermissionsService } from '@/modules/providers/services/opencode-settings-permissions.service.js';
+import { readOpenCodeSessionAgent } from '@/modules/providers/list/opencode/opencode-agent.provider.js';
+import {
+  opencodeSettingsPermissionsService,
+  parseOpenCodePermissionsSaveInput,
+  parseOpenCodeSavedApprovalChangeInput,
+} from '@/modules/providers/services/opencode-settings-permissions.service.js';
 import { providerSubscriptionUsageService } from '@/modules/providers/services/provider-subscription-usage.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/index.js';
@@ -48,7 +52,7 @@ router.get(
 router.get(
   '/opencode/sessions/:sessionId/agent',
   asyncHandler(async (req: Request, res: Response) => {
-    res.json(createApiSuccessResponse(opencodeAgentService.read(parseSessionId(req.params.sessionId))));
+    res.json(createApiSuccessResponse(readOpenCodeSessionAgent(parseSessionId(req.params.sessionId))));
   }),
 );
 
@@ -66,14 +70,16 @@ router.get(
 router.put(
   '/opencode/settings-permissions',
   asyncHandler(async (req: Request, res: Response) => {
-    res.json(createApiSuccessResponse(await opencodeSettingsPermissionsService.save(req.body)));
+    const input = parseOpenCodePermissionsSaveInput(req.body);
+    res.json(createApiSuccessResponse(await opencodeSettingsPermissionsService.save(input)));
   }),
 );
 
 router.put(
   '/opencode/settings-permissions/saved',
   asyncHandler(async (req: Request, res: Response) => {
-    res.json(createApiSuccessResponse(await opencodeSettingsPermissionsService.changeSaved(req.body)));
+    const input = parseOpenCodeSavedApprovalChangeInput(req.body);
+    res.json(createApiSuccessResponse(await opencodeSettingsPermissionsService.changeSaved(input)));
   }),
 );
 

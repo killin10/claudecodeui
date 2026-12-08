@@ -1,11 +1,19 @@
+import { useMemo } from 'react';
 import { AlertTriangle, Edit3, ExternalLink, FolderOpen, Globe, Lock, Plus, Server, Terminal, Trash2, Users, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import type { AggregatedMcpServer, McpProject, McpProvider, McpScope, McpTransport } from '@/shared/types';
+import type {
+  AggregatedMcpServer,
+  McpCapabilitiesByProvider,
+  McpProject,
+  McpProvider,
+  McpScope,
+  McpTransport,
+} from '@/shared/types';
 import { cn, IS_PLATFORM } from '@/shared/utils';
 import { Badge, Button, LLMProviderLogo, Pill, PillBar } from '@/shared/ui';
 import { MCP_PROVIDER_NAMES, MCP_PROVIDERS } from '@/shared/constants';
-import { useMcpCapabilities } from '@/modules/mcp/hooks/useMcpCapabilities';
+import { useProviderCapabilitiesState } from '@/shared/hooks/useProviderCapabilities';
 import { getServerKey, useMcpServers } from '@/modules/mcp/hooks/useMcpServers';
 import { formatProviderRejection, getProviderRejection, maskSecret } from '@/modules/mcp/utils/mcpFormatting';
 import McpServerFormModal from '@/modules/mcp/McpServerFormModal';
@@ -119,7 +127,17 @@ function ProviderChip({ provider, server, disabledReason, pending, onToggle }: P
 /** Rendered by the settings module's MCP tab to list and manage MCP servers across every provider. */
 export default function McpServers({ currentProjects }: McpServersProps) {
   const { t } = useTranslation('settings');
-  const { capabilities, error: capabilitiesError } = useMcpCapabilities();
+  const { capabilities: providerMatrix, error: capabilitiesError } = useProviderCapabilitiesState();
+  const capabilities = useMemo<McpCapabilitiesByProvider | null>(() => {
+    if (!providerMatrix) return null;
+    const byProvider: McpCapabilitiesByProvider = {};
+    for (const entry of Object.values(providerMatrix)) {
+      if (entry?.mcp) {
+        byProvider[entry.provider] = entry.mcp;
+      }
+    }
+    return byProvider;
+  }, [providerMatrix]);
   const {
     viewScope,
     setViewScope,

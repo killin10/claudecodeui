@@ -3,9 +3,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import Database from 'better-sqlite3';
-
 import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
+import { openOpenCodeDbReadonly } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 import { acpChatDb, appConfigDb, sessionsDb } from '@/modules/database/index.js';
 import type { AnyRecord } from '@/shared/types.js';
@@ -320,7 +319,10 @@ function claudeEntriesHaveUsage(entries: AnyRecord[]): boolean {
 }
 
 async function readOpenCodeTokenUsage(databasePath: string, providerSessionId: string): Promise<TokenUsageResult> {
-  const database = new Database(databasePath, { readonly: true, fileMustExist: true });
+  const database = openOpenCodeDbReadonly(databasePath);
+  if (!database) {
+    throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
+  }
   try {
     const usage = await readOpenCodeHistoryUsage(database, providerSessionId);
     if (!usage) {

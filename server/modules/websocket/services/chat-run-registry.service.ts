@@ -426,6 +426,7 @@ export const chatRunRegistry = {
     runs.clear();
     restartCandidates.clear();
     restartAborts.clear();
+    blockedSessions.clear();
     acceptingRuns = true;
   },
 };

@@ -43,7 +43,7 @@ class CodexRun {
         return readWriter().userId;
       },
     };
-    this.events = new CodexRunEvents(this.output, context, () => this.sessionId, () => this.threadId);
+    this.events = new CodexRunEvents(this.output, () => this.context, () => this.sessionId, () => this.threadId);
   }
 
   get sessionId(): string {
@@ -209,7 +209,7 @@ class CodexRun {
       const result = await this.connection.call('turn/steer', {
         threadId: this.threadId, expectedTurnId: turnId,
         clientUserMessageId: options.messageId, input,
-      });
+      }, { disconnectOnTimeout: false });
       if (result?.turnId !== turnId) throw new Error('Codex returned an unexpected steering turn ID');
       return true;
     } catch (error) {

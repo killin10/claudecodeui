@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 
-import type { FileStatusCode, LLMProvider, McpProvider, SettingsMainTab } from '@/shared/types';
+import type { FileStatusCode, LLMProvider, McpProvider, SettingsMainTab, SubscriptionUsageProvider } from '@/shared/types';
 import type { UserPreferenceKey } from '@/shared/userSettings';
 
 /** The four buckets the git changes view sorts working-tree files into. */
@@ -152,6 +152,12 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = PROVIDER_DISPLAY_
  * panel, and the composer steps aside while one is open, as it does for a question.
  */
 export const MCP_ELICITATION_TOOL_NAME = 'McpElicitation';
+
+/** Synthetic permission-panel registry key used for OpenCode structured form prompts. */
+export const OPENCODE_FORM_TOOL_NAME = 'OpenCodeForm';
+
+/** Display order of subscription/plan quota providers shown in the Token Usage modal. */
+export const SUBSCRIPTION_PROVIDERS: readonly SubscriptionUsageProvider[] = ['antigravity', 'codex', 'zai'];
 
 // ---------------------------
 

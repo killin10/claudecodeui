@@ -24,6 +24,7 @@ import {
 } from "@/shared/ui";
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
@@ -75,12 +76,7 @@ function getModelConfig(
 }
 
 function getProviderDisplayName(p: LLMProvider) {
-  if (p === "claude") return "Claude";
-  if (p === "cursor") return "Cursor";
-  if (p === "codex") return "Codex";
-  if (p === "opencode") return "OpenCode";
-  if (p === "antigravity") return "Antigravity";
-  return "Claude";
+  return PROVIDER_DISPLAY_NAMES[p] ?? PROVIDER_DISPLAY_NAMES.claude;
 }
 
 /**

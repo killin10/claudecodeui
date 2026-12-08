@@ -13,7 +13,7 @@ function projection() {
     getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'fixture' }), isProviderInstalled: async () => true,
     normalizeMessage: (raw, id) => new CodexSessionsProvider().normalizeMessage(raw, id),
   };
-  return { messages, events: new CodexRunEvents({ send: message => messages.push(message as AnyRecord) }, context, () => 'app', () => 'root') };
+  return { messages, events: new CodexRunEvents({ send: message => messages.push(message as AnyRecord) }, () => context, () => 'app', () => 'root') };
 }
 
 test('child output arriving before spawn completion stays inside its agent card', () => {

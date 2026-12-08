@@ -517,6 +517,7 @@ export const sessionsService = {
     projectPath: string,
     initialMessage: string,
     beforeAnnouncement?: (sessionId: string) => void,
+    ownerId?: number | null,
   ): CreateAppSessionResult {
     const normalizedProjectPath = projectPath.trim();
     if (isOwnerScopedProvider(provider) && (!path.isAbsolute(normalizedProjectPath) || !projectsDb.getProjectPath(normalizedProjectPath))) {
@@ -532,6 +533,12 @@ export const sessionsService = {
     const sessionId = randomUUID();
     const sessionName = buildCloudCliSessionName(initialMessage);
     sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName);
+    if (isOwnerScopedProvider(provider) && ownerId !== undefined) {
+      if (ownerId === null) {
+        throw new AppError('Authentication required.', { code: 'UNAUTHORIZED', statusCode: 401 });
+      }
+      sessionsDb.assignOwner(sessionId, ownerId);
+    }
     beforeAnnouncement?.(sessionId);
     void broadcastSessionUpserted(sessionId, true).catch(error => console.error('[Sidebar] Failed to announce session creation', error));
 
@@ -760,10 +767,10 @@ export const sessionsService = {
     // through. Index what was written since the session began, so the path is
     // on the row before the row lets go of it. Best effort: the indexer also
     // records the path when it meets the file later.
-    if ((provider === 'claude' || provider === 'codex') && session.provider_session_id && !session.jsonl_path) {
+    const providerInstance = providerRegistry.resolveProvider(provider);
+    if (providerInstance.sessions.usesTranscriptFile && session.provider_session_id && !session.jsonl_path) {
       try {
-        await providerRegistry.resolveProvider(provider).sessionSynchronizer
-          .synchronize(new Date(session.created_at));
+        await providerInstance.sessionSynchronizer.synchronize(new Date(session.created_at));
       } catch (error) {
         console.warn(`[Sessions] Could not index session ${sessionId} before clearing its context:`, error);
       }

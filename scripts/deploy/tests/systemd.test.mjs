@@ -6,17 +6,26 @@ import net from 'node:net';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { initialize, paths, verifyServiceFile } from '../layout.mjs';
-import { latestDeployment, writeStatus } from '../deployment-state.mjs';
-import { renderUnit, unitQuote } from '../systemd-unit.mjs';
-import { checkSystemdEnvironment, createSystemdAdapter, insideService, jobStatus, userBusEnvironment } from '../systemd.mjs';
-import { backgroundArguments, startBackgroundDeployment } from '../background-systemd.mjs';
+import { initialize, paths } from '../layout.mjs';
+import { verifyServiceFile } from '../service-manager.mjs';
+import { latestDeployment, writeStatus } from '../background-submit.mjs';
+import {
+  backgroundArguments,
+  checkSystemdEnvironment,
+  createSystemdAdapter,
+  insideService,
+  jobStatus,
+  renderUnit,
+  startBackgroundDeployment,
+  unitQuote,
+  userBusEnvironment,
+} from '../systemd.mjs';
 
 async function fixture(t) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'cloudcli-linux-'));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   const p = paths(home, 'linux');
-  await initialize(p, { node: process.execPath, nodeVersion: process.version, path: '/usr/bin:/bin' }, { setupLocal: true });
+  await initialize(p, { node: process.execPath, nodeVersion: process.version, path: '/usr/bin:/bin' }, { setupLocal: true, verifyService: verifyServiceFile });
   return p;
 }
 
@@ -58,7 +67,7 @@ test('foreign or symlinked service files cannot be overwritten by initialization
   const p = await fixture(t);
   await fs.writeFile(p.unit, 'user service');
   await assert.rejects(verifyServiceFile(p), /not managed/);
-  await assert.rejects(initialize(p, {}), /not managed/);
+  await assert.rejects(initialize(p, {}, { verifyService: verifyServiceFile }), /not managed/);
   assert.equal(await fs.readFile(p.unit, 'utf8'), 'user service');
   await fs.rm(p.unit);
   await fs.symlink(p.env, p.unit);
@@ -99,7 +108,7 @@ test('systemd start installs and enables the owned service, stop waits for the c
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
   await fs.writeFile(p.env, `HOST=127.0.0.1\nSERVER_PORT=${port}\n`);
-  const adapter = await createSystemdAdapter(p, p.releases, control);
+  const adapter = await createSystemdAdapter(p, control);
   await adapter.start();
   assert.equal(await fs.readFile(p.unit, 'utf8'), renderUnit(p));
   assert.ok(calls.some(args => args.join(' ') === 'enable --now local.cloudcli.service'));
@@ -110,7 +119,7 @@ test('systemd start installs and enables the owned service, stop waits for the c
 
 test('stop refuses database operations while the service is still active', async t => {
   const p = await fixture(t);
-  const adapter = await createSystemdAdapter(p, p.releases, async () => state(p));
+  const adapter = await createSystemdAdapter(p, async () => state(p));
   await assert.rejects(adapter.stop(), /has not stopped/);
 });
 
@@ -131,17 +140,18 @@ test('first installation rejects newly discovered drop-ins before enabling the s
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
   await fs.writeFile(p.env, `HOST=127.0.0.1\nSERVER_PORT=${port}\n`);
-  const adapter = await createSystemdAdapter(p, p.releases, control);
+  const adapter = await createSystemdAdapter(p, control);
   await assert.rejects(adapter.start(), /another installation/);
   assert.ok(!calls.includes('enable'));
 });
 
-test('Linux installation fails early for missing user bus, disabled linger or root', async () => {
+test('Linux installation fails early for missing user bus, disabled linger, root, or 32-bit arch', async () => {
   const control = async () => ({ stdout: '' });
-  await checkSystemdEnvironment(control, async () => ({ stdout: 'yes\n' }), 1000);
-  await assert.rejects(checkSystemdEnvironment(control, async () => ({ stdout: 'no\n' }), 1000), /enable-linger/);
-  await assert.rejects(checkSystemdEnvironment(async () => { throw new Error('no bus'); }, control, 1000), /Cannot contact/);
-  await assert.rejects(checkSystemdEnvironment(control, control, 0), /not root/);
+  await checkSystemdEnvironment(control, async () => ({ stdout: 'yes\n' }), 1000, 'arm64');
+  await assert.rejects(checkSystemdEnvironment(control, async () => ({ stdout: 'no\n' }), 1000, 'arm64'), /enable-linger/);
+  await assert.rejects(checkSystemdEnvironment(async () => { throw new Error('no bus'); }, control, 1000, 'arm64'), /Cannot contact/);
+  await assert.rejects(checkSystemdEnvironment(control, control, 0, 'arm64'), /not root/);
+  await assert.rejects(checkSystemdEnvironment(control, control, 1000, 'arm'), /64-bit/);
 });
 
 test('service cgroup detection supports unified and legacy hierarchy, excluding detached jobs', async () => {

@@ -1132,7 +1132,7 @@ export function useProjectsState({
         prevProjects.map((project) => removeSessionFromProject(project, sessionIdToDelete)),
       );
     },
-    [clearSessionAttention, isSessionViewVisible, navigate, selectedSession?.id],
+    [clearSessionAttention, isSessionViewVisible, navigate],
   );
 
   const handleSidebarRefresh = useCallback(async () => {
@@ -1227,7 +1227,7 @@ export function useProjectsState({
 
       setProjects((prevProjects) => prevProjects.filter((project) => project.projectId !== projectId));
     },
-    [isSessionViewVisible, navigate, selectedProject?.projectId],
+    [isSessionViewVisible, navigate],
   );
 
   const sidebarSharedProps = useMemo(

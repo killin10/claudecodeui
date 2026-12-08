@@ -159,17 +159,20 @@ function FormControl({ field, value, onChange }: ControlProps) {
   return null;
 }
 
-/** PermissionRequestsBanner delegates V2 forms here to preserve native types, constraints and retryable answers. */
-export function OpenCodeFormPanel({ request, form, onDecision, agentLabel }: PermissionPanelProps & { form: FormInfo }) {
+/** PermissionRequestsBanner delegates V2 forms here via permissionPanelRegistry to preserve native types, constraints and retryable answers. */
+export function OpenCodeFormPanel({ request, onDecision, agentLabel }: PermissionPanelProps) {
   const { t } = useTranslation('chat');
+  const form = (request.input as { form?: FormInfo } | undefined)?.form;
   // Answers survive a server validation error because retries retain the request id and mounted panel.
   const [values, setValues] = useState<FormAnswer>(() => {
     const defaults: FormAnswer = {};
+    if (!form) return defaults;
     for (const field of form.fields) {
       if ('default' in field && field.default !== undefined) defaults[field.key] = field.default;
     }
     return defaults;
   });
+  if (!form) return null;
   const answer = activeAnswer(form, values);
   const context = request.context as { validationError?: string } | undefined;
   return (

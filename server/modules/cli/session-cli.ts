@@ -3,10 +3,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import jmespath from 'jmespath';
 
-import type { SessionCliOptions } from '@/shared/types.js';
+import type { SessionCliOptions } from '@/shared/index.js';
 
-import { parseSessionCommand, resolveCliFamily, sessionHelp, SessionCliError } from './session-command.js';
+import type { CliCommandFamilyName } from './cli-command-framework.js';
+import { kebabToCamelCase, SessionCliError } from './cli-command-framework.js';
 import { createSessionClient } from './session-client.js';
+import { parseSessionCommand, resolveCliFamily, sessionHelp } from './session-command.js';
 
 type Request = Awaited<ReturnType<typeof createSessionClient>>;
 
@@ -21,19 +23,24 @@ function numberOption(options: SessionCliOptions, name: string, fallback: number
   return Number(text);
 }
 
-function queryParameters(options: SessionCliOptions): URLSearchParams {
+function queryParameters(options: SessionCliOptions, allowedQueryKeys: readonly string[]): URLSearchParams {
   const query = new URLSearchParams();
-  for (const key of ['provider', 'project-path', 'search', 'archive-state', 'execution-state', 'starting-token']) {
+  for (const key of allowedQueryKeys) {
     if (options[key] !== undefined) {
-      query.set(key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()), String(options[key]));
+      query.set(kebabToCamelCase(key), String(options[key]));
     }
   }
   return query;
 }
 
-async function list(request: Request, resource: string, options: SessionCliOptions) {
+async function list(
+  request: Request,
+  resource: string,
+  options: SessionCliOptions,
+  allowedQueryKeys: readonly string[],
+) {
   const max = numberOption(options, 'max-items', Infinity);
-  const query = queryParameters(options);
+  const query = queryParameters(options, allowedQueryKeys);
   const items: unknown[] = [];
   const seen = new Set<string>();
   let nextToken: string | null = null;
@@ -133,8 +140,8 @@ function render(value: unknown, format: string): string {
   return lines.map((line) => line.map((part, i) => part.length > 60 ? part.slice(0, 57) + '...' : part.padEnd(widths[i] ?? part.length)).join('  ')).join('\n');
 }
 
-/** CLI entrypoint for session & schedule automation. No server imports, database access, or startup side effects. */
-export async function runSessionCli(args: string[], family: 'session' | 'schedule' = 'session'): Promise<number> {
+// Consumed by cli.ts (fast path) and cli.module.ts (via createCliApplication) to execute session and schedule CLI subcommands without server imports or database access.
+export async function runSessionCli(args: string[], family: CliCommandFamilyName = 'session'): Promise<number> {
   try {
     const { command, options } = parseSessionCommand(args, family);
     if (options.help) {
@@ -149,9 +156,13 @@ export async function runSessionCli(args: string[], family: 'session' | 'schedul
       }
     }
     const request = await createSessionClient(options);
-    const result = await resolveCliFamily(family).execute(command, options, {
+    const familyConfig = resolveCliFamily(family);
+    const allowedQueryKeys = familyConfig.listQueryKeys.filter(
+      (key) => familyConfig.commands[command]?.options.includes(key) ?? false,
+    );
+    const result = await familyConfig.execute(command, options, {
       request,
-      list: (resource, listOptions) => list(request, resource, listOptions),
+      list: (resource, listOptions) => list(request, resource, listOptions, allowedQueryKeys),
       message,
       wait: (resource, waitOptions) => wait(request, resource, waitOptions),
       numberOption,

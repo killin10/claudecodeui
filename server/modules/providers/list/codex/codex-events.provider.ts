@@ -20,7 +20,7 @@ export class CodexRunEvents {
   contextWindow?: number;
   hadChildren = false;
   proposedPlan?: string;
-  constructor(private readonly writer: ProviderRuntimeWriter, private readonly context: ProviderRuntimeContext, private readonly sessionId: () => string, private readonly rootThread: () => string) {
+  constructor(private readonly writer: ProviderRuntimeWriter, private readonly getContext: () => ProviderRuntimeContext, private readonly sessionId: () => string, private readonly rootThread: () => string) {
   }
 
   emit(message: Partial<NormalizedMessage> & Pick<NormalizedMessage, 'kind'>): void {
@@ -86,7 +86,7 @@ export class CodexRunEvents {
     if (threadId !== this.rootThread() || !item.clientId || method !== 'item/completed') return;
     const images = (item.content ?? []).filter((part: AnyRecord) => part.type === 'localImage')
       .map((part: AnyRecord) => ({ path: part.path }));
-    for (const row of this.context.normalizeMessage({
+    for (const row of this.getContext().normalizeMessage({
       uuid: item.id, message: { role: 'user', content: item.content }, images,
     }, this.sessionId())) {
       this.emit({ ...row, steerMessageId: item.clientId });
@@ -233,7 +233,7 @@ export class CodexRunEvents {
       }
     }
     const raw = { ...item, type: 'item', itemId: item.id, itemType, message: { content: text }, status: item.status === 'inProgress' ? 'in_progress' : item.status, output: item.aggregatedOutput, query: item.action?.query ?? item.action?.queries?.join('\n') };
-    for (const message of this.context.normalizeMessage(raw, this.sessionId())) {
+    for (const message of this.getContext().normalizeMessage(raw, this.sessionId())) {
       this.emitChild(threadId, message);
     }
   }

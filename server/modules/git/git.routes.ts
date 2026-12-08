@@ -4,7 +4,7 @@ import path from 'path';
 import express from 'express';
 
 import type { ProviderRunFunction } from '@/shared/types.js';
-import { AppError, getGitErrorDetails } from '@/shared/utils.js';
+import { AppError, getGitErrorDetails, LLM_PROVIDERS } from '@/shared/utils.js';
 
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution.
 import { parseGitLogWithStats, parseGitStatusOutput } from './git-parsing.service.js';
@@ -1053,7 +1053,7 @@ router.post('/generate-commit-message', async (req, res) => {
   }
 
   // Validate provider
-  if (!['claude', 'cursor', 'codex', 'opencode', 'antigravity'].includes(provider)) {
+  if (!LLM_PROVIDERS.includes(provider)) {
     return res.status(400).json({ error: 'Unsupported commit message provider' });
   }
 

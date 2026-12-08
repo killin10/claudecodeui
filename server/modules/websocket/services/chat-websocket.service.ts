@@ -244,9 +244,9 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
  * `extraRuntimeOptions` is how an edited message asks the provider to resume
  * partway instead of continuing from the tip; a normal send passes nothing.
  */
-export type DetachedChatTurnReason = 'busy' | 'restarting' | 'not_found' | 'provider_unavailable' | 'unauthorized';
+type DetachedChatTurnReason = 'busy' | 'restarting' | 'not_found' | 'provider_unavailable' | 'unauthorized';
 
-export type DetachedChatTurnResult = {
+type DetachedChatTurnResult = {
   started: boolean;
   error: string | null;
   reason?: DetachedChatTurnReason;

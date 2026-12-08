@@ -6,14 +6,13 @@ import { agentWorkspace } from './agent-workspace.js';
 import { openAssistantSession } from './agent-session.js';
 import { agentService, bounded, command, parseExecution } from './agent.service.js';
 
-function runWebCommand<T>(owner: number, path: string, body: Record<string, unknown>, apply: () => T): T {
-  return command(owner, 'web:' + bounded(body.requestId, 'requestId', 128), [path, body], apply);
+function runWebCommand<T>(owner: number, operation: string, body: Record<string, unknown>, apply: () => T): T {
+  return command(owner, 'web:' + bounded(body.requestId, 'requestId', 128), [operation, body], apply);
 }
 
-/** Validates executor selection, persists settings idempotently, and syncs workspace markdown files. */
+/** Validates executor selection, persists settings idempotently, and syncs workspace markdown files. Used by `agent.routes.ts`. */
 export async function saveValidatedSettings(
   owner: number,
-  requestPath: string,
   body: Record<string, unknown>,
 ) {
   const selection = parseExecution(body, agentService.settings(owner));
@@ -23,7 +22,7 @@ export async function saveValidatedSettings(
     selection.model || undefined,
     selection.effort,
   );
-  const saved = runWebCommand(owner, requestPath, body, () =>
+  const saved = runWebCommand(owner, 'settings.save', body, () =>
     agentService.saveSettings(owner, { ...body, ...selection }),
   );
   void agentWorkspace.syncSettings(owner).catch((error) => {
@@ -33,11 +32,10 @@ export async function saveValidatedSettings(
   return saved;
 }
 
-/** Resolves task directory/model overrides and executes an idempotent task state command. */
+/** Resolves task directory/model overrides and executes an idempotent task state command. Used by `agent.routes.ts`. */
 export async function executeTaskCommand(
   owner: number,
   taskId: string,
-  requestPath: string,
   body: Record<string, unknown>,
 ) {
   let input: Record<string, unknown> = body;
@@ -54,10 +52,10 @@ export async function executeTaskCommand(
     );
     input = { ...input, ...selection, model };
   }
-  return runWebCommand(owner, requestPath, body, () => agentService.change(owner, taskId, input));
+  return runWebCommand(owner, `task.command:${taskId}`, body, () => agentService.change(owner, taskId, input));
 }
 
-/** Loads available models for the owner's chosen or default assistant executor. */
+/** Loads available models for the owner's chosen or default assistant executor. Used by `agent.routes.ts`. */
 export async function listAssistantModels(owner: number, requestedProvider: unknown) {
   const { provider } = parseExecution(
     { provider: requestedProvider },
@@ -66,7 +64,7 @@ export async function listAssistantModels(owner: number, requestedProvider: unkn
   return providerModelsService.getProviderModels(provider);
 }
 
-/** Opens the owner's active assistant session together with its workspace session summary. */
+/** Opens the owner's active assistant session together with its workspace session summary. Used by `agent.routes.ts`. */
 export async function openAssistantSessionWithDetails(owner: number) {
   const binding = await openAssistantSession(owner);
   const details = sessionsService.getSessionDetailsById(binding.sessionId);

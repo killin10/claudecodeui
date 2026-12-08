@@ -1,13 +1,26 @@
 import type { OpenCodeClient, SessionInfo, ModelRef } from '@opencode/client';
 
+import { sessionsDb } from '@/modules/database/index.js';
+import { AppError } from '@/shared/utils.js';
+
 import { withOpenCodeDb } from './opencode-db.provider.js';
 
-/** Used by the agent-state service to reflect native plan/custom agents without starting a host. */
+/** Used by provider extension routes to reflect native plan/custom agents without starting a host. */
 export function readOpenCodeAgent(sessionID: string): string | null {
   return withOpenCodeDb((db) => {
     const row = db.prepare('SELECT agent FROM session_v2 WHERE id = ?').get(sessionID) as { agent: string | null } | undefined;
     return row?.agent ?? null;
   }) ?? null;
+}
+
+/** Used by `provider-extensions.routes.ts` to read an app session's current OpenCode agent. */
+export function readOpenCodeSessionAgent(sessionId: string): { agent: string | null } {
+  const session = sessionsDb.getSessionById(sessionId);
+  if (!session || session.provider !== 'opencode') {
+    throw new AppError('OpenCode session not found.', { code: 'SESSION_NOT_FOUND', statusCode: 404 });
+  }
+  const nativeId = session.provider_session_id;
+  return { agent: nativeId?.startsWith('ses_') ? readOpenCodeAgent(nativeId) : null };
 }
 
 async function defaultAgent(client: OpenCodeClient, directory: string, signal: AbortSignal): Promise<string> {

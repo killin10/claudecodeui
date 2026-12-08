@@ -9,7 +9,7 @@ export const submissionDispatcher = createSubmissionDispatcher(providerRuntimeSe
 export { createSessionControlRouter } from './session-control.routes.js';
 // Schedules reuses session configuration, durable enqueue, idempotency receipts, and result lookup.
 export { sessionControlService } from './session-control.service.js';
-export { runWithReceipt } from './idempotency.js';
+export { peekReceipt, runWithReceipt } from './idempotency.js';
 // Schedules integration tests exercise the same queue with an isolated provider runtime.
 export { createSubmissionDispatcher } from './session-submissions.service.js';
 

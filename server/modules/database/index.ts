@@ -1,4 +1,5 @@
 export { initializeDatabase } from '@/modules/database/init-db.js';
+// acpChatDb: used by Providers and Database sessions repository for ACP SQLite conversation transcripts.
 export { acpChatDb } from '@/modules/database/repositories/acp-chat.db.js';
 export { closeConnection, getConnection, getDatabasePath } from '@/modules/database/connection.js';
 export { apiKeysDb } from '@/modules/database/repositories/api-keys.js';
@@ -33,6 +34,12 @@ export { sessionControlDb } from './repositories/session-control.db.js';
 
 // Used by the built-in schedule service for task and trigger persistence.
 export { schedulesDb } from './repositories/schedules.db.js';
-export { assistantHistoryRequest, activeAssistantBinding, assistantSession, assistantWorkspace } from './repositories/assistant-binding.db.js';
+// Used by Providers, Session Control, Schedules, and WebSocket to identify assistant sessions/workspaces and look up active bindings.
+export {
+  assistantHistoryRequest,
+  assistantSession,
+  assistantWorkspace,
+  findActiveAssistantBinding,
+} from './repositories/assistant-binding.db.js';
 // Used by the personal-agent module for all agent_* persistence and cross-table run lookups.
 export { personalAgentDb } from './repositories/personal-agent.db.js';

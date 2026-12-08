@@ -23,6 +23,35 @@ import { agentService } from './agent.service.js';
 const META = '.cloudcli-assistant';
 type Workspace = PersonalAgentWorkspaceRow;
 const processing = new Set<number>();
+const inFlightMigrations = new Set<Promise<void>>();
+const syncSettingsQueues = new Map<number, Promise<void>>();
+
+/** Canonical path to a task artifact markdown file inside a workspace root. Used by `personal-agent`. */
+export function assistantArtifactPath(root: string, taskId: string, version: number): string {
+  return path.join(root, META, 'artifacts', taskId, `${version}.md`);
+}
+
+/** Root directory holding managed per-binding assistant workspaces alongside the SQLite database. Used by `personal-agent`. */
+export function assistantWorkspacesRoot(dbRoot = path.dirname(getDatabasePath())): string {
+  return path.join(dbRoot, 'assistant-workspaces');
+}
+
+async function findConflicts(entries: { source: string; relative: string }[], target: string): Promise<string[]> {
+  const conflicts: string[] = [];
+  for (const entry of entries) {
+    if (await conflicting(entry.source, path.join(target, entry.relative))) {
+      conflicts.push(entry.relative);
+    }
+  }
+  return conflicts;
+}
+
+async function assertNoConflicts(entries: { source: string; relative: string }[], target: string): Promise<void> {
+  const [first] = await findConflicts(entries, target);
+  if (first !== undefined) {
+    throw new AppError(path.join(target, first), { statusCode: 409, code: 'DIRECTORY_CONFLICT' });
+  }
+}
 
 function status(owner: number): Workspace {
   return personalAgentDb.ensureWorkspace(owner, randomUUID());
@@ -91,7 +120,7 @@ async function plan(row: Workspace, input: unknown, renames: Record<string, unkn
   const dbRoot = path.dirname(await fs.realpath(getDatabasePath()));
   checkOtherOwners(row.owner, target);
   const roots = sources(row);
-  const reserved = [...roots.map((item) => item.source), path.join(dbRoot, 'assistant-workspaces')];
+  const reserved = [...roots.map((item) => item.source), assistantWorkspacesRoot(dbRoot)];
   if (
     contains(target, dbRoot) ||
     reserved.some((dir) => dir && (contains(dir, target) || contains(target, dir)))
@@ -215,9 +244,8 @@ async function syncWorkspaceFiles(row: Workspace, root: string, initialize: bool
   const artifacts = path.join(meta, 'artifacts');
   await ensureDirectory(artifacts);
   for (const artifact of data.artifacts) {
-    const taskDir = path.join(artifacts, artifact.task);
-    await ensureDirectory(taskDir);
-    const file = path.join(taskDir, artifact.version + '.md');
+    const file = assistantArtifactPath(root, artifact.task, artifact.version);
+    await ensureDirectory(path.dirname(file));
     await immutableText(file, artifact.body, Boolean(row.target));
   }
 }
@@ -275,9 +303,7 @@ async function process(row: Workspace) {
   )
     return;
   const { target, entries } = await plan(row, row.target, JSON.parse(row.renames));
-  for (const entry of entries)
-    if (await conflicting(entry.source, path.join(target, entry.relative)))
-      throw new AppError(path.join(target, entry.relative), { statusCode: 409, code: 'DIRECTORY_CONFLICT' });
+  await assertNoConflicts(entries, target);
   await ensureDirectory(target);
   await metadata(target, row.identity, true);
   for (const entry of entries) {
@@ -293,28 +319,39 @@ async function process(row: Workspace) {
   await switchDirectory(row);
 }
 
-/** The worker drains active runs before copying. Durable requests survive service restarts. */
+/** The worker drains active runs before copying. Durable requests survive service restarts. Used by `personal-agent`. */
 export const agentWorkspace = {
-  /** Updates human-readable settings markdown files when the owner has a configured workspace directory. */
-  async syncSettings(owner: number) {
-    const row = status(owner);
-    if (!row.directory || row.target) return;
-    const meta = await metadata(row.directory, row.identity, false);
-    const current = agentService.settings(owner);
-    for (const field of ['instructions', 'profile', 'memory'] as const) {
-      await atomicFile(path.join(meta, field + '.md'), current[field]);
-    }
+  /** Updates human-readable settings markdown files serialized per owner to avoid concurrent write races. */
+  syncSettings(owner: number): Promise<void> {
+    const previous = syncSettingsQueues.get(owner) ?? Promise.resolve();
+    const next = previous
+      .catch(() => undefined)
+      .then(async () => {
+        const row = status(owner);
+        if (!row.directory || row.target) return;
+        const meta = await metadata(row.directory, row.identity, false);
+        const current = agentService.settings(owner);
+        for (const field of ['instructions', 'profile', 'memory'] as const) {
+          await atomicFile(path.join(meta, field + '.md'), current[field]);
+        }
+      });
+    const tracked = next.finally(() => {
+      if (syncSettingsQueues.get(owner) === tracked) {
+        syncSettingsQueues.delete(owner);
+      }
+    });
+    syncSettingsQueues.set(owner, tracked);
+    return tracked;
   },
   /** Writes one immutable artifact markdown file into the owner's configured workspace directory if present. */
   async writeArtifact(owner: number, taskId: string, version: number, body: string) {
     const row = status(owner);
     if (!row.directory || row.target) return;
     const meta = await metadata(row.directory, row.identity, false);
-    const artifacts = path.join(meta, 'artifacts');
-    await ensureDirectory(artifacts);
-    const directory = path.join(artifacts, taskId);
-    await ensureDirectory(directory);
-    await immutableText(path.join(directory, version + '.md'), body, false);
+    await ensureDirectory(path.join(meta, 'artifacts'));
+    const file = assistantArtifactPath(row.directory, taskId, version);
+    await ensureDirectory(path.dirname(file));
+    await immutableText(file, body, false);
   },
   // Before a workspace is selected, historical text artifacts may exist only in SQLite.
   async preserveTaskArtifacts(owner: number, id: string) {
@@ -327,11 +364,12 @@ export const agentWorkspace = {
     if (!root) return;
     if (!row.directory) await fs.mkdir(root, { recursive: true, mode: 0o700 });
     const meta = await metadata(root, row.identity, !row.directory);
-    const artifacts = path.join(meta, 'artifacts');
-    await ensureDirectory(artifacts);
-    const directory = path.join(artifacts, id);
-    await ensureDirectory(directory);
-    for (const record of records) await immutableText(path.join(directory, record.version + '.md'), record.body, false);
+    await ensureDirectory(path.join(meta, 'artifacts'));
+    for (const record of records) {
+      const file = assistantArtifactPath(root, id, record.version);
+      await ensureDirectory(path.dirname(file));
+      await immutableText(file, record.body, false);
+    }
   },
   status(owner: number) {
     const { directory, target, error, saved, revision } = status(owner);
@@ -349,9 +387,7 @@ export const agentWorkspace = {
   async preview(owner: number, input: unknown) {
     const row = status(owner);
     const { target, entries } = await plan(row, input);
-    const conflicts = [];
-    for (const entry of entries)
-      if (await conflicting(entry.source, path.join(target, entry.relative))) conflicts.push(entry.relative);
+    const conflicts = await findConflicts(entries, target);
     if (await stat(path.join(target, META))) await metadata(target, row.identity, false);
     return {
       source: row.directory,
@@ -364,12 +400,7 @@ export const agentWorkspace = {
   async request(owner: number, input: unknown, expected: unknown, renames: Record<string, unknown> = {}) {
     const row = status(owner);
     const { target, entries } = await plan(row, input, renames);
-    for (const entry of entries)
-      if (await conflicting(entry.source, path.join(target, entry.relative)))
-        throw new AppError(path.join(target, entry.relative), {
-          statusCode: 409,
-          code: 'DIRECTORY_CONFLICT',
-        });
+    await assertNoConflicts(entries, target);
     checkOtherOwners(owner, target);
     const changed = personalAgentDb.requestWorkspaceMove(
       owner,
@@ -386,7 +417,7 @@ export const agentWorkspace = {
     for (const row of rows) {
       if (processing.has(row.owner)) continue;
       processing.add(row.owner);
-      void process(row)
+      const migration = process(row)
         .catch((error) => {
           console.error('[Assistant] Workspace migration failed:', error);
           const safeError =
@@ -398,7 +429,15 @@ export const agentWorkspace = {
           personalAgentDb.failWorkspaceMove(row.owner, row.target, safeError);
           broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed' }), row.owner);
         })
-        .finally(() => processing.delete(row.owner));
+        .finally(() => {
+          processing.delete(row.owner);
+          inFlightMigrations.delete(migration);
+        });
+      inFlightMigrations.add(migration);
     }
+  },
+  /** Waits for any in-flight workspace migrations or settings syncs to settle during shutdown. */
+  async drain(): Promise<void> {
+    await Promise.allSettled([...inFlightMigrations, ...syncSettingsQueues.values()]);
   },
 };

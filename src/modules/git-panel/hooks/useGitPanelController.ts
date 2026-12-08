@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
+import { getProviderModelStorageKey } from '@/shared/utils';
 import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project, ProjectSession } from '@/shared/types';
 import { getAllChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
 import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
@@ -632,7 +633,7 @@ export function useGitPanelController({
           files,
           provider,
           selectedSession?.id,
-          localStorage.getItem(`${provider}-model`),
+          localStorage.getItem(getProviderModelStorageKey(provider)),
         );
 
         const data = await readJson<GitGenerateMessageResponse>(response);

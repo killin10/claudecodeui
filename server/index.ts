@@ -470,7 +470,7 @@ async function startServer() {
             closeScheduledMessageDispatcher();
             submissionDispatcher.close();
             closeScheduleDispatcher();
-            agentWorker.close();
+            await agentWorker.close();
             try {
                 await stopSessionsForRestart(providerRuntimeService);
             } catch (error) {

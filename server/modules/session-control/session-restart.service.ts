@@ -48,7 +48,10 @@ export async function resumeSessionsAfterRestart(): Promise<void> {
         const current = sessionsDb.getSessionById(session.session_id);
         if (!current?.resume_after_restart) return;
         if (!current.isArchived && isAssistant) {
-          assistantRestartResumer?.(current.session_id, resumeMessageForUser(current.user_id));
+          if (!assistantRestartResumer) {
+            throw new Error('Assistant restart resumer is not registered');
+          }
+          assistantRestartResumer(current.session_id, resumeMessageForUser(current.user_id));
         } else if (!current.isArchived && !sessionControlDb.hasReadyFollowup(current.session_id)) {
           if (current.user_id === null || !userDb.getUserById(current.user_id)) {
             throw new Error('Session has no active owner');

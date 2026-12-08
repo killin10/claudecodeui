@@ -7,6 +7,7 @@ import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError } from './agent-i18n.js';
 
 const processing = new Set<string>();
+const inFlightDeletions = new Set<Promise<void>>();
 
 async function removeTask(owner: number, id: string) {
   // Defer cleanly while a workspace relocation is in progress rather than cancelling automations and failing deletion.
@@ -46,24 +47,32 @@ async function removeTask(owner: number, id: string) {
   broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_deleted', task: id }), owner);
 }
 
-/** Called after the worker has drained foreground submissions. The pending request survives restart. */
+/** Called by `agent-worker.ts` after draining foreground submissions. The pending request survives restart. */
 export async function processTaskDeletions() {
   const pending = personalAgentDb.listPendingDeletionTasks();
   await Promise.all(pending.map(async ({ id, owner }) => {
     if (processing.has(id)) return;
     processing.add(id);
-    try {
-      await removeTask(owner, id);
-    } catch (error) {
-      const message = error instanceof AssistantError ? error.messageFor(owner) : String(error);
-      getConnection().transaction(() => {
-        const now = Date.now();
-        personalAgentDb.insertDeletionIssueMessage(owner, id, message, now);
-        personalAgentDb.failTaskDeletion(id, message, now);
-      })();
-      broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), owner);
-    } finally {
-      processing.delete(id);
-    }
+    const work = removeTask(owner, id)
+      .catch((error) => {
+        const message = error instanceof AssistantError ? error.messageFor(owner) : String(error);
+        getConnection().transaction(() => {
+          const now = Date.now();
+          personalAgentDb.insertDeletionIssueMessage(owner, id, message, now);
+          personalAgentDb.failTaskDeletion(id, message, now);
+        })();
+        broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), owner);
+      })
+      .finally(() => {
+        processing.delete(id);
+        inFlightDeletions.delete(work);
+      });
+    inFlightDeletions.add(work);
+    await work;
   }));
+}
+
+/** Waits for any in-flight task deletions to finish during shutdown. Used by `agent-worker.ts`. */
+export async function drainTaskDeletions(): Promise<void> {
+  await Promise.allSettled([...inFlightDeletions]);
 }

@@ -1032,9 +1032,15 @@ router.post(
     const provider = parseProvider(body.provider);
     const projectPath = typeof body.projectPath === 'string' ? body.projectPath : '';
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage : '';
-    const owner = isOwnerScopedProvider(provider) ? readAuthenticatedUserId(req) : null;
-    const result = sessionsService.createAppSession(provider, projectPath, initialMessage,
-      owner === null ? undefined : id => sessionsService.assignSessionOwner(id, owner));
+    const rawOwnerId = (req as Request & { user?: { id?: unknown } }).user?.id;
+    const ownerId = typeof rawOwnerId === 'number' && Number.isSafeInteger(rawOwnerId) ? rawOwnerId : null;
+    const result = sessionsService.createAppSession(
+      provider,
+      projectPath,
+      initialMessage,
+      undefined,
+      ownerId,
+    );
     // The client switches to the new id before its first send records the
     // selection, so the row has to answer with it from the start.
     providerModelsService.recordSessionSelection(provider, result.sessionId, body);

@@ -1,12 +1,9 @@
 import express from 'express';
 import type { Request, Response } from 'express';
 
-import {
-  createAutomationAuthMiddleware,
-  createAutomationErrorHandler,
-  createAutomationJsonParser,
-} from '@/modules/auth/index.js';
-import { asyncHandler, AUTOMATION_PERMISSION_MODES, fields, invalid, stringField } from '@/shared/utils.js';
+import { createAutomationAuthMiddleware } from '@/modules/auth/index.js';
+import { createAutomationErrorHandler, createAutomationJsonParser } from '@/shared/index.js';
+import { asyncHandler, fields, invalid, stringField } from '@/shared/utils.js';
 
 import { sessionControlService } from './session-control.service.js';
 import type { createSubmissionDispatcher } from './session-submissions.service.js';
@@ -33,15 +30,12 @@ export function createSessionControlRouter(dispatcher: ReturnType<typeof createS
   }));
   router.post('/sessions', asyncHandler(async (req, res) => {
     const input = body(req, ['provider', 'projectPath', 'model', 'effort', 'title', 'permissionMode', 'clientToken']);
-    if (input.permissionMode !== undefined && !AUTOMATION_PERMISSION_MODES.includes(String(input.permissionMode))) {
-      invalid(`permissionMode must be one of: ${AUTOMATION_PERMISSION_MODES.join(', ')}.`);
-    }
     res.status(201).json(await sessionControlService.create(user(res), input));
   }));
   router.get('/sessions/:sessionId', asyncHandler(async (req, res) => res.json(await sessionControlService.show(user(res), id(req)))));
   router.post('/sessions/:sessionId/messages', asyncHandler(async (req, res) => {
     res.status(202).json(await sessionControlService.send(user(res), id(req), body(req, ['message', 'effort', 'ifBusy', 'clientToken'])));
-    void dispatcher.poll().catch((error) => console.error('[SessionControl] Dispatch failed', error));
+    dispatcher.wake(true);
   }));
   router.get('/sessions/:sessionId/messages', asyncHandler(async (req, res) => {
     res.json(await sessionControlService.messages(user(res), id(req), fields(req.query, ['maxItems', 'startingToken'])));

@@ -4,6 +4,7 @@ import path from "path";
 import express from "express";
 import { readMemoryCommand } from "./services/memory-command.service.js";
 
+import { LLM_PROVIDER_LABELS, LLM_PROVIDERS } from '@/shared/index.js';
 import { parseFrontMatter } from "../../shared/frontmatter.js";
 
 type CommandsRouterDependencies = {
@@ -46,15 +47,8 @@ const providerModelsService = dependencies.models;
 const process = dependencies.runtime;
 const router = express.Router();
 
-const MODEL_PROVIDERS = ["claude", "cursor", "codex", "opencode", "antigravity"];
-
-const MODEL_PROVIDER_LABELS = {
-  claude: "Claude",
-  cursor: "Cursor",
-  codex: "Codex",
-  opencode: "OpenCode",
-  antigravity: "Antigravity",
-};
+const MODEL_PROVIDERS = LLM_PROVIDERS;
+const MODEL_PROVIDER_LABELS = LLM_PROVIDER_LABELS;
 
 const readModelProvider = (value) => {
   if (typeof value !== "string") {

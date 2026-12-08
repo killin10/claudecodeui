@@ -3,7 +3,7 @@ import { ProviderSkills } from '@/modules/skills';
 import DefaultPermissionModeContent from '@/modules/settings/tabs/agents-settings/sections/content/DefaultPermissionModeContent';
 import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
 import PermissionsContent from '@/modules/settings/tabs/agents-settings/sections/content/PermissionsContent';
-import { OpenCodePermissionsContent } from '@/shared/ui';
+import { OpenCodePermissionsContent } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodePermissionsContent';
 
 type AgentCategoryContentSectionProps = {
   selectedAgent: AgentProvider;

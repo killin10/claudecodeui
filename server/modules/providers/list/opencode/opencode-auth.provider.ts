@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -8,7 +9,7 @@ import {
   readOpenCodeConfigs,
   type OpenCodeCredential,
 } from '@/modules/providers/list/opencode/opencode-config.js';
-import type { IProviderAuth } from '@/shared/interfaces.js';
+import type { IProviderAuth, IProviderModels } from '@/shared/interfaces.js';
 import type { CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
 import { probeCliVersion, readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
@@ -48,6 +49,8 @@ const isCredentialPresent = async (credential: OpenCodeCredential): Promise<bool
 
 /** Used by the OpenCode provider to report installation and V2 credential availability. */
 export class OpenCodeProviderAuth implements IProviderAuth {
+  constructor(private readonly models?: Pick<IProviderModels, 'getSupportedModels'>) {}
+
   /**
    * Checks whether the OpenCode CLI is available to the server process, and
    * which version it is. Unlike the other CLIs it has always needed a clean
@@ -74,6 +77,27 @@ export class OpenCodeProviderAuth implements IProviderAuth {
       method: credentials.method,
       error: credentials.authenticated ? undefined : credentials.error || 'Not authenticated',
     };
+  }
+
+  /**
+   * Probes project-scoped model availability for OpenCode without running on
+   * ordinary installation checks.
+   */
+  async checkProjectAvailability(status: ProviderAuthStatus, workspacePath: string): Promise<ProviderAuthStatus> {
+    const directory = path.resolve(workspacePath || os.homedir());
+    if (!status.installed) {
+      return { ...status, projectAvailability: { directory, modelCount: null, error: 'OpenCode CLI is not installed.' } };
+    }
+    if (!this.models) {
+      return status;
+    }
+    try {
+      const models = await this.models.getSupportedModels(directory);
+      return { ...status, projectAvailability: { directory, modelCount: models.OPTIONS.length } };
+    } catch (error) {
+      console.error('[OpenCode] Project model availability check failed:', error);
+      return { ...status, projectAvailability: { directory, modelCount: null, error: 'Could not check project models. Retry the check.' } };
+    }
   }
 
   /**

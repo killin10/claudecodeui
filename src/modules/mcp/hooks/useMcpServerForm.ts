@@ -4,23 +4,24 @@ import { useTranslation } from 'react-i18next';
 import { MCP_PROVIDER_NAMES, MCP_PROVIDERS } from '@/shared/constants';
 import type {
   AggregatedMcpServer,
+  McpCapabilitiesByProvider,
   McpFormState,
   McpProvider,
+  McpProviderRejection,
   McpScope,
   McpTransport,
   SaveMcpServerPayload,
 } from '@/shared/types';
-import type { McpCapabilitiesByProvider } from '@/modules/mcp/hooks/useMcpCapabilities';
 import {
   createMcpPayloadFromForm,
   formatKeyValueLines,
+  formatProviderRejection,
   getErrorMessage,
   getProviderRejection,
   getSupportedFields,
   isMcpTransport,
   parseKeyValueLines,
   parseListLines,
-  type McpProviderRejection,
 } from '@/modules/mcp/utils/mcpFormatting';
 
 type UseMcpServerFormArgs = {
@@ -38,7 +39,6 @@ type MultilineFieldText = {
   env: string;
   headers: string;
   envVars: string;
-  envHttpHeaders: string;
 };
 
 const DEFAULT_MCP_FORM: McpFormState = {
@@ -108,7 +108,6 @@ const createMultilineTextFromForm = (formData: McpFormState): MultilineFieldText
   env: formatKeyValueLines(formData.env),
   headers: formatKeyValueLines(formData.headers),
   envVars: formData.envVars.join('\n'),
-  envHttpHeaders: formatKeyValueLines(formData.envHttpHeaders),
 });
 
 export function useMcpServerForm({
@@ -166,16 +165,8 @@ export function useMcpServerForm({
     [capabilities, formData.providers],
   );
 
-  const describeRejection = (rejection: McpProviderRejection): string => {
-    const provider = MCP_PROVIDER_NAMES[rejection.provider];
-    if (rejection.reason === 'scope') {
-      return t('mcpForm.providers.rejectedScope', { provider, scope: formData.scope });
-    }
-    if (rejection.reason === 'transport') {
-      return t('mcpForm.providers.rejectedTransport', { provider, transport: formData.transport });
-    }
-    return t('mcpForm.providers.rejectedUnknown', { provider });
-  };
+  const describeRejection = (rejection: McpProviderRejection): string =>
+    formatProviderRejection(t, rejection, formData.scope, formData.transport);
 
   const updateForm = <K extends keyof McpFormState>(key: K, value: McpFormState[K]) => {
     setFormData((prev) => ({ ...prev, [key]: value }));
@@ -256,7 +247,6 @@ export function useMcpServerForm({
     env: parseKeyValueLines(multilineText.env),
     headers: parseKeyValueLines(multilineText.headers),
     envVars: parseListLines(multilineText.envVars),
-    envHttpHeaders: parseKeyValueLines(multilineText.envHttpHeaders),
   });
 
   const canSubmit = useMemo(() => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type { LLMProvider, ProviderCapabilities, ProviderCapabilitiesMap } from '@/shared/types';
@@ -90,6 +90,61 @@ export function useProviderCapabilities(): ProviderCapabilitiesMap | null {
   }, []);
 
   return capabilities;
+}
+
+/**
+ * Strict variant of `useProviderCapabilities` that exposes loading and error state
+ * alongside a retry trigger. Used by MCP settings where failed capability fetches
+ * must surface an explicit error banner instead of silently falling back.
+ */
+export function useProviderCapabilitiesState(): {
+  capabilities: ProviderCapabilitiesMap | null;
+  loading: boolean;
+  error: string | null;
+  reload: () => void;
+} {
+  // Hydrates synchronously from the module cache when already loaded.
+  const [capabilities, setCapabilities] = useState<ProviderCapabilitiesMap | null>(cachedCapabilities);
+  // Tracks in-flight fetch state so callers can disable capability-gated controls until resolved.
+  const [loading, setLoading] = useState(cachedCapabilities === null);
+  // Captures the last capability fetch failure for explicit retry UI.
+  const [error, setError] = useState<string | null>(null);
+  // Incrementing counter forces a fresh strict fetch when the user retries.
+  const [attempt, setAttempt] = useState(0);
+
+  const reload = useCallback(() => {
+    setAttempt((value) => value + 1);
+  }, []);
+
+  useEffect(() => {
+    if (cachedCapabilities) {
+      setCapabilities(cachedCapabilities);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    void fetchCapabilitiesStrict()
+      .then((loaded) => {
+        if (!cancelled) {
+          setCapabilities(loaded);
+          setLoading(false);
+        }
+      })
+      .catch((failure: unknown) => {
+        if (!cancelled) {
+          setError(failure instanceof Error ? failure.message : 'Failed to load provider capabilities');
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt]);
+
+  return { capabilities, loading, error, reload };
 }
 
 /**

@@ -2,6 +2,7 @@ import type { OpenCodeClient } from '@opencode/client';
 
 import {
   callAssistantMcp,
+  getAssistantMcpEndpointUrl,
   getAssistantProviderHooks,
 } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import { readObjectRecord } from '@/shared/utils.js';
@@ -24,7 +25,7 @@ export function assistantHostConfig(binding: { task: string; capability: string 
           type: 'remote',
           codemode: false,
           oauth: false,
-          url: 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp',
+          url: getAssistantMcpEndpointUrl(),
           headers: { Authorization: 'Bearer ' + binding.capability },
         },
       },
@@ -62,7 +63,7 @@ export async function prepareAssistantHost(
         : [],
     )
     .at(-1);
-  const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
+  const url = getAssistantMcpEndpointUrl();
   if (server?.type !== 'remote' || server.url !== url)
     throw new Error(strings.taskServer);
   const result = await callAssistantMcp(binding.capability, 'tools/list', {}, {
@@ -71,8 +72,8 @@ export async function prepareAssistantHost(
     timeoutMs: 5_000,
   });
   const tools = result.tools;
-  // Probe the capabilities needed for this role. New tools may be registered independently.
-  const required = binding.task ? ['notify_user', 'ask_user', 'deliver_result'] : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task'];
+  // Probe the capabilities required by the registered assistant role.
+  const required = hooks.requiredTools(binding.task);
   const available = new Set(Array.isArray(tools) ? tools.map(tool => readObjectRecord(tool)?.name) : []);
   if (!required.every(name => available.has(name))) {
     throw new Error(strings.toolsOffline);

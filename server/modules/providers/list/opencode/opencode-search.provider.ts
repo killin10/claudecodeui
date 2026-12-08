@@ -1,10 +1,8 @@
-import { existsSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 
-import Database from 'better-sqlite3';
-
+import { openOpenCodeDbReadonly } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { OpenCodeSessionsProvider } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
-import { getOpenCodeDatabasePath, readJsonRecord } from '@/shared/utils.js';
+import { readJsonRecord } from '@/shared/utils.js';
 
 type SearchRow = { id: string; type: string; seq: number; data: string };
 
@@ -26,9 +24,9 @@ function* searchableMessages(row: SearchRow, sessionId: string, normalizer: Open
 
 /** Used by conversation search to scan visible V2 session text without indexing tools or unrelated sessions. */
 export async function* readOpenCodeSearchMessages(sessionId: string, isAborted: () => boolean) {
-  const databasePath = getOpenCodeDatabasePath();
-  if (!existsSync(databasePath) || isAborted()) return;
-  const db = new Database(databasePath, { readonly: true, fileMustExist: true });
+  if (isAborted()) return;
+  const db = openOpenCodeDbReadonly();
+  if (!db) return;
   const normalizer = new OpenCodeSessionsProvider();
   try {
     const page = db.prepare(`SELECT id, type, seq, data FROM session_message

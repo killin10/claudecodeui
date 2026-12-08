@@ -1,17 +1,15 @@
 import { MCP_PROVIDER_NAMES } from '@/shared/constants';
-import type { McpCapabilitiesByProvider } from '@/modules/mcp/hooks/useMcpCapabilities';
 import type {
   KeyValueMap,
+  McpCapabilitiesByProvider,
   McpFormState,
   McpProvider,
   McpProviderField,
+  McpProviderRejection,
   McpScope,
   McpTransport,
   SaveMcpServerPayload,
 } from '@/shared/types';
-
-/** Why a provider cannot take part in a save, for the form's error message and the disabled checkbox hint. */
-export type McpProviderRejection = { provider: McpProvider; reason: 'scope' | 'transport' | 'unknown' };
 
 type CreateMcpPayloadOptions = {
   rejectionMessage?: (rejection: McpProviderRejection) => string;

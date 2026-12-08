@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 
 import type { BackgroundTaskSummary,
@@ -83,8 +83,8 @@ type ChatMessagesPaneProps = {
   onForkFromMessage?: (message: ChatMessage) => void;
   /** Fetches the whole transcript for an export, which otherwise only sees the loaded page. */
   onLoadFullTranscript?: () => Promise<ChatMessage[]>;
-  /** Optional renderer injected for embedded assistant task-event rows. */
-  renderTaskEvent?: (message: ChatMessage) => ReactNode;
+  /** Optional renderer injected by an embedding host for synthetic timeline entries. */
+  renderHostEvent?: (message: ChatMessage) => ReactNode;
 };
 
 /**
@@ -144,7 +144,7 @@ function ChatMessagesPane({
   onEditMessage,
   onForkFromMessage,
   onLoadFullTranscript,
-  renderTaskEvent,
+  renderHostEvent,
   onFileOpen,
   onShowSettings,
   onGrantToolPermission,
@@ -161,34 +161,19 @@ function ChatMessagesPane({
 
   // Mount an ordinary prepended page at its real height before scroll restoration.
   // Bulk history stays virtualized so loading all does not mount the entire transcript.
-  const firstChatMessage = visibleMessages.find((message) => !message.assistantTaskEvent);
+  const firstChatMessage = visibleMessages.find((message) => !message.hostEvent);
   const firstKey = firstChatMessage ? getIntrinsicMessageKey(firstChatMessage) : null;
-  // Tracks the prior leading chat message key scoped to the exact grouped render that prepended it.
-  const [leadingKeyState, setLeadingKeyState] = useState<{
-    current: string | null;
-    previous: string | null;
-    groupedRef: typeof groupedVisibleMessages;
-  }>(() => ({
-    current: firstKey,
-    previous: null,
-    groupedRef: groupedVisibleMessages,
-  }));
-  let previousFirstKey =
-    leadingKeyState.groupedRef === groupedVisibleMessages ? leadingKeyState.previous : null;
-  if (leadingKeyState.current !== firstKey) {
-    previousFirstKey = leadingKeyState.current;
-    setLeadingKeyState({
-      current: firstKey,
-      previous: leadingKeyState.current,
-      groupedRef: groupedVisibleMessages,
-    });
-  }
+  const committedFirstKeyRef = useRef<string | null>(firstKey);
+  const previousFirstKey = committedFirstKeyRef.current;
+  useEffect(() => {
+    committedFirstKeyRef.current = firstKey;
+  }, [firstKey]);
   let prependedMessages: Set<ChatMessage> | undefined;
   if (previousFirstKey !== null && previousFirstKey !== firstKey) {
     // Allow headroom beyond one raw page for multi-row task notifications and interleaved host events.
     const page = visibleMessages.slice(0, SESSION_MESSAGES_PAGE_SIZE * 4 + 1);
     const boundary = page.findIndex(
-      (message) => !message.assistantTaskEvent && getIntrinsicMessageKey(message) === previousFirstKey,
+      (message) => !message.hostEvent && getIntrinsicMessageKey(message) === previousFirstKey,
     );
     if (boundary > 0) prependedMessages = new Set(page.slice(0, boundary));
   }
@@ -374,10 +359,10 @@ function ChatMessagesPane({
                 );
               }
 
-              const event = item.assistantTaskEvent;
-              if (event && renderTaskEvent) {
+              const hostEvent = item.hostEvent;
+              if (hostEvent && renderHostEvent) {
                 prevMessage = null;
-                const anchor = 'assistant-event-' + event.id;
+                const anchor = hostEvent.anchorId;
                 return (
                   <section id={anchor} key={anchor} ref={node => {
                     if (node && location.hash === '#' + anchor && !node.dataset.located) {
@@ -385,8 +370,8 @@ function ChatMessagesPane({
                       node.scrollIntoView({ block: 'center' });
                     }
                   }}>
-                    <MessageComponent message={item} prevMessage={null} provider={event.provider ?? ''} createDiff={createDiff}>
-                      {renderTaskEvent(item)}
+                    <MessageComponent message={item} prevMessage={null} provider={typeof item.provider === 'string' ? item.provider : ''} createDiff={createDiff}>
+                      {renderHostEvent(item)}
                     </MessageComponent>
                   </section>
                 );

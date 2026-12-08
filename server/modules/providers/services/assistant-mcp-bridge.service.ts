@@ -1,3 +1,9 @@
+import {
+  assistantSession,
+  assistantWorkspace,
+  findActiveAssistantBinding,
+} from '@/modules/database/index.js';
+import { AppError, dispatchIdentity } from '@/shared/index.js';
 import type { AnyRecord, ProviderRuntimeWriter } from '@/shared/types.js';
 
 type AssistantMcpJsonRpcHandler = (
@@ -30,6 +36,7 @@ type AssistantProviderHooks = {
   instructions?: (task: string) => string;
   backgroundReportInstructions?: (session: string, token: string) => Promise<string>;
   strings?: (owner?: number) => AssistantHostStrings;
+  requiredTools?: (task: string) => readonly string[];
 };
 
 const DEFAULT_STRINGS: AssistantHostStrings = {
@@ -68,9 +75,15 @@ async function invokeRegisteredAssistantMcp(
   return registeredHooks.handleMcp(bearerToken, { id: 1, method, params });
 }
 
+/** Returns the loopback URL for the Personal Agent MCP endpoint. Used by OpenCode and MCP bridge helpers. */
+export function getAssistantMcpEndpointUrl(): string {
+  return 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
+}
+
 /**
  * Calls the personal-agent MCP endpoint, preferring the registered in-process
  * handler and falling back to loopback HTTP when running standalone/in tests.
+ * Used by Codex and OpenCode assistant host adapters.
  */
 export async function callAssistantMcp(
   bearerToken: string,
@@ -85,7 +98,7 @@ export async function callAssistantMcp(
     if (local.payload?.error || !local.payload?.result) throw new Error(strings.toolFailed);
     return local.payload.result;
   }
-  const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
+  const url = getAssistantMcpEndpointUrl();
   const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const response = await fetch(url, {
@@ -101,12 +114,36 @@ export async function callAssistantMcp(
   return reply.result;
 }
 
-/** Reads the currently registered assistant provider hooks with safe fallback strings. */
+/**
+ * Authorizes and resolves the active assistant run for `(directory, session)` using
+ * the current `dispatchIdentity` AsyncLocalStorage context. Throws HTTP 403
+ * `ASSISTANT_SESSION_LOCKED` if an assistant-managed workspace/session is invoked
+ * outside an active dispatched run.
+ * Used by OpenCode/Codex assistant runtimes and Personal Agent tests.
+ */
+export function resolveActiveAssistantBinding(directory: string, session: string | null) {
+  if (!assistantWorkspace(directory) && !assistantSession(session)) return null;
+  const binding = findActiveAssistantBinding(directory, session, dispatchIdentity.getStore() ?? '');
+  if (!binding) {
+    throw new AppError('Open this conversation from Assistant.', {
+      statusCode: 403,
+      code: 'ASSISTANT_SESSION_LOCKED',
+    });
+  }
+  return binding;
+}
+
+/** Reads the currently registered assistant provider hooks with safe fallback strings. Used by Codex/OpenCode assistant hosts and provider runtime. */
 export function getAssistantProviderHooks() {
   return {
     runChat: registeredHooks.runChat,
     instructions: registeredHooks.instructions ?? (() => ''),
     backgroundReportInstructions: registeredHooks.backgroundReportInstructions ?? (async () => ''),
     strings: (owner?: number): AssistantHostStrings => registeredHooks.strings?.(owner) ?? DEFAULT_STRINGS,
+    requiredTools: (task: string): readonly string[] =>
+      registeredHooks.requiredTools?.(task)
+      ?? (task
+        ? ['notify_user', 'ask_user', 'deliver_result']
+        : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task']),
   };
 }

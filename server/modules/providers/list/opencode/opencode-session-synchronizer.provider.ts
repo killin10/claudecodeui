@@ -1,4 +1,3 @@
-import fsSync from 'node:fs';
 import path from 'node:path';
 
 import type Database from 'better-sqlite3';
@@ -8,7 +7,6 @@ import { withOpenCodeDb } from '@/modules/providers/list/opencode/opencode-db.pr
 import { sessionsDb } from '@/modules/database/index.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 import {
-  getOpenCodeDatabasePath,
   normalizeProviderTimestamp,
   normalizeSessionName,
   readJsonRecord,

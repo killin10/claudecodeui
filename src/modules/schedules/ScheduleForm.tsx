@@ -1,11 +1,17 @@
 import { ChevronDown } from 'lucide-react';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
-import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
-import type { LLMProvider, ProviderModelOption, Schedule, ScheduleTargetSession } from '@/shared/types';
+import { getCachedCapabilities, loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
+import type {
+  LLMProvider,
+  ProviderCapabilitiesMap,
+  ProviderModelOption,
+  Schedule,
+  ScheduleTargetSession,
+} from '@/shared/types';
 import { cn, createClientToken } from '@/shared/utils';
 import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Input, Pill, PillBar } from '@/shared/ui';
 import { ScheduleCronHelper } from '@/modules/schedules/ScheduleCronHelper';
@@ -114,6 +120,30 @@ export function ScheduleForm({
   const [modelCatalog, setModelCatalog] = useState<{ provider: LLMProvider; options: ProviderModelOption[] } | null>(null);
   // Permission modes tagged by provider so switching sessions never applies another provider's allowlist.
   const [allowedModes, setAllowedModes] = useState<{ provider: LLMProvider; modes: Set<string> } | null>(null);
+  const previousProviderRef = useRef<LLMProvider | undefined>(undefined);
+  const capabilitiesRef = useRef<ProviderCapabilitiesMap | null>(null);
+  const pendingPermissionValidationRef = useRef<LLMProvider | null>(null);
+
+  const handleSessionChange = useCallback((nextSession: ScheduleTargetSession | null) => {
+    const nextProvider = nextSession?.provider as LLMProvider | undefined;
+    const previousProvider = previousProviderRef.current;
+    if (previousProvider && nextProvider && nextProvider !== previousProvider) {
+      setModel('');
+      const capabilities = capabilitiesRef.current ?? getCachedCapabilities();
+      const modes = capabilities?.[nextProvider]?.permissionModes;
+      if (modes) {
+        const supported = new Set(modes.map((value) => PERMISSION_MODE_ALIASES[value] ?? value));
+        setPermissionMode((current) => (current && !supported.has(current) ? '' : current));
+        pendingPermissionValidationRef.current = null;
+      } else {
+        pendingPermissionValidationRef.current = nextProvider;
+      }
+    }
+    if (nextProvider) {
+      previousProviderRef.current = nextProvider;
+    }
+    setSession(nextSession);
+  }, []);
 
   const timeZones = useMemo(() => listTimeZones(timezone, task?.timezone ?? ''), [task?.timezone, timezone]);
   const runAtIso = mode === 'once' ? zonedInputValueToIso(runAtLocal, timezone) : null;
@@ -136,12 +166,20 @@ export function ScheduleForm({
       });
     void loadCapabilities().then((capabilities) => {
       if (cancelled) return;
+      capabilitiesRef.current = capabilities;
       const modes = capabilities[provider]?.permissionModes;
-      setAllowedModes(
-        modes
-          ? { provider, modes: new Set(modes.map((value) => PERMISSION_MODE_ALIASES[value] ?? value)) }
-          : null,
-      );
+      const supported = modes
+        ? new Set(modes.map((value) => PERMISSION_MODE_ALIASES[value] ?? value))
+        : null;
+      setAllowedModes(supported ? { provider, modes: supported } : null);
+      if (pendingPermissionValidationRef.current === provider) {
+        pendingPermissionValidationRef.current = null;
+        if (supported) {
+          setPermissionMode((current) => (current && !supported.has(current) ? '' : current));
+        } else {
+          setPermissionMode('');
+        }
+      }
     });
     return () => {
       cancelled = true;
@@ -225,7 +263,7 @@ export function ScheduleForm({
           <ScheduleSessionPicker
             initialId={task?.sessionId ?? initialSessionId}
             disabled={Boolean(task)}
-            onChange={setSession}
+            onChange={handleSessionChange}
           />
         </Field>
 
@@ -308,7 +346,6 @@ export function ScheduleForm({
 
           {(mode === 'cron' || runAtIso) ? (
             <SchedulePreview
-              key={JSON.stringify([mode, mode === 'cron' ? cron : runAtIso, timezone])}
               cron={mode === 'cron' ? cron : null}
               runAt={runAtIso}
               timezone={timezone}

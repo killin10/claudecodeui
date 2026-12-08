@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { createProviderModelsService } from '@/modules/providers/services/provider-models.service.js';
 import type {
   CustomProviderModelInput,
@@ -150,6 +151,7 @@ const createTestService = (options: {
     settings,
     resolveProvider: (provider) => ({
       models: {
+        catalogPolicy: providerRegistry.resolveProvider(provider).models.catalogPolicy,
         getSupportedModels: async (workspacePath) => {
           options.onCatalogRead?.(provider, workspacePath);
           return createModels(options.defaultModel?.(workspacePath) ?? `${provider}-default`);
@@ -182,7 +184,8 @@ test('native discovery retains one editable custom label and native variants', a
   });
   const service = createProviderModelsService({
     catalog, sessions: createSessionStore(), settings: createSettingsStore(),
-    resolveProvider: () => ({ models: {
+    resolveProvider: (provider) => ({ models: {
+      catalogPolicy: providerRegistry.resolveProvider(provider).models.catalogPolicy,
       getSupportedModels: async () => ({ DEFAULT: 'gateway/model', OPTIONS: [{
         value: 'gateway/model', label: 'Native label', effort: { values: [{ value: 'deep' }] },
       }] }),

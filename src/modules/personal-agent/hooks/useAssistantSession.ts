@@ -3,9 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
 import { createClientToken } from '@/shared/utils';
-import type { ContextType } from 'react';
-import type { AssistantExecutionContext } from '@/modules/personal-agent/context/AssistantExecutionContext';
-import type { AssistantWorkspaceSelection, Project, ServerEvent } from '@/shared/types';
+import type { AssistantWorkspaceSelection, ChatExecutionOverride, Project, ServerEvent } from '@/shared/types';
 import type { AgentExecution } from '@shared/personal-agent';
 
 type OpenedSession = {
@@ -15,7 +13,7 @@ type OpenedSession = {
   details: { project: Project | null; summary: string; createdAt: string | null; lastActivity: string | null };
 };
 
-/** Supplies the workspace with the assistant binding without replacing the active tab URL. */
+/** Used by project-workspace/ProjectWorkspaceRoute to supply the assistant session binding without replacing the active tab URL. */
 export function useAssistantSession(open: boolean, subscribe: (listener: (event: ServerEvent) => void) => () => void) {
   const { t } = useTranslation('common');
   // Keep the last id mounted while another tab is open. Recheck it before enabling input
@@ -25,33 +23,51 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     selection?: AssistantWorkspaceSelection;
     ready: boolean;
     error: string;
-    execution?: ContextType<typeof AssistantExecutionContext>;
+    execution?: ChatExecutionOverride;
   }>({ id: '', ready: false, error: '' });
+  // Monotonic trigger incremented on manual retry, focus, or settings-change events to re-open the binding.
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   // A menu pick must finish saving before the workspace accepts the next message.
   const savingDefaults = useRef(false);
-  const updateDefaults = useCallback<NonNullable<ContextType<typeof AssistantExecutionContext>>['updateDefaults']>(async patch => {
+  // Retains one idempotency token per logical execution-defaults patch across retries until inputs change or saving succeeds.
+  const pendingDefaultsTokenRef = useRef<{ key: string; token: string } | null>(null);
+
+  const updateDefaults = useCallback<ChatExecutionOverride['updateDefaults']>(async (patch) => {
     if (savingDefaults.current) return;
     savingDefaults.current = true;
-    setBinding(previous => ({ ...previous, ready: false, error: '' }));
+    setBinding((previous) => ({ ...previous, ready: false, error: '' }));
+    const patchKey = JSON.stringify({
+      model: patch.model,
+      effort: patch.effort,
+      permissionMode: patch.permissionMode,
+    });
+    if (pendingDefaultsTokenRef.current?.key !== patchKey) {
+      pendingDefaultsTokenRef.current = { key: patchKey, token: createClientToken() };
+    }
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);
     try {
       await readApiJson(
         await api.personalAgent.saveSettings(
-          { ...patch, requestId: createClientToken() },
+          { ...patch, requestId: pendingDefaultsTokenRef.current.token },
           { signal: controller.signal },
         ),
       );
+      pendingDefaultsTokenRef.current = null;
       retry();
     } catch (cause) {
-      setBinding(previous => ({ ...previous, ready: false, error: controller.signal.aborted ? t('messages.networkError') : (cause as Error).message }));
+      setBinding((previous) => ({
+        ...previous,
+        ready: false,
+        error: controller.signal.aborted ? t('messages.networkError') : (cause as Error).message,
+      }));
     } finally {
       window.clearTimeout(timeout);
       savingDefaults.current = false;
     }
   }, [retry, t]);
+
   useEffect(() => {
     if (!open) {
       setBinding((previous) =>
@@ -67,7 +83,7 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     const timeout = window.setTimeout(() => controller.abort(), 30000);
     void api.personalAgent.openSession({ signal: controller.signal })
       .then((response) => readApiJson<OpenedSession>(response))
-      .then(({ sessionId, execution, details }) => {
+      .then(({ sessionId, execution, initialTitle, details }) => {
         if (!current || savingDefaults.current) return;
         const project = details?.project;
         if (!project?.projectId) throw new Error(t('messages.notFound'));
@@ -90,14 +106,15 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
             previous.execution?.provider === execution.provider &&
             previous.execution?.model === execution.model &&
             previous.execution?.effort === execution.effort &&
-            previous.execution?.permissionMode === execution.permissionMode
+            previous.execution?.permissionMode === execution.permissionMode &&
+            previous.execution?.initialTitle === initialTitle
           ) {
             return previous;
           }
           return {
             id: sessionId,
             selection: { project, session },
-            execution: { ...execution, updateDefaults },
+            execution: { ...execution, initialTitle, updateDefaults },
             ready: true,
             error: '',
           };
@@ -117,6 +134,7 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
       window.clearTimeout(timeout);
     };
   }, [open, attempt, t, updateDefaults]);
+
   useEffect(() => {
     if (!open) return;
     const unsubscribe = subscribe((event) => {
@@ -128,5 +146,6 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
       window.removeEventListener('focus', retry);
     };
   }, [open, retry, subscribe]);
+
   return { ...binding, retry };
 }

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import ProviderCliVersion from '@/modules/settings/tabs/agents-settings/sections/content/ProviderCliVersion';
 import { OpenCodeAvailability } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodeAvailability';
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { Badge, Button, LLMProviderLogo } from '@/shared/ui';
 import type { AgentProvider, AgentSettingsProject, ProviderAuthStatus, ProviderAuthSubscriptionOverride } from '@/shared/types';
 
@@ -25,7 +26,7 @@ type AgentVisualConfig = {
 
 const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
   antigravity: {
-    name: 'Antigravity',
+    name: PROVIDER_DISPLAY_NAMES.antigravity,
     bgClass: 'bg-muted/50',
     borderClass: 'border-border',
     textClass: 'text-foreground',
@@ -33,7 +34,7 @@ const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
     buttonClass: 'bg-blue-600 hover:bg-blue-700',
   },
   claude: {
-    name: 'Claude',
+    name: PROVIDER_DISPLAY_NAMES.claude,
     bgClass: 'bg-blue-50 dark:bg-blue-900/20',
     borderClass: 'border-blue-200 dark:border-blue-800',
     textClass: 'text-blue-900 dark:text-blue-100',
@@ -41,7 +42,7 @@ const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
     buttonClass: 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800',
   },
   cursor: {
-    name: 'Cursor',
+    name: PROVIDER_DISPLAY_NAMES.cursor,
     bgClass: 'bg-purple-50 dark:bg-purple-900/20',
     borderClass: 'border-purple-200 dark:border-purple-800',
     textClass: 'text-purple-900 dark:text-purple-100',
@@ -49,7 +50,7 @@ const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
     buttonClass: 'bg-purple-600 hover:bg-purple-700 active:bg-purple-800',
   },
   codex: {
-    name: 'Codex',
+    name: PROVIDER_DISPLAY_NAMES.codex,
     bgClass: 'bg-muted/50',
     borderClass: 'border-gray-300 dark:border-gray-600',
     textClass: 'text-gray-900 dark:text-gray-100',
@@ -57,7 +58,7 @@ const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
     buttonClass: 'bg-gray-800 hover:bg-gray-900 active:bg-gray-950 dark:bg-gray-700 dark:hover:bg-gray-600 dark:active:bg-gray-500',
   },
   opencode: {
-    name: 'OpenCode',
+    name: PROVIDER_DISPLAY_NAMES.opencode,
     description: 'OpenCode CLI assistant',
     bgClass: 'bg-zinc-50 dark:bg-zinc-900/20',
     borderClass: 'border-zinc-200 dark:border-zinc-700',

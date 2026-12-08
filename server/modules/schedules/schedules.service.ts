@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  assistantSession,
   getConnection,
   schedulesDb,
   sessionsDb,
-  sessionControlDb,
 } from '@/modules/database/index.js';
-import { runWithReceipt, sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
+import { peekReceipt, runWithReceipt, sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients, chatRunRegistry } from '@/modules/websocket/index.js';
 import type { Schedule, ScheduleRun } from '@/shared/types.js';
 import {
@@ -49,7 +49,7 @@ function owned(userId: number, id: string, includeDeleted = false): Schedule {
 }
 function activeSession(userId: number, id: string) {
   const session = sessionsDb.getSessionById(id);
-  if (!session || session.isArchived || !sessionsDb.canAccessSession(id, userId))
+  if (!session || session.isArchived || !sessionsDb.canAccessSession(id, userId) || assistantSession(id))
     invalid('Target session is missing or archived.', 'SESSION_UNAVAILABLE', 409);
   if (chatRunRegistry.isMutationReserved(id))
     invalid('Target session is being modified.', 'SESSION_BUSY', 409);
@@ -68,6 +68,13 @@ function revision(input: unknown, task: Schedule) {
   if (!Number.isSafeInteger(input) || input !== task.revision)
     invalid('Schedule changed; reload and retry with its revision.', 'REVISION_CONFLICT', 409);
 }
+function validateScheduleReplay(result: unknown) {
+  const record = result as { scheduleId: string; deleted?: boolean };
+  const current = schedulesDb.get(record.scheduleId);
+  if (record.deleted || !current || current.deleted)
+    invalid('Schedule or session was deleted.', 'RESOURCE_DELETED', 410);
+}
+
 function receipt<T>(
   userId: number,
   operation: string,
@@ -82,12 +89,7 @@ function receipt<T>(
     input,
     execute: perform,
     transactional: false,
-    validateReplay(result) {
-      const record = result as { scheduleId: string; deleted?: boolean };
-      const current = schedulesDb.get(record.scheduleId);
-      if (record.deleted || !current || current.deleted)
-        invalid('Schedule or session was deleted.', 'RESOURCE_DELETED', 410);
-    },
+    validateReplay: validateScheduleReplay,
   });
 }
 function record(
@@ -172,13 +174,15 @@ export const schedulesService = {
     const definition = scheduleDefinition(data);
     const request = { ...definition, enabled };
     // Retry receipts before probing the target: an acknowledged create remains acknowledged after it runs.
-    if (
-      typeof clientToken === 'string' &&
-      sessionControlDb.receipt(userId, 'schedule.create', clientToken)
-    ) {
-      return receipt<Schedule>(userId, 'schedule.create', clientToken, request, () =>
-        invalid('Missing receipt.'),
-      );
+    const replayed = peekReceipt<Schedule>({
+      userId,
+      operation: 'schedule.create',
+      token: clientToken,
+      input: request,
+      validateReplay: validateScheduleReplay,
+    });
+    if (replayed) {
+      return replayed;
     }
     await sessionControlService.validateOverrides(
       userId,
@@ -347,7 +351,7 @@ function dispatchOne(id: string, now: Date): { dispatched: number; changed: bool
     return { dispatched: 0, changed: false };
   if (chatRunRegistry.isMutationReserved(task.sessionId)) return { dispatched: 0, changed: false };
   const session = sessionsDb.getSessionById(task.sessionId);
-  if (!session || session.isArchived || !sessionsDb.canAccessSession(task.sessionId, task.userId)) {
+  if (!session || session.isArchived || !sessionsDb.canAccessSession(task.sessionId, task.userId) || assistantSession(task.sessionId)) {
     save(task, { enabled: false, nextRunAt: null }, now);
     return { dispatched: 0, changed: true };
   }
@@ -381,4 +385,27 @@ function dispatchOne(id: string, now: Date): { dispatched: number; changed: bool
   const nextRunAt = nextScheduleTime(task, now);
   save(task, { nextRunAt, enabled: Boolean(nextRunAt) }, now);
   return { dispatched: 1, changed: true };
+}
+
+let scheduleDispatcherTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Server startup owns the timer; scheduling only enqueues, so model execution cannot block it. */
+export function startScheduleDispatcher() {
+  if (scheduleDispatcherTimer) return;
+  const poll = () => {
+    try {
+      dispatchSchedules();
+    } catch (error) {
+      console.error('[Schedules] Poll failed', error);
+    }
+  };
+  scheduleDispatcherTimer = setInterval(poll, 5000);
+  scheduleDispatcherTimer.unref();
+  poll();
+}
+
+/** Server shutdown releases the timer; persisted triggers survive restart. */
+export function closeScheduleDispatcher() {
+  clearInterval(scheduleDispatcherTimer);
+  scheduleDispatcherTimer = undefined;
 }

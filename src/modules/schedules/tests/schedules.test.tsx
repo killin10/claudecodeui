@@ -4,9 +4,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { api } from '@/shared/api';
+import * as providerCapabilities from '@/shared/hooks/useProviderCapabilities';
 import type { Schedule, ScheduleRun } from '@/shared/types';
 import { ScheduleForm } from '@/modules/schedules/ScheduleForm';
 import { ScheduleHistory } from '@/modules/schedules/ScheduleHistory';
+import { ScheduleLink } from '@/modules/schedules/ScheduleNavigation';
 import { ScheduleSessionPicker } from '@/modules/schedules/ScheduleSessionPicker';
 import { SchedulesPage } from '@/modules/schedules/SchedulesPage';
 
@@ -571,4 +573,74 @@ test('the cron helper only writes the cron field, and reads back rules it can sh
   // Switching back starts from the last rule the helper could show (07:00), not an older one.
   fireEvent.change(frequency, { target: { value: 'daily' } });
   expect(cronField()).toBe('0 7 * * *');
+});
+
+test('switching target session across providers clears incompatible model and unsupported permission mode', async () => {
+  vi.spyOn(providerCapabilities, 'loadCapabilities').mockResolvedValue({
+    claude: {
+      provider: 'claude',
+      permissionModes: ['default', 'acceptEdits', 'plan'],
+      defaultPermissionMode: 'default',
+      supportsImages: true,
+      supportsFiles: true,
+      supportsAbort: true,
+      supportsPermissionRequests: true,
+      supportsTokenUsage: true,
+    },
+    codex: {
+      provider: 'codex',
+      permissionModes: ['default', 'bypassPermissions'],
+      defaultPermissionMode: 'default',
+      supportsImages: true,
+      supportsFiles: true,
+      supportsAbort: true,
+      supportsPermissionRequests: true,
+      supportsTokenUsage: true,
+    },
+  });
+  vi.spyOn(api.providers, 'models').mockImplementation(async (provider) =>
+    json({
+      data: {
+        models: {
+          OPTIONS:
+            provider === 'claude'
+              ? [{ value: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5' }]
+              : [{ value: 'gpt-5-codex', label: 'GPT-5 Codex' }],
+        },
+      },
+    }),
+  );
+  const claudeSession = { sessionId: 's-claude', title: 'Claude Session', provider: 'claude', projectPath: '/repo' };
+  const codexSession = { sessionId: 's-codex', title: 'Codex Session', provider: 'codex', projectPath: '/repo' };
+  vi.mocked(api.schedules.session).mockResolvedValue(json(claudeSession));
+  vi.mocked(api.schedules.sessions).mockResolvedValue(json({ items: [claudeSession, codexSession], nextToken: null }));
+
+  render(<ScheduleForm task={null} initialSessionId="s-claude" onSaved={() => {}} onClose={() => {}} />);
+  await screen.findByText('Claude Session');
+  fireEvent.click(screen.getByRole('button', { name: 'schedules.overrides' }));
+
+  await waitFor(() => expect(screen.getByRole('option', { name: 'Claude Sonnet 4.5' })).toBeTruthy());
+  fireEvent.change(screen.getByLabelText('schedules.model'), { target: { value: 'claude-sonnet-4-5' } });
+  fireEvent.change(screen.getByLabelText('schedules.permission'), { target: { value: 'accept-edits' } });
+  expect((screen.getByLabelText('schedules.model') as HTMLSelectElement).value).toBe('claude-sonnet-4-5');
+  expect((screen.getByLabelText('schedules.permission') as HTMLSelectElement).value).toBe('accept-edits');
+
+  // Switch to a Codex session (different provider): model clears and unsupported accept-edits resets.
+  fireEvent.click(screen.getByRole('combobox', { name: 'schedules.session' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Codex Session/ }));
+
+  await waitFor(() => expect((screen.getByLabelText('schedules.model') as HTMLSelectElement).value).toBe(''));
+  await waitFor(() => expect((screen.getByLabelText('schedules.permission') as HTMLSelectElement).value).toBe(''));
+});
+
+test('ScheduleLink forwards aria-label separately from title', () => {
+  render(
+    <MemoryRouter>
+      <ScheduleLink title="Schedules tooltip" aria-label="Open schedules">
+        Icon
+      </ScheduleLink>
+    </MemoryRouter>,
+  );
+  const link = screen.getByRole('link', { name: 'Open schedules' });
+  expect(link.getAttribute('title')).toBe('Schedules tooltip');
 });

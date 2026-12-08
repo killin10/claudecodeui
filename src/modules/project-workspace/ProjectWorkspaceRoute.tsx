@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { useMatch, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 
 import { useAssistantSession } from '@/modules/personal-agent';
 import { PaletteOpsProvider } from '@/modules/command-palette';
@@ -11,6 +11,7 @@ import {
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
 import { useVisualViewportKeyboardOffset } from '@/modules/project-workspace/hooks/useVisualViewportKeyboardOffset';
+import { useWorkspaceRouteMode } from '@/modules/project-workspace/hooks/useWorkspaceRouteMode';
 import ProjectWorkspaceShell from '@/modules/project-workspace/ProjectWorkspaceShell';
 
 const MemoizedProjectWorkspaceRouteContent = memo(ProjectWorkspaceRouteContent);
@@ -28,13 +29,11 @@ export default function ProjectWorkspaceRoute() {
 
 function ProjectWorkspaceRouteContent() {
   const navigate = useNavigate();
-  const isSchedules = Boolean(useMatch('/schedules'));
-  const isAssistant = Boolean(useMatch('/assistant/*'));
-  const conversation = Boolean(useMatch('/assistant'));
+  const { isSchedules, isAssistant, isAssistantConversation } = useWorkspaceRouteMode();
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage, subscribe } = useWebSocket();
-  const assistant = useAssistantSession(conversation, subscribe);
+  const assistant = useAssistantSession(isAssistantConversation, subscribe);
   const { isSessionProcessing } = useSessionProtectionActions();
 
   useVisualViewportKeyboardOffset();
@@ -43,7 +42,7 @@ function ProjectWorkspaceRouteContent() {
     <ProjectsStateProvider
       sessionId={isAssistant ? assistant.id || undefined : sessionId}
       assistantSelection={isAssistant ? assistant.selection : undefined}
-      isSessionViewVisible={conversation || (!isSchedules && !isAssistant)}
+      isSessionViewVisible={isAssistantConversation || (!isSchedules && !isAssistant)}
       navigate={navigate}
       subscribe={subscribe}
       isMobile={isMobile}

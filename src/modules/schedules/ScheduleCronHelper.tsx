@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import type { CronHelperFrequency, CronHelperState } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import {
   buildCron,
   DEFAULT_CRON_HELPER,
   parseCron,
-  type CronHelperFrequency,
-  type CronHelperState,
 } from '@/modules/schedules/utils/scheduleTiming';
 
 const FREQUENCIES: CronHelperFrequency[] = ['daily', 'weekdays', 'weekly', 'monthly', 'hourly'];

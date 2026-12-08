@@ -5,16 +5,16 @@ import { api, readApiJson } from '@/shared/api';
 import { MCP_PROVIDER_NAMES } from '@/shared/constants';
 import type {
   AggregatedMcpServer,
+  McpCapabilitiesByProvider,
   McpProject,
   McpProvider,
   McpScope,
   SaveMcpServerPayload,
 } from '@/shared/types';
-import type { McpCapabilitiesByProvider } from '@/modules/mcp/hooks/useMcpCapabilities';
 import { formatProviderRejection, getErrorMessage, getProjectPath, getProviderRejection } from '@/modules/mcp/utils/mcpFormatting';
 
 /** Which half of the MCP page is shown: servers in every provider's user config, or one project's project and local configs. */
-export type McpViewScope = 'user' | 'project';
+type McpViewScope = 'user' | 'project';
 
 type AggregatedResponse = {
   data: { scopes: Record<McpScope, AggregatedMcpServer[]> };

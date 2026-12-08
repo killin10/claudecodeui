@@ -73,11 +73,46 @@ async function readSources(directory: string, startServer: typeof startOpenCodeS
   }
 }
 
-async function saveRules(input: unknown) {
+type ParsedSaveRulesInput = {
+  rules: PermissionRule[];
+  revision: unknown;
+};
+
+type ParsedSavedApprovalChangeInput = {
+  id: string;
+  expected: PermissionRule;
+  rule: PermissionRule | null;
+  directory: string;
+};
+
+/** Parses and validates the PUT `/opencode/settings-permissions` request payload. Used by `provider-extensions.routes.ts`. */
+export function parseOpenCodePermissionsSaveInput(input: unknown): ParsedSaveRulesInput {
   const body = readObjectRecord(input);
-  const rules = readRules(body?.rules);
+  return {
+    rules: readRules(body?.rules),
+    revision: body?.revision,
+  };
+}
+
+/** Parses and validates the PUT `/opencode/settings-permissions/saved` request payload. Used by `provider-extensions.routes.ts`. */
+export function parseOpenCodeSavedApprovalChangeInput(input: unknown): ParsedSavedApprovalChangeInput {
+  const body = readObjectRecord(input);
+  if (!body || typeof body.id !== 'string' || !body.id || body.id.length > 256
+    || (body.operation !== 'update' && body.operation !== 'remove')
+    || (body.workspacePath !== undefined && typeof body.workspacePath !== 'string')) {
+    throw invalid('Expected a saved approval id, operation and optional directory.');
+  }
+  const expected = readRules([{ ...readObjectRecord(body.expected), effect: 'allow' }])[0];
+  const rule = body.operation === 'update' ? readRules([{ ...readObjectRecord(body.rule), effect: 'allow' }])[0] : null;
+  const directory = body.workspacePath ? path.resolve(body.workspacePath) : os.homedir();
+  return { id: body.id, expected, rule, directory };
+}
+
+async function saveRules(input: ParsedSaveRulesInput | unknown) {
+  const parsed = isParsedSaveInput(input) ? input : parseOpenCodePermissionsSaveInput(input);
+  const { rules, revision } = parsed;
   const file = await readEditable();
-  if (body?.revision !== file.revision) {
+  if (revision !== file.revision) {
     throw new AppError('OpenCode config changed. Reload before saving again.', { code: 'OPENCODE_CONFIG_CONFLICT', statusCode: 409 });
   }
   const original = file.text.trim() ? file.text : '{}\n';
@@ -98,21 +133,20 @@ async function saveRules(input: unknown) {
   return { path: file.path, rules, revision: createHash('sha256').update(file.path).update('\0').update(updated).digest('hex') };
 }
 
-function readSavedChange(input: unknown) {
-  const body = readObjectRecord(input);
-  if (!body || typeof body.id !== 'string' || !body.id || body.id.length > 256
-    || (body.operation !== 'update' && body.operation !== 'remove')
-    || (body.workspacePath !== undefined && typeof body.workspacePath !== 'string')) {
-    throw invalid('Expected a saved approval id, operation and optional directory.');
-  }
-  const expected = readRules([{ ...readObjectRecord(body.expected), effect: 'allow' }])[0];
-  const rule = body.operation === 'update' ? readRules([{ ...readObjectRecord(body.rule), effect: 'allow' }])[0] : null;
-  const directory = body.workspacePath ? path.resolve(body.workspacePath) : os.homedir();
-  return { id: body.id, expected, rule, directory };
+function isParsedSaveInput(value: unknown): value is ParsedSaveRulesInput {
+  const rec = readObjectRecord(value);
+  return Boolean(rec && Array.isArray(rec.rules) && 'revision' in rec);
 }
 
-async function changeSaved(input: unknown, startServer: typeof startOpenCodeServer) {
-  const { id, expected, rule, directory } = readSavedChange(input);
+function isParsedSavedChangeInput(value: unknown): value is ParsedSavedApprovalChangeInput {
+  const rec = readObjectRecord(value);
+  return Boolean(rec && typeof rec.id === 'string' && typeof rec.directory === 'string' && rec.expected && 'rule' in rec);
+}
+
+async function changeSaved(input: ParsedSavedApprovalChangeInput | unknown, startServer: typeof startOpenCodeServer) {
+  const { id, expected, rule, directory } = isParsedSavedChangeInput(input)
+    ? input
+    : parseOpenCodeSavedApprovalChangeInput(input);
   const signal = AbortSignal.timeout(60_000);
   const { client, server } = await startServer(signal);
   try {

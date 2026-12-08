@@ -12,7 +12,6 @@ import type {
 } from '@/shared/types.js';
 import {
   buildDefaultProviderCurrentActiveModel,
-  getOpenCodeDatabasePath,
   readObjectRecord,
   readOptionalString,
 } from '@/shared/utils.js';
@@ -98,6 +97,11 @@ const parseOpenCodeSessionModelValue = (rawModel: unknown): ProviderCurrentActiv
 
 /** Provider registry model adapter for OpenCode native project models and session metadata. */
 export class OpenCodeProviderModels implements IProviderModels {
+  readonly catalogPolicy = {
+    usesNativeOptions: true,
+    directoryScopedFallback: true,
+    readNativeEffort: true,
+  } as const;
   // Successful catalogs are bounded and isolated by project; failed refreshes propagate.
   private readonly catalogs = new Map<string, { value: ProviderModelsDefinition; windows: Record<string, number>; expiresAt: number }>();
   private readonly pending = new Map<string, Promise<ProviderModelsDefinition>>();

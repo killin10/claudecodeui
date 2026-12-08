@@ -11,10 +11,10 @@ import type {
 } from '@/shared/index.js';
 
 /** Raw task event row before service-layer attachment of artifact paths and output files. */
-export type PersonalAgentTaskEventRow = Omit<AgentTaskEvent, 'artifacts' | 'files'>;
+type PersonalAgentTaskEventRow = Omit<AgentTaskEvent, 'artifacts' | 'files'>;
 
 /** Raw artifact row returned for batch attachment onto task events. */
-export type PersonalAgentEventArtifactRow = {
+type PersonalAgentEventArtifactRow = {
   id: string;
   task: string;
   run: string;
@@ -24,7 +24,7 @@ export type PersonalAgentEventArtifactRow = {
 };
 
 /** Raw output file row returned for batch attachment onto task events. */
-export type PersonalAgentEventFileRow = {
+type PersonalAgentEventFileRow = {
   task: string;
   run: string;
   path: string;

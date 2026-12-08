@@ -1,9 +1,8 @@
-import path from 'node:path';
-
 import { personalAgentDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { AgentRun, AgentTaskEvent } from '@/shared/index.js';
 
+import { assistantArtifactPath } from './agent-workspace.js';
 import { afterCommit } from './agent.service.js';
 
 /** Worker and scoped task tools append to the owner's durable conversation. Used by `agent-mcp.ts` and `agent-results.ts`. */
@@ -31,7 +30,7 @@ export function taskEvents(owner: number, after: number): AgentTaskEvent[] {
       id: artifact.id,
       title: artifact.title,
       path: artifact.baseDirectory
-        ? path.join(artifact.baseDirectory, '.cloudcli-assistant', 'artifacts', artifact.task, `${artifact.version}.md`)
+        ? assistantArtifactPath(artifact.baseDirectory, artifact.task, artifact.version)
         : undefined,
     });
     artifactsByRun.set(key, list);

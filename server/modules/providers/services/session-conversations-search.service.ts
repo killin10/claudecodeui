@@ -1130,8 +1130,11 @@ async function parseDatabaseSessionMatches(
   runtime: SearchRuntime,
 ): Promise<SessionConversationResult | null> {
   const matches: SessionConversationMatch[] = [];
+  if (session.provider === 'antigravity' && runtime.userId == null) {
+    return null;
+  }
   const messages = session.provider === 'antigravity'
-    ? acpChatDb.searchMessages(session.session_id, runtime.userId!, runtime.isAborted)
+    ? acpChatDb.searchMessages(session.session_id, runtime.userId as number, runtime.isAborted)
     : readOpenCodeSearchMessages(session.provider_session_id!, runtime.isAborted);
   for await (const message of messages) {
     if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) break;

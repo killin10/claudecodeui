@@ -1,10 +1,14 @@
 import { execFile } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 
 import { AbstractProvider } from '@/modules/providers/shared/base/abstract.provider.js';
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
 import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { CodexForkProvider } from '@/modules/providers/list/codex/codex-fork.provider.js';
 import { CodexProviderModels } from '@/modules/providers/list/codex/codex-models.provider.js';
+import { fetchCodexPlanUsage } from '@/modules/providers/list/codex/codex-plan-usage.provider.js';
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
 import { CodexMcpProvider } from '@/modules/providers/list/codex/codex-mcp.provider.js';
 import { CodexSessionSynchronizer } from '@/modules/providers/list/codex/codex-session-synchronizer.provider.js';
@@ -33,6 +37,25 @@ export class CodexProvider extends AbstractProvider {
   readonly externalCliLiveness = {
     label: 'Codex',
     listBusySessions: listBusyCodexCliSessions,
+  };
+  readonly assistantLifecycle = {
+    async relocateThread(thread: string, directory: string): Promise<boolean> {
+      const connection = await codexAppServer.connect();
+      try {
+        const result = await connection.call('thread/resume', {
+          threadId: thread,
+          cwd: directory,
+          excludeTurns: true,
+        });
+        return result.thread?.id === thread && (result.cwd ?? result.thread.cwd) === directory;
+      } finally {
+        await connection.dispose();
+      }
+    },
+  };
+  readonly subscriptionUsage = {
+    provider: 'codex' as const,
+    fetch: () => fetchCodexPlanUsage(path.join(os.homedir(), '.codex', 'sessions')),
   };
 
   generateDraft({ prompt, cwd, model }: { prompt: string; cwd: string; model: string }): Promise<string> {

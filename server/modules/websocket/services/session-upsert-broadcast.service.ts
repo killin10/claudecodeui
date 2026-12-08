@@ -38,6 +38,7 @@ function sendPerRecipientCounts(
 
 async function buildSessionUpsertedRecord(
   sessionIdOrProviderSessionId: string,
+  options: { includeCounts?: boolean } = {},
 ): Promise<{ event: SessionUpsertedEvent; ownerUserId: number | null; projectPath: string | null } | null> {
   // Resolving by provider id first covers the watcher, which only ever sees
   // the id written in the transcript. For a row where the two ids are equal
@@ -61,11 +62,12 @@ async function buildSessionUpsertedRecord(
   if (!row || row.isArchived || (project && projectsDb.getProjectById(project.project_id)?.isArchived)) return null;
 
   const ownerUserId = isOwnerScopedProvider(row.provider) && row.user_id != null ? row.user_id : null;
+  const includeCounts = options.includeCounts ?? true;
 
   const event: SessionUpsertedEvent = {
     kind: 'session_upserted',
-    total: sessionsDb.getRecentSessionsPage(0, 0, ownerUserId).total,
-    projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, ownerUserId) : 0,
+    total: includeCounts ? sessionsDb.getRecentSessionsPage(0, 0, ownerUserId).total : 0,
+    projectTotal: includeCounts && projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, ownerUserId) : 0,
     sessionId: row.session_id,
     providerSessionId: row.provider_session_id ?? null,
     // The column is a plain TEXT and typed as `string` on the row, but only
@@ -111,12 +113,14 @@ async function buildSessionUpsertedEvent(
 /** Announces one session. Used by the chat run registry when a run reports its provider-native id. */
 export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: string, metadataOnly = false): Promise<void> {
   if (connectedClients.size === 0) return;
-  const record = await buildSessionUpsertedRecord(sessionIdOrProviderSessionId);
+  const record = await buildSessionUpsertedRecord(sessionIdOrProviderSessionId, { includeCounts: false });
   if (!record) return;
   const { event, ownerUserId, projectPath } = record;
   if (isOwnerScopedProvider(event.provider)) {
     if (ownerUserId != null) {
-      broadcastToConnectedClients(JSON.stringify({ ...event, metadataOnly }), ownerUserId);
+      const total = sessionsDb.getRecentSessionsPage(0, 0, ownerUserId).total;
+      const projectTotal = projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, ownerUserId) : 0;
+      broadcastToConnectedClients(JSON.stringify({ ...event, total, projectTotal, metadataOnly }), ownerUserId);
     }
     return;
   }
@@ -144,6 +148,7 @@ export { buildSessionUpsertedEvent };
 
 /** Used by session mutations to remove rows from connected sidebars (scoped to owner for private providers). */
 export function broadcastSessionRemoved(sessionId: string, projectPath: string | null, ownerUserId?: number | null): void {
+  if (assistantSession(sessionId)) return;
   const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
   if (ownerUserId !== undefined && ownerUserId !== null) {
     const payload = JSON.stringify({

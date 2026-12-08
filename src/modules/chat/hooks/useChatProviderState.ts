@@ -10,11 +10,12 @@ import {
   supportsLastPermissionModeFallback,
 } from '@/modules/chat/utils/providerPermissionPolicy';
 import { api } from '@/shared/api';
-import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, ProviderCapabilities, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
+import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
 import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
-import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
+import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
+import { getProviderModelStorageKey } from '@/shared/utils';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -60,8 +61,7 @@ const pickTargetFor = (session: ComposerSession | null, targetProvider: LLMProvi
 /** How long a session load waits for that session's selection saves before reading anyway. */
 const SESSION_SAVE_WAIT_MS = 10_000;
 
-/** localStorage key holding the user's default model for one provider. */
-const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
+const providerModelStorageKey = getProviderModelStorageKey;
 
 /**
  * Fallback permission-mode matrix used only until the backend capability
@@ -175,9 +175,6 @@ export function useChatProviderState({
   // render after navigation and saves a selection under the wrong one.
   const provider = selectedSession?.__provider ?? storedProvider;
   const permissionScope = `${provider}:${selectedProject?.projectId ?? ''}:${selectedSession?.id ?? `draft-${newSessionTrigger ?? ''}`}`;
-  if (explicitPermissionChoice && explicitPermissionChoice.scope !== permissionScope) {
-    setExplicitPermissionChoice(null);
-  }
   // Every provider's chosen model, not just the active one: switching provider
   // must restore the model that provider was last used with, and the catalogue
   // that validates them arrives asynchronously per provider.
@@ -196,15 +193,10 @@ export function useChatProviderState({
   });
 
   /**
-   * Backend-owned capability matrix keyed by provider. Drives the permission
-   * mode picker (and is the extension point for future per-provider UI
-   * differences) so the frontend stays free of hardcoded provider branching.
-   * Null until `/api/providers/capabilities` resolves; the static fallback
-   * map covers that window.
+   * Backend-owned capability matrix keyed by provider. Hydrates synchronously
+   * from the shared module cache once resolved.
    */
-  const [providerCapabilities, setProviderCapabilities] = useState<
-    Partial<Record<LLMProvider, ProviderCapabilities>> | null
-  >(null);
+  const providerCapabilities = useProviderCapabilities();
 
   const [providerModelCatalog, setProviderModelCatalog] = useState<
     Partial<Record<LLMProvider, ProviderModelsDefinition>>
@@ -287,21 +279,6 @@ export function useChatProviderState({
     refreshProviderModelsRef.current = loadProviderModels;
     void loadProviderModels();
   }, [loadProviderModels]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    void loadCapabilities().then((byProvider) => {
-      if (cancelled || Object.keys(byProvider).length === 0) {
-        return;
-      }
-      setProviderCapabilities(byProvider);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const getPermissionModesForProvider = useCallback((targetProvider: LLMProvider): PermissionMode[] => {
     const capabilityModes = providerCapabilities?.[targetProvider]?.permissionModes;
@@ -703,6 +680,7 @@ export function useChatProviderState({
   );
   const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, selectedSessionId ?? undefined);
   const hasExplicitScopeChoice = explicitPermissionChoice?.scope === permissionScope;
+  const scopedExplicitChoiceMode = hasExplicitScopeChoice ? explicitPermissionChoice.mode : undefined;
   const permissionModeExplicit = isPermissionModeExplicit({
     provider,
     hasExplicitScopeChoice,
@@ -722,7 +700,7 @@ export function useChatProviderState({
       selectedSessionId,
       validModes,
       hasExplicitScopeChoice,
-      explicitChoiceMode: explicitPermissionChoice?.mode,
+      explicitChoiceMode: scopedExplicitChoiceMode,
       sessionSavedMode,
       openCodeNativeAgent,
       projectPermissionMode: activeProjectSelection?.permissionMode,
@@ -731,7 +709,7 @@ export function useChatProviderState({
       defaultMode: getDefaultPermissionModeForProvider(provider),
     }));
   }, [
-    explicitPermissionChoice,
+    scopedExplicitChoiceMode,
     hasExplicitScopeChoice,
     openCodeNativeAgent,
     selectedSessionId,
@@ -753,7 +731,7 @@ export function useChatProviderState({
       return;
     }
     const trackedExplicitChoice = shouldTrackExplicitPermissionChoice(provider, Boolean(composerSessionRef.current));
-    const previousExplicitChoice = explicitPermissionChoice;
+    const previousExplicitChoice = hasExplicitScopeChoice ? explicitPermissionChoice : null;
     if (trackedExplicitChoice) {
       setExplicitPermissionChoice({ scope: permissionScope, mode: nextMode });
     }
@@ -837,7 +815,7 @@ export function useChatProviderState({
           if (permissionPickRef.current.get(target.sessionId) === pick) permissionPickRef.current.delete(target.sessionId);
         }),
     );
-  }, [assistant, clearProjectSelectionField, isComposerTarget, provider, trackSessionSave, permissionScope]);
+  }, [assistant, clearProjectSelectionField, explicitPermissionChoice, hasExplicitScopeChoice, isComposerTarget, provider, trackSessionSave, permissionScope]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(provider);
@@ -1246,8 +1224,8 @@ export function useChatProviderState({
     const result = await readModelMutationResponse(response);
     if (!applyProviderCatalog(targetProvider, result.models, requestId)) return;
 
-    // Removing an agy display name leaves the underlying native model and session intact.
-    if (targetProvider === 'antigravity') return;
+    // Removing a native-alias display name leaves the underlying native model and session intact.
+    if (providerCapabilities?.[targetProvider]?.nativeEffortLevelsOnly ?? targetProvider === 'antigravity') return;
 
     if (providerModels[targetProvider] === existing.value) {
       setStoredProviderModel(targetProvider, result.models.DEFAULT);

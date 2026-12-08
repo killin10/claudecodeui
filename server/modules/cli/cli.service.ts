@@ -10,6 +10,8 @@ import type {
 } from '@/shared/types.js';
 import { terminalTextStyles } from '@/shared/utils.js';
 
+import type { CliCommandFamilyName } from './cli-command-framework.js';
+
 type CliServiceDependencies = {
   applicationRoot: string;
   defaultDatabasePath: string;
@@ -19,11 +21,14 @@ type CliServiceDependencies = {
   fileSystem: CliFileSystem;
   output: CliOutput;
   sandboxService: SandboxCommandService;
+  runSessionCommand(argumentsList: string[], family: CliCommandFamilyName): Promise<number>;
   getLatestPackageVersion(): Promise<string>;
   updateGlobalPackage(): void;
   startServer(): Promise<void>;
   startBrowserUseMcp(): Promise<void>;
 };
+
+const SUBCOMMANDS_WITH_OWN_ARGS = new Set(['sandbox', 'session', 'schedule']);
 
 type ParsedCliArguments = {
   command: string;
@@ -53,11 +58,13 @@ function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
       parsedArguments.options.databasePath = argument.slice('--database-path='.length);
     } else if (argument === '--help' || argument === '-h') {
       parsedArguments.command = 'help';
+      break;
     } else if (argument === '--version' || argument === '-v') {
       parsedArguments.command = 'version';
+      break;
     } else if (!argument.startsWith('-')) {
       parsedArguments.command = argument;
-      if (argument === 'sandbox') {
+      if (SUBCOMMANDS_WITH_OWN_ARGS.has(argument)) {
         parsedArguments.remainingArguments = argumentsList.slice(argumentIndex + 1);
         break;
       }
@@ -172,11 +179,7 @@ Report Issues:
 `);
 }
 
-/**
- * Creates the top-level CLI command service used by the CLI composition root
- * and unit tests. Every filesystem, subprocess, environment, output, and
- * cross-module startup dependency is explicit and required.
- */
+// Consumed by cli.module.ts and CLI unit tests to create the top-level CLI command service with explicit dependencies.
 export function createCliService(dependencies: CliServiceDependencies): CliApplication {
   const checkForUpdates = async (silent = false): Promise<boolean> => {
     try {
@@ -237,6 +240,9 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
           return 0;
         case 'sandbox':
           return dependencies.sandboxService.execute(parsedArguments.remainingArguments);
+        case 'session':
+        case 'schedule':
+          return dependencies.runSessionCommand(parsedArguments.remainingArguments, parsedArguments.command);
         case 'browser-use-mcp':
           await dependencies.startBrowserUseMcp();
           return 0;

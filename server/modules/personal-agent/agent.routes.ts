@@ -54,22 +54,28 @@ export function agentRouter() {
   }));
   router.get('/settings', (req, res) => res.json(agentService.settings(owner(req))));
   router.post('/settings', asyncHandler(async (req, res) =>
-    res.json(await saveValidatedSettings(owner(req), req.path, plainBody(req)))));
+    res.json(await saveValidatedSettings(owner(req), plainBody(req)))));
   router.post('/session', asyncHandler(async (req, res) =>
     res.json(await openAssistantSessionWithDetails(owner(req)))));
-  router.get('/tasks', (req, res) =>
+  router.get('/tasks', (req, res) => {
+    const filters = {
+      query: typeof req.query.query === 'string' ? req.query.query : undefined,
+      status: typeof req.query.status === 'string' ? req.query.status : undefined,
+      since: typeof req.query.since === 'string' ? req.query.since : undefined,
+      until: typeof req.query.until === 'string' ? req.query.until : undefined,
+    };
     res.json(
       agentService.list(
         owner(req),
-        req.query,
+        filters,
         positive(req.query.offset, 0),
         positive(req.query.limit, 200, 200),
       ),
-    ),
-  );
+    );
+  });
   router.get('/tasks/:id', (req, res) => res.json(agentService.detail(owner(req), String(req.params.id))));
   router.post('/tasks/:id/commands', asyncHandler(async (req, res) =>
-    res.json(await executeTaskCommand(owner(req), String(req.params.id), req.path, plainBody(req)))));
+    res.json(await executeTaskCommand(owner(req), String(req.params.id), plainBody(req)))));
 
   router.use((error: unknown, req: express.Request, _res: express.Response, next: express.NextFunction) => {
     if (error instanceof AppError) {

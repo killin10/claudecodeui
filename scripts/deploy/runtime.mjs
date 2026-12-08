@@ -1,19 +1,26 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { assertOwned, exists, readConfig, resolveRelease, userBusEnvironment } from './layout.mjs';
+import { fileURLToPath } from 'node:url';
+import { assertOwned, exists, inspectCliLink, paths, readConfig, resolveRelease, writeFileAtomic } from './layout.mjs';
+import { sessionEnvironment } from './service-manager.mjs';
 
-const INSTALLED_RUNTIME_SCRIPTS = [
+export const INSTALLED_LAUNCHERS = [
+  ['cloudcli-service', 'cli.mjs'],
+  ['launch.sh', 'runtime.mjs'],
+  ['cloudcli', 'cloudcli.mjs'],
+];
+
+export const INSTALLED_RUNTIME_SCRIPTS = [
   'activation.mjs',
+  'background-submit.mjs',
   'cli.mjs',
   'cloudcli.mjs',
-  'launch.mjs',
   'launchd.mjs',
   'layout.mjs',
   'managed-service.mjs',
   'runtime.mjs',
   'service-health.mjs',
   'service-manager.mjs',
-  'systemd-unit.mjs',
   'systemd.mjs',
 ];
 
@@ -27,14 +34,14 @@ export async function installCommands(p, source) {
   const { runtime } = await readConfig(p);
   for (const name of INSTALLED_RUNTIME_SCRIPTS) {
     const destination = path.join(p.bin, name);
-    const temp = `${destination}.next`;
-    await fs.copyFile(path.join(source, name), temp);
-    await fs.rename(temp, destination);
+    await writeFileAtomic(destination, await fs.readFile(path.join(source, name)));
   }
-  for (const [name, script] of [['cloudcli-service', 'cli.mjs'], ['launch.sh', 'launch.mjs'], ['cloudcli', 'cloudcli.mjs']]) {
-    const temp = path.join(p.bin, `${name}.next`);
-    await fs.writeFile(temp, shellLauncher(runtime.node, path.join(p.bin, script), p.home), { mode: 0o700 });
-    await fs.rename(temp, path.join(p.bin, name));
+  for (const [name, script] of INSTALLED_LAUNCHERS) {
+    await writeFileAtomic(
+      path.join(p.bin, name),
+      shellLauncher(runtime.node, path.join(p.bin, script), p.home),
+      { mode: 0o700 },
+    );
   }
   await installCliLink(p);
 }
@@ -53,42 +60,50 @@ export async function launch(p) {
     throw new Error(`Node version mismatch: running ${process.version}, configured ${runtime.nodeVersion}, release ${metadata.nodeVersion}. Re-deploy with the selected runtime.`);
   }
   if (await fs.realpath(process.execPath) !== await fs.realpath(runtime.node)) throw new Error('Node executable does not match service.json');
+  const platformEnv = sessionEnvironment(p);
   const env = {
     HOME: p.home, PATH: runtime.path,
     USER: path.basename(p.home), LOGNAME: path.basename(p.home),
-    LANG: p.platform === 'linux' ? 'C.UTF-8' : 'en_US.UTF-8', TMPDIR: process.env.TMPDIR || '/tmp',
+    TMPDIR: process.env.TMPDIR || '/tmp',
     // Keep access to the login session's SSH agent, not arbitrary terminal secrets.
     ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}),
-    ...(p.platform === 'linux' ? linuxSessionEnvironment() : {}),
+    ...platformEnv,
     ...environment, HOST: host, SERVER_PORT: String(port), DATABASE_PATH: database,
   };
   // Do not permit server.env to move the process away from its configured user/runtime.
   env.HOME = p.home;
   env.PATH = runtime.path;
-  env.CLOUDCLI_BROWSER_USE_MCP_COMMAND = path.join(p.home, '.local/bin/cloudcli');
+  if (platformEnv.CLOUDCLI_MANAGED_SERVICE) {
+    env.CLOUDCLI_MANAGED_SERVICE = platformEnv.CLOUDCLI_MANAGED_SERVICE;
+  }
+  env.CLOUDCLI_BROWSER_USE_MCP_COMMAND = p.cliLink;
   process.chdir(release);
   process.execve(runtime.node, [runtime.node, path.join(release, 'dist-server/server/index.js')], env);
 }
 
-
 async function checkCliLink(p) {
-  const file = path.join(p.home, '.local/bin/cloudcli');
-  if (!await exists(file)) return;
-  const stat = await fs.lstat(file);
-  if (!stat.isSymbolicLink() || path.resolve(path.dirname(file), await fs.readlink(file)) !== path.join(p.bin, 'cloudcli')) {
-    throw new Error(`Refusing to overwrite existing command: ${file}`);
-  }
+  const link = await inspectCliLink(p);
+  if (link.exists && !link.owned) throw new Error(`Refusing to overwrite existing command: ${link.file}`);
+  return link;
 }
 
 async function installCliLink(p) {
-  await checkCliLink(p);
-  const directory = path.join(p.home, '.local/bin');
-  await fs.mkdir(directory, { recursive: true });
-  const file = path.join(directory, 'cloudcli');
-  if (!await exists(file)) await fs.symlink(path.join(p.bin, 'cloudcli'), file);
+  const link = await checkCliLink(p);
+  await fs.mkdir(path.dirname(link.file), { recursive: true });
+  if (!link.exists) await fs.symlink(link.target, link.file);
 }
 
-function linuxSessionEnvironment() {
-  const env = userBusEnvironment();
-  return { XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: env.DBUS_SESSION_BUS_ADDRESS };
+if (process.argv[1] && path.basename(process.argv[1]) === 'runtime.mjs') {
+  const [entry, self] = await Promise.all([
+    fs.realpath(process.argv[1]).catch(() => null),
+    fs.realpath(fileURLToPath(import.meta.url)).catch(() => null),
+  ]);
+  if (entry && entry === self) {
+    try {
+      await launch(paths(process.argv[2]));
+    } catch (error) {
+      console.error(`[cloudcli] ${error.message}`);
+      process.exitCode = 1;
+    }
+  }
 }

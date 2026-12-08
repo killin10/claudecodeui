@@ -5,7 +5,7 @@ import { api, readApiJson } from '@/shared/api';
 import { ScheduleTime } from '@/modules/schedules/ScheduleTime';
 import { describeCron } from '@/modules/schedules/utils/scheduleTiming';
 
-/** ScheduleForm keys this preview by timing, so an old request cannot replace a newer draft. */
+/** Rendered by ScheduleForm to preview upcoming run times; discards stale responses when timing inputs change. */
 export function SchedulePreview({
   cron,
   runAt,

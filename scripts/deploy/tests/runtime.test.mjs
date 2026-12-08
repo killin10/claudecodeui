@@ -5,8 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { initialize, paths, selectRelease } from '../layout.mjs';
-import { installCommands, shellLauncher } from '../runtime.mjs';
+import { initialize, LABEL, paths, selectRelease } from '../layout.mjs';
+import { installCommands, INSTALLED_LAUNCHERS, INSTALLED_RUNTIME_SCRIPTS, shellLauncher } from '../runtime.mjs';
 import { copyReleaseFiles, runNativeChecks } from '../release.mjs';
 
 const scriptDir = fileURLToPath(new URL('..', import.meta.url));
@@ -19,12 +19,69 @@ async function fixture(t) {
   return p;
 }
 
+function parseRelativeImports(sourceText) {
+  const imports = new Set();
+  const patterns = [
+    /\b(?:import|export)\b[^'"]*?\bfrom\s*['"](\.[^'"]+)['"]/g,
+    /\bimport\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g,
+    /\bimport\s+['"](\.[^'"]+)['"]/g,
+  ];
+  for (const pattern of patterns) {
+    for (const match of sourceText.matchAll(pattern)) {
+      imports.add(match[1]);
+    }
+  }
+  return [...imports];
+}
+
+async function collectTransitiveLocalImports(entrypoints) {
+  const visited = new Set();
+  const visiting = new Set();
+  const cycles = [];
+
+  async function walk(fileName, stack) {
+    if (visiting.has(fileName)) {
+      cycles.push([...stack, fileName]);
+      return;
+    }
+    if (visited.has(fileName)) return;
+    visiting.add(fileName);
+    const fullPath = path.join(scriptDir, fileName);
+    const content = await fs.readFile(fullPath, 'utf8');
+    for (const specifier of parseRelativeImports(content)) {
+      const resolved = path.relative(scriptDir, path.resolve(path.dirname(fullPath), specifier));
+      await walk(resolved, [...stack, fileName]);
+    }
+    visiting.delete(fileName);
+    visited.add(fileName);
+  }
+
+  for (const entry of entrypoints) {
+    await walk(entry, []);
+  }
+  return { visited: [...visited].sort(), cycles };
+}
+
+test('INSTALLED_RUNTIME_SCRIPTS matches exact transitive local import closure of installed entrypoints', async () => {
+  const installedEntrypoints = INSTALLED_LAUNCHERS.map(([, script]) => script);
+  const { visited, cycles } = await collectTransitiveLocalImports(installedEntrypoints);
+  assert.deepEqual(cycles, [], `Unexpected circular imports: ${JSON.stringify(cycles)}`);
+  assert.deepEqual([...INSTALLED_RUNTIME_SCRIPTS].sort(), visited);
+
+  // Also verify every repository entrypoint resolves all transitive local dependencies without cycles.
+  const repoCheck = await collectTransitiveLocalImports(['deploy.mjs', 'verify.mjs', 'background-worker.mjs']);
+  assert.deepEqual(repoCheck.cycles, [], `Unexpected circular imports: ${JSON.stringify(repoCheck.cycles)}`);
+  assert.ok(repoCheck.visited.includes('background-worker.mjs'));
+  assert.ok(repoCheck.visited.includes('deploy.mjs'));
+  assert.ok(repoCheck.visited.includes('verify.mjs'));
+});
+
 test('installed launcher works with quoted home paths and no dependency on source cwd or shell environment', async (t) => {
   const p = await fixture(t);
   const release = path.join(p.releases, 'fixture');
   await fs.mkdir(path.join(release, 'dist-server/server'), { recursive: true });
   await fs.writeFile(path.join(release, 'release.json'), JSON.stringify({ nodeVersion: process.version }));
-  await fs.writeFile(path.join(release, 'dist-server/server/index.js'), 'console.log(JSON.stringify({cwd:process.cwd(), home:process.env.HOME, host:process.env.HOST, secret:process.env.UNRELATED_SECRET, ssh:process.env.SSH_AUTH_SOCK, nodeEnv:process.env.NODE_ENV, browserMcp:process.env.CLOUDCLI_BROWSER_USE_MCP_COMMAND}));');
+  await fs.writeFile(path.join(release, 'dist-server/server/index.js'), 'console.log(JSON.stringify({cwd:process.cwd(), home:process.env.HOME, host:process.env.HOST, secret:process.env.UNRELATED_SECRET, ssh:process.env.SSH_AUTH_SOCK, nodeEnv:process.env.NODE_ENV, managed:process.env.CLOUDCLI_MANAGED_SERVICE, browserMcp:process.env.CLOUDCLI_BROWSER_USE_MCP_COMMAND}));');
   await selectRelease(p, 'current', release);
   const result = JSON.parse(execFileSync('/bin/sh', [path.join(p.bin, 'launch.sh')], {
     cwd: '/', env: { PATH: '/usr/bin:/bin', UNRELATED_SECRET: 'do not inherit', SSH_AUTH_SOCK: '/tmp/test-agent.sock' }, encoding: 'utf8',
@@ -35,7 +92,15 @@ test('installed launcher works with quoted home paths and no dependency on sourc
   assert.equal(result.secret, undefined);
   assert.equal(result.ssh, '/tmp/test-agent.sock');
   assert.equal(result.nodeEnv, undefined);
+  assert.equal(result.managed, undefined);
   assert.equal(result.browserMcp, path.join(p.home, '.local/bin/cloudcli'));
+
+  if (process.platform === 'darwin') {
+    const managedResult = JSON.parse(execFileSync('/bin/sh', [path.join(p.bin, 'launch.sh')], {
+      cwd: '/', env: { PATH: '/usr/bin:/bin', XPC_SERVICE_NAME: LABEL }, encoding: 'utf8',
+    }));
+    assert.equal(managedResult.managed, LABEL);
+  }
 
   await fs.appendFile(p.env, 'NODE_ENV=test\n');
   const configured = JSON.parse(execFileSync('/bin/sh', [path.join(p.bin, 'launch.sh')], {

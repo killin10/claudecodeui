@@ -1,16 +1,16 @@
-import { activeAssistantBinding } from '@/modules/database/index.js';
 import {
   callAssistantMcp,
   getAssistantProviderHooks,
+  resolveActiveAssistantBinding,
 } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import type { AnyRecord } from '@/shared/types.js';
 
 /** Adds assistant instructions and task tools to a native Codex thread and forwards its dynamic tools to the live submission's MCP endpoint. */
 export class CodexAssistantHost {
-  private constructor(private binding: NonNullable<ReturnType<typeof activeAssistantBinding>>, private session: string) {}
+  private constructor(private binding: NonNullable<ReturnType<typeof resolveActiveAssistantBinding>>, private session: string) {}
 
   static forSession(cwd: string, session: string) {
-    const binding = activeAssistantBinding(cwd, session);
+    const binding = resolveActiveAssistantBinding(cwd, session);
     return binding ? new CodexAssistantHost(binding, session) : null;
   }
 

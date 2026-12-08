@@ -56,7 +56,11 @@ type RecentConversationsApiPayload = {
 };
 
 function applyConversationDelta(rows: RecentConversationListItem[], event: ServerEvent): RecentConversationListItem[] {
-  if (event.kind === 'session_removed') return rows.filter(row => row.sessionId !== event.sessionId);
+  if (event.kind === 'session_removed') {
+    return rows.some(row => row.sessionId === event.sessionId)
+      ? rows.filter(row => row.sessionId !== event.sessionId)
+      : rows;
+  }
   const session = event.session as ProjectSession | undefined;
   const project = event.project as { projectId: string; displayName: string } | null;
   if (!session || typeof event.sessionId !== 'string' || typeof event.provider !== 'string') return rows;
@@ -212,6 +216,8 @@ export function useSidebarController({
   const projectIdsLoadingMoreSessionsRef = useRef<Set<string>>(new Set());
   const searchSeqRef = useRef(0);
   const recentConversationsSeqRef = useRef(0);
+  // Tracks whether the Conversations feed has ever loaded so background deltas do not churn state on the Projects tab.
+  const hasLoadedRecentConversationsRef = useRef(false);
   // Snapshot requests replay events received in flight, preserving newer updates.
   const recentSnapshotsRef = useRef(new Set<ServerEvent[]>());
   const recentRowsRef = useRef(recentConversations);
@@ -347,6 +353,7 @@ export function useSidebarController({
       if (requestSequence !== recentConversationsSeqRef.current) return;
       const conversations = deltas.reduce(applyConversationDelta, page.items);
       const total = [...deltas].reverse().find(event => typeof event.total === 'number')?.total as number | undefined;
+      hasLoadedRecentConversationsRef.current = true;
       recentRowsRef.current = conversations;
       setRecentConversations(conversations);
       setRecentConversationsTotal(total ?? page.total);
@@ -438,9 +445,19 @@ export function useSidebarController({
           return { ...previous, sessionIds };
         });
       }
+      if (
+        searchMode !== 'conversations' &&
+        !hasLoadedRecentConversationsRef.current &&
+        recentSnapshotsRef.current.size === 0
+      ) {
+        return;
+      }
       for (const deltas of recentSnapshotsRef.current) deltas.push(event);
-      recentRowsRef.current = applyConversationDelta(recentRowsRef.current, event);
-      setRecentConversations(recentRowsRef.current);
+      const nextRows = applyConversationDelta(recentRowsRef.current, event);
+      if (nextRows !== recentRowsRef.current) {
+        recentRowsRef.current = nextRows;
+        setRecentConversations(nextRows);
+      }
       if (typeof event.total === 'number') setRecentConversationsTotal(event.total);
     });
   }, [subscribe, searchMode, debouncedSearchQuery, fetchRecentConversationsPage]);

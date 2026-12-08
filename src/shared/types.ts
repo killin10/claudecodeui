@@ -1,6 +1,5 @@
-import type { AgentTaskEvent } from '@shared/personal-agent';
 import type { TFunction } from 'i18next';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 //----------------- LLM PROVIDER MODEL CATALOG ------------
@@ -399,9 +398,49 @@ export type SubagentInfo = {
   activityCount?: number;
 };
 
+/** Synthetic timeline entry injected by an embedding host (such as the personal assistant) without coupling Chat to feature domain types. */
+export type ChatHostTimelineEvent = {
+  id: string;
+  anchorId: string;
+  authorLabel?: string;
+  data: unknown;
+};
+
+/** Execution defaults supplied by an embedding host (such as the personal assistant). */
+export type ChatExecutionOverride = {
+  provider: LLMProvider;
+  model: string;
+  effort: string;
+  permissionMode: string;
+  initialTitle?: string;
+  updateDefaults: (patch: Partial<Pick<ChatExecutionOverride, 'model' | 'effort' | 'permissionMode'>>) => void;
+};
+
+/** Optional pending composer text transform requested by an embedding host (e.g. deep-linked reply). */
+export type ChatHostComposerTransform = {
+  id: string;
+  apply: (current: string) => string;
+};
+
+/** Generic host-extension contract allowing outer feature modules to extend Chat without reverse imports. */
+export type ChatHostExtension = {
+  execution?: ChatExecutionOverride;
+  timelineEvents?: ChatMessage[];
+  renderTimelineEvent?: (
+    message: ChatMessage,
+    helpers: {
+      onFileOpen?: (filePath: string) => void;
+      quoteIntoComposer: (transform: (current: string) => string) => void;
+    },
+  ) => ReactNode;
+  pendingComposerTransform?: ChatHostComposerTransform | null;
+  onComposerTransformApplied?: (id: string) => void;
+};
+
 /** One rendered entry in a chat transcript — user turn, assistant turn, tool call and result, local command output, or subagent container — and the shape the chat message list and message components consume. */
 export type ChatMessage = {
-  assistantTaskEvent?: AgentTaskEvent;
+  /** Present only on synthetic timeline rows injected by an embedding host via `ChatHostExtensionContext`. */
+  hostEvent?: ChatHostTimelineEvent;
   type: string;
   content?: string;
   displayText?: string;
@@ -1350,10 +1389,16 @@ export type ProviderMcpCapabilities = {
 };
 
 /** Whether a provider holds its own copy of an aggregated MCP server: `unsupported` means its config format has no place for that scope, `absent` that it could but does not. */
-export type McpProviderPresence = 'present' | 'absent' | 'unsupported';
+type McpProviderPresence = 'present' | 'absent' | 'unsupported';
 
 /** The provider-independent part of an MCP server entry (transport and connection fields); the aggregated row shows one and the fan-out save sends one. */
-export type McpServerDefinition = Omit<ProviderMcpServer, 'provider' | 'name' | 'scope' | 'workspacePath' | 'projectName' | 'projectDisplayName'>;
+type McpServerDefinition = Omit<ProviderMcpServer, 'provider' | 'name' | 'scope' | 'workspacePath' | 'projectName' | 'projectDisplayName'>;
+
+/** Per-provider MCP capability subset derived from the backend capabilities matrix. */
+export type McpCapabilitiesByProvider = Partial<Record<McpProvider, ProviderMcpCapabilities>>;
+
+/** Reason why a candidate provider cannot accept a given MCP server configuration. */
+export type McpProviderRejection = { provider: McpProvider; reason: 'scope' | 'transport' | 'unknown' };
 
 /** One MCP server as the settings page lists it: the copies every provider keeps under one name, scope and workspace, merged into a row with each provider's presence and whether its copy drifted from the shown definition. `managed` rows are written by a CloudCLI feature and shown read-only. */
 export type AggregatedMcpServer = {
@@ -2135,14 +2180,30 @@ export type ScheduleTargetSession = {
   projectPath: string | null;
 };
 
+/** Derived lifecycle status displayed for a schedule card and used to sort/filter schedules. */
+export type ScheduleTaskStatus = 'enabled' | 'paused' | 'completed';
+
+/** Preset cadence options supported by the schedule cron builder helper. */
+export type CronHelperFrequency = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'hourly';
+
+/** Structured editing state for the schedule cron builder helper. */
+export type CronHelperState = {
+  frequency: CronHelperFrequency;
+  hour: number;
+  minute: number;
+  weekdays: number[];
+  dayOfMonth: number;
+};
+
 /** Schedules UI/API and persistence share this transport contract. */
-export type { Schedule, ScheduleDefinition, ScheduleRun } from '@shared/schedules';
+export type { Schedule, ScheduleRun } from '@shared/schedules';
 // ---------------------------
 
 //----------------- SUBSCRIPTION USAGE HTTP CONTRACT ------------
 /** Antigravity, Codex and Z.ai plan quotas (5-hour, weekly, monthly) shown by the chat Token Usage modal. */
 export type {
   SubscriptionUsage,
+  SubscriptionUsageProvider,
   SubscriptionUsageReport,
   SubscriptionUsageWindow,
 } from '@shared/subscription-usage';

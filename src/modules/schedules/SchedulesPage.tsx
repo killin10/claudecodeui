@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Clock, Plus, RefreshCw, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -6,12 +6,12 @@ import { useSearchParams } from 'react-router-dom';
 
 import { api, readApiJson } from '@/shared/api';
 import { Button, Dialog, DialogContent, DialogTitle, Input, Pill, PillBar, Shimmer } from '@/shared/ui';
-import type { Schedule } from '@/shared/types';
+import type { Schedule, ScheduleTaskStatus } from '@/shared/types';
 import { createClientToken } from '@/shared/utils';
 import { ScheduleForm } from '@/modules/schedules/ScheduleForm';
 import { ScheduleCard } from '@/modules/schedules/ScheduleCard';
-import { useSchedules } from '@/modules/schedules/hooks/useSchedules';
-import { scheduleTaskStatus, type ScheduleTaskStatus } from '@/modules/schedules/utils/scheduleTiming';
+import { useScheduleFeed } from '@/modules/schedules/hooks/useScheduleFeed';
+import { scheduleTaskStatus } from '@/modules/schedules/utils/scheduleTiming';
 
 type StatusFilter = 'all' | ScheduleTaskStatus;
 const STATUS_FILTERS: StatusFilter[] = ['all', 'enabled', 'paused', 'completed'];
@@ -29,7 +29,12 @@ const sortTasks = (tasks: Schedule[]): Schedule[] => [...tasks].sort((left, righ
 export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
   const { t } = useTranslation('common');
   const [params, setSearchParams] = useSearchParams();
-  const data = useSchedules();
+  const fetchSchedulesPage = useCallback(
+    async (token?: string) =>
+      readApiJson<{ items: Schedule[]; nextToken: string | null }>(await api.schedules.list(token)),
+    [],
+  );
+  const data = useScheduleFeed(fetchSchedulesPage);
   // One-shot session preselection from `?sessionId=`; cleared once consumed so later creates start blank.
   const [initialSessionId, setInitialSessionId] = useState(() => params.get('sessionId') ?? '');
   // An edit snapshots its revision so background refresh cannot silently replace an unsaved draft.

@@ -1,7 +1,8 @@
 import { getConnection } from '@/modules/database/connection.js';
+import { hasAgentBindingsTable } from '@/modules/database/repositories/assistant-binding.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { acpChatDb } from '@/modules/database/repositories/acp-chat.db.js';
-import { isOwnerScopedProvider, normalizeProjectPath } from '@/shared/index.js';
+import { isAcpStoredProvider, isOwnerScopedProvider, normalizeProjectPath } from '@/shared/index.js';
 import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
 
 type SessionRow = {
@@ -102,18 +103,24 @@ export function ownerVisibilityFilter(
   const { alias = '', excludeAssistantBindings = false, allowUnscoped = false } = options;
   if (allowUnscoped && userId === undefined) return { clause: '', params: [] };
   const prefix = alias ? `${alias}.` : '';
+  const hasBindings = hasAgentBindingsTable();
   if (userId === null || userId === undefined) {
+    const assistantClause = hasBindings
+      ? ` AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id)`
+      : '';
     return {
-      clause: ` AND ${prefix}provider <> 'antigravity' AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id)`,
+      clause: ` AND ${prefix}provider <> 'antigravity'${assistantClause}`,
       params: [],
     };
   }
-  const assistantClause = excludeAssistantBindings
-    ? `AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id)`
-    : `AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id AND b.owner <> ?)`;
+  const assistantClause = !hasBindings
+    ? ''
+    : excludeAssistantBindings
+      ? `AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id)`
+      : `AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id AND b.owner <> ?)`;
   return {
     clause: ` AND (${prefix}provider <> 'antigravity' OR ${prefix}user_id = ?) ${assistantClause}`,
-    params: excludeAssistantBindings ? [userId] : [userId, userId],
+    params: !hasBindings || excludeAssistantBindings ? [userId] : [userId, userId],
   };
 }
 
@@ -125,13 +132,17 @@ export const sessionsDb = {
    * Used by providers, projects, schedules, session-control, and websocket modules.
    */
   canAccessSession(session: string, owner: unknown): boolean {
-    const row = getConnection()
-      .prepare(
-        `SELECT s.provider, s.user_id, b.owner AS binding_owner
+    const query = hasAgentBindingsTable()
+      ? `SELECT s.provider, s.user_id, b.owner AS binding_owner
          FROM sessions s LEFT JOIN agent_bindings b ON b.session = s.session_id
          WHERE s.session_id = ? OR s.provider_session_id = ?
-         ORDER BY (s.session_id = ?) DESC LIMIT 1`,
-      )
+         ORDER BY (s.session_id = ?) DESC LIMIT 1`
+      : `SELECT s.provider, s.user_id, NULL AS binding_owner
+         FROM sessions s
+         WHERE s.session_id = ? OR s.provider_session_id = ?
+         ORDER BY (s.session_id = ?) DESC LIMIT 1`;
+    const row = getConnection()
+      .prepare(query)
       .get(session, session, session) as
       | { provider: string; user_id: number | null; binding_owner: number | null }
       | undefined;
@@ -495,7 +506,7 @@ export const sessionsDb = {
         jsonlPath: session.jsonl_path,
         reason: 'context_cleared',
       });
-      if (isOwnerScopedProvider(session.provider)) {
+      if (isAcpStoredProvider(session.provider)) {
         // ACP keeps one paginated transcript across native conversations.
         acpChatDb.recordContextCleared(sessionId, session.provider_session_id);
       }

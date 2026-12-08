@@ -26,9 +26,9 @@ vi.mock('@/modules/plugins', () => ({
   usePlugins: () => ({ plugins: [] }),
 }));
 
-vi.mock('@/modules/personal-agent', async () => {
+vi.mock('@/modules/chat', async () => {
   const { createContext } = await import('react');
-  return { AssistantExecutionContext: createContext(undefined) };
+  return { ChatHostExtensionContext: createContext(undefined) };
 });
 
 vi.mock('@/shared/ui', () => ({
