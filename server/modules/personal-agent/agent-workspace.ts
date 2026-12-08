@@ -414,7 +414,7 @@ export const agentWorkspace = {
       if (processing.has(row.owner)) continue;
       processing.add(row.owner);
       const migration = process(row)
-        .catch((error) => {
+        .catch(async (error) => {
           console.error('[Assistant] Workspace migration failed:', error);
           const safeError =
             error instanceof AssistantError
@@ -423,6 +423,12 @@ export const agentWorkspace = {
                 ? error.message
                 : assistantStrings(row.owner).failed;
           personalAgentDb.failWorkspaceMove(row.owner, row.target, safeError);
+          // Reconcile any artifacts/settings skipped while `target` was active back into the surviving directory.
+          if (row.directory) {
+            await syncWorkspaceFiles({ ...row, target: '' }, row.directory, false).catch((syncError) => {
+              console.warn('[Assistant] Could not reconcile workspace files after failed move:', syncError);
+            });
+          }
           broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed' }), row.owner);
         })
         .finally(() => {

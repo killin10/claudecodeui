@@ -47,7 +47,7 @@ const readJson = async file => { try { return JSON.parse(await fs.readFile(file,
 /** Written by `npm run verify` once typecheck and lint pass; deploy skips both for the same tree. */
 const verifiedStampPath = source => path.join(source, 'node_modules/.cache/cloudcli/verified.json');
 /** Written after deploy's own `npm ci`; lets the next deploy keep node_modules for an unchanged lockfile. */
-const devInstallMarkerPath = source => path.join(source, 'node_modules/.cloudcli-deploy-install.json');
+const devInstallMarkerPath = source => path.join(source, 'node_modules/.cache/cloudcli/deploy-install.json');
 
 /**
  * Content hash of every file that participates in the build: tracked files as
@@ -100,7 +100,9 @@ export async function devInstallReusable(source, runtime) {
 }
 
 export async function writeDevInstallMarker(source, runtime) {
-  await writeFileAtomic(devInstallMarkerPath(source), `${JSON.stringify(await installIdentity(source, runtime), null, 2)}\n`);
+  const marker = devInstallMarkerPath(source);
+  await fs.mkdir(path.dirname(marker), { recursive: true });
+  await writeFileAtomic(marker, `${JSON.stringify(await installIdentity(source, runtime), null, 2)}\n`);
 }
 
 /**
@@ -148,7 +150,12 @@ export async function checkCurrentDeployment(p, source, runtime, options, depend
  * production install. Server types are always checked by build:server's tsc
  * (noEmitOnError), so deploy's own typecheck covers the client only.
  */
-export async function stageRelease(source, p, runtime, { skipTypecheck = false, cleanInstall = false, fullChecks = false } = {}) {
+export async function stageRelease(source, p, runtime, {
+  skipTypecheck = false,
+  cleanInstall = false,
+  fullChecks = false,
+  configurationFingerprint: configFingerprint,
+} = {}) {
   if (process.version !== runtime.nodeVersion || await fs.realpath(process.execPath) !== await fs.realpath(runtime.node)) {
     throw new Error(`Run deploy with ${runtime.node} (${runtime.nodeVersion}), not ${process.execPath}`);
   }
@@ -216,6 +223,7 @@ export async function stageRelease(source, p, runtime, { skipTypecheck = false, 
       builtAt: new Date().toISOString(), node: runtime.node, nodeVersion: runtime.nodeVersion,
       typecheckSkipped: skipTypecheck && !verified,
       checks, devInstall, prodInstall, treeFingerprint: fingerprint,
+      ...(configFingerprint !== undefined ? { configurationFingerprint: configFingerprint } : {}),
       platform: process.platform, arch: process.arch,
       lockSha256,
     };

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
+import { ChatHostExtensionContext } from '@/modules/chat';
 import { api } from '@/shared/api';
 import { getProviderModelStorageKey } from '@/shared/utils';
 import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project, ProjectSession } from '@/shared/types';
@@ -142,8 +143,10 @@ export function useGitPanelController({
     selectedProjectIdRef.current = selectedProject?.projectId ?? null;
   }, [selectedProject]);
 
+  const hostExecution = useContext(ChatHostExtensionContext)?.execution;
   const defaultProvider = useSelectedProvider();
-  const provider = selectedSession?.__provider ?? defaultProvider;
+  const provider = hostExecution?.provider ?? selectedSession?.__provider ?? defaultProvider;
+  const selectedSessionId = selectedSession?.id;
 
   const fetchFileDiff = useCallback(
     async (filePath: string, signal?: AbortSignal) => {
@@ -628,12 +631,15 @@ export function useGitPanelController({
 
       setOperationError(null);
       try {
+        const model = hostExecution
+          ? (hostExecution.model || null)
+          : localStorage.getItem(getProviderModelStorageKey(provider));
         const response = await api.git.generateCommitMessage(
           projectId,
           files,
           provider,
-          selectedSession?.id,
-          localStorage.getItem(getProviderModelStorageKey(provider)),
+          selectedSessionId,
+          model,
         );
 
         const data = await readJson<GitGenerateMessageResponse>(response);
@@ -654,7 +660,7 @@ export function useGitPanelController({
         return null;
       }
     },
-    [provider, selectedProject, selectedSession?.id],
+    [hostExecution, provider, selectedProject, selectedSessionId],
   );
 
   const commitChanges = useCallback(

@@ -1394,7 +1394,7 @@ type ProviderMcpCapabilities = {
 type McpProviderPresence = 'present' | 'absent' | 'unsupported';
 
 /** The provider-independent part of an MCP server entry (transport and connection fields); the aggregated row shows one and the fan-out save sends one. */
-type McpServerDefinition = Omit<ProviderMcpServer, 'provider' | 'name' | 'scope' | 'workspacePath' | 'projectName' | 'projectDisplayName'>;
+type McpServerDefinition = Omit<ProviderMcpServer, 'provider' | 'name' | 'scope' | 'workspacePath' | 'projectName' | 'projectDisplayName' | 'sourcePath'>;
 
 /** Per-provider MCP capability subset derived from the backend capabilities matrix. */
 export type McpCapabilitiesByProvider = Partial<Record<McpProvider, ProviderMcpCapabilities>>;
@@ -1639,7 +1639,7 @@ export type AgentProvider = LLMProvider;
 export type AgentCategory = 'account' | 'permissions' | 'skills';
 
 /** How much Codex may do without asking, from prompting on every edit to bypassing permission checks entirely; persisted as the Codex agent's permission setting. */
-export type CodexPermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions';
+export type CodexPermissionMode = 'default' | 'auto' | 'acceptEdits' | 'bypassPermissions' | 'plan';
 
 /** A project as the settings dialog needs it - a required identifier in `name` plus optional display name and paths - passed down to the MCP and skills panels so they can scope configuration to a project. */
 export type AgentSettingsProject = {
@@ -2173,7 +2173,10 @@ type TaskStatus =
 /** A TaskMaster task's priority; high, medium and low are the known values and the string fallback tolerates anything else TaskMaster emits. */
 type TaskPriority = 'high' | 'medium' | 'low' | string;
 
+// ---------------------------
+
 //----------------- SCHEDULES HTTP CONTRACT ------------
+
 /** A session as the schedules API lists it for the target picker: id, title, provider and project path; the form uses the provider to load models and permission modes. */
 export type ScheduleTargetSession = {
   sessionId: string;
@@ -2181,6 +2184,13 @@ export type ScheduleTargetSession = {
   provider: string;
   projectPath: string | null;
 };
+
+/** Schedules UI/API and persistence share this transport contract. */
+export type { Schedule, ScheduleRun } from '@shared/schedules';
+
+// ---------------------------
+
+//----------------- SCHEDULES UI STATE ------------
 
 /** Derived lifecycle status displayed for a schedule card and used to sort/filter schedules. */
 export type ScheduleTaskStatus = 'enabled' | 'paused' | 'completed';
@@ -2194,16 +2204,14 @@ export type CronHelperState = {
   dayOfMonth: number;
 };
 
-/** Schedules UI/API and persistence share this transport contract. */
-export type { Schedule, ScheduleRun } from '@shared/schedules';
 // ---------------------------
 
 //----------------- SUBSCRIPTION USAGE HTTP CONTRACT ------------
+
 /** Antigravity, Codex and Z.ai plan quotas (5-hour, weekly, monthly) shown by the chat Token Usage modal. */
 export type {
   SubscriptionUsage,
   SubscriptionUsageProvider,
-  SubscriptionUsageReport,
   SubscriptionUsageWindow,
 } from '@shared/subscription-usage';
 // ---------------------------

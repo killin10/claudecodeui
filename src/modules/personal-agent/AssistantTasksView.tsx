@@ -10,6 +10,12 @@ import {
   TaskDetailView,
   TaskStatus,
 } from '@/modules/personal-agent/TaskDetailView';
+import {
+  ASSISTANT_CONVERSATION_PATH,
+  assistantReplyLink,
+  assistantTaskLink,
+  createAssistantOutputLocationState,
+} from '@/modules/personal-agent/utils/assistantNavigation';
 import type { AgentTask } from '@shared/personal-agent';
 
 function TaskLink({ task }: { task: AgentTask }) {
@@ -21,7 +27,7 @@ function TaskLink({ task }: { task: AgentTask }) {
   return (
     <div>
       <Link
-        to={'/assistant/tasks/' + task.id}
+        to={assistantTaskLink(task.id)}
         className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary sm:px-5"
       >
         <div className="min-w-0 flex-1">
@@ -47,7 +53,7 @@ function TaskLink({ task }: { task: AgentTask }) {
       {displayStatus(task) === 'waiting' && task.questionEvent && (
         <Link
           className="mx-4 mb-3 inline-block text-sm text-primary hover:underline"
-          to={'/assistant#assistant-reply-' + task.questionEvent}
+          to={assistantReplyLink(task.questionEvent)}
         >
           {t('replyInChat')}
         </Link>
@@ -55,8 +61,8 @@ function TaskLink({ task }: { task: AgentTask }) {
       {task.status === 'completed' && (task.latestArtifact || task.latestFile) && (
         <Link
           className="mx-4 mb-3 inline-block text-sm text-primary hover:underline"
-          to={task.latestArtifact ? '/assistant/tasks/' + task.id + '#artifact-' + task.latestArtifact : '/assistant'}
-          state={task.latestArtifact ? undefined : { assistantOutputPath: task.latestFile }}
+          to={task.latestArtifact ? assistantTaskLink(task.id, task.latestArtifact) : ASSISTANT_CONVERSATION_PATH}
+          state={task.latestArtifact || !task.latestFile ? undefined : createAssistantOutputLocationState(task.latestFile)}
         >
           {t('outputs')}
         </Link>

@@ -69,9 +69,11 @@ function revision(input: unknown, task: Schedule) {
     invalid('Schedule changed; reload and retry with its revision.', 'REVISION_CONFLICT', 409);
 }
 function validateScheduleReplay(result: unknown) {
-  const record = result as { scheduleId: string; deleted?: boolean };
+  const record = result as { scheduleId?: string; deleted?: boolean };
+  if (record.deleted || !record.scheduleId)
+    invalid('Schedule or session was deleted.', 'RESOURCE_DELETED', 410);
   const current = schedulesDb.get(record.scheduleId);
-  if (record.deleted || !current || current.deleted)
+  if (!current || current.deleted)
     invalid('Schedule or session was deleted.', 'RESOURCE_DELETED', 410);
 }
 

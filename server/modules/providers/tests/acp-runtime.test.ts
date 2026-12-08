@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
+import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
 import {
   ANTIGRAVITY_DEFAULT_MODEL_ID,
   ANTIGRAVITY_EFFORT_CONFIG_ID,
@@ -157,4 +158,58 @@ test('load-only peers receive the native id; replay is not new output', { timeou
   await done;
   assert.deepEqual(f.requests(), ['initialize', 'session/load', 'session/prompt']);
   assert.ok(!f.frames.some(row => row.content?.includes('old history')));
+});
+
+test('AcpTranscript coalesces rapid streaming chunks and persists synchronously before emitting on flush and boundaries', async () => {
+  const saved: NormalizedMessage[] = [];
+  const sent: NormalizedMessage[] = [];
+  const savedContentAtSend: Array<string | undefined> = [];
+  const store = new Map<string, NormalizedMessage>();
+
+  const transcript = new AcpTranscript(
+    'antigravity',
+    'session-coalesce',
+    (message) => {
+      sent.push(message);
+      savedContentAtSend.push(store.get(message.id)?.content);
+    },
+    (message) => {
+      saved.push(message);
+      store.set(message.id, message);
+    },
+    40,
+  );
+
+  for (const token of ['A', 'B', 'C', 'D', 'E']) {
+    transcript.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: token } });
+  }
+  // Leading chunk persists & emits immediately; rapid follow-ups coalesce instead of writing every token.
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].content, 'A');
+  assert.equal(sent.length, 1);
+
+  // Timer flushes the coalesced text after the interval while keeping save-before-send.
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(saved.length, 2);
+  assert.equal(saved[1].content, 'ABCDE');
+  assert.equal(sent.length, 2);
+  assert.deepEqual(savedContentAtSend, ['A', 'ABCDE']);
+
+  // Further chunks flush synchronously on flush() without waiting for the timer.
+  transcript.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'F' } });
+  transcript.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'G' } });
+  transcript.flush();
+  assert.equal(saved.at(-1)?.content, 'ABCDEFG');
+  assert.equal(sent.at(-1)?.content, 'ABCDEFG');
+  assert.equal(savedContentAtSend.at(-1), 'ABCDEFG');
+
+  // close() persists buffered chunks without emitting extra live frames.
+  const sentBeforeClose = sent.length;
+  transcript.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'p1' } });
+  transcript.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'p2' } });
+  const sentAfterFirstThought = sent.length;
+  assert.equal(sentAfterFirstThought, sentBeforeClose + 1);
+  transcript.close();
+  assert.equal(sent.length, sentAfterFirstThought);
+  assert.equal(saved.at(-1)?.content, 'p1p2');
 });

@@ -252,7 +252,6 @@ export default function McpServers({ currentProjects }: McpServersProps) {
                   <div className="mb-2 flex flex-wrap items-center gap-2">
                     {!server.managed && getTransportIcon(definition.transport)}
                     <span className="font-medium text-foreground">{server.name}</span>
-                    {definition.sourcePath && <span className="block truncate text-xs text-muted-foreground" title={definition.sourcePath}>{definition.sourcePath}</span>}
                     {!server.managed && (
                       <>
                         <Badge variant="outline" className="text-xs">{definition.transport}</Badge>

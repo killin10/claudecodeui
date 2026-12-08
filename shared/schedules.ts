@@ -1,3 +1,22 @@
+/** Lifecycle states of a schedule execution, combining submission states with scheduler-only skips. */
+export type ScheduleRunState =
+  | 'queued'
+  | 'running'
+  | 'waiting-for-input'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted'
+  | 'skipped';
+
+/** Kebab-case permission modes accepted as schedule overrides. */
+export type SchedulePermissionMode =
+  | 'default'
+  | 'auto'
+  | 'accept-edits'
+  | 'bypass-permissions'
+  | 'plan';
+
 /** HTTP contract shared by the schedules API, UI and database; all instants are UTC ISO strings. */
 export type ScheduleDefinition = {
   name: string;
@@ -8,7 +27,7 @@ export type ScheduleDefinition = {
   timezone: string;
   misfirePolicy: 'skip' | 'latest';
   model: string | null;
-  permissionMode: string | null;
+  permissionMode: SchedulePermissionMode | null;
 };
 /** Persistent task configuration. Revision protects edits from stale clients. */
 export type Schedule = ScheduleDefinition & {
@@ -23,7 +42,7 @@ export type Schedule = ScheduleDefinition & {
   sessionTitle?: string | null;
   projectPath?: string | null;
   provider?: string;
-  lastState?: string | null;
+  lastState?: ScheduleRunState | null;
 };
 /** A trigger and its linked submission; status is read from the submission when present. */
 export type ScheduleRun = {
@@ -32,7 +51,7 @@ export type ScheduleRun = {
   sessionId: string;
   scheduledFor: string;
   source: 'scheduled' | 'manual';
-  state: string;
+  state: ScheduleRunState;
   reason: string | null;
   submissionId: string | null;
   createdAt: string;

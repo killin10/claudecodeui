@@ -9,6 +9,7 @@ import {
   assistantProviders,
   type AgentDetail,
   type AgentExecution,
+  type AgentMessage,
   type AgentSettings,
   type AgentTask,
 } from '@/shared/index.js';
@@ -18,6 +19,64 @@ import type { AssistantTextKey } from '../../../shared/i18n/personal-agent/index
 import { AssistantError } from './agent-i18n.js';
 import { assistantArtifactPath, assistantWorkspacesRoot } from './agent-paths.js';
 import { wakeAgentWorker } from './agent-wake.js';
+
+type AgentRunInputBase = {
+  instructions: string;
+  profile: string;
+  memory: string;
+  request: string;
+  approvalQuestion?: string;
+  scheduledFor?: string;
+  history?: AgentMessage[];
+  restartInstruction?: string;
+};
+
+/** Serialized input payload for a background task execution run. Used within `personal-agent`. */
+export type AgentTaskRunInput = AgentRunInputBase & {
+  task: AgentTask;
+  reporting?: 'tools';
+  latestArtifacts?: Array<{ title: string; body: string; version: number }>;
+};
+
+/** Serialized input payload for a main assistant conversation run. Used within `personal-agent`. */
+export type AgentMainRunInput = AgentRunInputBase & {
+  task?: undefined;
+  interactive?: true;
+  taskUpdates?: {
+    recent: Array<{ taskId: string; run: string; role: string; body: string }>;
+    questions: Array<{ taskId: string; title: string; questionId: string; question: string; revision: number }>;
+  };
+  quotedEvent?: { taskId: string; kind: string; reference: string; body: string };
+};
+
+/** Discriminated input JSON stored on `agent_runs.input` (task run vs main conversation run). Used within `personal-agent`. */
+export type AgentRunInput = AgentTaskRunInput | AgentMainRunInput;
+
+/** Type guard narrowing an `AgentRunInput` to a task-scoped run payload. Used by `agent-worker.ts` and `agent-results.ts`. */
+export function isTaskRunInput(input: AgentRunInput): input is AgentTaskRunInput {
+  return Boolean(input.task);
+}
+
+/** Serializes a typed `AgentRunInput` into the JSON stored on `agent_runs.input`. Used by `agent.service.ts`, `agent-session.ts`, and `agent-worker.ts`. */
+export function serializeAgentRunInput(input: AgentRunInput): string {
+  return JSON.stringify(input);
+}
+
+/** Parses and validates the persisted JSON stored on `agent_runs.input`. Used by `agent-worker.ts`, `agent-results.ts`, and `agent-mcp.ts`. */
+export function parseAgentRunInput(raw: string): AgentRunInput {
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new AssistantError('invalidResult');
+  }
+  const record = parsed as Record<string, unknown>;
+  return {
+    instructions: typeof record.instructions === 'string' ? record.instructions : '',
+    profile: typeof record.profile === 'string' ? record.profile : '',
+    memory: typeof record.memory === 'string' ? record.memory : '',
+    request: typeof record.request === 'string' ? record.request : '',
+    ...(record as Partial<AgentRunInput>),
+  } as AgentRunInput;
+}
 
 const defaults: AgentSettings = {
   provider: 'opencode',
@@ -169,16 +228,20 @@ function schedule(
 ) {
   const run = randomUUID();
   const context = settings(owner);
-  const input = JSON.stringify({
+  const history = personalAgentDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200).slice(-16);
+  const baseInput: AgentRunInputBase = {
     instructions: context.instructions,
     profile: context.profile,
     memory: context.memory,
     request: body,
     approvalQuestion,
     scheduledFor,
-    ...(id ? { task: task(owner, id) } : {}),
-    history: personalAgentDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200).slice(-16),
-  });
+    history,
+  };
+  const payload: AgentRunInput = id
+    ? { ...baseInput, task: task(owner, id) }
+    : baseInput;
+  const input = serializeAgentRunInput(payload);
   personalAgentDb.insertRun({
     id: run,
     owner,
@@ -240,11 +303,15 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
 function detail(owner: number, id: string): AgentDetail {
   const item = task(owner, id);
   const artifacts = personalAgentDb.listTaskArtifacts(id);
-  const directory = personalAgentDb.getWorkspacePath(owner);
+  // While a workspace move is in progress, newly-reported artifacts are materialized
+  // into the target directory during migration; omit paths until the move settles.
+  const directory = personalAgentDb.isWorkspaceMoving(owner) ? '' : personalAgentDb.getWorkspacePath(owner);
   if (directory) {
     for (const artifact of artifacts) artifact.path = assistantArtifactPath(directory, id, artifact.version);
   }
-  const runs = personalAgentDb.listTaskRuns(owner, id);
+  const runs = personalAgentDb.listTaskRuns(owner, id).map((run) => (
+    run.error === 'end_requested' ? { ...run, endRequested: true } : run
+  ));
   const conversationEvent = personalAgentDb.getLatestTaskConversationEventId(owner, id, item.questionId);
   // Progress and delivery already have task-local summaries. Questions are posted to the main conversation.
   const questions = personalAgentDb.listTaskQuestions(owner, id);

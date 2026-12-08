@@ -23,8 +23,9 @@ const defaultOnEvent = (event: ServerEvent, triggerRefresh: () => void) => {
 
 /**
  * Shared paginated live-feed hook for schedules and schedule execution history.
- * Re-reads all loaded pages on mutation, realtime WebSocket event (debounced),
- * or visibility-aware 60s safety poll while discarding stale out-of-order responses.
+ * Re-reads loaded pages on mutation, realtime WebSocket event (debounced), or
+ * visibility-aware 60s safety poll while appending incrementally on Load More
+ * and discarding stale out-of-order responses.
  */
 export function useScheduleFeed<T>(
   fetchPage: (token?: string) => Promise<PaginatedResult<T>>,
@@ -36,22 +37,28 @@ export function useScheduleFeed<T>(
   const [error, setError] = useState('');
   // Initial loading flag hides empty-state copy until a response arrives.
   const [loading, setLoading] = useState(true);
+  const pageRef = useRef<PaginatedResult<T> | null>(null);
   const pages = useRef(1);
   const generation = useRef(0);
-  const loadingMore = useRef(false);
+  const loadingMoreGeneration = useRef(-1);
 
   const loadPages = useCallback(
-    async (targetPages: number, currentGeneration: number): Promise<PaginatedResult<T> | null> => {
+    async (
+      targetPages: number,
+      currentGeneration: number,
+    ): Promise<{ result: PaginatedResult<T>; loadedPages: number } | null> => {
       let nextToken: string | null = null;
       const items: T[] = [];
+      let loadedPages = 0;
       for (let i = 0; i < targetPages; i++) {
         const result = await fetchPage(nextToken ?? undefined);
         if (generation.current !== currentGeneration) return null;
+        loadedPages += 1;
         items.push(...result.items);
         nextToken = result.nextToken;
         if (!nextToken) break;
       }
-      return { items, nextToken };
+      return { result: { items, nextToken }, loadedPages };
     },
     [fetchPage],
   );
@@ -59,9 +66,11 @@ export function useScheduleFeed<T>(
   const refresh = useCallback(async () => {
     const current = ++generation.current;
     try {
-      const result = await loadPages(pages.current, current);
-      if (!result) return;
-      setPage(result);
+      const loaded = await loadPages(pages.current, current);
+      if (!loaded) return;
+      pages.current = Math.max(1, loaded.loadedPages);
+      pageRef.current = loaded.result;
+      setPage(loaded.result);
       setError('');
     } catch (e) {
       if (generation.current === current) setError((e as Error).message);
@@ -73,6 +82,8 @@ export function useScheduleFeed<T>(
   useEffect(() => {
     const requestEpoch = generation;
     pages.current = 1;
+    pageRef.current = null;
+    loadingMoreGeneration.current = -1;
     void refresh();
     return () => {
       requestEpoch.current++;
@@ -90,24 +101,29 @@ export function useScheduleFeed<T>(
   });
 
   const more = useCallback(async () => {
-    if (loadingMore.current) return;
-    loadingMore.current = true;
-    const previousPages = pages.current;
-    pages.current = previousPages + 1;
+    const token = pageRef.current?.nextToken;
+    if (!token || loadingMoreGeneration.current === generation.current) return;
     const current = ++generation.current;
+    loadingMoreGeneration.current = current;
     try {
-      const result = await loadPages(pages.current, current);
-      if (!result) return;
-      setPage(result);
+      const next = await fetchPage(token);
+      if (generation.current !== current) return;
+      const previous = pageRef.current;
+      const merged: PaginatedResult<T> = {
+        items: [...(previous?.items ?? []), ...next.items],
+        nextToken: next.nextToken,
+      };
+      pages.current += 1;
+      pageRef.current = merged;
+      setPage(merged);
       setError('');
     } catch (e) {
-      pages.current = previousPages;
       if (generation.current === current) setError((e as Error).message);
     } finally {
-      loadingMore.current = false;
+      if (loadingMoreGeneration.current === current) loadingMoreGeneration.current = -1;
       if (generation.current === current) setLoading(false);
     }
-  }, [loadPages]);
+  }, [fetchPage]);
 
   return {
     page,

@@ -263,3 +263,56 @@ test('migrations add effort columns to an existing provider model table and keep
     await rm(tempDirectory, { recursive: true, force: true });
   }
 });
+
+test('deleteCustomProviderModel handles nullable session project_path safely for both map and string fallbacks', async () => {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'provider-model-null-path-'));
+  const databasePath = path.join(tempDirectory, 'auth.db');
+
+  closeConnection();
+  process.env.DATABASE_PATH = databasePath;
+  await writeFile(databasePath, '');
+  await initializeDatabase();
+
+  try {
+    const db = getConnection();
+    db.prepare("INSERT INTO projects (project_id, project_path) VALUES ('p1', '/tmp/p1')").run();
+    db.prepare("INSERT INTO projects (project_id, project_path) VALUES ('p2', '/tmp/p2')").run();
+
+    const mapped = providerModelsDb.createCustomProviderModel('opencode', { model: 'Mapped', id: 'custom/mapped' });
+    const insert = db.prepare('INSERT INTO sessions (session_id, provider, project_path, model, effort) VALUES (?, ?, ?, ?, ?)');
+    insert.run('sess-p1', 'opencode', '/tmp/p1', 'custom/mapped', 'high');
+    insert.run('sess-p2', 'opencode', '/tmp/p2', 'custom/mapped', 'high');
+    insert.run('sess-orphan', 'opencode', null, 'custom/mapped', 'high');
+
+    assert.deepEqual(
+      providerModelsDb.getCustomModelSessionDirectories('opencode', 'custom/mapped').sort(),
+      ['/tmp/p1', '/tmp/p2'],
+    );
+
+    const removedMapped = providerModelsDb.deleteCustomProviderModel(
+      'opencode',
+      mapped.recordId,
+      new Map([['/tmp/p1', 'fallback/one'], ['/tmp/p2', 'fallback/two']]),
+    );
+    assert.equal(removedMapped?.modelId, 'custom/mapped');
+    assert.equal(sessionsDb.getSessionById('sess-p1')?.model, 'fallback/one');
+    assert.equal(sessionsDb.getSessionById('sess-p2')?.model, 'fallback/two');
+    assert.equal(sessionsDb.getSessionById('sess-orphan')?.model, null);
+    assert.equal(sessionsDb.getSessionById('sess-orphan')?.effort, null);
+
+    const flat = providerModelsDb.createCustomProviderModel('codex', { model: 'Flat', id: 'custom/flat' });
+    insert.run('sess-codex-null', 'codex', null, 'custom/flat', 'medium');
+    providerModelsDb.deleteCustomProviderModel('codex', flat.recordId, 'codex/default');
+    assert.equal(sessionsDb.getSessionById('sess-codex-null')?.model, 'codex/default');
+    assert.equal(sessionsDb.getSessionById('sess-codex-null')?.effort, null);
+  } finally {
+    closeConnection();
+    if (previousDatabasePath === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = previousDatabasePath;
+    }
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});

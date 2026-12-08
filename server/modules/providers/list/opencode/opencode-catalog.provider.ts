@@ -45,14 +45,33 @@ export async function readOpenCodeModelCatalog(client: OpenCodeClient, directory
   return catalog.data;
 }
 
+/** Model limits and composer invocations depend on project plugins. A host with none must still return promptly. */
+export async function waitForOpenCodePlugins(client: OpenCodeClient, directory: string, signal: AbortSignal) {
+  const timeout = AbortSignal.timeout(3000);
+  const options = { signal: AbortSignal.any([signal, timeout]) };
+  try {
+    while (!(await client.plugin.list({ location: { directory } }, options)).data.length) {
+      await delay(200, undefined, options);
+    }
+    return true;
+  } catch (error) {
+    if (!timeout.aborted || signal.aborted) throw error;
+    return false;
+  }
+}
+
 /** The picker and turn runtime share the same project-specific limits for usage reporting. */
 export async function readOpenCodeCatalogWithWindows(client: OpenCodeClient, directory: string, signal: AbortSignal) {
+  // A cold host can publish built-in limits before its provider plugins replace them.
+  // Take the model snapshot after plugin discovery, even if model.list was already nonempty.
+  const ready = await waitForOpenCodePlugins(client, directory, signal).catch(() => false);
+  signal.throwIfAborted();
   const [models, entries] = await Promise.all([
     readOpenCodeModelCatalog(client, directory, signal),
     client.config.get({ location: { directory } }, { signal }).catch(() => null),
   ]);
   // Model selection can continue when config discovery fails. Leave limits unresolved for a retry.
-  return { models, windows: entries && contextWindows(models, entries) };
+  return { models, windows: ready && entries ? contextWindows(models, entries) : null };
 }
 
 /**

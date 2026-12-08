@@ -681,3 +681,41 @@ test('create reuses clientToken for identical retries and mints a fresh token af
   expect(thirdToken).not.toBe(firstToken);
   expect(create.mock.calls[2][0]).toMatchObject({ message: 'Run updated diagnostics' });
 });
+
+test('load more appends only the next page incrementally instead of re-fetching earlier pages', async () => {
+  const page1Task: Schedule = { ...task, scheduleId: 'task-1', name: 'Page 1 task' };
+  const page2Task: Schedule = { ...task, scheduleId: 'task-2', name: 'Page 2 task' };
+  const page3Task: Schedule = { ...task, scheduleId: 'task-3', name: 'Page 3 task' };
+
+  const listSpy = vi.mocked(api.schedules.list);
+  listSpy.mockImplementation(async (token?: string) => {
+    if (!token) return json({ items: [page1Task], nextToken: 'cursor-2' });
+    if (token === 'cursor-2') return json({ items: [page2Task], nextToken: 'cursor-3' });
+    if (token === 'cursor-3') return json({ items: [page3Task], nextToken: null });
+    throw new Error(`Unexpected cursor: ${token}`);
+  });
+
+  render(
+    <MemoryRouter>
+      <SchedulesPage />
+    </MemoryRouter>,
+  );
+
+  await screen.findByText('Page 1 task');
+  expect(listSpy).toHaveBeenCalledTimes(1);
+  expect(listSpy).toHaveBeenLastCalledWith(undefined);
+
+  fireEvent.click(screen.getByRole('button', { name: 'loadMore' }));
+  await screen.findByText('Page 2 task');
+  expect(screen.getByText('Page 1 task')).toBeTruthy();
+  expect(listSpy).toHaveBeenCalledTimes(2);
+  expect(listSpy).toHaveBeenLastCalledWith('cursor-2');
+
+  fireEvent.click(screen.getByRole('button', { name: 'loadMore' }));
+  await screen.findByText('Page 3 task');
+  expect(screen.getByText('Page 1 task')).toBeTruthy();
+  expect(screen.getByText('Page 2 task')).toBeTruthy();
+  expect(listSpy).toHaveBeenCalledTimes(3);
+  expect(listSpy).toHaveBeenLastCalledWith('cursor-3');
+  expect(screen.queryByRole('button', { name: 'loadMore' })).toBeNull();
+});

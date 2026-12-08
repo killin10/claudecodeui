@@ -113,14 +113,17 @@ export class AcpRuntime implements IProviderRuntime {
       await this.beforeNativeAccess?.(sessionId);
       await this.prompt(turn, sessionId, command, options, transcript, writer, context);
       if (turn.cancelled) return;
+      transcript.flush();
       writer.send(createCompleteMessage({ ...base, exitCode: 0 }));
     } catch (error) {
       if (turn?.cancelled) return;
+      transcript.flush();
       const content = errorMessage(error);
       writer.send(createNormalizedMessage({ ...base, kind: 'error', content }));
       writer.send(createCompleteMessage({ ...base, exitCode: 1 }));
       throw error;
     } finally {
+      transcript.close();
       if (turn) {
         turn.approvals.cancel();
         await turn.client.close();
@@ -190,8 +193,13 @@ export class AcpRuntime implements IProviderRuntime {
           }
           transcript.update(update);
         },
-        permission: (request, signal) => !turn.cancelled && request.sessionId === turn.nativeId
-          ? approvals.ask(request, signal) : Promise.resolve({ outcome: { outcome: 'cancelled' } }),
+        permission: (request, signal) => {
+          if (turn.cancelled || request.sessionId !== turn.nativeId) {
+            return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+          }
+          transcript.flush();
+          return approvals.ask(request, signal);
+        },
       }),
     };
     liveAcpClients.add(turn.client);

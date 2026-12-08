@@ -1,10 +1,10 @@
 import { stat } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import type { OpenCodeClient, SessionPromptInput, SkillInfo, CommandInfo } from '@opencode/client';
 
 import type { ProviderInvocation } from '@/shared/types.js';
 
+import { waitForOpenCodePlugins } from './opencode-catalog.provider.js';
 import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 // Concurrent settings/composer reads of one directory share one owned host.
@@ -32,15 +32,7 @@ async function readCatalog(directory: string) {
   try {
     const options = { signal };
     const location = { directory };
-    // A fresh host can serve partial skill/command lists briefly before publishing its plugins,
-    // but an installation with zero configured plugins must not spin until the 60s timeout.
-    const pluginReadyDeadline = Date.now() + 3_000;
-    while (
-      !(await client.plugin.list({ location }, options)).data.length &&
-      Date.now() < pluginReadyDeadline
-    ) {
-      await delay(200, undefined, { signal });
-    }
+    await waitForOpenCodePlugins(client, directory, signal);
     const [skills, commands] = await Promise.all([
       client.skill.list({ location }, options),
       client.command.list({ location }, options),

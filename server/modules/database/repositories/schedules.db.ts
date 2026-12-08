@@ -1,7 +1,7 @@
 import type { Database } from 'better-sqlite3';
 
 import { getConnection } from '@/modules/database/connection.js';
-import type { Schedule, ScheduleRun } from '@/shared/index.js';
+import type { Schedule, ScheduleDefinition, ScheduleRun } from '@/shared/index.js';
 
 /** Database initialization installs task/run storage and lifecycle guards for every session deletion path. */
 const SCHEDULES_SCHEMA = `
@@ -60,7 +60,7 @@ type TaskRow = {
   session_title?: string | null;
   project_path?: string | null;
   provider?: string;
-  last_state?: string | null;
+  last_state?: ScheduleRun['state'] | null;
 };
 type RunRow = {
   id: string;
@@ -68,12 +68,27 @@ type RunRow = {
   session_id: string;
   scheduled_for: string;
   source: ScheduleRun['source'];
-  state: string;
+  state: ScheduleRun['state'];
   reason: string | null;
   submission_id: string | null;
   snapshot: string;
   created_at: string;
 };
+
+/** Serializes only canonical `ScheduleDefinition` fields (omitting `sessionId`, stored in its own column). */
+function serializeDefinition(value: Schedule): string {
+  const definition: Omit<ScheduleDefinition, 'sessionId'> = {
+    name: value.name,
+    message: value.message,
+    cron: value.cron,
+    runAt: value.runAt,
+    timezone: value.timezone,
+    misfirePolicy: value.misfirePolicy,
+    model: value.model,
+    permissionMode: value.permissionMode,
+  };
+  return JSON.stringify(definition);
+}
 function task(row: TaskRow): Schedule {
   return {
     ...JSON.parse(row.definition),
@@ -131,21 +146,6 @@ export const schedulesDb = {
     ).map(task);
   },
   save(value: Schedule) {
-    const {
-      scheduleId,
-      userId,
-      enabled,
-      deleted,
-      revision,
-      nextRunAt,
-      createdAt,
-      updatedAt,
-      sessionTitle: _title,
-      projectPath: _path,
-      provider: _provider,
-      lastState: _state,
-      ...definition
-    } = value;
     getConnection()
       .prepare(
         `INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -153,16 +153,16 @@ export const schedulesDb = {
       next_run_at=excluded.next_run_at, updated_at=excluded.updated_at`,
       )
       .run(
-        scheduleId,
-        userId,
+        value.scheduleId,
+        value.userId,
         value.sessionId,
-        JSON.stringify(definition),
-        Number(enabled),
-        Number(deleted),
-        revision,
-        nextRunAt,
-        createdAt,
-        updatedAt,
+        serializeDefinition(value),
+        Number(value.enabled),
+        Number(value.deleted),
+        value.revision,
+        value.nextRunAt,
+        value.createdAt,
+        value.updatedAt,
       );
   },
   due(now: string) {

@@ -1,24 +1,34 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, readApiJson } from '@/shared/api';
 
-type AvailabilityResult = {
-  scope: string;
-  count: number | null;
-  error?: string;
-  failed?: boolean;
+type AvailabilityState =
+  | { phase: 'loading' }
+  | { phase: 'ready'; count: number }
+  | { phase: 'error'; message?: string };
+
+type ScopedAvailabilityState = {
+  directory: string;
+  revision: number;
+  state: AvailabilityState;
 };
+
+const LOADING_STATE: AvailabilityState = { phase: 'loading' };
 
 /** Used by `OpenCodeAvailability` to probe native project model availability without mixing API transport into UI. */
 export function useOpenCodeAvailability(directory: string) {
   // An explicit retry refreshes a failed check without changing the selected project.
   const [revision, setRevision] = useState(0);
-  // Tag results with their request scope so navigation never shows another project's answer.
-  const [result, setResult] = useState<AvailabilityResult | null>(null);
-  const scope = `${directory}:${revision}`;
+  // Tag availability state with its target directory and retry revision so project switches immediately show loading.
+  const [scoped, setScoped] = useState<ScopedAvailabilityState>(() => ({
+    directory,
+    revision: 0,
+    state: LOADING_STATE,
+  }));
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const requestSeq = ++requestSeqRef.current;
     void (async () => {
       try {
         const response = await api.providers.authStatus('opencode', directory);
@@ -26,36 +36,43 @@ export function useOpenCodeAvailability(directory: string) {
           success?: boolean;
           data?: { projectAvailability?: { modelCount: number | null; error?: string } };
         }>(response);
+        if (requestSeqRef.current !== requestSeq) return;
+
         const availability = body.data?.projectAvailability;
-        if (
-          !body.success
-          || !availability
-          || !(availability.modelCount === null
-            ? typeof availability.error === 'string' && availability.error.length > 0
-            : Number.isInteger(availability.modelCount) && availability.modelCount >= 0)
-        ) {
-          if (!cancelled) setResult({ scope, count: null, failed: true });
+        if (!body.success || !availability) {
+          setScoped({ directory, revision, state: { phase: 'error' } });
           return;
         }
-        if (!cancelled) setResult({ scope, count: availability.modelCount, error: availability.error });
-      } catch (error) {
-        if (!cancelled) {
-          setResult({
-            scope,
-            count: null,
-            error: error instanceof Error && error.message ? error.message : undefined,
-            failed: true,
-          });
+        if (typeof availability.error === 'string' && availability.error.length > 0) {
+          setScoped({ directory, revision, state: { phase: 'error', message: availability.error } });
+          return;
         }
+        if (typeof availability.modelCount === 'number' && Number.isInteger(availability.modelCount) && availability.modelCount >= 0) {
+          setScoped({ directory, revision, state: { phase: 'ready', count: availability.modelCount } });
+          return;
+        }
+        setScoped({ directory, revision, state: { phase: 'error' } });
+      } catch (error) {
+        if (requestSeqRef.current !== requestSeq) return;
+        setScoped({
+          directory,
+          revision,
+          state: {
+            phase: 'error',
+            message: error instanceof Error && error.message ? error.message : undefined,
+          },
+        });
       }
     })();
     return () => {
-      cancelled = true;
+      requestSeqRef.current += 1;
     };
-  }, [directory, scope]);
+  }, [directory, revision]);
 
-  const current = result?.scope === scope ? result : null;
+  const state: AvailabilityState = scoped.directory === directory && scoped.revision === revision
+    ? scoped.state
+    : LOADING_STATE;
   const retry = useCallback(() => setRevision((value) => value + 1), []);
 
-  return { current, retry };
+  return { state, retry };
 }

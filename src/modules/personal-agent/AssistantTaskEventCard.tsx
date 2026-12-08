@@ -2,6 +2,11 @@ import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router-dom';
 
+import {
+  assistantEventHash,
+  assistantEventLink,
+  assistantTaskLink,
+} from '@/modules/personal-agent/utils/assistantNavigation';
 import { copyTextToClipboard } from '@/shared/utils';
 import type { AgentTaskEvent } from '@shared/personal-agent';
 
@@ -10,7 +15,7 @@ const ASSISTANT_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/assistant#assistant-even
 /** Builds the markdown reference prefix inserted when replying to an assistant task event. Used by `AssistantPage`. */
 export function formatAssistantTaskReplyPrefix(id: number, title: string): string {
   const label = title.replace(/[\r\n]/g, ' ').replace(/\]/g, '］');
-  return `[${label}](/assistant#assistant-event-${id}) `;
+  return `[${label}](${assistantEventLink(id)}) `;
 }
 
 /** Replaces any existing assistant-event reply prefix at the start of composer text. Used by `AssistantPage`. */
@@ -37,12 +42,12 @@ export function AssistantTaskEventCard({
   const { t } = useTranslation('chat');
   const location = useLocation();
   const cardRef = useRef<HTMLDivElement>(null);
-  const anchor = `assistant-event-${event.id}`;
+  const anchorHash = assistantEventHash(event.id);
 
   useEffect(() => {
-    if (location.hash !== `#${anchor}`) return;
+    if (location.hash !== anchorHash) return;
     cardRef.current?.scrollIntoView?.({ block: 'center' });
-  }, [location.hash, location.key, anchor]);
+  }, [location.hash, location.key, anchorHash]);
 
   return (
     <div ref={cardRef} className="space-y-2 border-s-2 border-primary/40 ps-3 text-sm">
@@ -51,7 +56,7 @@ export function AssistantTaskEventCard({
           {event.title} · {t('assistant:deletedTask')}
         </span>
       ) : (
-        <Link to={'/assistant/tasks/' + event.task} className="font-medium text-muted-foreground hover:underline">
+        <Link to={assistantTaskLink(event.task)} className="font-medium text-muted-foreground hover:underline">
           {event.title}
         </Link>
       )}
@@ -69,7 +74,7 @@ export function AssistantTaskEventCard({
             </button>
           ) : (
             !event.deleted && (
-              <Link to={'/assistant/tasks/' + event.task + '#artifact-' + artifact.id}>{artifact.title}</Link>
+              <Link to={assistantTaskLink(event.task, artifact.id)}>{artifact.title}</Link>
             )
           )}
         </div>

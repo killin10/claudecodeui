@@ -1,8 +1,37 @@
 import { setImmediate } from 'node:timers/promises';
 
+import type { Database } from 'better-sqlite3';
+
 import { getConnection } from '@/modules/database/connection.js';
-import type { FetchHistoryOptions, NormalizedMessage } from '@/shared/types.js';
+import type { FetchHistoryOptions, LLMProvider, NormalizedMessage } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
+
+const ACP_CHAT_SCHEMA_SQL = `
+-- Rows actually observed by CloudCLI; resuming an ACP session need not replay them.
+CREATE TABLE IF NOT EXISTS acp_terminal_checkpoints (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+  native_id TEXT NOT NULL,
+  event_count INTEGER NOT NULL,
+  digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS acp_context_usage (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+  used INTEGER NOT NULL,
+  total INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS acp_chat_messages (
+  session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+  UNIQUE(session_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_acp_chat_session ON acp_chat_messages(session_id);
+`;
+
+/** Creates the ACP transcript, checkpoint, and token-usage tables. Consumed by `init-db.ts`. */
+export function initializeAcpChatSchema(db: Database): void {
+  db.exec(ACP_CHAT_SCHEMA_SQL);
+}
 
 /** Providers use this transcript for CloudCLI-originated ACP turns. Updates retain their original row order. */
 function readUsage(sessionId: string) {
@@ -67,11 +96,11 @@ export const acpChatDb = {
       .run(message.sessionId);
   },
   /** Records a context-clear boundary and drops cached token usage for an ACP session. */
-  recordContextCleared(sessionId: string, providerSessionId: string) {
+  recordContextCleared(sessionId: string, providerSessionId: string, provider: LLMProvider = 'antigravity') {
     this.save(createNormalizedMessage({
       id: `context_cleared_${providerSessionId}`,
       sessionId,
-      provider: 'antigravity',
+      provider,
       kind: 'text',
       role: 'assistant',
       content: 'Context cleared',

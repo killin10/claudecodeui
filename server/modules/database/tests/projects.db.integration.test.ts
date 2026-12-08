@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection } from '@/modules/database/connection.js';
+import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 
@@ -68,5 +68,22 @@ test('projectsDb.createProjectPath returns active_conflict for active duplicates
     assert.ok(conflict.project);
     assert.equal(conflict.project?.project_id, initial.project?.project_id);
     assert.equal(conflict.project?.isArchived, 0);
+  });
+});
+
+test('projectsDb.getArchivedProjectPaths excludes assistant-bound directories', async () => {
+  await withIsolatedDatabase(() => {
+    projectsDb.createProjectPath('/workspace/normal-archived');
+    projectsDb.createProjectPath('/workspace/assistant-archived');
+    projectsDb.updateProjectIsArchived('/workspace/normal-archived', true);
+    projectsDb.updateProjectIsArchived('/workspace/assistant-archived', true);
+    getConnection()
+      .prepare("INSERT INTO agent_bindings(id, owner, task, model, directory, session) VALUES ('b-arch', 1, 't1', 'm1', '/workspace/assistant-archived', '')")
+      .run();
+
+    assert.deepEqual(
+      projectsDb.getArchivedProjectPaths().map((row) => row.project_path),
+      ['/workspace/normal-archived'],
+    );
   });
 });

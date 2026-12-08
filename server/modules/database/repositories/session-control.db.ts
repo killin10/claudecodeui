@@ -139,7 +139,7 @@ export const sessionControlDb = {
     return Boolean(getConnection().prepare("SELECT 1 FROM session_submissions WHERE state='queued' LIMIT 1").get());
   },
   queued(excluded: string[] = []): SessionSubmission[] {
-    return (getConnection().prepare(`SELECT * FROM session_submissions WHERE state='queued' ${excluded.length ? 'AND session_id NOT IN (' + excluded.map(() => '?').join(',') + ')' : ''} ORDER BY rowid LIMIT 100`).all(...excluded) as SubmissionRow[]).map(decode);
+    return (getConnection().prepare(`SELECT * FROM session_submissions WHERE state='queued' ${excluded.length ? 'AND session_id NOT IN (' + excluded.map(() => '?').join(',') + ')' : ''} ORDER BY created_at, id LIMIT 100`).all(...excluded) as SubmissionRow[]).map(decode);
   },
   pending(sessionId: string): number {
     return (getConnection().prepare("SELECT count(*) AS n FROM session_submissions WHERE session_id=? AND state IN ('queued','running','waiting-for-input')").get(sessionId) as {
@@ -153,5 +153,58 @@ export const sessionControlDb = {
   recover() {
     getConnection().prepare("UPDATE session_submissions SET state='interrupted', error='Server restarted during execution; inspect history before resubmitting.', updated_at=? WHERE state IN ('running','waiting-for-input')")
       .run(new Date().toISOString());
+  },
+  /**
+   * Retains the newest `keep` non-assistant receipts so idempotency storage stays bounded.
+   * Assistant binding creation receipts (`operation = 'create' AND token LIKE 'assistant.%'`)
+   * are preserved because Personal Agent uses them to look up `initialTitle`.
+   */
+  pruneOldReceipts(keep = 2000): number {
+    const limit = Math.max(0, Math.floor(keep));
+    return getConnection()
+      .prepare(
+        `DELETE FROM session_control_receipts
+         WHERE NOT (operation = 'create' AND token LIKE 'assistant.%')
+           AND rowid NOT IN (
+             SELECT rowid FROM session_control_receipts
+             WHERE NOT (operation = 'create' AND token LIKE 'assistant.%')
+             ORDER BY rowid DESC
+             LIMIT ?
+           )`,
+      )
+      .run(limit).changes;
+  },
+  /**
+   * Retains the newest `keep` settled submissions that are no longer referenced by
+   * `schedule_runs` or `agent_runs`, keeping active work and linked run records intact.
+   */
+  pruneSettledSubmissions(keep = 2000): number {
+    const db = getConnection();
+    const limit = Math.max(0, Math.floor(keep));
+    const hasScheduleRuns = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schedule_runs'").get(),
+    );
+    const hasAgentRuns = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_runs'").get(),
+    );
+    const scheduleGuard = hasScheduleRuns
+      ? ' AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.submission_id = session_submissions.id)'
+      : '';
+    const agentGuard = hasAgentRuns
+      ? ' AND NOT EXISTS (SELECT 1 FROM agent_runs a WHERE a.submission = session_submissions.id)'
+      : '';
+    const eligible = `state NOT IN ('queued','running','waiting-for-input')${scheduleGuard}${agentGuard}`;
+    return db
+      .prepare(
+        `DELETE FROM session_submissions
+         WHERE ${eligible}
+           AND rowid NOT IN (
+             SELECT rowid FROM session_submissions
+             WHERE ${eligible}
+             ORDER BY updated_at DESC, rowid DESC
+             LIMIT ?
+           )`,
+      )
+      .run(limit).changes;
   },
 };

@@ -11,7 +11,7 @@ import type { AgentExecution, ProviderRuntimeWriter, SessionSubmission } from '@
 import { assistantStrings } from './agent-i18n.js';
 import { taskContext, referencedEvent } from './agent-events.js';
 import { wakeAgentWorker } from './agent-wake.js';
-import { agentService, runCommittedTransaction } from './agent.service.js';
+import { agentService, runCommittedTransaction, serializeAgentRunInput } from './agent.service.js';
 
 function initialSessionTitle(owner: number, bindingId: string): string | undefined {
   const receipt = sessionControlDb.receipt(owner, 'create', 'assistant.' + bindingId);
@@ -184,7 +184,7 @@ export async function runAssistantChat(
       : personalAgentDb.listMessages(owner, '', Number.MAX_SAFE_INTEGER, 200).slice(-16);
     const revision = personalAgentDb.insertMessage(owner, '', 'user', content);
     const { instructions, profile, memory } = agentService.settings(owner);
-    const input = JSON.stringify({
+    const input = serializeAgentRunInput({
       interactive: true,
       instructions,
       profile,

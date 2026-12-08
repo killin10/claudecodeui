@@ -4,7 +4,7 @@ import { fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import SubscriptionUsagePanel from '@/modules/chat/modals/SubscriptionUsagePanel';
-import type { SubscriptionUsageReport } from '@/shared/types';
+import type { SubscriptionUsage } from '@/shared/types';
 
 const subscriptionUsage = vi.hoisted(() => vi.fn());
 
@@ -25,36 +25,34 @@ vi.mock('react-i18next', () => ({
 
 const NOW = Date.parse('2026-11-09T16:00:00Z');
 
-const report: SubscriptionUsageReport = {
-  subscriptions: [
-    {
-      provider: 'antigravity',
-      status: 'ok',
-      plan: 'Google AI Pro',
-      observedAt: '2026-11-09T15:59:00Z',
-      windows: [
-        { key: 'five_hour', period: 'five_hour', scope: null, usedPercent: 92, resetsAt: '2026-11-09T18:30:00Z' },
-        { key: 'seven_day', period: 'weekly', scope: 'Gemini Models', usedPercent: 40, resetsAt: '2026-11-12T16:00:00Z' },
-      ],
-    },
-    {
-      provider: 'codex',
-      status: 'ok',
-      plan: 'pro',
-      observedAt: '2026-11-08T10:00:00Z',
-      // Logged before its reset: the panel must not present 75% as current.
-      windows: [{ key: 'primary', period: 'five_hour', scope: null, usedPercent: 75, resetsAt: '2026-11-08T12:00:00Z' }],
-    },
-    {
-      provider: 'zai',
-      status: 'unavailable',
-      plan: null,
-      observedAt: null,
-      windows: [],
-      message: 'GLM Coding Plan is not connected in OpenCode.',
-    },
-  ],
-};
+const subscriptions: SubscriptionUsage[] = [
+  {
+    provider: 'antigravity',
+    status: 'ok',
+    plan: 'Google AI Pro',
+    observedAt: '2026-11-09T15:59:00Z',
+    windows: [
+      { key: 'five_hour', period: 'five_hour', scope: null, usedPercent: 92, resetsAt: '2026-11-09T18:30:00Z' },
+      { key: 'seven_day', period: 'weekly', scope: 'Gemini Models', usedPercent: 40, resetsAt: '2026-11-12T16:00:00Z' },
+    ],
+  },
+  {
+    provider: 'codex',
+    status: 'ok',
+    plan: 'pro',
+    observedAt: '2026-11-08T10:00:00Z',
+    // Logged before its reset: the panel must not present 75% as current.
+    windows: [{ key: 'primary', period: 'five_hour', scope: null, usedPercent: 75, resetsAt: '2026-11-08T12:00:00Z' }],
+  },
+  {
+    provider: 'zai',
+    status: 'unavailable',
+    plan: null,
+    observedAt: null,
+    windows: [],
+    message: 'GLM Coding Plan is not connected in OpenCode.',
+  },
+];
 
 const jsonResponse = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
@@ -72,7 +70,7 @@ describe('SubscriptionUsagePanel', () => {
     vi.spyOn(Date, 'now').mockReturnValue(NOW);
     auth.user = { id: nextUserId++ };
     subscriptionUsage.mockReset();
-    subscriptionUsage.mockImplementation(async provider => jsonResponse({ success: true, data: report.subscriptions.find(entry => entry.provider === provider) }));
+    subscriptionUsage.mockImplementation(async provider => jsonResponse({ success: true, data: subscriptions.find(entry => entry.provider === provider) }));
   });
 
   afterEach(() => {
@@ -107,10 +105,10 @@ describe('SubscriptionUsagePanel', () => {
 
   it('renders quotas independently, isolates per-provider errors, and restores the last snapshot on reopen across user object re-creation', async () => {
     const slowQuota = deferredResponse();
-    const agy = report.subscriptions[0];
+    const agy = subscriptions[0];
     subscriptionUsage.mockImplementation(async (provider) => {
       if (provider === 'codex') return slowQuota.promise;
-      return jsonResponse({ data: provider === 'antigravity' ? agy : report.subscriptions[2] });
+      return jsonResponse({ data: provider === 'antigravity' ? agy : subscriptions[2] });
     });
     const first = render(<SubscriptionUsagePanel />);
     await first.findByText('92%');

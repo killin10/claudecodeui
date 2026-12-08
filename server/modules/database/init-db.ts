@@ -2,8 +2,9 @@ import { getConnection } from "@/modules/database/connection.js";
 import { runMigrations } from "@/modules/database/migrations.js";
 import { INIT_SCHEMA_SQL } from "@/modules/database/schema.js";
 
-import { initializeSchedulesSchema } from './repositories/schedules.db.js';
+import { initializeAcpChatSchema } from './repositories/acp-chat.db.js';
 import { initializePersonalAgent } from './repositories/personal-agent.db.js';
+import { initializeSchedulesSchema } from './repositories/schedules.db.js';
 import { SESSION_CONTROL_SCHEMA } from './repositories/session-control.db.js';
 
 // Initialize database with schema
@@ -13,6 +14,7 @@ export const initializeDatabase = async () => {
         db.exec(INIT_SCHEMA_SQL);
         console.log('Database schema applied');
         runMigrations(db);
+        initializeAcpChatSchema(db);
         db.exec(SESSION_CONTROL_SCHEMA);
         initializeSchedulesSchema(db);
         initializePersonalAgent(db);

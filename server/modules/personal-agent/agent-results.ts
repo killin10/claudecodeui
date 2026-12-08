@@ -8,7 +8,14 @@ import type { AgentRun, AgentStatus, NormalizedMessage } from '@/shared/index.js
 import { recordTaskEvent } from './agent-events.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { agentWorkspace } from './agent-workspace.js';
-import { afterCommit, agentService, bounded, runCommittedTransaction } from './agent.service.js';
+import {
+  afterCommit,
+  agentService,
+  bounded,
+  isTaskRunInput,
+  parseAgentRunInput,
+  runCommittedTransaction,
+} from './agent.service.js';
 
 /** OpenCode emits cumulative snapshots per native part. Replace snapshots and preserve part order. */
 function assistantParts(events: NormalizedMessage[]) {
@@ -51,9 +58,9 @@ function archive(run: AgentRun, result: ReportPayload): { status: AgentStatus; s
   }
   const summary = bounded(result.summary, 'summary', 8000);
   const current = agentService.task(run.owner, run.task);
-  const input = JSON.parse(run.input);
+  const input = parseAgentRunInput(run.input);
   const approved =
-    (current.approval === 0 && input.task.approval === 0) ||
+    (current.approval === 0 && isTaskRunInput(input) && input.task.approval === 0) ||
     (Boolean(input.approvalQuestion) && result.approvalDecision === 'approved');
   const waiting = result.outcome === 'waiting' || !approved;
   const question = waiting ? bounded(result.question || assistantStrings(run.owner).reviewDraft, 'question', 8000) : '';
@@ -101,7 +108,7 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
 }
 
 /** The worker reconciles each durable submission exactly once, including after a process restart. */
-export function settle(run: AgentRun, state: string, output: string) {
+export function settle(run: AgentRun, state: AgentRun['state'], output: string) {
   runCommittedTransaction(() => {
     const ok = state === 'succeeded';
     const ending = personalAgentDb.isRunEndRequested(run.id);

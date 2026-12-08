@@ -136,3 +136,87 @@ test('delete branch rejects a non-boolean force value before running Git', async
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('generate-commit-message prefers the persisted session model over the client model and falls back when absent', async () => {
+  const spawnProcess = ((_command: string, args: string[]) => {
+    const child = new EventEmitter() as EventEmitter & { stdout: PassThrough; stderr: PassThrough };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    process.nextTick(() => {
+      if (args.includes('--is-inside-work-tree')) child.stdout.write('true\n');
+      if (args.includes('--show-toplevel')) child.stdout.write('/workspace/repo\n');
+      if (args.includes('--porcelain')) child.stdout.write('M  src/app.ts\n');
+      if (args[0] === 'diff') child.stdout.write('diff --git a/src/app.ts b/src/app.ts\n+const x = 1;\n');
+      child.stdout.end();
+      child.stderr.end();
+      child.emit('close', 0);
+    });
+    return child;
+  }) as Parameters<typeof createGitRouter>[0]['spawnProcess'];
+
+  const claudeModels: Array<string | undefined> = [];
+  const codexCalls: Array<{ sessionId?: string; model?: string }> = [];
+  const sessionModels: Record<string, string | null> = {
+    'claude-sess': 'claude-opus-4-6',
+    'codex-sess': 'gpt-5.4-codex',
+    'empty-sess': null,
+  };
+  const router = createGitRouter({
+    fileSystem: { access: async () => undefined } as unknown as Parameters<typeof createGitRouter>[0]['fileSystem'],
+    spawnProcess,
+    resolveProjectPathById: () => '/workspace/repo',
+    resolveSessionModelById: (sessionId) => sessionModels[sessionId] ?? null,
+    generateProviderCommitMessage: async (_provider, _prompt, _cwd, sessionId, model) => {
+      codexCalls.push({ sessionId, model });
+      return 'feat(git): resolve session model';
+    },
+    queryClaude: async (_prompt, options, writer) => {
+      claudeModels.push(options.model as string | undefined);
+      writer.send({ kind: 'text', role: 'assistant', content: 'feat(git): use active session model' });
+    },
+    queryCursor: async (): Promise<never> => { throw new Error('unexpected cursor call'); },
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api/git', router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    const address = server.address() as AddressInfo;
+    const postGenerate = async (payload: Record<string, unknown>) => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/git/generate-commit-message`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ project: 'project-1', files: ['src/app.ts'], stagedOnly: true, ...payload }),
+      });
+      return { status: response.status, body: await response.json() as { message?: string; error?: string } };
+    };
+
+    const claudeFromSession = await postGenerate({ provider: 'claude', sessionId: 'claude-sess', model: 'client-stale' });
+    assert.equal(claudeFromSession.status, 200);
+    assert.equal(claudeFromSession.body.message, 'feat(git): use active session model');
+
+    const claudeFallbackClient = await postGenerate({ provider: 'claude', sessionId: 'empty-sess', model: 'claude-haiku-4-5' });
+    assert.equal(claudeFallbackClient.status, 200);
+
+    const claudeFallbackDefault = await postGenerate({ provider: 'claude' });
+    assert.equal(claudeFallbackDefault.status, 200);
+
+    const codexFromSession = await postGenerate({ provider: 'codex', sessionId: 'codex-sess', model: 'client-stale' });
+    assert.equal(codexFromSession.status, 200);
+    assert.equal(codexFromSession.body.message, 'feat(git): resolve session model');
+
+    const codexFallbackClient = await postGenerate({ provider: 'codex', sessionId: 'empty-sess', model: 'gpt-5-mini' });
+    assert.equal(codexFallbackClient.status, 200);
+
+    assert.deepEqual(claudeModels, ['claude-opus-4-6', 'claude-haiku-4-5', 'sonnet']);
+    assert.deepEqual(codexCalls, [
+      { sessionId: 'codex-sess', model: 'gpt-5.4-codex' },
+      { sessionId: 'empty-sess', model: 'gpt-5-mini' },
+    ]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

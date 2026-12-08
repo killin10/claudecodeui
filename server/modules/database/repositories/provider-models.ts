@@ -210,7 +210,7 @@ export const providerModelsDb = {
   /** Providers resolves project-specific native defaults before deleting a shared custom model. */
   getCustomModelSessionDirectories(provider: LLMProvider, modelId: string): string[] {
     const rows = getConnection().prepare(`
-      SELECT DISTINCT project_path FROM sessions WHERE provider = ? AND model = ?
+      SELECT DISTINCT project_path FROM sessions WHERE provider = ? AND model = ? AND project_path IS NOT NULL
     `).all(provider, modelId) as Array<{ project_path: string }>;
     return rows.map((row) => row.project_path);
   },
@@ -229,22 +229,33 @@ export const providerModelsDb = {
 
       // Clear effort only when switching models. Removing a custom label for
       // an available native model preserves that session's model and variant.
-      const replace = db.prepare(`
-        UPDATE sessions
-        SET model = ?, effort = NULL, updated_at = CURRENT_TIMESTAMP
-        WHERE provider = ? AND model = ? AND (? IS NULL OR project_path = ?) AND model <> ?
-      `);
       if (typeof fallbackModelId === 'string') {
-        replace.run(fallbackModelId, provider, row.model_id, null, null, fallbackModelId);
+        db.prepare(`
+          UPDATE sessions
+          SET model = ?, effort = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE provider = ? AND model = ? AND model <> ?
+        `).run(fallbackModelId, provider, row.model_id, fallbackModelId);
       } else {
+        const replaceForProject = db.prepare(`
+          UPDATE sessions
+          SET model = ?, effort = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE provider = ? AND model = ? AND project_path = ? AND model <> ?
+        `);
         const directories = this.getCustomModelSessionDirectories(provider, row.model_id);
         // A new project may have started using the model during native catalog
         // reads. Roll back rather than assign another project's default.
         for (const directory of directories) {
           const fallback = fallbackModelId.get(directory);
           if (fallback === undefined) throw new Error('Model usage changed during deletion. Please retry.');
-          replace.run(fallback, provider, row.model_id, directory, directory, fallback);
+          replaceForProject.run(fallback, provider, row.model_id, directory, fallback);
         }
+        // Orphaned sessions whose project was deleted (project_path IS NULL) have no
+        // project-scoped fallback; clear model/effort so runtime resolution uses defaults.
+        db.prepare(`
+          UPDATE sessions
+          SET model = NULL, effort = NULL, updated_at = CURRENT_TIMESTAMP
+          WHERE provider = ? AND model = ? AND project_path IS NULL
+        `).run(provider, row.model_id);
       }
 
       db.prepare(`

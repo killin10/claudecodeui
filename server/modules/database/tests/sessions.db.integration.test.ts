@@ -381,3 +381,47 @@ test('hasAgentBindingsTable caches positive detection per connection without cac
     await rm(tempDirectory, { recursive: true, force: true });
   }
 });
+
+test('session lookups use julianday sorting, hide assistant bindings, and parameterize ACP clear provider', async () => {
+  await withIsolatedDatabase(async () => {
+    const db = getConnection();
+    const project = '/workspace/symmetry';
+    projectsDb.createProjectPath(project);
+    sessionsDb.createSession('older-iso', 'claude', project, 'Older ISO');
+    sessionsDb.createSession('newer-space', 'claude', project, 'Newer Space');
+    db.prepare('UPDATE sessions SET provider_session_id = ?, updated_at = ? WHERE session_id = ?')
+      .run('shared-native', '2026-07-18T10:00:00.000Z', 'older-iso');
+    // Space separator sorts before 'T' lexicographically, but is a later instant.
+    db.prepare('UPDATE sessions SET provider_session_id = ?, updated_at = ? WHERE session_id = ?')
+      .run('shared-native', '2026-07-18 11:00:00', 'newer-space');
+    assert.equal(sessionsDb.getSessionByProviderSessionId('shared-native')?.session_id, 'newer-space');
+
+    // Archived sessions preserve sub-second ordering via julianday.
+    sessionsDb.updateSessionIsArchived('older-iso', true);
+    sessionsDb.updateSessionIsArchived('newer-space', true);
+    db.prepare('UPDATE sessions SET updated_at = ? WHERE session_id = ?')
+      .run('2026-07-18T12:00:00.100Z', 'older-iso');
+    db.prepare('UPDATE sessions SET updated_at = ? WHERE session_id = ?')
+      .run('2026-07-18T12:00:00.900Z', 'newer-space');
+    assert.deepEqual(
+      sessionsDb.getArchivedSessions().map((row) => row.session_id),
+      ['newer-space', 'older-iso'],
+    );
+
+    // getSessionsByProjectPath excludes assistant-bound sessions.
+    sessionsDb.createSession('visible-session', 'claude', project, 'Visible');
+    sessionsDb.createSession('assistant-session', 'claude', project, 'Assistant');
+    db.prepare("INSERT INTO agent_bindings(id, owner, task, model, directory, session) VALUES ('b1', 1, 't1', 'm1', '/tmp/asst', 'assistant-session')").run();
+    assert.deepEqual(
+      sessionsDb.getSessionsByProjectPath(project, 1).map((row) => row.session_id),
+      ['visible-session'],
+    );
+
+    // acpChatDb.recordContextCleared defaults to antigravity and honors explicit provider.
+    acpChatDb.recordContextCleared('visible-session', 'native-1');
+    acpChatDb.recordContextCleared('visible-session', 'native-2', 'opencode');
+    const history = await acpChatDb.fetchHistory('visible-session');
+    assert.equal(history.messages[0]?.provider, 'antigravity');
+    assert.equal(history.messages[1]?.provider, 'opencode');
+  });
+});

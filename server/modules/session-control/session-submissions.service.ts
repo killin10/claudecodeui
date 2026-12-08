@@ -9,6 +9,7 @@ import { sessionControlService } from './session-control.service.js';
 import { createSubmissionResult, transitionSubmission } from './submission-result.js';
 
 const ACTIVE: SessionSubmission['state'][] = ['running', 'waiting-for-input'];
+const PRUNE_HISTORY_INTERVAL_MS = 5 * 60 * 1000;
 
 /** Durable submission dispatcher, instantiated once by the server composition root (or with a fake runtime in tests). */
 export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
@@ -20,6 +21,19 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
   let unsubscribeSettled: (() => void) | undefined;
   let polling = false;
   let closed = false;
+  let lastPruneAt = 0;
+  function pruneHistoryIfDue(nowMs = Date.now()): void {
+    if (nowMs - lastPruneAt < PRUNE_HISTORY_INTERVAL_MS && nowMs >= lastPruneAt) {
+      return;
+    }
+    lastPruneAt = nowMs;
+    try {
+      sessionControlDb.pruneOldReceipts();
+      sessionControlDb.pruneSettledSubmissions();
+    } catch (error) {
+      console.error('[SessionControl] History prune failed', error);
+    }
+  }
   async function execute(row: SessionSubmission): Promise<void> {
     // `recordResult` is a submission setting, not a provider option.
     const { recordResult, ...providerOptions } = row.options;
@@ -116,7 +130,13 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
       }
       closed = false;
       sessionControlDb.recover();
-      const tick = () => { void poll().catch((error) => console.error('[SessionControl] Dispatch failed', error)); };
+      pruneHistoryIfDue();
+      const tick = () => {
+        if (!polling && executing.size === 0) {
+          pruneHistoryIfDue();
+        }
+        void poll().catch((error) => console.error('[SessionControl] Dispatch failed', error));
+      };
       unsubscribeSettled = onRunSettled(() => { tick(); });
       // Event-driven wakeup handles app-owned turn completion immediately; keep a
       // slower safety sweep to detect external CLI completions without hammering lsof.

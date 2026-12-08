@@ -14,6 +14,13 @@ import {
 } from '@/modules/personal-agent/AssistantTaskEventCard';
 import { AssistantTasksView } from '@/modules/personal-agent/AssistantTasksView';
 import { useTaskEvents } from '@/modules/personal-agent/hooks/useTaskEvents';
+import {
+  ASSISTANT_CONVERSATION_PATH,
+  assistantEventAnchorId,
+  assistantEventHash,
+  parseAssistantReplyEventId,
+  readAssistantOutputPath,
+} from '@/modules/personal-agent/utils/assistantNavigation';
 import type { AgentTaskEvent } from '@shared/personal-agent';
 
 type AssistantSessionShellState = {
@@ -44,7 +51,7 @@ function AssistantChatHostBridge({
         model: event.model ?? undefined,
         hostEvent: {
           id: String(event.id),
-          anchorId: 'assistant-event-' + event.id,
+          anchorId: assistantEventAnchorId(event.id),
           authorLabel: t('assistant:title'),
           data: event,
         },
@@ -52,10 +59,9 @@ function AssistantChatHostBridge({
     [events, t],
   );
   const pendingComposerTransform = useMemo(() => {
-    const activeHash = hash || window.location.hash;
-    const match = /^#assistant-reply-(\d+)$/.exec(activeHash);
-    if (!match) return null;
-    const event = events.find((item) => item.id === Number(match[1]));
+    const replyEventId = parseAssistantReplyEventId(hash || window.location.hash);
+    if (replyEventId === null) return null;
+    const event = events.find((item) => item.id === replyEventId);
     if (!event || event.deleted) return null;
     return {
       id: String(event.id),
@@ -64,7 +70,7 @@ function AssistantChatHostBridge({
   }, [events, hash]);
   const onComposerTransformApplied = useCallback(
     (id: string) => {
-      navigate({ hash: '#assistant-event-' + id }, { replace: true });
+      navigate({ hash: assistantEventHash(id) }, { replace: true });
     },
     [navigate],
   );
@@ -115,15 +121,17 @@ export function AssistantPage({
   const location = useLocation();
   const navigate = useNavigate();
   const { openFileInEditor } = usePaletteOps();
-  const main = Boolean(useMatch('/assistant'));
+  const main = Boolean(useMatch(ASSISTANT_CONVERSATION_PATH));
   const settings = Boolean(useMatch('/assistant/settings'));
-  const ready = sessionState ? sessionState.hasSession && sessionState.ready : true;
-  const outputPath = (location.state as { assistantOutputPath?: unknown } | null)?.assistantOutputPath;
+  const ready = sessionState
+    ? Boolean(sessionState.hasSession && sessionState.ready && sessionState.execution)
+    : true;
+  const outputPath = readAssistantOutputPath(location.state);
 
   useEffect(() => {
-    if (!main || !ready || typeof outputPath !== 'string') return;
+    if (!main || !ready || !outputPath) return;
     openFileInEditor(outputPath);
-    navigate('/assistant', { replace: true, state: null });
+    navigate(ASSISTANT_CONVERSATION_PATH, { replace: true, state: null });
   }, [main, navigate, openFileInEditor, outputPath, ready]);
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">

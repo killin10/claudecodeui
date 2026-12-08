@@ -6,7 +6,7 @@ import { assistantArtifactPath } from './agent-paths.js';
 import { afterCommit } from './agent.service.js';
 
 /** Worker and scoped task tools append to the owner's durable conversation. Used by `agent-mcp.ts` and `agent-results.ts`. */
-export function recordTaskEvent(run: AgentRun, kind: string, body: string) {
+export function recordTaskEvent(run: AgentRun, kind: AgentTaskEvent['kind'], body: string) {
   const now = Date.now();
   if (kind === 'progress') {
     personalAgentDb.updateTaskSummary(run.owner, run.task, body, now);
@@ -21,6 +21,7 @@ export function recordTaskEvent(run: AgentRun, kind: string, body: string) {
 export function taskEvents(owner: number, after: number): AgentTaskEvent[] {
   const rows = personalAgentDb.listRawTaskEvents(owner, after);
   if (!rows.length) return [];
+  const workspaceMoving = personalAgentDb.isWorkspaceMoving(owner);
   const taskIds = [...new Set(rows.map((row) => row.task))];
   const artifactsByRun = new Map<string, NonNullable<AgentTaskEvent['artifacts']>>();
   for (const artifact of personalAgentDb.listEventArtifactsForTasks(taskIds)) {
@@ -29,7 +30,7 @@ export function taskEvents(owner: number, after: number): AgentTaskEvent[] {
     list.push({
       id: artifact.id,
       title: artifact.title,
-      path: artifact.baseDirectory
+      path: !workspaceMoving && artifact.baseDirectory
         ? assistantArtifactPath(artifact.baseDirectory, artifact.task, artifact.version)
         : undefined,
     });

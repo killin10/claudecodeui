@@ -637,3 +637,62 @@ test('acknowledged cancel settles as cancelled across microtask unwind depths wi
     assert.equal(settled.error, null);
   }
 });
+
+test('queued() uses session_submissions_queue without temp sort and history pruning preserves assistant and referenced rows', async (t) => {
+  const { create, userId } = await fixture(t);
+  const session = await create();
+  const db = getConnection();
+
+  const plan = db
+    .prepare("EXPLAIN QUERY PLAN SELECT * FROM session_submissions WHERE state='queued' ORDER BY created_at, id LIMIT 100")
+    .all() as Array<{ detail: string }>;
+  assert.ok(plan.some((step) => step.detail.includes('session_submissions_queue')));
+  assert.ok(!plan.some((step) => step.detail.includes('USE TEMP B-TREE FOR ORDER BY')));
+
+  // Receipts: preserve assistant create receipts while pruning older ordinary receipts.
+  sessionControlDb.saveReceipt(userId, 'create', 'assistant.bind-1', 'fp-a', { sessionId: session.sessionId, title: 'Assistant' });
+  sessionControlDb.saveReceipt(userId, 'send', 'tok-1', 'fp-1', { submissionId: 's1' });
+  sessionControlDb.saveReceipt(userId, 'send', 'tok-2', 'fp-2', { submissionId: 's2' });
+  sessionControlDb.saveReceipt(userId, 'send', 'tok-3', 'fp-3', { submissionId: 's3' });
+  assert.equal(sessionControlDb.pruneOldReceipts(2), 1);
+  assert.ok(sessionControlDb.receipt(userId, 'create', 'assistant.bind-1'));
+  assert.equal(sessionControlDb.receipt(userId, 'send', 'tok-1'), undefined);
+  assert.ok(sessionControlDb.receipt(userId, 'send', 'tok-2'));
+  assert.ok(sessionControlDb.receipt(userId, 'send', 'tok-3'));
+
+  // Submissions: keep active, schedule-linked, agent-linked, and newest `keep` settled rows.
+  const activeSub = sessionControlService.enqueue(userId, session.sessionId, 'still queued');
+  const scheduleSub = sessionControlService.enqueue(userId, session.sessionId, 'schedule linked');
+  const agentSub = sessionControlService.enqueue(userId, session.sessionId, 'agent linked');
+  const oldSettled = sessionControlService.enqueue(userId, session.sessionId, 'old settled');
+  const newSettled = sessionControlService.enqueue(userId, session.sessionId, 'new settled');
+
+  for (const sub of [scheduleSub, agentSub, oldSettled, newSettled]) {
+    sessionControlDb.transition(sub.submissionId, ['queued'], 'succeeded');
+  }
+  db.prepare("UPDATE session_submissions SET updated_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(oldSettled.submissionId);
+  db.prepare("UPDATE session_submissions SET updated_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(newSettled.submissionId);
+
+  db.prepare(
+    `INSERT INTO schedules(id, user_id, session_id, definition, enabled, deleted, revision, next_run_at, created_at, updated_at)
+     VALUES ('sched-1', ?, ?, '{}', 1, 0, 1, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+  ).run(userId, session.sessionId);
+  db.prepare(
+    `INSERT INTO schedule_runs(id, schedule_id, session_id, occurrence_key, scheduled_for, source, state, reason, submission_id, snapshot, created_at)
+     VALUES ('run-1', 'sched-1', ?, 'k1', '2026-01-01T00:00:00.000Z', 'manual', 'queued', NULL, ?, '{}', '2026-01-01T00:00:00.000Z')`,
+  ).run(session.sessionId, scheduleSub.submissionId);
+  db.prepare(
+    `INSERT INTO agent_bindings(id, owner, task, model, directory, session) VALUES ('bind-1', ?, '', 'm', '/tmp/bind-1', ?)`,
+  ).run(userId, session.sessionId);
+  db.prepare(
+    `INSERT INTO agent_runs(id, owner, task, revision, model, input, binding, state, session, submission)
+     VALUES ('arun-1', ?, '', 1, 'm', '{}', 'bind-1', 'succeeded', ?, ?)`,
+  ).run(userId, session.sessionId, agentSub.submissionId);
+
+  assert.equal(sessionControlDb.pruneSettledSubmissions(1), 1);
+  assert.ok(sessionControlDb.get(activeSub.submissionId, userId));
+  assert.ok(sessionControlDb.get(scheduleSub.submissionId, userId));
+  assert.ok(sessionControlDb.get(agentSub.submissionId, userId));
+  assert.equal(sessionControlDb.get(oldSettled.submissionId, userId), null);
+  assert.ok(sessionControlDb.get(newSettled.submissionId, userId));
+});

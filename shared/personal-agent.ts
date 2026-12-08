@@ -35,7 +35,11 @@ export type AgentTask = AgentExecution & {
   questionId: string;
   updated: number;
 };
-export type AgentMessage = { id: number; role: string; body: string; task: string; card: string };
+export type AgentTaskEventKind = 'progress' | 'question' | 'delivery' | 'issue';
+export type AgentMessageRole = 'user' | 'assistant' | 'system' | 'error' | AgentTaskEventKind;
+export type AgentRunState = 'queued' | 'active' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
+
+export type AgentMessage = { id: number; role: AgentMessageRole; body: string; task: string; card: string };
 export type AgentArtifact = { path?: string; id: string; version: number; title: string; body: string };
 export type AgentRun = AgentExecution & {
   scheduledFor?: string | null;
@@ -43,7 +47,7 @@ export type AgentRun = AgentExecution & {
   owner: number;
   task: string;
   revision: number;
-  state: string;
+  state: AgentRunState;
   input: string;
   binding: string;
   session: string;
@@ -58,15 +62,17 @@ export type AgentDetail = {
   task: AgentTask;
   messages: AgentMessage[];
   artifacts: AgentArtifact[];
-  runs: Pick<
+  runs: (Pick<
     AgentRun,
     'id' | 'state' | 'model' | 'provider' | 'effort' | 'permissionMode' | 'revision' | 'session' | 'submission' | 'error' | 'scheduledFor'
-  >[];
+  > & {
+    endRequested?: boolean;
+  })[];
 };
 
 /** Durable messages from background work shown in the assistant conversation. */
 export type AgentTaskEvent = {
-  id: number; task: string; title: string; run: string; kind: string; body: string; time: number;
+  id: number; task: string; title: string; run: string; kind: AgentTaskEventKind; body: string; time: number;
   provider?: AgentExecution['provider'] | null; model?: string | null;
   deleted?: number;
   filesReported?: number;

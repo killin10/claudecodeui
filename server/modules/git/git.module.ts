@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import spawn from 'cross-spawn';
 
 import { generateProviderCommitMessage } from '@/modules/providers/index.js';
-import { projectsDb } from '@/modules/database/index.js';
+import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 
 import { createGitRouter } from './git.routes.js';
 
@@ -19,6 +19,11 @@ export function createGitModule(externalDependencies: GitExternalDependencies) {
     fileSystem: fs,
     spawnProcess: spawn,
     resolveProjectPathById: (projectId) => projectsDb.getProjectPathById(projectId),
+    resolveSessionModelById: (sessionId, provider) => {
+      const session = sessionsDb.getSessionById(sessionId);
+      if (!session || (session.provider && session.provider !== provider)) return null;
+      return session.model?.trim() || null;
+    },
     ...externalDependencies,
   });
 }

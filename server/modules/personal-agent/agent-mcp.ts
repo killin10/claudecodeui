@@ -7,7 +7,7 @@ import { assistantProviders, type AgentRun } from '@/shared/index.js';
 import { reportResult } from './agent-results.js';
 import { recordTaskEvent, referencedEvent } from './agent-events.js';
 import { agentWorkspace } from './agent-workspace.js';
-import { agentService, bounded, command, parseExecution } from './agent.service.js';
+import { agentService, bounded, command, parseAgentRunInput, parseExecution } from './agent.service.js';
 
 const text = { type: 'string' };
 function tool(
@@ -157,7 +157,7 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
   }
   const id = bounded(args.taskId, 'taskId', 80);
   if (name === 'manage_task') {
-    const quote = referencedEvent(owner, JSON.parse(run.input).request);
+    const quote = referencedEvent(owner, parseAgentRunInput(run.input).request);
     if (quote && quote.taskId !== id) throw new Error('Select the task in the quoted message.');
     if (!['reschedule','pause','resume','stop'].includes(String(args.action))) throw new Error('Unknown task action.');
     return command(owner, run.id + ':manage:' + id + ':' + args.action, args, () => agentService.change(owner,id,args));
@@ -170,7 +170,7 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
   }
   if (name === 'reply_to_task') {
     // A newly assigned task can only receive a follow-up from a later user message.
-    const quote = referencedEvent(owner, JSON.parse(run.input).request);
+    const quote = referencedEvent(owner, parseAgentRunInput(run.input).request);
     if (quote && (quote.taskId !== id || (quote.kind === 'question' && args.questionId !== quote.reference)))
       throw new Error('The reply must target the quoted task and its original question. Check its current state.');
     if (personalAgentDb.hasCommandCreatedTask(owner, run.id, id))

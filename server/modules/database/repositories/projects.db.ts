@@ -105,10 +105,13 @@ export const projectsDb = {
      */
     getArchivedProjectPaths(): ProjectRepositoryRow[] {
         const db = getConnection();
+        const assistantExclusion = hasAgentBindingsTable()
+            ? ' AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.directory=projects.project_path)'
+            : '';
         return db.prepare(`
             SELECT project_id, project_path, custom_project_name, isStarred, isArchived
             FROM projects
-            WHERE isArchived = 1
+            WHERE isArchived = 1${assistantExclusion}
         `).all() as ProjectRepositoryRow[];
     },
 

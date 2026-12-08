@@ -93,7 +93,7 @@ export function OpenCodePermissionsContent({ projects, fixedWorkspacePath }: { p
   const [selectedWorkspacePath, setSelectedWorkspacePath] = useState('');
   const workspacePath = fixedWorkspacePath ?? selectedWorkspacePath;
   const { settings, rules, setRules, status, error, reload, save, changeSaved } = useOpenCodePermissions(workspacePath);
-  const busy = status !== 'ready';
+  const busy = status === 'loading' || status === 'saving';
   return <div className="space-y-5">
     <h3 className="font-medium">{t('opencodePermissions.title', 'OpenCode permissions')}</h3>
     <p className="text-sm text-muted-foreground">{t('opencodePermissions.description', 'Edit user rules shared by OpenCode sessions. Later matching rules take precedence; agent and session rules may also apply. Changes apply to new turns.')}</p>

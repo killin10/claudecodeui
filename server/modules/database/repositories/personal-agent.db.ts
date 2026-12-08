@@ -100,8 +100,7 @@ export function initializePersonalAgent(db: Database) {
     db.exec('CREATE INDEX IF NOT EXISTS agent_bound_session ON agent_bindings(session)');
     // Native transcripts can retain the directory recorded at thread creation. Indexing one must
     // preserve the live, verified cwd of the bound app session after a workspace move.
-    db.exec('DROP TRIGGER IF EXISTS agent_session_directory');
-    db.exec(`CREATE TRIGGER agent_session_directory AFTER UPDATE OF project_path ON sessions
+    db.exec(`CREATE TRIGGER IF NOT EXISTS agent_session_directory AFTER UPDATE OF project_path ON sessions
       WHEN EXISTS(SELECT 1 FROM agent_bindings WHERE session=NEW.session_id AND cwd<>'' AND cwd<>NEW.project_path)
       BEGIN UPDATE sessions SET project_path=(
         SELECT cwd FROM agent_bindings WHERE session=NEW.session_id AND cwd<>'' ORDER BY rowid DESC LIMIT 1

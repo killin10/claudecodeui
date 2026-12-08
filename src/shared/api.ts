@@ -3,6 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
+import type { SubscriptionUsageProvider } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 
@@ -323,7 +324,6 @@ export const api = {
   // Built-in tasks: persisted schedules enqueue through the shared session submission queue.
   schedules: {
     list: (startingToken?: string) => get(`/api/schedules${query({ startingToken, maxItems: 100 })}`),
-    show: (id: string) => get(`/api/schedules/${encodeURIComponent(id)}`),
     create: (body: unknown) => post('/api/schedules', body),
     update: (id: string, body: unknown) => patch(`/api/schedules/${encodeURIComponent(id)}`, body),
     action: (id: string, action: 'pause' | 'resume' | 'run', body: unknown = {}) => post(`/api/schedules/${encodeURIComponent(id)}/${action}`, body),
@@ -501,7 +501,7 @@ export const api = {
     sessionTokenUsage: (sessionId: string) =>
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/token-usage`),
     // Antigravity / Codex / Z.ai plan quotas. The server caches for a minute; `refresh` bypasses it.
-    subscriptionUsage: (provider: 'antigravity' | 'codex' | 'zai', refresh = false) =>
+    subscriptionUsage: (provider: SubscriptionUsageProvider, refresh = false) =>
       get(`/api/providers/subscription-usage${query({ provider, refresh: refresh && 1 })}`),
     sessionActiveModel: (provider: string, sessionId: string, options: ApiRequestOptions = {}) =>
       get(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-model`, options),

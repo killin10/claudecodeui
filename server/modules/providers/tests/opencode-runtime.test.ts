@@ -226,9 +226,11 @@ test('cold catalog retries preserve the selected variant and send one prompt', a
 test('a turn records project model limits even when the nonempty catalog still reports built-in defaults', async () => {
   const turn = await runTurn({ scenario: {
     steps: [],
+    startupModels: [{ providerID: 'openai', id: 'astra', limit: { input: 922_000, context: 1_050_000 } }],
     models: [
       { providerID: 'zhipu', id: 'glm', limit: { context: 1_000_000 } },
-      { providerID: 'other', id: 'glm', limit: { input: 272_000, context: 400_000 } },
+      { providerID: 'other', id: 'glm', limit: { context: 400_000 } },
+      { providerID: 'openai', id: 'astra', limit: { input: 272_000, context: 400_000 } },
     ],
     configEntries: [500_000, 300_000].map((context) => ({
       type: 'document', info: { providers: { zhipu: { models: { glm: { limit: { context } } } } } },
@@ -236,7 +238,18 @@ test('a turn records project model limits even when the nonempty catalog still r
   } });
   assert.equal(turn.error, null);
   const update = turn.requests.find((entry) => entry.method === 'PATCH' && entry.body.metadata?.cloudcliModelInputWindows);
-  assert.deepEqual(update?.body.metadata.cloudcliModelInputWindows, { 'zhipu/glm': 300_000, 'other/glm': 272_000 });
+  assert.deepEqual(update?.body.metadata.cloudcliModelInputWindows, {
+    'zhipu/glm': 300_000, 'other/glm': 400_000, 'openai/astra': 272_000,
+  });
+});
+
+test('an unconfirmed plugin catalog does not overwrite session windows or block the prompt', async () => {
+  const turn = await runTurn({ scenario: { steps: [], plugins: [],
+    models: [{ providerID: 'openai', id: 'astra', limit: { input: 922_000, context: 1_050_000 } }],
+  } });
+  assert.equal(turn.error, null);
+  assert.ok(!turn.requests.some((entry) => entry.body?.metadata?.cloudcliModelInputWindows));
+  assert.equal(turn.requests.filter((entry) => entry.path.endsWith('/prompt')).length, 1);
 });
 
 test('failed catalog validation reports the reason before dispatch', async () => {

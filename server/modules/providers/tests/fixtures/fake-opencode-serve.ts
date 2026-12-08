@@ -47,6 +47,7 @@ type Scenario = {
   commands?: unknown[];
   models?: unknown[];
   plugins?: unknown[];
+  startupModels?: unknown[];
   emptyModelReads?: number;
   /** Answered with a status instead of 204, as OpenCode does for a bad prompt. */
   promptStatus?: number;
@@ -95,6 +96,7 @@ const sessions = new Map(Object.entries(scenario.sessions ?? {}));
 const waiting = new Map<string, (reply: { kind: 'permission' | 'question'; value: unknown }) => void>();
 let catalogReady = false;
 let modelReads = 0;
+let pluginReads = 0;
 let eventCounter = 0;
 let partCounter = 0;
 let turnAborted: (() => void) | null = null;
@@ -463,13 +465,19 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && path === '/plugin') {
-    const plugins = scenario.plugins ?? [{ id: 'default' }];
+    pluginReads++;
+    const warming = scenario.startupModels && pluginReads === 1;
+    const plugins = warming ? [] : scenario.plugins ?? [{ id: 'default' }];
     if (plugins.length > 0) catalogReady = true;
     sendJson(res, 200, { location: { directory: directoryHeader }, data: plugins });
     return;
   }
 
   if (req.method === 'GET' && ['/model', '/skill', '/command'].includes(path)) {
+    if (path === '/model' && scenario.startupModels && pluginReads < 2) {
+      sendJson(res, 200, { location: { directory: directoryHeader }, data: scenario.startupModels });
+      return;
+    }
     if (path === '/model') catalogReady = ++modelReads > (scenario.emptyModelReads ?? 0);
     if (!catalogReady) {
       sendJson(res, 200, { location: { directory: directoryHeader }, data: [] });

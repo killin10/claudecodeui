@@ -436,4 +436,25 @@ describe('personal-agent UI', () => {
     rerender();
     assert.equal(result.current, firstReference);
   });
+
+  it('useAssistantSession never enters ready state when sessionId is empty', async () => {
+    personalAgentApi.openSession.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          sessionId: '',
+          execution: { provider: 'codex', model: 'gpt-5', effort: 'high', permissionMode: 'default' },
+          details: {
+            project: { projectId: 'proj-a', displayName: 'Assistant', fullPath: '/assistant' },
+            summary: 'Personal Assistant',
+            createdAt: null,
+            lastActivity: null,
+          },
+        }),
+      ),
+    );
+    const { result } = renderHook(() => useAssistantSession(true, wsSubscribe));
+    await waitFor(() => assert.ok(result.current.error.length > 0));
+    assert.equal(result.current.ready, false);
+    assert.equal(result.current.id, '');
+  });
 });

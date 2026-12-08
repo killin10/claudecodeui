@@ -25,6 +25,14 @@ import { peekReceipt, runWithReceipt } from './idempotency.js';
 type SubmissionAcknowledgement = Pick<SessionSubmission, 'submissionId' | 'sessionId' | 'state' | 'createdAt'>;
 
 const NATIVE_MODES = new Set(Object.values(AUTOMATION_PERMISSION_MODE_MAP));
+let lastSubmissionTimestampMs = 0;
+
+/** Strictly monotonic UTC timestamp so `ORDER BY created_at, id` preserves FIFO across same-ms enqueues. */
+function nextSubmissionTimestamp(): string {
+  const now = Date.now();
+  lastSubmissionTimestampMs = now > lastSubmissionTimestampMs ? now : lastSubmissionTimestampMs + 1;
+  return new Date(lastSubmissionTimestampMs).toISOString();
+}
 
 function resolveNativeMode(mode: string): string | undefined {
   if (Object.hasOwn(AUTOMATION_PERMISSION_MODE_MAP, mode)) return AUTOMATION_PERMISSION_MODE_MAP[mode];
@@ -242,7 +250,7 @@ export const sessionControlService = {
     const row = visibleSession(id, userId, { allowAssistant: overrides.allowAssistant });
     if (row.isArchived) invalid('Restore the archived session before sending.', 'SESSION_ARCHIVED', 409);
     if (chatRunRegistry.isMutationReserved(id)) invalid('Session is being modified.', 'SESSION_BUSY', 409);
-    const now = new Date().toISOString();
+    const now = nextSubmissionTimestamp();
     const model = overrides.model ?? row.model;
     const effort = overrides.effort ?? (model === row.model ? row.effort : null);
     const mode = overrides.permissionMode ? resolveNativeMode(overrides.permissionMode) : permission(userId, row.provider as LLMProvider, id);

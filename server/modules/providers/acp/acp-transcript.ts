@@ -25,18 +25,28 @@ function toolOutput(tool: ToolCallUpdate) {
   return { toolResult: { content: text || raw, isError: tool.status === 'failed' } };
 }
 
+const DEFAULT_CHUNK_FLUSH_INTERVAL_MS = 250;
+
 /** Projects the current ACP turn onto Chat's stable text rows and tool cards, never replaying a load as live output. */
 export class AcpTranscript {
   model?: string;
   private text?: NormalizedMessage;
+  private dirty = false;
+  private lastFlushedAt = 0;
+  private flushTimer?: ReturnType<typeof setTimeout>;
   private tools = new Map<string, ToolCallUpdate & { timestamp: string }>();
   private readonly turnId = randomUUID();
 
-  constructor(private provider: LLMProvider, private sessionId: string,
-    private send: (message: NormalizedMessage) => void, private save: (message: NormalizedMessage) => void) {}
+  constructor(
+    private provider: LLMProvider,
+    private sessionId: string,
+    private send: (message: NormalizedMessage) => void,
+    private save: (message: NormalizedMessage) => void,
+    private readonly flushIntervalMs = DEFAULT_CHUNK_FLUSH_INTERVAL_MS,
+  ) {}
 
   user(content: string, images: ChatAttachmentDescriptor[], files: ChatAttachmentDescriptor[]) {
-    this.text = undefined;
+    this.flush();
     this.save(createNormalizedMessage({ provider: this.provider, sessionId: this.sessionId, kind: 'text', role: 'user', content, images, files }));
   }
 
@@ -48,18 +58,76 @@ export class AcpTranscript {
         return;
       case 'tool_call':
       case 'tool_call_update':
-        this.text = undefined;
+        this.flush();
         this.tool(update);
     }
   }
 
-  private chunk(kind: 'text' | 'thinking', delta: string) {
-    const previous = this.text?.kind === kind ? this.text : undefined;
-    this.text = createNormalizedMessage({ ...previous, provider: this.provider, sessionId: this.sessionId, kind,
-      role: 'assistant', model: this.model, content: (previous?.content ?? '') + delta });
+  /** Synchronously persists and publishes any coalesced streaming text/thinking chunk, ending the active text block. */
+  flush() {
+    this.publishCurrentText(Date.now());
+    this.text = undefined;
+  }
+
+  /** Persists any buffered streaming chunk without emitting post-cancel frames and clears pending timers. */
+  close() {
+    this.clearFlushTimer();
+    if (this.text && this.dirty) {
+      this.dirty = false;
+      this.save(this.text);
+    }
+    this.text = undefined;
+  }
+
+  private clearFlushTimer() {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = undefined;
+    }
+  }
+
+  private publishCurrentText(now: number) {
+    this.clearFlushTimer();
+    if (!this.text || !this.dirty) return;
+    this.dirty = false;
+    this.lastFlushedAt = now;
     // A reconnect can fetch history as soon as the browser sees this snapshot, so persist before emitting.
     this.save(this.text);
     this.send(this.text);
+  }
+
+  private chunk(kind: 'text' | 'thinking', delta: string) {
+    if (this.text && this.text.kind !== kind) {
+      this.flush();
+    }
+    const isNewBlock = !this.text;
+    const previous = this.text;
+    this.text = createNormalizedMessage({
+      ...previous,
+      provider: this.provider,
+      sessionId: this.sessionId,
+      kind,
+      role: 'assistant',
+      model: this.model,
+      content: (previous?.content ?? '') + delta,
+    });
+    this.dirty = true;
+
+    const now = Date.now();
+    const elapsed = now - this.lastFlushedAt;
+    if (isNewBlock || this.flushIntervalMs <= 0 || elapsed >= this.flushIntervalMs) {
+      this.publishCurrentText(now);
+      return;
+    }
+    if (!this.flushTimer) {
+      this.flushTimer = setTimeout(() => {
+        this.flushTimer = undefined;
+        if (this.dirty && this.text) {
+          this.publishCurrentText(Date.now());
+        }
+      }, this.flushIntervalMs - elapsed);
+      this.flushTimer.unref?.();
+    }
   }
 
   private tool(update: ToolCallUpdate) {

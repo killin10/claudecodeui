@@ -442,3 +442,24 @@ test('dispatchSchedules counts only enqueued submissions, excluding skipped or f
   assert.equal(dispatchSchedules(nextDue), 0);
   assert.equal(schedulesService.runs(user, failingTask.scheduleId, {}).items[0]?.state, 'skipped');
 });
+
+test('replaying schedule.create after session deletion returns 410 and schedulesDb.save stores only definition fields', async (t) => {
+  const { id, create } = await fixture(t);
+  const created = await create({ clientToken: 'tok-deleted-session' });
+
+  const rawRow = getConnection()
+    .prepare('SELECT definition FROM schedules WHERE id = ?')
+    .get(created.scheduleId) as { definition: string };
+  const storedDefinition = JSON.parse(rawRow.definition) as Record<string, unknown>;
+  assert.equal('sessionId' in storedDefinition, false);
+  assert.equal(storedDefinition.name, created.name);
+
+  // Deleting the target session triggers session_control_delete_receipts, rewriting
+  // the receipt response to `{ sessionId, deleted: true }` with no `scheduleId`.
+  getConnection().prepare('DELETE FROM sessions WHERE session_id = ?').run(id);
+
+  await assert.rejects(
+    () => create({ clientToken: 'tok-deleted-session' }),
+    (error: unknown) => error instanceof AppError && error.statusCode === 410 && error.code === 'RESOURCE_DELETED',
+  );
+});

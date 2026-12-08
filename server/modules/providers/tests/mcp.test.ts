@@ -505,6 +505,35 @@ test('providerMcpService aggregates one row per name across providers with prese
   }
 });
 
+test('providerMcpService omits read-only sourcePath from aggregated MCP server definitions', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-omit-source-path-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await fs.mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    await providerMcpService.upsertProviderMcpServer('opencode', {
+      name: 'sourced-server',
+      scope: 'project',
+      workspacePath,
+      transport: 'http',
+      url: 'https://sourced.example/mcp',
+    });
+
+    const providerList = await providerMcpService.listProviderMcpServers('opencode', { workspacePath });
+    const raw = providerList.project.find((server) => server.name === 'sourced-server');
+    assert.ok(raw?.sourcePath, 'provider-scoped listing exposes sourcePath');
+
+    const aggregated = await providerMcpService.listAggregatedMcpServers({ workspacePath });
+    const entry = aggregated.project.find((row) => row.name === 'sourced-server');
+    assert.ok(entry);
+    assert.equal('sourcePath' in entry.definition, false);
+    assert.equal((entry.definition as Record<string, unknown>).sourcePath, undefined);
+  } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 /**
  * A fan-out save is desired state: listed providers get the definition,
  * unlisted ones lose their copy, and a renamed entry's old name is removed

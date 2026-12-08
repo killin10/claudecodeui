@@ -6,9 +6,11 @@ import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
+import { appConfigDb } from '@/modules/database/index.js';
 import { codexContextWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import {
   createProviderTokenUsageService,
+  rememberClaudeContextWindow,
   summarizeClaudeTokenUsage,
 } from '@/modules/providers/services/provider-token-usage.service.js';
 import { AppError } from '@/shared/utils.js';
@@ -395,4 +397,29 @@ test('Codex token usage falls back to the whole file when the tail has no token_
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
   }
+});
+
+test('rememberClaudeContextWindow bounds persisted claude-window:* entries via appConfigDb.prunePrefix', (t) => {
+  const setCalls: Array<[string, string]> = [];
+  const pruneCalls: Array<[string, number]> = [];
+  t.mock.method(appConfigDb, 'set', (key: string, value: string) => {
+    setCalls.push([key, value]);
+  });
+  t.mock.method(appConfigDb, 'prunePrefix', (prefix: string, maxKeep: number) => {
+    pruneCalls.push([prefix, maxKeep]);
+  });
+
+  rememberClaudeContextWindow('claude-prune-session-1', 200_000);
+  // Duplicate observation with the same window should not re-write or re-prune.
+  rememberClaudeContextWindow('claude-prune-session-1', 200_000);
+  rememberClaudeContextWindow('claude-prune-session-2', 1_000_000);
+
+  assert.deepEqual(setCalls, [
+    ['claude-window:claude-prune-session-1', '200000'],
+    ['claude-window:claude-prune-session-2', '1000000'],
+  ]);
+  assert.deepEqual(pruneCalls, [
+    ['claude-window:', 500],
+    ['claude-window:', 500],
+  ]);
 });

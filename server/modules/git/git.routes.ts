@@ -16,6 +16,7 @@ type GitRouterDependencies = {
   fileSystem: typeof import('node:fs/promises');
   spawnProcess: typeof import('cross-spawn').default;
   resolveProjectPathById(projectId: string): string | null;
+  resolveSessionModelById?: (sessionId: string, provider: string) => string | null | undefined;
   generateProviderCommitMessage: typeof import('@/modules/providers/index.js').generateProviderCommitMessage;
   queryClaude: ProviderRunFunction;
   queryCursor: ProviderRunFunction;
@@ -1102,8 +1103,25 @@ router.post('/generate-commit-message', async (req, res) => {
       }
     }
 
+    // Prefer the session's persisted active model when a sessionId is supplied,
+    // falling back to the client-supplied model when none is recorded.
+    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const normalizedClientModel = typeof model === 'string' ? model.trim() : '';
+    const resolvedModel = (
+      normalizedSessionId
+        ? dependencies.resolveSessionModelById?.(normalizedSessionId, provider)?.trim()
+        : undefined
+    ) || normalizedClientModel || undefined;
+
     // Generate commit message using AI
-    const message = await generateCommitMessageWithAI(files, diffContext, provider, projectPath, sessionId, model);
+    const message = await generateCommitMessageWithAI(
+      files,
+      diffContext,
+      provider,
+      projectPath,
+      normalizedSessionId || undefined,
+      resolvedModel,
+    );
 
     res.json({ message });
   } catch (error) {
@@ -1200,12 +1218,13 @@ Generate the commit message:`;
       await queryClaudeSDK(prompt, {
         cwd: projectPath,
         permissionMode: 'bypassPermissions',
-        model: 'sonnet',
+        model: model || 'sonnet',
         unattended: true, // No person is there to answer an MCP server's request for input
       }, writer);
     } else if (provider === 'cursor') {
       await spawnCursor(prompt, {
         cwd: projectPath,
+        ...(model ? { model } : {}),
         skipPermissions: true
       }, writer);
     }

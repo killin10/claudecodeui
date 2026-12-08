@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { assertOwned, exists, initialize, paths, readConfig, runCommand, withLock, writeFileAtomic } from './layout.mjs';
+import { assertOwned, exists, initialize, paths, readConfig, runCommand, withLock } from './layout.mjs';
 import { installCommands } from './runtime.mjs';
 import { checkCurrentDeployment, configurationFingerprint, pruneReleases, stageRelease } from './release.mjs';
 import { activate } from './activation.mjs';
@@ -90,11 +90,12 @@ async function main() {
     if (setupLocal && !['127.0.0.1', '::1'].includes(config.host)) throw new Error('--setup-local does not overwrite existing config. Set HOST=127.0.0.1 in server.env first.');
     if (await checkCurrentDeployment(p, source, config.runtime, { skipTypecheck, cleanInstall, fullChecks })) return;
     if (skipTypecheck) console.warn('WARNING: typecheck explicitly skipped; this exception is recorded in release.json.');
-    const release = await stageRelease(source, p, config.runtime, { skipTypecheck, cleanInstall, fullChecks });
-    const metadataFile = path.join(release, 'release.json');
-    const metadata = JSON.parse(await fs.readFile(metadataFile, 'utf8'));
-    metadata.configurationFingerprint = await configurationFingerprint(p);
-    await writeFileAtomic(metadataFile, `${JSON.stringify(metadata, null, 2)}\n`);
+    const release = await stageRelease(source, p, config.runtime, {
+      skipTypecheck,
+      cleanInstall,
+      fullChecks,
+      configurationFingerprint: await configurationFingerprint(p),
+    });
     // Helpers are installed only after the new release has passed build/native checks.
     await installCommands(p, scriptDir);
     await activate(p, release, await createServiceAdapter(p));

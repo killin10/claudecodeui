@@ -64,6 +64,8 @@ test('workspace install is reused only for the same lockfile, package.json and N
   const dir = await repository(t);
   assert.equal(await devInstallReusable(dir, runtime), false, 'no marker: a developer install is not trusted');
   await writeDevInstallMarker(dir, runtime);
+  await fs.stat(path.join(dir, 'node_modules/.cache/cloudcli/deploy-install.json'));
+  await assert.rejects(fs.stat(path.join(dir, 'node_modules/.cloudcli-deploy-install.json')), { code: 'ENOENT' });
   assert.equal(await devInstallReusable(dir, runtime), true);
   assert.equal(await devInstallReusable(dir, { ...runtime, nodeVersion: 'v0.0.0' }), false);
 

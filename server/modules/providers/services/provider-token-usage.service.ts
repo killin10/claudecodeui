@@ -109,6 +109,9 @@ const reportedClaudeContextWindows = new Map<string, number>();
 
 /** One number per session; the cap only bounds a long-lived server's memory. */
 const MAX_REPORTED_CLAUDE_CONTEXT_WINDOWS = 1000;
+const CLAUDE_WINDOW_CONFIG_PREFIX = 'claude-window:';
+/** Matches `codex-window.provider.ts` so persisted `claude-window:*` entries in `app_config` stay bounded. */
+const MAX_CLAUDE_WINDOW_ENTRIES = 500;
 
 /**
  * Used by the Claude runtime provider to record the window the SDK reported for
@@ -122,7 +125,8 @@ export function rememberClaudeContextWindow(providerSessionId: string, contextWi
 
   if (reportedClaudeContextWindows.get(providerSessionId) === contextWindow) return;
   try {
-    appConfigDb.set(`claude-window:${providerSessionId}`, String(contextWindow));
+    appConfigDb.set(`${CLAUDE_WINDOW_CONFIG_PREFIX}${providerSessionId}`, String(contextWindow));
+    appConfigDb.prunePrefix(CLAUDE_WINDOW_CONFIG_PREFIX, MAX_CLAUDE_WINDOW_ENTRIES);
   } catch (error) {
     console.warn('[Claude] Could not save the session context window:', error);
   }
@@ -144,7 +148,8 @@ export function rememberClaudeContextWindow(providerSessionId: string, contextWi
  */
 export function getReportedClaudeContextWindow(providerSessionId: string | null | undefined): number | undefined {
   if (!providerSessionId) return undefined;
-  const window = reportedClaudeContextWindows.get(providerSessionId) ?? Number(appConfigDb.get(`claude-window:${providerSessionId}`));
+  const window = reportedClaudeContextWindows.get(providerSessionId)
+    ?? Number(appConfigDb.get(`${CLAUDE_WINDOW_CONFIG_PREFIX}${providerSessionId}`));
   return window > 0 ? window : undefined;
 }
 

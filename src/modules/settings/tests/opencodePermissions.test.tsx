@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 import { OpenCodePermissionsContent } from '@/modules/settings';
+import { useOpenCodePermissions } from '@/modules/settings/hooks/useOpenCodePermissions';
 import DefaultPermissionModeContent from '@/modules/settings/tabs/agents-settings/sections/content/DefaultPermissionModeContent';
 import AgentCategoryContentSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryContentSection';
 import type { OpenCodePermissionSettings } from '@/shared/types';
@@ -128,4 +129,70 @@ test('saved approval edits and revocation preserve user-rule drafts, and failed 
   fireEvent.click(screen.getByRole('button', { name: 'Revoke approval' }));
   await waitFor(() => expect(screen.queryByText('shell · git status → allow')).toBeNull());
   expect((screen.getByLabelText('Resource 1') as HTMLInputElement).value).toBe('unsaved draft');
+});
+
+test('post-save reload failure invalidates the stale revision and blocks resubmitting it until reload succeeds', async () => {
+  const updatedSettings: OpenCodePermissionSettings = {
+    ...settings,
+    editable: { ...settings.editable, revision: 'rev-2', rules: [{ action: 'shell', resource: 'git status *', effect: 'allow' }] },
+  };
+  mocks.load
+    .mockResolvedValueOnce(success(settings))
+    .mockRejectedValueOnce(new Error('Reload timed out'))
+    .mockResolvedValueOnce(success(updatedSettings));
+
+  render(<OpenCodePermissionsContent projects={[]} />);
+  await screen.findByText(settings.editable.path);
+  fireEvent.change(screen.getByLabelText('Resource 1'), { target: { value: 'git status *' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save user rules' }));
+
+  expect((await screen.findByRole('alert')).textContent).toContain('Reload timed out');
+  // Stale snapshot (rev-1) is cleared so the user cannot submit an outdated revision.
+  expect(screen.queryByRole('button', { name: 'Save user rules' })).toBeNull();
+  const reloadButton = screen.getByRole('button', { name: 'Reload' }) as HTMLButtonElement;
+  expect(reloadButton.disabled).toBe(false);
+
+  // Explicit reload recovers with the new rev-2 snapshot.
+  fireEvent.click(reloadButton);
+  await screen.findByText(updatedSettings.editable.path);
+  expect((screen.getByLabelText('Resource 1') as HTMLInputElement).value).toBe('git status *');
+  fireEvent.click(screen.getByRole('button', { name: 'Save user rules' }));
+  await waitFor(() => expect(mocks.save).toHaveBeenLastCalledWith({
+    revision: 'rev-2',
+    rules: [{ action: 'shell', resource: 'git status *', effect: 'allow' }],
+  }));
+});
+
+test('switching workspaces immediately clears unsaved rules so another project never flashes stale drafts', async () => {
+  let resolveProjectB!: (response: Response) => void;
+  mocks.load
+    .mockResolvedValueOnce(success(settings))
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveProjectB = resolve; }));
+
+  const { result, rerender } = renderHook(
+    ({ workspacePath }) => useOpenCodePermissions(workspacePath),
+    { initialProps: { workspacePath: '/project-a' } },
+  );
+
+  await waitFor(() => expect(result.current.status).toBe('ready'));
+  act(() => {
+    result.current.setRules([{ action: 'shell', resource: 'unsaved-project-a', effect: 'deny' }]);
+  });
+  expect(result.current.rules).toEqual([{ action: 'shell', resource: 'unsaved-project-a', effect: 'deny' }]);
+
+  rerender({ workspacePath: '/project-b' });
+  expect(result.current.status).toBe('loading');
+  expect(result.current.settings).toBeNull();
+  expect(result.current.rules).toEqual([]);
+
+  const projectBSettings: OpenCodePermissionSettings = {
+    ...settings,
+    directory: '/project-b',
+    editable: { ...settings.editable, revision: 'rev-b', rules: [{ action: 'edit', resource: 'src/*', effect: 'allow' }] },
+  };
+  await act(async () => {
+    resolveProjectB(success(projectBSettings));
+  });
+  await waitFor(() => expect(result.current.status).toBe('ready'));
+  expect(result.current.rules).toEqual([{ action: 'edit', resource: 'src/*', effect: 'allow' }]);
 });

@@ -24,7 +24,7 @@ const listMcpProviders = () => providerRegistry.listProviders().filter(
 );
 
 const toDefinition = (server: ProviderMcpServer): McpServerDefinition => {
-  const { provider: _provider, name: _name, scope: _scope, ...definition } = server;
+  const { provider: _provider, name: _name, scope: _scope, sourcePath: _sourcePath, ...definition } = server;
   return definition;
 };
 

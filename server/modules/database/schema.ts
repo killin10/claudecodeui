@@ -123,8 +123,6 @@ CREATE TABLE IF NOT EXISTS scheduled_messages (
 export const SESSIONS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT NOT NULL,
-    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    resume_after_restart INTEGER NOT NULL DEFAULT 0,
     provider TEXT NOT NULL DEFAULT 'claude',
     -- The session id used by the provider CLI/SDK on disk (JSONL file name,
     -- store.db folder, sqlite row id, ...). \`session_id\` is the stable
@@ -150,6 +148,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     isArchived BOOLEAN DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resume_after_restart INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session_id),
     FOREIGN KEY (project_path) REFERENCES projects(project_path)
     ON DELETE SET NULL
@@ -318,25 +318,6 @@ ${PROJECTS_TABLE_SCHEMA_SQL}
 
 ${SESSIONS_TABLE_SCHEMA_SQL}
 
--- Rows actually observed by CloudCLI; resuming an ACP session need not replay them.
-CREATE TABLE IF NOT EXISTS acp_terminal_checkpoints (
-  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
-  native_id TEXT NOT NULL,
-  event_count INTEGER NOT NULL,
-  digest TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS acp_context_usage (
-  session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
-  used INTEGER NOT NULL,
-  total INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS acp_chat_messages (
-  session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-  message_id TEXT NOT NULL,
-  message TEXT NOT NULL,
-  UNIQUE(session_id, message_id)
-);
-CREATE INDEX IF NOT EXISTS idx_acp_chat_session ON acp_chat_messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id);
 -- NOTE: This index is created in migrations after sessions is rebuilt to include project_path.
 -- Creating it here can fail on upgraded installs where the legacy sessions table has no project_path.

@@ -127,7 +127,7 @@ test('a late foreground result honors end, while unverified cancellation stays i
   for (const [state, expected] of [
     ['succeeded', 'completed'],
     ['interrupted', 'interrupted'],
-  ]) {
+  ] as const) {
     const task = agentService.create(1, execution('A'), {
       title: 'End',
       requirement: 'Write',
@@ -138,6 +138,7 @@ test('a late foreground result honors end, while unverified cancellation stays i
       .prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *")
       .get(task.id) as AgentRun;
     agentService.change(1, task.id, { action: 'end', revision: 1 });
+    assert.equal(agentService.detail(1, task.id).runs[0].endRequested, true);
     settle(run, state, 'Stopped');
     const result = agentService.detail(1, task.id);
     assert.equal(result.task.status, expected);
@@ -661,4 +662,61 @@ test('deleting a task with artifacts before configuring a custom workspace still
   await fs.mkdir(path.join(rogueDir, '.cloudcli-assistant'), { recursive: true });
   await fs.writeFile(path.join(rogueDir, '.cloudcli-assistant', 'identity'), 'not-this-owner');
   await assert.rejects(agentWorkspace.preview(rogueOwner, rogueDest));
+});
+
+test('artifact paths are omitted while a workspace move is active and restored once migration completes', async (t) => {
+  const fs = await import('node:fs/promises');
+  const { agentWorkspace } = await import('../agent-workspace.js');
+  const { taskEvents } = await import('../agent-events.js');
+  const { assistantArtifactPath } = await import('../agent-paths.js');
+  const db = getConnection();
+
+  const owner = Number(
+    db.prepare("INSERT INTO users(username,password_hash) VALUES ('move-artifact-owner','unused')").run().lastInsertRowid,
+  );
+  const firstDir = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-move-a-')));
+  const secondDir = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-move-b-')));
+  t.after(() => Promise.all([rm(firstDir, { recursive: true, force: true }), rm(secondDir, { recursive: true, force: true })]));
+
+  await agentWorkspace.request(owner, firstDir, '');
+  for (let i = 0; i < 200; i++) {
+    agentWorkspace.tick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const state = agentWorkspace.status(owner);
+    if (state.directory === firstDir && !state.target) break;
+  }
+  assert.equal(agentWorkspace.status(owner).directory, firstDir);
+
+  const item = agentService.create(owner, execution('move-art'), {
+    title: 'In-flight artifact',
+    requirement: 'Write report',
+    criteria: 'Deliver',
+    requiresApproval: false,
+  });
+  const run = db.prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *").get(item.id) as AgentRun;
+
+  // Request a move while the run is active so `row.target` stays set until the run settles.
+  await agentWorkspace.request(owner, secondDir, firstDir);
+  reportResult(run, 'during-move', {
+    outcome: 'completed',
+    summary: 'Ready',
+    artifacts: [{ title: 'Report', body: 'created during move' }],
+  });
+
+  // `writeArtifact` skipped the old directory while `target` is active; detail & events must not expose a broken path.
+  assert.equal(agentService.detail(owner, item.id).artifacts[0].path, undefined);
+  assert.equal(taskEvents(owner, 0).find((event) => event.task === item.id)?.artifacts[0]?.path, undefined);
+
+  settle(run, 'succeeded', '');
+  for (let i = 0; i < 200; i++) {
+    agentWorkspace.tick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const state = agentWorkspace.status(owner);
+    assert.equal(state.error, '');
+    if (state.directory === secondDir && !state.target) break;
+  }
+  const expectedPath = assistantArtifactPath(secondDir, item.id, 1);
+  assert.equal(agentService.detail(owner, item.id).artifacts[0].path, expectedPath);
+  assert.equal(taskEvents(owner, 0).find((event) => event.task === item.id)?.artifacts[0]?.path, expectedPath);
+  assert.equal(await fs.readFile(expectedPath, 'utf8'), 'created during move');
 });

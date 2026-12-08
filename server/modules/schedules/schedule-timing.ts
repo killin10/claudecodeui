@@ -105,7 +105,11 @@ export function scheduleDefinition(input: unknown): ScheduleDefinition {
     permissionMode:
       data.permissionMode === null || data.permissionMode === undefined
         ? null
-        : enumField(data.permissionMode, 'permissionMode', AUTOMATION_PERMISSION_MODES),
+        : enumField(
+            data.permissionMode,
+            'permissionMode',
+            AUTOMATION_PERMISSION_MODES as readonly NonNullable<ScheduleDefinition['permissionMode']>[],
+          ),
   };
 }
 

@@ -80,7 +80,9 @@ export const scheduledMessagesDb = {
    */
   /** A shutdown can happen while an earlier message in the claimed batch runs. */
   restoreUnstarted(id: string): void {
-    getConnection().prepare("UPDATE scheduled_messages SET status = 'pending' WHERE id = ? AND status = 'sent'").run(id);
+    getConnection()
+      .prepare("UPDATE scheduled_messages SET status = 'pending', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'sent'")
+      .run(id);
   },
   claimDue(now: Date, skipSessionIds: ReadonlySet<string> = new Set()): ScheduledMessageRow[] {
     const db = getConnection();

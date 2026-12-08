@@ -263,7 +263,10 @@ export type GatewayEventKind =
   | 'side_question'
   | 'scheduled_messages_changed'
   | 'schedules_changed'
-  | 'session_submission_changed';
+  | 'session_submission_changed'
+  | 'assistant_task_event'
+  | 'assistant_task_deleted'
+  | 'assistant_settings_changed';
 
 /**
  * Complete set of `kind` values emitted to websocket clients.
@@ -1140,10 +1143,10 @@ export type ProviderMcpCapabilities = {
 
 /**
  * The provider-independent part of an MCP server entry: everything except who
- * stores it and under which name and scope. Fan-out writes carry one of these
- * and each adapter maps it to its own format.
+ * stores it, where it was read from, and under which name and scope. Fan-out
+ * writes carry one of these and each adapter maps it to its own format.
  */
-export type McpServerDefinition = Omit<ProviderMcpServer, 'provider' | 'name' | 'scope'>;
+export type McpServerDefinition = Omit<ProviderMcpServer, 'provider' | 'name' | 'scope' | 'sourcePath'>;
 
 /**
  * Whether one provider has its own copy of an aggregated MCP server.
@@ -1991,7 +1994,13 @@ export type SessionSubmission = {
 
 //----------------- SCHEDULES HTTP CONTRACT ------------
 /** Schedules UI/API and persistence share this transport contract. */
-export type { Schedule, ScheduleDefinition, ScheduleRun } from '../../shared/schedules.js';
+export type {
+  Schedule,
+  ScheduleDefinition,
+  SchedulePermissionMode,
+  ScheduleRun,
+  ScheduleRunState,
+} from '../../shared/schedules.js';
 // ---------------------------
 
 //----------------- SUBSCRIPTION USAGE HTTP CONTRACT ------------

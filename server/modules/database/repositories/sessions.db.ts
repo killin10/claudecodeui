@@ -769,7 +769,7 @@ export const sessionsDb = {
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
          WHERE provider_session_id = ?
-         ORDER BY updated_at DESC
+         ORDER BY julianday(COALESCE(updated_at, created_at, '1970-01-01T00:00:00.000Z')) DESC, session_id DESC
          LIMIT 1`
       )
       .get(providerSessionId) as SessionRow | undefined;
@@ -883,24 +883,26 @@ export const sessionsDb = {
          FROM sessions
          WHERE isArchived = 1
            ${ownerFilter.clause}
-         ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC`
+         ORDER BY julianday(COALESCE(updated_at, created_at, '1970-01-01T00:00:00.000Z')) DESC, session_id DESC`
       )
       .all(...ownerFilter.params) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },
 
-  getSessionsByProjectPath(projectPath: string): SessionRow[] {
+  getSessionsByProjectPath(projectPath: string, userId?: number | null): SessionRow[] {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
+    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantBindings: true });
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
          WHERE project_path = ?
-           AND isArchived = 0`
+           AND isArchived = 0
+           ${ownerFilter.clause}`
       )
-      .all(normalizedProjectPath) as SessionRow[];
+      .all(normalizedProjectPath, ...ownerFilter.params) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },

@@ -13,18 +13,46 @@ type OpenedSession = {
   details: { project: Project | null; summary: string; createdAt: string | null; lastActivity: string | null };
 };
 
+type AssistantSessionBinding =
+  | {
+    ready: false;
+    id: string;
+    selection?: AssistantWorkspaceSelection;
+    execution?: ChatExecutionOverride;
+    error: string;
+  }
+  | {
+    ready: true;
+    id: string;
+    selection: AssistantWorkspaceSelection;
+    execution: ChatExecutionOverride;
+    error: string;
+  };
+
+type AssistantSessionState = AssistantSessionBinding & { retry: () => void };
+
+const markNotReady = (previous: AssistantSessionBinding, error = ''): AssistantSessionBinding => ({
+  ready: false,
+  id: previous.id,
+  selection: previous.selection,
+  execution: previous.execution,
+  error,
+});
+
+const withBindingError = (previous: AssistantSessionBinding, error: string): AssistantSessionBinding => (
+  previous.ready ? { ...previous, error } : { ...previous, error }
+);
+
 /** Used by project-workspace/ProjectWorkspaceRoute to supply the assistant session binding without replacing the active tab URL. */
-export function useAssistantSession(open: boolean, subscribe: (listener: (event: ServerEvent) => void) => () => void) {
+export function useAssistantSession(
+  open: boolean,
+  subscribe: (listener: (event: ServerEvent) => void) => () => void,
+): AssistantSessionState {
   const { t } = useTranslation('common');
   // Keep the last id mounted while another tab is open. Recheck it before enabling input
   // on return, since a model change in Settings may have allocated a different binding.
-  const [binding, setBinding] = useState<{
-    id: string;
-    selection?: AssistantWorkspaceSelection;
-    ready: boolean;
-    error: string;
-    execution?: ChatExecutionOverride;
-  }>({ id: '', ready: false, error: '' });
+  // Discriminated on `ready`: when true, `id` (non-empty), `selection`, and `execution` are always defined.
+  const [binding, setBinding] = useState<AssistantSessionBinding>({ id: '', ready: false, error: '' });
   // Monotonic trigger incremented on manual retry, focus, or settings-change events to re-open the binding.
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
@@ -36,7 +64,7 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
   const updateDefaults = useCallback<ChatExecutionOverride['updateDefaults']>(async (patch) => {
     if (savingDefaults.current) return;
     savingDefaults.current = true;
-    setBinding((previous) => ({ ...previous, ready: false, error: '' }));
+    setBinding((previous) => markNotReady(previous));
     const patchKey = JSON.stringify({
       model: patch.model,
       effort: patch.effort,
@@ -57,11 +85,12 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
       pendingDefaultsTokenRef.current = null;
       retry();
     } catch (cause) {
-      setBinding((previous) => ({
-        ...previous,
-        ready: false,
-        error: controller.signal.aborted ? t('messages.networkError') : (cause as Error).message,
-      }));
+      setBinding((previous) =>
+        markNotReady(
+          previous,
+          controller.signal.aborted ? t('messages.networkError') : (cause as Error).message,
+        ),
+      );
     } finally {
       window.clearTimeout(timeout);
       savingDefaults.current = false;
@@ -71,13 +100,13 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
   useEffect(() => {
     if (!open) {
       setBinding((previous) =>
-        previous.ready || previous.error ? { ...previous, ready: false, error: '' } : previous,
+        previous.ready || previous.error ? markNotReady(previous) : previous,
       );
       return;
     }
     // Keep the live chat mounted during background revalidation (focus / WS sync);
     // only clear error without flashing a full loading screen if a session is already ready.
-    setBinding((previous) => (previous.error ? { ...previous, error: '' } : previous));
+    setBinding((previous) => (previous.error ? withBindingError(previous, '') : previous));
     let current = true;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);
@@ -86,7 +115,9 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
       .then(({ sessionId, execution, initialTitle, details }) => {
         if (!current || savingDefaults.current) return;
         const project = details?.project;
-        if (!project?.projectId) throw new Error(t('messages.notFound'));
+        if (!sessionId || !project?.projectId || !execution?.provider) {
+          throw new Error(t('messages.notFound'));
+        }
         const session = {
           id: sessionId,
           summary: details.summary,
@@ -101,13 +132,13 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
             previous.ready &&
             !previous.error &&
             previous.id === sessionId &&
-            previous.selection?.project.projectId === project.projectId &&
-            previous.selection?.session.summary === session.summary &&
-            previous.execution?.provider === execution.provider &&
-            previous.execution?.model === execution.model &&
-            previous.execution?.effort === execution.effort &&
-            previous.execution?.permissionMode === execution.permissionMode &&
-            previous.execution?.initialTitle === initialTitle
+            previous.selection.project.projectId === project.projectId &&
+            previous.selection.session.summary === session.summary &&
+            previous.execution.provider === execution.provider &&
+            previous.execution.model === execution.model &&
+            previous.execution.effort === execution.effort &&
+            previous.execution.permissionMode === execution.permissionMode &&
+            previous.execution.initialTitle === initialTitle
           ) {
             return previous;
           }
@@ -122,10 +153,10 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
       })
       .catch((cause: Error) => {
         if (!current || savingDefaults.current) return;
-        setBinding((previous) => ({
-          ...previous,
-          error: controller.signal.aborted || cause instanceof TypeError ? t('messages.networkError') : cause.message,
-        }));
+        const message = controller.signal.aborted || cause instanceof TypeError
+          ? t('messages.networkError')
+          : cause.message;
+        setBinding((previous) => withBindingError(previous, message));
       })
       .finally(() => window.clearTimeout(timeout));
     return () => {
@@ -147,5 +178,5 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     };
   }, [open, retry, subscribe]);
 
-  return useMemo(() => ({ ...binding, retry }), [binding, retry]);
+  return useMemo<AssistantSessionState>(() => ({ ...binding, retry }), [binding, retry]);
 }

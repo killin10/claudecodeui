@@ -37,7 +37,39 @@ async function readNativeHistory(executable: string, cwd: string, nativeId: stri
   );
 }
 
-function digest(events: SessionUpdate[]) {
+function canonicalJsonValue(value: unknown): string | undefined {
+  if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+  if (typeof value !== 'object') {
+    return undefined;
+  }
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    return canonicalJsonValue((value as { toJSON: () => unknown }).toJSON());
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonValue(item) ?? 'null').join(',')}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const entries: string[] = [];
+  for (const key of Object.keys(record).sort()) {
+    const serialized = canonicalJsonValue(record[key]);
+    if (serialized !== undefined) {
+      entries.push(`${JSON.stringify(key)}:${serialized}`);
+    }
+  }
+  return `{${entries.join(',')}}`;
+}
+
+function canonicalJsonStringify(value: unknown): string {
+  return canonicalJsonValue(value) ?? '';
+}
+
+function digest(events: SessionUpdate[]): string {
+  return createHash('sha256').update(canonicalJsonStringify(events)).digest('hex');
+}
+
+function legacyDigest(events: SessionUpdate[]): string {
   return createHash('sha256').update(JSON.stringify(events)).digest('hex');
 }
 
@@ -48,7 +80,9 @@ async function importTerminal(sessionId: string, executable: string): Promise<bo
   const row = sessionsDb.getSessionById(sessionId);
   if (!row?.project_path || row.provider_session_id !== checkpoint.native_id) throw new Error('Antigravity session identity changed.');
   const { events } = await readNativeHistory(executable, row.project_path, checkpoint.native_id);
-  if (events.length < checkpoint.event_count || digest(events.slice(0, checkpoint.event_count)) !== checkpoint.digest) {
+  const prefix = events.slice(0, checkpoint.event_count);
+  const matchesCheckpoint = digest(prefix) === checkpoint.digest || legacyDigest(prefix) === checkpoint.digest;
+  if (events.length < checkpoint.event_count || !matchesCheckpoint) {
     throw new Error('The native Antigravity transcript changed before the terminal handoff.');
   }
   const messages = new Map<string, NormalizedMessage>();
@@ -57,6 +91,7 @@ async function importTerminal(sessionId: string, executable: string): Promise<bo
     if (event.sessionUpdate === 'user_message_chunk' && event.content.type === 'text') transcript.user(event.content.text, [], []);
     else transcript.update(event);
   }
+  transcript.flush();
   acpChatDb.finishTerminal(sessionId, checkpoint.native_id, [...messages.values()]);
   return messages.size > 0;
 }

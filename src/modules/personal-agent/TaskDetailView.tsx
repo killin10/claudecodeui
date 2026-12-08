@@ -19,6 +19,14 @@ import {
 import { api, readApiJson } from '@/shared/api';
 import { copyTextToClipboard, createClientToken } from '@/shared/utils';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
+import {
+  ASSISTANT_CONVERSATION_PATH,
+  assistantArtifactAnchorId,
+  assistantArtifactHash,
+  assistantEventLink,
+  assistantReplyLink,
+  createAssistantOutputLocationState,
+} from '@/modules/personal-agent/utils/assistantNavigation';
 import { assistantProviders } from '@shared/personal-agent';
 import type { AgentDetail, AgentExecution, AgentStatus, AgentTask } from '@shared/personal-agent';
 
@@ -255,7 +263,7 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
           {detail.conversationEvent && (
             <Link
               className="inline-flex items-center gap-1.5 py-1 text-sm font-medium text-primary hover:underline"
-              to={'/assistant#assistant-' + (question ? 'reply-' : 'event-') + detail.conversationEvent}
+              to={question ? assistantReplyLink(detail.conversationEvent) : assistantEventLink(detail.conversationEvent)}
             >
               <MessageCircle size={14} />
               {t(question ? 'replyInChat' : 'inConversation')}
@@ -267,7 +275,11 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
         <div key={file.path + index} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
           <FileText size={15} />
           <span>{t(file.change)}</span>
-          <Link to="/assistant" state={{ assistantOutputPath: file.path }} className="flex-1 break-all text-primary underline">
+          <Link
+            to={ASSISTANT_CONVERSATION_PATH}
+            state={createAssistantOutputLocationState(file.path)}
+            className="flex-1 break-all text-primary underline"
+          >
             {file.path}
           </Link>
           <button onClick={() => void copyTextToClipboard(file.path)}>
@@ -278,9 +290,9 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
       {artifacts.length > 0 && <h3 className="font-medium">{t('outputs')}</h3>}
       {artifacts.map((artifact) => (
         <details
-          id={'artifact-' + artifact.id}
+          id={assistantArtifactAnchorId(artifact.id)}
           key={artifact.id}
-          open={hash === '#artifact-' + artifact.id}
+          open={hash === assistantArtifactHash(artifact.id)}
           ref={(node) => {
             if (node && hash === '#' + node.id && !node.dataset.located) {
               node.dataset.located = 'true';
@@ -301,7 +313,11 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
           </summary>
           {artifact.path && (
             <div className="flex items-center gap-2 text-xs">
-              <Link to="/assistant" state={{ assistantOutputPath: artifact.path }} className="break-all text-primary underline">
+              <Link
+                to={ASSISTANT_CONVERSATION_PATH}
+                state={createAssistantOutputLocationState(artifact.path)}
+                className="break-all text-primary underline"
+              >
                 {artifact.path}
               </Link>
               <button onClick={() => void copyTextToClipboard(artifact.path!)}>
@@ -327,7 +343,7 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
                   {t(message.role === 'user' ? 'settings:mcp.scope.user' : 'title')}
                 </span>
                 {message.role === 'question' ? (
-                  <Link className="text-primary hover:underline" to={'/assistant#assistant-event-' + message.id}>
+                  <Link className="text-primary hover:underline" to={assistantEventLink(message.id)}>
                     <MessageCircle aria-hidden="true" size={14} className="mr-1 inline" />
                     {message.body}
                   </Link>
@@ -361,7 +377,7 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
                     {t('openSession')}
                   </Link>
                 )}{' '}
-                {run.error === 'end_requested' ? t('stopping') : run.error}
+                {run.endRequested || run.error === 'end_requested' ? t('stopping') : run.error}
               </div>
             </details>
           ))}
