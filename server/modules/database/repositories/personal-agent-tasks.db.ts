@@ -114,7 +114,7 @@ export const personalAgentTasksDb = {
       .prepare(
         `SELECT id,owner FROM agent_tasks t WHERE nextCheck>0 AND nextCheck<=?
          AND status='running' AND deletion=0 AND question='' AND NOT EXISTS (
-           SELECT 1 FROM agent_runs r WHERE r.task=t.id AND r.state IN ('queued','active')
+           SELECT 1 FROM agent_runs r WHERE r.task_id=t.id AND r.state IN ('queued','active')
          ) ORDER BY nextCheck LIMIT 64`,
       )
       .all(nowMs) as Array<{ id: string; owner: number }>;
@@ -214,7 +214,7 @@ export const personalAgentTasksDb = {
     return getConnection()
       .prepare(
         `SELECT id,owner FROM agent_tasks t WHERE deletion=1
-         AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE task=t.id AND state='active')`,
+         AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE task_id=t.id AND state='active')`,
       )
       .all() as Array<{ id: string; owner: number }>;
   },
@@ -234,8 +234,8 @@ export const personalAgentTasksDb = {
       getConnection()
         .prepare(
           `SELECT 1 FROM agent_tasks t WHERE t.status='running' AND EXISTS (
-             SELECT 1 FROM agent_runs r WHERE r.task=t.id AND r.provider=? AND r.state='succeeded'
-             AND json_extract(r.input,'$.reporting')='tools' AND r.rowid=(SELECT max(rowid) FROM agent_runs WHERE task=t.id)
+             SELECT 1 FROM agent_runs r WHERE r.task_id=t.id AND r.provider=? AND r.state='succeeded'
+             AND json_extract(r.input,'$.reporting')='tools' AND r.seq=(SELECT max(seq) FROM agent_runs WHERE task_id=t.id)
            ) LIMIT 1`,
         )
         .get(provider),
@@ -305,7 +305,7 @@ export const personalAgentTasksDb = {
     getConnection()
       .prepare(
         `UPDATE agent_messages AS m SET (eventProvider,eventModel)=(
-           SELECT provider,model FROM agent_runs WHERE task=m.card AND id=CASE WHEN instr(m.eventRun,':')>0
+           SELECT provider,model FROM agent_runs WHERE task_id=m.card AND id=CASE WHEN instr(m.eventRun,':')>0
            THEN substr(m.eventRun,1,instr(m.eventRun,':')-1) ELSE m.eventRun END)
          WHERE owner=? AND card=? AND eventTime>0 AND eventProvider IS NULL`,
       )
@@ -321,7 +321,7 @@ export const personalAgentTasksDb = {
       .prepare(
         `SELECT m.id,m.card AS task,t.title,(t.deletion=2) AS deleted,m.filesReported,m.role AS kind,m.body,m.eventTime AS time,m.eventRun AS run,coalesce(m.eventProvider,r.provider) AS provider,coalesce(m.eventModel,r.model) AS model
          FROM agent_messages m JOIN agent_tasks t ON t.id=m.card AND t.owner=m.owner
-         LEFT JOIN agent_runs r ON r.owner=m.owner AND r.task=m.card AND r.id=
+         LEFT JOIN agent_runs r ON r.owner=m.owner AND r.task_id=m.card AND r.id=
            CASE WHEN instr(m.eventRun,':')>0 THEN substr(m.eventRun,1,instr(m.eventRun,':')-1) ELSE m.eventRun END
          WHERE m.owner=? AND m.eventTime>0 AND m.id>? ORDER BY m.id LIMIT 100`,
       )
@@ -335,8 +335,8 @@ export const personalAgentTasksDb = {
       .prepare(
         `SELECT a.id,a.task,a.run,a.title,a.version,
            coalesce(nullif(w.directory,''), CASE WHEN t.deletion=2 THEN
-             (SELECT directory FROM agent_bindings WHERE task=t.id ORDER BY rowid LIMIT 1) END) AS baseDirectory
-         FROM agent_artifacts a JOIN agent_tasks t ON t.id=a.task LEFT JOIN agent_workspaces w ON w.owner=t.owner
+             (SELECT directory FROM agent_sessions WHERE task_id=t.id ORDER BY generation ASC, rowid ASC LIMIT 1) END) AS baseDirectory
+         FROM agent_artifacts a JOIN agent_tasks t ON t.id=a.task LEFT JOIN agent_assistants w ON w.owner=t.owner
          WHERE a.task IN (${placeholders}) ORDER BY a.version`,
       )
       .all(...taskIds) as PersonalAgentEventArtifactRow[];

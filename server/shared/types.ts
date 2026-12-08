@@ -2029,7 +2029,7 @@ export type {
   AgentTaskEvent,
 } from '../../shared/personal-agent.js';
 
-/** Persisted workspace relocation row in `agent_workspaces`, shared between Database and Personal Agent. */
+/** Persisted workspace relocation row in `agent_assistants`, shared between Database and Personal Agent. */
 export type PersonalAgentWorkspaceRow = {
   owner: number;
   directory: string;

@@ -183,7 +183,7 @@ export const sessionControlDb = {
       ? ' AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.submission_id = session_submissions.id)'
       : '';
     const agentGuard = hasAgentRuns
-      ? ' AND NOT EXISTS (SELECT 1 FROM agent_runs a WHERE a.submission = session_submissions.id)'
+      ? ' AND NOT EXISTS (SELECT 1 FROM agent_runs a WHERE a.submission_id = session_submissions.id)'
       : '';
     const eligible = `state NOT IN ('queued','running','waiting-for-input')${scheduleGuard}${agentGuard}`;
     return db

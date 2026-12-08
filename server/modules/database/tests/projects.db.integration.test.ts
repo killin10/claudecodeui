@@ -7,6 +7,7 @@ import test from 'node:test';
 import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
+import { userDb } from '@/modules/database/index.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -77,9 +78,12 @@ test('projectsDb.getArchivedProjectPaths excludes assistant-bound directories', 
     projectsDb.createProjectPath('/workspace/assistant-archived');
     projectsDb.updateProjectIsArchived('/workspace/normal-archived', true);
     projectsDb.updateProjectIsArchived('/workspace/assistant-archived', true);
+    const owner = Number(userDb.createUser('proj-arch-owner', 'hash').id);
     getConnection()
-      .prepare("INSERT INTO agent_bindings(id, owner, task, model, directory, session) VALUES ('b-arch', 1, 't1', 'm1', '/workspace/assistant-archived', '')")
-      .run();
+      .prepare(
+        "INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id) VALUES ('b-arch', ?, NULL, 'm1', '/workspace/assistant-archived', NULL)",
+      )
+      .run(owner);
 
     assert.deepEqual(
       projectsDb.getArchivedProjectPaths().map((row) => row.project_path),

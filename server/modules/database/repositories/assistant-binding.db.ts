@@ -3,23 +3,23 @@ import path from 'node:path';
 import { getConnection, getDatabasePath } from '../connection.js';
 
 // Cache only positive existence per SQLite connection so migrations/tests that
-// create `agent_bindings` later on the same connection observe it immediately.
-const agentBindingsTableExists = new WeakMap<object, boolean>();
+// create `agent_sessions` later on the same connection observe it immediately.
+const agentSessionsTableExists = new WeakMap<object, boolean>();
 
 /**
- * Checks whether the optional Personal Agent `agent_bindings` table has been initialized.
- * Consumed by `sessions.db.ts` and `projects.db.ts` to gate optional assistant-binding SQL predicates.
+ * Checks whether the optional Personal Agent `agent_sessions` table has been initialized.
+ * Consumed by `sessions.db.ts` and `projects.db.ts` to gate optional assistant-session SQL predicates.
  */
 export function hasAgentBindingsTable(): boolean {
   const db = getConnection();
-  if (agentBindingsTableExists.get(db)) {
+  if (agentSessionsTableExists.get(db)) {
     return true;
   }
   const exists = Boolean(
-    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_bindings'").get(),
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_sessions'").get(),
   );
   if (exists) {
-    agentBindingsTableExists.set(db, true);
+    agentSessionsTableExists.set(db, true);
   }
   return exists;
 }
@@ -45,8 +45,8 @@ export function assistantSession(session: string | null | undefined): boolean {
   return Boolean(
     getConnection()
       .prepare(
-        `SELECT 1 FROM agent_bindings WHERE session=? OR session=(
-           SELECT session_id FROM sessions WHERE provider_session_id=? LIMIT 1)`,
+        `SELECT 1 FROM agent_sessions WHERE session_id = ? OR session_id = (
+           SELECT session_id FROM sessions WHERE provider_session_id = ? LIMIT 1)`,
       )
       .get(session, session),
   );
@@ -65,8 +65,19 @@ export function findActiveAssistantBinding(
   const resolvedDirectory = path.resolve(directory);
   const row = getConnection()
     .prepare(
-      `SELECT r.owner,r.task,CASE WHEN r.task<>'' AND json_extract(r.input,'$.reporting')='tools' THEN b.reportToken ELSE r.capability END AS capability,CASE WHEN json_extract(r.input,'$.interactive')=1 OR json_type(r.input,'$.authorizedSources')='array' THEN r.input END AS context FROM agent_runs r JOIN agent_bindings b ON b.id=r.binding
-       WHERE COALESCE(NULLIF(b.cwd,''),b.directory) IN (?, ?) AND b.session=? AND r.submission=? AND r.state='active' AND r.session=b.session`,
+      `SELECT r.owner,
+              COALESCE(r.task_id, '') AS task,
+              CASE WHEN r.task_id IS NOT NULL AND json_extract(r.input, '$.reporting') = 'tools'
+                THEN COALESCE(b.report_token, '') ELSE COALESCE(r.capability, '') END AS capability,
+              CASE WHEN json_extract(r.input, '$.interactive') = 1
+                OR json_type(r.input, '$.authorizedSources') = 'array' THEN r.input END AS context
+       FROM agent_runs r
+       JOIN agent_sessions b ON b.id = r.agent_session_id
+       WHERE COALESCE(NULLIF(b.cwd, ''), b.directory) IN (?, ?)
+         AND b.session_id = ?
+         AND r.submission_id = ?
+         AND r.state = 'active'
+         AND r.session_id = b.session_id`,
     )
     .get(resolvedDirectory, directory, session, submissionId) as
     | { owner: number; task: string; capability: string; context: string | null }
@@ -82,8 +93,11 @@ export function assistantHistoryRequest(session: string, content: string): strin
   if (!content.startsWith('{"instructions":') || !hasAgentBindingsTable()) return content;
   const row = getConnection()
     .prepare(
-      `SELECT json_extract(r.input,'$.request') AS request FROM agent_runs r
-       JOIN session_submissions s ON s.id=r.submission WHERE r.session=? AND r.task='' AND (s.content=? OR r.input=?) LIMIT 1`,
+      `SELECT json_extract(r.input, '$.request') AS request
+       FROM agent_runs r
+       JOIN session_submissions s ON s.id = r.submission_id
+       WHERE r.session_id = ? AND r.task_id IS NULL AND (s.content = ? OR r.input = ?)
+       LIMIT 1`,
     )
     .get(session, content, content) as { request: string } | undefined;
   return row?.request ?? content;

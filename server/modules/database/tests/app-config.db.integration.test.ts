@@ -91,11 +91,21 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     assert.ok(names.has('idx_idempotency_receipts_created'));
     assert.ok(names.has('idempotency_receipts_delete_session'));
     assert.ok(names.has('idx_schedule_runs_session'));
-    assert.ok(names.has('idx_agent_runs_binding'));
+    assert.ok(names.has('agent_assistants'));
+    assert.ok(names.has('agent_sessions'));
+    assert.ok(names.has('idx_agent_sessions_current_main'));
+    assert.ok(names.has('idx_agent_sessions_current_task'));
+    assert.ok(names.has('idx_agent_runs_agent_session'));
+    assert.ok(names.has('idx_agent_runs_task'));
     assert.ok(names.has('idx_agent_runs_session'));
+    assert.ok(names.has('idx_agent_runs_submission'));
     assert.ok(names.has('idx_agent_artifacts_run'));
     assert.ok(names.has('idx_agent_output_files_run'));
     assert.ok(names.has('agent_session_directory'));
+    assert.ok(!names.has('agent_workspaces'));
+    assert.ok(!names.has('agent_settings'));
+    assert.ok(!names.has('agent_bindings'));
+    assert.ok(!names.has('idx_agent_runs_binding'));
     assert.ok(!names.has('session_control_receipts'));
     assert.ok(!names.has('session_control_delete_receipts'));
     assert.ok(!names.has('agent_commands'));
@@ -409,12 +419,12 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
     assert.equal(personalAgentDb.isTaskCreatedByRun(owner, 'task-origin', 'run-origin-1'), true);
     assert.equal(personalAgentDb.isTaskCreatedByRun(owner, 'task-origin', 'run-other'), false);
 
-    // agent_session_directory does not crash when agent_bindings.cwd is absent from projects,
+    // agent_session_directory does not crash when agent_sessions.cwd is absent from projects,
     // and enforces the bound cwd once that project exists.
     projectsDb.createProjectPath('/workspace/other');
     db.prepare(
-      `INSERT INTO agent_bindings(id, owner, task, model, directory, session, cwd)
-       VALUES ('b-missing', ?, '', 'm', '/tmp/b-missing', 'sched-mig', '/workspace/not-in-projects')`,
+      `INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id, cwd)
+       VALUES ('b-missing', ?, NULL, 'm', '/tmp/b-missing', 'sched-mig', '/workspace/not-in-projects')`,
     ).run(owner);
     assert.doesNotThrow(() => {
       db.prepare("UPDATE sessions SET project_path = '/workspace/other' WHERE session_id = 'sched-mig'").run();
@@ -422,7 +432,7 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
     assert.equal(sessionsDb.getSessionById('sched-mig')?.project_path, '/workspace/other');
 
     projectsDb.createProjectPath('/workspace/real-cwd');
-    db.prepare("UPDATE agent_bindings SET cwd = '/workspace/real-cwd' WHERE id = 'b-missing'").run();
+    db.prepare("UPDATE agent_sessions SET cwd = '/workspace/real-cwd' WHERE id = 'b-missing'").run();
     db.prepare("UPDATE sessions SET project_path = '/workspace/ddl' WHERE session_id = 'sched-mig'").run();
     assert.equal(sessionsDb.getSessionById('sched-mig')?.project_path, '/workspace/real-cwd');
 
@@ -430,5 +440,186 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
     db.prepare("DELETE FROM sessions WHERE session_id = 'sched-mig'").run();
     const deletedReceipt = sessionControlDb.receipt(owner, 'create', 'legacy-tok');
     assert.deepEqual(JSON.parse(deletedReceipt!.response), { sessionId: 'sched-mig', deleted: true });
+  });
+});
+
+test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent_bindings, and agent_runs into agent_assistants, agent_sessions, and normalized agent_runs', async () => {
+  await withIsolatedDatabase(async () => {
+    const db = getConnection();
+    const owner = Number(userDb.createUser('legacy-pa-user', 'hash').id);
+    sessionsDb.createAppSession('pa-main-sess', 'opencode', '/workspace/pa');
+    sessionsDb.createAppSession('pa-task-sess', 'opencode', '/workspace/pa');
+    db.prepare(
+      `INSERT INTO session_submissions(id, user_id, session_id, state, content, options, created_at, updated_at)
+       VALUES ('pa-sub-1', ?, 'pa-task-sess', 'succeeded', 'hi', '{}', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z')`,
+    ).run(owner);
+    personalAgentDb.insertTask({
+      id: 'pa-task-1',
+      owner,
+      title: 'Legacy task',
+      requirement: 'req',
+      criteria: 'done',
+      approval: 0,
+      model: 'm1',
+      updated: 1700000000000,
+      provider: 'opencode',
+      effort: '',
+      permissionMode: 'default',
+      cwd: '/workspace/pa',
+    });
+
+    // Simulate pre-Iteration-1 Personal Agent tables.
+    db.pragma('foreign_keys = OFF');
+    db.exec(`
+      DROP TRIGGER IF EXISTS agent_session_directory;
+      DROP TABLE IF EXISTS agent_runs;
+      DROP TABLE IF EXISTS agent_sessions;
+      DROP TABLE IF EXISTS agent_assistants;
+
+      CREATE TABLE agent_workspaces (
+        owner INTEGER PRIMARY KEY,
+        directory TEXT NOT NULL DEFAULT '',
+        target TEXT NOT NULL DEFAULT '',
+        error TEXT NOT NULL DEFAULT '',
+        revision INTEGER NOT NULL DEFAULT 0,
+        saved INTEGER NOT NULL DEFAULT 0,
+        renames TEXT NOT NULL DEFAULT '{}',
+        identity TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE agent_settings (
+        owner INTEGER PRIMARY KEY,
+        settings TEXT NOT NULL
+      );
+      CREATE TABLE agent_bindings (
+        id TEXT PRIMARY KEY,
+        owner INTEGER NOT NULL,
+        task TEXT NOT NULL,
+        provider TEXT NOT NULL DEFAULT 'opencode',
+        model TEXT NOT NULL,
+        directory TEXT NOT NULL,
+        session TEXT NOT NULL DEFAULT '',
+        cwd TEXT NOT NULL DEFAULT '',
+        reportToken TEXT NOT NULL DEFAULT '',
+        legacyTools INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE agent_runs (
+        id TEXT PRIMARY KEY,
+        owner INTEGER NOT NULL,
+        task TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        provider TEXT NOT NULL DEFAULT 'opencode',
+        model TEXT NOT NULL,
+        effort TEXT NOT NULL DEFAULT '',
+        permissionMode TEXT NOT NULL DEFAULT 'default',
+        input TEXT NOT NULL,
+        binding TEXT NOT NULL,
+        state TEXT NOT NULL,
+        session TEXT NOT NULL DEFAULT '',
+        submission TEXT NOT NULL DEFAULT '',
+        capability TEXT NOT NULL DEFAULT '',
+        reported INTEGER NOT NULL DEFAULT 0,
+        error TEXT NOT NULL DEFAULT ''
+      );
+    `);
+
+    db.prepare(
+      `INSERT INTO agent_workspaces(owner, directory, target, error, revision, saved, renames, identity)
+       VALUES (?, '/workspace/pa', '', '', 3, 3, '{}', 'ident-1')`,
+    ).run(owner);
+    db.prepare(
+      `INSERT INTO agent_settings(owner, settings)
+       VALUES (?, ?)`,
+    ).run(
+      owner,
+      JSON.stringify({
+        profile: 'My profile',
+        memory: 'Remember this',
+        provider: 'codex',
+        model: 'gpt-5',
+        effort: 'high',
+        permissionMode: 'plan',
+      }),
+    );
+    db.prepare(
+      `INSERT INTO agent_bindings(id, owner, task, provider, model, directory, session, cwd, reportToken, legacyTools)
+       VALUES
+         ('b-main-1', ?, '', 'opencode', 'm0', '/workspace/pa', 'pa-main-sess', '/workspace/pa', '', 0),
+         ('b-task-1', ?, 'pa-task-1', 'opencode', 'm0', '/workspace/pa/t1', '', '/workspace/pa', '', 1),
+         ('b-task-2', ?, 'pa-task-1', 'codex', 'm1', '/workspace/pa/t2', 'pa-task-sess', '/workspace/pa', 'tok-1', 0)`,
+    ).run(owner, owner, owner);
+    db.prepare(
+      `INSERT INTO agent_runs(id, owner, task, revision, provider, model, effort, permissionMode, input, binding, state, session, submission, capability, reported, error)
+       VALUES
+         ('r-main-1', ?, '', 0, 'opencode', 'm0', '', 'default', '{"request":"hi"}', 'b-main-1', 'succeeded', 'pa-main-sess', '', '', 0, ''),
+         ('r-task-1', ?, 'pa-task-1', 1, 'codex', 'm1', 'high', 'plan', '{"kind":"task"}', 'b-task-2', 'succeeded', 'pa-task-sess', 'pa-sub-1', 'cap-1', 1, '')`,
+    ).run(owner, owner);
+    db.pragma('foreign_keys = ON');
+
+    await initializeDatabase();
+    await initializeDatabase();
+
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('agent_workspaces','agent_settings','agent_bindings')").get(), undefined);
+
+    const assistant = db.prepare('SELECT directory, identity, settings FROM agent_assistants WHERE owner = ?').get(owner) as {
+      directory: string;
+      identity: string;
+      settings: string;
+    };
+    assert.equal(assistant.directory, '/workspace/pa');
+    assert.equal(assistant.identity, 'ident-1');
+    assert.deepEqual(JSON.parse(assistant.settings), {
+      profile: 'My profile',
+      memory: 'Remember this',
+      provider: 'codex',
+      model: 'gpt-5',
+      effort: 'high',
+      permissionMode: 'plan',
+    });
+
+    const sessions = db
+      .prepare('SELECT id, task_id, session_id, generation, is_current, legacy_tools FROM agent_sessions WHERE owner = ? ORDER BY id')
+      .all(owner) as Array<{ id: string; task_id: string | null; session_id: string | null; generation: number; is_current: number; legacy_tools: number }>;
+    assert.deepEqual(sessions, [
+      { id: 'b-main-1', task_id: null, session_id: 'pa-main-sess', generation: 1, is_current: 1, legacy_tools: 0 },
+      { id: 'b-task-1', task_id: 'pa-task-1', session_id: null, generation: 1, is_current: 0, legacy_tools: 1 },
+      { id: 'b-task-2', task_id: 'pa-task-1', session_id: 'pa-task-sess', generation: 2, is_current: 1, legacy_tools: 0 },
+    ]);
+
+    const runs = db
+      .prepare('SELECT id, seq, kind, task_id, agent_session_id, session_id, submission_id, capability, started_at, finished_at FROM agent_runs WHERE owner = ? ORDER BY seq')
+      .all(owner) as Array<{
+        id: string;
+        seq: number;
+        kind: string;
+        task_id: string | null;
+        agent_session_id: string;
+        session_id: string | null;
+        submission_id: string | null;
+        capability: string | null;
+        started_at: string | null;
+        finished_at: string | null;
+      }>;
+    assert.equal(runs.length, 2);
+    assert.equal(runs[0].id, 'r-main-1');
+    assert.equal(runs[0].seq, 1);
+    assert.equal(runs[0].kind, 'main');
+    assert.equal(runs[0].task_id, null);
+    assert.equal(runs[0].agent_session_id, 'b-main-1');
+    assert.equal(runs[0].session_id, 'pa-main-sess');
+    assert.equal(runs[0].submission_id, null);
+    assert.equal(runs[0].capability, null);
+    assert.ok(runs[0].started_at && runs[0].finished_at);
+
+    assert.equal(runs[1].id, 'r-task-1');
+    assert.equal(runs[1].seq, 2);
+    assert.equal(runs[1].kind, 'task');
+    assert.equal(runs[1].task_id, 'pa-task-1');
+    assert.equal(runs[1].agent_session_id, 'b-task-2');
+    assert.equal(runs[1].session_id, 'pa-task-sess');
+    assert.equal(runs[1].submission_id, 'pa-sub-1');
+    assert.equal(runs[1].capability, 'cap-1');
+    assert.ok(runs[1].started_at && runs[1].finished_at);
+
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
   });
 });

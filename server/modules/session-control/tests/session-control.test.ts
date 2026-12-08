@@ -695,11 +695,11 @@ test('queued() uses session_submissions_queue without temp sort and history prun
      VALUES ('run-1', 'sched-1', ?, 'k1', '2026-01-01T00:00:00.000Z', 'manual', 'queued', NULL, ?, '{}', '2026-01-01T00:00:00.000Z')`,
   ).run(session.sessionId, scheduleSub.submissionId);
   db.prepare(
-    `INSERT INTO agent_bindings(id, owner, task, model, directory, session) VALUES ('bind-1', ?, '', 'm', '/tmp/bind-1', ?)`,
+    `INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id) VALUES ('bind-1', ?, NULL, 'm', '/tmp/bind-1', ?)`,
   ).run(userId, session.sessionId);
   db.prepare(
-    `INSERT INTO agent_runs(id, owner, task, revision, model, input, binding, state, session, submission)
-     VALUES ('arun-1', ?, '', 1, 'm', '{}', 'bind-1', 'succeeded', ?, ?)`,
+    `INSERT INTO agent_runs(id, seq, owner, kind, task_id, revision, model, input, agent_session_id, state, session_id, submission_id)
+     VALUES ('arun-1', 1, ?, 'main', NULL, 1, 'm', '{}', 'bind-1', 'succeeded', ?, ?)`,
   ).run(userId, session.sessionId, agentSub.submissionId);
 
   assert.equal(sessionControlDb.pruneSettledSubmissions(1), 1);

@@ -11,6 +11,8 @@ import { AssistantError, assistantStrings } from '../agent-i18n.js';
 import type { AgentExecution, AgentRun } from '../../../../shared/personal-agent.js';
 
 const execution = (model: string) => ({ provider: 'opencode' as const, model, effort: '', permissionMode: 'default' });
+const AGENT_RUN_COLS =
+  "id, owner, coalesce(task_id,'') AS task, revision, model, input, agent_session_id AS binding, state, coalesce(session_id,'') AS session, coalesce(submission_id,'') AS submission, error, provider, permission_mode AS permissionMode, effort";
 const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-agent-db-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
 await writeFile(process.env.DATABASE_PATH, '');
@@ -69,14 +71,14 @@ test('replay returns one task and only the owner can read or revise it', () => {
   );
   assert.equal(agentService.detail(1, first.id).runs.length, 2);
   const bindings = getConnection()
-    .prepare('SELECT DISTINCT binding FROM agent_runs WHERE task=?')
+    .prepare('SELECT DISTINCT agent_session_id FROM agent_runs WHERE task_id=?')
     .all(first.id);
   assert.equal(bindings.length, 1);
   const task = agentService.task(1, first.id);
   agentService.change(1, first.id, { action: 'model', model: 'model-b', revision: task.revision });
   agentService.reply(1, first.id, { revision: task.revision + 1, body: 'Next model' });
   assert.equal(
-    getConnection().prepare('SELECT DISTINCT binding FROM agent_runs WHERE task=?').all(first.id).length,
+    getConnection().prepare('SELECT DISTINCT agent_session_id FROM agent_runs WHERE task_id=?').all(first.id).length,
     2,
   );
 });
@@ -102,7 +104,7 @@ test('an in-flight supplement survives duplicate reconciliation and provider han
     requiresApproval: true,
   });
   const active = getConnection()
-    .prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *")
+    .prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`)
     .get(task.id) as AgentRun;
   const changed = agentService.change(1, task.id, { action: 'model', revision: 1, model: 'B' });
   agentService.reply(1, task.id, { revision: changed.revision, body: 'Include the updated location' });
@@ -118,7 +120,7 @@ test('an in-flight supplement survives duplicate reconciliation and provider han
   assert.equal(saved.runs.length, 2);
   assert.equal(saved.task.status, 'queued');
   const next = getConnection()
-    .prepare("SELECT model FROM agent_runs WHERE task=? AND state='queued'")
+    .prepare("SELECT model FROM agent_runs WHERE task_id=? AND state='queued'")
     .get(task.id) as AgentRun;
   assert.equal(next.model, 'B');
 });
@@ -135,7 +137,7 @@ test('a late foreground result honors end, while unverified cancellation stays i
       requiresApproval: false,
     });
     const run = getConnection()
-      .prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *")
+      .prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`)
       .get(task.id) as AgentRun;
     agentService.change(1, task.id, { action: 'end', revision: 1 });
     assert.equal(agentService.detail(1, task.id).runs[0].endRequested, true);
@@ -155,12 +157,12 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   agentService.saveSettings(1, { model: 'test-chat-model', profile: 'test profile' });
   const id = agentService.binding(1, '', execution('test-chat-model'));
   const db = getConnection();
-  const { directory } = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(id) as {
+  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(id) as {
     directory: string;
   };
   const sessionId = 'bound-native-chat';
   sessionsDb.createAppSession(sessionId, 'opencode', directory);
-  db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run(sessionId, id);
+  db.prepare('UPDATE agent_sessions SET session_id=? WHERE id=?').run(sessionId, id);
   assert.deepEqual(await openAssistantSession(1), { sessionId, execution: execution('test-chat-model'), initialTitle: undefined });
   assert.throws(() => agentService.saveSettings(1, { provider: 'opencode', permissionMode: 'auto' }), AssistantError);
   agentService.saveSettings(1, { permissionMode: 'plan' });
@@ -185,7 +187,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
     );
     output.send(createNormalizedMessage({ sessionId, provider: 'opencode', kind: 'complete', exitCode: 0 }));
   });
-  const row = db.prepare('SELECT submission FROM agent_runs WHERE session=?').get(sessionId) as {
+  const row = db.prepare('SELECT submission_id AS submission FROM agent_runs WHERE session_id=?').get(sessionId) as {
     submission: string;
   };
   assert.equal(sessionControlDb.get(row.submission, 1)?.state, 'succeeded');
@@ -209,7 +211,7 @@ test('executor switches preserve earlier run settings while effort changes resum
   const switched = change(low.revision + 1, { provider: 'opencode', model: initial.model, effort: '' });
   agentService.reply(1, task.id, { revision: switched.revision, body: 'Third draft' });
   const runs = getConnection()
-    .prepare('SELECT provider,model,effort,permissionMode,binding FROM agent_runs WHERE task=? ORDER BY rowid')
+    .prepare('SELECT provider,model,effort,permission_mode AS permissionMode,agent_session_id AS binding FROM agent_runs WHERE task_id=? ORDER BY seq')
     .all(task.id) as (AgentExecution & { binding: string })[];
   assert.deepEqual(
     runs.map(({ provider, model, effort }) => [provider, model, effort]),
@@ -233,15 +235,15 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   t.after(() => rm(destination,{recursive:true,force:true}));
   const initial = execution('native-model');
   const main = agentService.binding(owner,'',initial);
-  const { directory } = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(main) as {directory:string};
+  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(main) as {directory:string};
   sessionsDb.createAppSession('workspace-move-main','opencode',directory);
-  db.prepare('UPDATE agent_bindings SET session=? WHERE id=?').run('workspace-move-main',main);
+  db.prepare('UPDATE agent_sessions SET session_id=? WHERE id=?').run('workspace-move-main',main);
   await fs.mkdir(directory,{recursive:true});
   await fs.writeFile(path.join(directory,'notes.md'),'old notes');
   await fs.writeFile(path.join(destination,'notes.md'),'keep mine');
   const run = 'workspace-move-active-run';
   db.prepare(
-    "INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,provider,effort,permissionMode) VALUES (?,?,'',1,?,'{}',?,'active',?,?,?)",
+    "INSERT INTO agent_runs(id,seq,owner,kind,task_id,revision,model,input,agent_session_id,state,provider,effort,permission_mode) VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM agent_runs),?,'main',NULL,1,?,'{}',?,'active',?,?,?)",
   ).run(run, owner, initial.model, main, initial.provider, initial.effort, initial.permissionMode);
   const job = agentService.create(owner,initial,{title:'Inherited',requirement:'Draft',criteria:'Text',requiresApproval:false});
   const external = agentService.create(owner,initial,{title:'External',requirement:'Draft',criteria:'Text',requiresApproval:false,cwd:root});
@@ -271,7 +273,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(await read('notes.md'),'keep mine');
   assert.equal(await read('copied.md'),'old notes');
   assert.equal(await fs.readFile(path.join(directory,'notes.md'),'utf8'),'old notes');
-  const bindingPath = (task:string) => (db.prepare('SELECT b.cwd FROM agent_runs r JOIN agent_bindings b ON b.id=r.binding WHERE r.task=?').get(task) as {cwd:string}).cwd;
+  const bindingPath = (task:string) => (db.prepare('SELECT b.cwd FROM agent_runs r JOIN agent_sessions b ON b.id=r.agent_session_id WHERE r.task_id=?').get(task) as {cwd:string}).cwd;
   assert.equal(bindingPath(job.id),destination);
   assert.equal(bindingPath(external.id),root);
   agentService.saveSettings(owner,{profile:'hello'});
@@ -297,11 +299,11 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
 test('an obsolete Codex tool schema rotates once and preserves the old binding', () => {
   const selection = { ...execution('codex-tools'), provider: 'codex' as const };
   const old = agentService.binding(1, '', selection);
-  getConnection().prepare('UPDATE agent_bindings SET legacyTools=1 WHERE id=?').run(old);
+  getConnection().prepare('UPDATE agent_sessions SET legacy_tools=1 WHERE id=?').run(old);
   const fresh = agentService.binding(1, '', selection);
   assert.notEqual(fresh, old);
   assert.equal(agentService.binding(1, '', selection), fresh);
-  assert.ok(getConnection().prepare('SELECT id FROM agent_bindings WHERE id=?').get(old));
+  assert.ok(getConnection().prepare('SELECT id FROM agent_sessions WHERE id=?').get(old));
 });
 
 test('task questions survive supplements, validate references, and deliver a text-only answer once', async () => {
@@ -310,7 +312,7 @@ test('task questions survive supplements, validate references, and deliver a tex
   const item = agentService.create(1, execution('events'), {
     title: 'Delivery', requirement: 'Find a fact', criteria: 'Answer in chat', requiresApproval: false,
   });
-  const claim = () => db.prepare("UPDATE agent_runs SET state='active' WHERE id=(SELECT id FROM agent_runs WHERE task=? AND state='queued' ORDER BY rowid LIMIT 1) RETURNING *")
+  const claim = () => db.prepare(`UPDATE agent_runs SET state='active' WHERE id=(SELECT id FROM agent_runs WHERE task_id=? AND state='queued' ORDER BY seq LIMIT 1) RETURNING ${AGENT_RUN_COLS}`)
     .get(item.id) as AgentRun;
   const first = claim();
   reportResult(first, 'q1', { outcome: 'waiting', question: 'Which version?', summary: 'Need version', artifacts: [] });
@@ -352,9 +354,10 @@ test('a bound task can report after its submission ends and retry a delivered oc
     title: 'Background task', requirement: 'Check later', criteria: 'Notify', requiresApproval: false,
   });
   const db = getConnection();
-  const run = db.prepare("UPDATE agent_runs SET state='active',session='background',input=json_set(input,'$.reporting','tools') WHERE task=? RETURNING *").get(row.id) as AgentRun;
+  sessionsDb.createAppSession('background', 'opencode', root);
+  const run = db.prepare(`UPDATE agent_runs SET state='active',session_id='background',input=json_set(input,'$.reporting','tools') WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`).get(row.id) as AgentRun;
   const capability = randomBytes(32).toString('hex');
-  db.prepare("UPDATE agent_bindings SET session='background',reportToken=? WHERE id=?").run(capability, run.binding);
+  db.prepare("UPDATE agent_sessions SET session_id='background',report_token=? WHERE id=?").run(capability, run.binding);
   db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(row.id);
   settle(run, 'succeeded', '{"outcome":"completed","summary":"only setup","artifacts":[]}');
   const events = () => taskEvents(1, 0).filter(e => e.task === row.id);
@@ -400,8 +403,8 @@ test('deleting a task drains its run and keeps its conversation, reported files 
   const item = agentService.create(owner, execution('test'), {
     title: 'Draft', requirement: 'Write', criteria: 'Return two versions', requiresApproval: false,
   });
-  const run = db.prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *").get(item.id) as AgentRun;
-  const binding = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(run.binding) as { directory: string };
+  const run = db.prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`).get(item.id) as AgentRun;
+  const binding = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(run.binding) as { directory: string };
   await mkdir(binding.directory, { recursive: true });
   const original = path.join(binding.directory, 'draft.txt');
   await writeFile(original, 'original');
@@ -441,14 +444,14 @@ test('restart continues an unfinished task once with its original session, execu
       title: 'Restart probe', requirement: 'Finish once', criteria: 'Deliver', requiresApproval: false,
     });
     const session = 'app-' + task.id;
-    const run = db.prepare('SELECT * FROM agent_runs WHERE task=?').get(task.id) as AgentRun;
+    const run = db.prepare(`SELECT ${AGENT_RUN_COLS} FROM agent_runs WHERE task_id=?`).get(task.id) as AgentRun;
     sessionsDb.createAppSession(session, 'opencode', root);
     sessionsDb.assignProviderSessionId(session, 'native-' + task.id);
     const prior = sessionControlService.enqueue(1, session, 'Original request');
     sessionControlDb.transition(prior.submissionId, ['queued'], 'failed', null, 'Provider did not complete successfully.');
     db.prepare('UPDATE agent_tasks SET status=? WHERE id=?').run(status, task.id);
-    db.prepare('UPDATE agent_bindings SET session=?, cwd=? WHERE id=?').run(session, root, run.binding);
-    db.prepare(`UPDATE agent_runs SET session=?, submission=?, state='active', reported=?,
+    db.prepare('UPDATE agent_sessions SET session_id=?, cwd=? WHERE id=?').run(session, root, run.binding);
+    db.prepare(`UPDATE agent_runs SET session_id=?, submission_id=?, state='active', reported=?,
       input=json_set(input,'$.reporting','tools') WHERE id=?`)
       .run(session, prior.submissionId, Number(reported), run.id);
     sessionsDb.setResumeAfterRestart(session, true);
@@ -499,7 +502,7 @@ test('restart reattaches a main conversation to its existing context and tool re
   const restartBinding = agentService.binding(owner, '', restartExec);
   const run = 'restart-main-active-run';
   db.prepare(
-    "INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,provider,effort,permissionMode) VALUES (?,?,'',1,?,?,?,'active',?,?,?)",
+    "INSERT INTO agent_runs(id,seq,owner,kind,task_id,revision,model,input,agent_session_id,state,provider,effort,permission_mode) VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM agent_runs),?,'main',NULL,1,?,?,?,'active',?,?,?)",
   ).run(
     run,
     owner,
@@ -514,8 +517,8 @@ test('restart reattaches a main conversation to its existing context and tool re
   sessionsDb.assignProviderSessionId(session, 'native-main');
   const original = sessionControlService.enqueue(owner, session, 'Original question');
   sessionControlDb.transition(original.submissionId, ['queued'], 'interrupted');
-  db.prepare('UPDATE agent_bindings SET session=?, cwd=? WHERE owner=?').run(session, root, owner);
-  db.prepare(`UPDATE agent_runs SET state='active', session=?, submission=?,
+  db.prepare('UPDATE agent_sessions SET session_id=?, cwd=? WHERE owner=?').run(session, root, owner);
+  db.prepare(`UPDATE agent_runs SET state='active', session_id=?, submission_id=?,
     input=json_set(input,'$.authorizedSources',json('[]')) WHERE id=?`).run(session, original.submissionId, run);
   sessionsDb.setResumeAfterRestart(session, true);
   await resumeSessionsAfterRestart();
@@ -534,13 +537,13 @@ test('a revision reuses the delivered task and binding; cancellation requires ex
     title: 'Research', requirement: 'Compare support', criteria: 'Report', requiresApproval: false,
   });
   const db = getConnection();
-  const first = db.prepare('SELECT * FROM agent_runs WHERE task=?').get(item.id) as AgentRun;
+  const first = db.prepare(`SELECT ${AGENT_RUN_COLS} FROM agent_runs WHERE task_id=?`).get(item.id) as AgentRun;
   db.prepare("UPDATE agent_runs SET state='active' WHERE id=?").run(first.id);
   reportResult(first, 'r1', { outcome: 'completed', summary: 'First report', artifacts: [{ title: 'Report', body: 'Original' }] });
   settle(first, 'succeeded', '');
   const delivered = agentService.task(1, item.id);
   const revised = agentService.reply(1, item.id, {revision:delivered.revision,body:'Add mobile support'});
-  const next = db.prepare('SELECT * FROM agent_runs WHERE id=?').get(revised.run) as AgentRun;
+  const next = db.prepare(`SELECT ${AGENT_RUN_COLS} FROM agent_runs WHERE id=?`).get(revised.run) as AgentRun;
   assert.equal(next.binding, first.binding);
   assert.equal(agentService.detail(1, item.id).artifacts[0].body, 'Original');
   const stopped = agentService.change(1, item.id, {action:'stop',revision:next.revision});
@@ -556,7 +559,7 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
     cron:'0 9 * * *', timezone:'Asia/Shanghai',
   });
   const db = getConnection();
-  const finish = () => db.prepare("UPDATE agent_runs SET state='succeeded' WHERE task=?").run(item.id);
+  const finish = () => db.prepare("UPDATE agent_runs SET state='succeeded' WHERE task_id=?").run(item.id);
   finish();
   db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(item.id);
   const after = new Date(item.nextCheck! + 7 * 86400000);
@@ -621,8 +624,8 @@ test('deleting a task with artifacts before configuring a custom workspace still
     criteria: 'Save artifact',
     requiresApproval: false,
   });
-  const run = db.prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *").get(item.id) as AgentRun;
-  const binding = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(run.binding) as { directory: string };
+  const run = db.prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`).get(item.id) as AgentRun;
+  const binding = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(run.binding) as { directory: string };
   await fs.mkdir(binding.directory, { recursive: true });
   await fs.writeFile(path.join(binding.directory, 'work.txt'), 'keep me');
   reportResult(run, 'early-art', {
@@ -658,7 +661,7 @@ test('deleting a task with artifacts before configuring a custom workspace still
   const rogueDest = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-rogue-dest-')));
   t.after(() => rm(rogueDest, { recursive: true, force: true }));
   const rogueBinding = agentService.binding(rogueOwner, '', execution('rogue'));
-  const { directory: rogueDir } = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(rogueBinding) as { directory: string };
+  const { directory: rogueDir } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(rogueBinding) as { directory: string };
   await fs.mkdir(path.join(rogueDir, '.cloudcli-assistant'), { recursive: true });
   await fs.writeFile(path.join(rogueDir, '.cloudcli-assistant', 'identity'), 'not-this-owner');
   await assert.rejects(agentWorkspace.preview(rogueOwner, rogueDest));
@@ -693,7 +696,7 @@ test('artifact paths are omitted while a workspace move is active and restored o
     criteria: 'Deliver',
     requiresApproval: false,
   });
-  const run = db.prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *").get(item.id) as AgentRun;
+  const run = db.prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`).get(item.id) as AgentRun;
 
   // Request a move while the run is active so `row.target` stays set until the run settles.
   await agentWorkspace.request(owner, secondDir, firstDir);

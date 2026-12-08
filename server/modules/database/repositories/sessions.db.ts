@@ -106,11 +106,11 @@ export function ownerVisibilityFilter(
 ): { clause: string; params: number[] } {
   const { alias = '', excludeAssistantBindings = false, allowUnscoped = false } = options;
   if (allowUnscoped && userId === undefined) return { clause: '', params: [] };
-  const prefix = alias ? `${alias}.` : '';
+  const prefix = `${alias || 'sessions'}.`;
   const hasBindings = hasAgentBindingsTable();
   if (userId === null || userId === undefined) {
     const assistantClause = hasBindings
-      ? ` AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id)`
+      ? ` AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
       : '';
     return {
       clause: ` AND ${prefix}provider <> 'antigravity'${assistantClause}`,
@@ -120,8 +120,8 @@ export function ownerVisibilityFilter(
   const assistantClause = !hasBindings
     ? ''
     : excludeAssistantBindings
-      ? `AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id)`
-      : `AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id AND b.owner <> ?)`;
+      ? `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
+      : `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id AND b.owner <> ?)`;
   return {
     clause: ` AND (${prefix}provider <> 'antigravity' OR ${prefix}user_id = ?) ${assistantClause}`,
     params: !hasBindings || excludeAssistantBindings ? [userId] : [userId, userId],
@@ -138,7 +138,7 @@ export const sessionsDb = {
   canAccessSession(session: string, owner: unknown): boolean {
     const query = hasAgentBindingsTable()
       ? `SELECT s.provider, s.user_id, b.owner AS binding_owner
-         FROM sessions s LEFT JOIN agent_bindings b ON b.session = s.session_id
+         FROM sessions s LEFT JOIN agent_sessions b ON b.session_id = s.session_id
          WHERE s.session_id = ? OR s.provider_session_id = ?
          ORDER BY (s.session_id = ?) DESC LIMIT 1`
       : `SELECT s.provider, s.user_id, NULL AS binding_owner

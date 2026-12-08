@@ -368,7 +368,7 @@ test('hasAgentBindingsTable caches positive detection per connection without cac
   process.env.DATABASE_PATH = databasePath;
   try {
     assert.equal(hasAgentBindingsTable(), false);
-    getConnection().exec('CREATE TABLE agent_bindings (id TEXT PRIMARY KEY, session TEXT)');
+    getConnection().exec('CREATE TABLE agent_sessions (id TEXT PRIMARY KEY, session_id TEXT)');
     assert.equal(hasAgentBindingsTable(), true);
     assert.equal(hasAgentBindingsTable(), true);
   } finally {
@@ -409,11 +409,14 @@ test('session lookups use julianday sorting, hide assistant bindings, and parame
     );
 
     // getSessionsByProjectPath excludes assistant-bound sessions.
+    const owner = Number(userDb.createUser('asst-vis-owner', 'hash').id);
     sessionsDb.createSession('visible-session', 'claude', project, 'Visible');
     sessionsDb.createSession('assistant-session', 'claude', project, 'Assistant');
-    db.prepare("INSERT INTO agent_bindings(id, owner, task, model, directory, session) VALUES ('b1', 1, 't1', 'm1', '/tmp/asst', 'assistant-session')").run();
+    db.prepare(
+      "INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id) VALUES ('b1', ?, NULL, 'm1', '/tmp/asst', 'assistant-session')",
+    ).run(owner);
     assert.deepEqual(
-      sessionsDb.getSessionsByProjectPath(project, 1).map((row) => row.session_id),
+      sessionsDb.getSessionsByProjectPath(project, owner).map((row) => row.session_id),
       ['visible-session'],
     );
 

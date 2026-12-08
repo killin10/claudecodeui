@@ -1,13 +1,16 @@
+import { randomUUID } from 'node:crypto';
+
 import { getConnection } from '@/modules/database/connection.js';
 import type { PersonalAgentWorkspaceRow } from '@/shared/index.js';
 
 import { idempotencyReceiptsDb } from './idempotency-receipts.db.js';
 
 const AGENT_COMMAND_SCOPE = 'agent.command';
+const WORKSPACE_COLUMNS = 'owner, directory, target, renames, error, revision, saved, identity';
 
 /**
  * Persistence for Personal Agent command receipts (backed by `idempotency_receipts`),
- * user settings, and workspace relocation state (`agent_settings`, `agent_workspaces`).
+ * and the unified assistant profile/settings/workspace state (`agent_assistants`).
  * Composed into `personalAgentDb` for `server/modules/personal-agent/`.
  */
 export const personalAgentWorkspaceDb = {
@@ -26,32 +29,38 @@ export const personalAgentWorkspaceDb = {
     idempotencyReceiptsDb.pruneAgentCommands(keepPerOwner, maxAgeDays, nowMs);
   },
 
-  //----------------- SETTINGS ------------
+  //----------------- SETTINGS & ASSISTANT PROFILE ------------
 
   getSettingsJson(owner: number): string | undefined {
     const row = getConnection()
-      .prepare('SELECT settings FROM agent_settings WHERE owner=?')
-      .get(owner) as { settings: string } | undefined;
-    return row?.settings;
+      .prepare('SELECT settings FROM agent_assistants WHERE owner = ?')
+      .get(owner) as { settings: string | null } | undefined;
+    return row?.settings ?? undefined;
   },
 
   saveSettingsJson(owner: number, settingsJson: string) {
     getConnection()
-      .prepare('INSERT OR REPLACE INTO agent_settings(owner,settings) VALUES (?,?)')
-      .run(owner, settingsJson);
+      .prepare(
+        `INSERT INTO agent_assistants (owner, identity, settings)
+         VALUES (?, ?, ?)
+         ON CONFLICT(owner) DO UPDATE SET settings = excluded.settings`,
+      )
+      .run(owner, randomUUID(), settingsJson);
   },
 
   //----------------- WORKSPACES ------------
 
   ensureWorkspace(owner: number, identity: string): PersonalAgentWorkspaceRow {
     const db = getConnection();
-    db.prepare('INSERT OR IGNORE INTO agent_workspaces(owner,identity) VALUES (?,?)').run(owner, identity);
-    return db.prepare('SELECT * FROM agent_workspaces WHERE owner=?').get(owner) as PersonalAgentWorkspaceRow;
+    db.prepare('INSERT OR IGNORE INTO agent_assistants (owner, identity) VALUES (?, ?)').run(owner, identity);
+    return db
+      .prepare(`SELECT ${WORKSPACE_COLUMNS} FROM agent_assistants WHERE owner = ?`)
+      .get(owner) as PersonalAgentWorkspaceRow;
   },
 
   getWorkspacePath(owner: number): string {
     const row = getConnection()
-      .prepare('SELECT directory FROM agent_workspaces WHERE owner=?')
+      .prepare('SELECT directory FROM agent_assistants WHERE owner = ?')
       .get(owner) as { directory: string } | undefined;
     return row?.directory ?? '';
   },
@@ -59,14 +68,14 @@ export const personalAgentWorkspaceDb = {
   isWorkspaceMoving(owner: number): boolean {
     return Boolean(
       getConnection()
-        .prepare("SELECT 1 FROM agent_workspaces WHERE owner=? AND target<>''")
+        .prepare("SELECT 1 FROM agent_assistants WHERE owner = ? AND target <> ''")
         .get(owner),
     );
   },
 
   listOtherOwnerWorkspaces(owner: number): Array<{ directory: string; target: string }> {
     return getConnection()
-      .prepare('SELECT directory,target FROM agent_workspaces WHERE owner<>?')
+      .prepare('SELECT directory, target FROM agent_assistants WHERE owner <> ?')
       .all(owner) as Array<{ directory: string; target: string }>;
   },
 
@@ -74,7 +83,7 @@ export const personalAgentWorkspaceDb = {
     return (
       getConnection()
         .prepare(
-          "UPDATE agent_workspaces SET target=?,renames=?,error='' WHERE owner=? AND directory=? AND (target='' OR target=?)",
+          "UPDATE agent_assistants SET target = ?, renames = ?, error = '' WHERE owner = ? AND directory = ? AND (target = '' OR target = ?)",
         )
         .run(target, renamesJson, owner, expectedDirectory, target).changes > 0
     );
@@ -82,19 +91,19 @@ export const personalAgentWorkspaceDb = {
 
   completeWorkspaceMove(owner: number, revision: number) {
     getConnection()
-      .prepare("UPDATE agent_workspaces SET directory=target,target='',error='',saved=? WHERE owner=?")
+      .prepare("UPDATE agent_assistants SET directory = target, target = '', error = '', saved = ? WHERE owner = ?")
       .run(revision, owner);
   },
 
   listPendingWorkspaceMoves(): PersonalAgentWorkspaceRow[] {
     return getConnection()
-      .prepare("SELECT * FROM agent_workspaces WHERE error='' AND target<>''")
+      .prepare(`SELECT ${WORKSPACE_COLUMNS} FROM agent_assistants WHERE error = '' AND target <> ''`)
       .all() as PersonalAgentWorkspaceRow[];
   },
 
   failWorkspaceMove(owner: number, target: string, error: string) {
     getConnection()
-      .prepare("UPDATE agent_workspaces SET target='',error=? WHERE owner=? AND target=?")
+      .prepare("UPDATE agent_assistants SET target = '', error = ? WHERE owner = ? AND target = ?")
       .run(error, owner, target);
   },
 };
