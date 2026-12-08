@@ -5,8 +5,11 @@ import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import type { ServerEvent } from '@/shared/types';
 import type { AgentDetail, AgentTask } from '@shared/personal-agent';
 
-const isAssistantTaskEvent = (event: ServerEvent) =>
-  event.kind === 'assistant_task_event' || event.kind === 'assistant_task_deleted';
+const handleAssistantTaskEvent = (event: ServerEvent, triggerRefresh: () => void) => {
+  if (event.kind === 'assistant_task_event' || event.kind === 'assistant_task_deleted') {
+    triggerRefresh();
+  }
+};
 
 /**
  * Loads either the personal-agent task list or one task's detail view and keeps
@@ -55,7 +58,7 @@ export function useAssistantTasks(taskId?: string) {
   useRealtimePolling({
     enabled: true,
     onRefresh: refresh,
-    shouldRefreshOnEvent: isAssistantTaskEvent,
+    onEvent: handleAssistantTaskEvent,
     connectedPollMs: 30_000,
     disconnectedPollMs: 5_000,
     refreshOnFocus: true,

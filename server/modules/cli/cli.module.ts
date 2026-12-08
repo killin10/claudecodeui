@@ -11,7 +11,12 @@ import { findApplicationRoot, getModuleDirectory } from '@/shared/utils.js';
 import { createCliService } from './cli.service.js';
 import { createSandboxCommandService } from './sandbox.service.js';
 
-// Consumed by server/modules/cli/index.ts and cli.ts to obtain the fully wired production CLI application.
+/**
+ * Creates the production CLI application for the executable entrypoint. This is
+ * the CLI module's single composition root: it reads package metadata and wires
+ * all concrete Node filesystem, subprocess, environment, clock, and module-start
+ * adapters before passing them into otherwise isolated services.
+ */
 export function createCliApplication(): CliApplication {
   const applicationRoot = findApplicationRoot(getModuleDirectory(import.meta.url));
   const packageMetadataJson = JSON.parse(

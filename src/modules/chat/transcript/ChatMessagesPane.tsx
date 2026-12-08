@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 
 import type { BackgroundTaskSummary,
@@ -163,11 +163,17 @@ function ChatMessagesPane({
   // Bulk history stays virtualized so loading all does not mount the entire transcript.
   const firstChatMessage = visibleMessages.find((message) => !message.hostEvent);
   const firstKey = firstChatMessage ? getIntrinsicMessageKey(firstChatMessage) : null;
-  const committedFirstKeyRef = useRef<string | null>(firstKey);
-  const previousFirstKey = committedFirstKeyRef.current;
-  useEffect(() => {
-    committedFirstKeyRef.current = firstKey;
-  }, [firstKey]);
+  // Tracks the prior leading message key across renders so newly prepended rows mount eagerly.
+  const [leadingKeyState, setLeadingKeyState] = useState<{
+    current: string | null;
+    previous: string | null;
+  }>({ current: firstKey, previous: null });
+  if (leadingKeyState.current !== firstKey) {
+    setLeadingKeyState({ current: firstKey, previous: leadingKeyState.current });
+  }
+  const previousFirstKey = leadingKeyState.current === firstKey
+    ? leadingKeyState.previous
+    : leadingKeyState.current;
   let prependedMessages: Set<ChatMessage> | undefined;
   if (previousFirstKey !== null && previousFirstKey !== firstKey) {
     // Allow headroom beyond one raw page for multi-row task notifications and interleaved host events.
@@ -252,18 +258,18 @@ function ChatMessagesPane({
         </div>
       )}
       <div className="mx-auto w-full chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4">
-      {onRetryHistory && !isLoadingSessionMessages && chatMessages.length === 0 ? (
+      {onRetryHistory && !isLoadingSessionMessages && chatMessages.length === 0 && visibleMessages.length === 0 ? (
         <div className="mt-8 text-center">
           <button type="button" className="underline" onClick={onRetryHistory}>{t('session.loading.retryHistory')}</button>
         </div>
-      ) : (isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 ? (
+      ) : (isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 && visibleMessages.length === 0 ? (
         <div className="mt-8 text-center text-gray-500 dark:text-gray-400">
           <div className="flex items-center justify-center space-x-2">
             <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-gray-400" />
             <p>{t(isProcessing ? 'session.loading.waitingHistory' : 'session.loading.sessionMessages')}</p>
           </div>
         </div>
-      ) : chatMessages.length === 0 ? (
+      ) : chatMessages.length === 0 && visibleMessages.length === 0 ? (
         <ProviderSelectionEmptyState
           selectedSession={selectedSession}
           currentSessionId={currentSessionId}
@@ -364,12 +370,7 @@ function ChatMessagesPane({
                 prevMessage = null;
                 const anchor = hostEvent.anchorId;
                 return (
-                  <section id={anchor} key={anchor} ref={node => {
-                    if (node && location.hash === '#' + anchor && !node.dataset.located) {
-                      node.dataset.located = 'true';
-                      node.scrollIntoView({ block: 'center' });
-                    }
-                  }}>
+                  <section id={anchor} key={anchor}>
                     <MessageComponent message={item} prevMessage={null} provider={typeof item.provider === 'string' ? item.provider : ''} createDiff={createDiff}>
                       {renderHostEvent(item)}
                     </MessageComponent>

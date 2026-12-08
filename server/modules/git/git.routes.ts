@@ -3,8 +3,9 @@ import path from 'path';
 
 import express from 'express';
 
+import { LLM_PROVIDERS } from '@/shared/index.js';
 import type { ProviderRunFunction } from '@/shared/types.js';
-import { AppError, getGitErrorDetails, LLM_PROVIDERS } from '@/shared/utils.js';
+import { AppError, getGitErrorDetails } from '@/shared/utils.js';
 
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution.
 import { parseGitLogWithStats, parseGitStatusOutput } from './git-parsing.service.js';

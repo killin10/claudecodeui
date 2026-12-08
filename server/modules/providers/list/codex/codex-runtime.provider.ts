@@ -34,7 +34,9 @@ class CodexRun {
   private reconciling = false;
   private childTerminalProbes = 0;
   private finish?: () => void;
+  private deadline?: ReturnType<typeof setTimeout>;
   private settleTimer?: ReturnType<typeof setTimeout>;
+  private currentTurn?: { resolve: () => void; reject: (error: Error) => void };
   constructor(private options: AnyRecord, private writer: ProviderRuntimeWriter, private context: ProviderRuntimeContext) {
     const readWriter = () => this.writer;
     this.output = {
@@ -50,14 +52,27 @@ class CodexRun {
     return this.options.sessionId || this.threadId;
   }
 
-  async run(command: string): Promise<void> {
-    let deadline: ReturnType<typeof setTimeout> | undefined;
+  private resetDeadline(): void {
+    clearTimeout(this.deadline);
+    this.deadline = setTimeout(() => this.fail(new Error('Codex run exceeded its four-hour time limit')), MAX_RUN_MS);
+  }
+
+  start(command: string): Promise<void> {
+    const turn = new Promise<void>((resolve, reject) => {
+      this.currentTurn = { resolve, reject };
+    });
+    this.lifetime = this.runHost(command);
+    return turn;
+  }
+
+  private async runHost(command: string): Promise<void> {
     let reconciliation: ReturnType<typeof setInterval> | undefined;
+    let terminalError: Error | undefined;
     try {
       const completed = new Promise<void>(resolve => {
         this.finish = resolve;
       });
-      deadline = setTimeout(() => this.fail(new Error('Codex run exceeded its four-hour time limit')), MAX_RUN_MS);
+      this.resetDeadline();
       this.assistant = CodexAssistantHost.forSession(this.options.projectPath || this.options.cwd, this.sessionId);
       this.connection = await codexAppServer.connect();
       if (this.stopped) {
@@ -108,13 +123,15 @@ class CodexRun {
       }
     } catch (error) {
       if (!this.stopped) {
-        this.events.emit({ kind: 'error', content: error instanceof Error ? error.message : String(error) });
+        const failure = error instanceof Error ? error : new Error(String(error));
+        this.events.emit({ kind: 'error', content: failure.message });
         this.writer.send(createCompleteMessage({ provider: 'codex', sessionId: this.threadId || this.sessionId, exitCode: 1 }));
-        notifyRunFailed({ userId: this.writer.userId ?? null, provider: 'codex', sessionId: this.sessionId as AnyRecord['sessionId'], sessionName: this.options.sessionSummary, error });
-        throw error;
+        notifyRunFailed({ userId: this.writer.userId ?? null, provider: 'codex', sessionId: this.sessionId as AnyRecord['sessionId'], sessionName: this.options.sessionSummary, error: failure });
+        terminalError = failure;
       }
     } finally {
-      clearTimeout(deadline);
+      clearTimeout(this.deadline);
+      this.deadline = undefined;
       clearInterval(reconciliation);
       clearTimeout(this.settleTimer);
       this.permissions?.resolved();
@@ -123,6 +140,13 @@ class CodexRun {
       await this.connection?.dispose();
       if (active.get(this.sessionId) === this) {
         active.delete(this.sessionId);
+      }
+      const turn = this.currentTurn;
+      this.currentTurn = undefined;
+      if (terminalError) {
+        turn?.reject(terminalError);
+      } else {
+        turn?.resolve();
       }
     }
   }
@@ -188,10 +212,16 @@ class CodexRun {
     return true;
   }
   steer(command: string, options: AnyRecord): Promise<boolean> {
-    const existing = this.steering.get(options.messageId);
+    const messageId = typeof options.messageId === 'string' && options.messageId.length > 0
+      ? options.messageId
+      : null;
+    if (!messageId) {
+      return this.sendSteer(command, options);
+    }
+    const existing = this.steering.get(messageId);
     if (existing) return existing;
     const submitted = this.sendSteer(command, options);
-    this.steering.set(options.messageId, submitted);
+    this.steering.set(messageId, submitted);
     return submitted;
   }
 
@@ -339,22 +369,39 @@ class CodexRun {
   }
 
   async continueRun(command: string, options: AnyRecord, writer: ProviderRuntimeWriter, context: ProviderRuntimeContext): Promise<void> {
+    // Turn N-1 already reported completion; resolve its caller before handing the host to Turn N
+    // so a failure in Turn N never rejects Turn N-1's already-completed caller.
+    const previousTurn = this.currentTurn;
+    this.currentTurn = undefined;
+    previousTurn?.resolve();
+
+    const turn = new Promise<void>((resolve, reject) => {
+      this.currentTurn = { resolve, reject };
+    });
     this.mainComplete = false;
     this.generation++;
     this.reportedComplete = false;
     clearTimeout(this.settleTimer);
     this.settleTimer = undefined;
+    this.steering.clear();
+    this.resetDeadline();
+    this.permissions?.resolved();
     this.options = options;
     this.writer = writer;
     this.context = context;
     this.permissions = new CodexRunPermissions(this.connection!, this.output, () => this.sessionId, options.permissionMode ?? 'default');
     try {
       this.turnOptions = await this.prepare(command);
+      if (this.stopped) {
+        return turn;
+      }
       await this.connection!.call('turn/start', this.turnOptions);
     } catch (error) {
-      this.fail(error instanceof Error ? error : new Error(String(error)));
+      if (!this.stopped) {
+        this.fail(error instanceof Error ? error : new Error(String(error)));
+      }
     }
-    await this.lifetime;
+    return turn;
   }
   private async completeTurn(generation: number): Promise<void> {
     await this.refreshAllTerminals();
@@ -500,14 +547,17 @@ export const codexRuntime = {
     }
     if (previous) {
       await previous.abort();
-      await previous.lifetime;
+      try {
+        await previous.lifetime;
+      } catch {
+        // Ignore prior run failures so a rejected previous lifetime never blocks a new turn.
+      }
     }
     const run = new CodexRun(options, writer, context);
     if (options.sessionId) {
       active.set(options.sessionId, run);
     }
-    run.lifetime = run.run(command);
-    await run.lifetime;
+    await run.start(command);
   },
   async abort(sessionId: string): Promise<boolean> {
     const run = active.get(sessionId);

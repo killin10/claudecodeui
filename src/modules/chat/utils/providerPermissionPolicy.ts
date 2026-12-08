@@ -1,5 +1,28 @@
-import type { LLMProvider, PermissionMode } from '@/shared/types';
+import type { LLMProvider, PendingPermissionRequest, PermissionMode, ProviderCapabilities } from '@/shared/types';
 import { readUserPreference } from '@/shared/userSettings';
+
+/**
+ * Reports whether a pending permission request carries an OpenCode structured
+ * form payload, shared by the composer and permission banner so both route it
+ * to the interactive form panel consistently.
+ */
+export function isOpenCodeFormPermissionRequest(
+  request: Pick<PendingPermissionRequest, 'input'>,
+): boolean {
+  return Boolean((request.input as { form?: unknown } | undefined)?.form);
+}
+
+/**
+ * Reports whether a provider only exposes native effort levels (no editable
+ * per-model custom effort list), falling back to Antigravity until the
+ * capability matrix loads.
+ */
+export function usesNativeEffortLevelsOnly(
+  provider: LLMProvider,
+  capabilities: Partial<Record<LLMProvider, ProviderCapabilities>> | null,
+): boolean {
+  return capabilities?.[provider]?.nativeEffortLevelsOnly ?? provider === 'antigravity';
+}
 
 /**
  * Resolves the displayed permission mode for an existing OpenCode session by

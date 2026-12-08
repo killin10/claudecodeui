@@ -179,7 +179,11 @@ Report Issues:
 `);
 }
 
-// Consumed by cli.module.ts and CLI unit tests to create the top-level CLI command service with explicit dependencies.
+/**
+ * Creates the top-level CLI command service used by the CLI composition root
+ * and unit tests. Every filesystem, subprocess, environment, output, and
+ * cross-module startup dependency is explicit and required.
+ */
 export function createCliService(dependencies: CliServiceDependencies): CliApplication {
   const checkForUpdates = async (silent = false): Promise<boolean> => {
     try {

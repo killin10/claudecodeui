@@ -399,7 +399,7 @@ export type SubagentInfo = {
 };
 
 /** Synthetic timeline entry injected by an embedding host (such as the personal assistant) without coupling Chat to feature domain types. */
-export type ChatHostTimelineEvent = {
+type ChatHostTimelineEvent = {
   id: string;
   anchorId: string;
   authorLabel?: string;
@@ -413,11 +413,13 @@ export type ChatExecutionOverride = {
   effort: string;
   permissionMode: string;
   initialTitle?: string;
+  /** Localized display title substituted when a session still carries `initialTitle`. */
+  displayTitle?: string;
   updateDefaults: (patch: Partial<Pick<ChatExecutionOverride, 'model' | 'effort' | 'permissionMode'>>) => void;
 };
 
 /** Optional pending composer text transform requested by an embedding host (e.g. deep-linked reply). */
-export type ChatHostComposerTransform = {
+type ChatHostComposerTransform = {
   id: string;
   apply: (current: string) => string;
 };
@@ -1382,7 +1384,7 @@ export type ProviderMcpServer = {
 export type McpProviderField = 'cwd' | 'envVars' | 'bearerTokenEnvVar' | 'envHttpHeaders';
 
 /** What one provider's MCP config format can hold, as served by the capabilities endpoint; drives the scope and transport pickers and the provider checkboxes instead of a frontend table. */
-export type ProviderMcpCapabilities = {
+type ProviderMcpCapabilities = {
   scopes: McpScope[];
   transports: McpTransport[];
   fields: McpProviderField[];
@@ -2183,12 +2185,9 @@ export type ScheduleTargetSession = {
 /** Derived lifecycle status displayed for a schedule card and used to sort/filter schedules. */
 export type ScheduleTaskStatus = 'enabled' | 'paused' | 'completed';
 
-/** Preset cadence options supported by the schedule cron builder helper. */
-export type CronHelperFrequency = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'hourly';
-
 /** Structured editing state for the schedule cron builder helper. */
 export type CronHelperState = {
-  frequency: CronHelperFrequency;
+  frequency: 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'hourly';
   hour: number;
   minute: number;
   weekdays: number[];

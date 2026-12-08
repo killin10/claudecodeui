@@ -207,6 +207,23 @@ describe('assistant translations', () => {
   });
 });
 
+describe('schedules translations', () => {
+  test.each(['en', 'zh-CN'] as const)('%s registers the schedules namespace with all keys and placeholders', locale => {
+    expect(i18n.hasResourceBundle(locale, 'schedules')).toBe(true);
+    const source = flatten(i18n.getResourceBundle('en', 'schedules'));
+    const actual = flatten(i18n.getResourceBundle(locale, 'schedules'));
+    expect(source.has('title')).toBe(true);
+    expect([...actual.keys()].sort()).toEqual([...source.keys()].sort());
+    for (const [key, template] of source) {
+      const value = actual.get(key)!;
+      if (template.trim() !== '') {
+        expect(value.trim(), key).not.toBe('');
+      }
+      expect(placeholdersOf(value).sort(), key).toEqual(placeholdersOf(template).sort());
+    }
+  });
+});
+
 test('Korean renders the sidebar setting, browser tab and Git counts', () => {
   const t = i18n.getFixedT('ko');
   expect(t('settings:appearanceSettings.keepProjectsExpanded.label')).toBe('프로젝트 펼침 상태 유지');

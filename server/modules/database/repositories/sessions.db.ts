@@ -11,8 +11,6 @@ type SessionRow = {
   user_id: number | null;
   /** One-shot continuation intent saved only during graceful shutdown. */
   resume_after_restart: number;
-  /** NULL inherits user defaults; explicit default is a provider mode. */
-  permission_mode: string | null;
   provider: string;
   provider_session_id: string | null;
   project_path: string | null;
@@ -22,6 +20,8 @@ type SessionRow = {
   model: string | null;
   /** Reasoning effort this session runs with; NULL until the app records one. */
   effort: string | null;
+  /** Permission mode this session runs with; NULL until the app records one. */
+  permission_mode: string | null;
   /** The app session this one was branched from; NULL unless it is a fork. */
   forked_from_session_id: string | null;
   isArchived: number;
@@ -47,7 +47,7 @@ function preservePinsOnReplacement(sourceId: string, targetId: string, replace: 
 }
 
 const SESSION_ROW_COLUMNS =
-  'session_id, user_id, resume_after_restart, permission_mode, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, user_id, resume_after_restart, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -81,7 +81,8 @@ function normalizeSessionRow<T extends SessionRow | null | undefined>(row: T): T
   };
 }
 
-function normalizeSessionRows(rows: SessionRow[]): SessionRow[] {
+/** Normalizes raw SQLite timestamp columns to canonical ISO-8601 UTC strings. Consumed by `sessions.db.ts` and `session-control.db.ts`. */
+export function normalizeSessionRows(rows: SessionRow[]): SessionRow[] {
   return rows.map((row) => normalizeSessionRow(row) as SessionRow);
 }
 

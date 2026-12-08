@@ -12,7 +12,7 @@ import { isRunInProgress } from '@/modules/schedules/utils/scheduleTiming';
 
 /** Task history lists each run's state and failure reason; the reply itself is read in the session. */
 export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation('schedules');
   // Action errors stay separate from feed fetch errors so a background refresh never hides a cancel failure.
   const [error, setError] = useState('');
   // Prevents simultaneous cancel actions in this history view.
@@ -42,10 +42,10 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
   }
 
   return (
-    <section className="mt-4 space-y-3" aria-label={t('schedules.history')}>
+    <section className="mt-4 space-y-3" aria-label={t('history')}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-medium text-foreground">{t('schedules.history')}</h3>
-        <p className="text-xs text-muted-foreground">{t('schedules.historyRetention')}</p>
+        <h3 className="text-sm font-medium text-foreground">{t('history')}</h3>
+        <p className="text-xs text-muted-foreground">{t('historyRetention')}</p>
       </div>
       {(error || fetchError) && (
         <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -53,11 +53,11 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
         </p>
       )}
       {!page && !fetchError && (
-        <p className="text-xs"><Shimmer>{t('schedules.loading')}</Shimmer></p>
+        <p className="text-xs"><Shimmer>{t('loading')}</Shimmer></p>
       )}
       {page && page.items.length === 0 && (
         <p className="rounded-lg border border-dashed border-border/70 bg-muted/15 px-4 py-6 text-center text-xs text-muted-foreground">
-          {t('schedules.noRuns')}
+          {t('noRuns')}
         </p>
       )}
       <div className="space-y-2">
@@ -67,7 +67,7 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
               <ScheduleTime value={run.scheduledFor} timezone={run.snapshot.timezone} />
               <span className="text-xs text-muted-foreground">{run.snapshot.timezone}</span>
               <ScheduleStatus kind="run" state={run.state} />
-              <Badge variant="secondary" className="px-1.5 py-0 text-[11px] font-medium">{t(`schedules.${run.source}`)}</Badge>
+              <Badge variant="secondary" className="px-1.5 py-0 text-[11px] font-medium">{t(run.source)}</Badge>
             </div>
             {run.reason && <p className="break-words text-xs text-muted-foreground">{run.reason}</p>}
             <div className="flex flex-wrap items-center gap-1">
@@ -75,7 +75,7 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
                 className="px-2 text-xs text-primary hover:underline"
                 to={`/session/${encodeURIComponent(run.sessionId)}`}
               >
-                {t('schedules.openSession')}
+                {t('openSession')}
               </Link>
               {isRunInProgress(run.state) && (
                 <Button
@@ -85,7 +85,7 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
                   className="h-7 px-2 text-xs text-destructive hover:text-destructive"
                   onClick={() => void cancel(run)}
                 >
-                  {t('schedules.cancelRun')}
+                  {t('cancelRun')}
                 </Button>
               )}
             </div>
@@ -94,7 +94,7 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
       </div>
       {page?.nextToken && (
         <Button size="sm" variant="ghost" onClick={() => void more()}>
-          {t('schedules.loadMore')}
+          {t('loadMore')}
         </Button>
       )}
     </section>

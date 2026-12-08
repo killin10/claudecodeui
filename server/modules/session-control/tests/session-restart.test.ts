@@ -10,8 +10,10 @@ import { closeConnection, getConnection, initializeDatabase, sessionsDb, session
 import { sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry, connectedClients, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import { createNormalizedMessage } from '@/shared/utils.js';
+import { createNormalizedMessage } from '@/shared/index.js';
 
+// eslint-disable-next-line boundaries/no-unknown
+import { shutdownForkServices } from '../../../fork-bootstrap.js';
 import { resumeSessionsAfterRestart, stopSessionsForRestart } from '../session-restart.service.js';
 import { createSubmissionDispatcher } from '../session-submissions.service.js';
 import { sessionControlService } from '../session-control.service.js';
@@ -285,4 +287,40 @@ test('session_submission_changed broadcasts only to the owning user', async t =>
   assert.equal(transitionSubmission(row, ['queued'], 'running'), true);
   assert.ok(aliceFrames.some(frame => frame.kind === 'session_submission_changed' && frame.submissionId === row.submissionId));
   assert.deepEqual(bobFrames, []);
+});
+
+test('shutdownForkServices snapshots/aborts sessions before worker close and bounds hanging or throwing close', async () => {
+  const order: string[] = [];
+  const fakeRuntime = { abort: async () => true } as unknown as ProviderRuntimeGateway;
+
+  await shutdownForkServices(fakeRuntime, {
+    setAcceptingRuns: (accepting) => order.push(`accepting:${accepting}`),
+    closeSubmissionDispatcher: () => order.push('closeSubmissionDispatcher'),
+    closeScheduleDispatcher: () => order.push('closeScheduleDispatcher'),
+    stopSessionsForRestart: async () => { order.push('stopSessionsForRestart'); },
+    closeAgentWorker: () => new Promise<void>(() => { order.push('closeAgentWorker:hang'); }),
+    agentWorkerCloseTimeoutMs: 25,
+  });
+
+  assert.deepEqual(order, [
+    'accepting:false',
+    'closeSubmissionDispatcher',
+    'closeScheduleDispatcher',
+    'stopSessionsForRestart',
+    'closeAgentWorker:hang',
+  ]);
+
+  const errorOrder: string[] = [];
+  await shutdownForkServices(fakeRuntime, {
+    setAcceptingRuns: () => {},
+    closeSubmissionDispatcher: () => {},
+    closeScheduleDispatcher: () => {},
+    stopSessionsForRestart: async () => { errorOrder.push('stopSessionsForRestart'); },
+    closeAgentWorker: async () => {
+      errorOrder.push('closeAgentWorker:throw');
+      throw new Error('boom');
+    },
+    agentWorkerCloseTimeoutMs: 50,
+  });
+  assert.deepEqual(errorOrder, ['stopSessionsForRestart', 'closeAgentWorker:throw']);
 });

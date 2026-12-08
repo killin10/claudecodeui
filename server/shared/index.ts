@@ -17,10 +17,9 @@ export { normalizeProjectPath } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
 // Providers MCP multi-provider save payload shared by routes and MCP service.
 export type { SaveMcpServerToProvidersInput } from './types.js';
-// CLI subcommands share the parsed command-line options contract through this barrel.
-export type { SessionCliOptions } from './types.js';
-// Session Control, Personal Agent, and Providers share the active submission AsyncLocalStorage and domain contracts.
-export { assistantProviders, dispatchIdentity } from './utils.js';
+// Session Control, Schedules, Personal Agent, and Providers share the active submission AsyncLocalStorage and domain contracts.
+// eslint-disable-next-line boundaries/no-unknown
+export { assistantProviders, dispatchIdentity } from './fork-utils.js';
 export type {
   AgentArtifact,
   AgentDetail,
@@ -33,18 +32,29 @@ export type {
   AgentTask,
   AgentTaskEvent,
   PersonalAgentWorkspaceRow,
+  Schedule,
+  ScheduleDefinition,
+  ScheduleRun,
   SessionSubmission,
 } from './types.js';
-// Database, Providers, Session Control, Schedules, Git, Commands, and WebSocket share provider policy, HTTP middleware, and tail-read utilities.
+// Database, Providers, Session Control, Schedules, Git, Commands, and WebSocket share provider policy, validation, and HTTP middleware utilities.
 export {
   AUTOMATION_PERMISSION_MODE_MAP,
   AUTOMATION_PERMISSION_MODES,
   createAutomationErrorHandler,
   createAutomationJsonParser,
+  cursor,
+  enumField,
+  fields,
+  fingerprint,
   hasExternalTranscriptWatcher,
+  invalid,
   isAcpStoredProvider,
   isOwnerScopedProvider,
   LLM_PROVIDER_LABELS,
   LLM_PROVIDERS,
-  readFileTailUtf8,
-} from './utils.js';
+  pageSize,
+  readCursor,
+  stringField,
+// eslint-disable-next-line boundaries/no-unknown
+} from './fork-utils.js';

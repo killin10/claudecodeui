@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
+import { hasAgentBindingsTable } from '@/modules/database/repositories/assistant-binding.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 import { acpChatDb, userDb } from '@/modules/database/index.js';
@@ -356,4 +357,27 @@ test('acpChatDb.save and touchSession advance Antigravity updated_at ahead of ne
     sessionsDb.touchSession('agy-old');
     assert.equal(sessionsDb.getRecentSessionsPage(10, 0, alice).sessions[0]?.session_id, 'agy-old');
   });
+});
+
+test('hasAgentBindingsTable caches positive detection per connection without caching false before table creation', async () => {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'agent-bindings-cache-'));
+  const databasePath = path.join(tempDirectory, 'auth.db');
+
+  closeConnection();
+  process.env.DATABASE_PATH = databasePath;
+  try {
+    assert.equal(hasAgentBindingsTable(), false);
+    getConnection().exec('CREATE TABLE agent_bindings (id TEXT PRIMARY KEY, session TEXT)');
+    assert.equal(hasAgentBindingsTable(), true);
+    assert.equal(hasAgentBindingsTable(), true);
+  } finally {
+    closeConnection();
+    if (previousDatabasePath === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = previousDatabasePath;
+    }
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
 });

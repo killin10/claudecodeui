@@ -7,7 +7,7 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { initialize, paths } from '../layout.mjs';
-import { verifyServiceFile } from '../service-manager.mjs';
+import { assertOutsideService, verifyServiceFile } from '../service-manager.mjs';
 import { latestDeployment, writeStatus } from '../background-submit.mjs';
 import {
   backgroundArguments,
@@ -155,11 +155,14 @@ test('Linux installation fails early for missing user bus, disabled linger, root
 });
 
 test('service cgroup detection supports unified and legacy hierarchy, excluding detached jobs', async () => {
+  const linuxPaths = paths('/tmp/cloudcli-cgroup-test', 'linux');
   for (const cgroup of ['0::/user.slice/user-1000.slice/user@1000.service/app.slice/local.cloudcli.service', '1:name=systemd:/user.slice/local.cloudcli.service/children']) {
-    assert.equal(await insideService(async () => cgroup), true);
+    assert.equal(await insideService(linuxPaths, { readCgroup: async () => cgroup }), true);
+    await assert.rejects(assertOutsideService(linuxPaths, { readCgroup: async () => cgroup }), /own service cgroup/);
   }
-  assert.equal(await insideService(async () => '0::/user.slice/cloudcli-deploy-abc.service'), false);
-  assert.equal(await insideService(async () => '0::/app.slice/not-local.cloudcli.service'), false);
+  assert.equal(await insideService(linuxPaths, { readCgroup: async () => '0::/user.slice/cloudcli-deploy-abc.service' }), false);
+  assert.equal(await insideService(linuxPaths, { readCgroup: async () => '0::/app.slice/not-local.cloudcli.service' }), false);
+  await assertOutsideService(linuxPaths, { readCgroup: async () => '0::/user.slice/cloudcli-deploy-abc.service' });
 });
 
 test('user bus environment preserves explicit session settings and supplies standard login defaults', () => {

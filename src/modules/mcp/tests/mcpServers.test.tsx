@@ -16,6 +16,9 @@ import type { AggregatedMcpServer, McpScope } from '@/shared/types';
 type Call = { name: string; args: unknown[] };
 const calls: Call[] = [];
 let scopes: Record<McpScope, AggregatedMcpServer[]> = { user: [], project: [], local: [] };
+let scopesByWorkspace: Record<string, Record<McpScope, AggregatedMcpServer[]>> = {};
+let saveMcpServerGate: (() => Promise<void>) | null = null;
+let deleteEverywhereGate: (() => Promise<void>) | null = null;
 
 const json = (data: unknown) => new Response(JSON.stringify({ success: true, data }), {
   status: 200,
@@ -43,12 +46,26 @@ vi.mock('@/shared/api', async (importOriginal) => {
         }),
         aggregatedMcpServers: async (...args: unknown[]) => {
           calls.push({ name: 'aggregated', args });
-          return json({ scopes });
+          const params = (args[0] ?? {}) as { workspacePath?: string };
+          const selectedScopes = (params.workspacePath && scopesByWorkspace[params.workspacePath]) || scopes;
+          return json({ scopes: selectedScopes });
         },
-        saveMcpServer: record('saveMcpServer'),
+        saveMcpServer: async (...args: unknown[]) => {
+          calls.push({ name: 'saveMcpServer', args });
+          if (saveMcpServerGate) {
+            await saveMcpServerGate();
+          }
+          return json({ results: [] });
+        },
         deleteMcpServer: record('deleteMcpServer'),
         saveMcpServerToProviders: record('saveToProviders'),
-        deleteMcpServerFromAllProviders: record('deleteEverywhere'),
+        deleteMcpServerFromAllProviders: async (...args: unknown[]) => {
+          calls.push({ name: 'deleteEverywhere', args });
+          if (deleteEverywhereGate) {
+            await deleteEverywhereGate();
+          }
+          return json({ results: [] });
+        },
       },
     },
   };
@@ -70,7 +87,10 @@ const row = (overrides: Partial<AggregatedMcpServer>): AggregatedMcpServer => ({
   ...overrides,
 });
 
-const projects = [{ projectId: 'p1', displayName: 'Alpha', path: '/work/alpha' }];
+const projects = [
+  { projectId: 'p1', displayName: 'Alpha', path: '/work/alpha' },
+  { projectId: 'p2', displayName: 'Beta', path: '/work/beta' },
+];
 
 const renderPage = () => render(<McpServers currentProjects={projects} />);
 
@@ -78,6 +98,9 @@ const chip = (rowElement: HTMLElement, provider: string) => within(rowElement).g
 
 beforeEach(() => {
   calls.length = 0;
+  saveMcpServerGate = null;
+  deleteEverywhereGate = null;
+  scopesByWorkspace = {};
   scopes = {
     user: [row({}), row({ name: 'cloudcli-browser', managed: true, hasDrift: false, definition: { transport: 'stdio', command: 'node' } })],
     project: [row({ name: 'repo-tool', scope: 'project', workspacePath: '/work/alpha', hasDrift: false, providers: {
@@ -186,4 +209,60 @@ test('the add form writes to every ticked agent and unticks agents that cannot s
   assert.equal(payload.transport, 'sse');
   assert.equal(payload.scope, 'user');
   assert.equal(payload.previousName, undefined);
+});
+
+test('switching views while a mutation is in flight never overwrites the new view with stale rows', async () => {
+  let resolveToggle!: () => void;
+  saveMcpServerGate = () => new Promise<void>((resolve) => {
+    resolveToggle = resolve;
+  });
+
+  renderPage();
+  const shared = (await screen.findByText('shared')).closest('div.rounded-lg') as HTMLElement;
+
+  // Start a mutation on the user view and immediately switch to the project view.
+  fireEvent.click(chip(shared, 'Antigravity'));
+  await waitFor(() => assert.ok(calls.some((call) => call.name === 'saveMcpServer')));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Project' }));
+  await screen.findByText('repo-tool');
+  const loadsBeforeResolve = calls.filter((call) => call.name === 'aggregated').length;
+
+  // Resolving the earlier user-view mutation must not trigger a stale user-view refresh.
+  resolveToggle();
+  await waitFor(() => assert.equal(screen.getByText('repo-tool').textContent, 'repo-tool'));
+  assert.equal(screen.queryByText('shared'), null);
+  assert.equal(calls.filter((call) => call.name === 'aggregated').length, loadsBeforeResolve);
+});
+
+test('switching projects while a delete is in flight never clobbers the newly selected project', async () => {
+  scopesByWorkspace = {
+    '/work/alpha': scopes,
+    '/work/beta': {
+      user: scopes.user,
+      project: [row({ name: 'beta-tool', scope: 'project', workspacePath: '/work/beta', hasDrift: false })],
+      local: [],
+    },
+  };
+  let resolveDelete!: () => void;
+  deleteEverywhereGate = () => new Promise<void>((resolve) => {
+    resolveDelete = resolve;
+  });
+
+  renderPage();
+  await screen.findByText('shared');
+  fireEvent.click(screen.getByRole('button', { name: 'Project' }));
+  const alphaRow = (await screen.findByText('repo-tool')).closest('div.rounded-lg') as HTMLElement;
+
+  fireEvent.click(within(alphaRow).getByRole('button', { name: 'Delete server' }));
+  await waitFor(() => assert.ok(calls.some((call) => call.name === 'deleteEverywhere')));
+
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: '/work/beta' } });
+  await screen.findByText('beta-tool');
+  const loadsBeforeResolve = calls.filter((call) => call.name === 'aggregated').length;
+
+  resolveDelete();
+  await waitFor(() => assert.equal(screen.getByText('beta-tool').textContent, 'beta-tool'));
+  assert.equal(screen.queryByText('repo-tool'), null);
+  assert.equal(calls.filter((call) => call.name === 'aggregated').length, loadsBeforeResolve);
 });

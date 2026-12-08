@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
+import type { createContext } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, test, vi } from 'vitest';
 
-import type { Project, ProjectSession } from '@/shared/types';
+import type { ChatHostExtension, Project, ProjectSession } from '@/shared/types';
 
 /**
  * The chat header's session title can be renamed in place: double-click opens
@@ -26,9 +27,13 @@ vi.mock('@/modules/plugins', () => ({
   usePlugins: () => ({ plugins: [] }),
 }));
 
+const MockChatHostExtensionContext = vi.hoisted(() => ({ current: null as ReturnType<typeof createContext<ChatHostExtension | undefined>> | null }));
+
 vi.mock('@/modules/chat', async () => {
-  const { createContext } = await import('react');
-  return { ChatHostExtensionContext: createContext(undefined) };
+  const { createContext: reactCreateContext } = await import('react');
+  const ctx = reactCreateContext<ChatHostExtension | undefined>(undefined);
+  MockChatHostExtensionContext.current = ctx;
+  return { ChatHostExtensionContext: ctx };
 });
 
 vi.mock('@/shared/ui', () => ({
@@ -193,4 +198,45 @@ test('the title is not editable without a session or off the chat tab', () => {
   fireEvent.doubleClick(titleHeading());
   assert.equal(queryRenameInput(), null);
   assert.equal(onRenameSession.mock.calls.length, 0);
+});
+
+test('substitutes host execution displayTitle only while the session still carries initialTitle', () => {
+  const Context = MockChatHostExtensionContext.current!;
+  const extension: ChatHostExtension = {
+    execution: {
+      provider: 'codex',
+      model: 'gpt-5',
+      effort: '',
+      permissionMode: 'default',
+      initialTitle: 'Personal Assistant',
+      displayTitle: 'Localized Assistant',
+      updateDefaults: () => {},
+    },
+  };
+
+  const { rerender } = render(
+    <Context.Provider value={extension}>
+      <WorkspaceTitle
+        activeTab="chat"
+        selectedProject={project}
+        selectedSession={{ ...session, summary: 'Personal Assistant' }}
+        shouldShowTasksTab={false}
+        onRenameSession={onRenameSession}
+      />
+    </Context.Provider>,
+  );
+  assert.equal(titleHeading().textContent, 'Localized Assistant');
+
+  rerender(
+    <Context.Provider value={extension}>
+      <WorkspaceTitle
+        activeTab="chat"
+        selectedProject={project}
+        selectedSession={{ ...session, summary: 'Custom Renamed Title' }}
+        shouldShowTasksTab={false}
+        onRenameSession={onRenameSession}
+      />
+    </Context.Provider>,
+  );
+  assert.equal(titleHeading().textContent, 'Custom Renamed Title');
 });

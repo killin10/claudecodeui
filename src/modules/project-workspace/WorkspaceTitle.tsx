@@ -64,7 +64,8 @@ export default function WorkspaceTitle({
   const showChatNewSession = activeTab === 'chat' && !selectedSession;
   const assistant = useContext(ChatHostExtensionContext)?.execution;
   const storedTitle = selectedSession ? getSessionTitle(selectedSession) : '';
-  const sessionTitle = assistant?.initialTitle === storedTitle ? t('assistant:title') : storedTitle;
+  const sessionTitle =
+    assistant?.displayTitle && assistant.initialTitle === storedTitle ? assistant.displayTitle : storedTitle;
 
   const {
     isEditing: isRenaming,

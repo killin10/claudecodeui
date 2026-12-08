@@ -9,7 +9,8 @@ import { getPermissionPanel, registerPermissionPanel } from '@/modules/chat/tool
 import { AskUserQuestionPanel } from '@/modules/chat/tools/InteractiveRenderers/AskUserQuestionPanel';
 import { OpenCodeFormPanel } from '@/modules/chat/tools/InteractiveRenderers/OpenCodeFormPanel';
 import { McpElicitationPanel } from '@/modules/chat/tools/InteractiveRenderers/McpElicitationPanel';
-import { MCP_ELICITATION_TOOL_NAME, OPENCODE_FORM_TOOL_NAME } from '@/shared/constants';
+import { isOpenCodeFormPermissionRequest } from '@/modules/chat/utils/providerPermissionPolicy';
+import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
 import {
   Confirmation,
   ConfirmationAction,
@@ -17,6 +18,8 @@ import {
   ConfirmationRequest,
   ConfirmationTitle,
 } from '@/modules/chat/composer/Confirmation';
+
+const OPENCODE_FORM_TOOL_NAME = 'OpenCodeForm';
 
 registerPermissionPanel('AskUserQuestion', AskUserQuestionPanel);
 registerPermissionPanel(MCP_ELICITATION_TOOL_NAME, McpElicitationPanel);
@@ -76,7 +79,7 @@ export default function PermissionRequestsBanner({
   return (
     <div className="mb-3 max-h-[calc((100dvh-var(--keyboard-height,0px))*0.45)] min-w-0 space-y-2 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
       {filteredRequests.map((request) => {
-        const panelKey = (request.input as { form?: unknown } | undefined)?.form
+        const panelKey = isOpenCodeFormPermissionRequest(request)
           ? OPENCODE_FORM_TOOL_NAME
           : request.toolName;
         const CustomPanel = getPermissionPanel(panelKey);

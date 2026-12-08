@@ -97,3 +97,25 @@ test.each(['/schedules', '/schedules/'])('direct navigation to %s still renders 
   await screen.findByRole('main');
   expect(screen.queryByText('Chat content')).toBeNull();
 });
+
+test('navigating to /schedules?sessionId=<id> keeps the create-schedule dialog open after sessionId is stripped', async () => {
+  vi.spyOn(api.schedules, 'session').mockImplementation(
+    async () => new Response(JSON.stringify({
+      sessionId: 'session-42',
+      title: 'Target Session',
+      provider: 'codex',
+      projectPath: '/repo',
+    })),
+  );
+  vi.spyOn(api.schedules, 'preview').mockImplementation(
+    async () => new Response(JSON.stringify({ times: ['2030-01-01T01:00:00Z'] })),
+  );
+  window.history.replaceState({}, '', '/schedules?sessionId=session-42');
+
+  render(<App />);
+
+  const dialog = await screen.findByRole('dialog');
+  expect(await screen.findByText('Target Session')).toBeTruthy();
+  expect(window.location.search).toBe('');
+  expect(dialog.isConnected).toBe(true);
+});

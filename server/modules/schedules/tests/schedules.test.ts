@@ -18,13 +18,12 @@ import {
   userDb,
 } from '@/modules/database/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
-import { connectedClients } from '@/modules/websocket/index.js';
 import {
   createSubmissionDispatcher,
   sessionControlService,
 } from '@/modules/session-control/index.js';
-import { chatRunRegistry } from '@/modules/websocket/index.js';
-import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
+import { chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
+import { AppError, createCompleteMessage, createNormalizedMessage } from '@/shared/index.js';
 
 import {
   closeScheduleDispatcher,
@@ -419,4 +418,27 @@ test('schedules_changed broadcasts only to the owning user', async (t) => {
   const task = await create();
   assert.ok(ownerFrames.some(frame => frame.kind === 'schedules_changed' && frame.scheduleId === task.scheduleId));
   assert.deepEqual(bobFrames, []);
+});
+
+test('dispatchSchedules counts only enqueued submissions, excluding skipped or failed runs', async (t) => {
+  const { user, create } = await fixture(t);
+  const skipTask = await create({ misfirePolicy: 'skip' });
+  const lateNow = new Date(Date.parse(skipTask.nextRunAt!) + 3600000);
+  assert.equal(dispatchSchedules(lateNow), 0);
+  assert.equal(schedulesService.runs(user, skipTask.scheduleId, {}).items[0]?.state, 'skipped');
+
+  const failingTask = await create({ name: 'Failing task' });
+  const enqueueMock = t.mock.method(sessionControlService, 'enqueue', () => {
+    throw new AppError('Unsupported permission mode.', { code: 'INVALID_ARGUMENT', statusCode: 400 });
+  });
+  assert.equal(dispatchSchedules(new Date(failingTask.nextRunAt!)), 0);
+  assert.equal(schedulesService.runs(user, failingTask.scheduleId, {}).items[0]?.state, 'failed');
+  enqueueMock.mock.restore();
+
+  // Trigger overlap skip: first enqueue counts as 1, second while pending counts as 0.
+  const readyDue = new Date(schedulesDb.get(failingTask.scheduleId)!.nextRunAt!);
+  assert.equal(dispatchSchedules(readyDue), 1);
+  const nextDue = new Date(schedulesDb.get(failingTask.scheduleId)!.nextRunAt!);
+  assert.equal(dispatchSchedules(nextDue), 0);
+  assert.equal(schedulesService.runs(user, failingTask.scheduleId, {}).items[0]?.state, 'skipped');
 });

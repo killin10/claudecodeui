@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
 import { MCP_PROVIDER_NAMES } from '@/shared/constants';
+import { useProviderCapabilitiesState } from '@/shared/hooks/useProviderCapabilities';
 import type {
   AggregatedMcpServer,
   McpCapabilitiesByProvider,
@@ -15,6 +16,11 @@ import { formatProviderRejection, getErrorMessage, getProjectPath, getProviderRe
 
 /** Which half of the MCP page is shown: servers in every provider's user config, or one project's project and local configs. */
 type McpViewScope = 'user' | 'project';
+
+type McpViewTarget = {
+  viewScope: McpViewScope;
+  workspacePath: string;
+};
 
 type AggregatedResponse = {
   data: { scopes: Record<McpScope, AggregatedMcpServer[]> };
@@ -37,6 +43,10 @@ const sortServers = (servers: AggregatedMcpServer[]): AggregatedMcpServer[] => (
   ))
 );
 
+const isSameView = (left: McpViewTarget, right: McpViewTarget): boolean => (
+  left.viewScope === right.viewScope && left.workspacePath === right.workspacePath
+);
+
 /** Stable identity of one row, used for React keys and in-flight chip toggles. */
 export const getServerKey = (server: Pick<AggregatedMcpServer, 'scope' | 'workspacePath' | 'name'>): string => (
   `${server.scope}:${server.workspacePath || 'user'}:${server.name}`
@@ -44,11 +54,21 @@ export const getServerKey = (server: Pick<AggregatedMcpServer, 'scope' | 'worksp
 
 type UseMcpServersArgs = {
   currentProjects: McpProject[];
-  capabilities: McpCapabilitiesByProvider | null;
 };
 
-export function useMcpServers({ currentProjects, capabilities }: UseMcpServersArgs) {
+export function useMcpServers({ currentProjects }: UseMcpServersArgs) {
   const { t } = useTranslation('settings');
+  const { capabilities: providerMatrix, error: capabilitiesError } = useProviderCapabilitiesState();
+  const capabilities = useMemo<McpCapabilitiesByProvider | null>(() => {
+    if (!providerMatrix) return null;
+    const byProvider: McpCapabilitiesByProvider = {};
+    for (const entry of Object.values(providerMatrix)) {
+      if (entry?.mcp) {
+        byProvider[entry.provider] = entry.mcp;
+      }
+    }
+    return byProvider;
+  }, [providerMatrix]);
   // User configs are the common case, so the page opens on them; project configs load only when asked for.
   const [viewScope, setViewScope] = useState<McpViewScope>('user');
   // The project the user picked for the project view; empty means "the first project".
@@ -88,25 +108,36 @@ export function useMcpServers({ currentProjects, capabilities }: UseMcpServersAr
     : projectOptions[0]?.path ?? '';
   // The workspace the current view reads from: none for user configs.
   const workspacePath = viewScope === 'project' ? selectedProjectPath : '';
+  const currentViewRef = useRef<McpViewTarget>({ viewScope, workspacePath });
 
   // Changing what the page looks at closes the form and clears the stale action error with it.
   const changeViewScope = useCallback((nextScope: McpViewScope) => {
+    currentViewRef.current = {
+      viewScope: nextScope,
+      workspacePath: nextScope === 'project' ? selectedProjectPath : '',
+    };
+    activeLoadIdRef.current += 1;
     setViewScope(nextScope);
     setServerForm(null);
     setActionError(null);
-  }, []);
+  }, [selectedProjectPath]);
 
   const changeSelectedProjectPath = useCallback((nextPath: string) => {
+    currentViewRef.current = {
+      viewScope: currentViewRef.current.viewScope,
+      workspacePath: currentViewRef.current.viewScope === 'project' ? nextPath : '',
+    };
+    activeLoadIdRef.current += 1;
     setPickedProjectPath(nextPath);
     setServerForm(null);
     setActionError(null);
   }, []);
 
-  const refreshServers = useCallback(async () => {
+  const loadServers = useCallback(async (target: McpViewTarget) => {
     const loadId = activeLoadIdRef.current + 1;
     activeLoadIdRef.current = loadId;
 
-    if (viewScope === 'project' && !workspacePath) {
+    if (target.viewScope === 'project' && !target.workspacePath) {
       setServers([]);
       setIsLoading(false);
       setLoadError(null);
@@ -116,29 +147,77 @@ export function useMcpServers({ currentProjects, capabilities }: UseMcpServersAr
     setIsLoading(true);
     setLoadError(null);
     try {
-      const response = await api.providers.aggregatedMcpServers(workspacePath ? { workspacePath } : {});
+      const response = await api.providers.aggregatedMcpServers(
+        target.workspacePath ? { workspacePath: target.workspacePath } : {},
+      );
       const body = await readApiJson<AggregatedResponse>(response);
-      if (activeLoadIdRef.current !== loadId) {
+      if (activeLoadIdRef.current !== loadId || !isSameView(currentViewRef.current, target)) {
         return;
       }
-      const rows = viewScope === 'user'
+      const rows = target.viewScope === 'user'
         ? body.data.scopes.user
         : [...body.data.scopes.project, ...body.data.scopes.local];
       setServers(sortServers(rows));
     } catch (error) {
-      if (activeLoadIdRef.current === loadId) {
+      if (activeLoadIdRef.current === loadId && isSameView(currentViewRef.current, target)) {
         setLoadError(getErrorMessage(error));
       }
     } finally {
-      if (activeLoadIdRef.current === loadId) {
+      if (activeLoadIdRef.current === loadId && isSameView(currentViewRef.current, target)) {
         setIsLoading(false);
       }
     }
-  }, [viewScope, workspacePath]);
+  }, []);
 
   useEffect(() => {
-    void refreshServers();
-  }, [refreshServers]);
+    const target: McpViewTarget = { viewScope, workspacePath };
+    currentViewRef.current = target;
+    let cancelled = false;
+    const loadId = activeLoadIdRef.current + 1;
+    activeLoadIdRef.current = loadId;
+
+    const run = async () => {
+      if (target.viewScope === 'project' && !target.workspacePath) {
+        if (!cancelled && activeLoadIdRef.current === loadId) {
+          setServers([]);
+          setIsLoading(false);
+          setLoadError(null);
+        }
+        return;
+      }
+
+      if (!cancelled && activeLoadIdRef.current === loadId) {
+        setIsLoading(true);
+        setLoadError(null);
+      }
+      try {
+        const response = await api.providers.aggregatedMcpServers(
+          target.workspacePath ? { workspacePath: target.workspacePath } : {},
+        );
+        const body = await readApiJson<AggregatedResponse>(response);
+        if (cancelled || activeLoadIdRef.current !== loadId || !isSameView(currentViewRef.current, target)) {
+          return;
+        }
+        const rows = target.viewScope === 'user'
+          ? body.data.scopes.user
+          : [...body.data.scopes.project, ...body.data.scopes.local];
+        setServers(sortServers(rows));
+      } catch (error) {
+        if (!cancelled && activeLoadIdRef.current === loadId && isSameView(currentViewRef.current, target)) {
+          setLoadError(getErrorMessage(error));
+        }
+      } finally {
+        if (!cancelled && activeLoadIdRef.current === loadId && isSameView(currentViewRef.current, target)) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [viewScope, workspacePath]);
 
   useEffect(() => {
     if (saveStatus === null) {
@@ -163,40 +242,51 @@ export function useMcpServers({ currentProjects, capabilities }: UseMcpServersAr
   ), [t]);
 
   const submitForm = useCallback(async (payload: SaveMcpServerPayload) => {
+    const startedView: McpViewTarget = { viewScope, workspacePath };
     const response = await api.providers.saveMcpServerToProviders(payload.name, payload);
     const body = await readApiJson<FanOutResponse>(response);
-    await refreshServers();
+    if (isSameView(currentViewRef.current, startedView)) {
+      await loadServers(currentViewRef.current);
+    }
 
     const failures = body.data.results.filter((result) => result.error);
     if (failures.length > 0) {
       throw new Error(t('mcpServersErrors.saveFailedForProviders', { details: describeFailures(failures) }));
     }
 
-    setSaveStatus('success');
-    closeForm();
-  }, [closeForm, describeFailures, refreshServers, t]);
+    if (isSameView(currentViewRef.current, startedView)) {
+      setSaveStatus('success');
+      closeForm();
+    }
+  }, [closeForm, describeFailures, loadServers, t, viewScope, workspacePath]);
 
   const deleteServer = useCallback(async (server: AggregatedMcpServer) => {
     if (!window.confirm(t('mcpServersErrors.deleteConfirm', { name: server.name }))) {
       return;
     }
 
+    const startedView: McpViewTarget = { viewScope, workspacePath };
+    const serverKey = getServerKey(server);
     setActionError(null);
-    setPendingServerKey(getServerKey(server));
+    setPendingServerKey(serverKey);
     try {
       const response = await api.providers.deleteMcpServerFromAllProviders(server.name, {
         scope: server.scope,
         workspacePath: server.workspacePath,
       });
       await readApiJson<unknown>(response);
-      await refreshServers();
-      setSaveStatus('success');
+      if (isSameView(currentViewRef.current, startedView)) {
+        await loadServers(currentViewRef.current);
+        setSaveStatus('success');
+      }
     } catch (error) {
-      setActionError(getErrorMessage(error));
+      if (isSameView(currentViewRef.current, startedView)) {
+        setActionError(getErrorMessage(error));
+      }
     } finally {
-      setPendingServerKey(null);
+      setPendingServerKey((current) => (current === serverKey ? null : current));
     }
-  }, [refreshServers, t]);
+  }, [loadServers, t, viewScope, workspacePath]);
 
   /**
    * Gives one provider its own copy of a row, or takes it away, without touching
@@ -208,8 +298,10 @@ export function useMcpServers({ currentProjects, capabilities }: UseMcpServersAr
       return;
     }
 
+    const startedView: McpViewTarget = { viewScope, workspacePath };
+    const serverKey = getServerKey(server);
     setActionError(null);
-    setPendingServerKey(getServerKey(server));
+    setPendingServerKey(serverKey);
     try {
       if (presence === 'present') {
         const response = await api.providers.deleteMcpServer(provider, server.name, {
@@ -230,16 +322,22 @@ export function useMcpServers({ currentProjects, capabilities }: UseMcpServersAr
         });
         await readApiJson<unknown>(response);
       }
-      await refreshServers();
-      setSaveStatus('success');
+      if (isSameView(currentViewRef.current, startedView)) {
+        await loadServers(currentViewRef.current);
+        setSaveStatus('success');
+      }
     } catch (error) {
-      setActionError(getErrorMessage(error));
+      if (isSameView(currentViewRef.current, startedView)) {
+        setActionError(getErrorMessage(error));
+      }
     } finally {
-      setPendingServerKey(null);
+      setPendingServerKey((current) => (current === serverKey ? null : current));
     }
-  }, [capabilities, refreshServers, t]);
+  }, [capabilities, loadServers, t, viewScope, workspacePath]);
 
   return {
+    capabilities,
+    capabilitiesError,
     viewScope,
     setViewScope: changeViewScope,
     projectOptions,

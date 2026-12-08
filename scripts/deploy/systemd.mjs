@@ -2,9 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { exists, noSymlink, readConfig, writeFileAtomic } from './layout.mjs';
-import { ensurePortFree, rotateLogs } from './service-health.mjs';
-import { createManagedAdapter } from './managed-service.mjs';
+import { exists, noSymlink, writeFileAtomic } from './layout.mjs';
+import { createManagedAdapter, ensurePortFree, rotateLogs } from './managed-service.mjs';
 import { FORWARDED_DEPLOYMENT_ENV, submitBackgroundDeployment } from './background-submit.mjs';
 
 const UNIT = 'local.cloudcli.service';
@@ -101,25 +100,24 @@ export async function jobStatus(p, control = systemctl) {
   return { loaded, pid: Number(state.MainPID) || null };
 }
 
-export async function insideService(read) {
-  const reader = typeof read === 'function' ? read : null;
+export async function insideService(_p, { readCgroup } = {}) {
+  const reader = typeof readCgroup === 'function' ? readCgroup : null;
   if (!reader && process.platform !== 'linux') return false;
   const cgroup = await (reader ? reader() : fs.readFile('/proc/self/cgroup', 'utf8'));
   return cgroup.split('\n').some(line => line.split('/').includes(UNIT));
 }
 
-export async function assertOutsideService(read) {
-  if (await insideService(read)) {
+export async function assertOutsideService(p, options) {
+  if (await insideService(p, options)) {
     throw new Error('This command would stop its own service cgroup. Run it from SSH, or use npm run deploy:local -- --background to deploy from a CloudCLI session.');
   }
 }
 
 export async function createSystemdAdapter(p, control = systemctl, { readCgroup, checkPort = ensurePortFree } = {}) {
-  const config = await readConfig(p);
-  return createManagedAdapter(p, {
+  return createManagedAdapter(p, (config) => ({
     status: () => jobStatus(p, control),
     async stop() {
-      await assertOutsideService(readCgroup);
+      await assertOutsideService(p, { readCgroup });
       const current = await jobStatus(p, control);
       if (!current.loaded && !current.pid) return;
       // systemctl waits for the entire stop job, including remaining children.
@@ -138,7 +136,7 @@ export async function createSystemdAdapter(p, control = systemctl, { readCgroup,
       await jobStatus(p, control);
       await control(['enable', '--now', UNIT]);
     },
-  });
+  }));
 }
 
 export { createSystemdAdapter as createServiceAdapter };
@@ -159,8 +157,8 @@ export async function removeService(p, control = systemctl) {
   await control(['daemon-reload']);
 }
 
-export async function shouldRunInBackground(_p, { background = false } = {}) {
-  return background || await insideService();
+export async function shouldRunInBackground(p, { background = false } = {}) {
+  return background || await insideService(p);
 }
 
 export function sessionEnvironment(env = process.env, uid = process.getuid()) {

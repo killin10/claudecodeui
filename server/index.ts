@@ -1,12 +1,6 @@
 #!/usr/bin/env node
 // Load environment variables before other imports execute.
 import './load-env.js';
-import {
-    agentMcpRouter,
-    agentRouter,
-    agentWorker,
-    registerPersonalAgentRuntime,
-} from './modules/personal-agent/index.js';
 import fs, { promises as fsPromises } from 'fs';
 import path from 'path';
 import os from 'os';
@@ -27,10 +21,12 @@ import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/inde
 import { getConnectableHost } from '../shared/networkHosts.js';
 
 import {
-    createSchedulesRouter,
-    startScheduleDispatcher,
-    closeScheduleDispatcher,
-} from './modules/schedules/index.js';
+    mountForkAuthenticatedRoutes,
+    mountForkPublicRoutes,
+    prepareForkServices,
+    shutdownForkServices,
+    startForkServices,
+} from './fork-bootstrap.js';
 import { createGitModule } from './modules/git/index.js';
 import {
     authenticateToken,
@@ -67,12 +63,6 @@ import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
 import { configureWebPush } from './modules/notifications/index.js';
-import {
-    createSessionControlRouter,
-    resumeSessionsAfterRestart,
-    stopSessionsForRestart,
-    submissionDispatcher,
-} from './modules/session-control/index.js';
 
 const __dirname = getModuleDirectory(import.meta.url);
 // The server source runs from /server, while the compiled output runs from /dist-server/server.
@@ -177,11 +167,7 @@ app.get('/health', (req, res) => {
     });
 });
 
-// Session automation authenticates a per-user UI API key, independently of the legacy API_KEY gate.
-app.use('/api/session-control/v1/schedules', createSchedulesRouter());
-registerPersonalAgentRuntime();
-app.use('/api/personal-agent-mcp', parsePublicBody, agentMcpRouter());
-app.use('/api/session-control/v1', createSessionControlRouter(submissionDispatcher));
+mountForkPublicRoutes(app, parsePublicBody);
 
 // Optional API key validation (if configured)
 app.use('/api', validateApiKey);
@@ -232,8 +218,7 @@ app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUs
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
 app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, scheduledMessagesRoutes);
-app.use('/api/schedules', authenticateToken, parseAuthenticatedBody, createSchedulesRouter(true));
-app.use('/api/personal-agent', authenticateToken, parsePublicBody, agentRouter());
+mountForkAuthenticatedRoutes(app, authenticateToken, parseAuthenticatedBody);
 
 // Agent API Routes (uses API key authentication)
 app.use('/api/agent', parsePublicBody, agentRoutes);
@@ -386,10 +371,7 @@ async function startServer() {
     try {
         // Initialize authentication database
         await initializeDatabase();
-
-        await browserUseService.reconcileAgentMcp().catch((error) => {
-            console.error('[Browser] Could not refresh managed MCP registrations:', error);
-        });
+        await prepareForkServices(() => browserUseService.reconcileAgentMcp());
 
         // Configure Web Push (VAPID keys)
         configureWebPush();
@@ -408,7 +390,6 @@ async function startServer() {
 
         console.log(`${terminalTextStyles.info('[INFO]')} To run in development mode with hot-module replacement, go to http://${DISPLAY_HOST}:${VITE_PORT}`);
    
-        chatRunRegistry.setAcceptingRuns(false);
         let shuttingDown = false;
         server.listen(SERVER_PORT, HOST, async () => {
             try {
@@ -443,14 +424,8 @@ async function startServer() {
                 await initializeSessionsWatcher();
                 // Sends anything that came due while the server was not running,
                 // then keeps polling.
-                if (shuttingDown) return;
-                await resumeSessionsAfterRestart();
-                if (shuttingDown) return;
-                chatRunRegistry.setAcceptingRuns(true);
+                if (!(await startForkServices(() => shuttingDown))) return;
                 initializeScheduledMessageDispatcher(providerRuntimeService);
-                submissionDispatcher.start();
-                startScheduleDispatcher();
-                agentWorker.start();
 
                 // Start server-side plugin processes for enabled plugins
                 startEnabledPluginServers().catch(err => {
@@ -466,16 +441,8 @@ async function startServer() {
         const shutdownRuntimeServices = async () => {
             if (shuttingDown) return;
             shuttingDown = true;
-            chatRunRegistry.setAcceptingRuns(false);
             closeScheduledMessageDispatcher();
-            submissionDispatcher.close();
-            closeScheduleDispatcher();
-            await agentWorker.close();
-            try {
-                await stopSessionsForRestart(providerRuntimeService);
-            } catch (error) {
-                console.error('[SessionRestart] Could not prepare recovery', error);
-            }
+            await shutdownForkServices(providerRuntimeService);
             try {
                 await closeSessionsWatcher();
             } catch (error) {

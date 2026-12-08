@@ -197,7 +197,11 @@ export async function stageRelease(source, p, runtime, { skipTypecheck = false, 
       console.log(`[deploy] Copying production node_modules from ${path.basename(path.dirname(previousModules))} (same lockfile and Node).`);
       try {
         // A full copy, not hardlinks: releases must stay independent for rollback.
-        await runCommand('/bin/cp', ['-a', previousModules, path.join(release, 'node_modules')]);
+        await fs.cp(previousModules, path.join(release, 'node_modules'), {
+          recursive: true,
+          verbatimSymlinks: true,
+          preserveTimestamps: true,
+        });
         await runNativeChecks(release, runtime);
         prodInstall = 'reused';
       } catch (error) {

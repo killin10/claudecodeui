@@ -2,7 +2,7 @@ import { personalAgentDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { AgentRun, AgentTaskEvent } from '@/shared/index.js';
 
-import { assistantArtifactPath } from './agent-workspace.js';
+import { assistantArtifactPath } from './agent-paths.js';
 import { afterCommit } from './agent.service.js';
 
 /** Worker and scoped task tools append to the owner's durable conversation. Used by `agent-mcp.ts` and `agent-results.ts`. */

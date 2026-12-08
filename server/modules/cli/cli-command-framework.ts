@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 
-import type { SessionCliOptions } from '@/shared/index.js';
+/** Parsed named CLI options shared across the CLI module's command parser, HTTP client, and executor; undefined means omitted. */
+export type SessionCliOptions = Record<string, string | boolean | undefined>;
 
 const GLOBAL_OPTIONS = ['output', 'query', 'endpoint', 'config-file', 'debug', 'only-show-errors', 'help'] as const;
 const GLOBAL_BOOLEANS = ['debug', 'only-show-errors', 'help'] as const;
@@ -61,7 +62,7 @@ const throwCliError = (code: string, message: string, exitCode = 2): never => {
   throw new SessionCliError(code, message, exitCode);
 };
 
-// Consumed by session-command.ts to strictly parse named options for any registered CLI command family.
+// Consumed by session-cli.ts to strictly parse named options for any registered CLI command family.
 export function parseFamilyCommand(
   args: string[],
   family: CliCommandFamilyName,
@@ -120,7 +121,7 @@ export function parseFamilyCommand(
   return { command, options };
 }
 
-// Consumed by session-command.ts to render CLI help text for any registered command family.
+// Consumed by session-cli.ts to render CLI help text for any registered command family.
 export function formatFamilyHelp(
   command: string,
   family: CliCommandFamilyName,

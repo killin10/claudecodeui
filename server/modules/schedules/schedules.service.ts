@@ -8,7 +8,6 @@ import {
 } from '@/modules/database/index.js';
 import { peekReceipt, runWithReceipt, sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients, chatRunRegistry } from '@/modules/websocket/index.js';
-import type { Schedule, ScheduleRun } from '@/shared/types.js';
 import {
   AppError,
   cursor,
@@ -16,7 +15,8 @@ import {
   invalid,
   pageSize,
   readCursor,
-} from '@/shared/utils.js';
+} from '@/shared/index.js';
+import type { Schedule, ScheduleRun } from '@/shared/index.js';
 
 import {
   definitionOf,
@@ -318,11 +318,10 @@ export const schedulesService = {
   },
 };
 
-let lastPruneAt = 0;
 const PRUNE_RUNS_INTERVAL_MS = 5 * 60 * 1000;
 
 /** Called by the server timer and deterministic tests. Each task's progression and enqueue commit atomically. */
-export function dispatchSchedules(now = new Date()): number {
+export function dispatchSchedules(now = new Date(), options: { prune?: boolean } = {}): number {
   let count = 0;
   for (const candidate of schedulesDb.due(now.toISOString())) {
     try {
@@ -337,10 +336,9 @@ export function dispatchSchedules(now = new Date()): number {
   if (count > 0) {
     submissionDispatcher.wake();
   }
-  // Trim old finished records when runs were dispatched or periodically so idle 5s polls avoid full scans.
-  const nowMs = now.getTime();
-  if (count > 0 || nowMs - lastPruneAt >= PRUNE_RUNS_INTERVAL_MS || nowMs < lastPruneAt) {
-    lastPruneAt = nowMs;
+  // `schedulesDb.addRun()` already prunes per schedule on every newly recorded run; only run
+  // a global sweep on idle polls (when requested) to trim runs that finished asynchronously.
+  if (count === 0 && options.prune !== false) {
     schedulesDb.pruneRuns();
   }
   return count;
@@ -364,8 +362,10 @@ function dispatchOne(id: string, now: Date): { dispatched: number; changed: bool
       : schedulesDb.pending(id)
         ? 'Previous execution is still queued, running or waiting for input.'
         : null;
+  let dispatched = 0;
   try {
     record(task, when, 'scheduled', reason, now);
+    if (!reason) dispatched = 1;
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
     const run: ScheduleRun = {
@@ -384,7 +384,7 @@ function dispatchOne(id: string, now: Date): { dispatched: number; changed: bool
   }
   const nextRunAt = nextScheduleTime(task, now);
   save(task, { nextRunAt, enabled: Boolean(nextRunAt) }, now);
-  return { dispatched: 1, changed: true };
+  return { dispatched, changed: true };
 }
 
 let scheduleDispatcherTimer: ReturnType<typeof setInterval> | undefined;
@@ -392,9 +392,14 @@ let scheduleDispatcherTimer: ReturnType<typeof setInterval> | undefined;
 /** Server startup owns the timer; scheduling only enqueues, so model execution cannot block it. */
 export function startScheduleDispatcher() {
   if (scheduleDispatcherTimer) return;
+  let lastPruneAt = 0;
   const poll = () => {
     try {
-      dispatchSchedules();
+      const now = new Date();
+      const nowMs = now.getTime();
+      const shouldPrune = nowMs - lastPruneAt >= PRUNE_RUNS_INTERVAL_MS || nowMs < lastPruneAt;
+      dispatchSchedules(now, { prune: shouldPrune });
+      if (shouldPrune) lastPruneAt = nowMs;
     } catch (error) {
       console.error('[Schedules] Poll failed', error);
     }

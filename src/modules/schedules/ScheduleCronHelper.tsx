@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { CronHelperFrequency, CronHelperState } from '@/shared/types';
+import type { CronHelperState } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import {
   buildCron,
   DEFAULT_CRON_HELPER,
   parseCron,
 } from '@/modules/schedules/utils/scheduleTiming';
+
+type CronHelperFrequency = CronHelperState['frequency'];
 
 const FREQUENCIES: CronHelperFrequency[] = ['daily', 'weekdays', 'weekly', 'monthly', 'hourly'];
 /** Monday first, as people read a week; values are cron's 0 = Sunday. */
@@ -24,7 +26,7 @@ const pad = (value: number) => String(value).padStart(2, '0');
 export function ScheduleCronHelper({
   cron, onChange, controlClassName,
 }: { cron: string; onChange: (cron: string) => void; controlClassName: string }) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation('schedules');
   // Fields the current frequency does not use (e.g. the time while hourly), kept so switching back restores them.
   const [remembered, setRemembered] = useState<CronHelperState>(() => parseCron(cron) ?? DEFAULT_CRON_HELPER);
   // The cron last seen, so a rule typed into the field also becomes what the helper remembers.
@@ -49,14 +51,14 @@ export function ScheduleCronHelper({
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <select
-          aria-label={t('schedules.helper.frequency')}
+          aria-label={t('helper.frequency')}
           value={parsed ? parsed.frequency : ''}
           onChange={(event) => event.target.value && apply({ frequency: event.target.value as CronHelperFrequency })}
           className={cn(controlClassName, 'w-auto min-w-32')}
         >
-          {!parsed && <option value="">{t('schedules.helper.custom')}</option>}
+          {!parsed && <option value="">{t('helper.custom')}</option>}
           {FREQUENCIES.map((frequency) => (
-            <option key={frequency} value={frequency}>{t(`schedules.helper.frequencies.${frequency}`)}</option>
+            <option key={frequency} value={frequency}>{t(`helper.frequencies.${frequency}`)}</option>
           ))}
         </select>
 
@@ -66,7 +68,7 @@ export function ScheduleCronHelper({
               type="number"
               min={1}
               max={31}
-              aria-label={t('schedules.helper.dayOfMonth')}
+              aria-label={t('helper.dayOfMonth')}
               value={state.dayOfMonth}
               onChange={(event) => {
                 const day = Number(event.target.value);
@@ -74,18 +76,18 @@ export function ScheduleCronHelper({
               }}
               className={cn(controlClassName, 'w-20')}
             />
-            {t('schedules.helper.daySuffix')}
+            {t('helper.daySuffix')}
           </label>
         )}
 
         {parsed && parsed.frequency === 'hourly' ? (
           <label className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-            {t('schedules.helper.atMinutePrefix')}
+            {t('helper.atMinutePrefix')}
             <input
               type="number"
               min={0}
               max={59}
-              aria-label={t('schedules.helper.minute')}
+              aria-label={t('helper.minute')}
               value={state.minute}
               onChange={(event) => {
                 const minute = Number(event.target.value);
@@ -93,12 +95,12 @@ export function ScheduleCronHelper({
               }}
               className={cn(controlClassName, 'w-20')}
             />
-            {t('schedules.helper.atMinuteSuffix')}
+            {t('helper.atMinuteSuffix')}
           </label>
         ) : parsed && (
           <input
             type="time"
-            aria-label={t('schedules.helper.time')}
+            aria-label={t('helper.time')}
             value={timeValue}
             onChange={(event) => {
               const match = /^(\d{2}):(\d{2})/.exec(event.target.value);
@@ -110,7 +112,7 @@ export function ScheduleCronHelper({
       </div>
 
       {parsed && parsed.frequency === 'weekly' && (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('schedules.helper.weekdays')}>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('helper.weekdays')}>
           {WEEK_ORDER.map((day) => {
             const active = state.weekdays.includes(day);
             return (
@@ -130,7 +132,7 @@ export function ScheduleCronHelper({
                     : 'border-border text-muted-foreground hover:border-primary/50 hover:text-foreground',
                 )}
               >
-                {t(`schedules.helper.weekdayNames.${day}`)}
+                {t(`helper.weekdayNames.${day}`)}
               </button>
             );
           })}
@@ -138,10 +140,10 @@ export function ScheduleCronHelper({
       )}
 
       {parsed && parsed.frequency === 'monthly' && state.dayOfMonth > 28 && (
-        <p className="text-xs text-muted-foreground">{t('schedules.helper.shortMonths', { day: state.dayOfMonth })}</p>
+        <p className="text-xs text-muted-foreground">{t('helper.shortMonths', { day: state.dayOfMonth })}</p>
       )}
       {!parsed && (
-        <p className="text-xs text-muted-foreground">{t('schedules.helper.customHint')}</p>
+        <p className="text-xs text-muted-foreground">{t('helper.customHint')}</p>
       )}
     </div>
   );

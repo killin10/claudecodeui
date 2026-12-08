@@ -1,6 +1,7 @@
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
+import type { AgentExecution } from '@/shared/index.js';
 
 import { agentWorkspace } from './agent-workspace.js';
 import { openAssistantSession } from './agent-session.js';
@@ -23,7 +24,7 @@ export async function saveValidatedSettings(
     selection.effort,
   );
   const saved = runWebCommand(owner, 'settings.save', body, () =>
-    agentService.saveSettings(owner, { ...body, ...selection }),
+    agentService.saveSettings(owner, body, selection),
   );
   void agentWorkspace.syncSettings(owner).catch((error) => {
     console.warn('[Assistant] Could not sync settings markdown files:', error);
@@ -42,6 +43,7 @@ export async function executeTaskCommand(
   if (input.action === 'directory') {
     input = { ...input, cwd: input.cwd === '' ? '' : await agentWorkspace.resolveDirectory(input.cwd, false) };
   }
+  let validatedExecution: AgentExecution | undefined;
   if (['model', 'execution'].includes(String(body.action))) {
     const selection = parseExecution(body, agentService.task(owner, taskId));
     const model = await sessionControlService.validateModel(
@@ -50,9 +52,11 @@ export async function executeTaskCommand(
       selection.model || undefined,
       selection.effort,
     );
-    input = { ...input, ...selection, model };
+    validatedExecution = { ...selection, model };
   }
-  return runWebCommand(owner, `task.command:${taskId}`, body, () => agentService.change(owner, taskId, input));
+  return runWebCommand(owner, `task.command:${taskId}`, body, () =>
+    agentService.change(owner, taskId, input, validatedExecution),
+  );
 }
 
 /** Loads available models for the owner's chosen or default assistant executor. Used by `agent.routes.ts`. */

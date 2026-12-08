@@ -125,7 +125,6 @@ CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT NOT NULL,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     resume_after_restart INTEGER NOT NULL DEFAULT 0,
-    permission_mode TEXT,
     provider TEXT NOT NULL DEFAULT 'claude',
     -- The session id used by the provider CLI/SDK on disk (JSONL file name,
     -- store.db folder, sqlite row id, ...). \`session_id\` is the stable
@@ -141,6 +140,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- restores its exact runtime configuration instead of provider defaults.
     model TEXT,
     effort TEXT,
+    -- Permission mode this session runs with, recorded the same way so it
+    -- follows the session to every browser instead of living in one.
+    permission_mode TEXT,
     -- The app session this one was branched from, NULL for sessions created
     -- normally. Informational only: a fork is a fully independent provider
     -- session, and deleting the source does not affect it.

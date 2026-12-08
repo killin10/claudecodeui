@@ -3,12 +3,31 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import jmespath from 'jmespath';
 
-import type { SessionCliOptions } from '@/shared/index.js';
-
-import type { CliCommandFamilyName } from './cli-command-framework.js';
-import { kebabToCamelCase, SessionCliError } from './cli-command-framework.js';
+import type { CliCommandFamily, CliCommandFamilyName, SessionCliOptions } from './cli-command-framework.js';
+import { formatFamilyHelp, kebabToCamelCase, parseFamilyCommand, SessionCliError } from './cli-command-framework.js';
+import { SCHEDULE_COMMAND_FAMILY } from './schedule-command.js';
 import { createSessionClient } from './session-client.js';
-import { parseSessionCommand, resolveCliFamily, sessionHelp } from './session-command.js';
+import { SESSION_COMMAND_FAMILY } from './session-command.js';
+
+const FAMILIES: Record<CliCommandFamilyName, CliCommandFamily> = {
+  session: SESSION_COMMAND_FAMILY,
+  schedule: SCHEDULE_COMMAND_FAMILY,
+};
+
+// Consumed by session-cli.ts and CLI command tests to resolve the active session or schedule command family descriptor.
+export function resolveCliFamily(family: CliCommandFamilyName): CliCommandFamily {
+  return FAMILIES[family];
+}
+
+// Consumed by session-cli.ts and CLI command tests to parse session or schedule subcommand arguments.
+export function parseSessionCommand(args: string[], family: CliCommandFamilyName = 'session') {
+  return parseFamilyCommand(args, family, FAMILIES[family]);
+}
+
+// Consumed by session-cli.ts and CLI command tests to render session or schedule help text.
+export function sessionHelp(command: string, family: CliCommandFamilyName = 'session'): string {
+  return formatFamilyHelp(command, family, FAMILIES[family]);
+}
 
 type Request = Awaited<ReturnType<typeof createSessionClient>>;
 

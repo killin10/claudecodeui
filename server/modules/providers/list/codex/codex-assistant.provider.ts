@@ -1,3 +1,4 @@
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import {
   callAssistantMcp,
   getAssistantProviderHooks,
@@ -61,5 +62,20 @@ export class CodexAssistantHost {
       success: !result.isError,
       contentItems: result.content.map((item: { text: string }) => ({ type: 'inputText', text: item.text })),
     };
+  }
+}
+
+/** Relocates a native Codex assistant thread to a new workspace directory. Used by `assistant-directory.service.ts`. */
+export async function relocateCodexAssistantThread(thread: string, directory: string): Promise<boolean> {
+  const connection = await codexAppServer.connect();
+  try {
+    const result = await connection.call('thread/resume', {
+      threadId: thread,
+      cwd: directory,
+      excludeTurns: true,
+    });
+    return result.thread?.id === thread && (result.cwd ?? result.thread.cwd) === directory;
+  } finally {
+    await connection.dispose();
   }
 }

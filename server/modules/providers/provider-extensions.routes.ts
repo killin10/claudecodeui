@@ -1,6 +1,5 @@
 import express, { type Request, type Response } from 'express';
 
-import { readOpenCodeSessionAgent } from '@/modules/providers/list/opencode/opencode-agent.provider.js';
 import {
   opencodeSettingsPermissionsService,
   parseOpenCodePermissionsSaveInput,
@@ -52,7 +51,7 @@ router.get(
 router.get(
   '/opencode/sessions/:sessionId/agent',
   asyncHandler(async (req: Request, res: Response) => {
-    res.json(createApiSuccessResponse(readOpenCodeSessionAgent(parseSessionId(req.params.sessionId))));
+    res.json(createApiSuccessResponse(opencodeSettingsPermissionsService.readSessionAgent(parseSessionId(req.params.sessionId))));
   }),
 );
 

@@ -3,9 +3,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ensurePortFree, rotateLogs } from './service-health.mjs';
-import { exists, LABEL, noSymlink, readConfig, writeFileAtomic } from './layout.mjs';
-import { createManagedAdapter } from './managed-service.mjs';
+import { exists, LABEL, noSymlink, writeFileAtomic } from './layout.mjs';
+import { createManagedAdapter, ensurePortFree, rotateLogs } from './managed-service.mjs';
 import { FORWARDED_DEPLOYMENT_ENV, submitBackgroundDeployment } from './background-submit.mjs';
 
 const exec = promisify(execFile);
@@ -141,8 +140,7 @@ export async function createLaunchdAdapter(p, control = launchctl, options = {})
     getParentPid = readParentPid,
     checkPort = ensurePortFree,
   } = options;
-  const config = await readConfig(p);
-  return createManagedAdapter(p, {
+  return createManagedAdapter(p, (config) => ({
     status: () => jobStatus(p, control),
     async stop() {
       const current = await jobStatus(p, control);
@@ -168,7 +166,7 @@ export async function createLaunchdAdapter(p, control = launchctl, options = {})
       await control(['enable', job()]);
       await control(['bootstrap', domain(), p.plist]);
     },
-  });
+  }));
 }
 
 export { createLaunchdAdapter as createServiceAdapter };

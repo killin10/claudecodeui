@@ -6,6 +6,7 @@ import path from 'node:path';
 import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser';
 import type { PermissionRule } from '@opencode/client';
 
+import { readOpenCodeSessionAgent } from '@/modules/providers/list/opencode/opencode-agent.provider.js';
 import { acquireSharedOpenCodeServer, type startOpenCodeServer } from '@/modules/providers/list/opencode/opencode-server.provider.js';
 import { clearOpenCodeRememberedApprovals } from '@/modules/providers/list/opencode/opencode-permissions.provider.js';
 import { AppError, getOpenCodeConfigDirectory, readObjectRecord } from '@/shared/utils.js';
@@ -186,6 +187,9 @@ export function createOpenCodeSettingsPermissionsService(startServer: typeof sta
       const result = saving.then(() => changeSaved(input, startServer));
       saving = result.catch(() => undefined);
       return result;
+    },
+    readSessionAgent(sessionId: string) {
+      return readOpenCodeSessionAgent(sessionId);
     },
   };
 }

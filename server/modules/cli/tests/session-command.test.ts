@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseSessionCommand, sessionHelp } from '../session-command.js';
+import { parseSessionCommand, sessionHelp } from '../session-cli.js';
 
 test('session IDs are named and options are order independent', () => {
   const parsed = parseSessionCommand(['--output', 'json', 'show', '--session-id=abc']);

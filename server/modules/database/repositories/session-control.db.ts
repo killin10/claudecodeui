@@ -1,7 +1,7 @@
 import { getConnection } from '@/modules/database/connection.js';
-import type { SessionSubmission } from '@/shared/types.js';
+import type { SessionSubmission } from '@/shared/index.js';
 
-import { ownerVisibilityFilter, sessionsDb } from './sessions.db.js';
+import { normalizeSessionRows, ownerVisibilityFilter, sessionsDb } from './sessions.db.js';
 
 /** Schema consumed by database initialization; receipts intentionally survive session deletion. */
 export const SESSION_CONTROL_SCHEMA = `
@@ -94,11 +94,15 @@ export const sessionControlDb = {
       args.push(...input.idleIds);
     }
     if (input.cursor) {
-      predicates.push('(updated_at,session_id)<(?,?)');
+      predicates.push('(julianday(COALESCE(updated_at, created_at)), session_id) < (julianday(?), ?)');
       args.push(...input.cursor);
     }
-    return getConnection().prepare(`SELECT * FROM sessions ${predicates.length ? 'WHERE ' + predicates.join(' AND ') : ''} ORDER BY updated_at DESC, session_id DESC LIMIT ?`)
+    const rows = getConnection()
+      .prepare(
+        `SELECT * FROM sessions ${predicates.length ? 'WHERE ' + predicates.join(' AND ') : ''} ORDER BY julianday(COALESCE(updated_at, created_at)) DESC, session_id DESC LIMIT ?`,
+      )
       .all(...args, input.limit) as NonNullable<ReturnType<typeof sessionsDb.getSessionById>>[];
+    return normalizeSessionRows(rows);
   },
   /** Restart recovery yields to ready user messages, but not future scheduled messages. */
   hasReadyFollowup(sessionId: string): boolean {

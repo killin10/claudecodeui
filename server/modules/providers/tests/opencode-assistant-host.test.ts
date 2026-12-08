@@ -8,8 +8,12 @@ test('OpenCode main host accepts additional MCP tools and rejects a missing requ
   const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-host-'));
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
   const { closeConnection, initializeDatabase } = await import('@/modules/database/index.js');
-  t.after(async () => { closeConnection(); await rm(root, { recursive: true, force: true }); });
+  const { registerAssistantProviderHooks } = await import('@/modules/providers/index.js');
+  t.after(async () => { registerAssistantProviderHooks(null); closeConnection(); await rm(root, { recursive: true, force: true }); });
   await initializeDatabase();
+  registerAssistantProviderHooks({
+    requiredTools: () => ['create_task', 'list_tasks', 'get_task', 'reply_to_task', 'read_artifact'],
+  });
   const { prepareAssistantHost } = await import('../list/opencode/assistant-host.provider.js');
   const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
   const client = {
@@ -28,11 +32,9 @@ test('OpenCode main host uses the registered in-process MCP handler without HTTP
   const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-host-inproc-'));
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
   const { closeConnection, initializeDatabase } = await import('@/modules/database/index.js');
-  const { registerAssistantMcpHandler } = await import(
-    '@/modules/providers/services/assistant-mcp-bridge.service.js'
-  );
+  const { registerAssistantProviderHooks } = await import('@/modules/providers/index.js');
   t.after(async () => {
-    registerAssistantMcpHandler(null);
+    registerAssistantProviderHooks(null);
     closeConnection();
     await rm(root, { recursive: true, force: true });
   });
@@ -48,14 +50,16 @@ test('OpenCode main host uses the registered in-process MCP handler without HTTP
     fetchCalled = true;
     throw new Error('fetch should not be called when in-process handler is registered');
   });
-  registerAssistantMcpHandler(async () => ({
-    status: 200,
-    payload: {
-      result: {
-        tools: ['create_task', 'list_tasks', 'get_task', 'reply_to_task', 'read_artifact'].map((name) => ({ name })),
+  registerAssistantProviderHooks({
+    handleMcp: async () => ({
+      status: 200,
+      payload: {
+        result: {
+          tools: ['create_task', 'list_tasks', 'get_task', 'reply_to_task', 'read_artifact'].map((name) => ({ name })),
+        },
       },
-    },
-  }));
+    }),
+  });
   await prepareAssistantHost(client, root, 'main', { owner: 1, task: '', capability: 'test' }, new AbortController().signal);
   assert.equal(fetchCalled, false);
 });

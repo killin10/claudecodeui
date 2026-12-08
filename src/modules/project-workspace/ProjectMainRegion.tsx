@@ -1,6 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
-import { usePaletteOps } from '@/modules/command-palette';
+import { memo, useCallback, useState } from 'react';
 import { SchedulesPage } from '@/modules/schedules';
 import { AssistantPage, type useAssistantSession } from '@/modules/personal-agent';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
@@ -22,7 +20,6 @@ function ProjectMainRegion({
   sendMessage,
   navigate,
 }: ProjectWorkspaceShellProps & { assistant?: ReturnType<typeof useAssistantSession> }) {
-  const location = useLocation();
   const { isSchedules, isAssistantConversation } = useWorkspaceRouteMode();
   // The embedded workspace opens on chat independently of the last project tab.
   const [assistantTab, setAssistantTab] = useState<AppTab>('chat');
@@ -66,18 +63,9 @@ function ProjectMainRegion({
     void refreshProjectsSilently();
   }, [refreshProjectsSilently]);
 
-  const { openFileInEditor } = usePaletteOps();
-  const outputPath = location.state?.assistantOutputPath;
-  useEffect(() => {
-    if (!isAssistantConversation || !assistant?.ready || selectedSession?.id !== assistant.id || typeof outputPath !== 'string') return;
-    openFileInEditor(outputPath);
-    navigate('/assistant', { replace: true, state: null });
-  }, [assistant?.ready, assistant?.id, isAssistantConversation, selectedSession?.id, navigate, outputPath, openFileInEditor]);
-
   if (isSchedules) {
     return (
       <SchedulesPage
-        key={location.search}
         mobileMenu={isMobile ? <MobileMenuButton onMenuClick={handleOpenSidebar} /> : undefined}
       />
     );

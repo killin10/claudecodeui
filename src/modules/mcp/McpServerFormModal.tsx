@@ -199,8 +199,9 @@ export default function McpServerFormModal({
 
           {formData.importMode === 'json' && (
             <div>
-              <label className="mb-2 block text-sm font-medium text-foreground">{t('mcpForm.fields.jsonConfig')} *</label>
+              <label htmlFor="mcp-server-json" className="mb-2 block text-sm font-medium text-foreground">{t('mcpForm.fields.jsonConfig')} *</label>
               <textarea
+                id="mcp-server-json"
                 value={formData.jsonInput}
                 onChange={(event) => updateJsonInput(event.target.value)}
                 className={cn(FIELD_CLASSES, 'font-mono', jsonValidationError && 'border-red-500')}

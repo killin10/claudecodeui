@@ -153,9 +153,6 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = PROVIDER_DISPLAY_
  */
 export const MCP_ELICITATION_TOOL_NAME = 'McpElicitation';
 
-/** Synthetic permission-panel registry key used for OpenCode structured form prompts. */
-export const OPENCODE_FORM_TOOL_NAME = 'OpenCodeForm';
-
 /** Display order of subscription/plan quota providers shown in the Token Usage modal. */
 export const SUBSCRIPTION_PROVIDERS: readonly SubscriptionUsageProvider[] = ['antigravity', 'codex', 'zai'];
 

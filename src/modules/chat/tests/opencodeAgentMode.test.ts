@@ -1,10 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 
-import {
-  resolveOpenCodeSessionMode,
-  useOpenCodeAgentMode,
-} from '@/modules/chat/hooks/useOpenCodeAgentMode';
+import { useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
+import { resolveOpenCodeSessionMode } from '@/modules/chat/utils/providerPermissionPolicy';
 import type { PermissionMode } from '@/shared/types';
 
 const readAgent = vi.hoisted(() => vi.fn());

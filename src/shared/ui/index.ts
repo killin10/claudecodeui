@@ -31,5 +31,3 @@ export { PillBar, Pill } from '@/shared/ui/PillBar';
 export { ScrollArea } from '@/shared/ui/ScrollArea';
 export { Shimmer } from '@/shared/ui/Shimmer';
 export { Tooltip } from '@/shared/ui/Tooltip';
-export { default as SettingsCard } from '@/shared/ui/SettingsCard';
-export { default as SettingsRow } from '@/shared/ui/SettingsRow';

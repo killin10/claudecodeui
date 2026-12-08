@@ -25,7 +25,7 @@ export function ScheduleCard({
   onAction: (action: 'pause' | 'resume' | 'run') => void;
   onHistory: () => void;
 }) {
-  const { t, i18n } = useTranslation('common');
+  const { t, i18n } = useTranslation('schedules');
   const status = scheduleTaskStatus(task);
   const runBlocked = isRunInProgress(task.lastState);
   const ruleSummary = task.cron ? describeCron(task.cron, i18n.language) : null;
@@ -41,7 +41,7 @@ export function ScheduleCard({
             </div>
             <Link
               to={`/session/${encodeURIComponent(task.sessionId)}`}
-              title={t('schedules.openSession')}
+              title={t('openSession')}
               className="inline-flex max-w-full items-center gap-1.5 text-xs text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               {task.provider && <LLMProviderLogo provider={task.provider} className="h-3.5 w-3.5 shrink-0" />}
@@ -56,25 +56,25 @@ export function ScheduleCard({
               size="sm"
               variant="ghost"
               disabled={busy || runBlocked}
-              title={runBlocked ? t('schedules.runNowBusy') : t('schedules.runNow')}
+              title={runBlocked ? t('runNowBusy') : t('runNow')}
               onClick={() => onAction('run')}
             >
               <Play />
-              <span className="hidden sm:inline">{t('schedules.runNow')}</span>
+              <span className="hidden sm:inline">{t('runNow')}</span>
             </Button>
             <Button
               size="sm"
               variant="ghost"
               disabled={busy}
-              title={t(task.enabled ? 'schedules.pause' : 'schedules.resume')}
+              title={t(task.enabled ? 'pause' : 'resume')}
               onClick={() => onAction(task.enabled ? 'pause' : 'resume')}
             >
               {task.enabled ? <Pause /> : <Play />}
-              <span className="hidden sm:inline">{t(task.enabled ? 'schedules.pause' : 'schedules.resume')}</span>
+              <span className="hidden sm:inline">{t(task.enabled ? 'pause' : 'resume')}</span>
             </Button>
             <ActionMenu
-              label={t('schedules.more')}
-              ariaLabel={t('schedules.more')}
+              label={t('more')}
+              ariaLabel={t('more')}
               icon={MoreHorizontal}
               iconOnly
               // Rendered outside the card: its overflow clipping cut the menu off on short cards.
@@ -83,9 +83,9 @@ export function ScheduleCard({
               disabled={busy}
               triggerClassName="h-9 w-9 px-0"
               items={[
-                { key: 'edit', label: t('schedules.edit'), icon: Pencil, onSelect: onEdit },
-                { key: 'history', label: t('schedules.history'), icon: History, onSelect: onHistory },
-                { key: 'delete', label: t('schedules.delete'), icon: Trash2, isDanger: true, showDividerBefore: true, onSelect: onDelete },
+                { key: 'edit', label: t('edit'), icon: Pencil, onSelect: onEdit },
+                { key: 'history', label: t('history'), icon: History, onSelect: onHistory },
+                { key: 'delete', label: t('delete'), icon: Trash2, isDanger: true, showDividerBefore: true, onSelect: onDelete },
               ]}
             />
           </div>
@@ -103,13 +103,13 @@ export function ScheduleCard({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-            {t('schedules.next')}:{' '}
+            {t('next')}:{' '}
             {task.nextRunAt ? (
               <span className="font-medium text-foreground"><ScheduleTime value={task.nextRunAt} timezone={task.timezone} /></span>
             ) : '—'}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            {t('schedules.last')}: <ScheduleStatus kind="run" state={task.lastState} />
+            {t('last')}: <ScheduleStatus kind="run" state={task.lastState} />
           </span>
         </div>
 

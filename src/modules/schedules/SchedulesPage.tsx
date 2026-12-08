@@ -27,7 +27,7 @@ const sortTasks = (tasks: Schedule[]): Schedule[] => [...tasks].sort((left, righ
 
 /** ProjectMainRegion renders schedules in the workspace, retaining the sidebar and global controls. */
 export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation('schedules');
   const [params, setSearchParams] = useSearchParams();
   const fetchSchedulesPage = useCallback(
     async (token?: string) =>
@@ -115,27 +115,27 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
         <div className="flex min-w-0 items-center gap-2">
           {mobileMenu}
           <Clock className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <h1 className="truncate text-sm font-medium">{t('schedules.title')}</h1>
+          <h1 className="truncate text-sm font-medium">{t('title')}</h1>
         </div>
         <div className="flex shrink-0 gap-2">
           <Button
             variant="ghost"
             size="sm"
             onClick={() => void data.refresh()}
-            aria-label={t('schedules.refresh')}
-            title={t('schedules.refresh')}
+            aria-label={t('refresh')}
+            title={t('refresh')}
           >
             <RefreshCw />
           </Button>
           <Button size="sm" onClick={() => setEditing('new')}>
             <Plus />
-            {t('schedules.create')}
+            {t('create')}
           </Button>
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
         <div className="mx-auto max-w-5xl space-y-4">
-          <p className="text-sm text-muted-foreground">{t('schedules.intro')}</p>
+          <p className="text-sm text-muted-foreground">{t('intro')}</p>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="relative min-w-0 flex-1">
@@ -143,15 +143,15 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder={t('schedules.filterPlaceholder')}
-                aria-label={t('schedules.filterPlaceholder')}
+                placeholder={t('filterPlaceholder')}
+                aria-label={t('filterPlaceholder')}
                 className="bg-background pl-9"
               />
             </div>
             <PillBar className="overflow-x-auto">
               {STATUS_FILTERS.map((filter) => (
                 <Pill key={filter} isActive={statusFilter === filter} onClick={() => setStatusFilter(filter)}>
-                  {t(`schedules.filters.${filter}`)}
+                  {t(`filters.${filter}`)}
                 </Pill>
               ))}
             </PillBar>
@@ -163,24 +163,24 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
             </p>
           )}
           {data.loading && (
-            <p className="py-6 text-center text-sm"><Shimmer>{t('schedules.loading')}</Shimmer></p>
+            <p className="py-6 text-center text-sm"><Shimmer>{t('loading')}</Shimmer></p>
           )}
           {!data.loading && !data.error && data.items.length === 0 && (
             <div className="rounded-lg border border-dashed border-border/70 bg-muted/15 px-4 py-10 text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg border border-border/60 bg-background/80 text-muted-foreground">
                 <Clock className="h-5 w-5" />
               </div>
-              <p className="mt-3 text-sm font-medium text-foreground">{t('schedules.empty')}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{t('schedules.emptyHint')}</p>
+              <p className="mt-3 text-sm font-medium text-foreground">{t('empty')}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t('emptyHint')}</p>
               <Button size="sm" className="mt-4" onClick={() => setEditing('new')}>
                 <Plus />
-                {t('schedules.create')}
+                {t('create')}
               </Button>
             </div>
           )}
           {!data.loading && data.items.length > 0 && tasks.length === 0 && isFiltered && (
             <p className="rounded-lg border border-dashed border-border/70 bg-muted/15 px-4 py-8 text-center text-sm text-muted-foreground">
-              {t('schedules.noMatches')}
+              {t('noMatches')}
             </p>
           )}
 
@@ -203,7 +203,7 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
           </div>
           {data.nextToken && (
             <Button size="sm" variant="ghost" className="w-full" onClick={() => void data.more()}>
-              {t('schedules.loadMore')}
+              {t('loadMore')}
             </Button>
           )}
         </div>
@@ -216,7 +216,7 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
         }
       }}>
         <DialogContent
-          aria-label={t(editing === 'new' ? 'schedules.create' : 'schedules.edit')}
+          aria-label={t(editing === 'new' ? 'create' : 'edit')}
           className="top-[calc((100dvh-var(--keyboard-height,0px))/2)] flex max-h-[calc(100dvh-var(--keyboard-height,0px)-2rem)] w-[calc(100%-2rem)] max-w-2xl overflow-hidden"
         >
           {editing && (
@@ -247,9 +247,9 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
       >
         <DialogContent className="max-w-sm p-5">
           <DialogTitle className="not-sr-only text-base font-semibold text-foreground">
-            {t('schedules.delete')} · {pendingDelete?.name}
+            {t('delete')} · {pendingDelete?.name}
           </DialogTitle>
-          <p className="mt-2 text-sm text-muted-foreground">{t('schedules.deleteConfirm')}</p>
+          <p className="mt-2 text-sm text-muted-foreground">{t('deleteConfirm')}</p>
           {error && (
             <p role="alert" className="mt-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
               {error}
@@ -262,7 +262,7 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
               disabled={busy}
               onClick={() => setPendingDelete(null)}
             >
-              {t('buttons.cancel')}
+              {t('common:buttons.cancel')}
             </Button>
             <Button
               size="sm"
@@ -270,7 +270,7 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
               disabled={busy}
               onClick={() => pendingDelete && void action(pendingDelete, 'delete')}
             >
-              {t('schedules.delete')}
+              {t('delete')}
             </Button>
           </div>
         </DialogContent>

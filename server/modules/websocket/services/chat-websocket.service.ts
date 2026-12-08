@@ -20,6 +20,10 @@ import {
   normalizeAttachmentDescriptors,
   type ChatAttachmentDescriptor,
 } from '@/shared/image-attachments.js';
+import {
+  hasExternalTranscriptWatcher,
+  isOwnerScopedProvider,
+} from '@/shared/index.js';
 import type {
   AnyRecord,
   AuthenticatedWebSocketRequest,
@@ -31,8 +35,6 @@ import type {
   SideQuestionRuntime,
 } from '@/shared/types.js';
 import {
-  hasExternalTranscriptWatcher,
-  isOwnerScopedProvider,
   parseIncomingJsonObject,
   SIDE_QUESTION_ID_PATTERN,
 } from '@/shared/utils.js';

@@ -22,8 +22,6 @@ import type {
   SideQuestionOutcome,
   SideQuestionRequest,
   SideQuestionSink,
-  SubscriptionUsage,
-  SubscriptionUsageProvider,
   UpsertProviderMcpServerInput,
   WorkflowAgentActivity,
 } from '@/shared/types.js';
@@ -118,23 +116,6 @@ export interface IProvider {
   readonly externalCliLiveness?: {
     readonly label: string;
     listBusySessions(): Promise<Array<{ providerSessionId: string; startedAt: number }>>;
-  };
-  /**
-   * Optional hooks used by Personal Agent to check native history presence,
-   * cancel background automations, and relocate a native thread when moving
-   * an assistant workspace.
-   */
-  readonly assistantLifecycle?: {
-    isNativeHistoryAvailable?(providerSessionId: string): boolean;
-    cancelAutomations?(providerSessionId: string): Promise<void>;
-    relocateThread?(thread: string, directory: string): Promise<boolean>;
-  };
-  /**
-   * Optional subscription/plan quota reader surfaced in the Token Usage modal.
-   */
-  readonly subscriptionUsage?: {
-    readonly provider: SubscriptionUsageProvider;
-    fetch(): Promise<SubscriptionUsage>;
   };
 }
 
@@ -295,8 +276,6 @@ export interface IProviderMcp {
  * shared transport shapes consumed by API routes and realtime streams.
  */
 export interface IProviderSessions {
-  /** True when the provider stores session transcripts in per-session files indexed via `jsonl_path`. */
-  readonly usesTranscriptFile?: boolean;
   normalizeMessage(raw: unknown, sessionId: string | null): NormalizedMessage[];
   fetchHistory(sessionId: string, options?: FetchHistoryOptions): Promise<FetchHistoryResult>;
 

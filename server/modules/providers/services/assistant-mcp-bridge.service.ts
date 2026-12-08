@@ -2,9 +2,11 @@ import {
   assistantSession,
   assistantWorkspace,
   findActiveAssistantBinding,
+  sessionsDb,
 } from '@/modules/database/index.js';
+import type { IProvider } from '@/shared/interfaces.js';
 import { AppError, dispatchIdentity } from '@/shared/index.js';
-import type { AnyRecord, ProviderRuntimeWriter } from '@/shared/types.js';
+import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
 
 type AssistantMcpJsonRpcHandler = (
   bearerToken: string,
@@ -57,13 +59,8 @@ export function registerAssistantProviderHooks(hooks: AssistantProviderHooks | n
   registeredHooks = hooks ?? {};
 }
 
-/**
- * Convenience setter kept for targeted provider tests that only register an
- * in-process MCP handler.
- */
-export function registerAssistantMcpHandler(handler: AssistantMcpJsonRpcHandler | null): void {
-  registeredHooks = { ...registeredHooks, handleMcp: handler ?? undefined };
-}
+/** Loopback HTTP path mounted by Personal Agent for assistant MCP tool calls. Used by `providers` and `personal-agent`. */
+export const ASSISTANT_MCP_ENDPOINT_PATH = '/api/personal-agent-mcp';
 
 /** Invokes the registered in-process MCP handler if present, or returns `null`. */
 async function invokeRegisteredAssistantMcp(
@@ -75,9 +72,9 @@ async function invokeRegisteredAssistantMcp(
   return registeredHooks.handleMcp(bearerToken, { id: 1, method, params });
 }
 
-/** Returns the loopback URL for the Personal Agent MCP endpoint. Used by OpenCode and MCP bridge helpers. */
+/** Returns the loopback URL for the Personal Agent MCP endpoint. Used by OpenCode, Personal Agent, and MCP bridge helpers. */
 export function getAssistantMcpEndpointUrl(): string {
-  return 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
+  return 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + ASSISTANT_MCP_ENDPOINT_PATH;
 }
 
 /**
@@ -133,6 +130,48 @@ export function resolveActiveAssistantBinding(directory: string, session: string
   return binding;
 }
 
+/**
+ * Intercepts runs targeting an assistant-bound session or workspace and routes
+ * them through the registered personal-agent chat runner. Returns `null` when
+ * the run is not assistant-managed. Used by `provider-runtime.service.ts`.
+ */
+export function runThroughAssistantIfBound(
+  provider: IProvider,
+  command: string,
+  options: AnyRecord,
+  writer: ProviderRuntimeWriter,
+  createRuntimeContext: (provider: IProvider, options: AnyRecord) => ProviderRuntimeContext,
+): Promise<unknown> | null {
+  if (!assistantSession(options.sessionId) && !assistantWorkspace(options.projectPath) && !assistantWorkspace(options.cwd)) {
+    return null;
+  }
+  const session = options.sessionId && sessionsDb.getSessionById(options.sessionId);
+  if (!session || !assistantSession(session.session_id) || session.provider !== provider.id) {
+    return Promise.reject(new Error('Assistant session not found.'));
+  }
+  const { runChat } = getAssistantProviderHooks();
+  if (!runChat) {
+    return Promise.reject(new Error('Assistant runtime hook is not registered.'));
+  }
+  return runChat(session.session_id, Number(writer.userId), command, writer, (output, selection) => {
+    if (provider.id !== selection.provider) throw new Error('Assistant executor changed.');
+    const model = selection.model || session.model;
+    const scoped = {
+      ...options,
+      cwd: session.project_path,
+      projectPath: session.project_path,
+      model,
+      effort: selection.effort || 'default',
+      permissionMode: selection.permissionMode,
+      permissionModeExplicit: true,
+    };
+    return provider.runtime.run(command, scoped, output, {
+      ...createRuntimeContext(provider, scoped),
+      resolveResumeModel: async () => model || undefined,
+    });
+  });
+}
+
 /** Reads the currently registered assistant provider hooks with safe fallback strings. Used by Codex/OpenCode assistant hosts and provider runtime. */
 export function getAssistantProviderHooks() {
   return {
@@ -140,10 +179,6 @@ export function getAssistantProviderHooks() {
     instructions: registeredHooks.instructions ?? (() => ''),
     backgroundReportInstructions: registeredHooks.backgroundReportInstructions ?? (async () => ''),
     strings: (owner?: number): AssistantHostStrings => registeredHooks.strings?.(owner) ?? DEFAULT_STRINGS,
-    requiredTools: (task: string): readonly string[] =>
-      registeredHooks.requiredTools?.(task)
-      ?? (task
-        ? ['notify_user', 'ask_user', 'deliver_result']
-        : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task']),
+    requiredTools: (task: string): readonly string[] => registeredHooks.requiredTools?.(task) ?? [],
   };
 }

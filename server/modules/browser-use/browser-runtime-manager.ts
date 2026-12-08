@@ -42,6 +42,7 @@ async function runInstaller(command: string, args: string[], cwd: string): Promi
         child.kill('SIGKILL');
       }
     }, timeout);
+    timer.unref();
     child.once('error', (error) => { clearTimeout(timer); reject(error); });
     child.once('close', (code) => {
       clearTimeout(timer);

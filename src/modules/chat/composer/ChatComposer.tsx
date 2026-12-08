@@ -15,6 +15,7 @@ import { EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIco
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
+import { isOpenCodeFormPermissionRequest } from '@/modules/chat/utils/providerPermissionPolicy';
 import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,LLMProvider,ProviderModelOption } from '@/shared/types';
 import {
   PromptInput,
@@ -284,7 +285,7 @@ export default function ChatComposer({
     (r) =>
       r.toolName === 'AskUserQuestion'
       || r.toolName === MCP_ELICITATION_TOOL_NAME
-      || Boolean((r.input as { form?: unknown } | undefined)?.form),
+      || isOpenCodeFormPermissionRequest(r),
   );
 
   // Hide the thinking/status bar while any permission request is pending

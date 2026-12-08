@@ -35,7 +35,7 @@ test('expanded and collapsed sidebar omit issue/community links while retaining 
   expect(screen.queryByText('actions.reportIssue')).toBeNull();
   expect(screen.queryByText('actions.joinCommunity')).toBeNull();
   expect(screen.getAllByText('actions.settings')).toHaveLength(2);
-  expect(screen.getByRole('link', { name: 'common:schedules.title' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'schedules:title' })).toBeTruthy();
   verifyAssistantNavigation();
   cleanup();
   render(<MemoryRouter><CurrentPath /><SidebarCollapsed {...actions} onExpand={vi.fn()} /></MemoryRouter>);
@@ -43,5 +43,5 @@ test('expanded and collapsed sidebar omit issue/community links while retaining 
   expect(screen.queryByRole('link', { name: 'actions.reportIssue' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'actions.joinCommunity' })).toBeNull();
   expect(screen.getByRole('button', { name: 'actions.settings' })).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'common:schedules.title' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'schedules:title' })).toBeTruthy();
 });

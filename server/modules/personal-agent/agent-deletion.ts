@@ -1,10 +1,11 @@
-import { getConnection, personalAgentDb, scheduledMessagesDb, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
+import { personalAgentDb, scheduledMessagesDb, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
 import { cancelProviderAssistantAutomations, sessionsService } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 
 import { cleanupReportClient } from './agent-report.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError } from './agent-i18n.js';
+import { runCommittedTransaction } from './agent.service.js';
 
 const processing = new Set<string>();
 const inFlightDeletions = new Set<Promise<void>>();
@@ -22,7 +23,7 @@ async function removeTask(owner: number, id: string) {
     await cancelProviderAssistantAutomations(session.provider, session.provider_session_id);
   }
   await agentWorkspace.preserveTaskArtifacts(owner, id);
-  getConnection().transaction(() => {
+  runCommittedTransaction(() => {
     for (const { session_id } of bindings) {
       if (sessionControlDb.pending(session_id) > 0)
         throw new AssistantError('waitStop');
@@ -35,7 +36,7 @@ async function removeTask(owner: number, id: string) {
     personalAgentDb.snapshotDeletedTaskEventMetadata(owner, id);
     personalAgentDb.deleteTaskRuns(owner, id);
     personalAgentDb.deleteTaskMessages(owner, id);
-  })();
+  });
   const reportKeys = new Set(
     bindings.flatMap(({ session_id, provider_session_id }) =>
       provider_session_id && provider_session_id !== session_id
@@ -56,11 +57,11 @@ export async function processTaskDeletions() {
     const work = removeTask(owner, id)
       .catch((error) => {
         const message = error instanceof AssistantError ? error.messageFor(owner) : String(error);
-        getConnection().transaction(() => {
+        runCommittedTransaction(() => {
           const now = Date.now();
           personalAgentDb.insertDeletionIssueMessage(owner, id, message, now);
           personalAgentDb.failTaskDeletion(id, message, now);
-        })();
+        });
         broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), owner);
       })
       .finally(() => {

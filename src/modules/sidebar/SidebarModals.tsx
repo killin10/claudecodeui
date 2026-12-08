@@ -120,7 +120,7 @@ export default function SidebarModals({
                     {pendingDeletion.sessionCount > 0 && (
                       <p className="mt-2 text-sm text-muted-foreground">
                         {t('deleteConfirmation.sessionCount', { count: pendingDeletion.sessionCount })}
-                        <span className="block mt-2">{t('common:schedules.deleteNotice')}</span>
+                        <span className="block mt-2">{t('schedules:deleteNotice')}</span>
                       </p>
                     )}
                   </div>
@@ -174,7 +174,7 @@ export default function SidebarModals({
                     </p>
                     <p className="mt-3 text-xs text-muted-foreground">
                       {t('deleteConfirmation.deleteSessionNotice', 'The session and its history will be removed. This cannot be undone.')}
-                      <span className="block mt-2">{t('common:schedules.deleteNotice')}</span>
+                      <span className="block mt-2">{t('schedules:deleteNotice')}</span>
                     </p>
                   </div>
                 </div>
@@ -219,7 +219,7 @@ export default function SidebarModals({
                     </p>
                     <p className="mt-3 text-xs text-muted-foreground">
                       {t('deleteConfirmation.archiveSessionsNotice', { count: pendingDeletion.sessionIds.length })}
-                      <span className="block mt-2">{t('common:schedules.deleteNotice')}</span>
+                      <span className="block mt-2">{t('schedules:deleteNotice')}</span>
                     </p>
                   </div>
                 </div>

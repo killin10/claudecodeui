@@ -1,10 +1,11 @@
 import { useTranslation } from 'react-i18next';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { Bot, CircleAlert, ListChecks, MessageCircle, Settings2 } from 'lucide-react';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
+import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
 import {
@@ -83,15 +84,19 @@ function AssistantChatHostBridge({
     },
     [],
   );
+  const effectiveExecution = useMemo<ChatExecutionOverride | undefined>(
+    () => (execution ? { ...execution, displayTitle: execution.displayTitle ?? t('assistant:title') } : undefined),
+    [execution, t],
+  );
   const extension = useMemo<ChatHostExtension>(
     () => ({
-      execution,
+      execution: effectiveExecution,
       timelineEvents,
       renderTimelineEvent,
       pendingComposerTransform,
       onComposerTransformApplied,
     }),
-    [execution, onComposerTransformApplied, pendingComposerTransform, renderTimelineEvent, timelineEvents],
+    [effectiveExecution, onComposerTransformApplied, pendingComposerTransform, renderTimelineEvent, timelineEvents],
   );
   return <ChatHostExtensionContext.Provider value={extension}>{children}</ChatHostExtensionContext.Provider>;
 }
@@ -107,9 +112,19 @@ export function AssistantPage({
   children: ReactNode;
 }) {
   const { t } = useTranslation('assistant');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { openFileInEditor } = usePaletteOps();
   const main = Boolean(useMatch('/assistant'));
   const settings = Boolean(useMatch('/assistant/settings'));
   const ready = sessionState ? sessionState.hasSession && sessionState.ready : true;
+  const outputPath = (location.state as { assistantOutputPath?: unknown } | null)?.assistantOutputPath;
+
+  useEffect(() => {
+    if (!main || !ready || typeof outputPath !== 'string') return;
+    openFileInEditor(outputPath);
+    navigate('/assistant', { replace: true, state: null });
+  }, [main, navigate, openFileInEditor, outputPath, ready]);
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
       <header className="pwa-header-safe flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/95 px-3 py-1.5 backdrop-blur-sm sm:px-4 sm:py-2">

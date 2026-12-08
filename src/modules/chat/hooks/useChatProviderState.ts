@@ -8,6 +8,7 @@ import {
   resolveEffectivePermissionMode,
   shouldTrackExplicitPermissionChoice,
   supportsLastPermissionModeFallback,
+  usesNativeEffortLevelsOnly,
 } from '@/modules/chat/utils/providerPermissionPolicy';
 import { api } from '@/shared/api';
 import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
@@ -161,7 +162,8 @@ export function useChatProviderState({
   currentSessionId = null,
 }: UseChatProviderStateArgs) {
   const assistant = useContext(ChatHostExtensionContext)?.execution;
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
+  // Bumped when selectPermissionMode or its rollback updates localStorage so resolvedPermissionMode re-evaluates.
+  const [, setPermissionModeRevision] = useState(0);
   // Preserve an explicit draft choice through preference/capability hydration,
   // without treating another conversation's last choice as this one's default.
   const [explicitPermissionChoice, setExplicitPermissionChoice] = useState<{ scope: string; mode: PermissionMode } | null>(null);
@@ -174,6 +176,7 @@ export function useChatProviderState({
   // by an effect, so nothing ever sees the composer's previous provider for a
   // render after navigation and saves a selection under the wrong one.
   const provider = selectedSession?.__provider ?? storedProvider;
+  const effectiveProvider = assistant?.provider ?? provider;
   const permissionScope = `${provider}:${selectedProject?.projectId ?? ''}:${selectedSession?.id ?? `draft-${newSessionTrigger ?? ''}`}`;
   // Every provider's chosen model, not just the active one: switching provider
   // must restore the model that provider was last used with, and the catalogue
@@ -449,8 +452,8 @@ export function useChatProviderState({
   }, [selectedSession?.id]);
 
   const availablePermissionModes = useMemo(
-    () => getPermissionModesForProvider(provider),
-    [getPermissionModesForProvider, provider],
+    () => getPermissionModesForProvider(effectiveProvider),
+    [effectiveProvider, getPermissionModesForProvider],
   );
 
   /**
@@ -458,12 +461,12 @@ export function useChatProviderState({
    * offered and then withdrawn — and never offered at all for a provider whose
    * runtime would reject it.
    */
-  const supportsMessageEditing = Boolean(providerCapabilities?.[provider]?.supportsMessageEditing);
-  const supportsMessageForking = Boolean(providerCapabilities?.[provider]?.supportsMessageForking ?? providerCapabilities?.[provider]?.supportsSessionForking);
-  const supportsSideQuestions = Boolean(providerCapabilities?.[provider]?.supportsSideQuestions);
-  const supportsSteering = Boolean(providerCapabilities?.[provider]?.supportsSteering);
-  const supportsContextClearing = Boolean(providerCapabilities?.[provider]?.supportsContextClearing);
-  const usesNativeSlashCommands = Boolean(providerCapabilities?.[provider]?.usesNativeSlashCommands);
+  const supportsMessageEditing = Boolean(providerCapabilities?.[effectiveProvider]?.supportsMessageEditing);
+  const supportsMessageForking = Boolean(providerCapabilities?.[effectiveProvider]?.supportsMessageForking ?? providerCapabilities?.[effectiveProvider]?.supportsSessionForking);
+  const supportsSideQuestions = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSideQuestions);
+  const supportsSteering = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSteering);
+  const supportsContextClearing = Boolean(providerCapabilities?.[effectiveProvider]?.supportsContextClearing);
+  const usesNativeSlashCommands = Boolean(providerCapabilities?.[effectiveProvider]?.usesNativeSlashCommands);
 
   const resolvePermissionModeForProvider = useCallback((
     targetProvider: LLMProvider,
@@ -506,9 +509,6 @@ export function useChatProviderState({
   // costs at most a spare read.
   const pendingSessionSavesRef = useRef(new Map<string, Map<Promise<unknown>, ProjectSelectionField>>());
   const startedSessionSavesRef = useRef(0);
-  // Snapshots for a permission-mode rollback, without making the pick
-  // callback change identity on every selection change.
-  const permissionModeRef = useRef(permissionMode);
   // The latest permission-mode pick per session: only that one may roll back.
   const permissionPickRef = useRef(new Map<string, number>());
   const permissionPickCountRef = useRef(0);
@@ -544,7 +544,6 @@ export function useChatProviderState({
   const composerSessionRef = useRef(composerSession);
   // Callbacks run after commit; written then, never from a render React discards.
   useLayoutEffect(() => {
-    permissionModeRef.current = permissionMode;
     sessionSelectionRef.current = sessionSelection;
     newChatRef.current = { newSessionTrigger, projectPath: selectedProjectPath, sessionId: selectedSessionId };
     composerSessionRef.current = composerSession;
@@ -681,49 +680,33 @@ export function useChatProviderState({
   const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, selectedSessionId ?? undefined);
   const hasExplicitScopeChoice = explicitPermissionChoice?.scope === permissionScope;
   const scopedExplicitChoiceMode = hasExplicitScopeChoice ? explicitPermissionChoice.mode : undefined;
+  const resolvedPermissionMode = resolveEffectivePermissionMode({
+    provider,
+    selectedSessionId,
+    validModes: getPermissionModesForProvider(provider),
+    hasExplicitScopeChoice,
+    explicitChoiceMode: scopedExplicitChoiceMode,
+    sessionSavedMode,
+    openCodeNativeAgent,
+    projectPermissionMode: activeProjectSelection?.permissionMode,
+    configuredMode,
+    lastMode: supportsLastPermissionModeFallback(provider)
+      ? localStorage.getItem(`permissionMode-last-${provider}`)
+      : null,
+    defaultMode: getDefaultPermissionModeForProvider(provider),
+  });
   const permissionModeExplicit = isPermissionModeExplicit({
     provider,
     hasExplicitScopeChoice,
     hasComposerSession: Boolean(composerSession),
     hasProjectPermissionMode: Boolean(activeProjectSelection?.permissionMode),
     configuredMode,
-    permissionMode,
+    permissionMode: resolvedPermissionMode,
   });
-
-  useEffect(() => {
-    const validModes = getPermissionModesForProvider(provider);
-    const lastMode = supportsLastPermissionModeFallback(provider)
-      ? localStorage.getItem(`permissionMode-last-${provider}`)
-      : null;
-    setPermissionMode(resolveEffectivePermissionMode({
-      provider,
-      selectedSessionId,
-      validModes,
-      hasExplicitScopeChoice,
-      explicitChoiceMode: scopedExplicitChoiceMode,
-      sessionSavedMode,
-      openCodeNativeAgent,
-      projectPermissionMode: activeProjectSelection?.permissionMode,
-      configuredMode,
-      lastMode,
-      defaultMode: getDefaultPermissionModeForProvider(provider),
-    }));
-  }, [
-    scopedExplicitChoiceMode,
-    hasExplicitScopeChoice,
-    openCodeNativeAgent,
-    selectedSessionId,
-    provider,
-    sessionSavedMode,
-    configuredMode,
-    activeProjectSelection?.permissionMode,
-    getDefaultPermissionModeForProvider,
-    getPermissionModesForProvider,
-  ]);
 
   const effectivePermissionMode = assistant
     ? resolvePermissionModeForProvider(assistant.provider, assistant.permissionMode)
-    : permissionMode;
+    : resolvedPermissionMode;
 
   const selectPermissionMode = useCallback((nextMode: PermissionMode) => {
     if (assistant) {
@@ -738,17 +721,16 @@ export function useChatProviderState({
     // A new chat that already has its id but no selected session yet records
     // the pick on that session, so it is not reverted once it is selected.
     const target = composerSessionRef.current;
-    const previousComposerMode = permissionModeRef.current;
     // The provider of the session the pick is for, which the restore effect
     // reads once that session is selected.
     const lastModeKey = `permissionMode-last-${target?.provider ?? provider}`;
     const previousLastMode = localStorage.getItem(lastModeKey);
-    setPermissionMode(nextMode);
 
     // Persist per provider as well as per session: a brand-new chat has no
     // session id yet, and the per-provider key keeps the choice sticky when
     // the real id arrives (and for future sessions of this provider).
     if (supportsLastPermissionModeFallback(provider)) localStorage.setItem(lastModeKey, nextMode);
+    setPermissionModeRevision((revision) => revision + 1);
     clearProjectSelectionField(provider, 'permissionMode');
     if (!target) {
       return;
@@ -795,10 +777,9 @@ export function useChatProviderState({
           ? { ...current, permissionMode: previousMode }
           : current
       ));
-      // Set directly too: when the pick and its rollback land in one render,
-      // the restore effect sees no change and would leave the refused mode.
+      // Re-evaluate synchronous resolution after restoring localStorage keys.
       if (isComposerTarget(target.sessionId)) {
-        setPermissionMode((current) => (current === nextMode ? previousComposerMode : current));
+        setPermissionModeRevision((revision) => revision + 1);
       }
     };
     trackSessionSave(
@@ -818,13 +799,13 @@ export function useChatProviderState({
   }, [assistant, clearProjectSelectionField, explicitPermissionChoice, hasExplicitScopeChoice, isComposerTarget, provider, trackSessionSave, permissionScope]);
 
   const cyclePermissionMode = useCallback(() => {
-    const modes = getPermissionModesForProvider(provider);
+    const modes = getPermissionModesForProvider(effectiveProvider);
 
     if (!modes.length) return;
     const currentIndex = modes.indexOf(effectivePermissionMode);
     const nextIndex = (currentIndex + 1) % modes.length;
     selectPermissionMode(modes[nextIndex]);
-  }, [effectivePermissionMode, provider, getPermissionModesForProvider, selectPermissionMode]);
+  }, [effectivePermissionMode, effectiveProvider, getPermissionModesForProvider, selectPermissionMode]);
 
 
   useEffect(() => {
@@ -1052,12 +1033,15 @@ export function useChatProviderState({
   // sessions shows (and sends) what each session actually runs with. What it
   // has not recorded comes from the project's latest session.
   const currentProviderModel = assistant?.model ?? sessionModel ?? projectModel ?? providerModels[provider];
-  const displayedProviderModels = useMemo(() => (
-    projectModel ? { ...providerModels, [provider]: projectModel } : providerModels
-  ), [projectModel, provider, providerModels]);
+  const displayedProviderModels = useMemo(() => {
+    if (assistant) {
+      return { ...providerModels, [assistant.provider]: assistant.model };
+    }
+    return projectModel ? { ...providerModels, [provider]: projectModel } : providerModels;
+  }, [assistant, projectModel, provider, providerModels]);
   const currentProviderEffortOptions = useMemo(() => {
-    return getEffortOptionsForModel(provider, currentProviderModel);
-  }, [currentProviderModel, getEffortOptionsForModel, provider]);
+    return getEffortOptionsForModel(effectiveProvider, currentProviderModel);
+  }, [currentProviderModel, effectiveProvider, getEffortOptionsForModel]);
   const currentProviderEffort = useMemo(() => {
     return reconcileStoredEffort(
       provider,
@@ -1125,8 +1109,8 @@ export function useChatProviderState({
   }, []);
 
   const currentProviderModelOptions = useMemo(
-    () => providerModelCatalog[provider]?.OPTIONS ?? [],
-    [provider, providerModelCatalog],
+    () => providerModelCatalog[effectiveProvider]?.OPTIONS ?? [],
+    [effectiveProvider, providerModelCatalog],
   );
 
   const applyProviderCatalog = useCallback((
@@ -1225,7 +1209,7 @@ export function useChatProviderState({
     if (!applyProviderCatalog(targetProvider, result.models, requestId)) return;
 
     // Removing a native-alias display name leaves the underlying native model and session intact.
-    if (providerCapabilities?.[targetProvider]?.nativeEffortLevelsOnly ?? targetProvider === 'antigravity') return;
+    if (usesNativeEffortLevelsOnly(targetProvider, providerCapabilities)) return;
 
     if (providerModels[targetProvider] === existing.value) {
       setStoredProviderModel(targetProvider, result.models.DEFAULT);
@@ -1240,6 +1224,7 @@ export function useChatProviderState({
     applyProviderCatalog,
     workspacePath,
     provider,
+    providerCapabilities,
     providerModels,
     readModelMutationResponse,
     sessionModel,
@@ -1274,7 +1259,7 @@ export function useChatProviderState({
   }), [createCustomModel, removeCustomModel, setCustomModelsOnly, updateCustomModel]);
 
   return {
-    provider,
+    provider: effectiveProvider,
     setProvider,
     // The empty state reads this record, so it must show the model that is sent.
     providerModels: displayedProviderModels,

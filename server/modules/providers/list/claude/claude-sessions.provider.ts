@@ -1224,7 +1224,6 @@ type ClaudeSessionsProviderOptions = {
 };
 
 export class ClaudeSessionsProvider implements IProviderSessions {
-  readonly usesTranscriptFile = true;
   private readonly getLiveRunStartTime: LiveRunStartTimeProbe;
 
   constructor({ getLiveRunStartTime = getClaudeSDKSessionStartTime }: ClaudeSessionsProviderOptions = {}) {

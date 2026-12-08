@@ -5,20 +5,20 @@ import path from 'node:path';
 import { assistantSession, getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { providerCapabilitiesService, providerModelsService, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
-import { LLM_PROVIDERS } from '@/shared/index.js';
-import type { LLMProvider, SessionSubmission } from '@/shared/types.js';
-
 import {
   AUTOMATION_PERMISSION_MODE_MAP,
   cursor,
   enumField,
+  fields,
   fingerprint,
   invalid,
   isOwnerScopedProvider,
+  LLM_PROVIDERS,
   pageSize,
   readCursor,
   stringField,
-} from '@/shared/utils.js';
+} from '@/shared/index.js';
+import type { LLMProvider, SessionSubmission } from '@/shared/index.js';
 
 import { peekReceipt, runWithReceipt } from './idempotency.js';
 
@@ -133,7 +133,7 @@ export const sessionControlService = {
     const preferences = userPreferencesDb.getPreferences(userId);
     const items = rows.slice(0, limit).map((row) => describe(row.session_id, userId, running, row, preferences));
     const last = rows[limit - 1];
-    return { items, nextToken: rows.length > limit ? cursor(scope, [last.updated_at, last.session_id]) : null };
+    return { items, nextToken: rows.length > limit ? cursor(scope, [last.updated_at ?? last.created_at, last.session_id]) : null };
   },
   async show(userId: number, id: string) {
     visibleSession(id, userId);

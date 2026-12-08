@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { useAuth } from '@/modules/auth';
 import { api, readApiJson } from '@/shared/api';
@@ -29,39 +29,48 @@ export function useSubscriptionUsage() {
   const [errors, setErrors] = useState<Partial<Record<Provider, boolean>>>({});
   // Tracks whether any provider request in the current load or manual refresh is still in flight.
   const [isLoading, setLoading] = useState(true);
-  const generation = useRef(0);
-
-  const request = useCallback(async (refresh: boolean) => {
-    const id = ++generation.current;
-    setLoading(true);
-    setErrors({});
-    if (!refresh) setValues((userKey ? snapshotsByUserId.get(userKey) : undefined) ?? {});
-    function publish(usage: SubscriptionUsage) {
-      if (id !== generation.current) return;
-      if (userKey) {
-        snapshotsByUserId.set(userKey, { ...snapshotsByUserId.get(userKey), [usage.provider]: usage });
-      }
-      setValues(previous => ({ ...previous, [usage.provider]: usage }));
-    }
-    await Promise.all(SUBSCRIPTION_PROVIDERS.map(async provider => {
-      try {
-        const usage = await load(provider, refresh);
-        if (id !== generation.current) return;
-        publish(usage);
-      } catch {
-        if (id === generation.current) setErrors(previous => ({ ...previous, [provider]: true }));
-      }
-    }));
-    if (id === generation.current) setLoading(false);
-  }, [userKey]);
+  // Tracks manual cache-bypass refresh triggers scoped to the active account so effects cancel cleanly.
+  const [refreshRequest, setRefreshRequest] = useState<{ userKey: string | null; count: number }>({
+    userKey,
+    count: 0,
+  });
 
   useEffect(() => {
+    let cancelled = false;
+    const forceRefresh = refreshRequest.userKey === userKey && refreshRequest.count > 0;
     if (!userKey) {
       snapshotsByUserId.clear();
     }
-    void request(false);
-    return () => { generation.current++; };
-  }, [request, userKey]);
+    const run = async () => {
+      setLoading(true);
+      setErrors({});
+      if (!forceRefresh) setValues((userKey ? snapshotsByUserId.get(userKey) : undefined) ?? {});
+      await Promise.all(SUBSCRIPTION_PROVIDERS.map(async provider => {
+        try {
+          const usage = await load(provider, forceRefresh);
+          if (cancelled) return;
+          if (userKey) {
+            snapshotsByUserId.set(userKey, { ...snapshotsByUserId.get(userKey), [usage.provider]: usage });
+          }
+          setValues(previous => ({ ...previous, [usage.provider]: usage }));
+        } catch {
+          if (!cancelled) setErrors(previous => ({ ...previous, [provider]: true }));
+        }
+      }));
+      if (!cancelled) setLoading(false);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshRequest, userKey]);
 
-  return { values, errors, isLoading, refresh: () => request(true) };
+  const refresh = useCallback(() => {
+    setRefreshRequest((previous) => ({
+      userKey,
+      count: previous.userKey === userKey ? previous.count + 1 : 1,
+    }));
+  }, [userKey]);
+
+  return { values, errors, isLoading, refresh };
 }

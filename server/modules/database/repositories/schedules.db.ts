@@ -1,5 +1,7 @@
+import type { Database } from 'better-sqlite3';
+
 import { getConnection } from '@/modules/database/connection.js';
-import type { Schedule, ScheduleRun } from '@/shared/types.js';
+import type { Schedule, ScheduleRun } from '@/shared/index.js';
 
 /** Database initialization installs task/run storage and lifecycle guards for every session deletion path. */
 export const SCHEDULES_SCHEMA = `
@@ -29,6 +31,20 @@ BEGIN
  updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE session_id=NEW.session_id;
 END;
 `;
+
+/**
+ * Applies schedules schema and strips legacy duplicated replies from schedule-linked
+ * submissions so only state/error remain while transcript output stays single-sourced.
+ * Consumed by `init-db.ts` right after `SESSION_CONTROL_SCHEMA`.
+ */
+export function initializeSchedulesSchema(db: Database): void {
+  db.exec(SCHEDULES_SCHEMA);
+  db.exec(`
+    UPDATE session_submissions SET result='[]'
+    WHERE result IS NOT NULL AND result<>'[]'
+      AND id IN (SELECT submission_id FROM schedule_runs WHERE submission_id IS NOT NULL)
+  `);
+}
 
 type TaskRow = {
   id: string;

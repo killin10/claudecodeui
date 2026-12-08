@@ -3,8 +3,13 @@ import type { Request, Response } from 'express';
 
 import { createAutomationAuthMiddleware } from '@/modules/auth/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
-import { createAutomationErrorHandler, createAutomationJsonParser } from '@/shared/index.js';
-import { asyncHandler, fields, stringField } from '@/shared/utils.js';
+import {
+  asyncHandler,
+  createAutomationErrorHandler,
+  createAutomationJsonParser,
+  fields,
+  stringField,
+} from '@/shared/index.js';
 
 import { schedulesService } from './schedules.service.js';
 

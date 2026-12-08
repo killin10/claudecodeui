@@ -767,10 +767,11 @@ export const sessionsService = {
     // through. Index what was written since the session began, so the path is
     // on the row before the row lets go of it. Best effort: the indexer also
     // records the path when it meets the file later.
-    const providerInstance = providerRegistry.resolveProvider(provider);
-    if (providerInstance.sessions.usesTranscriptFile && session.provider_session_id && !session.jsonl_path) {
+    const readsTranscriptFile = provider === 'claude' || provider === 'codex';
+    if (readsTranscriptFile && session.provider_session_id && !session.jsonl_path) {
       try {
-        await providerInstance.sessionSynchronizer.synchronize(new Date(session.created_at));
+        await providerRegistry.resolveProvider(provider).sessionSynchronizer
+          .synchronize(new Date(session.created_at));
       } catch (error) {
         console.warn(`[Sessions] Could not index session ${sessionId} before clearing its context:`, error);
       }

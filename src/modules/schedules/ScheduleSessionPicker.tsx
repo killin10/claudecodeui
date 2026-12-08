@@ -17,7 +17,7 @@ export function ScheduleSessionPicker({
   /** Reports the chosen session (or the resolved initial one) so the form can load its provider's models and modes. */
   onChange?: (session: ScheduleTargetSession | null) => void;
 }) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation('schedules');
   // Read at call time so a new callback identity never restarts the lookups below.
   const onChangeRef = useRef(onChange);
   useEffect(() => {
@@ -151,7 +151,7 @@ export function ScheduleSessionPicker({
         variant="outline"
         size="sm"
         role="combobox"
-        aria-label={t('schedules.session')}
+        aria-label={t('session')}
         aria-expanded={open}
         aria-required="true"
         aria-controls={listId}
@@ -170,7 +170,7 @@ export function ScheduleSessionPicker({
           }
         }}
       >
-        <span className="truncate">{selected?.title || value || t('schedules.chooseSession')}</span>
+        <span className="truncate">{selected?.title || value || t('chooseSession')}</span>
         <ChevronsUpDown className="shrink-0 text-muted-foreground" />
       </Button>
       {open && (
@@ -178,8 +178,8 @@ export function ScheduleSessionPicker({
           <Command shouldFilter={false}>
             <CommandInput
               autoFocus
-              aria-label={t('schedules.searchSessions')}
-              placeholder={t('schedules.searchSessions')}
+              aria-label={t('searchSessions')}
+              placeholder={t('searchSessions')}
               value={search}
               onValueChange={(text) => {
                 setLoading(true);
@@ -190,10 +190,10 @@ export function ScheduleSessionPicker({
             <CommandList id={listId}>
               {loading && (
                 <p role="status" className="p-3 text-xs text-muted-foreground">
-                  {t('schedules.loading')}
+                  {t('loading')}
                 </p>
               )}
-              {!loading && !error && <CommandEmpty>{t('schedules.noSessions')}</CommandEmpty>}
+              {!loading && !error && <CommandEmpty>{t('noSessions')}</CommandEmpty>}
               {page.items.map((session) => (
                 <CommandItem
                   key={session.sessionId}
@@ -225,7 +225,7 @@ export function ScheduleSessionPicker({
                 className="w-full"
                 onClick={() => void more()}
               >
-                {t('schedules.loadMore')}
+                {t('loadMore')}
               </Button>
             )}
           </Command>

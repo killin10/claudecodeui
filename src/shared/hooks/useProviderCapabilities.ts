@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type { LLMProvider, ProviderCapabilities, ProviderCapabilitiesMap } from '@/shared/types';
@@ -27,16 +27,11 @@ function buildForkingProviders(capabilities: ProviderCapabilitiesMap): Set<LLMPr
   return forkable;
 }
 
-/** Returns the already-loaded capability matrix synchronously, or null before the first load finishes. */
-export function getCachedCapabilities(): ProviderCapabilitiesMap | null {
-  return cachedCapabilities;
-}
-
 /**
  * Fetches and caches the backend capability matrix, throwing when the endpoint
  * fails or returns an invalid payload (used by MCP settings to surface load errors).
  */
-export function fetchCapabilitiesStrict(): Promise<ProviderCapabilitiesMap> {
+function fetchCapabilitiesStrict(): Promise<ProviderCapabilitiesMap> {
   if (cachedCapabilities) {
     return Promise.resolve(cachedCapabilities);
   }
@@ -93,58 +88,44 @@ export function useProviderCapabilities(): ProviderCapabilitiesMap | null {
 }
 
 /**
- * Strict variant of `useProviderCapabilities` that exposes loading and error state
- * alongside a retry trigger. Used by MCP settings where failed capability fetches
- * must surface an explicit error banner instead of silently falling back.
+ * Strict variant of `useProviderCapabilities` that exposes fetch errors alongside
+ * the matrix. Used by MCP settings where failed capability fetches must surface
+ * an explicit error banner instead of silently falling back.
  */
 export function useProviderCapabilitiesState(): {
   capabilities: ProviderCapabilitiesMap | null;
-  loading: boolean;
   error: string | null;
-  reload: () => void;
 } {
   // Hydrates synchronously from the module cache when already loaded.
   const [capabilities, setCapabilities] = useState<ProviderCapabilitiesMap | null>(cachedCapabilities);
-  // Tracks in-flight fetch state so callers can disable capability-gated controls until resolved.
-  const [loading, setLoading] = useState(cachedCapabilities === null);
-  // Captures the last capability fetch failure for explicit retry UI.
+  // Captures the last capability fetch failure so MCP settings can surface an explicit error banner.
   const [error, setError] = useState<string | null>(null);
-  // Incrementing counter forces a fresh strict fetch when the user retries.
-  const [attempt, setAttempt] = useState(0);
-
-  const reload = useCallback(() => {
-    setAttempt((value) => value + 1);
-  }, []);
 
   useEffect(() => {
     if (cachedCapabilities) {
       setCapabilities(cachedCapabilities);
-      setLoading(false);
       setError(null);
       return;
     }
     let cancelled = false;
-    setLoading(true);
-    setError(null);
     void fetchCapabilitiesStrict()
       .then((loaded) => {
         if (!cancelled) {
           setCapabilities(loaded);
-          setLoading(false);
+          setError(null);
         }
       })
       .catch((failure: unknown) => {
         if (!cancelled) {
           setError(failure instanceof Error ? failure.message : 'Failed to load provider capabilities');
-          setLoading(false);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [attempt]);
+  }, []);
 
-  return { capabilities, loading, error, reload };
+  return { capabilities, error };
 }
 
 /**

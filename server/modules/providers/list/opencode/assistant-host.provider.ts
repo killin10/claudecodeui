@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 import type { OpenCodeClient } from '@opencode/client';
 
 import {
@@ -8,6 +10,7 @@ import {
 import { readObjectRecord } from '@/shared/utils.js';
 
 import { parseOpenCodeJsonc } from './opencode-config.js';
+import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 /** OpenCode launches a private host for each assistant run. Task reporting is bound to the execution session. */
 export function assistantHostConfig(binding: { task: string; capability: string }) {
@@ -77,5 +80,23 @@ export async function prepareAssistantHost(
   const available = new Set(Array.isArray(tools) ? tools.map(tool => readObjectRecord(tool)?.name) : []);
   if (!required.every(name => available.has(name))) {
     throw new Error(strings.toolsOffline);
+  }
+}
+
+/** Relocates a native OpenCode assistant session to a new workspace directory. Used by `assistant-directory.service.ts`. */
+export async function relocateOpenCodeAssistantThread(thread: string, directory: string): Promise<boolean> {
+  const signal = AbortSignal.timeout(15_000);
+  const { server, client } = await acquireSharedOpenCodeServer(signal);
+  try {
+    await client.session.move({ sessionID: thread, directory }, { signal });
+    // move acknowledges the inbox item before the native project location is committed.
+    while (!signal.aborted) {
+      const session = await client.session.get({ sessionID: thread }, { signal });
+      if (session.location.directory === directory) return true;
+      await delay(150, undefined, { signal });
+    }
+    return false;
+  } finally {
+    server.close();
   }
 }

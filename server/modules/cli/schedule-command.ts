@@ -1,6 +1,4 @@
-import type { SessionCliOptions } from '@/shared/index.js';
-
-import type { CliCommandDefinition, CliCommandFamily } from './cli-command-framework.js';
+import type { CliCommandDefinition, CliCommandFamily, SessionCliOptions } from './cli-command-framework.js';
 import { kebabToCamelCase, MESSAGE_SOURCE_OPTIONS } from './cli-command-framework.js';
 
 const DEFINITION = [
@@ -91,7 +89,7 @@ async function buildScheduleInput(
   return input;
 }
 
-// Consumed by session-command.ts to register the `cloudcli schedule` command family.
+// Consumed by session-cli.ts to register the `cloudcli schedule` command family.
 export const SCHEDULE_COMMAND_FAMILY: CliCommandFamily = {
   commands: SCHEDULE_COMMANDS,
   booleans: ['stdin', 'paused', 'inherit-model', 'inherit-permission-mode'],

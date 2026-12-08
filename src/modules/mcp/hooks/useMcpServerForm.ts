@@ -60,6 +60,41 @@ const DEFAULT_MCP_FORM: McpFormState = {
   jsonInput: '',
 };
 
+const getAvailableTransports = (
+  scope: McpScope,
+  capabilities: McpCapabilitiesByProvider,
+): McpTransport[] => {
+  const transports = new Set<McpTransport>();
+  MCP_PROVIDERS.forEach((provider) => {
+    const providerCapabilities = capabilities[provider];
+    if (providerCapabilities?.scopes.includes(scope)) {
+      providerCapabilities.transports.forEach((transport) => transports.add(transport));
+    }
+  });
+  return (['stdio', 'http', 'sse'] as McpTransport[]).filter((transport) => transports.has(transport));
+};
+
+const extractJsonTransport = (value: string): McpTransport | null => {
+  if (!value.trim()) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const record = parsed as { type?: unknown; transport?: unknown };
+    const raw = typeof record.transport === 'string' && record.transport.trim()
+      ? record.transport.trim()
+      : typeof record.type === 'string' && record.type.trim()
+        ? record.type.trim()
+        : undefined;
+    return isMcpTransport(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+};
+
 const providersAccepting = (
   scope: McpScope,
   transport: McpTransport,
@@ -72,18 +107,22 @@ const createBlankForm = (
   scope: McpScope,
   workspacePath: string,
   capabilities: McpCapabilitiesByProvider,
-): McpFormState => ({
-  ...DEFAULT_MCP_FORM,
-  scope,
-  workspacePath: scope === 'user' ? '' : workspacePath,
-  // A new server goes to every provider that can take it; the user unticks the rest.
-  providers: providersAccepting(scope, DEFAULT_MCP_FORM.transport, capabilities),
-  args: [],
-  env: {},
-  headers: {},
-  envVars: [],
-  envHttpHeaders: {},
-});
+): McpFormState => {
+  const transport = getAvailableTransports(scope, capabilities)[0] ?? DEFAULT_MCP_FORM.transport;
+  return {
+    ...DEFAULT_MCP_FORM,
+    scope,
+    workspacePath: scope === 'user' ? '' : workspacePath,
+    transport,
+    // A new server goes to every provider that can take it; the user unticks the rest.
+    providers: providersAccepting(scope, transport, capabilities),
+    args: [],
+    env: {},
+    headers: {},
+    envVars: [],
+    envHttpHeaders: {},
+  };
+};
 
 const createFormStateFromServer = (server: AggregatedMcpServer): McpFormState => ({
   ...DEFAULT_MCP_FORM,
@@ -127,8 +166,6 @@ export function useMcpServerForm({
   const [formData, setFormData] = useState<McpFormState>(initialForm);
   // Raw textarea text, so blank lines and half-typed KEY=value entries survive while editing.
   const [multilineText, setMultilineText] = useState<MultilineFieldText>(() => createMultilineTextFromForm(initialForm()));
-  // Live validation message for the pasted JSON, cleared as soon as the JSON parses.
-  const [jsonValidationError, setJsonValidationError] = useState('');
   // Disables the submit button while the save request is in flight.
   const [isSubmitting, setIsSubmitting] = useState(false);
   // The save request's error, shown inside the modal so the user can fix the form and retry.
@@ -140,25 +177,56 @@ export function useMcpServerForm({
 
   // Every transport some provider can speak within this scope; picking one a
   // provider lacks unticks that provider rather than hiding the transport.
-  const availableTransports = useMemo<McpTransport[]>(() => {
-    const transports = new Set<McpTransport>();
-    MCP_PROVIDERS.forEach((provider) => {
-      const providerCapabilities = capabilities[provider];
-      if (providerCapabilities?.scopes.includes(formData.scope)) {
-        providerCapabilities.transports.forEach((transport) => transports.add(transport));
+  const availableTransports = useMemo<McpTransport[]>(
+    () => getAvailableTransports(formData.scope, capabilities),
+    [capabilities, formData.scope],
+  );
+
+  // In JSON mode, provider availability and rejections follow the transport declared in the pasted payload.
+  const effectiveTransport = useMemo<McpTransport>(
+    () => (formData.importMode === 'json' ? (extractJsonTransport(formData.jsonInput) ?? formData.transport) : formData.transport),
+    [formData.importMode, formData.jsonInput, formData.transport],
+  );
+
+  const jsonValidationError = useMemo(() => {
+    if (formData.importMode !== 'json' || !formData.jsonInput.trim()) {
+      return '';
+    }
+
+    try {
+      const parsed = JSON.parse(formData.jsonInput) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return t('mcpForm.validation.invalidJson');
       }
-    });
-    return (['stdio', 'http', 'sse'] as McpTransport[]).filter((transport) => transports.has(transport));
-  }, [capabilities, formData.scope]);
+      const record = parsed as { type?: unknown; transport?: unknown; command?: unknown; url?: unknown };
+      const transportInput = (typeof record.transport === 'string' && record.transport.trim())
+        || (typeof record.type === 'string' && record.type.trim());
+      if (!isMcpTransport(transportInput)) {
+        return t('mcpForm.validation.missingType');
+      }
+      if (!availableTransports.includes(transportInput)) {
+        return t('mcpForm.validation.unsupportedTransport', { transport: transportInput });
+      }
+      if (transportInput === 'stdio' && !(typeof record.command === 'string' && record.command.trim())) {
+        return t('mcpForm.validation.stdioRequiresCommand');
+      }
+      if ((transportInput === 'http' || transportInput === 'sse') && !(typeof record.url === 'string' && record.url.trim())) {
+        return t('mcpForm.validation.httpRequiresUrl', { type: transportInput });
+      }
+      return '';
+    } catch {
+      return t('mcpForm.validation.invalidJson');
+    }
+  }, [availableTransports, formData.importMode, formData.jsonInput, t]);
 
   const providerOptions = useMemo(() => (
     MCP_PROVIDERS.map((provider) => ({
       provider,
       name: MCP_PROVIDER_NAMES[provider],
       selected: formData.providers.includes(provider),
-      rejection: getProviderRejection(provider, formData.scope, formData.transport, capabilities),
+      rejection: getProviderRejection(provider, formData.scope, effectiveTransport, capabilities),
     }))
-  ), [capabilities, formData.providers, formData.scope, formData.transport]);
+  ), [capabilities, effectiveTransport, formData.providers, formData.scope]);
 
   const supportedFields = useMemo(
     () => getSupportedFields(formData.providers, capabilities),
@@ -166,22 +234,45 @@ export function useMcpServerForm({
   );
 
   const describeRejection = (rejection: McpProviderRejection): string =>
-    formatProviderRejection(t, rejection, formData.scope, formData.transport);
+    formatProviderRejection(t, rejection, formData.scope, effectiveTransport);
 
   const updateForm = <K extends keyof McpFormState>(key: K, value: McpFormState[K]) => {
-    setFormData((prev) => ({ ...prev, [key]: value }));
+    setFormData((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === 'importMode') {
+        const nextTransport = value === 'json'
+          ? (extractJsonTransport(prev.jsonInput) ?? prev.transport)
+          : prev.transport;
+        next.providers = prev.providers.filter(
+          (provider) => getProviderRejection(provider, prev.scope, nextTransport, capabilities) === null,
+        );
+      }
+      return next;
+    });
   };
 
   const updateScope = (scope: McpScope) => {
     if (!scopeOptions.includes(scope)) {
       return;
     }
-    setFormData((prev) => ({
-      ...prev,
-      scope,
-      workspacePath: scope === 'user' ? '' : workspacePath,
-      providers: prev.providers.filter((provider) => getProviderRejection(provider, scope, prev.transport, capabilities) === null),
-    }));
+    const nextTransports = getAvailableTransports(scope, capabilities);
+    setFormData((prev) => {
+      const nextTransport = nextTransports.includes(prev.transport)
+        ? prev.transport
+        : (nextTransports[0] ?? prev.transport);
+      const nextEffectiveTransport = prev.importMode === 'json'
+        ? (extractJsonTransport(prev.jsonInput) ?? nextTransport)
+        : nextTransport;
+      return {
+        ...prev,
+        scope,
+        workspacePath: scope === 'user' ? '' : workspacePath,
+        transport: nextTransport,
+        providers: prev.providers.filter(
+          (provider) => getProviderRejection(provider, scope, nextEffectiveTransport, capabilities) === null,
+        ),
+      };
+    });
   };
 
   const updateTransport = (transport: McpTransport) => {
@@ -200,41 +291,25 @@ export function useMcpServerForm({
       if (prev.providers.includes(provider)) {
         return { ...prev, providers: prev.providers.filter((entry) => entry !== provider) };
       }
-      if (getProviderRejection(provider, prev.scope, prev.transport, capabilities)) {
+      const prevEffectiveTransport = prev.importMode === 'json'
+        ? (extractJsonTransport(prev.jsonInput) ?? prev.transport)
+        : prev.transport;
+      if (getProviderRejection(provider, prev.scope, prevEffectiveTransport, capabilities)) {
         return prev;
       }
       return { ...prev, providers: MCP_PROVIDERS.filter((entry) => entry === provider || prev.providers.includes(entry)) };
     });
   };
 
-  const validateJsonInput = (value: string) => {
-    if (!value.trim()) {
-      setJsonValidationError('');
-      return;
-    }
-
-    try {
-      const parsed = JSON.parse(value) as { type?: unknown; transport?: unknown; command?: unknown; url?: unknown };
-      const transportInput = parsed.transport || parsed.type;
-      if (!isMcpTransport(transportInput)) {
-        setJsonValidationError(t('mcpForm.validation.missingType'));
-      } else if (!availableTransports.includes(transportInput)) {
-        setJsonValidationError(t('mcpForm.validation.unsupportedTransport', { transport: transportInput }));
-      } else if (transportInput === 'stdio' && !parsed.command) {
-        setJsonValidationError(t('mcpForm.validation.stdioRequiresCommand'));
-      } else if ((transportInput === 'http' || transportInput === 'sse') && !parsed.url) {
-        setJsonValidationError(t('mcpForm.validation.httpRequiresUrl', { type: transportInput }));
-      } else {
-        setJsonValidationError('');
-      }
-    } catch {
-      setJsonValidationError(t('mcpForm.validation.invalidJson'));
-    }
-  };
-
   const updateJsonInput = (value: string) => {
-    setFormData((prev) => ({ ...prev, jsonInput: value }));
-    validateJsonInput(value);
+    const jsonTransport = extractJsonTransport(value);
+    setFormData((prev) => ({
+      ...prev,
+      jsonInput: value,
+      providers: jsonTransport
+        ? prev.providers.filter((provider) => getProviderRejection(provider, prev.scope, jsonTransport, capabilities) === null)
+        : prev.providers,
+    }));
   };
 
   const updateMultilineText = <K extends keyof MultilineFieldText>(key: K, value: MultilineFieldText[K]) => {
@@ -258,6 +333,10 @@ export function useMcpServerForm({
       return false;
     }
 
+    if (formData.providers.some((provider) => getProviderRejection(provider, formData.scope, effectiveTransport, capabilities) !== null)) {
+      return false;
+    }
+
     if (formData.importMode === 'json') {
       return Boolean(formData.jsonInput.trim()) && !jsonValidationError;
     }
@@ -267,7 +346,7 @@ export function useMcpServerForm({
     }
 
     return Boolean(formData.url.trim());
-  }, [formData, jsonValidationError]);
+  }, [capabilities, effectiveTransport, formData, jsonValidationError]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

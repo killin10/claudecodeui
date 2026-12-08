@@ -1,12 +1,10 @@
-import { providerRegistry } from '@/modules/providers/provider.registry.js';
-
-function resolveAssistantLifecycle(provider: string) {
-  try {
-    return providerRegistry.resolveProvider(provider).assistantLifecycle;
-  } catch {
-    return undefined;
-  }
-}
+import { relocateCodexAssistantThread } from '@/modules/providers/list/codex/codex-assistant.provider.js';
+import { relocateOpenCodeAssistantThread } from '@/modules/providers/list/opencode/assistant-host.provider.js';
+import { maintainOpenCodeBackgroundHost } from '@/modules/providers/list/opencode/opencode-server.provider.js';
+import {
+  cancelAssistantAutomations,
+  openCodeHistoryExists,
+} from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 
 /** Reports whether a provider's native history is still present when an external store can be pruned. Used by Personal Agent. */
 export function isProviderNativeHistoryAvailable(
@@ -14,8 +12,8 @@ export function isProviderNativeHistoryAvailable(
   providerSessionId: string | null | undefined,
 ): boolean {
   if (!providerSessionId) return true;
-  const check = resolveAssistantLifecycle(provider)?.isNativeHistoryAvailable;
-  return check ? check(providerSessionId) : true;
+  if (provider === 'opencode') return openCodeHistoryExists(providerSessionId);
+  return true;
 }
 
 /** Cancels provider-managed background automations owned by an assistant session. Used by Personal Agent task deletion. */
@@ -24,12 +22,24 @@ export async function cancelProviderAssistantAutomations(
   providerSessionId: string | null | undefined,
 ): Promise<void> {
   if (!providerSessionId) return;
-  await resolveAssistantLifecycle(provider)?.cancelAutomations?.(providerSessionId);
+  if (provider === 'opencode') {
+    await cancelAssistantAutomations(providerSessionId);
+  }
 }
 
 /** The assistant migrator retains a native binding only after the executor confirms its new location. Used by Personal Agent. */
 export async function relocateAssistantThread(provider: string, thread: string, directory: string): Promise<boolean> {
   if (!thread) return true;
-  const relocate = resolveAssistantLifecycle(provider)?.relocateThread;
-  return relocate ? relocate(thread, directory) : false;
+  if (provider === 'codex') return relocateCodexAssistantThread(thread, directory);
+  if (provider === 'opencode') return relocateOpenCodeAssistantThread(thread, directory);
+  return false;
+}
+
+/**
+ * Keeps provider-managed background hosts alive for providers with active
+ * tool-reporting assistant tasks, and tears them down on shutdown.
+ * Used by Personal Agent's background worker via `providers/index.ts`.
+ */
+export function maintainAssistantBackgroundHosts(activeProviders: ReadonlySet<string>, forceStop = false): void {
+  maintainOpenCodeBackgroundHost(!forceStop && activeProviders.has('opencode'), forceStop);
 }

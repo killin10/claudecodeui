@@ -1,6 +1,6 @@
 import { sessionControlDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import type { NormalizedMessage, SessionSubmission } from '@/shared/types.js';
+import type { NormalizedMessage, SessionSubmission } from '@/shared/index.js';
 
 const ACTIVE: SessionSubmission['state'][] = ['running', 'waiting-for-input'];
 
@@ -90,8 +90,14 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
   }
   return {
     observe,
-    cancel() { transitionSubmission(row, ACTIVE, 'cancelled', messages); },
-    fail(error: string) { transitionSubmission(row, ACTIVE, 'failed', messages, error); },
+    cancel() {
+      terminal = true;
+      transitionSubmission(row, ACTIVE, 'cancelled', messages);
+    },
+    fail(error: string) {
+      terminal = true;
+      transitionSubmission(row, ACTIVE, 'failed', messages, error);
+    },
     finish(result: {
       started: boolean;
       error: string | null;

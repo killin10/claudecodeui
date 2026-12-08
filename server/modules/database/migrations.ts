@@ -478,6 +478,19 @@ const addSessionEffortColumn = (db: Database): void => {
 };
 
 /**
+ * Adds the `permission_mode` column that records a session's permission mode.
+ *
+ * Existing rows stay NULL; the composer then falls back to the mode it kept in
+ * browser storage for that session before this column existed.
+ */
+const addSessionPermissionModeColumn = (db: Database): void => {
+  const sessionsTableInfo = getTableInfo(db, 'sessions');
+  const columnNames = sessionsTableInfo.map((column) => column.name);
+
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'permission_mode', 'TEXT');
+};
+
+/**
  * Adds the reasoning-effort metadata columns to the custom-model library.
  *
  * Existing rows stay NULL on purpose: no effort levels were ever declared for
@@ -554,10 +567,10 @@ const addSessionRestartFields = (db: Database): void => {
 
 // Move the former one-to-one settings row into the session atomically.
 const mergeSessionRuntimeSettings = (db: Database): void => {
+  if (!tableExists(db, 'session_runtime_settings')) return;
   db.transaction(() => {
     const columns = getTableInfo(db, 'sessions').map(column => column.name);
     addColumnToTableIfNotExists(db, 'sessions', columns, 'permission_mode', 'TEXT');
-    if (!tableExists(db, 'session_runtime_settings')) return;
     db.exec(`
       UPDATE sessions SET permission_mode = (
         SELECT permission_mode FROM session_runtime_settings WHERE session_id = sessions.session_id
@@ -614,9 +627,10 @@ export const runMigrations = (db: Database) => {
     addProviderSessionIdMapping(db);
     addSessionModelColumn(db);
     addSessionEffortColumn(db);
+    mergeSessionRuntimeSettings(db);
+    addSessionPermissionModeColumn(db);
     addForkedFromSessionIdColumn(db);
     addSessionRestartFields(db);
-    mergeSessionRuntimeSettings(db);
     // Create after legacy session-table repairs so the foreign key names the canonical app id.
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);
     ensureProjectsForSessionPaths(db);
@@ -641,15 +655,6 @@ export const runMigrations = (db: Database) => {
     if (tableExists(db, 'workspace_original_paths')) {
       console.log('Running migration: Dropping legacy workspace_original_paths table');
       db.exec('DROP TABLE workspace_original_paths');
-    }
-
-    // Schedule runs keep only their state and failure reason; the output lives in the transcript.
-    if (tableExists(db, 'schedule_runs') && tableExists(db, 'session_submissions')) {
-      db.exec(`
-        UPDATE session_submissions SET result='[]'
-        WHERE result IS NOT NULL AND result<>'[]'
-          AND id IN (SELECT submission_id FROM schedule_runs WHERE submission_id IS NOT NULL)
-      `);
     }
 
     db.exec(LAST_SCANNED_AT_SQL);

@@ -478,9 +478,17 @@ function ChatInterface({
   // The empty state picks for any provider, the composer for its own. Either
   // pick also replaces the model a new chat takes from its project.
   const pickProviderModel = useCallback((targetProvider: LLMProvider, model: string) => {
+    if (hostExecution) {
+      hostExecution.updateDefaults({ model });
+      return;
+    }
     selectProviderModel(targetProvider, model)
       .catch((error) => console.error('Error changing the model:', error));
-  }, [selectProviderModel]);
+  }, [hostExecution, selectProviderModel]);
+  const handleSetProvider = useCallback((nextProvider: LLMProvider) => {
+    if (hostExecution) return;
+    setProvider(nextProvider);
+  }, [hostExecution, setProvider]);
   const handleSelectComposerModel = useCallback((model: string) => {
     if (hostExecution) return hostExecution.updateDefaults({ model });
     pickProviderModel(provider, model);
@@ -568,11 +576,11 @@ function ChatInterface({
               isLoadingSessionMessages={isLoadingSessionMessages}
               isProcessing={isProcessing}
               hasActivityIndicator={hasActivityIndicator}
-              chatMessages={chatMessages.length ? chatMessages : timeline}
+              chatMessages={chatMessages}
               selectedSession={selectedSession}
               currentSessionId={currentSessionId}
               provider={provider}
-              setProvider={setProvider}
+              setProvider={handleSetProvider}
               textareaRef={textareaRef}
               providerModels={providerModels}
               setProviderModel={pickProviderModel}

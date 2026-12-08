@@ -2,7 +2,7 @@ import { getConnection } from "@/modules/database/connection.js";
 import { runMigrations } from "@/modules/database/migrations.js";
 import { INIT_SCHEMA_SQL } from "@/modules/database/schema.js";
 
-import { SCHEDULES_SCHEMA } from './repositories/schedules.db.js';
+import { initializeSchedulesSchema } from './repositories/schedules.db.js';
 import { initializePersonalAgent } from './repositories/personal-agent.db.js';
 import { SESSION_CONTROL_SCHEMA } from './repositories/session-control.db.js';
 
@@ -14,7 +14,7 @@ export const initializeDatabase = async () => {
         console.log('Database schema applied');
         runMigrations(db);
         db.exec(SESSION_CONTROL_SCHEMA);
-        db.exec(SCHEDULES_SCHEMA);
+        initializeSchedulesSchema(db);
         initializePersonalAgent(db);
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

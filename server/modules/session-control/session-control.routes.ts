@@ -2,8 +2,14 @@ import express from 'express';
 import type { Request, Response } from 'express';
 
 import { createAutomationAuthMiddleware } from '@/modules/auth/index.js';
-import { createAutomationErrorHandler, createAutomationJsonParser } from '@/shared/index.js';
-import { asyncHandler, fields, invalid, stringField } from '@/shared/utils.js';
+import {
+  asyncHandler,
+  createAutomationErrorHandler,
+  createAutomationJsonParser,
+  fields,
+  invalid,
+  stringField,
+} from '@/shared/index.js';
 
 import { sessionControlService } from './session-control.service.js';
 import type { createSubmissionDispatcher } from './session-submissions.service.js';

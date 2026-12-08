@@ -3,8 +3,6 @@ import { useEffect, useState } from 'react';
 import { api } from '@/shared/api';
 import type { LLMProvider } from '@/shared/types';
 
-export { resolveOpenCodeSessionMode } from '@/modules/chat/utils/providerPermissionPolicy';
-
 type FetchedAgentState = {
   sessionId: string;
   agent: string | null;

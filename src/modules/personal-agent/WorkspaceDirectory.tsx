@@ -10,7 +10,11 @@ import { Button, Input } from '@/shared/ui';
 type Location = { displayDirectory: string; directory: string; target: string; error: string };
 type Preview = { sources: string[]; source: string; target: string; files: string[]; conflicts: string[] };
 
-const isAssistantSettingsEvent = (event: ServerEvent) => event.kind === 'assistant_settings_changed';
+const handleAssistantSettingsEvent = (event: ServerEvent, triggerRefresh: () => void) => {
+  if (event.kind === 'assistant_settings_changed') {
+    triggerRefresh();
+  }
+};
 
 function PathText({ path }: { path: string }) {
   return (
@@ -91,7 +95,7 @@ export function WorkspaceDirectory() {
   useRealtimePolling({
     enabled: true,
     onRefresh: refresh,
-    shouldRefreshOnEvent: isAssistantSettingsEvent,
+    onEvent: handleAssistantSettingsEvent,
     connectedPollMs: 0,
     disconnectedPollMs: pending ? 5_000 : 0,
     refreshOnFocus: false,

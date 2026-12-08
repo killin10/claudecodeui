@@ -171,7 +171,7 @@ function SessionOptionsContent({
           items={[
             {
               key: 'schedule',
-              label: t('common:schedules.create'),
+              label: t('schedules:create'),
               icon: Clock,
               onSelect: onSchedule,
             },

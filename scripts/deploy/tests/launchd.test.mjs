@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { initialize, LABEL, paths } from '../layout.mjs';
-import { checkHttp, databaseState, ensurePortFree } from '../service-health.mjs';
+import { checkHttp, databaseState, ensurePortFree } from '../managed-service.mjs';
 import {
   assertOutsideService,
   createLaunchdAdapter,

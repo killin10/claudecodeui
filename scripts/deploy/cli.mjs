@@ -9,7 +9,7 @@ import {
   jobStatus,
   removeService,
 } from './service-manager.mjs';
-import { localUrl } from './service-health.mjs';
+import { localUrl } from './managed-service.mjs';
 import { activate } from './activation.mjs';
 
 const commands = ['status', 'start', 'stop', 'restart', 'enable', 'disable', 'logs', 'releases', 'rollback', 'uninstall'];

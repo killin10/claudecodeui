@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 
 import { test } from 'vitest';
 
-import type { McpCapabilitiesByProvider } from '@/shared/types';
+import type { McpCapabilitiesByProvider, McpFormState } from '@/shared/types';
 import { createMcpPayloadFromForm, getProviderRejection, getSupportedFields } from '@/modules/mcp/utils/mcpFormatting';
-import type { McpFormState } from '@/shared/types';
 
 // Mirrors the backend capability matrix the page loads from /api/providers/capabilities.
 const capabilities: McpCapabilitiesByProvider = {

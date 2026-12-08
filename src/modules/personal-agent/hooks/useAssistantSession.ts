@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
@@ -147,5 +147,5 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     };
   }, [open, retry, subscribe]);
 
-  return { ...binding, retry };
+  return useMemo(() => ({ ...binding, retry }), [binding, retry]);
 }

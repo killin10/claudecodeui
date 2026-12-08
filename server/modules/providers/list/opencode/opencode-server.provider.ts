@@ -119,7 +119,7 @@ type SharedHostEntry = {
 
 const sharedHosts = new Map<string, SharedHostEntry>();
 let backgroundHostController: AbortController | undefined;
-let backgroundHostServer: ReturnType<typeof spawnTurnServer>['server'] | undefined;
+let backgroundHostLease: { close: () => void; closed: Promise<void> } | undefined;
 let backgroundHostLastNeeded = 0;
 let backgroundHostRetryAt = 0;
 
@@ -151,30 +151,36 @@ function disposeSharedHost(entry: SharedHostEntry) {
   entry.server?.close();
 }
 
+function releaseBackgroundHost(forceDispose = false): void {
+  backgroundHostController?.abort();
+  backgroundHostController = undefined;
+  backgroundHostLease?.close();
+  backgroundHostLease = undefined;
+  if (forceDispose) {
+    for (const entry of sharedHosts.values()) {
+      if (entry.refs === 0) disposeSharedHost(entry);
+    }
+  }
+}
+
 process.once('exit', () => {
+  releaseBackgroundHost();
   for (const entry of sharedHosts.values()) {
     disposeSharedHost(entry);
   }
-  backgroundHostController?.abort();
-  backgroundHostController = undefined;
-  backgroundHostServer?.close();
-  backgroundHostServer = undefined;
 });
 
 /**
- * Keeps native OpenCode automations dispatchable after the last foreground host exits.
- * Guarantees child cleanup on both graceful shutdown and non-graceful process exit.
- * Used by Personal Agent's background worker via `providers/index.ts`.
+ * Keeps native OpenCode automations dispatchable after the last foreground host exits
+ * by holding a lease on the pooled shared OpenCode host.
+ * Used by `assistant-directory.service.ts` for Personal Agent's background worker.
  */
 export function maintainOpenCodeBackgroundHost(needed: boolean, shutdown = false): void {
   const now = Date.now();
   if (!needed) {
     // A tool receipt can close the last task while its native turn is still unwinding.
     if (shutdown || now - backgroundHostLastNeeded > 60_000) {
-      backgroundHostController?.abort();
-      backgroundHostController = undefined;
-      backgroundHostServer?.close();
-      backgroundHostServer = undefined;
+      releaseBackgroundHost(shutdown);
     }
     return;
   }
@@ -182,13 +188,13 @@ export function maintainOpenCodeBackgroundHost(needed: boolean, shutdown = false
   if ((backgroundHostController && !backgroundHostController.signal.aborted) || now < backgroundHostRetryAt) return;
   const controller = new AbortController();
   backgroundHostController = controller;
-  void startOpenCodeServer(controller.signal)
+  void acquireSharedOpenCodeServer(controller.signal)
     .then(({ server }) => {
       if (controller.signal.aborted) {
         server.close();
         return;
       }
-      backgroundHostServer = server;
+      backgroundHostLease = server;
       return server.closed;
     })
     .catch(error => {
@@ -200,7 +206,7 @@ export function maintainOpenCodeBackgroundHost(needed: boolean, shutdown = false
     .finally(() => {
       if (backgroundHostController === controller) {
         backgroundHostController = undefined;
-        backgroundHostServer = undefined;
+        backgroundHostLease = undefined;
       }
       if (!controller.signal.aborted) backgroundHostRetryAt = Date.now() + 3000;
     });

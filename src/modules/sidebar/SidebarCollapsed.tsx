@@ -50,8 +50,8 @@ export default function SidebarCollapsed({
       )}
 
       <ScheduleLink
-        title={t('common:schedules.title')}
-        aria-label={t('common:schedules.title')}
+        title={t('schedules:title')}
+        aria-label={t('schedules:title')}
         className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-accent"
       >
         <Clock className="h-4 w-4" />

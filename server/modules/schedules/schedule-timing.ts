@@ -1,7 +1,7 @@
 import { CronExpressionParser } from 'cron-parser';
 
-import type { ScheduleDefinition } from '@/shared/types.js';
-import { AUTOMATION_PERMISSION_MODES, enumField, fields, invalid, stringField } from '@/shared/utils.js';
+import { AUTOMATION_PERMISSION_MODES, enumField, fields, invalid, stringField } from '@/shared/index.js';
+import type { ScheduleDefinition } from '@/shared/index.js';
 
 function zone(value: unknown): string {
   const timezone = stringField(value, 'timezone', true)!;

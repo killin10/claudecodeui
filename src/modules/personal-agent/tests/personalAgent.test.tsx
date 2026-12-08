@@ -61,6 +61,12 @@ vi.mock('@/shared/context/WebSocketContext', () => ({
   }),
 }));
 
+const openFileInEditorSpy = vi.hoisted(() => vi.fn());
+
+vi.mock('@/modules/command-palette', () => ({
+  usePaletteOps: () => ({ openFileInEditor: openFileInEditorSpy }),
+}));
+
 vi.mock('@/modules/chat', async () => {
   const { createContext } = await import('react');
   return {
@@ -90,6 +96,7 @@ describe('personal-agent UI', () => {
     personalAgentApi.models.mockReset();
     personalAgentApi.openSession.mockReset();
     personalAgentApi.events.mockReset();
+    openFileInEditorSpy.mockReset();
     wsListeners.clear();
   });
 
@@ -337,10 +344,96 @@ describe('personal-agent UI', () => {
     });
     assert.equal(capturedExtension?.pendingComposerTransform?.id, '77');
 
+    assert.equal(capturedExtension?.execution?.displayTitle, 'assistant:title');
     act(() => {
       capturedExtension?.onComposerTransformApplied?.('77');
     });
     await waitFor(() => assert.equal(capturedHash, '#assistant-event-77'));
     assert.equal(capturedExtension?.pendingComposerTransform, null);
+  });
+
+  it('AssistantTaskEventCard scrolls into view when its hash anchor matches', async () => {
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const activeEvent: AgentTaskEvent = {
+        id: 12,
+        task: 'task-1',
+        title: 'Weekly Report',
+        kind: 'delivery',
+        body: 'Draft is ready.',
+        time: 1000,
+        run: 'run-1',
+        artifacts: [],
+      };
+      render(
+        <MemoryRouter initialEntries={['/assistant#assistant-event-12']}>
+          <AssistantTaskEventCard event={activeEvent} onReply={() => {}} />
+        </MemoryRouter>,
+      );
+      await waitFor(() => assert.equal(scrollIntoView.mock.calls.length, 1));
+      assert.deepEqual(scrollIntoView.mock.calls[0], [{ block: 'center' }]);
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  it('AssistantPage opens assistantOutputPath in editor when ready and clears location state', async () => {
+    personalAgentApi.events.mockResolvedValue(new Response(JSON.stringify([])));
+    let currentState: unknown = 'initial';
+    function StateProbe({ onState }: { onState: (state: unknown) => void }) {
+      const location = useLocation();
+      useEffect(() => {
+        onState(location.state);
+      }, [location.state, onState]);
+      return null;
+    }
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/assistant', state: { assistantOutputPath: '/tmp/report.md' } }]}>
+        <AssistantPage
+          sessionState={{
+            hasSession: true,
+            ready: true,
+            error: '',
+            execution: {
+              provider: 'codex',
+              model: 'gpt-5',
+              effort: '',
+              permissionMode: 'default',
+              updateDefaults: () => {},
+            },
+            retry: () => {},
+          }}
+        >
+          <StateProbe onState={(state) => { currentState = state; }} />
+        </AssistantPage>
+      </MemoryRouter>,
+    );
+    await waitFor(() => assert.deepEqual(openFileInEditorSpy.mock.calls, [['/tmp/report.md']]));
+    await waitFor(() => assert.equal(currentState, null));
+  });
+
+  it('useAssistantSession returns a memoized object reference across unrelated re-renders', async () => {
+    personalAgentApi.openSession.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          sessionId: 'assistant-1',
+          initialTitle: 'Personal Assistant',
+          execution: { provider: 'codex', model: 'gpt-5', effort: 'high', permissionMode: 'default' },
+          details: {
+            project: { projectId: 'proj-a', displayName: 'Assistant', fullPath: '/assistant' },
+            summary: 'Personal Assistant',
+            createdAt: null,
+            lastActivity: null,
+          },
+        }),
+      ),
+    );
+    const { result, rerender } = renderHook(() => useAssistantSession(true, wsSubscribe));
+    await waitFor(() => assert.equal(result.current.ready, true));
+    const firstReference = result.current;
+    rerender();
+    assert.equal(result.current, firstReference);
   });
 });

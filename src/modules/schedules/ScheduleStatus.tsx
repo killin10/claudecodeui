@@ -29,12 +29,12 @@ type ScheduleStatusProps =
  * a plain tinted label, so the two are never read as the same thing.
  */
 export function ScheduleStatus(props: ScheduleStatusProps) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation('schedules');
   if (props.kind === 'task') {
     return (
       <Badge variant="outline" className={cn('gap-1.5 rounded-full px-2 py-0.5 font-medium', TASK_STATUS_CLASSES[props.status])}>
         <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full bg-current', props.status === 'enabled' && 'animate-pulse')} />
-        {t(`schedules.${props.status}`)}
+        {t(props.status)}
       </Badge>
     );
   }
@@ -43,7 +43,7 @@ export function ScheduleStatus(props: ScheduleStatusProps) {
   }
   return (
     <span className={cn('text-xs font-medium', RUN_STATE_CLASSES[props.state] ?? 'text-muted-foreground')}>
-      {t(`schedules.states.${props.state}`, { defaultValue: props.state })}
+      {t(`states.${props.state}`, { defaultValue: props.state })}
     </span>
   );
 }

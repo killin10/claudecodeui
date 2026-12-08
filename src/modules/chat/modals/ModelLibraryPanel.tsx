@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { usesNativeEffortLevelsOnly } from '@/modules/chat/utils/providerPermissionPolicy';
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { Badge, Button, Input, LLMProviderLogo } from '@/shared/ui';
@@ -96,7 +97,7 @@ export default function ModelLibraryPanel({
   // without effort support, which hides the section entirely.
   const providerCapabilities = useProviderCapabilities();
   const providerEffortLevels = providerModelCatalog[selectedProvider]?.EFFORT_LEVELS ?? [];
-  const nativeEffortOnly = providerCapabilities?.[selectedProvider]?.nativeEffortLevelsOnly ?? selectedProvider === 'antigravity';
+  const nativeEffortOnly = usesNativeEffortLevelsOnly(selectedProvider, providerCapabilities);
   const nativeEffort = nativeEffortOnly || (editing?.effortReadOnly === true && modelId.trim() === editing.value);
   const selectedProviderLabel = PROVIDERS.find((entry) => entry.id === selectedProvider)?.label;
   const customModelsOnly = providerModelCatalog[selectedProvider]?.CUSTOM_MODELS_ONLY === true;

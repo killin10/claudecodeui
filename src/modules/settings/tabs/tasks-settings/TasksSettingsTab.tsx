@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next';
 
 import { useTasksSettings } from '@/modules/task-master';
-import { SettingsCard, SettingsRow } from '@/shared/ui';
+import SettingsCard from '@/modules/settings/SettingsCard';
+import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
 import SettingsToggle from '@/modules/settings/SettingsToggle';
 

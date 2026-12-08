@@ -20,7 +20,7 @@ import {
 import { antigravityTerminalOpen, prepareAntigravityTerminal, recoverAntigravityTerminal } from './antigravity-terminal.provider.js';
 import { AntigravitySkillsProvider } from './antigravity-skills.provider.js';
 import { AntigravityMcpProvider } from './antigravity-mcp.provider.js';
-import { fetchAntigravityPlanUsage, fetchAntigravitySubscriptionQuota } from './antigravity-plan-usage.provider.js';
+import { fetchAntigravityPlanUsage } from './antigravity-plan-usage.provider.js';
 
 const run = promisify(execFile);
 
@@ -272,10 +272,6 @@ export const antigravityProvider: IProvider = {
     },
     getSupportedModels,
     getCurrentActiveModel: async () => ({ model: ANTIGRAVITY_DEFAULT_MODEL_ID, isFallback: true }),
-  },
-  subscriptionUsage: {
-    provider: 'antigravity',
-    fetch: fetchAntigravitySubscriptionQuota,
   },
   sessions: {
     normalizeMessage: () => [],

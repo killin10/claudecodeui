@@ -78,3 +78,131 @@ test('loading a larger prefix excludes ancestor context from the requested count
   assert.equal(result.current.projects[0].sessions?.length, 3);
   assert.equal(result.current.projects[0].sessionMeta?.hasMore, false);
 });
+
+test('loadMoreProjectSessions does not double-replay cross-project deltas or cancel an in-flight fetchProjects', async () => {
+  const projectA: Project = {
+    projectId: 'project-a',
+    displayName: 'Project A',
+    path: '/repo-a',
+    fullPath: '/repo-a',
+    sessions: [{ id: 'a1', summary: 'A1', provider: 'claude' }],
+    sessionMeta: { total: 2, hasMore: true },
+  };
+  const projectB: Project = {
+    projectId: 'project-b',
+    displayName: 'Project B',
+    path: '/repo-b',
+    fullPath: '/repo-b',
+    sessions: [{ id: 'b1', summary: 'B1', provider: 'claude' }],
+    sessionMeta: { total: 1, hasMore: false },
+  };
+  mocks.projects.mockResolvedValueOnce({ ok: true, json: async () => [projectA, projectB] });
+
+  const hook = renderHook(() => useProjectsState({
+    sessionId: undefined, navigate: vi.fn(), subscribe, isMobile: false, isSessionProcessing: () => false,
+  }));
+  await waitFor(() => assert.equal(hook.result.current.projects.length, 2));
+
+  let resolvePage!: (response: unknown) => void;
+  mocks.projectSessions
+    .mockImplementationOnce(() => new Promise((resolve) => { resolvePage = resolve; }))
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        sessions: [
+          { id: 'a1', summary: 'A1', provider: 'claude' },
+          { id: 'a2', summary: 'A2', provider: 'claude' },
+        ],
+        sessionMeta: { total: 2, hasMore: false },
+      }),
+    });
+
+  let resolveFullFetch!: (response: unknown) => void;
+  mocks.projects.mockImplementationOnce(() => new Promise((resolve) => { resolveFullFetch = resolve; }));
+
+  // Start a full refresh concurrently with per-project pagination.
+  let fullFetchPromise!: Promise<void>;
+  let loadMorePromise!: Promise<void>;
+  act(() => {
+    fullFetchPromise = hook.result.current.fetchProjects({ showLoadingState: true });
+    loadMorePromise = hook.result.current.loadMoreProjectSessions('project-a');
+  });
+
+  // Loading state from fetchProjects must remain true while fetchProjects is still in flight.
+  assert.equal(hook.result.current.isLoadingProjects, true);
+
+  // While loadMoreProjectSessions('project-a') is in flight, emit a delta for project-b (no projectTotal)
+  // and a delta for project-a.
+  act(() => {
+    emit({
+      kind: 'session_upserted',
+      sessionId: 'b2',
+      providerSessionId: 'native-b2',
+      provider: 'claude',
+      session: { id: 'b2', summary: 'B2', provider: 'claude' },
+      project: { projectId: 'project-b', path: '/repo-b', fullPath: '/repo-b', displayName: 'Project B', isStarred: false },
+    });
+    emit({
+      kind: 'session_upserted',
+      sessionId: 'a3',
+      providerSessionId: 'native-a3',
+      provider: 'claude',
+      session: { id: 'a3', summary: 'A3', provider: 'claude' },
+      project: { projectId: 'project-a', path: '/repo-a', fullPath: '/repo-a', displayName: 'Project A', isStarred: false },
+    });
+  });
+
+  // Delete b2 locally before project-a's page finishes: replaying project-b's earlier upsert
+  // delta would resurrect b2 if cross-project deltas were not filtered out.
+  act(() => {
+    hook.result.current.handleSessionDelete('b2');
+  });
+
+  // Resolve loadMoreProjectSessions('project-a') first; project-b must keep b2 deleted (not resurrected)
+  // and project-a must have both the paged row a2 and the in-flight delta a3.
+  await act(async () => {
+    resolvePage({
+      ok: true,
+      json: async () => ({
+        sessions: [
+          { id: 'a1', summary: 'A1', provider: 'claude' },
+          { id: 'a2', summary: 'A2', provider: 'claude' },
+        ],
+        sessionMeta: { total: 2, hasMore: false },
+      }),
+    });
+    await loadMorePromise;
+  });
+
+  const afterPageA = hook.result.current.projects.find((p) => p.projectId === 'project-a')!;
+  const afterPageB = hook.result.current.projects.find((p) => p.projectId === 'project-b')!;
+  assert.deepEqual(afterPageA.sessions?.map((s) => s.id).sort(), ['a1', 'a2', 'a3']);
+  assert.deepEqual(afterPageB.sessions?.map((s) => s.id), ['b1']);
+  assert.equal(afterPageB.sessionMeta?.total, 1);
+  // Global loading flag must still reflect the still-in-flight fetchProjects().
+  assert.equal(hook.result.current.isLoadingProjects, true);
+
+  // Resolving the concurrent fetchProjects() must NOT have been cancelled by loadMoreProjectSessions.
+  const projectC: Project = {
+    projectId: 'project-c',
+    displayName: 'Project C',
+    path: '/repo-c',
+    fullPath: '/repo-c',
+    sessions: [],
+    sessionMeta: { total: 0, hasMore: false },
+  };
+  mocks.projectSessions.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      sessions: afterPageA.sessions,
+      sessionMeta: { total: 3, hasMore: false },
+    }),
+  });
+  await act(async () => {
+    resolveFullFetch({ ok: true, json: async () => [projectA, projectB, projectC] });
+    await fullFetchPromise;
+  });
+
+  assert.equal(hook.result.current.isLoadingProjects, false);
+  assert.equal(hook.result.current.projects.some((p) => p.projectId === 'project-c'), true);
+});

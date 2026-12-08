@@ -1,10 +1,15 @@
 import { randomBytes } from 'node:crypto';
 
-import { getConnection, personalAgentDb, sessionsDb } from '@/modules/database/index.js';
-import { isProviderNativeHistoryAvailable, maintainOpenCodeBackgroundHost, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
+import { personalAgentDb, sessionsDb } from '@/modules/database/index.js';
+import {
+  isProviderNativeHistoryAvailable,
+  maintainAssistantBackgroundHosts,
+  providerRuntimeService,
+  sessionsService,
+} from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import type { AgentRun } from '@/shared/index.js';
+import { assistantProviders, type AgentRun } from '@/shared/index.js';
 
 import { drainTaskDeletions, processTaskDeletions } from './agent-deletion.js';
 import { agentWorkspace } from './agent-workspace.js';
@@ -15,7 +20,6 @@ import { afterCommit, agentService, pruneOldCommands, queueDueChecks, runCommitt
 import { assistantText, settle } from './agent-results.js';
 import { registerAgentWorkerWaker } from './agent-wake.js';
 
-const db = getConnection;
 const busy = new Set<string>();
 const inFlightRuns = new Set<Promise<void>>();
 const MAX_CONCURRENT_RUNS = 8;
@@ -77,7 +81,7 @@ async function submit(run: AgentRun) {
   if (!running) return;
   personalAgentDb.setRunSession(run.id, run.session);
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.
-  db().transaction(() => {
+  runCommittedTransaction(() => {
     if (run.task && agentService.task(run.owner, run.task).status === 'stopping') return;
     sessionsDb.setSessionPermissionMode(run.session, run.permissionMode);
     const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
@@ -87,7 +91,7 @@ async function submit(run: AgentRun) {
       allowAssistant: true,
     });
     personalAgentDb.setRunSubmission(run.id, ack.submissionId);
-  })();
+  });
 }
 
 async function quiescent({ session, provider }: AgentRun, stop: boolean) {
@@ -172,7 +176,12 @@ function tick() {
   void processTaskDeletions().catch((error) => {
     console.error('[Assistant] Could not process task deletions', error);
   });
-  maintainOpenCodeBackgroundHost(personalAgentDb.hasActiveToolReportingTaskForProvider('opencode'));
+  const activeReportingProviders = new Set(
+    Object.keys(assistantProviders).filter((provider) =>
+      personalAgentDb.hasActiveToolReportingTaskForProvider(provider),
+    ),
+  );
+  maintainAssistantBackgroundHosts(activeReportingProviders);
   for (const run of eligible()) {
     if (busy.size >= MAX_CONCURRENT_RUNS) break;
     if (run.state === 'queued' && personalAgentDb.isWorkspaceMoving(run.owner)) continue;
@@ -216,12 +225,16 @@ export const agentWorker = {
   async close(): Promise<void> {
     running = false;
     registerAgentWorkerWaker(null);
-    maintainOpenCodeBackgroundHost(false, true);
     if (timer) {
       clearTimeout(timer);
       timer = undefined;
     }
     nextScheduledAt = Number.POSITIVE_INFINITY;
+    try {
+      maintainAssistantBackgroundHosts(new Set(), true);
+    } catch (error) {
+      console.error('[Assistant] Could not stop assistant background hosts', error);
+    }
     await Promise.allSettled([
       ...inFlightRuns,
       drainTaskDeletions(),

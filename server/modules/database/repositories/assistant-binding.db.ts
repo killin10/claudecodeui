@@ -2,12 +2,32 @@ import path from 'node:path';
 
 import { getConnection, getDatabasePath } from '../connection.js';
 
-/** Checks whether the optional Personal Agent `agent_bindings` table has been initialized. */
+// Cache only positive existence per SQLite connection so migrations/tests that
+// create `agent_bindings` later on the same connection observe it immediately.
+const agentBindingsTableExists = new WeakMap<object, boolean>();
+
+/**
+ * Checks whether the optional Personal Agent `agent_bindings` table has been initialized.
+ * Consumed by `sessions.db.ts` and `projects.db.ts` to gate optional assistant-binding SQL predicates.
+ */
 export function hasAgentBindingsTable(): boolean {
-  return Boolean(getConnection().prepare("SELECT 1 FROM sqlite_master WHERE name='agent_bindings'").get());
+  const db = getConnection();
+  if (agentBindingsTableExists.get(db)) {
+    return true;
+  }
+  const exists = Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_bindings'").get(),
+  );
+  if (exists) {
+    agentBindingsTableExists.set(db, true);
+  }
+  return exists;
 }
 
-/** Provider and sidebar consumers identify assistant directories allocated exclusively by the task store. */
+/**
+ * Identifies workspace directories allocated exclusively by the Personal Agent task store.
+ * Consumed by Providers, Projects, and WebSocket sidebar/watcher filters via `@/modules/database/index.js`.
+ */
 export function assistantWorkspace(directory: string | null | undefined): boolean {
   return Boolean(
     directory &&
@@ -16,7 +36,10 @@ export function assistantWorkspace(directory: string | null | undefined): boolea
   );
 }
 
-/** Shared project directories can contain ordinary and assistant sessions side by side. */
+/**
+ * Checks whether a session ID (app or provider-native) is bound to a Personal Agent task/workspace.
+ * Consumed by Providers, Session Control, Schedules, and WebSocket via `@/modules/database/index.js`.
+ */
 export function assistantSession(session: string | null | undefined): boolean {
   if (!session || !hasAgentBindingsTable()) return false;
   return Boolean(
@@ -29,7 +52,10 @@ export function assistantSession(session: string | null | undefined): boolean {
   );
 }
 
-/** Pure persistence lookup for an active assistant run matching `(directory, session, submissionId)`. */
+/**
+ * Pure persistence lookup for an active assistant run matching `(directory, session, submissionId)`.
+ * Consumed by Providers (`assistant-mcp-bridge.service.ts`) via `@/modules/database/index.js`.
+ */
 export function findActiveAssistantBinding(
   directory: string,
   session: string | null,
@@ -48,7 +74,10 @@ export function findActiveAssistantBinding(
   return row ?? null;
 }
 
-/** Older dispatcher turns stored their full context as native prompt text. Display the recorded user request. */
+/**
+ * Resolves the displayable user request for older dispatcher turns whose full JSON context
+ * was stored as native prompt text. Consumed by Providers history readers via `@/modules/database/index.js`.
+ */
 export function assistantHistoryRequest(session: string, content: string): string {
   if (!content.startsWith('{"instructions":') || !hasAgentBindingsTable()) return content;
   const row = getConnection()

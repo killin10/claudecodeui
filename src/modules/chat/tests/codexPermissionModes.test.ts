@@ -1,9 +1,11 @@
+import { createElement, type ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { resetUserPreferences, writeUserPreference } from '@/shared/userSettings';
-import type { ProjectSession } from '@/shared/types';
+import type { ChatExecutionOverride, ProjectSession } from '@/shared/types';
 
 const response = (data: unknown = null) => Promise.resolve({ ok: true, json: async () => ({ success: true, data }) });
 vi.mock('@/shared/api', () => ({ api: {
@@ -103,4 +105,43 @@ test('OpenCode applies its configured mode to new chats and restores the opened 
   act(() => view.result.current.selectPermissionMode('plan'));
   act(() => writeUserPreference('opencodeDefaultMode', 'default'));
   expect(view.result.current.permissionMode).toBe('plan');
+});
+
+test('OpenCode permissionModeExplicit is true on the initial render without a 1-render effect lag', () => {
+  writeUserPreference('selectedProvider', 'opencode');
+  writeUserPreference('opencodeDefaultMode', 'bypassPermissions');
+  const observed: Array<{ mode: string; explicit: boolean }> = [];
+  renderHook(() => {
+    const state = useChatProviderState({ selectedSession: null, selectedProject: null });
+    observed.push({ mode: state.permissionMode, explicit: state.permissionModeExplicit });
+    return state;
+  });
+  expect(observed[0]).toEqual({ mode: 'bypassPermissions', explicit: true });
+});
+
+test('ChatHostExtensionContext overrides provider consistently for permission modes and cycling', async () => {
+  writeUserPreference('selectedProvider', 'claude');
+  const updateDefaults = vi.fn();
+  const execution: ChatExecutionOverride = {
+    provider: 'opencode',
+    model: 'anthropic/claude-sonnet-4-5',
+    effort: 'high',
+    permissionMode: 'default',
+    updateDefaults,
+  };
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(ChatHostExtensionContext.Provider, { value: { execution } }, children);
+
+  const view = renderHook(
+    () => useChatProviderState({ selectedSession: null, selectedProject: null }),
+    { wrapper },
+  );
+
+  expect(view.result.current.provider).toBe('opencode');
+  // OpenCode does not have Claude's 'auto' mode.
+  expect(view.result.current.availablePermissionModes).toEqual(['default', 'acceptEdits', 'bypassPermissions', 'plan']);
+  expect(view.result.current.providerModels.opencode).toBe('anthropic/claude-sonnet-4-5');
+
+  act(() => view.result.current.cyclePermissionMode());
+  expect(updateDefaults).toHaveBeenCalledWith({ permissionMode: 'acceptEdits' });
 });

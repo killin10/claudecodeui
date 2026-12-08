@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useContext, useMemo, useState } from "react";
 import { ChevronDown, Plus } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -22,6 +22,7 @@ import {
   Button,
   LLMProviderLogo,
 } from "@/shared/ui";
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
@@ -100,6 +101,7 @@ export default function ProviderSelectionEmptyState({
   setInput,
 }: ProviderSelectionEmptyStateProps) {
   const { t } = useTranslation("chat");
+  const hostExecution = useContext(ChatHostExtensionContext)?.execution;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [modelLibraryOpen, setModelLibraryOpen] = useState(false);
 
@@ -121,13 +123,13 @@ export default function ProviderSelectionEmptyState({
 
   /** One collapsible branch per provider, in the order the picker lists them. */
   const visibleProviderGroups = useMemo<ModelGroup[]>(
-    () => PROVIDER_META.map((meta) => ({
+    () => (hostExecution ? PROVIDER_META.filter((meta) => meta.id === hostExecution.provider) : PROVIDER_META).map((meta) => ({
       key: meta.id,
       provider: meta.id,
       name: meta.name,
       models: providerModelCatalog[meta.id]?.OPTIONS.filter(option => !option.presetFor) ?? [],
     })),
-    [providerModelCatalog],
+    [hostExecution, providerModelCatalog],
   );
 
   /**
@@ -161,13 +163,15 @@ export default function ProviderSelectionEmptyState({
 
   const handleModelSelect = useCallback(
     (providerId: LLMProvider, modelValue: string) => {
-      setProvider(providerId);
-      writeSelectedProvider(providerId);
+      if (!hostExecution) {
+        setProvider(providerId);
+        writeSelectedProvider(providerId);
+      }
       setProviderModel(providerId, modelValue);
       setPickerOpen(false);
       setTimeout(() => textareaRef.current?.focus(), 100);
     },
-    [setProvider, setProviderModel, setPickerOpen, textareaRef],
+    [hostExecution, setProvider, setProviderModel, setPickerOpen, textareaRef],
   );
 
   const openModelLibrary = () => {

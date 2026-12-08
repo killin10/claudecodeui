@@ -5,27 +5,14 @@ type FastPathSubcommand = {
   args: string[];
 };
 
-// Keep top-level flag scanning inline (zero static sibling imports) so session/schedule
-// invocations avoid bootstrapping server environment and isolated CLI bootstrap tests stay self-contained.
+// Keep top-level fast-path matching inline (zero static sibling imports) so direct
+// `cloudcli session|schedule` invocations skip server env bootstrap, while leading
+// server flags (`--port`, `--database-path`, `--help`, `--version`) route through
+// the full CLI application without being silently ignored.
 function resolveFastPathSubcommand(args: string[]): FastPathSubcommand | null {
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i];
-    if (arg === '--port' || arg === '-p' || arg === '--database-path') {
-      i += 1;
-      continue;
-    }
-    if (arg.startsWith('--port=') || arg.startsWith('--database-path=')) {
-      continue;
-    }
-    if (arg === '--help' || arg === '-h' || arg === '--version' || arg === '-v') {
-      return null;
-    }
-    if (arg === 'session' || arg === 'schedule') {
-      return { family: arg, args: args.slice(i + 1) };
-    }
-    if (!arg.startsWith('-')) {
-      return null;
-    }
+  const first = args[0];
+  if (first === 'session' || first === 'schedule') {
+    return { family: first, args: args.slice(1) };
   }
   return null;
 }

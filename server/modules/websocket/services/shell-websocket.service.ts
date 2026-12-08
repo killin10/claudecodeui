@@ -6,9 +6,10 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
-import { openAntigravityTerminal, resolveCodexCommandLine } from '@/modules/providers/index.js';
-import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
+import { resolveCodexCommandLine } from '@/modules/providers/index.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
+
+import { startAntigravityTerminal } from './antigravity-shell.service.js';
 
 type ShellIncomingMessage = {
   type?: string;
@@ -621,34 +622,19 @@ export function handleShellConnection(
 
         if (nativeTerminal) throw new Error('This socket already opened an Antigravity terminal.');
         if (provider === 'antigravity' && !readBoolean(data.isPlainShell)) {
-          if (ptySessionKey || !hasSession || !sessionId || !owner) throw new Error('Start an Antigravity chat before opening its terminal.');
           nativeTerminal = true;
           try {
-            const handoff = await openAntigravityTerminal(sessionId, projectPath, owner);
-            if (ws.readyState !== WebSocket.OPEN) {
-              const imported = await handoff.finish();
-              if (imported) await broadcastSessionUpserted(sessionId);
-              return;
-            }
-            try {
-              shellProcess = (dependencies.spawnPty ?? pty.spawn)(handoff.executable, handoff.args, {
-                cwd: projectPath, name: 'xterm-256color', cols: readNumber(data.cols, 80), rows: readNumber(data.rows, 24),
-                env: { ...process.env, TERM: 'xterm-256color' },
-              });
-            } catch (error) {
-              const imported = await handoff.finish();
-              if (imported) await broadcastSessionUpserted(sessionId);
-              throw error;
-            }
-            shellProcess.onData(chunk => {
-              if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'output', data: chunk }));
-            });
-            shellProcess.onExit(() => {
-              shellProcess = null;
-              void handoff.finish()
-                .then(imported => (imported ? broadcastSessionUpserted(sessionId) : undefined))
-                .catch(error => console.error('[Antigravity] Terminal history sync failed:', error))
-                .finally(() => ws.close());
+            shellProcess = await startAntigravityTerminal({
+              ws,
+              sessionId,
+              hasSession,
+              projectPath,
+              owner,
+              ptySessionKey,
+              cols: readNumber(data.cols, 80),
+              rows: readNumber(data.rows, 24),
+              spawnPty: dependencies.spawnPty,
+              onExit: () => { shellProcess = null; },
             });
           } catch (error) {
             nativeTerminal = false;

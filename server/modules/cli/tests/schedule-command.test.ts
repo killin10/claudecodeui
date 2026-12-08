@@ -4,8 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { runSessionCli } from '../session-cli.js';
-import { parseSessionCommand, resolveCliFamily, sessionHelp } from '../session-command.js';
+import { parseSessionCommand, resolveCliFamily, runSessionCli, sessionHelp } from '../session-cli.js';
 
 const parse = (args: string[]) => parseSessionCommand(args, 'schedule');
 test('schedule parser requires named IDs, rejects irrelevant flags, and separates cron from run-at', () => {

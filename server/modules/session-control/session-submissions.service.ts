@@ -1,10 +1,9 @@
 import { sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
-import { dispatchIdentity } from '@/shared/index.js';
-import { invalid } from '@/shared/utils.js';
+import { dispatchIdentity, invalid } from '@/shared/index.js';
+import type { SessionSubmission } from '@/shared/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry, onRunSettled, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import type { SessionSubmission } from '@/shared/types.js';
 
 import { sessionControlService } from './session-control.service.js';
 import { createSubmissionResult, transitionSubmission } from './submission-result.js';
@@ -14,6 +13,7 @@ const ACTIVE: SessionSubmission['state'][] = ['running', 'waiting-for-input'];
 /** Durable submission dispatcher, instantiated once by the server composition root (or with a fake runtime in tests). */
 export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
   const owned = new Map<string, NonNullable<ReturnType<typeof chatRunRegistry.getRun>>>();
+  const trackers = new Map<string, ReturnType<typeof createSubmissionResult>>();
   const executing = new Set<string>();
   const cancellations = new Map<string, Promise<boolean>>();
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -24,6 +24,7 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
     // `recordResult` is a submission setting, not a provider option.
     const { recordResult, ...providerOptions } = row.options;
     const resultTracker = createSubmissionResult(row, () => cancellations.has(row.submissionId), { recordResult: recordResult !== false });
+    trackers.set(row.submissionId, resultTracker);
     const observedRuntime: ProviderRuntimeGateway = {
       ...runtime,
       run: (provider, command, options, writer) => {
@@ -53,6 +54,7 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
       resultTracker.fail(error instanceof Error ? error.message : String(error));
     } finally {
       owned.delete(row.submissionId);
+      trackers.delete(row.submissionId);
       executing.delete(row.sessionId);
     }
   }
@@ -142,7 +144,12 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
           invalid('Provider did not acknowledge cancellation.', 'CANCEL_FAILED', 409);
         }
         chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
-        transitionSubmission(row, ACTIVE, 'cancelled');
+        const tracker = trackers.get(submissionId);
+        if (tracker) {
+          tracker.cancel();
+        } else {
+          transitionSubmission(row, ACTIVE, 'cancelled');
+        }
       }
       return sessionControlService.submission(userId, sessionId, submissionId);
     },

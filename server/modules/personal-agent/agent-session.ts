@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 
-import { getConnection, personalAgentDb, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
+import { personalAgentDb, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
 import { isProviderNativeHistoryAvailable, providerModelsService } from '@/modules/providers/index.js';
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
@@ -11,7 +11,7 @@ import type { AgentExecution, ProviderRuntimeWriter, SessionSubmission } from '@
 import { assistantStrings } from './agent-i18n.js';
 import { taskContext, referencedEvent } from './agent-events.js';
 import { wakeAgentWorker } from './agent-wake.js';
-import { agentService } from './agent.service.js';
+import { agentService, runCommittedTransaction } from './agent.service.js';
 
 function initialSessionTitle(owner: number, bindingId: string): string | undefined {
   const receipt = sessionControlDb.receipt(owner, 'create', 'assistant.' + bindingId);
@@ -80,7 +80,7 @@ async function openSession(owner: number) {
     const { session, binding, ...execution } = active;
     return { sessionId: session, initialTitle: initialSessionTitle(owner,binding), execution };
   }
-  const id = getConnection().transaction(() => {
+  const id = runCommittedTransaction(() => {
     let key = agentService.binding(owner, '', selection);
     const existingSession = personalAgentDb.getBindingSession(key);
     if (existingSession) {
@@ -94,7 +94,7 @@ async function openSession(owner: number) {
       }
     }
     return key;
-  })();
+  });
   const sessionId = await ensureBindingSession(owner, id);
   const row = sessionsDb.getSessionById(sessionId);
   if (row && (row.effort || '') !== selection.effort)
@@ -176,7 +176,7 @@ export async function runAssistantChat(
     createdAt: now,
     updatedAt: now,
   };
-  getConnection().transaction(() => {
+  runCommittedTransaction(() => {
     if (!existing) sessionControlDb.insert(row);
     const session = sessionsDb.getSessionById(sessionId);
     const history = session?.provider_session_id
@@ -208,7 +208,7 @@ export async function runAssistantChat(
       effort,
       permissionMode: selection.permissionMode,
     });
-  })();
+  });
   // The outer dispatcher already tracks queued and scheduled turns.
   if (existing) return run(writer, selection);
   const live = chatRunRegistry.getRun(sessionId);

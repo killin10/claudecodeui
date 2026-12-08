@@ -11,11 +11,15 @@ type PaginatedResult<T> = {
 };
 
 type UseScheduleFeedOptions = {
-  /** Optional predicate overriding which WebSocket events trigger a debounced refresh. */
-  shouldRefreshOnEvent?: (event: ServerEvent) => boolean;
+  /** Optional handler overriding which WebSocket events trigger a debounced refresh. */
+  onEvent?: (event: ServerEvent, triggerRefresh: () => void) => void;
 };
 
-const defaultShouldRefreshOnEvent = (event: ServerEvent) => REFRESH_KINDS.has(String(event.kind));
+const defaultOnEvent = (event: ServerEvent, triggerRefresh: () => void) => {
+  if (REFRESH_KINDS.has(String(event.kind))) {
+    triggerRefresh();
+  }
+};
 
 /**
  * Shared paginated live-feed hook for schedules and schedule execution history.
@@ -78,7 +82,7 @@ export function useScheduleFeed<T>(
   useRealtimePolling({
     enabled: true,
     onRefresh: refresh,
-    shouldRefreshOnEvent: options?.shouldRefreshOnEvent ?? defaultShouldRefreshOnEvent,
+    onEvent: options?.onEvent ?? defaultOnEvent,
     eventDebounceMs: 150,
     connectedPollMs: 60_000,
     disconnectedPollMs: 60_000,

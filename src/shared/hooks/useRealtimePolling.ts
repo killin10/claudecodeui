@@ -1,34 +1,44 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import type { ServerEvent } from '@/shared/types';
 
+/** Coalesces back-to-back `visibilitychange` and `window.focus` events when returning to a tab. */
+const FOCUS_COALESCE_MS = 250;
+
 type UseRealtimePollingOptions = {
   /** Whether polling and subscriptions are active. */
   enabled?: boolean;
-  /** Callback invoked on initial mount (when enabled), matching WS frames, focus/visibility, and polling intervals. */
+  /**
+   * Callback invoked on matching WebSocket events, coalesced focus/visibility events,
+   * and polling intervals. Callers own their initial mount fetch and loading state.
+   */
   onRefresh: () => void | Promise<void>;
-  /** Predicate deciding whether a WebSocket server event should trigger a refresh. */
-  shouldRefreshOnEvent?: (event: ServerEvent) => boolean;
+  /**
+   * Handler invoked for each WebSocket server event. Call `triggerRefresh()` to
+   * schedule a (possibly debounced) refresh, or perform explicit event side effects.
+   */
+  onEvent?: (event: ServerEvent, triggerRefresh: () => void) => void;
   /** Optional debounce window (ms) for coalescing bursty WebSocket events. */
   eventDebounceMs?: number;
   /** Polling interval (ms) while the WebSocket is connected. Omit or 0 to disable connected polling. */
   connectedPollMs?: number;
   /** Polling interval (ms) while the WebSocket is disconnected. Defaults to `connectedPollMs`. */
   disconnectedPollMs?: number;
-  /** Refresh immediately when the browser window gains focus or the document becomes visible. */
+  /** Refresh when the browser window gains focus or the document becomes visible. */
   refreshOnFocus?: boolean;
 };
 
 /**
  * Unified realtime synchronization hook used by schedules and personal-agent views.
  * Combines WebSocket event subscription (with optional debounce), visibility-aware
- * connected/disconnected polling, and window focus/visibility refresh in one place.
+ * connected/disconnected polling, and coalesced focus/visibility refresh in one place.
+ * Initial mount fetching remains the caller's responsibility.
  */
 export function useRealtimePolling({
   enabled = true,
   onRefresh,
-  shouldRefreshOnEvent,
+  onEvent,
   eventDebounceMs = 0,
   connectedPollMs = 0,
   disconnectedPollMs = connectedPollMs,
@@ -39,14 +49,19 @@ export function useRealtimePolling({
   const isConnected = socket?.isConnected ?? false;
 
   const refreshRef = useRef(onRefresh);
-  refreshRef.current = onRefresh;
-  const eventPredicateRef = useRef(shouldRefreshOnEvent);
-  eventPredicateRef.current = shouldRefreshOnEvent;
+  const onEventRef = useRef(onEvent);
+
+  useLayoutEffect(() => {
+    refreshRef.current = onRefresh;
+    onEventRef.current = onEvent;
+  }, [onRefresh, onEvent]);
 
   useEffect(() => {
     if (!enabled) return;
 
     let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastFocusRefreshAt = -Infinity;
+
     const trigger = () => {
       void refreshRef.current();
     };
@@ -64,9 +79,7 @@ export function useRealtimePolling({
     };
 
     const unsubscribe = subscribe?.((event: ServerEvent) => {
-      if (eventPredicateRef.current?.(event)) {
-        scheduleDebounced();
-      }
+      onEventRef.current?.(event, scheduleDebounced);
     });
 
     const intervalMs = isConnected ? connectedPollMs : disconnectedPollMs;
@@ -78,9 +91,16 @@ export function useRealtimePolling({
         }, intervalMs)
       : null;
 
-    const handleFocus = () => trigger();
+    const triggerFocusRefresh = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshAt < FOCUS_COALESCE_MS) return;
+      lastFocusRefreshAt = now;
+      trigger();
+    };
+
+    const handleFocus = () => triggerFocusRefresh();
     const handleVisibilityChange = () => {
-      if (!document.hidden) trigger();
+      if (!document.hidden) triggerFocusRefresh();
     };
 
     if (refreshOnFocus) {

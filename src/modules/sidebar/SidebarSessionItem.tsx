@@ -288,7 +288,7 @@ function SidebarSessionItem({
 
             <ScheduleLink sessionId={session.id} className="mb-3 flex items-center gap-2 rounded-xl border px-4 py-3 text-sm">
               <Clock className="h-4 w-4" />
-              {t('common:schedules.create')}
+              {t('schedules:create')}
             </ScheduleLink>
             {isEditing ? (
               <div className="mb-3 space-y-2">

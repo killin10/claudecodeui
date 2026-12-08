@@ -48,7 +48,7 @@ export default function SidebarFooter({
       )}
       <ScheduleLink className="m-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
         <Clock className="h-4 w-4" />
-        {t('common:schedules.title')}
+        {t('schedules:title')}
       </ScheduleLink>
       {/* Restart-required banner: the running server version differs from the
           installed/frontend version (updated but not restarted). */}

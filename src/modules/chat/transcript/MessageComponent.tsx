@@ -390,7 +390,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                 {message.toolProgress && !message.toolResult && (
                   <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs text-muted-foreground" aria-live="polite">{message.toolProgress}</pre>
                 )}
-                {!isExporting && provider === 'opencode' && message.toolResult && (selectedProject?.fullPath || selectedProject?.path) && (
+                {!isExporting && message.toolResult && (selectedProject?.fullPath || selectedProject?.path) && (
                   <OpenCodePermissionRecovery key={`${message.id}:${selectedProject.fullPath || selectedProject.path}`} result={message.toolResult} workspacePath={(selectedProject.fullPath || selectedProject.path)!} />
                 )}
                 {/* Tool Result Section — Bash renders its output inside the command row above. */}

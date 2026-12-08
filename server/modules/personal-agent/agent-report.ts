@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { getDatabasePath } from '@/modules/database/index.js';
+import { ASSISTANT_MCP_ENDPOINT_PATH } from '@/modules/providers/index.js';
 
 const STATIC_REPORT_SCRIPT = `'use strict';
 const fs = require('node:fs');
@@ -17,7 +18,7 @@ async function main() {
   const tokenPath = path.join(__dirname, session + '.token');
   const token = fs.readFileSync(tokenPath, 'utf8').trim();
   const port = process.env.SERVER_PORT || '3001';
-  const endpoint = 'http://127.0.0.1:' + port + '/api/personal-agent-mcp';
+  const endpoint = 'http://127.0.0.1:' + port + ${JSON.stringify(ASSISTANT_MCP_ENDPOINT_PATH)};
   const params = { name: rawTool.replace(/^assistant_/, ''), arguments: JSON.parse(fs.readFileSync(0, 'utf8')) };
   const response = await fetch(endpoint, {
     method: 'POST',

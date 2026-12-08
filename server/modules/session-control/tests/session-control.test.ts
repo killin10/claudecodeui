@@ -11,7 +11,7 @@ import { apiKeysDb, closeConnection, getConnection, initializeDatabase, projects
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
+import { createCompleteMessage, createNormalizedMessage } from '@/shared/index.js';
 
 import { sessionControlService } from '../session-control.service.js';
 import { createSubmissionDispatcher } from '../session-submissions.service.js';
@@ -376,4 +376,80 @@ test('create inherits saved opencodeDefaultMode and antigravityDefaultMode prefe
   const antigravitySession = await create({ provider: 'antigravity' });
   assert.equal(opencodeSession.permissionMode, 'accept-edits');
   assert.equal(antigravitySession.permissionMode, 'auto');
+});
+
+test('listing orders and paginates mixed SQLite CURRENT_TIMESTAMP and ISO-8601 timestamps chronologically', async (t) => {
+  const { create, userId } = await fixture(t);
+  const newestSqlite = await create({ title: 'newest-sqlite' });
+  const middleIso = await create({ title: 'middle-iso' });
+  const tiedSqlite = await create({ title: 'tied-sqlite' });
+  const tiedIso = await create({ title: 'tied-iso' });
+  const oldestIso = await create({ title: 'oldest-iso' });
+
+  const db = getConnection();
+  db.prepare('UPDATE sessions SET created_at = ?, updated_at = ? WHERE session_id = ?')
+    .run('2026-04-10 12:00:00', '2026-04-10 12:00:00', newestSqlite.sessionId);
+  db.prepare('UPDATE sessions SET created_at = ?, updated_at = ? WHERE session_id = ?')
+    .run('2026-04-10T11:30:00.000Z', '2026-04-10T11:30:00.000Z', middleIso.sessionId);
+  db.prepare('UPDATE sessions SET created_at = ?, updated_at = ? WHERE session_id = ?')
+    .run('2026-04-10 11:00:00', '2026-04-10 11:00:00', tiedSqlite.sessionId);
+  db.prepare('UPDATE sessions SET created_at = ?, updated_at = ? WHERE session_id = ?')
+    .run('2026-04-10T11:00:00.000Z', '2026-04-10T11:00:00.000Z', tiedIso.sessionId);
+  db.prepare('UPDATE sessions SET created_at = ?, updated_at = ? WHERE session_id = ?')
+    .run('2026-04-10T10:00:00.000Z', '2026-04-10T10:00:00.000Z', oldestIso.sessionId);
+
+  const expectedTied = [tiedSqlite.sessionId, tiedIso.sessionId].sort((a, b) => (a < b ? 1 : -1));
+  const expectedOrder = [newestSqlite.sessionId, middleIso.sessionId, ...expectedTied, oldestIso.sessionId];
+
+  const collected: Array<{ sessionId: string; createdAt: string; updatedAt: string }> = [];
+  let token: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    const page = await sessionControlService.list(userId, { maxItems: 2, ...(token ? { startingToken: token } : {}) });
+    collected.push(...page.items.map((item) => ({
+      sessionId: item.sessionId,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    })));
+    if (!page.nextToken) break;
+    token = page.nextToken;
+  }
+
+  assert.deepEqual(collected.map((item) => item.sessionId), expectedOrder);
+  for (const item of collected) {
+    assert.match(item.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.match(item.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  }
+});
+
+test('active submission cancellation preserves buffered assistant messages', async (t) => {
+  const { create, userId } = await fixture(t);
+  const session = await create();
+  let release!: () => void;
+  const dispatcher = createSubmissionDispatcher(fakeRuntime({
+    run: async (provider, _content, options, writer) => {
+      writer.send(createNormalizedMessage({
+        provider,
+        sessionId: String(options.sessionId),
+        kind: 'text',
+        role: 'assistant',
+        content: 'partial answer before cancel',
+      }));
+      await new Promise<void>((resolve) => { release = resolve; });
+    },
+    abort: async () => {
+      release();
+      return true;
+    },
+  }));
+
+  const queued = await sessionControlService.send(userId, session.sessionId, { message: 'start' });
+  await dispatcher.poll();
+  await eventually(() => sessionControlDb.get(queued.submissionId, userId)?.state === 'running');
+
+  const cancelled = await dispatcher.cancel(userId, session.sessionId, queued.submissionId);
+  assert.equal(cancelled.state, 'cancelled');
+  assert.equal(cancelled.result.length, 1);
+  assert.equal(cancelled.result[0]?.content, 'partial answer before cancel');
+  await eventually(() => !chatRunRegistry.isProcessing(session.sessionId));
+  assert.equal(sessionControlDb.get(queued.submissionId, userId)?.result[0]?.content, 'partial answer before cancel');
 });

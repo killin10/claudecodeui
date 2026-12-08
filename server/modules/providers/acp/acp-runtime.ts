@@ -32,6 +32,14 @@ type AcpRuntimeOptions = {
   mapPermissionMode?: (mode: string) => string;
 };
 
+const liveAcpClients = new Set<AcpClient>();
+process.once('exit', () => {
+  for (const client of liveAcpClients) {
+    void client.close();
+  }
+  liveAcpClients.clear();
+});
+
 function validateChatOptions(command: string, options: AnyRecord, writer: ProviderRuntimeWriter) {
   if (!options.sessionId || !writer.setSessionId) throw new Error('ACP needs a Chat session.');
   if (!command.trim() && !options.images?.length && !options.files?.length) throw new Error('ACP needs text or an attachment.');
@@ -79,12 +87,14 @@ export class AcpRuntime implements IProviderRuntime {
       update: () => {},
       permission: async () => ({ outcome: { outcome: 'cancelled' } }),
     });
+    liveAcpClients.add(client);
     this.forking.add(sessionId);
     try {
       await this.beforeNativeAccess?.(sessionId);
       return await client.fork(nativeId);
     } finally {
       await client.close();
+      liveAcpClients.delete(client);
       this.forking.delete(sessionId);
     }
   }
@@ -114,6 +124,7 @@ export class AcpRuntime implements IProviderRuntime {
       if (turn) {
         turn.approvals.cancel();
         await turn.client.close();
+        liveAcpClients.delete(turn.client);
         this.active.delete(sessionId);
       }
     }
@@ -183,6 +194,7 @@ export class AcpRuntime implements IProviderRuntime {
           ? approvals.ask(request, signal) : Promise.resolve({ outcome: { outcome: 'cancelled' } }),
       }),
     };
+    liveAcpClients.add(turn.client);
     this.active.set(sessionId, turn);
     return turn;
   }

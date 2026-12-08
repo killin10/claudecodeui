@@ -35,22 +35,22 @@ export {
 // generateProviderCommitMessage: used by the Git module to generate headless commit drafts.
 export { generateProviderCommitMessage } from './services/commit-message.service.js';
 
-// Personal Agent provider-neutral helpers for workspace relocation, history checks, and automation cleanup.
+// Personal Agent provider-neutral helpers for workspace relocation, history checks, automation cleanup, and background hosts.
 export {
   cancelProviderAssistantAutomations,
   isProviderNativeHistoryAvailable,
+  maintainAssistantBackgroundHosts,
   relocateAssistantThread,
 } from './services/assistant-directory.service.js';
-
-// maintainOpenCodeBackgroundHost: used by Personal Agent's worker to keep native automations dispatchable.
-export { maintainOpenCodeBackgroundHost } from './list/opencode/opencode-server.provider.js';
 
 // openAntigravityTerminal: used by the WebSocket Shell tab for native Antigravity PTY handoff.
 export { openAntigravityTerminal } from './list/antigravity/antigravity.provider.js';
 
-// registerAssistantProviderHooks & resolveActiveAssistantBinding: used by the server composition root
-// and Personal Agent tests so Providers invokes personal-agent hooks and enforces assistant binding authorization.
+// Assistant MCP bridge exports: used by the server composition root and Personal Agent
+// so Providers invokes personal-agent hooks, shares the MCP path, and enforces binding authorization.
 export {
+  ASSISTANT_MCP_ENDPOINT_PATH,
+  getAssistantMcpEndpointUrl,
   registerAssistantProviderHooks,
   resolveActiveAssistantBinding,
 } from './services/assistant-mcp-bridge.service.js';

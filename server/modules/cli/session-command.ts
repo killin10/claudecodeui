@@ -1,11 +1,5 @@
-import type { CliCommandDefinition, CliCommandFamily, CliCommandFamilyName } from './cli-command-framework.js';
-import {
-  formatFamilyHelp,
-  kebabToCamelCase,
-  MESSAGE_SOURCE_OPTIONS,
-  parseFamilyCommand,
-} from './cli-command-framework.js';
-import { SCHEDULE_COMMAND_FAMILY } from './schedule-command.js';
+import type { CliCommandDefinition, CliCommandFamily } from './cli-command-framework.js';
+import { kebabToCamelCase, MESSAGE_SOURCE_OPTIONS } from './cli-command-framework.js';
 
 const SESSION_COMMANDS: Record<string, CliCommandDefinition> = {
   list: { options: ['provider', 'project-path', 'search', 'archive-state', 'execution-state', 'max-items', 'starting-token'], description: 'List sessions (automatically follows pagination unless max-items is set).' },
@@ -21,7 +15,8 @@ const SESSION_COMMANDS: Record<string, CliCommandDefinition> = {
   'submission cancel': { options: ['session-id', 'submission-id'], required: ['session-id', 'submission-id'], description: 'Cancel this queued submission or stop its own active run.' },
 };
 
-const SESSION_COMMAND_FAMILY: CliCommandFamily = {
+// Consumed by session-cli.ts to register the `cloudcli session` command family.
+export const SESSION_COMMAND_FAMILY: CliCommandFamily = {
   commands: SESSION_COMMANDS,
   booleans: ['stdin', 'permanent'],
   listQueryKeys: ['provider', 'project-path', 'search', 'archive-state', 'execution-state', 'starting-token'],
@@ -67,23 +62,3 @@ const SESSION_COMMAND_FAMILY: CliCommandFamily = {
     }
   },
 };
-
-const FAMILIES: Record<CliCommandFamilyName, CliCommandFamily> = {
-  session: SESSION_COMMAND_FAMILY,
-  schedule: SCHEDULE_COMMAND_FAMILY,
-};
-
-// Consumed by session-cli.ts to resolve the active session or schedule command family descriptor.
-export function resolveCliFamily(family: CliCommandFamilyName): CliCommandFamily {
-  return FAMILIES[family];
-}
-
-// Consumed by session-cli.ts and CLI command tests to parse session or schedule subcommand arguments.
-export function parseSessionCommand(args: string[], family: CliCommandFamilyName = 'session') {
-  return parseFamilyCommand(args, family, FAMILIES[family]);
-}
-
-// Consumed by session-cli.ts and CLI command tests to render session or schedule help text.
-export function sessionHelp(command: string, family: CliCommandFamilyName = 'session'): string {
-  return formatFamilyHelp(command, family, FAMILIES[family]);
-}

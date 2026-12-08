@@ -1,5 +1,5 @@
 import { getConnection, sessionControlDb } from '@/modules/database/index.js';
-import { fingerprint, invalid } from '@/shared/utils.js';
+import { fingerprint, invalid } from '@/shared/index.js';
 
 type ReceiptOptions<T> = {
   userId: number;

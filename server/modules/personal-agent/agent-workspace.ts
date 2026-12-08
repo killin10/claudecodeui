@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  getConnection,
   getDatabasePath,
   personalAgentDb,
   projectsDb,
@@ -16,25 +15,19 @@ import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, type PersonalAgentWorkspaceRow } from '@/shared/index.js';
 
 import { AssistantError, assistantStrings } from './agent-i18n.js';
+import {
+  ASSISTANT_META_DIR as META,
+  assistantArtifactPath,
+  assistantWorkspacesRoot,
+} from './agent-paths.js';
 import { openingAssistantSession } from './agent-session.js';
 import { wakeAgentWorker } from './agent-wake.js';
-import { agentService } from './agent.service.js';
+import { agentService, runCommittedTransaction } from './agent.service.js';
 
-const META = '.cloudcli-assistant';
 type Workspace = PersonalAgentWorkspaceRow;
 const processing = new Set<number>();
 const inFlightMigrations = new Set<Promise<void>>();
 const syncSettingsQueues = new Map<number, Promise<void>>();
-
-/** Canonical path to a task artifact markdown file inside a workspace root. Used by `personal-agent`. */
-export function assistantArtifactPath(root: string, taskId: string, version: number): string {
-  return path.join(root, META, 'artifacts', taskId, `${version}.md`);
-}
-
-/** Root directory holding managed per-binding assistant workspaces alongside the SQLite database. Used by `personal-agent`. */
-export function assistantWorkspacesRoot(dbRoot = path.dirname(getDatabasePath())): string {
-  return path.join(dbRoot, 'assistant-workspaces');
-}
 
 async function findConflicts(entries: { source: string; relative: string }[], target: string): Promise<string[]> {
   const conflicts: string[] = [];
@@ -234,10 +227,10 @@ async function metadata(root: string, identity: string, initialize: boolean) {
 
 async function syncWorkspaceFiles(row: Workspace, root: string, initialize: boolean) {
   const meta = await metadata(root, row.identity, initialize);
-  const data = getConnection().transaction(() => ({
+  const data = runCommittedTransaction(() => ({
     settings: agentService.settings(row.owner),
     artifacts: personalAgentDb.listOwnerArtifacts(row.owner),
-  }))();
+  }));
   for (const field of ['instructions', 'profile', 'memory'] as const) {
     await atomicFile(path.join(meta, field + '.md'), data.settings[field]);
   }
@@ -278,7 +271,7 @@ async function switchDirectory(row: Workspace) {
       console.warn('[Assistant] Could not relocate native session', candidate.session, String(error));
     }
   }
-  getConnection().transaction(() => {
+  runCommittedTransaction(() => {
     projectsDb.createProjectPath(row.target);
     for (const binding of bindings) {
       personalAgentDb.updateBindingCwd(binding.id, row.target);
@@ -291,7 +284,7 @@ async function switchDirectory(row: Workspace) {
       const binding = agentService.binding(row.owner, run.task, run, false, row.target);
       personalAgentDb.updateRunBinding(run.id, binding);
     }
-  })();
+  });
   broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed' }), row.owner);
 }
 

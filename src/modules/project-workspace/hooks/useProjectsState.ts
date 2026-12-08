@@ -264,6 +264,14 @@ const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent)
   return next;
 };
 
+function isProjectDelta(event: ServerEvent, projectId: string): boolean {
+  if (event.kind === 'session_removed') {
+    return !event.projectId || event.projectId === projectId;
+  }
+  const upsert = event as SessionUpsertedEvent;
+  return upsert.project?.projectId === projectId;
+}
+
 function applySidebarDelta(projects: Project[], event: ServerEvent): Project[] {
   if (event.kind === 'session_removed') {
     return projects.map(project => {
@@ -1195,18 +1203,25 @@ export function useProjectsState({
       return;
     }
 
-    // A whole-list snapshot started earlier must not collapse this larger window.
-    projectsRequestIdRef.current += 1;
-    setIsLoadingProjects(false);
     const request = (projectPageRequestsRef.current.get(projectId) ?? 0) + 1;
     projectPageRequestsRef.current.set(projectId, request);
     const deltas: ServerEvent[] = [];
     sidebarSnapshotsRef.current.add(deltas);
     try {
-      const page = await readProjectPrefix(projectId, countLoadedProjectSessions(project) + 20, () => deltas.length);
+      const page = await readProjectPrefix(
+        projectId,
+        countLoadedProjectSessions(project) + 20,
+        () => deltas.filter((event) => isProjectDelta(event, projectId)).length,
+      );
       if (projectPageRequestsRef.current.get(projectId) !== request) return;
-      setProjects(previous => deltas.reduce(applySidebarDelta,
-        previous.map(candidate => candidate.projectId === projectId ? { ...candidate, ...page } : candidate)));
+      const projectDeltas = deltas.filter((event) => isProjectDelta(event, projectId));
+      setProjects((previous) =>
+        previous.map((candidate) => {
+          if (candidate.projectId !== projectId) return candidate;
+          const nextRow = { ...candidate, ...page };
+          return projectDeltas.reduce(applySidebarDelta, [nextRow])[0] ?? nextRow;
+        }),
+      );
     } finally {
       sidebarSnapshotsRef.current.delete(deltas);
     }

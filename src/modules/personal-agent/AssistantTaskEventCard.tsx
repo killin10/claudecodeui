@@ -1,5 +1,6 @@
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 
 import { copyTextToClipboard } from '@/shared/utils';
 import type { AgentTaskEvent } from '@shared/personal-agent';
@@ -34,9 +35,17 @@ export function AssistantTaskEventCard({
   onReply,
 }: AssistantTaskEventCardProps) {
   const { t } = useTranslation('chat');
+  const location = useLocation();
+  const cardRef = useRef<HTMLDivElement>(null);
+  const anchor = `assistant-event-${event.id}`;
+
+  useEffect(() => {
+    if (location.hash !== `#${anchor}`) return;
+    cardRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [location.hash, location.key, anchor]);
 
   return (
-    <div className="space-y-2 border-s-2 border-primary/40 ps-3 text-sm">
+    <div ref={cardRef} className="space-y-2 border-s-2 border-primary/40 ps-3 text-sm">
       {event.deleted ? (
         <span className="font-medium text-muted-foreground">
           {event.title} · {t('assistant:deletedTask')}

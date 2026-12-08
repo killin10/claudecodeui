@@ -58,18 +58,20 @@ export function useTaskEvents(enabled: boolean) {
     };
   }, [enabled, revision, fetchEvents]);
 
-  const shouldRefreshOnEvent = useCallback((event: ServerEvent) => {
+  const handleEvent = useCallback((event: ServerEvent, triggerRefresh: () => void) => {
     if (event.kind === 'assistant_task_deleted') {
       setRevision((value) => value + 1);
-      return false;
+      return;
     }
-    return event.kind === 'assistant_task_event' || event.kind === 'websocket_reconnected';
+    if (event.kind === 'assistant_task_event' || event.kind === 'websocket_reconnected') {
+      triggerRefresh();
+    }
   }, []);
 
   useRealtimePolling({
     enabled,
     onRefresh: fetchEvents,
-    shouldRefreshOnEvent,
+    onEvent: handleEvent,
     connectedPollMs: 30_000,
     disconnectedPollMs: 30_000,
     refreshOnFocus: true,

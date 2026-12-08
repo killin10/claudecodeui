@@ -1,6 +1,11 @@
-import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import os from 'node:os';
+import path from 'node:path';
+
+import { fetchAntigravitySubscriptionQuota } from '@/modules/providers/list/antigravity/antigravity-plan-usage.provider.js';
+import { fetchCodexPlanUsage } from '@/modules/providers/list/codex/codex-plan-usage.provider.js';
+import { fetchZaiPlanUsage, getOpenCodeAuthFilePath } from '@/modules/providers/list/opencode/zai-plan-usage.provider.js';
 import type { SubscriptionUsage, SubscriptionUsageProvider, SubscriptionUsageReport } from '@/shared/types.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
 
 type SubscriptionUsageReaders = Record<SubscriptionUsageProvider, () => Promise<SubscriptionUsage>>;
 
@@ -21,17 +26,14 @@ const SUBSCRIPTION_USAGE_CACHE_TTL_MS = 60_000;
 /** Display order in the modal. */
 const PROVIDER_ORDER: SubscriptionUsageProvider[] = ['antigravity', 'codex', 'zai'];
 
-function buildRegistryReaders(): SubscriptionUsageReaders {
-  const readers = {} as SubscriptionUsageReaders;
-  for (const provider of providerRegistry.listProviders()) {
-    if (provider.subscriptionUsage) {
-      readers[provider.subscriptionUsage.provider] = () => provider.subscriptionUsage!.fetch();
-    }
-  }
-  return readers;
-}
-
-const defaultReaders: SubscriptionUsageReaders = buildRegistryReaders();
+const defaultReaders: SubscriptionUsageReaders = {
+  antigravity: fetchAntigravitySubscriptionQuota,
+  codex: () => fetchCodexPlanUsage(path.join(os.homedir(), '.codex', 'sessions')),
+  zai: () => {
+    const databasePath = getOpenCodeDatabasePath();
+    return fetchZaiPlanUsage(databasePath, getOpenCodeAuthFilePath(databasePath));
+  },
+};
 
 function errorUsage(provider: SubscriptionUsageProvider, error: unknown): SubscriptionUsage {
   return {

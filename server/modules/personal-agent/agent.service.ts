@@ -16,8 +16,8 @@ import {
 import type { AssistantTextKey } from '../../../shared/i18n/personal-agent/index.js';
 
 import { AssistantError } from './agent-i18n.js';
+import { assistantArtifactPath, assistantWorkspacesRoot } from './agent-paths.js';
 import { wakeAgentWorker } from './agent-wake.js';
-import { assistantArtifactPath, assistantWorkspacesRoot } from './agent-workspace.js';
 
 const defaults: AgentSettings = {
   provider: 'opencode',
@@ -31,22 +31,26 @@ const defaults: AgentSettings = {
 const db = getConnection;
 let activeCommitEffects: Array<() => void> | null = null;
 
-/** Runs a synchronous SQLite transaction and flushes registered post-commit side effects only if it commits. Used within `personal-agent`. */
+/** Runs a synchronous SQLite transaction and flushes registered post-commit side effects only if it commits. Supports safe savepoint nesting. Used within `personal-agent`. */
 export function runCommittedTransaction<T>(apply: () => T): T {
-  const isOutermost = activeCommitEffects === null;
-  const effects = isOutermost ? [] : activeCommitEffects!;
-  if (isOutermost) activeCommitEffects = effects;
+  const parentEffects = activeCommitEffects;
+  const localEffects: Array<() => void> = [];
+  activeCommitEffects = localEffects;
   let result: T;
   let committed = false;
   try {
     result = db().transaction(apply)();
     committed = true;
   } finally {
-    if (isOutermost) activeCommitEffects = null;
+    activeCommitEffects = parentEffects;
   }
-  if (isOutermost && committed) {
-    for (const effect of effects) {
-      effect();
+  if (committed) {
+    if (parentEffects) {
+      parentEffects.push(...localEffects);
+    } else {
+      for (const effect of localEffects) {
+        effect();
+      }
     }
   }
   return result;
@@ -200,7 +204,7 @@ function setTracking(owner: number, id: string, cron: unknown, timezone: unknown
 export function queueDueChecks(now = new Date()) {
   const due = personalAgentDb.listDueCheckTasks(now.getTime());
   for (const { id, owner } of due) {
-    db().transaction(() => {
+    runCommittedTransaction(() => {
       const current = task(owner, id);
       if (!current.nextCheck || current.nextCheck > now.getTime()) return;
       const timing = { cron: current.trackingCron!, timezone: current.trackingZone!, runAt: null };
@@ -210,7 +214,7 @@ export function queueDueChecks(now = new Date()) {
       schedule(owner, id, current, current.revision + 1,
         'Scheduled check. Review previous findings and report only material changes or a need for input.',
         '', scheduledFor);
-    })();
+    });
   }
 }
 
@@ -276,10 +280,10 @@ export const agentService = {
       return fresh;
     });
   },
-  saveSettings(owner: number, input: Record<string, unknown>) {
+  saveSettings(owner: number, input: Record<string, unknown>, parsedExecution?: AgentExecution) {
     const previous = settings(owner);
     const value = {
-      ...parseExecution(input, previous),
+      ...(parsedExecution ?? parseExecution(input, previous)),
       instructions: bounded(input.instructions ?? previous.instructions, 'instructions', 8000, true),
       profile: bounded(input.profile ?? previous.profile, 'profile', 8000, true),
       memory: bounded(input.memory ?? previous.memory, 'memory', 16000, true),
@@ -351,7 +355,7 @@ export const agentService = {
       return result;
     });
   },
-  change(owner: number, id: string, input: Record<string, unknown>) {
+  change(owner: number, id: string, input: Record<string, unknown>, parsedExecution?: AgentExecution) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
       if (input.action === 'delete') {
@@ -377,7 +381,7 @@ export const agentService = {
         return task(owner, id);
       }
       if (action === 'model' || action === 'execution') {
-        const execution = parseExecution(input, item);
+        const execution = parsedExecution ?? parseExecution(input, item);
         personalAgentDb.updateTaskExecution(id, execution, Date.now());
         notifyTasksChanged(owner);
         return task(owner, id);

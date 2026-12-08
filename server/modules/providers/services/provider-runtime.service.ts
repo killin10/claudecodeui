@@ -1,7 +1,6 @@
-import { assistantSession, assistantWorkspace, sessionsDb } from '@/modules/database/index.js';
 import { errorMessage } from '@/shared/utils.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
-import { getAssistantProviderHooks } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+import { runThroughAssistantIfBound } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -75,37 +74,17 @@ export function createProviderRuntimeService(
     },
   });
 
-  const run = async (
+  const run = (
     providerName: LLMProvider,
     command: string,
     options: AnyRecord,
     writer: ProviderRuntimeWriter,
   ): Promise<unknown> => {
     const provider = dependencies.resolveProvider(providerName);
-    if (!assistantSession(options.sessionId) && !assistantWorkspace(options.projectPath) && !assistantWorkspace(options.cwd))
-      return provider.runtime.run(command, options, writer, createRuntimeContext(provider, options));
-    const session = options.sessionId && sessionsDb.getSessionById(options.sessionId);
-    if (!session || !assistantSession(session.session_id) || session.provider !== providerName)
-      throw new Error('Assistant session not found.');
-    const { runChat } = getAssistantProviderHooks();
-    if (!runChat) throw new Error('Assistant runtime hook is not registered.');
-    return runChat(session.session_id, Number(writer.userId), command, writer, (output, selection) => {
-      if (providerName !== selection.provider) throw new Error('Assistant executor changed.');
-      const model = selection.model || session.model;
-      const scoped = {
-        ...options,
-        cwd: session.project_path,
-        projectPath: session.project_path,
-        model,
-        effort: selection.effort || 'default',
-        permissionMode: selection.permissionMode,
-        permissionModeExplicit: true,
-      };
-      return provider.runtime.run(command, scoped, output, {
-        ...createRuntimeContext(provider, scoped),
-        resolveResumeModel: async () => model || undefined,
-      });
-    });
+    return (
+      runThroughAssistantIfBound(provider, command, options, writer, createRuntimeContext)
+      ?? provider.runtime.run(command, options, writer, createRuntimeContext(provider, options))
+    );
   };
 
   return {

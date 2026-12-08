@@ -352,3 +352,99 @@ test('Codex steering only falls back on an explicit inactive-turn rejection', as
   rpc.complete();
   await running;
 });
+
+test('continueRun isolates turn 2 failures from turn 1 and clears stale approvals and steering cache', async t => {
+  let turns = 0;
+  const { run, rpc, messages, context } = fixture(t, rpc => {
+    turns += 1;
+    if (turns === 1) {
+      rpc.emit('item/completed', { threadId: 'native-thread', item: { type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', receiverThreadIds: ['child'], agentsStates: { child: { status: 'running' } } } });
+      rpc.emit('item/commandExecution/requestApproval', { threadId: 'child', command: 'echo hi' }, 99);
+      rpc.complete();
+    } else {
+      rpc.emit('turn/completed', { threadId: 'native-thread', turn: { id: 'turn-2', status: 'failed', error: { message: 'turn 2 boom' } } });
+    }
+  });
+  const first = run();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(messages.some(message => message.kind === 'complete' && message.exitCode === 0));
+  assert.equal(codexRuntime.permissions.listPending('app-session').length, 1);
+
+  context.resolveProviderSessionId = () => 'native-thread';
+  const secondMessages: AnyRecord[] = [];
+  const second = codexRuntime.run(
+    'Follow up',
+    { sessionId: 'app-session', cwd: process.cwd() },
+    { send: message => secondMessages.push(message as AnyRecord) },
+    context,
+  );
+
+  // Turn 1 resolves cleanly when handed off and does not reject with Turn 2's failure.
+  await first;
+  await assert.rejects(second, /turn 2 boom/);
+  assert.equal(codexRuntime.permissions.listPending('app-session').length, 0);
+  assert.ok(messages.some(message => message.kind === 'permission_cancelled'));
+  assert.ok(secondMessages.some(message => message.kind === 'error' && message.content === 'turn 2 boom'));
+  assert.ok(secondMessages.some(message => message.kind === 'complete' && message.exitCode === 1));
+  assert.equal(rpc.closed, true);
+});
+
+test('starting a new turn recovers cleanly when the previous run is failing and tearing down', async t => {
+  let connectCount = 0;
+  let releaseDispose!: () => void;
+  const disposeGate = new Promise<void>(resolve => { releaseDispose = resolve; });
+  const firstRpc = fakeConnection(rpc => {
+    rpc.emit('turn/completed', { threadId: 'native-thread', turn: { id: 'turn-1', status: 'failed', error: { message: 'first failed' } } });
+  });
+  firstRpc.dispose = async () => {
+    await disposeGate;
+    firstRpc.close();
+  };
+  const secondRpc = fakeConnection();
+  t.mock.method(appConfigDb, 'set', () => {});
+  t.mock.method(codexAppServer, 'connect', async () => (++connectCount === 1 ? firstRpc : secondRpc) as any);
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: (raw, sessionId) => new CodexSessionsProvider().normalizeMessage(raw, sessionId),
+    isProviderInstalled: async () => true,
+  };
+
+  const first = codexRuntime.run('first', { sessionId: 'app-session', cwd: process.cwd() }, { send: () => {} }, context);
+  await new Promise(resolve => setImmediate(resolve));
+
+  const secondMessages: AnyRecord[] = [];
+  const second = codexRuntime.run(
+    'second',
+    { sessionId: 'app-session', cwd: process.cwd() },
+    { send: message => secondMessages.push(message as AnyRecord) },
+    context,
+  );
+  releaseDispose();
+
+  await assert.rejects(first, /first failed/);
+  await second;
+  assert.equal(connectCount, 2);
+  assert.ok(secondMessages.some(message => message.kind === 'complete' && message.exitCode === 0));
+});
+
+test('untagged steer calls are not cached under undefined or empty messageId', async t => {
+  const { run, rpc } = fixture(t, () => {});
+  const running = run();
+  await new Promise(resolve => setImmediate(resolve));
+  const originalCall = rpc.call.bind(rpc);
+  t.mock.method(rpc, 'call', async (method: string, params: AnyRecord) => {
+    if (method !== 'turn/steer') return originalCall(method, params);
+    rpc.calls.push({ method, params });
+    return { turnId: 'turn' };
+  });
+
+  assert.equal(await codexRuntime.steer('app-session', 'first untagged', {}), true);
+  assert.equal(await codexRuntime.steer('app-session', 'second untagged', {}), true);
+  assert.equal(await codexRuntime.steer('app-session', 'empty id', { messageId: '' }), true);
+  assert.equal(rpc.calls.filter(call => call.method === 'turn/steer').length, 3);
+
+  rpc.complete();
+  await running;
+});

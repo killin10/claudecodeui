@@ -15,7 +15,7 @@ export function SchedulePreview({
   runAt: string | null;
   timezone: string;
 }) {
-  const { t, i18n } = useTranslation('common');
+  const { t, i18n } = useTranslation('schedules');
   // The server is the scheduling authority; pending and failures remain distinct from no future dates.
   const [result, setResult] = useState<
     { times: string[]; summary: string } | { error: string } | null
@@ -40,15 +40,15 @@ export function SchedulePreview({
   }, [cron, runAt, timezone, language]);
   return (
     <section
-      aria-label={t('schedules.preview')}
+      aria-label={t('preview')}
       aria-live="polite"
       className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground"
     >
       <p className="mb-1 font-medium text-foreground">
-        {t(cron ? 'schedules.nextFive' : 'schedules.next')}
+        {t(cron ? 'nextFive' : 'next')}
       </p>
       {!result ? (
-        <p>{t('schedules.loading')}</p>
+        <p>{t('loading')}</p>
       ) : 'error' in result ? (
         <p role="alert" className="text-destructive">
           {result.error}
@@ -59,7 +59,7 @@ export function SchedulePreview({
             {cron ? result.summary : runAt && <ScheduleTime value={runAt} timezone={timezone} />} · {timezone}
           </p>
           {result.times.length === 0 ? (
-            <p>{t('schedules.noFuture')}</p>
+            <p>{t('noFuture')}</p>
           ) : (
             <ol className="mt-2 space-y-1 tabular-nums">
               {result.times.map((time) => (

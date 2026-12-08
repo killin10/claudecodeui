@@ -31,15 +31,25 @@ export function useSidebarScrollAnchor(viewKey: string, listRevision?: unknown) 
   useEffect(() => {
     const node = container.current;
     if (!node) return;
+    let rafId: number | null = null;
     const handleScroll = () => {
-      previous.current = {
-        key: viewKey,
-        scrollTop: node.scrollTop,
-        anchors: captureVisibleAnchors(node),
-      };
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        previous.current = {
+          key: viewKey,
+          scrollTop: node.scrollTop,
+          anchors: captureVisibleAnchors(node),
+        };
+      });
     };
     node.addEventListener('scroll', handleScroll, { passive: true });
-    return () => node.removeEventListener('scroll', handleScroll);
+    return () => {
+      node.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
   }, [viewKey]);
 
   useLayoutEffect(() => {

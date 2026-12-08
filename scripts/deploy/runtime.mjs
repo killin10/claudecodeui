@@ -19,7 +19,6 @@ export const INSTALLED_RUNTIME_SCRIPTS = [
   'layout.mjs',
   'managed-service.mjs',
   'runtime.mjs',
-  'service-health.mjs',
   'service-manager.mjs',
   'systemd.mjs',
 ];

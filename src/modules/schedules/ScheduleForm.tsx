@@ -4,10 +4,9 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
-import { getCachedCapabilities, loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
+import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import type {
   LLMProvider,
-  ProviderCapabilitiesMap,
   ProviderModelOption,
   Schedule,
   ScheduleTargetSession,
@@ -93,7 +92,7 @@ export function ScheduleForm({
   onClose: () => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
-  const { t, i18n } = useTranslation('common');
+  const { t, i18n } = useTranslation('schedules');
   const form = useRef<HTMLFormElement>(null);
   const createToken = useRef<string | null>(null);
   // Timing mode decides which rule is submitted; the inactive rule is explicitly cleared.
@@ -118,26 +117,18 @@ export function ScheduleForm({
   const [session, setSession] = useState<ScheduleTargetSession | null>(null);
   // The model catalog of the provider it was read for; a text field stands in until it is known or when it could not be read.
   const [modelCatalog, setModelCatalog] = useState<{ provider: LLMProvider; options: ProviderModelOption[] } | null>(null);
-  // Permission modes tagged by provider so switching sessions never applies another provider's allowlist.
-  const [allowedModes, setAllowedModes] = useState<{ provider: LLMProvider; modes: Set<string> } | null>(null);
+  // Tracks the last chosen provider and whether a provider switch still needs permission-mode validation once capabilities load.
   const previousProviderRef = useRef<LLMProvider | undefined>(undefined);
-  const capabilitiesRef = useRef<ProviderCapabilitiesMap | null>(null);
-  const pendingPermissionValidationRef = useRef<LLMProvider | null>(null);
+  const providerToValidateRef = useRef<LLMProvider | null>(null);
+
+  const capabilities = useProviderCapabilities();
 
   const handleSessionChange = useCallback((nextSession: ScheduleTargetSession | null) => {
     const nextProvider = nextSession?.provider as LLMProvider | undefined;
     const previousProvider = previousProviderRef.current;
     if (previousProvider && nextProvider && nextProvider !== previousProvider) {
       setModel('');
-      const capabilities = capabilitiesRef.current ?? getCachedCapabilities();
-      const modes = capabilities?.[nextProvider]?.permissionModes;
-      if (modes) {
-        const supported = new Set(modes.map((value) => PERMISSION_MODE_ALIASES[value] ?? value));
-        setPermissionMode((current) => (current && !supported.has(current) ? '' : current));
-        pendingPermissionValidationRef.current = null;
-      } else {
-        pendingPermissionValidationRef.current = nextProvider;
-      }
+      providerToValidateRef.current = nextProvider;
     }
     if (nextProvider) {
       previousProviderRef.current = nextProvider;
@@ -151,6 +142,20 @@ export function ScheduleForm({
 
   const provider = session?.provider as LLMProvider | undefined;
   const projectPath = session?.projectPath ?? undefined;
+
+  const providerAllowedModes = useMemo(() => {
+    const modes = provider ? capabilities?.[provider]?.permissionModes : undefined;
+    return modes ? new Set(modes.map((value) => PERMISSION_MODE_ALIASES[value] ?? value)) : null;
+  }, [capabilities, provider]);
+
+  useEffect(() => {
+    if (!provider || providerToValidateRef.current !== provider || !capabilities) return;
+    providerToValidateRef.current = null;
+    setPermissionMode((current) =>
+      current && (!providerAllowedModes || !providerAllowedModes.has(current)) ? '' : current,
+    );
+  }, [capabilities, provider, providerAllowedModes]);
+
   useEffect(() => {
     if (!provider) return;
     let cancelled = false;
@@ -164,29 +169,11 @@ export function ScheduleForm({
       .catch(() => {
         // The text field below still accepts any model id the server validates.
       });
-    void loadCapabilities().then((capabilities) => {
-      if (cancelled) return;
-      capabilitiesRef.current = capabilities;
-      const modes = capabilities[provider]?.permissionModes;
-      const supported = modes
-        ? new Set(modes.map((value) => PERMISSION_MODE_ALIASES[value] ?? value))
-        : null;
-      setAllowedModes(supported ? { provider, modes: supported } : null);
-      if (pendingPermissionValidationRef.current === provider) {
-        pendingPermissionValidationRef.current = null;
-        if (supported) {
-          setPermissionMode((current) => (current && !supported.has(current) ? '' : current));
-        } else {
-          setPermissionMode('');
-        }
-      }
-    });
     return () => {
       cancelled = true;
     };
   }, [projectPath, provider]);
 
-  const providerAllowedModes = allowedModes && allowedModes.provider === provider ? allowedModes.modes : null;
   const permissionModes = PERMISSION_MODES.filter(
     (value) => !providerAllowedModes || providerAllowedModes.has(value) || value === task?.permissionMode || value === permissionMode,
   );
@@ -206,10 +193,10 @@ export function ScheduleForm({
     try {
       const data = new FormData(form.current!);
       if (!task && !String(data.get('sessionId') ?? '').trim()) {
-        throw new Error(t('schedules.chooseSession'));
+        throw new Error(t('chooseSession'));
       }
       if (mode === 'once' && !runAtIso) {
-        throw new Error(t('schedules.runAtInvalid'));
+        throw new Error(t('runAtInvalid'));
       }
       const body = {
         name: String(data.get('name')),
@@ -249,17 +236,17 @@ export function ScheduleForm({
       ref={form}
       onSubmit={(e) => void save(e)}
       className="flex min-h-0 w-full flex-col text-sm"
-      aria-label={t('schedules.form')}
+      aria-label={t('form')}
     >
       <h2 className="shrink-0 border-b border-border/60 px-5 py-4 text-base font-semibold text-foreground">
-        {t(task ? 'schedules.edit' : 'schedules.create')}
+        {t(task ? 'edit' : 'create')}
       </h2>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">
-        <Field id="schedule-name" label={t('schedules.name')}>
+        <Field id="schedule-name" label={t('name')}>
           <Input id="schedule-name" name="name" required maxLength={200} defaultValue={task?.name} className="bg-background" />
         </Field>
 
-        <Field label={t('schedules.session')}>
+        <Field label={t('session')}>
           <ScheduleSessionPicker
             initialId={task?.sessionId ?? initialSessionId}
             disabled={Boolean(task)}
@@ -267,7 +254,7 @@ export function ScheduleForm({
           />
         </Field>
 
-        <Field id="schedule-message" label={t('schedules.message')}>
+        <Field id="schedule-message" label={t('message')}>
           <textarea
             id="schedule-message"
             name="message"
@@ -281,17 +268,17 @@ export function ScheduleForm({
 
         <div className="space-y-3 rounded-lg border border-border/60 bg-muted/15 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-medium text-foreground/80">{t('schedules.timing')}</span>
+            <span className="text-sm font-medium text-foreground/80">{t('timing')}</span>
             <PillBar>
-              <Pill isActive={mode === 'cron'} onClick={() => setMode('cron')}>{t('schedules.recurring')}</Pill>
-              <Pill isActive={mode === 'once'} onClick={() => setMode('once')}>{t('schedules.once')}</Pill>
+              <Pill isActive={mode === 'cron'} onClick={() => setMode('cron')}>{t('recurring')}</Pill>
+              <Pill isActive={mode === 'once'} onClick={() => setMode('once')}>{t('once')}</Pill>
             </PillBar>
           </div>
 
           {mode === 'cron' ? (
             <div className="space-y-3">
               <ScheduleCronHelper cron={cron} onChange={setCron} controlClassName={CONTROL_CLASSES} />
-              <Field id="schedule-cron" label="Cron" hint={t('schedules.cronHelp')}>
+              <Field id="schedule-cron" label="Cron" hint={t('cronHelp')}>
                 <Input
                   id="schedule-cron"
                   name="cron"
@@ -304,7 +291,7 @@ export function ScheduleForm({
               </Field>
             </div>
           ) : (
-            <Field id="schedule-run-at" label={t('schedules.runAt')} hint={t('schedules.onceHelp')}>
+            <Field id="schedule-run-at" label={t('runAt')} hint={t('onceHelp')}>
               <Input
                 id="schedule-run-at"
                 type="datetime-local"
@@ -326,14 +313,14 @@ export function ScheduleForm({
                         : 'border-border text-muted-foreground hover:border-primary/50 hover:text-foreground',
                     )}
                   >
-                    {t(`schedules.quick.${quick.key}`)}
+                    {t(`quick.${quick.key}`)}
                   </button>
                 ))}
               </div>
             </Field>
           )}
 
-          <Field id="schedule-timezone" label={t('schedules.timezone')}>
+          <Field id="schedule-timezone" label={t('timezone')}>
             <TimeZoneSelect
               id="schedule-timezone"
               name="timezone"
@@ -351,11 +338,11 @@ export function ScheduleForm({
               timezone={timezone}
             />
           ) : (
-            <p className="text-xs text-muted-foreground">{t('schedules.runAtInvalid')}</p>
+            <p className="text-xs text-muted-foreground">{t('runAtInvalid')}</p>
           )}
 
           {mode === 'cron' && (
-            <Field id="schedule-misfire" label={t('schedules.misfire')}>
+            <Field id="schedule-misfire" label={t('misfire')}>
               <select
                 id="schedule-misfire"
                 name="misfirePolicy"
@@ -363,8 +350,8 @@ export function ScheduleForm({
                 onChange={(event) => setMisfirePolicy(event.target.value === 'latest' ? 'latest' : 'skip')}
                 className={CONTROL_CLASSES}
               >
-                <option value="skip">{t('schedules.skip')}</option>
-                <option value="latest">{t('schedules.latest')}</option>
+                <option value="skip">{t('skip')}</option>
+                <option value="latest">{t('latest')}</option>
               </select>
             </Field>
           )}
@@ -372,12 +359,12 @@ export function ScheduleForm({
 
         <Collapsible defaultOpen={Boolean(task?.model || task?.permissionMode)}>
           <CollapsibleTrigger className="group flex w-full items-center justify-between rounded-md py-1 text-sm font-medium text-foreground/80 hover:text-foreground">
-            <span>{t('schedules.overrides')}</span>
+            <span>{t('overrides')}</span>
             <ChevronDown className="h-4 w-4 transition-transform group-data-[state=open]:rotate-180" />
           </CollapsibleTrigger>
           <CollapsibleContent>
             <div className="grid gap-3 pt-2 sm:grid-cols-2">
-              <Field id="schedule-model" label={t('schedules.model')}>
+              <Field id="schedule-model" label={t('model')}>
                 {modelChoices ? (
                   <select
                     id="schedule-model"
@@ -386,7 +373,7 @@ export function ScheduleForm({
                     onChange={(event) => setModel(event.target.value)}
                     className={CONTROL_CLASSES}
                   >
-                    <option value="">{t('schedules.inherit')}</option>
+                    <option value="">{t('inherit')}</option>
                     {modelChoices.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}
@@ -397,12 +384,12 @@ export function ScheduleForm({
                     name="model"
                     value={model}
                     onChange={(event) => setModel(event.target.value)}
-                    placeholder={t('schedules.inherit')}
+                    placeholder={t('inherit')}
                     className="bg-background"
                   />
                 )}
               </Field>
-              <Field id="schedule-permission" label={t('schedules.permission')}>
+              <Field id="schedule-permission" label={t('permission')}>
                 <select
                   id="schedule-permission"
                   name="permissionMode"
@@ -410,14 +397,14 @@ export function ScheduleForm({
                   onChange={(event) => setPermissionMode(event.target.value)}
                   className={CONTROL_CLASSES}
                 >
-                  <option value="">{t('schedules.inherit')}</option>
+                  <option value="">{t('inherit')}</option>
                   {permissionModes.map((value) => (
-                    <option key={value} value={value}>{t(`schedules.modes.${value}`)}</option>
+                    <option key={value} value={value}>{t(`modes.${value}`)}</option>
                   ))}
                 </select>
               </Field>
             </div>
-            <p className="pt-3 text-xs text-muted-foreground">{t('schedules.behavior')}</p>
+            <p className="pt-3 text-xs text-muted-foreground">{t('behavior')}</p>
           </CollapsibleContent>
         </Collapsible>
       </div>
@@ -429,10 +416,10 @@ export function ScheduleForm({
         )}
         <div className="flex flex-wrap justify-end gap-2">
           <Button size="sm" type="button" disabled={busy} onClick={onClose} variant="outline">
-            {t('schedules.close')}
+            {t('close')}
           </Button>
           <Button size="sm" disabled={busy} type="submit">
-            {busy ? t('schedules.saving') : t('schedules.save')}
+            {busy ? t('saving') : t('save')}
           </Button>
         </div>
       </div>
