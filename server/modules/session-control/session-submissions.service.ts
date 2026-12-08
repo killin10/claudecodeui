@@ -144,7 +144,21 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
         let pending = cancellations.get(submissionId);
         if (!pending) {
           const attempt = chatRunRegistry
-            .withUserCancellation(run, () => Promise.resolve().then(() => runtime.abort(run.provider, sessionId)))
+            .withUserCancellation(run, async () => {
+              const aborted = await Promise.resolve().then(() => runtime.abort(run.provider, sessionId));
+              if (aborted) {
+                // Settle run and submission before `userCancelling` resets and `cancellations` clears,
+                // so a provider unwinding across microtasks cannot race into `dispatchRun`'s exitCode=1 safety net.
+                chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
+                const tracker = trackers.get(submissionId);
+                if (tracker) {
+                  tracker.cancel();
+                } else {
+                  transitionSubmission(row, ACTIVE, 'cancelled');
+                }
+              }
+              return aborted;
+            })
             .finally(() => {
               if (cancellations.get(submissionId) === attempt) {
                 cancellations.delete(submissionId);
@@ -156,13 +170,6 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
         const aborted = await pending;
         if (!aborted) {
           invalid('Provider did not acknowledge cancellation.', 'CANCEL_FAILED', 409);
-        }
-        chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
-        const tracker = trackers.get(submissionId);
-        if (tracker) {
-          tracker.cancel();
-        } else {
-          transitionSubmission(row, ACTIVE, 'cancelled');
         }
       }
       return sessionControlService.submission(userId, sessionId, submissionId);

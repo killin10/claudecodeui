@@ -729,21 +729,21 @@ async function handleChatAbort(
     return;
   }
 
-  let success: boolean;
-  try {
-    success = await chatRunRegistry.withUserCancellation(run, () =>
-      dependencies.runtime.abort(run.provider, sessionId),
-    );
-  } catch (error) {
-    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1, aborted: true });
-    throw error;
-  }
+  await chatRunRegistry.withUserCancellation(run, async () => {
+    let success = false;
+    try {
+      success = await dependencies.runtime.abort(run.provider, sessionId);
+    } catch (error) {
+      chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1, aborted: true });
+      throw error;
+    }
 
-  // Scoped to the run that was stopped: a stop can take a round trip, and a
-  // new run of the session may have started by the time it returns.
-  chatRunRegistry.completeRunIfCurrent(run, {
-    exitCode: success ? 0 : 1,
-    aborted: true,
+    // Scoped to the run that was stopped: a stop can take a round trip, and a
+    // new run of the session may have started by the time it returns.
+    chatRunRegistry.completeRunIfCurrent(run, {
+      exitCode: success ? 0 : 1,
+      aborted: true,
+    });
   });
 }
 
@@ -965,18 +965,18 @@ export async function runDetachedChatTurn(
     // interrupted run end before this turn's stream begins. The interrupted
     // run's own dispatch settles later through completeRunIfCurrent, which is
     // scoped to that run and cannot touch the one started here.
-    let aborted: boolean;
-    try {
-      aborted = await chatRunRegistry.withUserCancellation(activeRun, () =>
-        dependencies.runtime.abort(activeRun.provider, input.sessionId),
-      );
-    } catch (error) {
-      chatRunRegistry.completeRunIfCurrent(activeRun, { exitCode: 1, aborted: true });
-      throw error;
-    }
-    chatRunRegistry.completeRunIfCurrent(activeRun, {
-      exitCode: aborted ? 0 : 1,
-      aborted: true,
+    await chatRunRegistry.withUserCancellation(activeRun, async () => {
+      let aborted = false;
+      try {
+        aborted = await dependencies.runtime.abort(activeRun.provider, input.sessionId);
+      } catch (error) {
+        chatRunRegistry.completeRunIfCurrent(activeRun, { exitCode: 1, aborted: true });
+        throw error;
+      }
+      chatRunRegistry.completeRunIfCurrent(activeRun, {
+        exitCode: aborted ? 0 : 1,
+        aborted: true,
+      });
     });
   }
 

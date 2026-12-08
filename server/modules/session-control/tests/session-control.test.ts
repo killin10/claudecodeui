@@ -596,3 +596,44 @@ test('silent exit during failed or rejected cancel does not strand the run in ch
     assert.equal(result.result[0]?.content, 'recovered: second');
   }
 });
+
+test('acknowledged cancel settles as cancelled across microtask unwind depths without racing into failed', async (t) => {
+  const { create, userId } = await fixture(t);
+  for (let depth = 0; depth <= 8; depth++) {
+    const session = await create();
+    let releaseRun!: () => void;
+
+    const dispatcher = createSubmissionDispatcher(fakeRuntime({
+      run: async (provider, _content, options, writer) => {
+        writer.send(createNormalizedMessage({
+          provider,
+          sessionId: String(options.sessionId),
+          kind: 'text',
+          role: 'assistant',
+          content: `partial-${depth}`,
+        }));
+        await new Promise<void>((resolve) => { releaseRun = resolve; });
+        for (let step = 0; step < depth; step++) {
+          await Promise.resolve();
+        }
+      },
+      abort: async () => {
+        releaseRun();
+        return true;
+      },
+    }));
+
+    const queued = await sessionControlService.send(userId, session.sessionId, { message: `cancel-${depth}` });
+    await dispatcher.poll();
+    await eventually(() => sessionControlDb.get(queued.submissionId, userId)?.state === 'running');
+
+    const cancelled = await dispatcher.cancel(userId, session.sessionId, queued.submissionId);
+    assert.equal(cancelled.state, 'cancelled', `expected cancelled at microtask depth ${depth}`);
+    assert.equal(cancelled.result[0]?.content, `partial-${depth}`);
+
+    await eventually(() => !chatRunRegistry.isProcessing(session.sessionId));
+    const settled = sessionControlService.submission(userId, session.sessionId, queued.submissionId);
+    assert.equal(settled.state, 'cancelled', `settled state drifted at microtask depth ${depth}`);
+    assert.equal(settled.error, null);
+  }
+});
