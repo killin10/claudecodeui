@@ -6,13 +6,18 @@ import { assistantArtifactPath } from './agent-paths.js';
 import { afterCommit } from './agent.service.js';
 
 /** Worker and scoped task tools append to the owner's durable conversation. Used by `agent-mcp.ts` and `agent-results.ts`. */
-export function recordTaskEvent(run: AgentRun, kind: AgentTaskEvent['kind'], body: string) {
+export function recordTaskEvent(
+  run: AgentRun,
+  kind: AgentTaskEvent['kind'],
+  body: string,
+  reportKey: string | null = null,
+) {
   const now = Date.now();
   if (kind === 'progress') {
     personalAgentDb.updateTaskSummary(run.owner, run.task, body, now);
     personalAgentDb.insertMessage(run.owner, run.task, 'system', body);
   }
-  const eventId = personalAgentDb.insertTaskEventMessage(run, kind, body, now);
+  const eventId = personalAgentDb.insertTaskEventMessage(run, kind, body, now, reportKey);
   afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
   return eventId;
 }
@@ -22,11 +27,11 @@ export function taskEvents(owner: number, after: number): AgentTaskEvent[] {
   const rows = personalAgentDb.listRawTaskEvents(owner, after);
   if (!rows.length) return [];
   const workspaceMoving = personalAgentDb.isWorkspaceMoving(owner);
-  const taskIds = [...new Set(rows.map((row) => row.task))];
-  const artifactsByRun = new Map<string, NonNullable<AgentTaskEvent['artifacts']>>();
-  for (const artifact of personalAgentDb.listEventArtifactsForTasks(taskIds)) {
-    const key = `${artifact.task}\0${artifact.run}`;
-    const list = artifactsByRun.get(key) ?? [];
+  const entryIds = rows.map((row) => row.id);
+  const artifactsByEntry = new Map<number, NonNullable<AgentTaskEvent['artifacts']>>();
+  for (const artifact of personalAgentDb.listEventArtifactsForEntries(entryIds)) {
+    if (artifact.timelineEntryId == null) continue;
+    const list = artifactsByEntry.get(artifact.timelineEntryId) ?? [];
     list.push({
       id: artifact.id,
       title: artifact.title,
@@ -34,23 +39,20 @@ export function taskEvents(owner: number, after: number): AgentTaskEvent[] {
         ? assistantArtifactPath(artifact.baseDirectory, artifact.task, artifact.version)
         : undefined,
     });
-    artifactsByRun.set(key, list);
+    artifactsByEntry.set(artifact.timelineEntryId, list);
   }
-  const filesByRun = new Map<string, NonNullable<AgentTaskEvent['files']>>();
-  for (const file of personalAgentDb.listOutputFilesForTasks(taskIds)) {
-    const key = `${file.task}\0${file.run}`;
-    const list = filesByRun.get(key) ?? [];
+  const filesByEntry = new Map<number, NonNullable<AgentTaskEvent['files']>>();
+  for (const file of personalAgentDb.listOutputFilesForEntries(entryIds)) {
+    if (file.timelineEntryId == null) continue;
+    const list = filesByEntry.get(file.timelineEntryId) ?? [];
     list.push({ path: file.path, change: file.change });
-    filesByRun.set(key, list);
+    filesByEntry.set(file.timelineEntryId, list);
   }
-  return rows.map((row) => {
-    const key = `${row.task}\0${row.run}`;
-    return {
-      ...row,
-      artifacts: ['question', 'delivery'].includes(row.kind) ? (artifactsByRun.get(key) ?? []) : [],
-      files: filesByRun.get(key) ?? [],
-    };
-  });
+  return rows.map((row) => ({
+    ...row,
+    artifacts: ['question', 'delivery'].includes(row.kind) ? (artifactsByEntry.get(row.id) ?? []) : [],
+    files: filesByEntry.get(row.id) ?? [],
+  }));
 }
 
 /** Both new and resumed main threads receive recent task messages and outstanding questions. Used by `agent-session.ts` and `agent-worker.ts`. */

@@ -48,7 +48,15 @@ type ReportPayload = {
   files?: unknown;
 };
 
-function archive(run: AgentRun, result: ReportPayload): { status: AgentStatus; summary: string; question: string; savedArtifacts: Array<{ version: number; body: string }> } {
+type ValidatedReport = {
+  status: AgentStatus;
+  summary: string;
+  question: string;
+  artifacts: Array<{ title: string; body: string }>;
+  files: Array<{ path: string; change: 'created' | 'modified' }> | null;
+};
+
+function validateReport(origin: AgentRun, result: ReportPayload): ValidatedReport {
   if (
     !result || (result.outcome !== 'waiting' && result.outcome !== 'completed') ||
     !Array.isArray(result.artifacts) ||
@@ -57,53 +65,68 @@ function archive(run: AgentRun, result: ReportPayload): { status: AgentStatus; s
     throw new AssistantError('invalidResult');
   }
   const summary = bounded(result.summary, 'summary', 8000);
-  const current = agentService.task(run.owner, run.task);
-  const input = parseAgentRunInput(run.input);
+  const current = agentService.task(origin.owner, origin.task);
+  const input = parseAgentRunInput(origin.input);
   const approved =
     (current.approval === 0 && isTaskRunInput(input) && input.task.approval === 0) ||
     (Boolean(input.approvalQuestion) && result.approvalDecision === 'approved');
   const waiting = result.outcome === 'waiting' || !approved;
-  const question = waiting ? bounded(result.question || assistantStrings(run.owner).reviewDraft, 'question', 8000) : '';
-  const savedArtifacts: Array<{ version: number; body: string }> = [];
+  const question = waiting ? bounded(result.question || assistantStrings(origin.owner).reviewDraft, 'question', 8000) : '';
+  const artifacts: Array<{ title: string; body: string }> = [];
   for (const entry of result.artifacts) {
     if (!entry || typeof entry !== 'object') throw new AssistantError('invalidResult');
     const title = bounded((entry as Record<string, unknown>).title, 'artifact title', 300);
     const body = bounded((entry as Record<string, unknown>).body, 'artifact', 120000);
-    const version = personalAgentDb.insertArtifact(randomUUID(), run.task, run.id, title, body);
-    savedArtifacts.push({ version, body });
+    artifacts.push({ title, body });
   }
-  return { status: waiting ? 'waiting' : 'completed', summary, question, savedArtifacts };
+  let files: Array<{ path: string; change: 'created' | 'modified' }> | null = null;
+  if (result.files !== undefined) {
+    if (!Array.isArray(result.files) || result.files.length > 100) throw new AssistantError('invalidResult');
+    files = [];
+    for (const file of result.files) {
+      const location = bounded(file?.path, 'path', 4096);
+      if (!path.isAbsolute(location) || (file.change !== 'created' && file.change !== 'modified'))
+        throw new AssistantError('invalidResult');
+      files.push({ path: location, change: file.change });
+    }
+  }
+  return { status: waiting ? 'waiting' : 'completed', summary, question, artifacts, files };
 }
 
 /** Apply a model's explicit task report in the MCP command receipt transaction. */
 export function reportResult(origin: AgentRun, reportId: string, result: Record<string, unknown>) {
-  const run = { ...origin, id: origin.id + ':' + reportId };
-  const { status, summary, question, savedArtifacts } = archive(run, result);
-  if (result.files !== undefined) {
-    if (!Array.isArray(result.files) || result.files.length > 100) throw new AssistantError('invalidResult');
-    for (const file of result.files) {
-      const location = bounded(file?.path, 'path', 4096);
-      if (!path.isAbsolute(location) || !['created','modified'].includes(file.change))
-        throw new AssistantError('invalidResult');
-      personalAgentDb.upsertOutputFile(run.task, run.id, location, file.change);
-    }
-  }
+  const validated = validateReport(origin, result);
+  const { status, summary, question, artifacts, files } = validated;
+  const questionRef = question ? `${origin.id}:${reportId}` : '';
+
   personalAgentDb.markRunReported(origin.id);
-  const queued = personalAgentDb.hasRunInState({ task: run.task, state: 'queued' });
-  const paused = agentService.task(run.owner,run.task).status === 'paused';
+  const queued = personalAgentDb.hasRunInState({ task: origin.task, state: 'queued' });
+  const paused = agentService.task(origin.owner, origin.task).status === 'paused';
   const next = paused && (queued || question) ? 'paused' : queued ? 'queued' : status;
-  personalAgentDb.updateTaskReport(run.task, next, question, question ? run.id : '', summary, Date.now());
-  for (const artifact of savedArtifacts) {
+  personalAgentDb.updateTaskReport(origin.task, next, question, questionRef, summary, Date.now());
+
+  let eventId: number;
+  if (queued && !question) {
+    eventId = recordTaskEvent(origin, 'progress', summary, reportId);
+  } else {
+    personalAgentDb.insertMessage(origin.owner, origin.task, 'assistant', summary);
+    eventId = recordTaskEvent(origin, question ? 'question' : 'delivery', question || summary, reportId);
+    if (files !== null) personalAgentDb.markMessageFilesReported(eventId);
+  }
+
+  for (const entry of artifacts) {
+    const version = personalAgentDb.insertArtifact(randomUUID(), origin.task, origin.id, reportId, eventId, entry.title, entry.body);
     afterCommit(() => {
-      void agentWorkspace.writeArtifact(run.owner, run.task, artifact.version, artifact.body).catch((error) => {
+      void agentWorkspace.writeArtifact(origin.owner, origin.task, version, entry.body).catch((error) => {
         console.warn('[Assistant] Could not write artifact file:', error);
       });
     });
   }
-  if (queued && !question) return { eventId: recordTaskEvent(run, 'progress', summary), status: next };
-  personalAgentDb.insertMessage(run.owner, run.task, 'assistant', summary);
-  const eventId = recordTaskEvent(run, question ? 'question' : 'delivery', question || summary);
-  if (Array.isArray(result.files)) personalAgentDb.markMessageFilesReported(eventId);
+  if (files) {
+    for (const file of files) {
+      personalAgentDb.upsertOutputFile(origin.task, origin.id, reportId, eventId, file.path, file.change);
+    }
+  }
   return { eventId, status: next };
 }
 

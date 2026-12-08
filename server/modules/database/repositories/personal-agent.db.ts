@@ -50,6 +50,48 @@ const AGENT_RUNS_TABLE_COLUMNS_SQL = `
   finished_at TEXT
 `;
 
+const AGENT_TIMELINE_ENTRIES_TABLE_COLUMNS_SQL = `
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL REFERENCES users(id),
+  stream_task_id TEXT REFERENCES agent_tasks(id),
+  entry_kind TEXT NOT NULL DEFAULT 'message' CHECK (entry_kind IN ('message', 'task_event')),
+  role TEXT NOT NULL,
+  body TEXT NOT NULL,
+  subject_task_id TEXT REFERENCES agent_tasks(id),
+  run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
+  report_key TEXT,
+  event_provider TEXT,
+  event_model TEXT,
+  files_reported INTEGER NOT NULL DEFAULT 0,
+  event_time INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+`;
+
+const AGENT_ARTIFACTS_TABLE_COLUMNS_SQL = `
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES agent_tasks(id),
+  run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
+  report_key TEXT,
+  timeline_entry_id INTEGER REFERENCES agent_timeline_entries(id) ON DELETE SET NULL,
+  version INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE(task_id, version)
+`;
+
+const AGENT_OUTPUT_FILES_TABLE_COLUMNS_SQL = `
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL REFERENCES agent_tasks(id),
+  run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
+  report_key TEXT,
+  timeline_entry_id INTEGER REFERENCES agent_timeline_entries(id) ON DELETE SET NULL,
+  path TEXT NOT NULL,
+  change TEXT NOT NULL CHECK (change IN ('created', 'modified')),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE(task_id, timeline_entry_id, path)
+`;
+
 /**
  * Current canonical schema for Personal Agent tables. Fresh installs create the
  * complete schema directly without replaying historical ALTER TABLE migrations.
@@ -78,23 +120,11 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
   nextCheck INTEGER NOT NULL DEFAULT 0, created_by_run_id TEXT
 );
 CREATE INDEX IF NOT EXISTS agent_task_list ON agent_tasks(owner,updated DESC);
-CREATE TABLE IF NOT EXISTS agent_messages (
-  id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id), task TEXT NOT NULL,
-  role TEXT NOT NULL, body TEXT NOT NULL, card TEXT NOT NULL DEFAULT '',
-  eventProvider TEXT, eventModel TEXT, filesReported INTEGER,
-  eventRun TEXT NOT NULL DEFAULT '', eventTime INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS agent_conversation ON agent_messages(owner,task,id);
 CREATE TABLE IF NOT EXISTS agent_sessions (${AGENT_SESSIONS_TABLE_COLUMNS_SQL});
 CREATE TABLE IF NOT EXISTS agent_runs (${AGENT_RUNS_TABLE_COLUMNS_SQL});
-CREATE TABLE IF NOT EXISTS agent_artifacts (
-  id TEXT PRIMARY KEY, task TEXT NOT NULL REFERENCES agent_tasks(id), run TEXT NOT NULL,
-  version INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(task,version)
-);
-CREATE TABLE IF NOT EXISTS agent_output_files (
-  task TEXT NOT NULL REFERENCES agent_tasks(id), run TEXT NOT NULL, path TEXT NOT NULL,
-  change TEXT NOT NULL, PRIMARY KEY(task,run,path)
-);
+CREATE TABLE IF NOT EXISTS agent_timeline_entries (${AGENT_TIMELINE_ENTRIES_TABLE_COLUMNS_SQL});
+CREATE TABLE IF NOT EXISTS agent_artifacts (${AGENT_ARTIFACTS_TABLE_COLUMNS_SQL});
+CREATE TABLE IF NOT EXISTS agent_output_files (${AGENT_OUTPUT_FILES_TABLE_COLUMNS_SQL});
 `;
 
 const AGENT_SESSION_DIRECTORY_TRIGGER_SQL = `CREATE TRIGGER agent_session_directory AFTER UPDATE OF project_path ON sessions
@@ -265,13 +295,166 @@ function migrateLegacyBindingsAndRuns(db: Database): void {
   }
 }
 
+function migrateLegacyTimelineAndOutputs(db: Database): void {
+  const hasLegacyMessages = tableExists(db, 'agent_messages');
+  const artCols = getColumnNames(db, 'agent_artifacts');
+  const hasLegacyArtifacts = artCols.includes('task') || !artCols.includes('timeline_entry_id');
+  const fileCols = getColumnNames(db, 'agent_output_files');
+  const hasLegacyFiles = fileCols.includes('task') || !fileCols.includes('timeline_entry_id');
+
+  if (!hasLegacyMessages && !hasLegacyArtifacts && !hasLegacyFiles) return;
+
+  const msgCols = hasLegacyMessages ? getColumnNames(db, 'agent_messages') : [];
+  const msgEventRun = msgCols.includes('eventRun') ? 'm.eventRun' : "''";
+  const msgEventTime = msgCols.includes('eventTime') ? 'm.eventTime' : '0';
+  const msgEventProvider = msgCols.includes('eventProvider') ? 'm.eventProvider' : 'NULL';
+  const msgEventModel = msgCols.includes('eventModel') ? 'm.eventModel' : 'NULL';
+  const msgFilesReported = msgCols.includes('filesReported') ? 'COALESCE(m.filesReported, 0)' : '0';
+
+  if (hasLegacyMessages) {
+    db.exec(`
+      INSERT OR IGNORE INTO agent_timeline_entries (
+        id, owner, stream_task_id, entry_kind, role, body, subject_task_id,
+        run_id, report_key, event_provider, event_model, files_reported, event_time, created_at
+      )
+      SELECT
+        src.id,
+        src.owner,
+        CASE WHEN src.task <> '' AND EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = src.task) THEN src.task ELSE NULL END,
+        CASE WHEN src.ev_time > 0 THEN 'task_event' ELSE 'message' END,
+        src.role,
+        src.body,
+        CASE WHEN src.card <> '' AND EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = src.card) THEN src.card ELSE NULL END,
+        CASE WHEN src.raw_run <> '' AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = src.raw_run) THEN src.raw_run ELSE NULL END,
+        CASE
+          WHEN src.raw_report_key <> '' THEN src.raw_report_key
+          WHEN src.raw_run <> '' AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = src.raw_run) THEN src.raw_run
+          ELSE NULL
+        END,
+        src.ev_provider,
+        src.ev_model,
+        src.files_rep,
+        src.ev_time,
+        CASE
+          WHEN src.ev_time > 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ', src.ev_time / 1000.0, 'unixepoch')
+          ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        END
+      FROM (
+        SELECT
+          m.id,
+          m.owner,
+          m.task,
+          m.role,
+          m.body,
+          m.card,
+          ${msgEventTime} AS ev_time,
+          ${msgEventProvider} AS ev_provider,
+          ${msgEventModel} AS ev_model,
+          ${msgFilesReported} AS files_rep,
+          CASE
+            WHEN instr(${msgEventRun}, ':') > 0 THEN substr(${msgEventRun}, 1, instr(${msgEventRun}, ':') - 1)
+            ELSE ${msgEventRun}
+          END AS raw_run,
+          CASE
+            WHEN instr(${msgEventRun}, ':') > 0 THEN substr(${msgEventRun}, instr(${msgEventRun}, ':') + 1)
+            ELSE ''
+          END AS raw_report_key
+        FROM agent_messages m
+      ) src
+      ORDER BY src.id ASC;
+    `);
+  }
+
+  const timelineMatchExpr = hasLegacyMessages
+    ? `(SELECT m.id FROM agent_messages m WHERE m.card = src.task AND ${msgEventRun} = src.run ORDER BY m.id DESC LIMIT 1)`
+    : `(SELECT e.id FROM agent_timeline_entries e WHERE e.subject_task_id = src.task AND e.entry_kind = 'task_event'
+        AND ((e.run_id IS NOT NULL AND e.report_key IS NOT NULL AND (e.run_id || ':' || e.report_key) = src.run)
+          OR COALESCE(e.run_id, e.report_key, '') = src.run)
+        ORDER BY e.id DESC LIMIT 1)`;
+
+  if (hasLegacyArtifacts) {
+    db.exec('DROP TABLE IF EXISTS agent_artifacts__new');
+    db.exec(`CREATE TABLE agent_artifacts__new (${AGENT_ARTIFACTS_TABLE_COLUMNS_SQL})`);
+    db.exec(`
+      INSERT INTO agent_artifacts__new (
+        id, task_id, run_id, report_key, timeline_entry_id, version, title, body, created_at
+      )
+      SELECT
+        src.id,
+        src.task,
+        CASE WHEN src.raw_run <> '' AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = src.raw_run) THEN src.raw_run ELSE NULL END,
+        NULLIF(src.raw_report_key, ''),
+        ${timelineMatchExpr},
+        src.version,
+        src.title,
+        src.body,
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      FROM (
+        SELECT
+          a.id,
+          a.task,
+          a.run,
+          a.version,
+          a.title,
+          a.body,
+          CASE WHEN instr(a.run, ':') > 0 THEN substr(a.run, 1, instr(a.run, ':') - 1) ELSE a.run END AS raw_run,
+          CASE WHEN instr(a.run, ':') > 0 THEN substr(a.run, instr(a.run, ':') + 1) ELSE '' END AS raw_report_key
+        FROM agent_artifacts a
+        WHERE EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = a.task)
+      ) src;
+    `);
+    db.exec('DROP TABLE agent_artifacts');
+    db.exec('ALTER TABLE agent_artifacts__new RENAME TO agent_artifacts');
+  }
+
+  if (hasLegacyFiles) {
+    db.exec('DROP TABLE IF EXISTS agent_output_files__new');
+    db.exec(`CREATE TABLE agent_output_files__new (${AGENT_OUTPUT_FILES_TABLE_COLUMNS_SQL})`);
+    db.exec(`
+      INSERT OR REPLACE INTO agent_output_files__new (
+        task_id, run_id, report_key, timeline_entry_id, path, change, created_at
+      )
+      SELECT
+        src.task,
+        CASE WHEN src.raw_run <> '' AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = src.raw_run) THEN src.raw_run ELSE NULL END,
+        NULLIF(src.raw_report_key, ''),
+        ${timelineMatchExpr},
+        src.path,
+        CASE WHEN src.change IN ('created', 'modified') THEN src.change ELSE 'modified' END,
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      FROM (
+        SELECT
+          f.task,
+          f.run,
+          f.path,
+          f.change,
+          f.rowid AS sort_order,
+          CASE WHEN instr(f.run, ':') > 0 THEN substr(f.run, 1, instr(f.run, ':') - 1) ELSE f.run END AS raw_run,
+          CASE WHEN instr(f.run, ':') > 0 THEN substr(f.run, instr(f.run, ':') + 1) ELSE '' END AS raw_report_key
+        FROM agent_output_files f
+        WHERE EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = f.task)
+      ) src
+      ORDER BY src.sort_order ASC;
+    `);
+    db.exec('DROP TABLE agent_output_files');
+    db.exec('ALTER TABLE agent_output_files__new RENAME TO agent_output_files');
+  }
+
+  if (hasLegacyMessages) {
+    db.exec('DROP TABLE agent_messages');
+  }
+}
+
 /** Initialize Personal Agent schema and apply idempotent upgrades for pre-existing databases. */
 export function initializePersonalAgent(db: Database) {
   const needsTableRebuild =
     tableExists(db, 'agent_bindings')
     || tableExists(db, 'agent_workspaces')
     || tableExists(db, 'agent_settings')
-    || (tableExists(db, 'agent_runs') && getColumnNames(db, 'agent_runs').includes('binding'));
+    || tableExists(db, 'agent_messages')
+    || (tableExists(db, 'agent_runs') && getColumnNames(db, 'agent_runs').includes('binding'))
+    || (tableExists(db, 'agent_artifacts') && getColumnNames(db, 'agent_artifacts').includes('task'))
+    || (tableExists(db, 'agent_output_files') && getColumnNames(db, 'agent_output_files').includes('task'));
 
   if (needsTableRebuild) {
     db.exec('PRAGMA foreign_keys = OFF');
@@ -284,19 +467,10 @@ export function initializePersonalAgent(db: Database) {
       if (!taskColumns.includes('deletion')) {
         db.exec('ALTER TABLE agent_tasks ADD COLUMN deletion INTEGER NOT NULL DEFAULT 0');
       }
-      const messageColumns = getColumnNames(db, 'agent_messages');
-      if (!messageColumns.includes('eventProvider')) {
-        db.exec('ALTER TABLE agent_messages ADD COLUMN eventProvider TEXT; ALTER TABLE agent_messages ADD COLUMN eventModel TEXT; ALTER TABLE agent_messages ADD COLUMN filesReported INTEGER;');
-      }
-      if (!messageColumns.includes('eventRun')) {
-        db.exec(`ALTER TABLE agent_messages ADD COLUMN eventRun TEXT NOT NULL DEFAULT '';
-          ALTER TABLE agent_messages ADD COLUMN eventTime INTEGER NOT NULL DEFAULT 0;`);
-      }
-      if (!taskColumns.includes('questionId')) {
+      const addedQuestionId = !taskColumns.includes('questionId');
+      if (addedQuestionId) {
         db.exec(`ALTER TABLE agent_tasks ADD COLUMN questionId TEXT NOT NULL DEFAULT '';
-          UPDATE agent_tasks SET questionId=lower(hex(randomblob(16))) WHERE question<>'';
-          INSERT INTO agent_messages(owner,task,role,body,card,eventRun,eventTime)
-          SELECT owner,'','question',question,id,questionId,updated FROM agent_tasks WHERE question<>'';`);
+          UPDATE agent_tasks SET questionId=lower(hex(randomblob(16))) WHERE question<>'';`);
       }
       if (!taskColumns.includes('cwd')) {
         db.exec("ALTER TABLE agent_tasks ADD COLUMN cwd TEXT NOT NULL DEFAULT ''");
@@ -321,6 +495,15 @@ export function initializePersonalAgent(db: Database) {
 
       migrateLegacyAssistantProfiles(db);
       migrateLegacyBindingsAndRuns(db);
+      migrateLegacyTimelineAndOutputs(db);
+
+      if (addedQuestionId) {
+        db.exec(`
+          INSERT INTO agent_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, report_key, event_time)
+          SELECT owner, NULL, 'task_event', 'question', question, id, questionId, updated
+          FROM agent_tasks WHERE question <> '';
+        `);
+      }
 
       // Remove legacy per-row snapshot triggers from earlier installs.
       for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
@@ -330,10 +513,11 @@ export function initializePersonalAgent(db: Database) {
       }
       db.exec('DROP TABLE IF EXISTS agent_task_resources; DROP TABLE IF EXISTS agent_resources;');
 
-      // Indexes for agent_sessions, agent_runs, agent_messages, agent_tasks, artifacts, and output files.
+      // Indexes for agent_sessions, agent_runs, agent_timeline_entries, agent_tasks, artifacts, and output files.
       db.exec('DROP INDEX IF EXISTS agent_runs_by_task');
       db.exec('DROP INDEX IF EXISTS idx_agent_runs_binding');
-      db.exec('CREATE INDEX IF NOT EXISTS agent_task_events ON agent_messages(owner,id) WHERE eventTime>0');
+      db.exec('DROP INDEX IF EXISTS agent_conversation');
+      db.exec('DROP INDEX IF EXISTS agent_task_events');
       db.exec('CREATE INDEX IF NOT EXISTS agent_due_checks ON agent_tasks(nextCheck) WHERE nextCheck>0');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_sessions_session ON agent_sessions(session_id) WHERE session_id IS NOT NULL');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_sessions_report_token ON agent_sessions(report_token) WHERE report_token IS NOT NULL');
@@ -345,8 +529,15 @@ export function initializePersonalAgent(db: Database) {
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_agent_session ON agent_runs(agent_session_id)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_session ON agent_runs(session_id) WHERE session_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_submission ON agent_runs(submission_id) WHERE submission_id IS NOT NULL');
-      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_artifacts_run ON agent_artifacts(run)');
-      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_output_files_run ON agent_output_files(run)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_timeline_stream ON agent_timeline_entries(owner, stream_task_id, id)');
+      db.exec("CREATE INDEX IF NOT EXISTS idx_agent_timeline_events ON agent_timeline_entries(owner, id) WHERE entry_kind = 'task_event'");
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_timeline_subject ON agent_timeline_entries(owner, subject_task_id, id DESC) WHERE subject_task_id IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_timeline_run ON agent_timeline_entries(run_id) WHERE run_id IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_artifacts_run ON agent_artifacts(run_id) WHERE run_id IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_artifacts_entry ON agent_artifacts(timeline_entry_id) WHERE timeline_entry_id IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_output_files_task ON agent_output_files(task_id, id DESC)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_output_files_run ON agent_output_files(run_id) WHERE run_id IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_output_files_entry ON agent_output_files(timeline_entry_id) WHERE timeline_entry_id IS NOT NULL');
 
       ensureTrigger(db, 'agent_session_directory', AGENT_SESSION_DIRECTORY_TRIGGER_SQL);
       ensureTrigger(db, 'agent_stop_tracking', AGENT_STOP_TRACKING_TRIGGER_SQL);

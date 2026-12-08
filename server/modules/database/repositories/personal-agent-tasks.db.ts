@@ -13,27 +13,37 @@ import type {
 /** Raw task event row before service-layer attachment of artifact paths and output files. */
 type PersonalAgentTaskEventRow = Omit<AgentTaskEvent, 'artifacts' | 'files'>;
 
-/** Raw artifact row returned for batch attachment onto task events. */
+/** Raw artifact row returned for batch attachment onto task timeline events. */
 type PersonalAgentEventArtifactRow = {
   id: string;
   task: string;
-  run: string;
+  timelineEntryId: number | null;
   title: string;
   version: number;
   baseDirectory: string | null;
 };
 
-/** Raw output file row returned for batch attachment onto task events. */
+/** Raw output file row returned for batch attachment onto task timeline events. */
 type PersonalAgentEventFileRow = {
   task: string;
-  run: string;
+  timelineEntryId: number | null;
   path: string;
   change: 'created' | 'modified';
 };
 
+/** SQL expression projecting normalized `(run_id, report_key)` into the legacy `run` DTO string. */
+const TIMELINE_RUN_REF_SQL = `CASE
+  WHEN m.run_id IS NOT NULL AND m.report_key IS NOT NULL THEN m.run_id || ':' || m.report_key
+  ELSE COALESCE(m.run_id, m.report_key, '')
+END`;
+
+function toNullableId(value: string | null | undefined): string | null {
+  return value && value.length > 0 ? value : null;
+}
+
 /**
- * Persistence for Personal Agent tasks, messages/events, artifacts, and output
- * files (`agent_tasks`, `agent_messages`, `agent_artifacts`, `agent_output_files`).
+ * Persistence for Personal Agent tasks, timeline entries, artifacts, and output
+ * files (`agent_tasks`, `agent_timeline_entries`, `agent_artifacts`, `agent_output_files`).
  * Composed into `personalAgentDb` for `server/modules/personal-agent/`.
  */
 export const personalAgentTasksDb = {
@@ -93,10 +103,12 @@ export const personalAgentTasksDb = {
     return getConnection()
       .prepare(
         `SELECT t.*,
-          (SELECT m.id FROM agent_messages m WHERE m.owner=t.owner AND m.card=t.id AND m.role='question'
-            AND m.eventRun=t.questionId ORDER BY m.id DESC LIMIT 1) AS questionEvent,
-          (SELECT a.id FROM agent_artifacts a WHERE a.task=t.id ORDER BY a.version DESC LIMIT 1) AS latestArtifact,
-          (SELECT f.path FROM agent_output_files f WHERE f.task=t.id ORDER BY f.rowid DESC LIMIT 1) AS latestFile
+          (SELECT m.id FROM agent_timeline_entries m
+            WHERE m.owner=t.owner AND m.subject_task_id=t.id AND m.entry_kind='task_event' AND m.role='question'
+              AND ${TIMELINE_RUN_REF_SQL}=t.questionId
+            ORDER BY m.id DESC LIMIT 1) AS questionEvent,
+          (SELECT a.id FROM agent_artifacts a WHERE a.task_id=t.id ORDER BY a.version DESC LIMIT 1) AS latestArtifact,
+          (SELECT f.path FROM agent_output_files f WHERE f.task_id=t.id ORDER BY f.id DESC LIMIT 1) AS latestFile
           FROM agent_tasks t WHERE owner=? AND deletion<>2 AND instr(lower(title),lower(?))>0 AND (?='' OR status=?)
         AND updated BETWEEN ? AND ? ORDER BY updated DESC,rowid DESC LIMIT ? OFFSET ?`,
       )
@@ -242,31 +254,40 @@ export const personalAgentTasksDb = {
     );
   },
 
-  //----------------- MESSAGES & EVENTS ------------
+  //----------------- TIMELINE ENTRIES & EVENTS ------------
 
   listMessages(owner: number, taskId: string, before: number, limit: number): AgentMessage[] {
+    const streamTaskId = toNullableId(taskId);
     return (
       getConnection()
         .prepare(
-          'SELECT id,task,role,body,card FROM agent_messages WHERE owner=? AND task=? AND id<? ORDER BY id DESC LIMIT ?',
+          `SELECT id, COALESCE(stream_task_id, '') AS task, role, body, COALESCE(subject_task_id, '') AS card
+           FROM agent_timeline_entries
+           WHERE owner = ? AND stream_task_id IS ? AND id < ?
+           ORDER BY id DESC LIMIT ?`,
         )
-        .all(owner, taskId, before, limit) as AgentMessage[]
+        .all(owner, streamTaskId, before, limit) as AgentMessage[]
     ).reverse();
   },
 
   insertMessage(owner: number, taskId: string, role: string, body: string, card = ''): number {
     return Number(
       getConnection()
-        .prepare('INSERT INTO agent_messages(owner,task,role,body,card) VALUES (?,?,?,?,?)')
-        .run(owner, taskId, role, body, card).lastInsertRowid,
+        .prepare(
+          `INSERT INTO agent_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id)
+           VALUES (?, ?, 'message', ?, ?, ?)`,
+        )
+        .run(owner, toNullableId(taskId), role, body, toNullableId(card)).lastInsertRowid,
     );
   },
 
   getLatestTaskConversationEventId(owner: number, taskId: string, questionId: string): number | undefined {
     const row = getConnection()
       .prepare(
-        `SELECT id FROM agent_messages WHERE owner=? AND card=? AND eventTime>0
-         ORDER BY (role='question' AND eventRun=?) DESC,id DESC LIMIT 1`,
+        `SELECT m.id FROM agent_timeline_entries m
+         WHERE m.owner = ? AND m.subject_task_id = ? AND m.entry_kind = 'task_event'
+         ORDER BY (m.role = 'question' AND ${TIMELINE_RUN_REF_SQL} = ?) DESC, m.id DESC
+         LIMIT 1`,
       )
       .get(owner, taskId, questionId) as { id: number } | undefined;
     return row?.id;
@@ -275,79 +296,132 @@ export const personalAgentTasksDb = {
   listTaskQuestions(owner: number, taskId: string): AgentMessage[] {
     return getConnection()
       .prepare(
-        `SELECT id,task,role,body,card FROM agent_messages
-         WHERE owner=? AND card=? AND role='question' AND eventTime>0 ORDER BY id DESC LIMIT 200`,
+        `SELECT id, COALESCE(stream_task_id, '') AS task, role, body, COALESCE(subject_task_id, '') AS card
+         FROM agent_timeline_entries
+         WHERE owner = ? AND subject_task_id = ? AND entry_kind = 'task_event' AND role = 'question'
+         ORDER BY id DESC LIMIT 200`,
       )
       .all(owner, taskId) as AgentMessage[];
   },
 
-  insertTaskEventMessage(run: AgentRun, kind: string, body: string, nowMs: number): number {
+  insertTaskEventMessage(
+    run: AgentRun,
+    kind: string,
+    body: string,
+    nowMs: number,
+    reportKey: string | null = null,
+  ): number {
     const result = getConnection()
       .prepare(
-        `INSERT INTO agent_messages
-         (owner,task,role,body,card,eventRun,eventTime,eventProvider,eventModel) VALUES (?,'',?,?,?,?,?,?,?)`,
+        `INSERT INTO agent_timeline_entries (
+           owner, stream_task_id, entry_kind, role, body, subject_task_id,
+           run_id, report_key, event_time, event_provider, event_model
+         ) VALUES (?, NULL, 'task_event', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(run.owner, kind, body, run.task, run.id, nowMs, run.provider, run.model);
+      .run(
+        run.owner,
+        kind,
+        body,
+        toNullableId(run.task),
+        toNullableId(run.id),
+        toNullableId(reportKey),
+        nowMs,
+        run.provider,
+        run.model,
+      );
     return Number(result.lastInsertRowid);
   },
 
   markMessageFilesReported(eventId: number) {
-    getConnection().prepare('UPDATE agent_messages SET filesReported=1 WHERE id=?').run(eventId);
+    getConnection().prepare('UPDATE agent_timeline_entries SET files_reported = 1 WHERE id = ?').run(eventId);
   },
 
   insertDeletionIssueMessage(owner: number, taskId: string, body: string, nowMs: number) {
     getConnection()
-      .prepare("INSERT INTO agent_messages(owner,task,role,body,card,eventTime) VALUES (?,'','issue',?,?,?)")
+      .prepare(
+        `INSERT INTO agent_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, event_time)
+         VALUES (?, NULL, 'task_event', 'issue', ?, ?, ?)`,
+      )
       .run(owner, body, taskId, nowMs);
   },
 
   snapshotDeletedTaskEventMetadata(owner: number, taskId: string) {
     getConnection()
       .prepare(
-        `UPDATE agent_messages AS m SET (eventProvider,eventModel)=(
-           SELECT provider,model FROM agent_runs WHERE task_id=m.card AND id=CASE WHEN instr(m.eventRun,':')>0
-           THEN substr(m.eventRun,1,instr(m.eventRun,':')-1) ELSE m.eventRun END)
-         WHERE owner=? AND card=? AND eventTime>0 AND eventProvider IS NULL`,
+        `UPDATE agent_timeline_entries AS m
+         SET (event_provider, event_model) = (
+           SELECT r.provider, r.model FROM agent_runs r WHERE r.id = m.run_id
+         )
+         WHERE m.owner = ? AND m.subject_task_id = ? AND m.entry_kind = 'task_event'
+           AND m.event_provider IS NULL AND m.run_id IS NOT NULL`,
       )
       .run(owner, taskId);
   },
 
   deleteTaskMessages(owner: number, taskId: string) {
-    getConnection().prepare('DELETE FROM agent_messages WHERE owner=? AND task=?').run(owner, taskId);
+    getConnection()
+      .prepare('DELETE FROM agent_timeline_entries WHERE owner = ? AND stream_task_id = ?')
+      .run(owner, taskId);
   },
 
   listRawTaskEvents(owner: number, after: number): PersonalAgentTaskEventRow[] {
     return getConnection()
       .prepare(
-        `SELECT m.id,m.card AS task,t.title,(t.deletion=2) AS deleted,m.filesReported,m.role AS kind,m.body,m.eventTime AS time,m.eventRun AS run,coalesce(m.eventProvider,r.provider) AS provider,coalesce(m.eventModel,r.model) AS model
-         FROM agent_messages m JOIN agent_tasks t ON t.id=m.card AND t.owner=m.owner
-         LEFT JOIN agent_runs r ON r.owner=m.owner AND r.task_id=m.card AND r.id=
-           CASE WHEN instr(m.eventRun,':')>0 THEN substr(m.eventRun,1,instr(m.eventRun,':')-1) ELSE m.eventRun END
-         WHERE m.owner=? AND m.eventTime>0 AND m.id>? ORDER BY m.id LIMIT 100`,
+        `SELECT
+           m.id,
+           m.subject_task_id AS task,
+           t.title,
+           (t.deletion = 2) AS deleted,
+           m.files_reported AS filesReported,
+           m.role AS kind,
+           m.body,
+           m.event_time AS time,
+           ${TIMELINE_RUN_REF_SQL} AS run,
+           COALESCE(m.event_provider, r.provider) AS provider,
+           COALESCE(m.event_model, r.model) AS model
+         FROM agent_timeline_entries m
+         JOIN agent_tasks t ON t.id = m.subject_task_id AND t.owner = m.owner
+         LEFT JOIN agent_runs r ON r.id = m.run_id
+         WHERE m.owner = ? AND m.entry_kind = 'task_event' AND m.id > ?
+         ORDER BY m.id
+         LIMIT 100`,
       )
       .all(owner, after) as PersonalAgentTaskEventRow[];
   },
 
-  listEventArtifactsForTasks(taskIds: string[]): PersonalAgentEventArtifactRow[] {
-    if (!taskIds.length) return [];
-    const placeholders = taskIds.map(() => '?').join(',');
+  listEventArtifactsForEntries(entryIds: number[]): PersonalAgentEventArtifactRow[] {
+    if (!entryIds.length) return [];
+    const placeholders = entryIds.map(() => '?').join(',');
     return getConnection()
       .prepare(
-        `SELECT a.id,a.task,a.run,a.title,a.version,
-           coalesce(nullif(w.directory,''), CASE WHEN t.deletion=2 THEN
-             (SELECT directory FROM agent_sessions WHERE task_id=t.id ORDER BY generation ASC, rowid ASC LIMIT 1) END) AS baseDirectory
-         FROM agent_artifacts a JOIN agent_tasks t ON t.id=a.task LEFT JOIN agent_assistants w ON w.owner=t.owner
-         WHERE a.task IN (${placeholders}) ORDER BY a.version`,
+        `SELECT
+           a.id,
+           a.task_id AS task,
+           a.timeline_entry_id AS timelineEntryId,
+           a.title,
+           a.version,
+           COALESCE(NULLIF(w.directory, ''), CASE WHEN t.deletion = 2 THEN
+             (SELECT directory FROM agent_sessions WHERE task_id = t.id ORDER BY generation ASC, rowid ASC LIMIT 1) END) AS baseDirectory
+         FROM agent_artifacts a
+         JOIN agent_tasks t ON t.id = a.task_id
+         LEFT JOIN agent_assistants w ON w.owner = t.owner
+         WHERE a.timeline_entry_id IN (${placeholders})
+         ORDER BY a.version`,
       )
-      .all(...taskIds) as PersonalAgentEventArtifactRow[];
+      .all(...entryIds) as PersonalAgentEventArtifactRow[];
   },
 
-  listOutputFilesForTasks(taskIds: string[]): PersonalAgentEventFileRow[] {
-    if (!taskIds.length) return [];
-    const placeholders = taskIds.map(() => '?').join(',');
+  listOutputFilesForEntries(entryIds: number[]): PersonalAgentEventFileRow[] {
+    if (!entryIds.length) return [];
+    const placeholders = entryIds.map(() => '?').join(',');
     return getConnection()
-      .prepare(`SELECT task,run,path,change FROM agent_output_files WHERE task IN (${placeholders})`)
-      .all(...taskIds) as PersonalAgentEventFileRow[];
+      .prepare(
+        `SELECT task_id AS task, timeline_entry_id AS timelineEntryId, path, change
+         FROM agent_output_files
+         WHERE timeline_entry_id IN (${placeholders})
+         ORDER BY id ASC`,
+      )
+      .all(...entryIds) as PersonalAgentEventFileRow[];
   },
 
   getTaskContext(owner: number): {
@@ -359,8 +433,10 @@ export const personalAgentTasksDb = {
       recent: (
         db
           .prepare(
-            `SELECT card AS taskId,eventRun AS run,role,body FROM agent_messages
-             WHERE owner=? AND eventTime>0 ORDER BY id DESC LIMIT 16`,
+            `SELECT m.subject_task_id AS taskId, ${TIMELINE_RUN_REF_SQL} AS run, m.role, m.body
+             FROM agent_timeline_entries m
+             WHERE m.owner = ? AND m.entry_kind = 'task_event'
+             ORDER BY m.id DESC LIMIT 16`,
           )
           .all(owner) as Array<{ taskId: string; run: string; role: string; body: string }>
       ).reverse(),
@@ -376,8 +452,9 @@ export const personalAgentTasksDb = {
   getReferencedEvent(owner: number, eventId: string) {
     return getConnection()
       .prepare(
-        `SELECT card AS taskId,role AS kind,eventRun AS reference,body
-         FROM agent_messages WHERE id=? AND owner=? AND eventTime>0`,
+        `SELECT m.subject_task_id AS taskId, m.role AS kind, ${TIMELINE_RUN_REF_SQL} AS reference, m.body
+         FROM agent_timeline_entries m
+         WHERE m.id = ? AND m.owner = ? AND m.entry_kind = 'task_event'`,
       )
       .get(eventId, owner) as { taskId: string; kind: string; reference: string; body: string } | undefined;
   },
@@ -386,51 +463,93 @@ export const personalAgentTasksDb = {
 
   listTaskArtifacts(taskId: string): AgentArtifact[] {
     return getConnection()
-      .prepare('SELECT id,version,title,body FROM agent_artifacts WHERE task=? ORDER BY version DESC')
+      .prepare('SELECT id, version, title, body FROM agent_artifacts WHERE task_id = ? ORDER BY version DESC')
       .all(taskId) as AgentArtifact[];
   },
 
   listTaskArtifactVersions(taskId: string): Array<{ version: number; body: string }> {
     return getConnection()
-      .prepare('SELECT version,body FROM agent_artifacts WHERE task=? ORDER BY version')
+      .prepare('SELECT version, body FROM agent_artifacts WHERE task_id = ? ORDER BY version')
       .all(taskId) as Array<{ version: number; body: string }>;
   },
 
   listOwnerArtifacts(owner: number): Array<{ task: string; version: number; body: string }> {
     return getConnection()
-      .prepare('SELECT a.task,a.version,a.body FROM agent_artifacts a JOIN agent_tasks t ON t.id=a.task WHERE t.owner=?')
+      .prepare(
+        `SELECT a.task_id AS task, a.version, a.body
+         FROM agent_artifacts a
+         JOIN agent_tasks t ON t.id = a.task_id
+         WHERE t.owner = ?`,
+      )
       .all(owner) as Array<{ task: string; version: number; body: string }>;
   },
 
   listLatestRunArtifacts(taskId: string): Array<{ title: string; body: string; version: number }> {
     return getConnection()
       .prepare(
-        `SELECT title,body,version FROM agent_artifacts WHERE run=(
-           SELECT run FROM agent_artifacts WHERE task=? ORDER BY version DESC LIMIT 1
-         ) ORDER BY version`,
+        `SELECT a.title, a.body, a.version
+         FROM agent_artifacts a
+         JOIN (
+           SELECT timeline_entry_id, run_id, report_key
+           FROM agent_artifacts
+           WHERE task_id = ?
+           ORDER BY version DESC
+           LIMIT 1
+         ) latest ON (
+           (latest.timeline_entry_id IS NOT NULL AND a.timeline_entry_id = latest.timeline_entry_id)
+           OR (latest.timeline_entry_id IS NULL AND a.run_id IS latest.run_id AND a.report_key IS latest.report_key)
+         )
+         WHERE a.task_id = ?
+         ORDER BY a.version`,
       )
-      .all(taskId) as Array<{ title: string; body: string; version: number }>;
+      .all(taskId, taskId) as Array<{ title: string; body: string; version: number }>;
   },
 
-  insertArtifact(id: string, taskId: string, runId: string, title: string, body: string): number {
+  insertArtifact(
+    id: string,
+    taskId: string,
+    runId: string,
+    reportKey: string | null,
+    timelineEntryId: number | null,
+    title: string,
+    body: string,
+  ): number {
     const inserted = getConnection()
       .prepare(
-        `INSERT INTO agent_artifacts(id,task,run,version,title,body) SELECT ?,?,?,COALESCE(MAX(version),0)+1,?,?
-         FROM agent_artifacts WHERE task=? RETURNING version`,
+        `INSERT INTO agent_artifacts (id, task_id, run_id, report_key, timeline_entry_id, version, title, body)
+         SELECT ?, ?, ?, ?, ?, COALESCE(MAX(version), 0) + 1, ?, ?
+         FROM agent_artifacts WHERE task_id = ?
+         RETURNING version`,
       )
-      .get(id, taskId, runId, title, body, taskId) as { version: number };
+      .get(id, taskId, toNullableId(runId), toNullableId(reportKey), timelineEntryId, title, body, taskId) as {
+      version: number;
+    };
     return inserted.version;
   },
 
   listTaskOutputFiles(taskId: string): NonNullable<AgentDetail['files']> {
     return getConnection()
-      .prepare('SELECT path,change FROM agent_output_files WHERE task=? ORDER BY rowid DESC')
+      .prepare('SELECT path, change FROM agent_output_files WHERE task_id = ? ORDER BY id DESC')
       .all(taskId) as NonNullable<AgentDetail['files']>;
   },
 
-  upsertOutputFile(taskId: string, runId: string, location: string, change: string) {
+  upsertOutputFile(
+    taskId: string,
+    runId: string,
+    reportKey: string | null,
+    timelineEntryId: number | null,
+    location: string,
+    change: string,
+  ) {
     getConnection()
-      .prepare('INSERT OR REPLACE INTO agent_output_files(task,run,path,change) VALUES (?,?,?,?)')
-      .run(taskId, runId, location, change);
+      .prepare(
+        `INSERT INTO agent_output_files (task_id, run_id, report_key, timeline_entry_id, path, change)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(task_id, timeline_entry_id, path) DO UPDATE SET
+           run_id = excluded.run_id,
+           report_key = excluded.report_key,
+           change = excluded.change`,
+      )
+      .run(taskId, toNullableId(runId), toNullableId(reportKey), timelineEntryId, location, change);
   },
 };

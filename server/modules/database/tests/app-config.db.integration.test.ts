@@ -93,18 +93,29 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     assert.ok(names.has('idx_schedule_runs_session'));
     assert.ok(names.has('agent_assistants'));
     assert.ok(names.has('agent_sessions'));
+    assert.ok(names.has('agent_timeline_entries'));
     assert.ok(names.has('idx_agent_sessions_current_main'));
     assert.ok(names.has('idx_agent_sessions_current_task'));
     assert.ok(names.has('idx_agent_runs_agent_session'));
     assert.ok(names.has('idx_agent_runs_task'));
     assert.ok(names.has('idx_agent_runs_session'));
     assert.ok(names.has('idx_agent_runs_submission'));
+    assert.ok(names.has('idx_agent_timeline_stream'));
+    assert.ok(names.has('idx_agent_timeline_events'));
+    assert.ok(names.has('idx_agent_timeline_subject'));
+    assert.ok(names.has('idx_agent_timeline_run'));
     assert.ok(names.has('idx_agent_artifacts_run'));
+    assert.ok(names.has('idx_agent_artifacts_entry'));
+    assert.ok(names.has('idx_agent_output_files_task'));
     assert.ok(names.has('idx_agent_output_files_run'));
+    assert.ok(names.has('idx_agent_output_files_entry'));
     assert.ok(names.has('agent_session_directory'));
     assert.ok(!names.has('agent_workspaces'));
     assert.ok(!names.has('agent_settings'));
     assert.ok(!names.has('agent_bindings'));
+    assert.ok(!names.has('agent_messages'));
+    assert.ok(!names.has('agent_conversation'));
+    assert.ok(!names.has('agent_task_events'));
     assert.ok(!names.has('idx_agent_runs_binding'));
     assert.ok(!names.has('session_control_receipts'));
     assert.ok(!names.has('session_control_delete_receipts'));
@@ -619,6 +630,144 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     assert.equal(runs[1].submission_id, 'pa-sub-1');
     assert.equal(runs[1].capability, 'cap-1');
     assert.ok(runs[1].started_at && runs[1].finished_at);
+
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
+  });
+});
+
+test('initializeDatabase migrates legacy agent_messages and colon-encoded artifacts/output files into 1NF timeline and output tables', async () => {
+  await withIsolatedDatabase(async () => {
+    const db = getConnection();
+    const owner = Number(userDb.createUser('legacy-timeline-user', 'hash').id);
+    personalAgentDb.insertTask({
+      id: 'tl-live',
+      owner,
+      title: 'Live task',
+      requirement: 'req',
+      criteria: 'done',
+      approval: 0,
+      model: 'm1',
+      updated: 1700000000000,
+      provider: 'opencode',
+      effort: '',
+      permissionMode: 'default',
+      cwd: '/workspace/tl',
+    });
+    personalAgentDb.insertTask({
+      id: 'tl-deleted',
+      owner,
+      title: 'Deleted task',
+      requirement: '',
+      criteria: '',
+      approval: 0,
+      model: 'm1',
+      updated: 1700000000000,
+      provider: 'opencode',
+      effort: '',
+      permissionMode: 'default',
+      cwd: '/workspace/tl',
+    });
+    db.prepare("UPDATE agent_tasks SET deletion = 2, status = 'stopped' WHERE id = 'tl-deleted'").run();
+    db.prepare(
+      `INSERT INTO agent_sessions(id, owner, task_id, model, directory, cwd)
+       VALUES ('tl-sess-1', ?, 'tl-live', 'm1', '/workspace/tl/s1', '/workspace/tl')`,
+    ).run(owner);
+    db.prepare(
+      `INSERT INTO agent_runs(id, seq, owner, kind, task_id, revision, agent_session_id, state, model, input)
+       VALUES ('tl-run-1', 1, ?, 'task', 'tl-live', 1, 'tl-sess-1', 'succeeded', 'm1', '{}')`,
+    ).run(owner);
+
+    db.pragma('foreign_keys = OFF');
+    db.exec(`
+      DROP TABLE IF EXISTS agent_output_files;
+      DROP TABLE IF EXISTS agent_artifacts;
+      DROP TABLE IF EXISTS agent_timeline_entries;
+
+      CREATE TABLE agent_messages (
+        id INTEGER PRIMARY KEY,
+        owner INTEGER NOT NULL,
+        task TEXT NOT NULL,
+        role TEXT NOT NULL,
+        body TEXT NOT NULL,
+        card TEXT NOT NULL DEFAULT '',
+        eventProvider TEXT,
+        eventModel TEXT,
+        filesReported INTEGER,
+        eventRun TEXT NOT NULL DEFAULT '',
+        eventTime INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE agent_artifacts (
+        id TEXT PRIMARY KEY,
+        task TEXT NOT NULL,
+        run TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        UNIQUE(task, version)
+      );
+      CREATE TABLE agent_output_files (
+        task TEXT NOT NULL,
+        run TEXT NOT NULL,
+        path TEXT NOT NULL,
+        change TEXT NOT NULL,
+        PRIMARY KEY(task, run, path)
+      );
+    `);
+
+    db.prepare(
+      `INSERT INTO agent_messages(id, owner, task, role, body, card, eventProvider, eventModel, filesReported, eventRun, eventTime)
+       VALUES
+         (10, ?, '', 'user', 'hello main', '', NULL, NULL, NULL, '', 0),
+         (11, ?, 'tl-live', 'user', 'do task', '', NULL, NULL, NULL, '', 0),
+         (12, ?, '', 'delivery', 'Live report', 'tl-live', 'opencode', 'm1', 1, 'tl-run-1:rep-live', 1700000100000),
+         (13, ?, '', 'delivery', 'Deleted report', 'tl-deleted', 'opencode', 'm1', 1, 'gone-run:rep-del', 1700000200000),
+         (14, ?, '', 'question', 'Need input?', 'tl-live', 'opencode', 'm1', 0, 'legacy-qid-no-colon', 1700000300000)`,
+    ).run(owner, owner, owner, owner, owner);
+    db.prepare(
+      `INSERT INTO agent_artifacts(id, task, run, version, title, body)
+       VALUES
+         ('art-live', 'tl-live', 'tl-run-1:rep-live', 1, 'Live Report', 'body 1'),
+         ('art-del', 'tl-deleted', 'gone-run:rep-del', 1, 'Deleted Report', 'body 2')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO agent_output_files(task, run, path, change)
+       VALUES
+         ('tl-live', 'tl-run-1:rep-live', '/tmp/a.md', 'created'),
+         ('tl-deleted', 'gone-run:rep-del', '/tmp/b.md', 'modified')`,
+    ).run();
+    db.pragma('foreign_keys = ON');
+
+    await initializeDatabase();
+    await initializeDatabase();
+
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'agent_messages'").get(), undefined);
+
+    const entries = db
+      .prepare('SELECT id, stream_task_id, entry_kind, role, subject_task_id, run_id, report_key, files_reported FROM agent_timeline_entries WHERE owner = ? ORDER BY id')
+      .all(owner);
+    assert.deepEqual(entries, [
+      { id: 10, stream_task_id: null, entry_kind: 'message', role: 'user', subject_task_id: null, run_id: null, report_key: null, files_reported: 0 },
+      { id: 11, stream_task_id: 'tl-live', entry_kind: 'message', role: 'user', subject_task_id: null, run_id: null, report_key: null, files_reported: 0 },
+      { id: 12, stream_task_id: null, entry_kind: 'task_event', role: 'delivery', subject_task_id: 'tl-live', run_id: 'tl-run-1', report_key: 'rep-live', files_reported: 1 },
+      { id: 13, stream_task_id: null, entry_kind: 'task_event', role: 'delivery', subject_task_id: 'tl-deleted', run_id: null, report_key: 'rep-del', files_reported: 1 },
+      { id: 14, stream_task_id: null, entry_kind: 'task_event', role: 'question', subject_task_id: 'tl-live', run_id: null, report_key: 'legacy-qid-no-colon', files_reported: 0 },
+    ]);
+
+    const artifacts = db
+      .prepare('SELECT id, task_id, run_id, report_key, timeline_entry_id FROM agent_artifacts ORDER BY id')
+      .all();
+    assert.deepEqual(artifacts, [
+      { id: 'art-del', task_id: 'tl-deleted', run_id: null, report_key: 'rep-del', timeline_entry_id: 13 },
+      { id: 'art-live', task_id: 'tl-live', run_id: 'tl-run-1', report_key: 'rep-live', timeline_entry_id: 12 },
+    ]);
+
+    const files = db
+      .prepare('SELECT task_id, run_id, report_key, timeline_entry_id, path, change FROM agent_output_files ORDER BY path')
+      .all();
+    assert.deepEqual(files, [
+      { task_id: 'tl-live', run_id: 'tl-run-1', report_key: 'rep-live', timeline_entry_id: 12, path: '/tmp/a.md', change: 'created' },
+      { task_id: 'tl-deleted', run_id: null, report_key: 'rep-del', timeline_entry_id: 13, path: '/tmp/b.md', change: 'modified' },
+    ]);
 
     assert.deepEqual(db.pragma('foreign_key_check'), []);
   });
