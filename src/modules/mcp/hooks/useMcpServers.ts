@@ -30,6 +30,10 @@ type FanOutResponse = {
   data: { results: Array<{ provider: McpProvider; action: string; error?: string }> };
 };
 
+type DeleteFanOutResponse = {
+  data?: { results?: Array<{ provider: McpProvider; removed?: boolean; error?: string }> };
+};
+
 type ProjectOption = {
   path: string;
   label: string;
@@ -282,10 +286,17 @@ export function useMcpServers({ currentProjects }: UseMcpServersArgs) {
         scope: server.scope,
         workspacePath: server.workspacePath,
       });
-      await readApiJson<unknown>(response);
+      const body = await readApiJson<DeleteFanOutResponse>(response);
+      const failures = (body?.data?.results ?? []).filter((result) => result.error);
       if (isSameView(currentViewRef.current, startedView)) {
         await loadServers(currentViewRef.current);
-        setSaveStatus('success');
+      }
+      if (isSameView(currentViewRef.current, startedView)) {
+        if (failures.length > 0) {
+          setActionError(describeFailures(failures));
+        } else {
+          setSaveStatus('success');
+        }
       }
     } catch (error) {
       if (isSameView(currentViewRef.current, startedView)) {
@@ -294,7 +305,7 @@ export function useMcpServers({ currentProjects }: UseMcpServersArgs) {
     } finally {
       setPendingServerKey((current) => (current === serverKey ? null : current));
     }
-  }, [loadServers, t, viewScope, workspacePath]);
+  }, [describeFailures, loadServers, t, viewScope, workspacePath]);
 
   /**
    * Gives one provider its own copy of a row, or takes it away, without touching

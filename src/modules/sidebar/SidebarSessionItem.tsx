@@ -286,7 +286,11 @@ function SidebarSessionItem({
               </div>
             </div>
 
-            <ScheduleLink sessionId={session.id} className="mb-3 flex items-center gap-2 rounded-xl border px-4 py-3 text-sm">
+            <ScheduleLink
+              sessionId={session.id}
+              onClick={() => setMobileOptionsOpen(false)}
+              className="mb-3 flex items-center gap-2 rounded-xl border px-4 py-3 text-sm"
+            >
               <Clock className="h-4 w-4" />
               {t('schedules:create')}
             </ScheduleLink>

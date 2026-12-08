@@ -8,12 +8,14 @@ export function ScheduleLink({
   className,
   title,
   'aria-label': ariaLabel,
+  onClick,
 }: {
   sessionId?: string;
   children: ReactNode;
   className?: string;
   title?: string;
   'aria-label'?: string;
+  onClick?: () => void;
 }) {
   const inRouter = useInRouterContext();
   const to = '/schedules' + (sessionId ? '?sessionId=' + encodeURIComponent(sessionId) : '');
@@ -26,11 +28,12 @@ export function ScheduleLink({
       }
       title={title}
       aria-label={resolvedAriaLabel}
+      onClick={onClick}
     >
       {children}
     </NavLink>
   ) : (
-    <a href={to} className={className} title={title} aria-label={resolvedAriaLabel}>
+    <a href={to} className={className} title={title} aria-label={resolvedAriaLabel} onClick={onClick}>
       {children}
     </a>
   );

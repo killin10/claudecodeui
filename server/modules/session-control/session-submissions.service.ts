@@ -43,12 +43,22 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
     };
     try {
       const result = await runDetachedChatTurn({ sessionId: row.sessionId, userId: row.userId, content: row.content, options: providerOptions }, { runtime: observedRuntime });
-      const cancelled = await cancellations.get(row.submissionId);
+      const pending = cancellations.get(row.submissionId);
+      const cancelled = pending ? await pending.catch(() => false) : false;
+      const run = owned.get(row.submissionId);
       if (cancelled) {
+        if (run) {
+          chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
+        }
         resultTracker.cancel();
         return;
       }
-      const gatewayComplete = chatRunRegistry.findCompleteEvent(owned.get(row.submissionId));
+      if (run) {
+        // dispatchRun skips its safety-net complete while userCancelling is set;
+        // if cancellation then fails or rejects, settle any still-running run here.
+        chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+      }
+      const gatewayComplete = chatRunRegistry.findCompleteEvent(run);
       resultTracker.finish(result, gatewayComplete);
     } catch (error) {
       resultTracker.fail(error instanceof Error ? error.message : String(error));
@@ -131,15 +141,19 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
         if (!run || run !== chatRunRegistry.getRun(sessionId) || run.status !== 'running') {
           invalid('This submission no longer owns an active run.', 'RUN_NOT_OWNED', 409);
         }
-        const pending = cancellations.get(submissionId) ?? Promise.resolve().then(() => runtime.abort(run.provider, sessionId));
-        cancellations.set(submissionId, pending);
-        let aborted: boolean;
-        try {
-          aborted = await chatRunRegistry.withUserCancellation(run, () => pending);
+        let pending = cancellations.get(submissionId);
+        if (!pending) {
+          const attempt = chatRunRegistry
+            .withUserCancellation(run, () => Promise.resolve().then(() => runtime.abort(run.provider, sessionId)))
+            .finally(() => {
+              if (cancellations.get(submissionId) === attempt) {
+                cancellations.delete(submissionId);
+              }
+            });
+          cancellations.set(submissionId, attempt);
+          pending = attempt;
         }
-        finally {
-          cancellations.delete(submissionId);
-        }
+        const aborted = await pending;
         if (!aborted) {
           invalid('Provider did not acknowledge cancellation.', 'CANCEL_FAILED', 409);
         }

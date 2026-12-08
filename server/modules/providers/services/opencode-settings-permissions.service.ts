@@ -81,8 +81,10 @@ type ParsedSaveRulesInput = {
 
 type ParsedSavedApprovalChangeInput = {
   id: string;
+  operation: 'update' | 'remove';
   expected: PermissionRule;
   rule: PermissionRule | null;
+  workspacePath: string;
   directory: string;
 };
 
@@ -106,12 +108,11 @@ export function parseOpenCodeSavedApprovalChangeInput(input: unknown): ParsedSav
   const expected = readRules([{ ...readObjectRecord(body.expected), effect: 'allow' }])[0];
   const rule = body.operation === 'update' ? readRules([{ ...readObjectRecord(body.rule), effect: 'allow' }])[0] : null;
   const directory = body.workspacePath ? path.resolve(body.workspacePath) : os.homedir();
-  return { id: body.id, expected, rule, directory };
+  return { id: body.id, operation: body.operation, expected, rule, workspacePath: directory, directory };
 }
 
-async function saveRules(input: ParsedSaveRulesInput | unknown) {
-  const parsed = isParsedSaveInput(input) ? input : parseOpenCodePermissionsSaveInput(input);
-  const { rules, revision } = parsed;
+async function saveRules(input: unknown) {
+  const { rules, revision } = parseOpenCodePermissionsSaveInput(input);
   const file = await readEditable();
   if (revision !== file.revision) {
     throw new AppError('OpenCode config changed. Reload before saving again.', { code: 'OPENCODE_CONFIG_CONFLICT', statusCode: 409 });
@@ -134,20 +135,8 @@ async function saveRules(input: ParsedSaveRulesInput | unknown) {
   return { path: file.path, rules, revision: createHash('sha256').update(file.path).update('\0').update(updated).digest('hex') };
 }
 
-function isParsedSaveInput(value: unknown): value is ParsedSaveRulesInput {
-  const rec = readObjectRecord(value);
-  return Boolean(rec && Array.isArray(rec.rules) && 'revision' in rec);
-}
-
-function isParsedSavedChangeInput(value: unknown): value is ParsedSavedApprovalChangeInput {
-  const rec = readObjectRecord(value);
-  return Boolean(rec && typeof rec.id === 'string' && typeof rec.directory === 'string' && rec.expected && 'rule' in rec);
-}
-
-async function changeSaved(input: ParsedSavedApprovalChangeInput | unknown, startServer: typeof startOpenCodeServer) {
-  const { id, expected, rule, directory } = isParsedSavedChangeInput(input)
-    ? input
-    : parseOpenCodeSavedApprovalChangeInput(input);
+async function changeSaved(input: unknown, startServer: typeof startOpenCodeServer) {
+  const { id, expected, rule, directory } = parseOpenCodeSavedApprovalChangeInput(input);
   const signal = AbortSignal.timeout(60_000);
   const { client, server } = await startServer(signal);
   try {

@@ -128,7 +128,10 @@ async function plan(row: Workspace, input: unknown, renames: Record<string, unkn
     for (const name of await fs.readdir(source)) {
       if (name === META) {
         if (row.directory) continue;
-        throw new Error(path.join(source, name));
+        // Deleting a task before configuring a custom workspace preserves artifacts under META;
+        // verify ownership so unrecognized `.cloudcli-assistant` entries still fail loudly.
+        await metadata(source, row.identity, false);
+        continue;
       }
       const original = path.join(prefix, name);
       const filename = Object.hasOwn(renames, original) ? renames[original] : name;

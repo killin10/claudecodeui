@@ -94,7 +94,8 @@ export function ScheduleForm({
 }) {
   const { t, i18n } = useTranslation('schedules');
   const form = useRef<HTMLFormElement>(null);
-  const createToken = useRef<string | null>(null);
+  // Retains one idempotency token per logical create payload across retries until inputs change or saving succeeds.
+  const createToken = useRef<{ key: string; token: string } | null>(null);
   // Timing mode decides which rule is submitted; the inactive rule is explicitly cleared.
   const [mode, setMode] = useState<'cron' | 'once'>(task?.runAt ? 'once' : 'cron');
   // Prevents duplicate mutations and shows the current save operation.
@@ -213,14 +214,21 @@ export function ScheduleForm({
           await api.schedules.update(task.scheduleId, { ...body, revision: task.revision }),
         );
       } else {
-        createToken.current ??= createClientToken();
+        const createPayload = {
+          ...body,
+          sessionId: String(data.get('sessionId')),
+        };
+        const payloadKey = JSON.stringify(createPayload);
+        if (createToken.current?.key !== payloadKey) {
+          createToken.current = { key: payloadKey, token: createClientToken() };
+        }
         await readApiJson(
           await api.schedules.create({
-            ...body,
-            sessionId: String(data.get('sessionId')),
-            clientToken: createToken.current,
+            ...createPayload,
+            clientToken: createToken.current.token,
           }),
         );
+        createToken.current = null;
       }
       onSaved();
     } catch (e) {

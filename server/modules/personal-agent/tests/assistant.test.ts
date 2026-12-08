@@ -600,3 +600,65 @@ test('background reporting uses one static helper script with separate private t
   await cleanupReportClient(session);
   await assert.rejects(stat(path.join(dir, `${session}.token`)), { code: 'ENOENT' });
 });
+
+test('deleting a task with artifacts before configuring a custom workspace still allows preview and migration', async (t) => {
+  const fs = await import('node:fs/promises');
+  const { agentWorkspace } = await import('../agent-workspace.js');
+  const { processTaskDeletions } = await import('../agent-deletion.js');
+  const { assistantArtifactPath } = await import('../agent-paths.js');
+  const db = getConnection();
+
+  const owner = Number(
+    db.prepare("INSERT INTO users(username,password_hash) VALUES ('pre-workspace-delete-owner','unused')").run().lastInsertRowid,
+  );
+  const destination = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-pre-delete-dest-')));
+  t.after(() => rm(destination, { recursive: true, force: true }));
+
+  const item = agentService.create(owner, execution('pre-workspace'), {
+    title: 'Early artifact task',
+    requirement: 'Produce report',
+    criteria: 'Save artifact',
+    requiresApproval: false,
+  });
+  const run = db.prepare("UPDATE agent_runs SET state='active' WHERE task=? RETURNING *").get(item.id) as AgentRun;
+  const binding = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(run.binding) as { directory: string };
+  await fs.mkdir(binding.directory, { recursive: true });
+  await fs.writeFile(path.join(binding.directory, 'work.txt'), 'keep me');
+  reportResult(run, 'early-art', {
+    outcome: 'completed',
+    summary: 'Done',
+    artifacts: [{ title: 'Report', body: 'preserved artifact body' }],
+  });
+  settle(run, 'succeeded', '');
+
+  const revision = agentService.task(owner, item.id).revision;
+  agentService.change(owner, item.id, { revision, action: 'delete' });
+  await processTaskDeletions();
+  assert.equal(agentWorkspace.status(owner).directory, '');
+  assert.equal(await fs.readFile(assistantArtifactPath(binding.directory, item.id, 1), 'utf8'), 'preserved artifact body');
+
+  const preview = await agentWorkspace.preview(owner, destination);
+  assert.ok(!preview.files.some((file) => file.includes('.cloudcli-assistant')));
+  await agentWorkspace.request(owner, destination, '');
+  for (let i = 0; i < 200; i++) {
+    agentWorkspace.tick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const state = agentWorkspace.status(owner);
+    assert.equal(state.error, '');
+    if (state.directory === destination && !state.target && state.saved === state.revision) break;
+  }
+  assert.equal(agentWorkspace.status(owner).directory, destination);
+  assert.equal(await fs.readFile(assistantArtifactPath(destination, item.id, 1), 'utf8'), 'preserved artifact body');
+
+  // An unrecognized `.cloudcli-assistant` directory in a legacy source must still fail preview.
+  const rogueOwner = Number(
+    db.prepare("INSERT INTO users(username,password_hash) VALUES ('rogue-meta-owner','unused')").run().lastInsertRowid,
+  );
+  const rogueDest = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-rogue-dest-')));
+  t.after(() => rm(rogueDest, { recursive: true, force: true }));
+  const rogueBinding = agentService.binding(rogueOwner, '', execution('rogue'));
+  const { directory: rogueDir } = db.prepare('SELECT directory FROM agent_bindings WHERE id=?').get(rogueBinding) as { directory: string };
+  await fs.mkdir(path.join(rogueDir, '.cloudcli-assistant'), { recursive: true });
+  await fs.writeFile(path.join(rogueDir, '.cloudcli-assistant', 'identity'), 'not-this-owner');
+  await assert.rejects(agentWorkspace.preview(rogueOwner, rogueDest));
+});

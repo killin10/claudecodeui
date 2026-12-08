@@ -628,7 +628,7 @@ export const opencodeRuntime = {
   askSideQuestion: askOpenCodeSideQuestion,
   run: runOpenCodeTurn,
   async steer(sessionId: string, command: string, options: AnyRecord): Promise<boolean> {
-    const turn = [...liveTurns].find(candidate => candidate.key === sessionId);
+    const turn = [...liveTurns].find(candidate => candidate.key === sessionId && !candidate.aborted);
     return turn ? turn.steer(command, options) : false;
   },
   abort: abortOpenCodeSession,

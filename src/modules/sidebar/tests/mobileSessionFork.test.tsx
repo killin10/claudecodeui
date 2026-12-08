@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import type { TFunction } from 'i18next';
+import { MemoryRouter } from 'react-router-dom';
 import { test, vi } from 'vitest';
 
 import SidebarSessionItem from '@/modules/sidebar/SidebarSessionItem';
@@ -177,4 +178,24 @@ test('bulk selection withholds the mobile options trigger', () => {
   render(<SidebarSessionItem {...rowProps({ isSelecting: true })} />);
 
   assert.equal(screen.queryByRole('button', { name: 'Session options for Session one' }), null);
+});
+
+test('tapping the schedule link in the mobile options sheet closes the sheet', async () => {
+  render(
+    <MemoryRouter initialEntries={['/']}>
+      <SidebarSessionItem {...rowProps()} />
+    </MemoryRouter>,
+  );
+  const sheet = await openOptions();
+
+  const scheduleLink = sheet.getByRole('link', { name: 'schedules:create' });
+  assert.equal(scheduleLink.getAttribute('href'), `/schedules?sessionId=${SESSION.id}`);
+
+  fireEvent.click(scheduleLink);
+
+  assert.equal(screen.queryByRole('dialog'), null);
+  assert.equal(
+    screen.getByRole('button', { name: 'Session options for Session one' }).getAttribute('aria-expanded'),
+    'false',
+  );
 });

@@ -1364,3 +1364,44 @@ for (const steering of ['normal', 'stranded'] as const) {
     assert.equal(await opencodeRuntime.steer('app-session', 'late', { messageId: 'late' }), false);
   });
 }
+
+test('V2 steering skips an aborted draining turn and targets the replacement turn', async () => {
+  const sessionId = 'steer-after-abort';
+  let markTurn1Live!: () => void;
+  const turn1Live = new Promise<void>((resolve) => { markTurn1Live = resolve; });
+
+  const turn1Promise = runTurn({
+    appSessionId: sessionId,
+    scenario: { steps: [{ type: 'text', text: 'turn-1-live' }, { type: 'hang' }], abortDelayMs: 600 },
+    onFrame(frame) {
+      if (frame.kind === 'text' && frame.content === 'turn-1-live') {
+        markTurn1Live();
+      }
+    },
+  });
+
+  await turn1Live;
+  const abortPromise = opencodeRuntime.abort(sessionId);
+  // Turn 1 is marked aborted synchronously but still draining in liveTurns for abortDelayMs.
+  assert.equal(await opencodeRuntime.steer(sessionId, 'should-not-hit-aborted', { messageId: 'ignored' }), false);
+
+  let sent: Promise<boolean> | undefined;
+  const messageId = '5a0c3a44-1f12-4c1b-9a21-8f2a90ef3301';
+  const turn2Result = await runTurn({
+    appSessionId: sessionId,
+    scenario: { steps: [], steering: 'normal' },
+    onFrame(frame) {
+      if (frame.kind === 'text' && frame.content === 'ready to steer' && !sent) {
+        sent = opencodeRuntime.steer(sessionId, 'steer replacement', { messageId });
+      }
+    },
+  });
+
+  assert.equal(await abortPromise, true);
+  await turn1Promise;
+  assert.ok(sent);
+  assert.equal(await sent, true);
+  assert.equal(turn2Result.error, null);
+  assert.equal(turn2Result.requests.filter(request => request.body?.delivery === 'steer' && request.method === 'POST').length, 1);
+  assert.ok(turn2Result.frames.some(frame => frame.steerMessageId === messageId && frame.content === 'steer replacement'));
+});

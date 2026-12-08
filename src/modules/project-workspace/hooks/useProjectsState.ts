@@ -460,6 +460,10 @@ export function useProjectsState({
 
   /** URL session id whose backend lookup already ran (or is in flight) — one attempt per id. */
   const sessionLookupRef = useRef<string | null>(null);
+  // Tracks the active assistant binding and the prior non-assistant project so leaving `/assistant`
+  // for `/` clears the private session and restores the user's previous project.
+  const appliedAssistantSelectionRef = useRef<AssistantWorkspaceSelection | null>(null);
+  const previousNonAssistantProjectRef = useRef<Project | null>(null);
   /**
    * Generation of the newest `/api/projects` request. Several independent
    * triggers call refreshProjectsSilently (a rename, a service-worker
@@ -959,6 +963,25 @@ export function useProjectsState({
   }, [clearSessionAttention, isSessionViewVisible, selectedSession?.id, sessionId]);
 
   useEffect(() => {
+    if (!assistantSelection && appliedAssistantSelectionRef.current) {
+      const previousAssistant = appliedAssistantSelectionRef.current;
+      const previousProject = previousNonAssistantProjectRef.current;
+      appliedAssistantSelectionRef.current = null;
+      previousNonAssistantProjectRef.current = null;
+
+      if (!sessionId) {
+        if (selectedSession?.id === previousAssistant.session.id) {
+          setSelectedSession(null);
+        }
+        if (selectedProject?.projectId === previousAssistant.project.projectId) {
+          const restoredProject = previousProject
+            ? (projectsRef.current.find((candidate) => candidate.projectId === previousProject.projectId) ?? null)
+            : null;
+          setSelectedProject(restoredProject);
+        }
+      }
+    }
+
     if (!sessionId) {
       return;
     }
@@ -966,6 +989,11 @@ export function useProjectsState({
     // The assistant owns a private session that may never appear in the sidebar snapshot.
     if (assistantSelection && assistantSelection.session.id === sessionId) {
       const { project, session } = assistantSelection;
+      if (!appliedAssistantSelectionRef.current) {
+        previousNonAssistantProjectRef.current =
+          selectedProject && selectedProject.projectId !== project.projectId ? selectedProject : null;
+      }
+      appliedAssistantSelectionRef.current = assistantSelection;
       if (selectedProject?.projectId !== project.projectId) setSelectedProject(project);
       if (selectedSession?.id !== session.id || selectedSession.__projectId !== project.projectId) {
         setSelectedSession(session);

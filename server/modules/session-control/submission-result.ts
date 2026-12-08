@@ -57,6 +57,17 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
       content: 'Submission result exceeded 1000 messages or 4 MB; read session history for the full transcript.',
     });
   }
+  function complete(
+    event: NormalizedMessage & { exitCode?: number; aborted?: boolean },
+    fallbackError?: string | null,
+  ) {
+    if (terminal || event.kind !== 'complete') {
+      return;
+    }
+    terminal = true;
+    const state = event.aborted ? 'cancelled' : event.exitCode === 0 && !failure ? 'succeeded' : 'failed';
+    transitionSubmission(row, ACTIVE, state, messages, failure ?? (state === 'failed' ? (fallbackError ?? 'Provider did not complete successfully.') : null));
+  }
   function observe(raw: unknown) {
     const event = raw as NormalizedMessage & {
       exitCode?: number;
@@ -84,9 +95,7 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
     if (event.kind !== 'complete' || isCancelling()) {
       return;
     }
-    terminal = true;
-    const state = event.aborted ? 'cancelled' : event.exitCode === 0 && !failure ? 'succeeded' : 'failed';
-    transitionSubmission(row, ACTIVE, state, messages, failure ?? (state === 'failed' ? 'Provider did not complete successfully.' : null));
+    complete(event);
   }
   return {
     observe,
@@ -104,7 +113,7 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
       reason?: string;
     }, gatewayComplete?: NormalizedMessage) {
       if (gatewayComplete) {
-        observe(gatewayComplete);
+        complete(gatewayComplete, result.error);
       }
       if (!result.started && (result.reason === 'busy' || result.reason === 'restarting')) {
         transitionSubmission(row, ACTIVE, 'queued');

@@ -644,3 +644,40 @@ test('ScheduleLink forwards aria-label separately from title', () => {
   const link = screen.getByRole('link', { name: 'Open schedules' });
   expect(link.getAttribute('title')).toBe('Schedules tooltip');
 });
+
+test('create reuses clientToken for identical retries and mints a fresh token after editing fields', async () => {
+  const create = vi
+    .spyOn(api.schedules, 'create')
+    .mockRejectedValueOnce(new Error('First attempt failed'))
+    .mockRejectedValueOnce(new Error('Second attempt failed'))
+    .mockResolvedValueOnce(json(task));
+  const saved = vi.fn();
+
+  render(<ScheduleForm task={null} initialSessionId="session" onSaved={saved} onClose={() => {}} />);
+  await screen.findByText('Target');
+
+  fireEvent.change(screen.getByLabelText('name'), { target: { value: 'Nightly check' } });
+  fireEvent.change(screen.getByLabelText('message'), { target: { value: 'Run diagnostics' } });
+
+  const form = screen.getByRole('form');
+  fireEvent.submit(form);
+  await screen.findByText('First attempt failed');
+
+  // Retrying the exact same payload must reuse the first clientToken.
+  fireEvent.submit(form);
+  await screen.findByText('Second attempt failed');
+
+  // Editing any field before retrying must mint a fresh clientToken.
+  fireEvent.change(screen.getByLabelText('message'), { target: { value: 'Run updated diagnostics' } });
+  fireEvent.submit(form);
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+
+  expect(create).toHaveBeenCalledTimes(3);
+  const firstToken = (create.mock.calls[0][0] as { clientToken: string }).clientToken;
+  const secondToken = (create.mock.calls[1][0] as { clientToken: string }).clientToken;
+  const thirdToken = (create.mock.calls[2][0] as { clientToken: string }).clientToken;
+
+  expect(secondToken).toBe(firstToken);
+  expect(thirdToken).not.toBe(firstToken);
+  expect(create.mock.calls[2][0]).toMatchObject({ message: 'Run updated diagnostics' });
+});

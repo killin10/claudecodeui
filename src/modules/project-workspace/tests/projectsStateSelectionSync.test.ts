@@ -296,3 +296,56 @@ test('opens the private assistant session when the project list excludes its wor
   assert.equal(result.current.selectedSession?.id, session.id);
   assert.equal(result.current.projects[0].projectId, 'project-1');
 });
+
+test('leaving the assistant selection clears the private session and restores the prior project', async () => {
+  const projectOne = buildProject({ projectId: 'project-1', displayName: 'Project One' });
+  const projectTwo = buildProject({ projectId: 'project-2', displayName: 'Project Two', fullPath: '/repo-2' });
+  respondWith([projectOne, projectTwo]);
+
+  const { useProjectsState } = await import(
+    '@/modules/project-workspace/hooks/useProjectsState'
+  );
+
+  const navigate = vi.fn();
+  const subscribe = (listener: ServerEventListener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const isSessionProcessing = () => false;
+
+  const { result, rerender } = renderHook(
+    ({ assistantSelection }: { assistantSelection?: AssistantWorkspaceSelection }) =>
+      useProjectsState({
+        sessionId: assistantSelection?.session.id,
+        assistantSelection,
+        navigate,
+        subscribe,
+        isMobile: false,
+        isSessionProcessing,
+      }),
+    { initialProps: { assistantSelection: undefined as AssistantWorkspaceSelection | undefined } },
+  );
+
+  await waitFor(() => assert.equal(result.current.projects.length, 2));
+
+  act(() => {
+    result.current.handleProjectSelect(projectTwo);
+  });
+  assert.equal(result.current.selectedProject?.projectId, 'project-2');
+  assert.equal(result.current.selectedSession, null);
+
+  const assistantProject = buildProject({ projectId: 'assistant-project', displayName: 'Assistant', fullPath: '/assistant' });
+  const assistantSession = { id: 'assistant-session', __projectId: assistantProject.projectId };
+
+  rerender({ assistantSelection: { project: assistantProject, session: assistantSession } });
+  await waitFor(() => {
+    assert.equal(result.current.selectedProject?.projectId, 'assistant-project');
+    assert.equal(result.current.selectedSession?.id, 'assistant-session');
+  });
+
+  rerender({ assistantSelection: undefined });
+  await waitFor(() => {
+    assert.equal(result.current.selectedProject?.projectId, 'project-2');
+    assert.equal(result.current.selectedSession, null);
+  });
+});

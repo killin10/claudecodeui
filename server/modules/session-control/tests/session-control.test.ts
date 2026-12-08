@@ -483,3 +483,116 @@ test('listing paginates cleanly across legacy sessions with NULL updated_at and 
 
   assert.deepEqual(collected, expectedOrder);
 });
+
+test('natural completion racing with an unacknowledged cancel finishes as succeeded', async (t) => {
+  const { create, userId } = await fixture(t);
+  const session = await create();
+  let releaseRun!: () => void;
+  let releaseAbort!: () => void;
+  let markAbortEntered!: () => void;
+  const abortEntered = new Promise<void>((resolve) => { markAbortEntered = resolve; });
+
+  const dispatcher = createSubmissionDispatcher(fakeRuntime({
+    run: async (provider, _content, options, writer) => {
+      await new Promise<void>((resolve) => { releaseRun = resolve; });
+      writer.send(createNormalizedMessage({
+        provider,
+        sessionId: String(options.sessionId),
+        kind: 'text',
+        role: 'assistant',
+        content: 'completed before abort',
+      }));
+      writer.send(createCompleteMessage({
+        provider,
+        sessionId: String(options.sessionId),
+        exitCode: 0,
+      }));
+    },
+    abort: async () => {
+      markAbortEntered();
+      await new Promise<void>((resolve) => { releaseAbort = resolve; });
+      return false;
+    },
+  }));
+
+  const queued = await sessionControlService.send(userId, session.sessionId, { message: 'finish quickly' });
+  await dispatcher.poll();
+  await eventually(() => sessionControlDb.get(queued.submissionId, userId)?.state === 'running');
+
+  const cancelling = dispatcher.cancel(userId, session.sessionId, queued.submissionId);
+  await abortEntered;
+  // Turn completes naturally while cancellation is still awaiting provider acknowledgement.
+  releaseRun();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  releaseAbort();
+
+  await assert.rejects(cancelling, /did not acknowledge cancellation/);
+  await eventually(() => sessionControlDb.get(queued.submissionId, userId)?.state === 'succeeded');
+  const final = sessionControlService.submission(userId, session.sessionId, queued.submissionId);
+  assert.equal(final.state, 'succeeded');
+  assert.equal(final.result[0]?.content, 'completed before abort');
+  assert.equal(chatRunRegistry.isProcessing(session.sessionId), false);
+});
+
+test('silent exit during failed or rejected cancel does not strand the run in chatRunRegistry', async (t) => {
+  const { create, userId } = await fixture(t);
+  for (const mode of ['false', 'reject'] as const) {
+    const session = await create();
+    let releaseRun!: () => void;
+    let releaseAbort!: () => void;
+    let markAbortEntered!: () => void;
+    const abortEntered = new Promise<void>((resolve) => { markAbortEntered = resolve; });
+    let runCount = 0;
+
+    const dispatcher = createSubmissionDispatcher(fakeRuntime({
+      run: async (provider, content, options, writer) => {
+        runCount++;
+        if (runCount === 1) {
+          await new Promise<void>((resolve) => { releaseRun = resolve; });
+          // Exit without emitting a `complete` event while `userCancelling` is set.
+          return;
+        }
+        writer.send(createNormalizedMessage({
+          provider,
+          sessionId: String(options.sessionId),
+          kind: 'text',
+          role: 'assistant',
+          content: 'recovered: ' + content,
+        }));
+        writer.send(createCompleteMessage({
+          provider,
+          sessionId: String(options.sessionId),
+          exitCode: 0,
+        }));
+      },
+      abort: async () => {
+        markAbortEntered();
+        await new Promise<void>((resolve) => { releaseAbort = resolve; });
+        if (mode === 'reject') {
+          throw new Error('abort transport failure');
+        }
+        return false;
+      },
+    }));
+
+    const first = await sessionControlService.send(userId, session.sessionId, { message: 'first' });
+    await dispatcher.poll();
+    await eventually(() => sessionControlDb.get(first.submissionId, userId)?.state === 'running');
+
+    const cancelling = dispatcher.cancel(userId, session.sessionId, first.submissionId);
+    await abortEntered;
+    releaseRun();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    releaseAbort();
+
+    await assert.rejects(cancelling, mode === 'reject' ? /abort transport failure/ : /did not acknowledge cancellation/);
+    await eventually(() => sessionControlDb.get(first.submissionId, userId)?.state === 'failed');
+    assert.equal(chatRunRegistry.isProcessing(session.sessionId), false);
+
+    const second = await sessionControlService.send(userId, session.sessionId, { message: 'second' });
+    await dispatcher.poll();
+    await eventually(() => sessionControlDb.get(second.submissionId, userId)?.state === 'succeeded');
+    const result = sessionControlService.submission(userId, session.sessionId, second.submissionId);
+    assert.equal(result.result[0]?.content, 'recovered: second');
+  }
+});

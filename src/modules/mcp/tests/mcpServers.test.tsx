@@ -20,6 +20,7 @@ let scopesByWorkspace: Record<string, Record<McpScope, AggregatedMcpServer[]>> =
 let aggregatedGate: (() => Promise<void>) | null = null;
 let saveMcpServerGate: (() => Promise<void>) | null = null;
 let deleteEverywhereGate: (() => Promise<void>) | null = null;
+let deleteEverywhereResults: Array<{ provider: string; removed?: boolean; error?: string }> = [];
 
 const json = (data: unknown) => new Response(JSON.stringify({ success: true, data }), {
   status: 200,
@@ -68,7 +69,7 @@ vi.mock('@/shared/api', async (importOriginal) => {
           if (deleteEverywhereGate) {
             await deleteEverywhereGate();
           }
-          return json({ results: [] });
+          return json({ results: deleteEverywhereResults });
         },
       },
     },
@@ -105,6 +106,7 @@ beforeEach(() => {
   aggregatedGate = null;
   saveMcpServerGate = null;
   deleteEverywhereGate = null;
+  deleteEverywhereResults = [];
   scopesByWorkspace = {};
   scopes = {
     user: [row({}), row({ name: 'cloudcli-browser', managed: true, hasDrift: false, definition: { transport: 'stdio', command: 'node' } })],
@@ -306,4 +308,22 @@ test('clicking the already-active scope pill while a fetch is pending does not f
   await screen.findByText('repo-tool');
   assert.equal(screen.queryByText(/loading/i), null);
   assert.equal(calls.filter((call) => call.name === 'aggregated').length, 2);
+});
+
+test('deleteServer surfaces per-provider fan-out failures instead of reporting success', async () => {
+  deleteEverywhereResults = [
+    { provider: 'claude', removed: true },
+    { provider: 'codex', removed: false, error: 'Permission denied' },
+  ];
+
+  renderPage();
+  const shared = (await screen.findByText('shared')).closest('div.rounded-lg') as HTMLElement;
+  const loadsBeforeDelete = calls.filter((call) => call.name === 'aggregated').length;
+
+  fireEvent.click(within(shared).getByRole('button', { name: 'Delete server' }));
+
+  const alert = await screen.findByRole('alert');
+  assert.equal(alert.textContent, 'Codex: Permission denied');
+  assert.equal(screen.queryByText('Settings saved successfully!'), null);
+  assert.equal(calls.filter((call) => call.name === 'aggregated').length, loadsBeforeDelete + 1);
 });
