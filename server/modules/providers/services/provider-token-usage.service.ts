@@ -322,12 +322,11 @@ function claudeEntriesHaveUsage(entries: AnyRecord[]): boolean {
 async function readOpenCodeTokenUsage(databasePath: string, providerSessionId: string): Promise<TokenUsageResult> {
   const database = new Database(databasePath, { readonly: true, fileMustExist: true });
   try {
-    return readOpenCodeHistoryUsage(database, providerSessionId).then(usage => {
-      if (!usage) {
-        throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
-      }
-      return usage;
-    });
+    const usage = await readOpenCodeHistoryUsage(database, providerSessionId);
+    if (!usage) {
+      throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
+    }
+    return usage;
   } finally {
     database.close();
   }

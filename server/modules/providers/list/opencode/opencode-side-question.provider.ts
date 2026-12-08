@@ -3,11 +3,6 @@ import { readOpenCodeErrorMessage, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/s
 
 import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
-const servers = new Set<{ close(): void }>();
-process.once('exit', () => {
-  for (const server of servers) server.close();
-});
-
 /**
  * OpenCode runtime uses V2's transient generation API. Its native contract is
  * to read the session context without mutating history, so no V1 fork, agent
@@ -27,7 +22,6 @@ export async function askOpenCodeSideQuestion(
     signal.throwIfAborted();
     const started = await acquireSharedOpenCodeServer(signal);
     server = started.server;
-    servers.add(server);
     const result = await started.client.session.generate({
       sessionID: request.providerSessionId,
       prompt: `${SIDE_CONVERSATION_BOUNDARY_PROMPT}\n\n${request.question}`,
@@ -44,7 +38,6 @@ export async function askOpenCodeSideQuestion(
       error: request.signal.aborted ? 'The side question was dismissed.' : readOpenCodeErrorMessage(error),
     };
   } finally {
-    if (server) servers.delete(server);
     server?.close();
   }
 }

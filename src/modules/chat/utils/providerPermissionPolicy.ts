@@ -1,6 +1,20 @@
-import { resolveOpenCodeSessionMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
 import type { LLMProvider, PermissionMode } from '@/shared/types';
 import { readUserPreference } from '@/shared/userSettings';
+
+/**
+ * Resolves the displayed permission mode for an existing OpenCode session by
+ * combining its stored approval policy with the session's native agent name.
+ * Used by `useChatProviderState` and `resolveEffectivePermissionMode`.
+ */
+export function resolveOpenCodeSessionMode(
+  savedMode: string | null | undefined,
+  nativeAgent: string | null,
+  validModes: readonly PermissionMode[],
+): PermissionMode {
+  const restoredMode = validModes.find((mode) => mode === savedMode) ?? 'default';
+  if (nativeAgent === null) return restoredMode;
+  return nativeAgent === 'plan' ? 'plan' : restoredMode === 'plan' ? 'default' : restoredMode;
+}
 
 /**
  * Reads the account-level default permission mode preference for a provider.

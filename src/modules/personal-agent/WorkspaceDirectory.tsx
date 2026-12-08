@@ -1,8 +1,8 @@
-import { Fragment, useCallback, useEffect, useId, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { WorkspacePathField } from '@/modules/project-creation-wizard';
-import { api, readPersonalAgentJson } from '@/shared/api';
+import { api, readApiJson } from '@/shared/api';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { Button, Input } from '@/shared/ui';
 
@@ -51,6 +51,7 @@ function hasUnresolvedConflicts(preview: Preview, renames: Record<string, string
 export function WorkspaceDirectory() {
   const { t } = useTranslation('assistant');
   const inputId = useId();
+  const inputRef = useRef('');
   const [location, setLocation] = useState<Location>();
   const [input, setInput] = useState('');
   const [preview, setPreview] = useState<Preview>();
@@ -63,7 +64,7 @@ export function WorkspaceDirectory() {
   const pending = Boolean(location?.target);
   const refresh = useCallback(async (isActive: () => boolean) => {
     try {
-      const next = await readPersonalAgentJson<Location>(await api.personalAgent.workspace());
+      const next = await readApiJson<Location>(await api.personalAgent.workspace());
       if (isActive()) setLocation(next);
     } catch (err) {
       if (isActive()) setError((err as Error).message);
@@ -92,13 +93,13 @@ export function WorkspaceDirectory() {
       clearInterval(timer);
     };
   }, [isConnected, pending, refresh]);
-  async function move(confirm: boolean) {
+  async function move(confirm: boolean, targetOverride?: string) {
     setBusy(true);
     setError('');
     try {
       if (confirm && preview) {
         setLocation(
-          await readPersonalAgentJson<Location>(
+          await readApiJson<Location>(
             await api.personalAgent.moveWorkspace({
               source: preview.source,
               target: preview.target,
@@ -111,8 +112,8 @@ export function WorkspaceDirectory() {
       } else {
         setRenames({});
         setPreview(
-          await readPersonalAgentJson<Preview>(
-            await api.personalAgent.previewWorkspaceMove(input),
+          await readApiJson<Preview>(
+            await api.personalAgent.previewWorkspaceMove(targetOverride ?? input),
           ),
         );
       }
@@ -185,8 +186,11 @@ export function WorkspaceDirectory() {
               inputId={inputId}
               value={input}
               disabled={busy}
-              onChange={setInput}
-              onAdvanceToConfirm={() => void move(false)}
+              onChange={(nextValue) => {
+                inputRef.current = nextValue;
+                setInput(nextValue);
+              }}
+              onAdvanceToConfirm={() => void move(false, inputRef.current)}
             />
           </div>
           <Button type="button" className="justify-self-start" disabled={!location || !input.trim() || busy}

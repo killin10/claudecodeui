@@ -1066,7 +1066,13 @@ export function useChatSessionState({
     const previous = previousTailRef.current;
     previousTailRef.current = { sessionId: activeSessionId, id: chatMessages.at(-1)?.id };
     if (previous.sessionId !== activeSessionId || !previous.id || !isUserScrolledUpRef.current) return;
-    const previousTailIndex = chatMessages.findIndex((message) => message.id === previous.id);
+    let previousTailIndex = -1;
+    for (let index = chatMessages.length - 1; index >= 0; index -= 1) {
+      if (chatMessages[index]?.id === previous.id) {
+        previousTailIndex = index;
+        break;
+      }
+    }
     if (previousTailIndex < 0) return;
     const appendedCount = chatMessages.length - previousTailIndex - 1;
     if (appendedCount > 0) setVisibleMessageCount((count) => count + appendedCount);

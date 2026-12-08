@@ -284,9 +284,20 @@ for (const fail of [false, true]) {
       };
       t.mock.method(codexAppServer, 'connect', async () => rpc as any);
       const run = codexRuntime.run('hello', { sessionId: 'codex-notice', cwd: process.cwd() }, createWriter(userId), runtimeContext);
+      // Attach handler before awaiting waitFor so an immediate failure rejection is never unhandled.
+      const runOutcome = run.then(
+        () => ({ ok: true as const }),
+        (error) => ({ ok: false as const, error }),
+      );
       await waitFor(() => started, 'codex turn to start');
       if (!fail) assert.equal(await codexRuntime.abort('codex-notice'), true);
-      await run;
+      const outcome = await runOutcome;
+      if (fail) {
+        assert.equal(outcome.ok, false);
+        assert.match(String(outcome.error), /request aborted by remote failure/);
+      } else {
+        assert.equal(outcome.ok, true);
+      }
       assert.deepEqual(payloads.map((payload) => payload.data.code), [fail ? 'run.failed' : 'run.stopped']);
       if (!fail) assert.match(payloads[0].body, /aborted$/);
     });

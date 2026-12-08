@@ -752,7 +752,9 @@ export function useChatProviderState({
       assistant.updateDefaults({ permissionMode: nextMode });
       return;
     }
-    if (shouldTrackExplicitPermissionChoice(provider, Boolean(composerSessionRef.current))) {
+    const trackedExplicitChoice = shouldTrackExplicitPermissionChoice(provider, Boolean(composerSessionRef.current));
+    const previousExplicitChoice = explicitPermissionChoice;
+    if (trackedExplicitChoice) {
       setExplicitPermissionChoice({ scope: permissionScope, mode: nextMode });
     }
     // A new chat that already has its id but no selected session yet records
@@ -804,6 +806,11 @@ export function useChatProviderState({
         } else {
           localStorage.setItem(key, previous);
         }
+      }
+      if (trackedExplicitChoice) {
+        setExplicitPermissionChoice((current) =>
+          current?.scope === permissionScope && current.mode === nextMode ? previousExplicitChoice : current,
+        );
       }
       setSessionSelection((current) => (
         current?.sessionId === target.sessionId && current.permissionMode === nextMode
@@ -1299,7 +1306,7 @@ export function useChatProviderState({
     currentProviderModel,
     currentProviderModelOptions,
     permissionMode: effectivePermissionMode,
-    permissionModeExplicit,
+    permissionModeExplicit: Boolean(assistant) || permissionModeExplicit,
     pendingPermissionRequests,
     setPendingPermissionRequests,
     availablePermissionModes,

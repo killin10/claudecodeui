@@ -1,17 +1,14 @@
 import fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { exists, readConfig, verifyServiceFile } from './layout.mjs';
+import { exists, readConfig, userBusEnvironment, verifyServiceFile } from './layout.mjs';
 import { ensurePortFree, rotateLogs } from './service-health.mjs';
 import { createManagedAdapter } from './managed-service.mjs';
 import { renderUnit, UNIT } from './systemd-unit.mjs';
 
-const exec = promisify(execFile);
+export { userBusEnvironment };
 
-export function userBusEnvironment(env = process.env, uid = process.getuid()) {
-  const directory = env.XDG_RUNTIME_DIR || `/run/user/${uid}`;
-  return { ...env, XDG_RUNTIME_DIR: directory, DBUS_SESSION_BUS_ADDRESS: env.DBUS_SESSION_BUS_ADDRESS || `unix:path=${directory}/bus` };
-}
+const exec = promisify(execFile);
 
 export const systemctl = (args) => exec('/usr/bin/systemctl', ['--user', ...args], {
   encoding: 'utf8', env: userBusEnvironment(), timeout: 60000,
@@ -91,6 +88,10 @@ export async function createSystemdAdapter(p, release, control = systemctl) {
       await control(['enable', '--now', UNIT]);
     },
   });
+}
+
+export async function enableService(_p, control = systemctl) {
+  await control(['enable', UNIT]);
 }
 
 export async function disableService(p, control = systemctl) {

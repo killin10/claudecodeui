@@ -171,14 +171,14 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
       starting: undefined as unknown as SharedHostEntry['starting'],
     };
     created.starting = (async () => {
-      const port = await reservePort();
-      if (created.closed || startController.signal.aborted) {
-        throw new Error('Shared OpenCode server was closed before spawning.');
-      }
-      const running = spawnTurnServer(port, startController.signal);
-      created.server = running.server;
-      void running.server.closed.then(() => disposeSharedHost(created));
       try {
+        const port = await reservePort();
+        if (created.closed || startController.signal.aborted) {
+          throw new Error('Shared OpenCode server was closed before spawning.');
+        }
+        const running = spawnTurnServer(port, startController.signal);
+        created.server = running.server;
+        void running.server.closed.then(() => disposeSharedHost(created));
         await awaitReady(running, AbortSignal.any([startController.signal, AbortSignal.timeout(START_TIMEOUT_MS)]));
         return { server: running.server, client: running.client };
       } catch (error) {

@@ -1,5 +1,5 @@
 import { Bot, Clock, Settings, ArrowUpCircle, AlertTriangle } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { NavLink, useInRouterContext } from 'react-router-dom';
 import type { TFunction } from 'i18next';
 
 import { ScheduleLink } from '@/modules/schedules';
@@ -31,11 +31,21 @@ export default function SidebarFooter({
   onShowSettings,
   t,
 }: SidebarFooterProps) {
+  const inRouter = useInRouterContext();
   return (
     <div className="flex-shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0)' }}>
-      <Link to="/assistant" className="m-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
-        <Bot aria-hidden="true" className="h-4 w-4" /> {t('assistant:title')}
-      </Link>
+      {inRouter && (
+        <NavLink
+          to="/assistant"
+          className={({ isActive }) =>
+            `m-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+              isActive ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+            }`
+          }
+        >
+          <Bot aria-hidden="true" className="h-4 w-4" /> {t('assistant:title')}
+        </NavLink>
+      )}
       <ScheduleLink className="m-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
         <Clock className="h-4 w-4" />
         {t('common:schedules.title')}

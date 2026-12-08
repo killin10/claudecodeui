@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { api, readPersonalAgentJson } from '@/shared/api';
+import { api, readApiJson } from '@/shared/api';
 import { createClientToken } from '@/shared/utils';
 import type { ContextType } from 'react';
 import type { AssistantExecutionContext } from '@/modules/personal-agent/context/AssistantExecutionContext';
@@ -38,7 +38,7 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);
     try {
-      await readPersonalAgentJson(
+      await readApiJson(
         await api.personalAgent.saveSettings(
           { ...patch, requestId: createClientToken() },
           { signal: controller.signal },
@@ -66,8 +66,8 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);
     void api.personalAgent.openSession({ signal: controller.signal })
-      .then((response) => readPersonalAgentJson<OpenedSession>(response))
-      .then(({ sessionId, execution, initialTitle, details }) => {
+      .then((response) => readApiJson<OpenedSession>(response))
+      .then(({ sessionId, execution, details }) => {
         if (!current || savingDefaults.current) return;
         const project = details?.project;
         if (!project?.projectId) throw new Error(t('messages.notFound'));
@@ -79,12 +79,28 @@ export function useAssistantSession(open: boolean, subscribe: (listener: (event:
           __provider: execution.provider,
           __projectId: project.projectId,
         };
-        setBinding({
-          id: sessionId,
-          selection: { project, session },
-          execution: { ...execution, initialTitle, updateDefaults },
-          ready: true,
-          error: '',
+        setBinding((previous) => {
+          // Preserve object identities on no-op focus revalidation so chat contexts do not churn.
+          if (
+            previous.ready &&
+            !previous.error &&
+            previous.id === sessionId &&
+            previous.selection?.project.projectId === project.projectId &&
+            previous.selection?.session.summary === session.summary &&
+            previous.execution?.provider === execution.provider &&
+            previous.execution?.model === execution.model &&
+            previous.execution?.effort === execution.effort &&
+            previous.execution?.permissionMode === execution.permissionMode
+          ) {
+            return previous;
+          }
+          return {
+            id: sessionId,
+            selection: { project, session },
+            execution: { ...execution, updateDefaults },
+            ready: true,
+            error: '',
+          };
         });
       })
       .catch((cause: Error) => {

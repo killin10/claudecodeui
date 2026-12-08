@@ -2007,3 +2007,29 @@ export type {
   SubscriptionUsageWindow,
 } from '../../shared/subscription-usage.js';
 // ---------------------------
+
+//----------------- PERSONAL AGENT CONTRACT ------------
+/** Personal Agent services and database repositories share these domain and persistence contracts. */
+export type {
+  AgentArtifact,
+  AgentDetail,
+  AgentExecution,
+  AgentMessage,
+  AgentRun,
+  AgentStatus,
+  AgentTask,
+  AgentTaskEvent,
+} from '../../shared/personal-agent.js';
+
+/** Persisted workspace relocation row in `agent_workspaces`, shared between Database and Personal Agent. */
+export type PersonalAgentWorkspaceRow = {
+  owner: number;
+  directory: string;
+  target: string;
+  error: string;
+  revision: number;
+  saved: number;
+  renames: string;
+  identity: string;
+};
+// ---------------------------

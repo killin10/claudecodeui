@@ -1,28 +1,14 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { LLMProvider, PermissionMode } from '@/shared/types';
+import type { LLMProvider } from '@/shared/types';
+
+export { resolveOpenCodeSessionMode } from '@/modules/chat/utils/providerPermissionPolicy';
 
 type FetchedAgentState = {
   sessionId: string;
   agent: string | null;
 };
-
-/**
- * Resolves the displayed permission mode for an existing OpenCode session by
- * combining its stored approval policy with the session's native agent name.
- * Used by `useChatProviderState` so passive resume reflects native `plan` mode
- * without forcing an explicit agent switch.
- */
-export function resolveOpenCodeSessionMode(
-  savedMode: string | null | undefined,
-  nativeAgent: string | null,
-  validModes: readonly PermissionMode[],
-): PermissionMode {
-  const restoredMode = validModes.find((mode) => mode === savedMode) ?? 'default';
-  if (nativeAgent === null) return restoredMode;
-  return nativeAgent === 'plan' ? 'plan' : restoredMode === 'plan' ? 'default' : restoredMode;
-}
 
 /**
  * Pure read-only hook that fetches the native OpenCode agent name for the

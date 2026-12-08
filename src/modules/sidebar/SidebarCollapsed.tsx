@@ -1,5 +1,5 @@
 import { Bot, Clock, Settings, Sparkles, PanelLeftOpen, AlertTriangle } from 'lucide-react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useInRouterContext } from 'react-router-dom';
 import type { TFunction } from 'i18next';
 
 import { ScheduleLink } from '@/modules/schedules';
@@ -22,6 +22,7 @@ export default function SidebarCollapsed({
   onShowVersionModal,
   t,
 }: SidebarCollapsedProps) {
+  const inRouter = useInRouterContext();
   return (
     <div className="flex h-full w-12 flex-col items-center gap-1 bg-background/80 py-3 backdrop-blur-sm">
       {/* Expand button with brand logo */}
@@ -35,16 +36,18 @@ export default function SidebarCollapsed({
       </button>
 
       <div className="nav-divider my-1 w-6" />
-      <NavLink
-        to="/assistant"
-        title={t('assistant:title')}
-        aria-label={t('assistant:title')}
-        className={({ isActive }) =>
-          `flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${isActive ? 'bg-accent text-foreground' : 'hover:bg-accent'}`
-        }
-      >
-        <Bot aria-hidden="true" className="h-4 w-4" />
-      </NavLink>
+      {inRouter && (
+        <NavLink
+          to="/assistant"
+          title={t('assistant:title')}
+          aria-label={t('assistant:title')}
+          className={({ isActive }) =>
+            `flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${isActive ? 'bg-accent text-foreground' : 'hover:bg-accent'}`
+          }
+        >
+          <Bot aria-hidden="true" className="h-4 w-4" />
+        </NavLink>
+      )}
 
       <ScheduleLink
         title={t('common:schedules.title')}

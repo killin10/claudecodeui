@@ -22,7 +22,7 @@ const wsListeners = vi.hoisted(() => new Set<(event: { kind?: string }) => void>
 
 vi.mock('@/shared/api', () => ({
   api: { personalAgent: personalAgentApi },
-  readPersonalAgentJson: async (response: Response) => response.json(),
+  readApiJson: async (response: Response) => response.json(),
 }));
 
 const wsSubscribe = vi.hoisted(() => (listener: (event: { kind?: string }) => void) => {

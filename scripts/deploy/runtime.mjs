@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { userBusEnvironment } from './systemd.mjs';
-import { assertOwned, exists, readConfig, resolveRelease } from './layout.mjs';
+import { assertOwned, exists, readConfig, resolveRelease, userBusEnvironment } from './layout.mjs';
 
 const INSTALLED_RUNTIME_SCRIPTS = [
   'activation.mjs',
@@ -11,7 +10,6 @@ const INSTALLED_RUNTIME_SCRIPTS = [
   'launchd.mjs',
   'layout.mjs',
   'managed-service.mjs',
-  'release.mjs',
   'runtime.mjs',
   'service-health.mjs',
   'service-manager.mjs',

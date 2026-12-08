@@ -16,8 +16,20 @@ export { sliceTailPage } from './utils.js';
 export { normalizeProjectPath } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
 export type { SaveMcpServerToProvidersInput } from '@/shared/types.js';
-// Session Control, Personal Agent, and Database share the active submission AsyncLocalStorage.
+// Session Control, Personal Agent, and Database share the active submission AsyncLocalStorage and submission contract.
 export { dispatchIdentity } from './utils.js';
+export type {
+  AgentArtifact,
+  AgentDetail,
+  AgentExecution,
+  AgentMessage,
+  AgentRun,
+  AgentStatus,
+  AgentTask,
+  AgentTaskEvent,
+  PersonalAgentWorkspaceRow,
+  SessionSubmission,
+} from './types.js';
 // Database, Providers, Session Control, and WebSocket share single-source provider policy predicates.
 export {
   AUTOMATION_PERMISSION_MODE_MAP,

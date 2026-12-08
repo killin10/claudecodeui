@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { api, readApiJson } from '@/shared/api';
 import type { ProviderSkill, ProviderSkillCreateEntryPayload, SkillsProject, SkillsProvider, SkillsScope } from '@/shared/types';
 
 type ProviderSkillCreatePayload = {
@@ -335,9 +335,7 @@ export function useProviderSkills({ selectedProvider, currentProjects }: UseProv
   }, [refreshSkills, selectedProvider]);
 
   const removeSkill = useCallback(async (directoryName: string) => {
-    const response = await api.providers.removeSkill(selectedProvider, directoryName);
-    const data = await response.json();
-    if (!response.ok || !data.success) throw new Error(getApiErrorMessage(data, 'Failed to remove skill'));
+    await readApiJson(await api.providers.removeSkill(selectedProvider, directoryName));
     clearProviderSkillCache(selectedProvider);
     await refreshSkills({ force: true });
   }, [refreshSkills, selectedProvider]);

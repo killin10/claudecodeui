@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
-import { createOpenCodeCliLivenessReader } from '@/modules/providers/services/opencode-cli-liveness.service.js';
+import { createOpenCodeCliLivenessReader } from '@/modules/providers/list/opencode/opencode-cli-liveness.provider.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 

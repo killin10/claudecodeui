@@ -10,7 +10,7 @@ import { CodexMcpProvider } from '@/modules/providers/list/codex/codex-mcp.provi
 import { CodexSessionSynchronizer } from '@/modules/providers/list/codex/codex-session-synchronizer.provider.js';
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 import { CodexSkillsProvider } from '@/modules/providers/list/codex/codex-skills.provider.js';
-import { listBusyCodexCliSessions } from '@/modules/providers/services/codex-cli-liveness.service.js';
+import { listBusyCodexCliSessions } from '@/modules/providers/list/codex/codex-cli-liveness.provider.js';
 import type {
   IProviderAuth,
   IProviderFork,

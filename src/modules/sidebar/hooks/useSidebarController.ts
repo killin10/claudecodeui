@@ -61,6 +61,15 @@ function applyConversationDelta(rows: RecentConversationListItem[], event: Serve
   const project = event.project as { projectId: string; displayName: string } | null;
   if (!session || typeof event.sessionId !== 'string' || typeof event.provider !== 'string') return rows;
   const existing = rows.find(row => row.sessionId === event.sessionId);
+  // Do not let a pre-retry upsert overwrite a fresher row already returned by a newer snapshot.
+  if (
+    existing?.lastActivity &&
+    session.lastActivity &&
+    !event.metadataOnly &&
+    new Date(existing.lastActivity).getTime() > new Date(session.lastActivity).getTime()
+  ) {
+    return rows;
+  }
   const next = rows.filter(row => row.sessionId !== event.sessionId && row.sessionId !== event.providerSessionId);
   next.push({
     sessionId: event.sessionId, provider: event.provider as LLMProvider,

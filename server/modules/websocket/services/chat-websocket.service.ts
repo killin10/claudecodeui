@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
-import { canAccessAssistantSession, sessionsDb } from '@/modules/database/index.js';
+import { sessionsDb } from '@/modules/database/index.js';
 import {
   MAX_CONCURRENT_SIDE_QUESTIONS_PER_SESSION,
   providerCapabilitiesService,
@@ -836,7 +836,7 @@ function handleChatSubscribe(
 
     const run = chatRunRegistry.getRun(sessionId);
     const isProcessing = chatRunRegistry.isProcessing(sessionId);
-    if (!canAccessAssistantSession(sessionId, userId)) continue;
+    if (!sessionsDb.canAccessSession(sessionId, userId)) continue;
 
     // Future live events for this run should land on the socket that asked —
     // this is what makes mid-stream page refreshes work for all providers.
@@ -946,7 +946,7 @@ export async function runDetachedChatTurn(
 
   const provider = session.provider as LLMProvider;
   // Verify ownership before a scheduled message can interrupt an existing turn.
-  if (!canAccessAssistantSession(input.sessionId, input.userId)) {
+  if (!sessionsDb.canAccessSession(input.sessionId, input.userId)) {
     return { started: false, error: 'Session not found.', reason: 'unauthorized' };
   }
   if (!dependencies.runtime.hasRuntime(provider)) {
@@ -1013,7 +1013,7 @@ export function handleChatConnection(
         return;
       }
       const target = readRequiredSessionId(data);
-      if (target && !canAccessAssistantSession(target, userId)) {
+      if (target && !sessionsDb.canAccessSession(target, userId)) {
         sendProtocolError(ws, 'SESSION_NOT_FOUND', 'Session not found.', data.sessionId);
         return;
       }

@@ -89,22 +89,63 @@ function normalizeProjectPathForProvider(provider: string, projectPath: string):
   return normalizeProjectPath(projectPath);
 }
 
-function ownerVisibilityFilter(userId: number | null | undefined, alias = ''): { clause: string; params: number[] } {
-  if (userId === undefined) return { clause: '', params: [] };
+/**
+ * Shared SQL visibility predicate for owner-scoped providers (`antigravity`) and
+ * Personal Agent bindings. Fail-closed when `userId` is null or omitted unless
+ * `allowUnscoped` is explicitly requested by an internal administrative check.
+ * Used by `sessionsDb` and `sessionControlDb`.
+ */
+export function ownerVisibilityFilter(
+  userId: number | null | undefined,
+  options: { alias?: string; excludeAssistantBindings?: boolean; allowUnscoped?: boolean } = {},
+): { clause: string; params: number[] } {
+  const { alias = '', excludeAssistantBindings = false, allowUnscoped = false } = options;
+  if (allowUnscoped && userId === undefined) return { clause: '', params: [] };
   const prefix = alias ? `${alias}.` : '';
-  if (userId === null) {
+  if (userId === null || userId === undefined) {
     return {
       clause: ` AND ${prefix}provider <> 'antigravity' AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id)`,
       params: [],
     };
   }
+  const assistantClause = excludeAssistantBindings
+    ? `AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id)`
+    : `AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id AND b.owner <> ?)`;
   return {
-    clause: ` AND (${prefix}provider <> 'antigravity' OR ${prefix}user_id = ?) AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = ${prefix}session_id AND b.owner <> ?)`,
-    params: [userId, userId],
+    clause: ` AND (${prefix}provider <> 'antigravity' OR ${prefix}user_id = ?) ${assistantClause}`,
+    params: excludeAssistantBindings ? [userId] : [userId, userId],
   };
 }
 
 export const sessionsDb = {
+  /**
+   * Authorizes access to any indexed session: ordinary workspaces are shared,
+   * while owner-scoped providers (`antigravity`) and assistant bindings require
+   * a matching authenticated owner id.
+   * Used by providers, projects, schedules, session-control, and websocket modules.
+   */
+  canAccessSession(session: string, owner: unknown): boolean {
+    const row = getConnection()
+      .prepare(
+        `SELECT s.provider, s.user_id, b.owner AS binding_owner
+         FROM sessions s LEFT JOIN agent_bindings b ON b.session = s.session_id
+         WHERE s.session_id = ? OR s.provider_session_id = ?
+         ORDER BY (s.session_id = ?) DESC LIMIT 1`,
+      )
+      .get(session, session, session) as
+      | { provider: string; user_id: number | null; binding_owner: number | null }
+      | undefined;
+    if (!row) return true;
+    const ownerScoped = isOwnerScopedProvider(row.provider);
+    if (!ownerScoped && row.binding_owner == null) return true;
+    const ownerId =
+      typeof owner === 'number' || (typeof owner === 'string' && owner.trim() !== '') ? Number(owner) : NaN;
+    if (!Number.isSafeInteger(ownerId)) return false;
+    if (ownerScoped && row.user_id !== ownerId) return false;
+    if (row.binding_owner != null && row.binding_owner !== ownerId) return false;
+    return true;
+  },
+
   /** Session-control reads the saved mode; NULL means inherit user preferences. */
   getPermissionMode(sessionId: string): string | null {
     const row = getConnection().prepare('SELECT permission_mode FROM sessions WHERE session_id = ?')
@@ -292,11 +333,7 @@ export const sessionsDb = {
           FROM sessions WHERE session_id = ? AND provider = 'antigravity' AND user_id IS NOT NULL`)
           .run(input.sessionId, input.providerSessionId, input.customName, input.forkedFromSessionId);
         if (inserted.changes !== 1) throw new Error('The original Antigravity chat is unavailable.');
-        db.prepare(`INSERT INTO acp_chat_messages(session_id, message_id, message)
-          SELECT ?, message_id, json_set(message, '$.sessionId', ?) FROM acp_chat_messages WHERE session_id = ? ORDER BY rowid`)
-          .run(input.sessionId, input.sessionId, input.forkedFromSessionId);
-        db.prepare(`INSERT INTO acp_context_usage(session_id, used, total)
-          SELECT ?, used, total FROM acp_context_usage WHERE session_id = ?`).run(input.sessionId, input.forkedFromSessionId);
+        acpChatDb.copySessionData(input.forkedFromSessionId, input.sessionId);
       })();
       return input.sessionId;
     }
@@ -787,12 +824,11 @@ export const sessionsDb = {
    * and correctly ordered across projects instead of flattening only the
    * per-project slices already loaded by the client.
    */
-  getRecentSessionsPage(limit: number, offset: number, userId?: number): RecentSessionsPage {
+  getRecentSessionsPage(limit: number, offset: number, userId?: number | null): RecentSessionsPage {
     const db = getConnection();
-    const ownerFilter = ownerVisibilityFilter(userId, 'sessions');
+    const ownerFilter = ownerVisibilityFilter(userId, { alias: 'sessions', excludeAssistantBindings: true });
     const visibilityClause = `
       sessions.isArchived = 0
-      AND NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session=sessions.session_id)
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
       ${ownerFilter.clause}
     `;
@@ -826,7 +862,7 @@ export const sessionsDb = {
    * Archived rows are intentionally queried separately so the caller can render
    * them in a dedicated view without reintroducing them into active session lists.
    */
-  getArchivedSessions(userId?: number): SessionRow[] {
+  getArchivedSessions(userId?: number | null): SessionRow[] {
     const db = getConnection();
     const ownerFilter = ownerVisibilityFilter(userId);
     const rows = db
@@ -861,10 +897,14 @@ export const sessionsDb = {
    * Permanent project deletion must see every session row for the path,
    * including archived ones, so their transcript files can be cleaned up.
    */
-  getSessionsByProjectPathIncludingArchived(projectPath: string, userId?: number): SessionRow[] {
+  getSessionsByProjectPathIncludingArchived(
+    projectPath: string,
+    userId?: number | null,
+    options?: { allowUnscoped?: boolean },
+  ): SessionRow[] {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    const ownerFilter = ownerVisibilityFilter(userId);
+    const ownerFilter = ownerVisibilityFilter(userId, { allowUnscoped: options?.allowUnscoped });
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
@@ -877,10 +917,10 @@ export const sessionsDb = {
     return normalizeSessionRows(rows);
   },
 
-  getSessionsByProjectPathPage(projectPath: string, limit: number, offset: number, userId?: number): SessionRow[] {
+  getSessionsByProjectPathPage(projectPath: string, limit: number, offset: number, userId?: number | null): SessionRow[] {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    const ownerFilter = ownerVisibilityFilter(userId);
+    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantBindings: true });
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
@@ -896,10 +936,10 @@ export const sessionsDb = {
     return normalizeSessionRows(rows);
   },
 
-  countSessionsByProjectPath(projectPath: string, userId?: number): number {
+  countSessionsByProjectPath(projectPath: string, userId?: number | null): number {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    const ownerFilter = ownerVisibilityFilter(userId);
+    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantBindings: true });
     const row = db
       .prepare(
         `SELECT COUNT(*) AS count
@@ -958,11 +998,12 @@ export const sessionsDb = {
   /** Updates a session's workspace directory when its workspace is relocated. Used by Personal Agent workspace moves. */
   updateSessionProjectPath(sessionId: string, projectPath: string): void {
     const db = getConnection();
+    const normalizedProjectPath = normalizeProjectPath(projectPath);
     db.prepare(
       `UPDATE sessions
        SET project_path = ?
        WHERE session_id = ?`
-    ).run(projectPath, sessionId);
+    ).run(normalizedProjectPath, sessionId);
   },
 
   deleteSessionById(sessionId: string): boolean {

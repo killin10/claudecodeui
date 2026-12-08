@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { canAccessAssistantSession, getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
+import { getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { providerCapabilitiesService, providerModelsService, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import type { LLMProvider, SessionSubmission } from '@/shared/types.js';
@@ -39,7 +39,7 @@ function session(id: string) {
 
 function visibleSession(id: string, userId: number) {
   const row = session(id);
-  if (!canAccessAssistantSession(id, userId)) {
+  if (!sessionsDb.canAccessSession(id, userId)) {
     invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
   }
   return row;
@@ -184,7 +184,6 @@ export const sessionControlService = {
     return result;
   },
   async send(userId: number, id: string, input: Record<string, unknown>) {
-    visibleSession(id, userId);
     const content = stringField(input.message, 'message', true)!;
     if (content.length > 1000000) {
       invalid('Message exceeds 1,000,000 characters.');
@@ -193,9 +192,11 @@ export const sessionControlService = {
     const token = stringField(input.clientToken, 'clientToken');
     const effort = stringField(input.effort, 'effort')?.trim();
     const request = { sessionId: id, content, ifBusy, effort };
+    // Check receipts before session visibility so retries after permanent deletion return 410 RESOURCE_DELETED.
     if (token && sessionControlDb.receipt(userId, 'send', token)) {
       return receipt<SubmissionAcknowledgement>(userId, 'send', token, request, () => invalid('Unreachable'));
     }
+    visibleSession(id, userId);
     let model: string | undefined;
     if (effort) {
       const row = session(id);

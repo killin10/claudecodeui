@@ -1,11 +1,11 @@
 import type { AnyRecord, ProviderRuntimeWriter } from '@/shared/types.js';
 
-export type AssistantMcpJsonRpcHandler = (
+type AssistantMcpJsonRpcHandler = (
   bearerToken: string,
   request: { id?: unknown; method: string; params?: AnyRecord },
 ) => Promise<{ status: number; payload?: { error?: unknown; result?: AnyRecord } }>;
 
-export type AssistantHostStrings = {
+type AssistantHostStrings = {
   taskServer: string;
   toolsOffline: string;
   taskToolsDenied: string;
@@ -13,7 +13,7 @@ export type AssistantHostStrings = {
   unknownTool: string;
 };
 
-export type AssistantChatRunner = (
+type AssistantChatRunner = (
   sessionId: string,
   owner: number,
   content: string,
@@ -24,7 +24,7 @@ export type AssistantChatRunner = (
   ) => Promise<unknown>,
 ) => Promise<unknown>;
 
-export type AssistantProviderHooks = {
+type AssistantProviderHooks = {
   handleMcp?: AssistantMcpJsonRpcHandler;
   runChat?: AssistantChatRunner;
   instructions?: (task: string) => string;

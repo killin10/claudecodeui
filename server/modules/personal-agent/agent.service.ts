@@ -28,9 +28,40 @@ const defaults: AgentSettings = {
   memory: '',
 };
 const db = getConnection;
+let activeCommitEffects: Array<() => void> | null = null;
+
+/** Runs a synchronous SQLite transaction and flushes registered post-commit side effects only if it commits. Used within `personal-agent`. */
+export function runCommittedTransaction<T>(apply: () => T): T {
+  const isOutermost = activeCommitEffects === null;
+  const effects = isOutermost ? [] : activeCommitEffects!;
+  if (isOutermost) activeCommitEffects = effects;
+  let result: T;
+  let committed = false;
+  try {
+    result = db().transaction(apply)();
+    committed = true;
+  } finally {
+    if (isOutermost) activeCommitEffects = null;
+  }
+  if (isOutermost && committed) {
+    for (const effect of effects) {
+      effect();
+    }
+  }
+  return result;
+}
+
+/** Schedules a side effect to run only after the surrounding `runCommittedTransaction` commits (or immediately if outside one). Used within `personal-agent`. */
+export function afterCommit(effect: () => void): void {
+  if (activeCommitEffects) {
+    activeCommitEffects.push(effect);
+  } else {
+    effect();
+  }
+}
 
 function notifyTasksChanged(owner: number) {
-  queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), owner));
+  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), owner));
 }
 
 /** Retains the newest command receipts per owner so `agent_commands` stays bounded. Used by `agent-worker.ts` and tests. */
@@ -78,7 +109,7 @@ export function parseExecution(input: Record<string, unknown>, previous: AgentEx
 /** Web commands and MCP calls share durable replay semantics within separate namespaces. */
 export function command<T>(owner: number, key: string, args: unknown, apply: () => T): T {
   const fingerprint = createHash('sha256').update(JSON.stringify(args)).digest('hex');
-  return db().transaction(() => {
+  return runCommittedTransaction(() => {
     const prior = personalAgentDb.getCommand(owner, key);
     if (prior) {
       if (prior.fingerprint !== fingerprint)
@@ -88,7 +119,7 @@ export function command<T>(owner: number, key: string, args: unknown, apply: () 
     const result = apply();
     personalAgentDb.insertCommand(owner, key, fingerprint, JSON.stringify(result));
     return result;
-  })();
+  });
 }
 
 function settings(owner: number): AgentSettings {
@@ -100,25 +131,9 @@ function task(owner: number, id: string): AgentTask {
   return personalAgentDb.getTask(owner, id) ?? invalid('taskMissing', 404);
 }
 
-function messages(owner: number, id = '', before = Number.MAX_SAFE_INTEGER, limit = 200) {
-  return personalAgentDb.listMessages(owner, id, before, limit);
-}
-
-function addMessage(owner: number, id: string, role: string, body: string, card = '') {
-  return personalAgentDb.insertMessage(owner, id, role, body, card);
-}
-
-function workspacePath(owner: number) {
-  return personalAgentDb.getWorkspacePath(owner);
-}
-
-function findLatestBinding(owner: number, id: string) {
-  return personalAgentDb.findLatestBinding(owner, id);
-}
-
 function binding(owner: number, id: string, selection: AgentExecution, replace = false, directoryOverride?: string) {
-  const cwd = directoryOverride ?? ((id && task(owner, id).cwd) || workspacePath(owner));
-  const previous = findLatestBinding(owner, id);
+  const cwd = directoryOverride ?? ((id && task(owner, id).cwd) || personalAgentDb.getWorkspacePath(owner));
+  const previous = personalAgentDb.findLatestBinding(owner, id);
   if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
     return previous.id;
   const key = randomUUID();
@@ -157,7 +172,7 @@ function schedule(
     approvalQuestion,
     scheduledFor,
     ...(id ? { task: task(owner, id) } : {}),
-    history: messages(owner, id).slice(-16),
+    history: personalAgentDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200).slice(-16),
   });
   personalAgentDb.insertRun({
     id: run,
@@ -220,7 +235,7 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
 function detail(owner: number, id: string): AgentDetail {
   const item = task(owner, id);
   const artifacts = personalAgentDb.listTaskArtifacts(id);
-  const directory = workspacePath(owner);
+  const directory = personalAgentDb.getWorkspacePath(owner);
   if (directory) {
     for (const artifact of artifacts) artifact.path = path.join(directory, '.cloudcli-assistant', 'artifacts', id, artifact.version + '.md');
   }
@@ -229,7 +244,15 @@ function detail(owner: number, id: string): AgentDetail {
   // Progress and delivery already have task-local summaries. Questions are posted to the main conversation.
   const questions = personalAgentDb.listTaskQuestions(owner, id);
   const files = personalAgentDb.listTaskOutputFiles(id);
-  return { files, conversationEvent, task: item, messages: messages(owner, id), questions, artifacts, runs };
+  return {
+    files,
+    conversationEvent,
+    task: item,
+    messages: personalAgentDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200),
+    questions,
+    artifacts,
+    runs,
+  };
 }
 
 function checkRevision(owner: number, id: string, revision: unknown) {
@@ -238,26 +261,19 @@ function checkRevision(owner: number, id: string, revision: unknown) {
   return item;
 }
 
-/** Used by authenticated HTTP routes, MCP handlers and the dispatcher. Mutations run in a command transaction. */
+/** Used by authenticated HTTP routes, MCP handlers and the dispatcher. Mutations run atomically with post-commit side effects. */
 export const agentService = {
   settings,
-  moving(owner: number) {
-    return personalAgentDb.isWorkspaceMoving(owner);
-  },
-  workspacePath,
-  findLatestBinding,
   binding,
-  messages,
   list,
   detail,
   task,
-  addMessage,
   replaceBinding(run: AgentExecution & { owner: number; task: string; binding: string }) {
-    return db().transaction(() => {
+    return runCommittedTransaction(() => {
       const fresh = binding(run.owner, run.task, run, true);
       personalAgentDb.reassignPendingRunsBinding(fresh, run.binding);
       return fresh;
-    })();
+    });
   },
   saveSettings(owner: number, input: Record<string, unknown>) {
     const previous = settings(owner);
@@ -270,122 +286,123 @@ export const agentService = {
     personalAgentDb.saveSettingsJson(owner, JSON.stringify(value));
     return value;
   },
-  message(owner: number, body: string, selection: AgentExecution) {
-    const message = addMessage(owner, '', 'user', body);
-    const result = { message, ...schedule(owner, '', selection, message, body) };
-    wakeAgentWorker();
-    return result;
-  },
   create(owner: number, selection: AgentExecution, args: Record<string, unknown>) {
-    const id = randomUUID();
-    const title = bounded(args.title, 'title', 200);
-    const requirement = bounded(args.requirement, 'requirement');
-    const criteria = bounded(args.criteria, 'criteria', 8000);
-    if (typeof args.requiresApproval !== 'boolean') invalid('requiresApproval');
-    personalAgentDb.insertTask({
-      id,
-      owner,
-      title,
-      requirement,
-      criteria,
-      approval: Number(args.requiresApproval),
-      model: selection.model,
-      updated: Date.now(),
-      provider: selection.provider,
-      effort: selection.effort,
-      permissionMode: selection.permissionMode,
-      cwd: bounded(args.cwd, 'cwd', 4096, true),
+    return runCommittedTransaction(() => {
+      const id = randomUUID();
+      const title = bounded(args.title, 'title', 200);
+      const requirement = bounded(args.requirement, 'requirement');
+      const criteria = bounded(args.criteria, 'criteria', 8000);
+      if (typeof args.requiresApproval !== 'boolean') invalid('requiresApproval');
+      personalAgentDb.insertTask({
+        id,
+        owner,
+        title,
+        requirement,
+        criteria,
+        approval: Number(args.requiresApproval),
+        model: selection.model,
+        updated: Date.now(),
+        provider: selection.provider,
+        effort: selection.effort,
+        permissionMode: selection.permissionMode,
+        cwd: bounded(args.cwd, 'cwd', 4096, true),
+      });
+      if (args.cron !== undefined) setTracking(owner, id, args.cron, args.timezone);
+      personalAgentDb.insertMessage(owner, '', 'assistant', '', id);
+      personalAgentDb.insertMessage(owner, id, 'user', requirement);
+      schedule(owner, id, selection, 1, requirement);
+      notifyTasksChanged(owner);
+      afterCommit(() => wakeAgentWorker());
+      return task(owner, id);
     });
-    if (args.cron !== undefined) setTracking(owner, id, args.cron, args.timezone);
-    addMessage(owner, '', 'assistant', '', id);
-    addMessage(owner, id, 'user', requirement);
-    schedule(owner, id, selection, 1, requirement);
-    notifyTasksChanged(owner);
-    wakeAgentWorker();
-    return task(owner, id);
   },
   reply(owner: number, id: string, input: Record<string, unknown>) {
-    const item = checkRevision(owner, id, input.revision);
-    if (item.deletion || item.status === 'stopping' || (item.status === 'stopped' && input.reopen !== true))
-      invalid('taskClosed', 409);
-    if (input.questionId && input.questionId !== item.questionId)
-      invalid('alreadyAnswered', 409);
-    const body = bounded(input.body, 'body');
-    if (input.approve === true) {
-      if (!input.questionId || !item.question || !item.approval) invalid('noDraft', 409);
-      personalAgentDb.clearTaskApproval(id);
-    }
-    addMessage(owner, id, 'user', body);
-    const status = ['paused', 'running'].includes(item.status) ? item.status : 'queued';
-    personalAgentDb.updateTaskAfterReply(
-      id,
-      status,
-      input.questionId ? '' : item.question,
-      input.questionId ? '' : item.questionId,
-      Date.now(),
-    );
-    notifyTasksChanged(owner);
-    const result = schedule(
-      owner,
-      id,
-      item,
-      item.revision + 1,
-      body,
-      input.questionId ? item.question : '',
-    );
-    wakeAgentWorker();
-    return result;
+    return runCommittedTransaction(() => {
+      const item = checkRevision(owner, id, input.revision);
+      if (item.deletion || item.status === 'stopping' || (item.status === 'stopped' && input.reopen !== true))
+        invalid('taskClosed', 409);
+      if (input.questionId && input.questionId !== item.questionId)
+        invalid('alreadyAnswered', 409);
+      const body = bounded(input.body, 'body');
+      if (input.approve === true) {
+        if (!input.questionId || !item.question || !item.approval) invalid('noDraft', 409);
+        personalAgentDb.clearTaskApproval(id);
+      }
+      personalAgentDb.insertMessage(owner, id, 'user', body);
+      const status = ['paused', 'running'].includes(item.status) ? item.status : 'queued';
+      personalAgentDb.updateTaskAfterReply(
+        id,
+        status,
+        input.questionId ? '' : item.question,
+        input.questionId ? '' : item.questionId,
+        Date.now(),
+      );
+      notifyTasksChanged(owner);
+      const result = schedule(
+        owner,
+        id,
+        item,
+        item.revision + 1,
+        body,
+        input.questionId ? item.question : '',
+      );
+      afterCommit(() => wakeAgentWorker());
+      return result;
+    });
   },
   change(owner: number, id: string, input: Record<string, unknown>) {
-    const item = checkRevision(owner, id, input.revision);
-    if (input.action === 'delete') {
-      personalAgentDb.cancelQueuedTaskRuns(id);
-      personalAgentDb.markTaskDeleting(id, Date.now());
-      notifyTasksChanged(owner);
-      wakeAgentWorker();
-      return task(owner, id);
-    }
-    if (item.deletion || item.status === 'stopping') invalid('waitStop', 409);
-    const action = input.action;
-    if (action === 'reschedule') {
-      if (!item.trackingCron || ['completed','stopped'].includes(item.status)) invalid('actionUnavailable', 409);
-      setTracking(owner, id, input.cron, input.timezone);
-      personalAgentDb.bumpTaskRevision(id, Date.now());
-      notifyTasksChanged(owner);
-      return task(owner, id);
-    }
-    if (action === 'directory') {
-      personalAgentDb.updateTaskCwd(id, bounded(input.cwd, 'cwd', 4096, true), Date.now());
-      notifyTasksChanged(owner);
-      return task(owner, id);
-    }
-    if (action === 'model' || action === 'execution') {
-      const execution = parseExecution(input, item);
-      personalAgentDb.updateTaskExecution(id, execution, Date.now());
-      notifyTasksChanged(owner);
-      return task(owner, id);
-    }
-    const active = personalAgentDb.hasActiveTaskRun(id);
-    let status: AgentTask['status'];
-    if (action === 'pause' && ['running', 'queued', 'waiting'].includes(item.status)) status = 'paused';
-    else if (action === 'resume' && item.status === 'paused') {
-      const pending = personalAgentDb.hasQueuedTaskRun(id);
-      status = active ? 'running' : pending ? 'queued' : item.question ? 'waiting' : 'completed';
-      if (status === 'completed') {
-        const last = personalAgentDb.getLatestTaskRunStateAndProtocol(id);
-        if (last.state === 'succeeded' && last.protocol === 'tools') status = 'running';
-        if (last.state !== 'succeeded') status = last.state === 'interrupted' ? 'interrupted' : 'failed';
+    return runCommittedTransaction(() => {
+      const item = checkRevision(owner, id, input.revision);
+      if (input.action === 'delete') {
+        personalAgentDb.cancelQueuedTaskRuns(id);
+        personalAgentDb.markTaskDeleting(id, Date.now());
+        notifyTasksChanged(owner);
+        afterCommit(() => wakeAgentWorker());
+        return task(owner, id);
       }
-    } else if ((action === 'stop' || action === 'end') && item.status !== 'completed') {
-      personalAgentDb.cancelQueuedTaskRuns(id);
-      personalAgentDb.clearTaskQuestion(id);
-      status = active ? 'stopping' : action === 'end' ? 'completed' : 'stopped';
-      if (active && action === 'end')
-        personalAgentDb.markActiveTaskRunEndRequested(id);
-    } else return invalid('actionUnavailable', 409);
-    personalAgentDb.updateTaskStatus(id, status, Date.now());
-    notifyTasksChanged(owner);
-    wakeAgentWorker();
-    return task(owner, id);
+      if (item.deletion || item.status === 'stopping') invalid('waitStop', 409);
+      const action = input.action;
+      if (action === 'reschedule') {
+        if (!item.trackingCron || ['completed', 'stopped'].includes(item.status)) invalid('actionUnavailable', 409);
+        setTracking(owner, id, input.cron, input.timezone);
+        personalAgentDb.bumpTaskRevision(id, Date.now());
+        notifyTasksChanged(owner);
+        afterCommit(() => wakeAgentWorker());
+        return task(owner, id);
+      }
+      if (action === 'directory') {
+        personalAgentDb.updateTaskCwd(id, bounded(input.cwd, 'cwd', 4096, true), Date.now());
+        notifyTasksChanged(owner);
+        return task(owner, id);
+      }
+      if (action === 'model' || action === 'execution') {
+        const execution = parseExecution(input, item);
+        personalAgentDb.updateTaskExecution(id, execution, Date.now());
+        notifyTasksChanged(owner);
+        return task(owner, id);
+      }
+      const active = personalAgentDb.hasRunInState({ task: id, state: 'active' });
+      let status: AgentTask['status'];
+      if (action === 'pause' && ['running', 'queued', 'waiting'].includes(item.status)) status = 'paused';
+      else if (action === 'resume' && item.status === 'paused') {
+        const pending = personalAgentDb.hasRunInState({ task: id, state: 'queued' });
+        status = active ? 'running' : pending ? 'queued' : item.question ? 'waiting' : 'completed';
+        if (status === 'completed') {
+          const last = personalAgentDb.getLatestTaskRunStateAndProtocol(id);
+          if (last?.state === 'succeeded' && last.protocol === 'tools') status = 'running';
+          else if (last && last.state !== 'succeeded') status = last.state === 'interrupted' ? 'interrupted' : 'failed';
+        }
+      } else if ((action === 'stop' || action === 'end') && item.status !== 'completed') {
+        personalAgentDb.cancelQueuedTaskRuns(id);
+        personalAgentDb.clearTaskQuestion(id);
+        status = active ? 'stopping' : action === 'end' ? 'completed' : 'stopped';
+        if (active && action === 'end')
+          personalAgentDb.markActiveTaskRunEndRequested(id);
+      } else return invalid('actionUnavailable', 409);
+      personalAgentDb.updateTaskStatus(id, status, Date.now());
+      notifyTasksChanged(owner);
+      afterCommit(() => wakeAgentWorker());
+      return task(owner, id);
+    });
   },
 };

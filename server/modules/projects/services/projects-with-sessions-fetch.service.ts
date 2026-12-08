@@ -54,13 +54,13 @@ type GetProjectsWithSessionsOptions = {
   skipSynchronization?: boolean;
   sessionsLimit?: number;
   sessionsOffset?: number;
-  userId?: number;
+  userId?: number | null;
 };
 
 type SessionPaginationOptions = {
   limit?: number;
   offset?: number;
-  userId?: number;
+  userId?: number | null;
 };
 
 type ProjectSessionsPageResult = {
@@ -134,7 +134,7 @@ function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
   };
 }
 
-function readProjectSessionsIncludingArchived(projectPath: string, userId?: number): ProjectSessionsPageResult {
+function readProjectSessionsIncludingArchived(projectPath: string, userId?: number | null): ProjectSessionsPageResult {
   const rows = sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath, userId) as SessionRepositoryRow[];
 
   return {

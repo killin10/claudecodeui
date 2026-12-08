@@ -147,7 +147,7 @@ test('a late foreground result honors end, while unverified cancellation stays i
 
 test('opening a bound chat reuses its session and native sends use an owner-scoped MCP capability', async () => {
   const { openAssistantSession, runAssistantChat } = await import('../agent-session.js');
-  const { activeAssistantBinding, canAccessAssistantSession, sessionControlDb } = await import(
+  const { activeAssistantBinding, sessionControlDb, sessionsDb } = await import(
     '@/modules/database/index.js'
   );
   agentService.saveSettings(1, { model: 'test-chat-model', profile: 'test profile' });
@@ -164,7 +164,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   agentService.saveSettings(1, { permissionMode: 'plan' });
   assert.equal((await openAssistantSession(1)).sessionId, sessionId);
   assert.equal(sessionsDb.getPermissionMode(sessionId), 'plan');
-  assert.equal(canAccessAssistantSession(sessionId, 2), false);
+  assert.equal(sessionsDb.canAccessSession(sessionId, 2), false);
   const writer = { userId: 1, send() {} };
   await assert.rejects(runAssistantChat(sessionId, 2, 'private', writer, async () => {}));
   await runAssistantChat(sessionId, 1, 'Hello', writer, async (output, selection) => {
@@ -237,8 +237,10 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   await fs.mkdir(directory,{recursive:true});
   await fs.writeFile(path.join(directory,'notes.md'),'old notes');
   await fs.writeFile(path.join(destination,'notes.md'),'keep mine');
-  const {run} = agentService.message(owner,'work in progress',initial);
-  db.prepare("UPDATE agent_runs SET state='active' WHERE id=?").run(run);
+  const run = 'workspace-move-active-run';
+  db.prepare(
+    "INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,provider,effort,permissionMode) VALUES (?,?,'',1,?,'{}',?,'active',?,?,?)",
+  ).run(run, owner, initial.model, main, initial.provider, initial.effort, initial.permissionMode);
   const job = agentService.create(owner,initial,{title:'Inherited',requirement:'Draft',criteria:'Text',requiresApproval:false});
   const external = agentService.create(owner,initial,{title:'External',requirement:'Draft',criteria:'Text',requiresApproval:false,cwd:root});
   assert.deepEqual((await agentWorkspace.preview(owner,destination)).conflicts,['notes.md']);
@@ -491,7 +493,21 @@ test('restart reattaches a main conversation to its existing context and tool re
   const db = getConnection();
   const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('restart-main','unused')").run().lastInsertRowid);
   const session = 'restart-main-session';
-  const { run } = agentService.message(owner, 'Original question', execution('restart-main'));
+  const restartExec = execution('restart-main');
+  const restartBinding = agentService.binding(owner, '', restartExec);
+  const run = 'restart-main-active-run';
+  db.prepare(
+    "INSERT INTO agent_runs(id,owner,task,revision,model,input,binding,state,provider,effort,permissionMode) VALUES (?,?,'',1,?,?,?,'active',?,?,?)",
+  ).run(
+    run,
+    owner,
+    restartExec.model,
+    JSON.stringify({ request: 'Original question', authorizedSources: [] }),
+    restartBinding,
+    restartExec.provider,
+    restartExec.effort,
+    restartExec.permissionMode,
+  );
   sessionsDb.createAppSession(session, 'opencode', root);
   sessionsDb.assignProviderSessionId(session, 'native-main');
   const original = sessionControlService.enqueue(owner, session, 'Original question');

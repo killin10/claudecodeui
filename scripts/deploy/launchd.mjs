@@ -57,4 +57,11 @@ export async function createLaunchdAdapter(p, release) {
   });
 }
 
+export async function enableService() { await launchctl(['enable', job()]); }
+
 export async function disableService() { await launchctl(['disable', job()]); }
+
+export async function removeService(p) {
+  await verifyPlist(p);
+  await fs.rm(p.plist, { force: true });
+}

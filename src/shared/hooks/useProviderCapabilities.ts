@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { LLMProvider, ProviderCapabilities } from '@/shared/types';
+import type { LLMProvider, ProviderCapabilities, ProviderCapabilitiesMap } from '@/shared/types';
 
 type CapabilitiesApiResponse = {
   success?: boolean;
   data?: { providers?: ProviderCapabilities[] };
 };
-
-export type ProviderCapabilitiesMap = Partial<Record<LLMProvider, ProviderCapabilities>>;
 
 /**
  * Cached at module scope because the matrix is static for the life of the
@@ -16,7 +14,18 @@ export type ProviderCapabilitiesMap = Partial<Record<LLMProvider, ProviderCapabi
  * read it. One shared request serves the whole page lifetime.
  */
 let cachedCapabilities: ProviderCapabilitiesMap | null = null;
+let cachedForkingProviders: Set<LLMProvider> | null = null;
 let inFlightRequest: Promise<ProviderCapabilitiesMap> | null = null;
+
+function buildForkingProviders(capabilities: ProviderCapabilitiesMap): Set<LLMProvider> {
+  const forkable = new Set<LLMProvider>();
+  for (const row of Object.values(capabilities)) {
+    if (row?.supportsSessionForking) {
+      forkable.add(row.provider);
+    }
+  }
+  return forkable;
+}
 
 /** Returns the already-loaded capability matrix synchronously, or null before the first load finishes. */
 export function getCachedCapabilities(): ProviderCapabilitiesMap | null {
@@ -43,6 +52,7 @@ export function fetchCapabilitiesStrict(): Promise<ProviderCapabilitiesMap> {
         byProvider[row.provider] = row;
       }
       cachedCapabilities = byProvider;
+      cachedForkingProviders = buildForkingProviders(byProvider);
       return byProvider;
     })().finally(() => {
       inFlightRequest = null;
@@ -89,20 +99,16 @@ export function useProviderCapabilities(): ProviderCapabilitiesMap | null {
  * withdrawn.
  */
 export function useSessionForkingProviders(): Set<LLMProvider> {
-  const [providers, setProviders] = useState<Set<LLMProvider>>(() => new Set());
+  // Starts synchronously from the cached set once loaded so per-row sidebar items avoid redundant mount re-renders.
+  const [providers, setProviders] = useState<Set<LLMProvider>>(() => cachedForkingProviders ?? new Set());
 
   useEffect(() => {
+    if (cachedForkingProviders) return;
     let cancelled = false;
 
     void loadCapabilities().then((capabilities) => {
-      if (cancelled) return;
-      const forkable = new Set<LLMProvider>();
-      for (const row of Object.values(capabilities)) {
-        if (row?.supportsSessionForking) {
-          forkable.add(row.provider);
-        }
-      }
-      setProviders(forkable);
+      if (cancelled || Object.keys(capabilities).length === 0) return;
+      setProviders(cachedForkingProviders ?? buildForkingProviders(capabilities));
     });
 
     return () => {

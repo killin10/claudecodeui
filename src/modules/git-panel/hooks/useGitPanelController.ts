@@ -623,11 +623,12 @@ export function useGitPanelController({
       if (!selectedProject || files.length === 0) {
         return null;
       }
+      const projectId = selectedProject.projectId;
 
       setOperationError(null);
       try {
         const response = await api.git.generateCommitMessage(
-          selectedProject.projectId,
+          projectId,
           files,
           provider,
           selectedSession?.id,
@@ -635,6 +636,9 @@ export function useGitPanelController({
         );
 
         const data = await readJson<GitGenerateMessageResponse>(response);
+        if (selectedProjectIdRef.current !== projectId) {
+          return null;
+        }
         if (data.message) {
           return data.message;
         }
@@ -642,6 +646,9 @@ export function useGitPanelController({
         setOperationError(data.error ?? 'Commit message generation failed');
         return null;
       } catch (error) {
+        if (selectedProjectIdRef.current !== projectId) {
+          return null;
+        }
         setOperationError(error instanceof Error ? error.message : 'Commit message generation failed');
         return null;
       }

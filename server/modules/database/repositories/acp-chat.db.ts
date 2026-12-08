@@ -79,6 +79,15 @@ export const acpChatDb = {
     }));
     getConnection().prepare('DELETE FROM acp_context_usage WHERE session_id = ?').run(sessionId);
   },
+  /** Copies transcript messages and token usage when forking an ACP session. Used by `sessionsDb.createForkedSession`. */
+  copySessionData(sourceSessionId: string, targetSessionId: string) {
+    const db = getConnection();
+    db.prepare(`INSERT INTO acp_chat_messages(session_id, message_id, message)
+      SELECT ?, message_id, json_set(message, '$.sessionId', ?) FROM acp_chat_messages WHERE session_id = ? ORDER BY rowid`)
+      .run(targetSessionId, targetSessionId, sourceSessionId);
+    db.prepare(`INSERT INTO acp_context_usage(session_id, used, total)
+      SELECT ?, used, total FROM acp_context_usage WHERE session_id = ?`).run(targetSessionId, sourceSessionId);
+  },
   async fetchHistory(sessionId: string, { limit = null, offset = 0 }: FetchHistoryOptions = {}) {
     const db = getConnection();
     const { total } = db.prepare('SELECT count(*) AS total FROM acp_chat_messages WHERE session_id = ?')

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -12,7 +12,6 @@ import type {
 import { useDropzone } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
 
-import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { isProviderCommand } from '@/shared/utils';
 import { api, ApiRequestError } from '@/shared/api';
 import {
@@ -283,7 +282,6 @@ export function useChatComposerState({
   routeSessionId = null,
 }: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
-  const assistant = useContext(ChatHostExtensionContext)?.execution;
   // The composer text together with the chat scope it belongs to. They are one
   // state rather than a value plus a ref because they have to move in lockstep:
   // on a session switch there is one commit where the scope has already changed
@@ -833,14 +831,13 @@ export function useChatComposerState({
     return {
       model: currentProviderModel,
       effort: currentProviderEffort,
-      permissionMode: resolvePermissionModeForProvider(provider, assistant?.permissionMode ?? permissionMode),
-      ...(assistant || permissionModeExplicit ? { permissionModeExplicit: true } : {}),
+      permissionMode: resolvePermissionModeForProvider(provider, permissionMode),
+      ...(permissionModeExplicit ? { permissionModeExplicit: true } : {}),
       toolsSettings,
       skipPermissions: toolsSettings?.skipPermissions || false,
       sessionSummary: getNotificationSessionSummary(selectedSession, currentInput),
     };
   }, [
-    assistant,
     currentProviderEffort,
     currentProviderModel,
     permissionMode,
@@ -1466,7 +1463,7 @@ export function useChatComposerState({
         // Bind the draft's policy before navigation/hydration reads the new
         // session, so the first reply cannot reset it to the global default.
         if (provider === 'codex' && (queuedSubmission?.options?.permissionModeExplicit ?? permissionModeExplicit)) {
-          const mode = queuedSubmission?.options?.permissionMode ?? buildSendOptions(currentInput).permissionMode;
+          const mode = queuedSubmission?.options?.permissionMode ?? sendOptions.permissionMode;
           if (typeof mode === 'string') {
             localStorage.setItem(`permissionMode-${targetSessionId}`, mode);
           }

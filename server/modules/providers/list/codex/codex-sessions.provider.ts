@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import { readCodexOwnedThreadIds } from '@/modules/providers/services/codex-cli-liveness.service.js';
+import { readCodexOwnedThreadIds } from '@/modules/providers/list/codex/codex-cli-liveness.provider.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import { CodexCompactionHistory } from '@/modules/providers/list/codex/codex-compaction.provider.js';

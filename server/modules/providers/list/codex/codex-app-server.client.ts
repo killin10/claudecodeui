@@ -206,11 +206,11 @@ export class CodexRpcConnection {
     try {
       const parsed = JSON.parse(line);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('Invalid RPC envelope');
+        return;
       }
       message = parsed;
     } catch {
-      this.close(new Error('Invalid JSON from Codex app-server'));
+      // Ignore non-JSON CLI banners emitted on stdout (aligned with withAppServer).
       return;
     }
     // Request ids are independent in each direction. A server request must

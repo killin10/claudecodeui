@@ -5,6 +5,11 @@ import { renderUnit } from './systemd-unit.mjs';
 const OWNER = 'cloudcli-local-deployment-v1';
 export const LABEL = 'local.cloudcli';
 
+export function userBusEnvironment(env = process.env, uid = process.getuid()) {
+  const directory = env.XDG_RUNTIME_DIR || `/run/user/${uid}`;
+  return { ...env, XDG_RUNTIME_DIR: directory, DBUS_SESSION_BUS_ADDRESS: env.DBUS_SESSION_BUS_ADDRESS || `unix:path=${directory}/bus` };
+}
+
 export function paths(home, platform = process.platform) {
   if (!['darwin', 'linux'].includes(platform)) throw new Error('Local deployment requires macOS or Linux with systemd');
   if (!path.isAbsolute(home)) throw new Error('Home must be an absolute path');

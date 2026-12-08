@@ -2,26 +2,43 @@ import path from 'node:path';
 
 import { assistantSession, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { generateDisplayName } from '@/modules/projects/index.js';
-import { connectedClients, broadcastToConnectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import {
+  WS_OPEN_STATE,
+  connectedClients,
+  broadcastToConnectedClients,
+} from '@/modules/websocket/services/websocket-state.service.js';
 import { isOwnerScopedProvider } from '@/shared/index.js';
 import type { SessionUpsertedEvent } from '@/shared/types.js';
 
-/**
- * The single producer of the `session_upserted` delta.
- *
- * The event carries everything a sidebar needs to upsert a session in place
- * (its summary plus the owning project's metadata), so clients never refetch
- * the whole project list because one transcript changed on disk.
- *
- * It used to be built in two places — the on-disk sessions watcher and the
- * chat run registry — and only the registry's copy set `providerSessionId`.
- * That field is how the client notices a row it is showing has been merged
- * into its canonical app-session row, so a merge announced by any other path
- * left a stale duplicate in the sidebar. One builder, one shape.
- */
-async function buildSessionUpsertedEvent(
+function parseRecipientUserId(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function sendPerRecipientCounts(
+  projectPath: string | null,
+  buildPayload: (counts: { total: number; projectTotal: number }) => string,
+): void {
+  const countsByUser = new Map<number | null, string>();
+  connectedClients.forEach((client) => {
+    if (client.readyState !== WS_OPEN_STATE) return;
+    const recipientUserId = parseRecipientUserId(client.userId);
+    let payload = countsByUser.get(recipientUserId);
+    if (payload === undefined) {
+      payload = buildPayload({
+        total: sessionsDb.getRecentSessionsPage(0, 0, recipientUserId).total,
+        projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, recipientUserId) : 0,
+      });
+      countsByUser.set(recipientUserId, payload);
+    }
+    client.send(payload);
+  });
+}
+
+async function buildSessionUpsertedRecord(
   sessionIdOrProviderSessionId: string,
-): Promise<SessionUpsertedEvent | null> {
+): Promise<{ event: SessionUpsertedEvent; ownerUserId: number | null; projectPath: string | null } | null> {
   // Resolving by provider id first covers the watcher, which only ever sees
   // the id written in the transcript. For a row where the two ids are equal
   // — legacy rows, and any session indexed from disk before its mapping
@@ -43,12 +60,12 @@ async function buildSessionUpsertedEvent(
   row = sessionsDb.getSessionById(row.session_id);
   if (!row || row.isArchived || (project && projectsDb.getProjectById(project.project_id)?.isArchived)) return null;
 
-  const ownerScope = isOwnerScopedProvider(row.provider) && row.user_id != null ? row.user_id : undefined;
+  const ownerUserId = isOwnerScopedProvider(row.provider) && row.user_id != null ? row.user_id : null;
 
-  return {
+  const event: SessionUpsertedEvent = {
     kind: 'session_upserted',
-    total: sessionsDb.getRecentSessionsPage(0, 0, ownerScope).total,
-    projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, ownerScope) : 0,
+    total: sessionsDb.getRecentSessionsPage(0, 0, ownerUserId).total,
+    projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, ownerUserId) : 0,
     sessionId: row.session_id,
     providerSessionId: row.provider_session_id ?? null,
     // The column is a plain TEXT and typed as `string` on the row, but only
@@ -73,21 +90,39 @@ async function buildSessionUpsertedEvent(
       : null,
     timestamp: new Date().toISOString(),
   };
+
+  return { event, ownerUserId, projectPath };
+}
+
+/**
+ * The single producer of the `session_upserted` delta.
+ *
+ * The event carries everything a sidebar needs to upsert a session in place
+ * (its summary plus the owning project's metadata), so clients never refetch
+ * the whole project list because one transcript changed on disk.
+ */
+async function buildSessionUpsertedEvent(
+  sessionIdOrProviderSessionId: string,
+): Promise<SessionUpsertedEvent | null> {
+  const record = await buildSessionUpsertedRecord(sessionIdOrProviderSessionId);
+  return record?.event ?? null;
 }
 
 /** Announces one session. Used by the chat run registry when a run reports its provider-native id. */
 export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: string, metadataOnly = false): Promise<void> {
   if (connectedClients.size === 0) return;
-  const event = await buildSessionUpsertedEvent(sessionIdOrProviderSessionId);
-  if (event) {
-    const payload = JSON.stringify({ ...event, metadataOnly });
-    if (isOwnerScopedProvider(event.provider)) {
-      const owner = sessionsDb.getSessionById(event.sessionId)?.user_id;
-      if (owner != null) broadcastToConnectedClients(payload, owner);
-      return;
+  const record = await buildSessionUpsertedRecord(sessionIdOrProviderSessionId);
+  if (!record) return;
+  const { event, ownerUserId, projectPath } = record;
+  if (isOwnerScopedProvider(event.provider)) {
+    if (ownerUserId != null) {
+      broadcastToConnectedClients(JSON.stringify({ ...event, metadataOnly }), ownerUserId);
     }
-    broadcastToConnectedClients([payload]);
+    return;
   }
+  sendPerRecipientCounts(projectPath, ({ total, projectTotal }) =>
+    JSON.stringify({ ...event, total, projectTotal, metadataOnly }),
+  );
 }
 
 /**
@@ -110,17 +145,26 @@ export { buildSessionUpsertedEvent };
 /** Used by session mutations to remove rows from connected sidebars (scoped to owner for private providers). */
 export function broadcastSessionRemoved(sessionId: string, projectPath: string | null, ownerUserId?: number | null): void {
   const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
-  const ownerScope = ownerUserId ?? undefined;
-  const payload = JSON.stringify({
-    kind: 'session_removed', sessionId, projectId: project?.project_id ?? null,
-    total: sessionsDb.getRecentSessionsPage(0, 0, ownerScope).total,
-    projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, ownerScope) : 0,
-  });
-  if (ownerScope !== undefined) {
-    broadcastToConnectedClients(payload, ownerScope);
+  if (ownerUserId !== undefined && ownerUserId !== null) {
+    const payload = JSON.stringify({
+      kind: 'session_removed',
+      sessionId,
+      projectId: project?.project_id ?? null,
+      total: sessionsDb.getRecentSessionsPage(0, 0, ownerUserId).total,
+      projectTotal: projectPath ? sessionsDb.countSessionsByProjectPath(projectPath, ownerUserId) : 0,
+    });
+    broadcastToConnectedClients(payload, ownerUserId);
     return;
   }
-  broadcastToConnectedClients([payload]);
+  sendPerRecipientCounts(projectPath, ({ total, projectTotal }) =>
+    JSON.stringify({
+      kind: 'session_removed',
+      sessionId,
+      projectId: project?.project_id ?? null,
+      total,
+      projectTotal,
+    }),
+  );
 }
 
 /** Project archive/restore/delete changes list membership beyond a single row. */

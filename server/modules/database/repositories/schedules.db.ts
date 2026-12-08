@@ -28,11 +28,6 @@ BEGIN
  UPDATE schedules SET enabled=0, next_run_at=NULL, revision=revision+1,
  updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE session_id=NEW.session_id;
 END;
--- Schedule runs keep only their state and failure reason; the output is in the
--- session transcript. Clears output stored by earlier versions; a no-op after.
-UPDATE session_submissions SET result='[]'
-WHERE result IS NOT NULL AND result<>'[]'
- AND id IN (SELECT submission_id FROM schedule_runs WHERE submission_id IS NOT NULL);
 `;
 
 type TaskRow = {

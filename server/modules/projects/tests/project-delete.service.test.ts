@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { deleteOrArchiveProject } from '@/modules/projects/services/project-delete.service.js';
 
@@ -68,6 +68,31 @@ test('project archive never invokes permanent session deletion', async (t) => {
     });
     await deleteOrArchiveProject(projectId, false);
     assert.equal(projectsDb.getProjectById(projectId)?.isArchived, 1);
+    assert.ok(sessionsDb.getSessionById('open-1'));
+  });
+});
+
+test('permanent project deletion refuses to delete another user private Antigravity session', async (t) => {
+  await withProject(async (root, projectId) => {
+    const alice = Number(userDb.createUser('alice', 'hash').id);
+    const bob = Number(userDb.createUser('bob', 'hash').id);
+    sessionsDb.createAppSession('bob-private-agy', 'antigravity', root);
+    sessionsDb.assignOwner('bob-private-agy', bob);
+
+    t.mock.method(sessionsService, 'deleteOrArchiveSessionById', async () => {
+      assert.fail('must reject before deleting any session');
+    });
+
+    await assert.rejects(
+      deleteOrArchiveProject(projectId, true, alice),
+      (error: unknown) =>
+        error instanceof Error &&
+        'statusCode' in error &&
+        (error as { statusCode: number; code?: string }).statusCode === 403 &&
+        (error as { code?: string }).code === 'PROJECT_DELETE_FORBIDDEN',
+    );
+    assert.ok(projectsDb.getProjectById(projectId));
+    assert.ok(sessionsDb.getSessionById('bob-private-agy'));
     assert.ok(sessionsDb.getSessionById('open-1'));
   });
 });

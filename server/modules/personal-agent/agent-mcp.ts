@@ -4,8 +4,9 @@ import express from 'express';
 
 import { personalAgentDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
+import { asyncHandler, type AgentRun } from '@/shared/index.js';
 
-import { assistantProviders, type AgentRun } from '../../../shared/personal-agent.js';
+import { assistantProviders } from '../../../shared/personal-agent.js';
 
 import { reportResult } from './agent-results.js';
 import { recordTaskEvent, referencedEvent } from './agent-events.js';
@@ -113,8 +114,8 @@ function report(run: AgentRun, name: string, args: Record<string, unknown>) {
   const id = createHash('sha256').update(JSON.stringify([run.binding, args.eventKey ? null : run.id, name, key])).digest('hex');
   return command(run.owner, 'report:' + id, args, () => {
     const task = agentService.task(run.owner, run.task);
-    const finishingPausedTurn = task.status === 'paused' && run.state === 'active' &&
-      sessionControlService.submission(run.owner,run.session,run.submission).state === 'running';
+    const finishingPausedTurn = task.status === 'paused' && run.state === 'active' && Boolean(run.submission) &&
+      sessionControlService.submission(run.owner, run.session, run.submission).state === 'running';
     if (task.deletion || (task.status !== 'running' && !finishingPausedTurn)) throw new Error('This task is no longer running. Read its current state.');
     if (name === 'notify_user') return { eventId: recordTaskEvent(run, 'progress', message) };
     const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
@@ -274,7 +275,7 @@ export function agentMcpRouter() {
     }
     next();
   });
-  router.post('/', async (req, res) => {
+  router.post('/', asyncHandler(async (req, res) => {
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.get('Authorization') ?? '');
     if (!bearer) {
       res.sendStatus(401);
@@ -286,7 +287,7 @@ export function agentMcpRouter() {
       return;
     }
     res.status(response.status).json(response.payload);
-  });
+  }));
   router.all('/', (_req, res) => {
     res.sendStatus(405);
   });

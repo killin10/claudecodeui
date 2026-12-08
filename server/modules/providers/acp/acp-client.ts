@@ -8,7 +8,7 @@ import type {
 } from '@agentclientprotocol/sdk';
 
 /** Provider-supplied configuration values applied to an opened ACP session. */
-export type AcpConfigureOptions = {
+type AcpConfigureOptions = {
   model?: string;
   defaultModelId?: string;
   mode?: string;

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
 import {
-  canAccessAssistantSession,
   getConnection,
   schedulesDb,
   sessionsDb,
@@ -50,7 +49,7 @@ function owned(userId: number, id: string, includeDeleted = false): Schedule {
 }
 function activeSession(userId: number, id: string) {
   const session = sessionsDb.getSessionById(id);
-  if (!session || session.isArchived || !canAccessAssistantSession(id, userId))
+  if (!session || session.isArchived || !sessionsDb.canAccessSession(id, userId))
     invalid('Target session is missing or archived.', 'SESSION_UNAVAILABLE', 409);
   if (chatRunRegistry.isMutationReserved(id))
     invalid('Target session is being modified.', 'SESSION_BUSY', 409);
@@ -315,15 +314,18 @@ export const schedulesService = {
   },
 };
 
+let lastPruneAt = 0;
+const PRUNE_RUNS_INTERVAL_MS = 5 * 60 * 1000;
+
 /** Called by the server timer and deterministic tests. Each task's progression and enqueue commit atomically. */
 export function dispatchSchedules(now = new Date()): number {
   let count = 0;
   for (const candidate of schedulesDb.due(now.toISOString())) {
     try {
-      const dispatched = getConnection().transaction(() => dispatchOne(candidate.scheduleId, now))();
-      count += dispatched;
+      const outcome = getConnection().transaction(() => dispatchOne(candidate.scheduleId, now))();
+      count += outcome.dispatched;
       // After the commit, so a rolled-back trigger never announces a change nobody can see.
-      if (dispatched) announce(candidate.userId, candidate);
+      if (outcome.changed) announce(candidate.userId, candidate);
     } catch (error) {
       console.error('[Schedules] Dispatch failed', { scheduleId: candidate.scheduleId, error });
     }
@@ -331,20 +333,23 @@ export function dispatchSchedules(now = new Date()): number {
   if (count > 0) {
     submissionDispatcher.wake();
   }
-  // Also trim old records whose submissions finished since the last trigger,
-  // including paused and one-time schedules which will never trigger again.
-  schedulesDb.pruneRuns();
+  // Trim old finished records when runs were dispatched or periodically so idle 5s polls avoid full scans.
+  const nowMs = now.getTime();
+  if (count > 0 || nowMs - lastPruneAt >= PRUNE_RUNS_INTERVAL_MS || nowMs < lastPruneAt) {
+    lastPruneAt = nowMs;
+    schedulesDb.pruneRuns();
+  }
   return count;
 }
-function dispatchOne(id: string, now: Date): number {
+function dispatchOne(id: string, now: Date): { dispatched: number; changed: boolean } {
   const task = schedulesDb.get(id);
   if (!task?.enabled || task.deleted || !task.nextRunAt || task.nextRunAt > now.toISOString())
-    return 0;
-  if (chatRunRegistry.isMutationReserved(task.sessionId)) return 0;
+    return { dispatched: 0, changed: false };
+  if (chatRunRegistry.isMutationReserved(task.sessionId)) return { dispatched: 0, changed: false };
   const session = sessionsDb.getSessionById(task.sessionId);
-  if (!session || session.isArchived || !canAccessAssistantSession(task.sessionId, task.userId)) {
+  if (!session || session.isArchived || !sessionsDb.canAccessSession(task.sessionId, task.userId)) {
     save(task, { enabled: false, nextRunAt: null }, now);
-    return 0;
+    return { dispatched: 0, changed: true };
   }
   const late = now.getTime() - Date.parse(task.nextRunAt) >= 60000;
   const when =
@@ -375,5 +380,5 @@ function dispatchOne(id: string, now: Date): number {
   }
   const nextRunAt = nextScheduleTime(task, now);
   save(task, { nextRunAt, enabled: Boolean(nextRunAt) }, now);
-  return 1;
+  return { dispatched: 1, changed: true };
 }

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { assertOwned, exists, paths, readConfig, resolveRelease, withLock } from './layout.mjs';
@@ -11,7 +12,14 @@ import {
 } from './service-manager.mjs';
 import { localUrl } from './service-health.mjs';
 import { activate } from './activation.mjs';
-import { run } from './release.mjs';
+
+function followLogs(logs) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/usr/bin/tail', ['-n', '100', '-F', ...logs], { stdio: 'inherit' });
+    child.on('error', reject);
+    child.on('exit', (code, signal) => (code === 0 ? resolve() : reject(new Error(`tail failed (${signal || code})`))));
+  });
+}
 
 const commands = ['status', 'start', 'stop', 'restart', 'enable', 'disable', 'logs', 'releases', 'rollback', 'uninstall'];
 
@@ -27,7 +35,7 @@ async function main() {
       if (await exists(file) && !(await fs.lstat(file)).isFile()) throw new Error(`Not a regular log file: ${file}`);
       await fs.appendFile(file, '', { mode: 0o600 });
     }
-    return run('/usr/bin/tail', ['-n', '100', '-F', ...logs]);
+    return followLogs(logs);
   }
   if (command === 'releases') {
     for (const entry of await fs.readdir(p.releases, { withFileTypes: true })) {

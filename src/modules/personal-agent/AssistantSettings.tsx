@@ -2,7 +2,7 @@ import { FolderOpen, BookOpen, Brain, ContactRound, Save, SlidersHorizontal, Use
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
-import { api, readPersonalAgentJson } from '@/shared/api';
+import { api, readApiJson } from '@/shared/api';
 import { Button, SettingsCard, SettingsRow } from '@/shared/ui';
 import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
@@ -55,25 +55,31 @@ export function ExecutionSelect({
   const { t } = useTranslation('assistant');
   const id = useId();
   const [modes, setModes] = useState<string[]>([]);
-  const [catalog, setCatalog] = useState<ProviderModelsDefinition>();
-  const [error, setError] = useState('');
+  // Tracks loaded model catalog and errors tagged by provider so switching providers never flashes stale options.
+  const [catalogState, setCatalogState] = useState<{
+    provider: AgentExecution['provider'];
+    catalog?: ProviderModelsDefinition;
+    error: string;
+  } | null>(null);
   useEffect(() => {
     let active = true;
     void loadCapabilities().then((matrix) => {
       if (active) setModes(matrix[value.provider]?.permissionModes ?? []);
     });
     void api.personalAgent.models(value.provider)
-      .then((response) => readPersonalAgentJson<ProviderModelsDefinition>(response))
+      .then((response) => readApiJson<ProviderModelsDefinition>(response))
       .then((result) => {
-        if (active) setCatalog(result);
+        if (active) setCatalogState({ provider: value.provider, catalog: result, error: '' });
       })
       .catch((err) => {
-        if (active) setError(err.message);
+        if (active) setCatalogState({ provider: value.provider, error: err.message });
       });
     return () => {
       active = false;
     };
   }, [value.provider]);
+  const catalog = catalogState?.provider === value.provider ? catalogState.catalog : undefined;
+  const error = catalogState?.provider === value.provider ? catalogState.error : '';
   const { provider, model: modelId, effort, permissionMode } = value;
   const selection = { provider, model: modelId, effort, permissionMode };
   const model = catalog?.OPTIONS.find((item) => item.value === (value.model || catalog.DEFAULT));
@@ -137,7 +143,7 @@ export function ExecutionSelect({
             <option>{value.effort}</option>
           )}
           {efforts.map((level) => (
-            <option key={level.value}>{level.value}</option>
+            <option key={level.value} value={level.value}>{level.value}</option>
           ))}
         </select>
       </ExecutionField>
@@ -204,7 +210,7 @@ export function AssistantSettings() {
   useEffect(() => {
     let active = true;
     void api.personalAgent.settings()
-      .then((response) => readPersonalAgentJson<AgentSettings>(response))
+      .then((response) => readApiJson<AgentSettings>(response))
       .then((result) => {
         if (active) {
           setSaved(result);
@@ -240,7 +246,7 @@ export function AssistantSettings() {
     setSaving(true);
     setError('');
     try {
-      const result = await readPersonalAgentJson<AgentSettings>(
+      const result = await readApiJson<AgentSettings>(
         await api.personalAgent.saveSettings({
           ...draft,
           requestId: createClientToken(),
@@ -256,56 +262,58 @@ export function AssistantSettings() {
     }
   }
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
-      <fieldset disabled={saving} className="min-w-0 space-y-5">
-        <PreferenceSection title={t('defaults')} description={t('defaultsHint')} icon={SlidersHorizontal}
-          accent="bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
-          <ExecutionSelect key={draft.provider} value={draft} change={edit} compact={false} />
-        </PreferenceSection>
-        <PreferenceSection title={t('workDirectory')} icon={FolderOpen} accent="bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
-          <WorkspaceDirectory />
-        </PreferenceSection>
-        <PreferenceSection title={t('personalization')} icon={UserRound}
-          accent="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">
-          <div className="grid grid-cols-1 gap-4 p-4 sm:px-5">
-            {PERSONAL_FIELDS.map(({ key, icon: Icon }) => (
-              <label key={key} className="min-w-0 space-y-2">
-                <span className="flex items-center gap-2 text-sm font-medium">
-                  <Icon size={16} className="text-muted-foreground" aria-hidden="true" />
-                  {t(key)}
-                </span>
-                <textarea
-                  className={FIELD_STYLE + ' resize-y bg-background placeholder:text-muted-foreground'}
-                  rows={3}
-                  placeholder={t(key + 'Hint')}
-                  value={draft[key]}
-                  onChange={(event) => edit({ [key]: event.target.value })}
-                />
-              </label>
-            ))}
+    <div className="min-w-0 space-y-5">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <fieldset disabled={saving} className="min-w-0 space-y-5">
+          <PreferenceSection title={t('defaults')} description={t('defaultsHint')} icon={SlidersHorizontal}
+            accent="bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+            <ExecutionSelect value={draft} change={edit} compact={false} />
+          </PreferenceSection>
+          <PreferenceSection title={t('personalization')} icon={UserRound}
+            accent="bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">
+            <div className="grid grid-cols-1 gap-4 p-4 sm:px-5">
+              {PERSONAL_FIELDS.map(({ key, icon: Icon }) => (
+                <label key={key} className="min-w-0 space-y-2">
+                  <span className="flex items-center gap-2 text-sm font-medium">
+                    <Icon size={16} className="text-muted-foreground" aria-hidden="true" />
+                    {t(key)}
+                  </span>
+                  <textarea
+                    className={FIELD_STYLE + ' resize-y bg-background placeholder:text-muted-foreground'}
+                    rows={3}
+                    placeholder={t(key + 'Hint')}
+                    value={draft[key]}
+                    onChange={(event) => edit({ [key]: event.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+          </PreferenceSection>
+          <div className="flex flex-wrap items-center justify-end gap-3 pb-2">
+            {error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            ) : (
+              <p role="status" className="text-sm text-muted-foreground">
+                {justSaved && t('common:messages.savedSuccessfully')}
+              </p>
+            )}
+            <Button type="submit" disabled={!dirty || saving}>
+              <Save size={16} aria-hidden="true" />
+              {saving ? t('saving') : t('saveSettings')}
+            </Button>
           </div>
-        </PreferenceSection>
-        <div className="flex flex-wrap items-center justify-end gap-3 pb-2">
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : (
-            <p role="status" className="text-sm text-muted-foreground">
-              {justSaved && t('common:messages.savedSuccessfully')}
-            </p>
-          )}
-          <Button type="submit" disabled={!dirty || saving}>
-            <Save size={16} aria-hidden="true" />
-            {saving ? t('saving') : t('saveSettings')}
-          </Button>
-        </div>
-      </fieldset>
-    </form>
+        </fieldset>
+      </form>
+      <PreferenceSection title={t('workDirectory')} icon={FolderOpen} accent="bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+        <WorkspaceDirectory />
+      </PreferenceSection>
+    </div>
   );
 }

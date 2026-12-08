@@ -6,13 +6,13 @@ import type { AgentTaskEvent } from '@shared/personal-agent';
 
 const ASSISTANT_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/assistant#assistant-event-\d+\)\s*/;
 
-/** Builds the markdown reference prefix inserted when replying to an assistant task event. Used by `ChatInterface`. */
+/** Builds the markdown reference prefix inserted when replying to an assistant task event. Used by `AssistantPage`. */
 export function formatAssistantTaskReplyPrefix(id: number, title: string): string {
   const label = title.replace(/[\r\n]/g, ' ').replace(/\]/g, '］');
   return `[${label}](/assistant#assistant-event-${id}) `;
 }
 
-/** Replaces any existing assistant-event reply prefix at the start of composer text. Used by `ChatInterface`. */
+/** Replaces any existing assistant-event reply prefix at the start of composer text. Used by `AssistantPage`. */
 export function replaceAssistantTaskReplyPrefix(value: string, id: number, title: string): string {
   return formatAssistantTaskReplyPrefix(id, title) + value.replace(ASSISTANT_REPLY_PREFIX_PATTERN, '');
 }
@@ -25,8 +25,8 @@ type AssistantTaskEventCardProps = {
 
 /**
  * Renders one personal-agent task update card (progress, question, delivery,
- * issue) inside the embedded chat timeline. Used by `ChatInterface` via
- * `ChatMessagesPane`'s custom task-event slot.
+ * issue) inside the embedded chat timeline. Used by `AssistantPage` via
+ * `ChatHostExtensionContext`.
  */
 export function AssistantTaskEventCard({
   event,

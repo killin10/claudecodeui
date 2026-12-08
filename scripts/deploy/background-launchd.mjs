@@ -7,6 +7,7 @@ import { FORWARDED_DEPLOYMENT_ENV, submitBackgroundDeployment } from './backgrou
 const exec = promisify(execFile);
 const xml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 const string = value => `<string>${xml(value)}</string>`;
+// Exclude NODE_OPTIONS from launchd plists: caller shell loader/inspector flags can break detached Node jobs.
 const forwardedEnvironment = ['PATH', ...FORWARDED_DEPLOYMENT_ENV.filter(key => key !== 'NODE_OPTIONS')];
 
 export function renderDeploymentPlist({ label, directory, node, worker, source, args, home, env }) {
@@ -30,6 +31,12 @@ export function renderDeploymentPlist({ label, directory, node, worker, source, 
 export async function startLaunchdDeployment(p, source, node, args, execute = exec) {
   return submitBackgroundDeployment(p, source, {
     statusFields: directory => ({ label: `local.cloudcli.deploy-${path.basename(directory).slice(7)}` }),
+    cleanupPrevious: async (previous) => {
+      // Unload the prior terminal one-shot job so gui/<uid> does not accumulate dead deploy labels.
+      if (previous.label) {
+        await execute('/bin/launchctl', ['bootout', `gui/${process.getuid()}/${previous.label}`], { timeout: 10000 });
+      }
+    },
     launch: async ({ directory, worker, label }) => {
       const plist = path.join(directory, 'job.plist');
       await fs.writeFile(plist, renderDeploymentPlist({ label, directory, node, worker, source, args, home: p.home, env: process.env }), { mode: 0o600 });

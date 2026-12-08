@@ -3,12 +3,12 @@ import { OpenCodeProviderAuth } from '@/modules/providers/list/opencode/opencode
 import { parseOpenCodeModel } from '@/modules/providers/list/opencode/opencode-config.js';
 import { openCodeModels } from '@/modules/providers/list/opencode/opencode-models.provider.js';
 import { opencodeRuntime } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
-import { startOpenCodeServer } from '@/modules/providers/list/opencode/opencode-server.provider.js';
+import { acquireSharedOpenCodeServer } from '@/modules/providers/list/opencode/opencode-server.provider.js';
 import { OpenCodeMcpProvider } from '@/modules/providers/list/opencode/opencode-mcp.provider.js';
 import { OpenCodeSessionSynchronizer } from '@/modules/providers/list/opencode/opencode-session-synchronizer.provider.js';
 import { OpenCodeSessionsProvider } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { OpenCodeSkillsProvider } from '@/modules/providers/list/opencode/opencode-skills.provider.js';
-import { listBusyOpenCodeCliSessions } from '@/modules/providers/services/opencode-cli-liveness.service.js';
+import { listBusyOpenCodeCliSessions } from '@/modules/providers/list/opencode/opencode-cli-liveness.provider.js';
 import { AbstractProvider } from '@/modules/providers/shared/base/abstract.provider.js';
 import type {
   IProviderAuth,
@@ -36,7 +36,7 @@ export class OpenCodeProvider extends AbstractProvider {
   async generateDraft({ prompt, cwd, model }: { prompt: string; cwd: string; model: string }): Promise<string> {
     const reference = parseOpenCodeModel(model);
     const signal = AbortSignal.timeout(120_000);
-    const { client, server } = await startOpenCodeServer(signal, cwd);
+    const { client, server } = await acquireSharedOpenCodeServer(signal);
     try {
       // Project-configured models are resolved by the session API. Use an empty
       // temporary session so a draft never reads or appends to the chat history.

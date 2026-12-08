@@ -643,6 +643,15 @@ export const runMigrations = (db: Database) => {
       db.exec('DROP TABLE workspace_original_paths');
     }
 
+    // Schedule runs keep only their state and failure reason; the output lives in the transcript.
+    if (tableExists(db, 'schedule_runs') && tableExists(db, 'session_submissions')) {
+      db.exec(`
+        UPDATE session_submissions SET result='[]'
+        WHERE result IS NOT NULL AND result<>'[]'
+          AND id IN (SELECT submission_id FROM schedule_runs WHERE submission_id IS NOT NULL)
+      `);
+    }
+
     db.exec(LAST_SCANNED_AT_SQL);
     console.log('Database migrations completed successfully');
   } catch (error: any) {

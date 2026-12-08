@@ -108,14 +108,32 @@ export class ApiRequestError extends Error {
  * the structured AppError envelope (`error: { code, message, details }`).
  */
 export async function readApiJson<T>(response: Response): Promise<T> {
-  const data = await response.json();
-  if (!response.ok || data.success === false) {
-    const raw = data.error ?? data.details;
-    const payload = raw && typeof raw === 'object' ? raw : {};
-    const message = (typeof raw === 'string' ? raw : payload?.message) || data.details || `Request failed (${response.status})`;
+  let data: Record<string, unknown> | null = null;
+  try {
+    data = (await response.json()) as Record<string, unknown>;
+  } catch {
+    if (!response.ok) {
+      const statusLabel = response.statusText
+        ? `HTTP ${response.status} ${response.statusText}`
+        : `HTTP ${response.status}`;
+      throw new ApiRequestError(statusLabel, {
+        status: response.status,
+      });
+    }
+    throw new ApiRequestError('Invalid JSON response', { status: response.status });
+  }
+  if (!response.ok || (data && typeof data === 'object' && !Array.isArray(data) && data.success === false)) {
+    const raw = data?.error ?? data?.details;
+    const payload = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    const message =
+      (typeof raw === 'string' ? raw : typeof payload.message === 'string' ? payload.message : undefined) ||
+      (typeof data?.message === 'string' ? data.message : undefined) ||
+      (typeof data?.details === 'string' ? data.details : undefined) ||
+      response.statusText ||
+      `Request failed (${response.status})`;
     throw new ApiRequestError(message, {
-      code: typeof payload?.code === 'string' ? payload.code : undefined,
-      details: payload?.details ?? data.details,
+      code: typeof payload.code === 'string' ? payload.code : undefined,
+      details: payload.details ?? data?.details,
       status: response.status,
     });
   }
@@ -716,30 +734,6 @@ export const api = {
       post(`/api/personal-agent/tasks/${encodeURIComponent(taskId)}/commands`, payload, options),
   },
 };
-
-/**
- * Parses a `/api/personal-agent/*` JSON response and throws an Error carrying
- * the server message and HTTP status when the response is not ok. Used by the
- * `personal-agent` module's components and hooks.
- */
-export async function readPersonalAgentJson<T>(response: Response): Promise<T> {
-  let result: { error?: { message?: string }; message?: string } | null = null;
-  try {
-    result = (await response.json()) as { error?: { message?: string }; message?: string };
-  } catch {
-    if (!response.ok) {
-      throw Object.assign(new Error(response.statusText || String(response.status)), { status: response.status });
-    }
-    throw Object.assign(new Error('Invalid JSON response'), { status: response.status });
-  }
-  if (!response.ok) {
-    throw Object.assign(
-      new Error(result?.error?.message ?? result?.message ?? (response.statusText || String(response.status))),
-      { status: response.status },
-    );
-  }
-  return result as T;
-}
 
 // ---------------------------
 

@@ -167,8 +167,8 @@ export async function stageRelease(source, p, runtime, { skipTypecheck = false, 
   const release = path.join(p.releases, id);
   const lockSha256 = sha256(await fs.readFile(path.join(source, 'package-lock.json')));
   const previousModules = cleanInstall ? null : await reusableProductionModules(p, lockSha256, runtime);
-  await copyReleaseFiles(source, release, p.env);
   try {
+    await copyReleaseFiles(source, release, p.env);
     const cleanProductionInstall = async () => {
       await fs.rm(path.join(release, 'node_modules'), { recursive: true, force: true });
       await run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], { cwd: release, env });

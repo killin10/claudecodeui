@@ -1,6 +1,6 @@
 import express from 'express';
 
-import { AppError, asyncHandler } from '@/shared/utils.js';
+import { AppError, asyncHandler } from '@/shared/index.js';
 
 import {
   executeTaskCommand,

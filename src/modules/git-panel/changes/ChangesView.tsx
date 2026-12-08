@@ -169,6 +169,7 @@ export default function ChangesView({
   return (
     <>
       <CommitComposer
+        key={projectPath}
         onGenerate={onGenerate && pendingStageOps === 0 ? () => onGenerate(Array.from(selectedFiles)) : undefined}
         isMobile={isMobile}
         projectPath={projectPath}

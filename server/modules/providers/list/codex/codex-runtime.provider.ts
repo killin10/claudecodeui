@@ -111,6 +111,7 @@ class CodexRun {
         this.events.emit({ kind: 'error', content: error instanceof Error ? error.message : String(error) });
         this.writer.send(createCompleteMessage({ provider: 'codex', sessionId: this.threadId || this.sessionId, exitCode: 1 }));
         notifyRunFailed({ userId: this.writer.userId ?? null, provider: 'codex', sessionId: this.sessionId as AnyRecord['sessionId'], sessionName: this.options.sessionSummary, error });
+        throw error;
       }
     } finally {
       clearTimeout(deadline);

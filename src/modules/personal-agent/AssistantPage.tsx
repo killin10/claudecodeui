@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import { Activity, AlertCircle, ArrowLeft, Bot, CheckCircle2, ChevronRight, CircleAlert, Clock, FileText, History, ListChecks, MessageCircle, PauseCircle, Settings2, Square } from 'lucide-react';
 
 import { ChatHostExtensionContext, type ChatHostExtension } from '@/modules/chat';
-import { api, readPersonalAgentJson } from '@/shared/api';
+import { api, readApiJson } from '@/shared/api';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import type { ChatMessage } from '@/shared/types';
 import { copyTextToClipboard, createClientToken } from '@/shared/utils';
@@ -131,9 +131,13 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
   // Only mount the execution editor when the reader opens task management.
   const [manage, setManage] = useState(false);
   const [cwd, setCwd] = useState<string>();
+  // Prevents duplicate task commands with different requestIds while one mutation is in flight.
+  const [busy, setBusy] = useState(false);
   async function change(action: string, selection?: AgentExecution | { cwd: string }) {
+    if (busy) return;
+    setBusy(true);
     try {
-      await readPersonalAgentJson(
+      await readApiJson(
         await api.personalAgent.taskCommand(task.id, {
           requestId: createClientToken(),
           revision: task.revision,
@@ -150,9 +154,20 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
       setError('');
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
     await refresh();
   }
+  const formatNextCheck = (timestamp: number, timeZone?: string) => {
+    try {
+      return timeZone
+        ? new Date(timestamp).toLocaleString(i18n.language, { timeZone })
+        : new Date(timestamp).toLocaleString(i18n.language);
+    } catch {
+      return new Date(timestamp).toLocaleString(i18n.language);
+    }
+  };
   const { hash } = useLocation();
   const question = displayStatus(task) === 'waiting' && task.question;
   const activity = [...detail.messages, ...(detail.questions ?? [])].sort((a, b) => b.id - a.id);
@@ -169,35 +184,36 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
         </button>
       </div>
       {manage && <section className="space-y-3 rounded-xl border bg-card p-4 text-sm">
-          <ExecutionSelect key={(draft ?? task).provider} value={draft ?? task} change={setDraft} />
+          <ExecutionSelect value={draft ?? task} change={setDraft} />
           <label className="grid gap-1 text-sm">
             {t('workDirectory')}
             <input className="rounded-lg border bg-background p-2" value={cwd ?? task.cwd}
+              disabled={busy}
               placeholder={t('inheritDirectory')} onChange={event => setCwd(event.target.value)} />
           </label>
           {cwd !== undefined && cwd !== task.cwd && (
-            <button className="rounded-lg border px-3 py-2" onClick={() => void change('directory', { cwd })}>{t('common:buttons.save')}</button>
+            <button disabled={busy} className="rounded-lg border px-3 py-2 disabled:opacity-50" onClick={() => void change('directory', { cwd })}>{t('common:buttons.save')}</button>
           )}
           {draft && (
-            <button className="rounded-lg border px-3 py-2" onClick={() => void change('execution', draft)}>
+            <button disabled={busy} className="rounded-lg border px-3 py-2 disabled:opacity-50" onClick={() => void change('execution', draft)}>
               {t('saveExecution')}
             </button>
           )}
-          <div className="flex flex-wrap gap-2 border-t pt-3 [&>button]:rounded-lg [&>button]:border [&>button]:px-3 [&>button]:py-1.5 [&>button:hover]:bg-muted">
+          <div className="flex flex-wrap gap-2 border-t pt-3 [&>button]:rounded-lg [&>button]:border [&>button]:px-3 [&>button]:py-1.5 [&>button:disabled]:opacity-50 [&>button:hover]:bg-muted">
             {['waiting', 'running', 'queued'].includes(task.status) && (
-              <button onClick={() => void change('pause')}>{t('pause')}</button>
+              <button disabled={busy} onClick={() => void change('pause')}>{t('pause')}</button>
             )}
-            {task.status === 'paused' && <button onClick={() => void change('resume')}>{t('resume')}</button>}
+            {task.status === 'paused' && <button disabled={busy} onClick={() => void change('resume')}>{t('resume')}</button>}
             {!['stopping', 'completed', 'stopped'].includes(task.status) && (
-              <button onClick={() => void change('stop')}>{t('stop')}</button>
+              <button disabled={busy} onClick={() => void change('stop')}>{t('stop')}</button>
             )}
             <details className="text-muted-foreground">
               <summary className="cursor-pointer px-2 py-1.5">{t('common:schedules.more')}</summary>
               <div className="flex flex-wrap gap-3 px-2 py-1.5">
                 {!['stopped', 'stopping', 'completed'].includes(task.status) && (
-                  <button onClick={() => void change('end')}>{t('end')}</button>
+                  <button disabled={busy} onClick={() => void change('end')}>{t('end')}</button>
                 )}
-                <button className="text-destructive" disabled={Boolean(task.deletion)} onClick={() => {
+                <button className="text-destructive" disabled={busy || Boolean(task.deletion)} onClick={() => {
                   if (window.confirm(t('deleteConfirm', { title: task.title }))) void change('delete');
                 }}>{t('common:buttons.delete')}</button>
               </div>
@@ -212,7 +228,7 @@ function TaskView({ detail, refresh }: { detail: AgentDetail; refresh: () => Pro
         </div>
         {task.status === 'running' && Boolean(task.nextCheck) && <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <Clock aria-hidden="true" size={14} /><span>{t('nextCheck')}</span>
-          <time>{new Date(task.nextCheck!).toLocaleString(i18n.language, {timeZone: task.trackingZone})} · {task.trackingZone}</time>
+          <time>{formatNextCheck(task.nextCheck!, task.trackingZone)}{task.trackingZone ? ` · ${task.trackingZone}` : ''}</time>
           <code>{task.trackingCron}</code>
         </div>}
       </header>
@@ -411,6 +427,14 @@ export function AssistantPage({
       <div className={main ? 'min-h-0 flex-1' : 'hidden'}>
         {sessionState ? (
           <>
+            {ready && sessionState.error && (
+              <div role="alert" className="flex items-center justify-between gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+                <span>{sessionState.error}</span>
+                <button type="button" onClick={sessionState.retry} className="underline">
+                  {t('common:buttons.retry')}
+                </button>
+              </div>
+            )}
             {sessionState.hasSession && (
               <AssistantExecutionContext.Provider value={sessionState.execution}>
                 <AssistantChatHostBridge execution={sessionState.execution}>
@@ -476,11 +500,11 @@ function AssistantTasks() {
     const seq = ++ticket.current;
     try {
       if (id) {
-        const current = await readPersonalAgentJson<AgentDetail>(await api.personalAgent.taskDetail(id));
+        const current = await readApiJson<AgentDetail>(await api.personalAgent.taskDetail(id));
         if (ticket.current !== seq) return;
         setDetail(current);
       } else {
-        const items = await readPersonalAgentJson<AgentTask[]>(await api.personalAgent.tasks());
+        const items = await readApiJson<AgentTask[]>(await api.personalAgent.tasks());
         if (ticket.current !== seq) return;
         setTasks(items);
       }

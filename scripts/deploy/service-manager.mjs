@@ -1,10 +1,11 @@
-import fs from 'node:fs/promises';
 import * as launchd from './launchd.mjs';
 import * as systemd from './systemd.mjs';
 
 const manager = p => p.platform === 'linux' ? systemd : launchd;
 export const jobStatus = p => manager(p).jobStatus(p);
+export const enableService = p => manager(p).enableService(p);
 export const disableService = p => manager(p).disableService(p);
+export const removeService = p => manager(p).removeService(p);
 export const createServiceAdapter = (p, release) => p.platform === 'linux'
   ? systemd.createSystemdAdapter(p, release)
   : launchd.createLaunchdAdapter(p, release);
@@ -19,13 +20,4 @@ export async function assertOutsideService(p) {
 
 export async function isInsideService(p) {
   return p.platform === 'linux' ? systemd.insideService() : false;
-}
-
-export async function enableService(p) {
-  if (p.platform === 'linux') await systemd.systemctl(['enable', 'local.cloudcli.service']);
-}
-
-export async function removeService(p) {
-  if (p.platform === 'linux') return systemd.removeService(p);
-  await fs.rm(p.plist, { force: true });
 }

@@ -473,9 +473,13 @@ async function startServer() {
             agentWorker.close();
             try {
                 await stopSessionsForRestart(providerRuntimeService);
-                await closeSessionsWatcher();
             } catch (error) {
                 console.error('[SessionRestart] Could not prepare recovery', error);
+            }
+            try {
+                await closeSessionsWatcher();
+            } catch (error) {
+                console.error('[SessionsWatcher] Could not close sessions watcher during shutdown', error);
             }
             try {
                 await browserUseService.stopAllSessions();

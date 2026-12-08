@@ -100,7 +100,6 @@ export function OpenCodePermissionsContent({ projects, fixedWorkspacePath }: { p
     {fixedWorkspacePath === undefined && <label className="block space-y-1 text-sm">
       <span>{t('opencodePermissions.directory', 'Inspect rules for')}</span>
       <select aria-label={t('opencodePermissions.directory', 'Inspect rules for')} disabled={busy} value={workspacePath} onChange={(event) => {
-        reload();
         setWorkspacePath(event.target.value);
       }} className="w-full rounded border bg-background p-2">
         <option value="">{t('opencodePermissions.home', 'Home directory')}</option>

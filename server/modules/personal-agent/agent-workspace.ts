@@ -10,11 +10,10 @@ import {
   personalAgentDb,
   projectsDb,
   sessionsDb,
-  type PersonalAgentWorkspaceRow,
 } from '@/modules/database/index.js';
 import { relocateAssistantThread } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, type PersonalAgentWorkspaceRow } from '@/shared/index.js';
 
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { openingAssistantSession } from './agent-session.js';
@@ -272,7 +271,7 @@ async function process(row: Workspace) {
   if (!row.target) return;
   if (
     openingAssistantSession(row.owner) ||
-    personalAgentDb.hasActiveOwnerRun(row.owner)
+    personalAgentDb.hasRunInState({ owner: row.owner, state: 'active' })
   )
     return;
   const { target, entries } = await plan(row, row.target, JSON.parse(row.renames));

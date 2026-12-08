@@ -327,7 +327,7 @@ export default function ModelLibraryPanel({
           <label className="mt-4 block text-xs font-semibold text-foreground" htmlFor="custom-model-id">
             Model ID
           </label>
-          {selectedProvider === 'antigravity' ? (
+          {nativeLibrary ? (
             <select
               id="custom-model-id"
               className="mt-1.5 h-10 w-full rounded-xl border border-input bg-background px-3"
@@ -337,7 +337,7 @@ export default function ModelLibraryPanel({
             >
               <option value="">{t('chat:providerSelection.chooseModel')}</option>
               {editing ? <option value={editing.value}>{editing.value}</option> :
-                nativeLibrary?.available.filter((item) => !customModels.some((saved) => saved.value === item.value))
+                nativeLibrary.available.filter((item) => !customModels.some((saved) => saved.value === item.value))
                   .map((item) => <option key={item.value} value={item.value}>{item.label} ({item.value})</option>)}
             </select>
           ) : <Input
@@ -350,14 +350,15 @@ export default function ModelLibraryPanel({
             spellCheck={false}
             className="mt-1.5 h-10 rounded-xl bg-background font-mono"
           />}
-          {selectedProvider !== 'antigravity' && <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
+          {!nativeLibrary && <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
             Use the exact identifier accepted by the provider CLI. IDs cannot contain spaces.
           </p>}
 
           {nativeEffort && (
             <p className="mt-4 text-xs text-muted-foreground">
-              {selectedProvider === 'antigravity' ? 'Reasoning levels follow the Antigravity model catalog.'
-                : "Reasoning levels follow this project's OpenCode configuration."}
+              {nativeLibrary
+                ? `Reasoning levels follow the ${PROVIDER_DISPLAY_NAMES[selectedProvider]} model catalog.`
+                : `Reasoning levels follow this project's ${PROVIDER_DISPLAY_NAMES[selectedProvider]} configuration.`}
             </p>
           )}
           {!nativeEffort && providerEffortLevels.length > 0 && (
@@ -496,7 +497,7 @@ export default function ModelLibraryPanel({
                       </div>
                       {confirming && (
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-                          <p className="text-xs text-muted-foreground">{selectedProvider === 'antigravity' ? 'Remove this saved name?' : 'Delete this model from all pickers?'}</p>
+                          <p className="text-xs text-muted-foreground">{nativeLibrary ? 'Remove this saved name?' : 'Delete this model from all pickers?'}</p>
                           <div className="flex items-center gap-2">
                             <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDeleteRecordId(null)} className="h-8 rounded-lg">
                               Cancel

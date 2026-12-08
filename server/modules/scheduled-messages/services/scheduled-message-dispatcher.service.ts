@@ -62,7 +62,7 @@ async function sendClaimedQueuedMessage(
 
   // The registry check and run reservation are separate operations. If a run
   // wins that tiny race, put the turn back so the next poll tries again.
-  if (!result.started && (result.error === 'A run was already in progress for this session.' || result.error === 'Server is restarting.')) {
+  if (!result.started && (result.reason === 'busy' || result.reason === 'restarting')) {
     sessionDraftsDb.restoreQueuedMessage(candidate);
     return;
   }
@@ -141,7 +141,7 @@ async function sendClaimedMessage(
     // (deleted session, unavailable provider) or started and then failed.
     // Silently dropping a message the user scheduled is worse than telling
     // them it did not go.
-    if (!result.started && result.error === 'Server is restarting.') {
+    if (!result.started && result.reason === 'restarting') {
       scheduledMessagesDb.restoreUnstarted(row.id);
       return;
     }

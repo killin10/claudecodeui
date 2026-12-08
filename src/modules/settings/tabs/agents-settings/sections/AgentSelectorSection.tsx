@@ -1,3 +1,4 @@
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { LLMProviderLogo, PillBar, Pill } from '@/shared/ui';
 import type { AgentContextByProvider, AgentProvider } from '@/shared/types';
 
@@ -8,13 +9,7 @@ type AgentSelectorSectionProps = {
   agentContextById: AgentContextByProvider;
 };
 
-const AGENT_NAMES: Record<AgentProvider, string> = {
-  antigravity: 'Antigravity',
-  claude: 'Claude',
-  cursor: 'Cursor',
-  codex: 'Codex',
-  opencode: 'OpenCode',
-};
+const AGENT_NAMES: Record<AgentProvider, string> = PROVIDER_DISPLAY_NAMES;
 
 /** Rendered by AgentsSettingsTab to pick which agent provider the tab is configuring. */
 export default function AgentSelectorSection({

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { canAccessAssistantSession, projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
+import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -394,7 +394,7 @@ export const sessionsService = {
 
     return userId === undefined
       ? entries
-      : entries.filter((entry) => canAccessAssistantSession(entry.sessionId, userId));
+      : entries.filter((entry) => sessionsDb.canAccessSession(entry.sessionId, userId));
   },
 
   /**
@@ -520,7 +520,7 @@ export const sessionsService = {
   ): CreateAppSessionResult {
     const normalizedProjectPath = projectPath.trim();
     if (isOwnerScopedProvider(provider) && (!path.isAbsolute(normalizedProjectPath) || !projectsDb.getProjectPath(normalizedProjectPath))) {
-      throw new AppError('Select an existing CloudCLI project for Antigravity.', { code: 'PROJECT_REQUIRED', statusCode: 400 });
+      throw new AppError(`Select an existing CloudCLI project for ${provider}.`, { code: 'PROJECT_REQUIRED', statusCode: 400 });
     }
     if (!normalizedProjectPath) {
       throw new AppError('projectPath is required.', {
@@ -1052,6 +1052,6 @@ export const sessionsService = {
 
   /** Checks whether the authenticated user may access a private or assistant-bound session. */
   canAccessSession(sessionId: string, owner: unknown): boolean {
-    return canAccessAssistantSession(sessionId, owner);
+    return sessionsDb.canAccessSession(sessionId, owner);
   },
 };

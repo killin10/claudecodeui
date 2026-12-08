@@ -47,7 +47,4 @@ export { openAntigravityTerminal } from './list/antigravity/antigravity.provider
 
 // registerAssistantProviderHooks: used by the server composition root so Providers
 // invokes personal-agent chat, prompt instructions, and MCP tools without importing it.
-export {
-  registerAssistantMcpHandler,
-  registerAssistantProviderHooks,
-} from './services/assistant-mcp-bridge.service.js';
+export { registerAssistantProviderHooks } from './services/assistant-mcp-bridge.service.js';

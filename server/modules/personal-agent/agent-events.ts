@@ -1,9 +1,12 @@
+import path from 'node:path';
+
 import { personalAgentDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
+import type { AgentRun, AgentTaskEvent } from '@/shared/index.js';
 
-import type { AgentRun } from '../../../shared/personal-agent.js';
+import { afterCommit } from './agent.service.js';
 
-/** Worker and scoped task tools append to the owner's durable conversation. */
+/** Worker and scoped task tools append to the owner's durable conversation. Used by `agent-mcp.ts` and `agent-results.ts`. */
 export function recordTaskEvent(run: AgentRun, kind: string, body: string) {
   const now = Date.now();
   if (kind === 'progress') {
@@ -11,22 +14,51 @@ export function recordTaskEvent(run: AgentRun, kind: string, body: string) {
     personalAgentDb.insertMessage(run.owner, run.task, 'system', body);
   }
   const eventId = personalAgentDb.insertTaskEventMessage(run, kind, body, now);
-  // Let the surrounding synchronous SQLite transaction finish before readers refresh.
-  queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
+  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
   return eventId;
 }
 
-/** The native chat fetches events in id order and can catch up after a disconnect. */
-export function taskEvents(owner: number, after: number) {
-  return personalAgentDb.listTaskEvents(owner, after);
+/** The native chat fetches events in id order and can catch up after a disconnect. Used by `agent.routes.ts`. */
+export function taskEvents(owner: number, after: number): AgentTaskEvent[] {
+  const rows = personalAgentDb.listRawTaskEvents(owner, after);
+  if (!rows.length) return [];
+  const taskIds = [...new Set(rows.map((row) => row.task))];
+  const artifactsByRun = new Map<string, NonNullable<AgentTaskEvent['artifacts']>>();
+  for (const artifact of personalAgentDb.listEventArtifactsForTasks(taskIds)) {
+    const key = `${artifact.task}\0${artifact.run}`;
+    const list = artifactsByRun.get(key) ?? [];
+    list.push({
+      id: artifact.id,
+      title: artifact.title,
+      path: artifact.baseDirectory
+        ? path.join(artifact.baseDirectory, '.cloudcli-assistant', 'artifacts', artifact.task, `${artifact.version}.md`)
+        : undefined,
+    });
+    artifactsByRun.set(key, list);
+  }
+  const filesByRun = new Map<string, NonNullable<AgentTaskEvent['files']>>();
+  for (const file of personalAgentDb.listOutputFilesForTasks(taskIds)) {
+    const key = `${file.task}\0${file.run}`;
+    const list = filesByRun.get(key) ?? [];
+    list.push({ path: file.path, change: file.change });
+    filesByRun.set(key, list);
+  }
+  return rows.map((row) => {
+    const key = `${row.task}\0${row.run}`;
+    return {
+      ...row,
+      artifacts: ['question', 'delivery'].includes(row.kind) ? (artifactsByRun.get(key) ?? []) : [],
+      files: filesByRun.get(key) ?? [],
+    };
+  });
 }
 
-/** Both new and resumed main threads receive recent task messages and outstanding questions. */
+/** Both new and resumed main threads receive recent task messages and outstanding questions. Used by `agent-session.ts` and `agent-worker.ts`. */
 export function taskContext(owner: number) {
   return personalAgentDb.getTaskContext(owner);
 }
 
-/** Resolve a quoted conversation event against the authenticated owner's durable transcript. */
+/** Resolve a quoted conversation event against the authenticated owner's durable transcript. Used by `agent-mcp.ts`, `agent-session.ts`, and `agent-worker.ts`. */
 export function referencedEvent(owner: number, request: string) {
   const id = /^\[[^\n]*?\]\(\/assistant#assistant-event-(\d+)\)/.exec(request)?.[1];
   if (!id) return undefined;

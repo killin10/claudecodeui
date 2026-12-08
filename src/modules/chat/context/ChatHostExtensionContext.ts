@@ -8,7 +8,6 @@ export type ChatExecutionOverride = {
   model: string;
   effort: string;
   permissionMode: string;
-  initialTitle?: string;
   updateDefaults: (patch: Partial<Pick<ChatExecutionOverride, 'model' | 'effort' | 'permissionMode'>>) => void;
 };
 

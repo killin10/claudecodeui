@@ -10,6 +10,7 @@ import type { NormalizedMessage } from '@/shared/types.js';
 import {
   ANTIGRAVITY_DEFAULT_MODEL_ID,
   antigravityApprovalArgs,
+  deleteNativeSession,
   withSandboxedAcpClient,
 } from './antigravity-cli.js';
 
@@ -82,14 +83,19 @@ export async function prepareAntigravityTerminal(sessionId: string, cwd: string,
   }
   if (terminals.has(sessionId) || recovering.has(sessionId)) throw new Error('Antigravity terminal handoff is already in progress.');
   terminals.add(sessionId);
+  let createdNativeId: string | null = null;
   try {
     await importTerminal(sessionId, executable);
     const { id: nativeId, events } = await readNativeHistory(executable, cwd, row.provider_session_id);
+    if (!row.provider_session_id) createdNativeId = nativeId;
     const current = sessionsDb.getSessionById(sessionId);
     if (!current || current.provider_session_id !== row.provider_session_id || current.user_id !== row.user_id) {
       throw new Error('Antigravity session changed while opening the terminal.');
     }
-    if (!row.provider_session_id) sessionsDb.assignProviderSessionId(sessionId, nativeId);
+    if (!row.provider_session_id) {
+      sessionsDb.assignProviderSessionId(sessionId, nativeId);
+      createdNativeId = null;
+    }
     acpChatDb.startTerminal(sessionId, nativeId, events.length, digest(events));
     const args = ['--conversation', nativeId, ...antigravityApprovalArgs(row.permission_mode)];
     if (row.model && row.model !== ANTIGRAVITY_DEFAULT_MODEL_ID) args.push('--model', row.model);
@@ -106,6 +112,11 @@ export async function prepareAntigravityTerminal(sessionId: string, cwd: string,
       return finished;
     } };
   } catch (error) {
+    if (createdNativeId) {
+      await deleteNativeSession(createdNativeId).catch((cleanupError) => {
+        console.warn('[Antigravity] Could not clean up uncommitted terminal conversation:', cleanupError);
+      });
+    }
     terminals.delete(sessionId);
     throw error;
   }

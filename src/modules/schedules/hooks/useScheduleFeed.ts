@@ -26,6 +26,7 @@ export function useScheduleFeed<T>(
   const [loading, setLoading] = useState(true);
   const pages = useRef(1);
   const generation = useRef(0);
+  const loadingMore = useRef(false);
   // Optional so schedule views also render cleanly outside WebSocketProvider in tests.
   const socket = useOptionalWebSocket();
   const subscribe = socket?.subscribe;
@@ -78,10 +79,32 @@ export function useScheduleFeed<T>(
     };
   }, [refresh, subscribe]);
 
-  const more = useCallback(() => {
-    pages.current++;
-    return refresh();
-  }, [refresh]);
+  const more = useCallback(async () => {
+    if (loadingMore.current) return;
+    loadingMore.current = true;
+    const previousPages = pages.current;
+    pages.current = previousPages + 1;
+    const current = ++generation.current;
+    try {
+      let nextToken: string | null = null;
+      const items: T[] = [];
+      for (let i = 0; i < pages.current; i++) {
+        const result = await fetchPage(nextToken ?? undefined);
+        if (generation.current !== current) return;
+        items.push(...result.items);
+        nextToken = result.nextToken;
+        if (!nextToken) break;
+      }
+      setPage({ items, nextToken });
+      setError('');
+    } catch (e) {
+      pages.current = previousPages;
+      if (generation.current === current) setError((e as Error).message);
+    } finally {
+      loadingMore.current = false;
+      if (generation.current === current) setLoading(false);
+    }
+  }, [fetchPage]);
 
   return {
     page,

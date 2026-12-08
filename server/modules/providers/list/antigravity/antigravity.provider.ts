@@ -33,6 +33,9 @@ async function generateAntigravityDraft(model: string, prompt: string, effort?: 
       onUpdate: ({ update }) => {
         if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') text += update.content.text;
       },
+      onCleanupError: (cleanupError) => {
+        console.warn('[Antigravity] Could not remove ephemeral draft conversation:', cleanupError);
+      },
     },
     async ({ client, trackEphemeralSession }) => {
       await client.initialize();
@@ -122,15 +125,18 @@ async function askSideQuestion(request: SideQuestionRequest, sink: SideQuestionS
           answer += update.content.text;
           sink.delta(update.content.text);
         },
+        onCleanupError: (cleanupError) => {
+          console.warn('[Antigravity] Could not remove ephemeral side-question branch:', cleanupError);
+        },
       },
       async ({ client, trackEphemeralSession }) => {
         const stop = () => { void client.close(); };
+        signal.addEventListener('abort', stop, { once: true });
         try {
           branch = await client.fork(request.providerSessionId!);
           // Clean accepts filters and IDs. Track only the exact UUID returned for this new branch.
           trackEphemeralSession(branch);
           signal.throwIfAborted();
-          signal.addEventListener('abort', stop, { once: true });
           await client.configure(branch, {
             model: request.model ?? undefined,
             defaultModelId: ANTIGRAVITY_DEFAULT_MODEL_ID,
@@ -151,6 +157,8 @@ async function askSideQuestion(request: SideQuestionRequest, sink: SideQuestionS
   }
 }
 
+const INVOCATION_CACHE_TTL_MS = 60_000;
+const invocationCache = new Map<string, { expiresAt: number; commands: ProviderInvocation[] }>();
 const pendingCatalogs = new Map<string, Promise<ProviderInvocation[]>>();
 
 async function readInvocations(cwd: string): Promise<ProviderInvocation[]> {
@@ -165,6 +173,9 @@ async function readInvocations(cwd: string): Promise<ProviderInvocation[]> {
             name: '/' + command.name, description: command.description, kind: 'command',
           })));
         }
+      },
+      onCleanupError: (cleanupError) => {
+        console.warn('[Antigravity] Could not remove ephemeral command-discovery conversation:', cleanupError);
       },
     },
     async ({ client, trackEphemeralSession }) => {
@@ -186,9 +197,18 @@ async function readInvocations(cwd: string): Promise<ProviderInvocation[]> {
 
 function listInvocations(options?: { workspacePath?: string }) {
   const cwd = path.resolve(options?.workspacePath ?? process.cwd());
+  const cached = invocationCache.get(cwd);
+  if (cached && cached.expiresAt > Date.now()) {
+    return Promise.resolve(cached.commands);
+  }
   const existing = pendingCatalogs.get(cwd);
   if (existing) return existing;
-  const pending = readInvocations(cwd).finally(() => pendingCatalogs.delete(cwd));
+  const pending = readInvocations(cwd)
+    .then((commands) => {
+      invocationCache.set(cwd, { expiresAt: Date.now() + INVOCATION_CACHE_TTL_MS, commands });
+      return commands;
+    })
+    .finally(() => pendingCatalogs.delete(cwd));
   pendingCatalogs.set(cwd, pending);
   return pending;
 }

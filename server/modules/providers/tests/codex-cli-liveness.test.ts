@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { createCodexCliLivenessReader } from '@/modules/providers/services/codex-cli-liveness.service.js';
+import { createCodexCliLivenessReader } from '@/modules/providers/list/codex/codex-cli-liveness.provider.js';
 import { readCodexContextUsage } from '@/shared/utils.js';
 
 test('Codex external status requires both an open native file and an unfinished turn', async () => {

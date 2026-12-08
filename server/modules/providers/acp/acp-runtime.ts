@@ -20,7 +20,7 @@ type ActiveTurn = {
 };
 
 /** Configuration supplied by a concrete ACP provider adapter when constructing `AcpRuntime`. */
-export type AcpRuntimeOptions = {
+type AcpRuntimeOptions = {
   provider: LLMProvider;
   launch: (permissionMode?: string) => { executable: string; args: string[] };
   save: (message: NormalizedMessage) => void;
@@ -113,7 +113,7 @@ export class AcpRuntime implements IProviderRuntime {
     } finally {
       if (turn) {
         turn.approvals.cancel();
-        void turn.client.close();
+        await turn.client.close();
         this.active.delete(sessionId);
       }
     }

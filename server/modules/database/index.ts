@@ -33,7 +33,6 @@ export { sessionControlDb } from './repositories/session-control.db.js';
 
 // Used by the built-in schedule service for task and trigger persistence.
 export { schedulesDb } from './repositories/schedules.db.js';
-export { assistantHistoryRequest, canAccessAssistantSession, activeAssistantBinding, assistantSession, assistantWorkspace } from './repositories/assistant-binding.db.js';
+export { assistantHistoryRequest, activeAssistantBinding, assistantSession, assistantWorkspace } from './repositories/assistant-binding.db.js';
 // Used by the personal-agent module for all agent_* persistence and cross-table run lookups.
 export { personalAgentDb } from './repositories/personal-agent.db.js';
-export type { PersonalAgentWorkspaceRow } from './repositories/personal-agent.db.js';

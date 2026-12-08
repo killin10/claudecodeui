@@ -325,6 +325,9 @@ export type ProviderCapabilities = {
   nativeEffortLevelsOnly?: boolean;
 };
 
+/** Provider capability matrix indexed by provider id, shared across capability hooks and MCP settings. */
+export type ProviderCapabilitiesMap = Partial<Record<LLMProvider, ProviderCapabilities>>;
+
 /** Permission preset a provider runs a turn under ('default', 'acceptEdits', 'auto', 'bypassPermissions' or 'plan'), chosen in the composer and sent with each message; the backend capability matrix decides which values a given provider accepts. */
 export type PermissionMode = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions' | 'plan';
 

@@ -9,7 +9,11 @@ import { AppError } from '@/shared/utils.js';
  *   before removing the project. A failure leaves the project and remaining
  *   sessions available for retry; project source files are never removed.
  */
-export async function deleteOrArchiveProject(projectId: string, force: boolean): Promise<void> {
+export async function deleteOrArchiveProject(
+  projectId: string,
+  force: boolean,
+  userId?: number | null,
+): Promise<void> {
   const row = projectsDb.getProjectById(projectId);
   if (!row) {
     throw new AppError(`Unknown projectId: ${projectId}`, {
@@ -24,7 +28,17 @@ export async function deleteOrArchiveProject(projectId: string, force: boolean):
     return;
   }
 
-  const sessions = sessionsDb.getSessionsByProjectPathIncludingArchived(row.project_path);
+  const sessions = sessionsDb.getSessionsByProjectPathIncludingArchived(row.project_path, undefined, {
+    allowUnscoped: true,
+  });
+  for (const session of sessions) {
+    if (!sessionsDb.canAccessSession(session.session_id, userId)) {
+      throw new AppError('Cannot permanently delete a project containing private sessions owned by another user.', {
+        code: 'PROJECT_DELETE_FORBIDDEN',
+        statusCode: 403,
+      });
+    }
+  }
   for (const session of sessions) {
     await sessionsService.deleteOrArchiveSessionById(session.session_id, {
       force: true,

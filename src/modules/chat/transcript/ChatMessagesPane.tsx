@@ -161,21 +161,35 @@ function ChatMessagesPane({
 
   // Mount an ordinary prepended page at its real height before scroll restoration.
   // Bulk history stays virtualized so loading all does not mount the entire transcript.
-  const firstKey = visibleMessages.length ? getIntrinsicMessageKey(visibleMessages[0]) : null;
-  // Tracks the prior render's leading message key so a newly prepended page mounts at real height.
-  const [leadingKeyState, setLeadingKeyState] = useState<{ current: string | null; previous: string | null }>(() => ({
+  const firstChatMessage = visibleMessages.find((message) => !message.assistantTaskEvent);
+  const firstKey = firstChatMessage ? getIntrinsicMessageKey(firstChatMessage) : null;
+  // Tracks the prior leading chat message key scoped to the exact grouped render that prepended it.
+  const [leadingKeyState, setLeadingKeyState] = useState<{
+    current: string | null;
+    previous: string | null;
+    groupedRef: typeof groupedVisibleMessages;
+  }>(() => ({
     current: firstKey,
     previous: null,
+    groupedRef: groupedVisibleMessages,
   }));
-  let previousFirstKey = leadingKeyState.previous;
+  let previousFirstKey =
+    leadingKeyState.groupedRef === groupedVisibleMessages ? leadingKeyState.previous : null;
   if (leadingKeyState.current !== firstKey) {
     previousFirstKey = leadingKeyState.current;
-    setLeadingKeyState({ current: firstKey, previous: leadingKeyState.current });
+    setLeadingKeyState({
+      current: firstKey,
+      previous: leadingKeyState.current,
+      groupedRef: groupedVisibleMessages,
+    });
   }
   let prependedMessages: Set<ChatMessage> | undefined;
   if (previousFirstKey !== null && previousFirstKey !== firstKey) {
-    const page = visibleMessages.slice(0, SESSION_MESSAGES_PAGE_SIZE + 1);
-    const boundary = page.findIndex(message => getIntrinsicMessageKey(message) === previousFirstKey);
+    // Allow headroom beyond one raw page for multi-row task notifications and interleaved host events.
+    const page = visibleMessages.slice(0, SESSION_MESSAGES_PAGE_SIZE * 4 + 1);
+    const boundary = page.findIndex(
+      (message) => !message.assistantTaskEvent && getIntrinsicMessageKey(message) === previousFirstKey,
+    );
     if (boundary > 0) prependedMessages = new Set(page.slice(0, boundary));
   }
 

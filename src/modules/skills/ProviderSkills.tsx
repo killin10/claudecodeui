@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { cn } from '@/shared/utils';
 import {
   Badge,
@@ -49,13 +50,7 @@ type QueuedSkillFile = {
 const MAX_SKILL_FOLDER_FILES = 500;
 const MAX_SKILL_FOLDER_BYTES = 30 * 1024 * 1024;
 
-const PROVIDER_NAMES: Record<SkillsProvider, string> = {
-  antigravity: 'Antigravity',
-  claude: 'Claude',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  opencode: 'OpenCode',
-};
+const PROVIDER_NAMES: Record<SkillsProvider, string> = PROVIDER_DISPLAY_NAMES;
 
 const PROVIDER_SKILL_PATHS: Record<Exclude<SkillsProvider, 'opencode'>, string> = {
   antigravity: '~/.gemini/config/skills/<skill-name>/SKILL.md',

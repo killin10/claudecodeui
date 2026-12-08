@@ -6,9 +6,7 @@ import { isProviderNativeHistoryAvailable, providerModelsService } from '@/modul
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
-import type { ProviderRuntimeWriter, SessionSubmission } from '@/shared/types.js';
-
-import type { AgentExecution } from '../../../shared/personal-agent.js';
+import type { AgentExecution, ProviderRuntimeWriter, SessionSubmission } from '@/shared/index.js';
 
 import { assistantStrings } from './agent-i18n.js';
 import { taskContext, referencedEvent } from './agent-events.js';
@@ -23,6 +21,7 @@ function initialSessionTitle(owner: number, bindingId: string): string | undefin
 /** Worker and interactive entry share an idempotent allocation per assistant binding. */
 export async function ensureBindingSession(owner: number, id: string) {
   const binding = personalAgentDb.getBindingForSessionEnsure(owner, id);
+  if (!binding) throw new Error(assistantStrings(owner).denied);
   if (binding.session) return binding.session;
   await mkdir(binding.directory, { recursive: true, mode: 0o700 });
   const token = 'assistant.' + id;
@@ -75,7 +74,7 @@ export async function openAssistantSession(owner:number) {
 
 async function openSession(owner: number) {
   const selection = await defaultExecution(owner);
-  if (agentService.moving(owner)) {
+  if (personalAgentDb.isWorkspaceMoving(owner)) {
     const active = personalAgentDb.getLatestActiveMainRun(owner);
     if (!active) throw new Error(assistantStrings(owner).workspaceBusy);
     const { session, binding, ...execution } = active;
@@ -113,7 +112,7 @@ export function resumeAssistantRun(session: string, instruction: string) {
 
   const { owner } = run;
   // User instructions already waiting on this task take over on the worker's next tick.
-  const queued = personalAgentDb.hasQueuedRunForOwnerTask(owner, run.task);
+  const queued = personalAgentDb.hasRunInState({ owner, task: run.task, state: 'queued' });
   if (queued || (!run.task && sessionControlDb.hasReadyFollowup(session))) {
     personalAgentDb.markRunInterrupted(run.id);
     return;
@@ -150,10 +149,10 @@ export async function runAssistantChat(
   const binding = personalAgentDb.findMainBindingBySession(sessionId, owner);
   if (!binding) throw new Error(assistantStrings(owner).denied);
   const selection = await defaultExecution(owner);
-  const latest = agentService.findLatestBinding(owner, '');
-  const expectedCwd = agentService.workspacePath(owner);
+  const latest = personalAgentDb.findLatestBinding(owner, '');
+  const expectedCwd = personalAgentDb.getWorkspacePath(owner);
   if (
-    agentService.moving(owner) ||
+    personalAgentDb.isWorkspaceMoving(owner) ||
     !latest ||
     latest.id !== binding.id ||
     latest.legacyTools ||
@@ -179,8 +178,10 @@ export async function runAssistantChat(
   getConnection().transaction(() => {
     if (!existing) sessionControlDb.insert(row);
     const session = sessionsDb.getSessionById(sessionId);
-    const history = session?.provider_session_id ? undefined : agentService.messages(owner).slice(-16);
-    const revision = agentService.addMessage(owner, '', 'user', content);
+    const history = session?.provider_session_id
+      ? undefined
+      : personalAgentDb.listMessages(owner, '', Number.MAX_SAFE_INTEGER, 200).slice(-16);
+    const revision = personalAgentDb.insertMessage(owner, '', 'user', content);
     const { instructions, profile, memory } = agentService.settings(owner);
     const input = JSON.stringify({
       interactive: true,

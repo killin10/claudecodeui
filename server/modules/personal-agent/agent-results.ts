@@ -1,16 +1,14 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import { getConnection, personalAgentDb } from '@/modules/database/index.js';
+import { personalAgentDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import type { NormalizedMessage } from '@/shared/types.js';
-
-import type { AgentRun, AgentStatus } from '../../../shared/personal-agent.js';
+import type { AgentRun, AgentStatus, NormalizedMessage } from '@/shared/index.js';
 
 import { recordTaskEvent } from './agent-events.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { agentWorkspace } from './agent-workspace.js';
-import { agentService, bounded } from './agent.service.js';
+import { afterCommit, agentService, bounded, runCommittedTransaction } from './agent.service.js';
 
 /** OpenCode emits cumulative snapshots per native part. Replace snapshots and preserve part order. */
 function assistantParts(events: NormalizedMessage[]) {
@@ -61,8 +59,9 @@ function archive(run: AgentRun, result: ReportPayload): { status: AgentStatus; s
   const question = waiting ? bounded(result.question || assistantStrings(run.owner).reviewDraft, 'question', 8000) : '';
   const savedArtifacts: Array<{ version: number; body: string }> = [];
   for (const entry of result.artifacts) {
-    const title = bounded(entry.title, 'artifact title', 300);
-    const body = bounded(entry.body, 'artifact', 120000);
+    if (!entry || typeof entry !== 'object') throw new AssistantError('invalidResult');
+    const title = bounded((entry as Record<string, unknown>).title, 'artifact title', 300);
+    const body = bounded((entry as Record<string, unknown>).body, 'artifact', 120000);
     const version = personalAgentDb.insertArtifact(randomUUID(), run.task, run.id, title, body);
     savedArtifacts.push({ version, body });
   }
@@ -83,19 +82,19 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
     }
   }
   personalAgentDb.markRunReported(origin.id);
-  const queued = personalAgentDb.hasQueuedTaskRun(run.task);
+  const queued = personalAgentDb.hasRunInState({ task: run.task, state: 'queued' });
   const paused = agentService.task(run.owner,run.task).status === 'paused';
   const next = paused && (queued || question) ? 'paused' : queued ? 'queued' : status;
   personalAgentDb.updateTaskReport(run.task, next, question, question ? run.id : '', summary, Date.now());
   for (const artifact of savedArtifacts) {
-    queueMicrotask(() => {
+    afterCommit(() => {
       void agentWorkspace.writeArtifact(run.owner, run.task, artifact.version, artifact.body).catch((error) => {
         console.warn('[Assistant] Could not write artifact file:', error);
       });
     });
   }
   if (queued && !question) return { eventId: recordTaskEvent(run, 'progress', summary), status: next };
-  agentService.addMessage(run.owner, run.task, 'assistant', summary);
+  personalAgentDb.insertMessage(run.owner, run.task, 'assistant', summary);
   const eventId = recordTaskEvent(run, question ? 'question' : 'delivery', question || summary);
   if (Array.isArray(result.files)) personalAgentDb.markMessageFilesReported(eventId);
   return { eventId, status: next };
@@ -103,18 +102,18 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
 
 /** The worker reconciles each durable submission exactly once, including after a process restart. */
 export function settle(run: AgentRun, state: string, output: string) {
-  getConnection().transaction(() => {
+  runCommittedTransaction(() => {
     const ok = state === 'succeeded';
     const ending = personalAgentDb.isRunEndRequested(run.id);
     if (!personalAgentDb.settleActiveRun(run.id, state, ok ? '' : output)) return;
     if (!run.task) {
-      agentService.addMessage(run.owner, '', ok ? 'assistant' : 'error', output);
+      personalAgentDb.insertMessage(run.owner, '', ok ? 'assistant' : 'error', output);
       return;
     }
     const current = agentService.task(run.owner, run.task);
     if (current.deletion) {
       if (state === 'interrupted' || state === 'failed')
-        personalAgentDb.revertDeletingTaskToInterrupted(run.task, output);
+        personalAgentDb.failTaskDeletion(run.task, output, Date.now());
       return;
     }
     if (personalAgentDb.getRunReportedFlag(run.id) && current.status !== 'stopping') return;
@@ -131,7 +130,7 @@ export function settle(run: AgentRun, state: string, output: string) {
     if (current.status === 'paused') status = 'paused';
     personalAgentDb.updateTaskReport(run.task, status, '', '', summary, Date.now());
     if (['failed', 'interrupted'].includes(outcome)) recordTaskEvent(run, 'issue', summary);
-    else queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
-    agentService.addMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);
-  })();
+    else afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
+    personalAgentDb.insertMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);
+  });
 }

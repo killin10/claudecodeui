@@ -58,11 +58,11 @@ function parseNonNegativeIntQuery(value: unknown, name: string, fallback: number
   return parsedValue;
 }
 
-function readOptionalUserId(req: express.Request): number | undefined {
+function readOptionalUserId(req: express.Request): number | null {
   const raw = (req as express.Request & { user?: { id?: number | string } }).user?.id;
-  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (raw === undefined || raw === null || raw === '') return null;
   const parsed = Number(raw);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 router.get(
@@ -212,7 +212,7 @@ router.delete(
   asyncHandler(async (req, res) => {
     const projectId = typeof req.params.projectId === 'string' ? req.params.projectId : '';
     const force = req.query.force === 'true';
-    await deleteOrArchiveProject(projectId, force);
+    await deleteOrArchiveProject(projectId, force, readOptionalUserId(req));
     res.json({ success: true });
   }),
 );

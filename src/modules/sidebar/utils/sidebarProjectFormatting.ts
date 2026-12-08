@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import type {
   LLMProvider,
   Project,
@@ -210,10 +211,4 @@ export const normalizeProjectForSettings = (project: Project): SettingsProject =
 };
 
 /** Display names for the providers a session row can belong to. */
-export const PROVIDER_LABELS: Record<LLMProvider, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  opencode: 'OpenCode',
-  antigravity: 'Antigravity',
-};
+export const PROVIDER_LABELS: Record<LLMProvider, string> = PROVIDER_DISPLAY_NAMES;

@@ -1,7 +1,9 @@
 import fsSync from 'node:fs';
 import path from 'node:path';
 
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
+
+import { withOpenCodeDb } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
@@ -90,21 +92,15 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
     pruneChildSessions = false,
     trackChanges = false,
   ): SynchronizeRowsResult {
-    const dbPath = getOpenCodeDatabasePath();
-    if (!fsSync.existsSync(dbPath)) {
-      return { processed: 0, sessionIds: [] };
-    }
-
-    const db = new Database(dbPath, { readonly: true, fileMustExist: true });
-    try {
-      if (pruneChildSessions) {
-        this.pruneChildSessions(db);
-        this.childSessionsReconciled = true;
-      }
-      return this.indexRows(db, this.readRows(db, since), trackChanges);
-    } finally {
-      db.close();
-    }
+    return (
+      withOpenCodeDb((db) => {
+        if (pruneChildSessions) {
+          this.pruneChildSessions(db);
+          this.childSessionsReconciled = true;
+        }
+        return this.indexRows(db, this.readRows(db, since), trackChanges);
+      }) ?? { processed: 0, sessionIds: [] }
+    );
   }
 
   private indexRows(db: Database.Database, rows: OpenCodeSessionRow[], trackChanges: boolean): SynchronizeRowsResult {

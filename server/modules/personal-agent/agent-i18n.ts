@@ -1,5 +1,5 @@
 import { userPreferencesDb } from '@/modules/database/index.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError } from '@/shared/index.js';
 
 import { assistantLocales, type AssistantTextKey } from '../../../shared/i18n/personal-agent/index.js';
 

@@ -31,15 +31,21 @@ export async function activate(p, release, adapter, { rollback = false } = {}) {
     await record('healthy');
   } catch (error) {
     // Never overwrite application data to make a failed installation look healthy.
-    if (attemptedStart) await adapter.stop();
+    if (attemptedStart) await adapter.stop().catch(() => {});
     if (old) {
       if (attemptedStart && before !== await adapter.schema()) {
         await record('manual-recovery-required', { error: error.message });
         throw new Error(`${error.message}; database schema changed: service stopped. Review backup ${backup || '(none)'} before recovery.`, { cause: error });
       }
-      await selectRelease(p, 'current', old);
-      await adapter.start();
-      await adapter.check(old);
+      try {
+        await selectRelease(p, 'current', old);
+        await adapter.start();
+        await adapter.check(old);
+      } catch (rollbackError) {
+        await adapter.stop().catch(() => {});
+        await record('rollback-failed', { error: error.message, rollbackError: rollbackError.message });
+        throw new Error(`${error.message}; rollback to previous release also failed: ${rollbackError.message}`, { cause: error });
+      }
       await record('restored', { error: error.message });
       throw new Error(`${error.message}; previous release restored (database was not restored).`, { cause: error });
     }

@@ -6,6 +6,19 @@ import type { OpenCodeClient } from '@opencode/client';
 import type { AnyRecord } from '@/shared/types.js';
 import { normalizeAttachmentDescriptors } from '@/shared/image-attachments.js';
 
+function isTimeoutOrAbortError(error: unknown): boolean {
+  const name = (error as { name?: unknown })?.name;
+  return name === 'AbortError' || name === 'TimeoutError';
+}
+
+function isNotFoundError(error: unknown): boolean {
+  const status = (error as { status?: unknown; statusCode?: unknown })?.status
+    ?? (error as { statusCode?: unknown })?.statusCode;
+  if (status === 404) return true;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /\b404\b|not found/i.test(message);
+}
+
 const STEERING_REQUEST_TIMEOUT_MS = 30_000;
 const INBOX_WAKE_TIMEOUT_MS = 5000;
 const INBOX_DELIVERY_TIMEOUT_MS = 30_000;
@@ -54,6 +67,13 @@ export class OpenCodeSteering {
         throw new Error('OpenCode returned an unexpected steering input ID');
       }
       return true;
+    } catch (error) {
+      // Remove definitively rejected inputs so an undelivered entry never blocks turn completion.
+      const entry = this.inputs.get(id);
+      if (entry && !entry.delivered && !isTimeoutOrAbortError(error)) {
+        this.inputs.delete(id);
+      }
+      throw error;
     } finally {
       this.requests--;
       this.context.settled();
@@ -87,6 +107,15 @@ export class OpenCodeSteering {
         sessionID: this.context.sessionId(), inboxID: id, delivery: 'steer',
       }, { signal: AbortSignal.any([this.context.signal, AbortSignal.timeout(INBOX_WAKE_TIMEOUT_MS)]) })
         .catch(error => {
+          if (isNotFoundError(error)) {
+            this.inputs.delete(id);
+            if (!this.pending) {
+              clearTimeout(this.wakeTimer);
+              this.wakeTimer = undefined;
+            }
+            this.context.settled();
+            return;
+          }
           if (!this.context.signal.aborted) this.context.fail(error);
         });
     }

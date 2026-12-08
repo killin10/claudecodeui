@@ -1,7 +1,7 @@
 import { getConnection } from '@/modules/database/connection.js';
 import type { SessionSubmission } from '@/shared/types.js';
 
-import { sessionsDb } from './sessions.db.js';
+import { ownerVisibilityFilter, sessionsDb } from './sessions.db.js';
 
 /** Schema consumed by database initialization; receipts intentionally survive session deletion. */
 export const SESSION_CONTROL_SCHEMA = `
@@ -66,11 +66,9 @@ export const sessionControlDb = {
     ];
     limit: number;
   }) {
-    const predicates = [
-      "(provider <> 'antigravity' OR user_id=?)",
-      'NOT EXISTS (SELECT 1 FROM agent_bindings b WHERE b.session = sessions.session_id AND b.owner <> ?)',
-    ];
-    const args: Array<string | number> = [input.userId, input.userId];
+    const ownerFilter = ownerVisibilityFilter(input.userId, { alias: 'sessions' });
+    const predicates = [`1=1${ownerFilter.clause}`];
+    const args: Array<string | number> = [...ownerFilter.params];
     if (input.archiveState !== 'all') {
       predicates.push('isArchived=?');
       args.push(input.archiveState === 'archived' ? 1 : 0);

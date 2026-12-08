@@ -28,7 +28,9 @@ test('OpenCode main host uses the registered in-process MCP handler without HTTP
   const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-host-inproc-'));
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
   const { closeConnection, initializeDatabase } = await import('@/modules/database/index.js');
-  const { registerAssistantMcpHandler } = await import('@/modules/providers/index.js');
+  const { registerAssistantMcpHandler } = await import(
+    '@/modules/providers/services/assistant-mcp-bridge.service.js'
+  );
   t.after(async () => {
     registerAssistantMcpHandler(null);
     closeConnection();

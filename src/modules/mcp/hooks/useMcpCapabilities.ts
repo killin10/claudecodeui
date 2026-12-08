@@ -3,9 +3,8 @@ import { useEffect, useState } from 'react';
 import {
   fetchCapabilitiesStrict,
   getCachedCapabilities,
-  type ProviderCapabilitiesMap,
 } from '@/shared/hooks/useProviderCapabilities';
-import type { McpProvider, ProviderMcpCapabilities } from '@/shared/types';
+import type { McpProvider, ProviderCapabilitiesMap, ProviderMcpCapabilities } from '@/shared/types';
 
 /** Per-provider MCP capabilities keyed by provider id, or null until the capabilities request has resolved. */
 export type McpCapabilitiesByProvider = Partial<Record<McpProvider, ProviderMcpCapabilities>>;

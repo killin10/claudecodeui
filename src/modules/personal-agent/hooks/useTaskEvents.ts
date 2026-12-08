@@ -1,25 +1,29 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 
 import { AssistantExecutionContext } from '@/modules/personal-agent/context/AssistantExecutionContext';
-import { api, readPersonalAgentJson } from '@/shared/api';
-import { useWebSocket } from '@/shared/context/WebSocketContext';
+import { api, readApiJson } from '@/shared/api';
+import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import type { AgentTaskEvent } from '@shared/personal-agent';
 
 /** The assistant's native transcript reads durable events on mount, reconnect and notification. */
 export function useTaskEvents() {
   const enabled = Boolean(useContext(AssistantExecutionContext));
-  const { subscribe, isConnected } = useWebSocket();
+  const ws = useOptionalWebSocket();
+  const subscribe = ws?.subscribe;
   // The cursor and displayed events advance together, including when multiple socket frames arrive.
   const [events, setEvents] = useState<AgentTaskEvent[]>([]);
   // Reload historical links and file locations when a task is removed on any device.
   const [revision, setRevision] = useState(0);
+  const cursorRef = useRef(0);
+  const rowsRef = useRef<AgentTaskEvent[]>([]);
+
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    let cursor = 0;
+    cursorRef.current = 0;
+    rowsRef.current = [];
     let reading = false;
     let dirty = false;
-    const rows: AgentTaskEvent[] = [];
     async function refresh() {
       dirty = true;
       if (reading) return;
@@ -27,14 +31,18 @@ export function useTaskEvents() {
       try {
         while (active && dirty) {
           dirty = false;
-          const page = await readPersonalAgentJson<AgentTaskEvent[]>(
-            await api.personalAgent.events(cursor),
+          const page = await readApiJson<AgentTaskEvent[]>(
+            await api.personalAgent.events(cursorRef.current),
           );
           if (!active) return;
-          rows.push(...page);
-          cursor = page[page.length - 1]?.id ?? cursor;
+          if (page.length) {
+            rowsRef.current = [...rowsRef.current, ...page];
+            cursorRef.current = page[page.length - 1].id;
+            setEvents(rowsRef.current);
+          } else if (cursorRef.current === 0) {
+            setEvents([]);
+          }
           if (page.length === 100) dirty = true;
-          if (page.length || !cursor) setEvents([...rows]);
         }
       } catch (error) {
         console.error('Could not load assistant task updates', error);
@@ -43,8 +51,8 @@ export function useTaskEvents() {
       }
     }
     void refresh();
-    const unsubscribe = subscribe(event => {
-      if (event.kind === 'assistant_task_event') void refresh();
+    const unsubscribe = subscribe?.(event => {
+      if (event.kind === 'assistant_task_event' || event.kind === 'websocket_reconnected') void refresh();
       if (event.kind === 'assistant_task_deleted') setRevision(value => value + 1);
     });
     const focus = () => void refresh();
@@ -52,10 +60,10 @@ export function useTaskEvents() {
     const retry = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
     return () => {
       active = false;
-      unsubscribe();
+      unsubscribe?.();
       clearInterval(retry);
       window.removeEventListener('focus', focus);
     };
-  }, [enabled, isConnected, subscribe, revision]);
+  }, [enabled, subscribe, revision]);
   return enabled ? events : [];
 }

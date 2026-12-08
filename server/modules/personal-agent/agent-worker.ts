@@ -4,15 +4,14 @@ import { getConnection, personalAgentDb, sessionsDb } from '@/modules/database/i
 import { isProviderNativeHistoryAvailable, maintainOpenCodeBackgroundHost, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-
-import type { AgentRun } from '../../../shared/personal-agent.js';
+import type { AgentRun } from '@/shared/index.js';
 
 import { processTaskDeletions } from './agent-deletion.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { ensureBindingSession } from './agent-session.js';
 import { taskContext, referencedEvent } from './agent-events.js';
-import { agentService, pruneOldCommands, queueDueChecks } from './agent.service.js';
+import { afterCommit, agentService, pruneOldCommands, queueDueChecks, runCommittedTransaction } from './agent.service.js';
 import { assistantText, settle } from './agent-results.js';
 import { registerAgentWorkerWaker } from './agent-wake.js';
 
@@ -43,8 +42,8 @@ function claim(run: AgentRun): boolean {
   } else {
     context.quotedEvent = referencedEvent(run.owner, context.request);
     context.taskUpdates = taskContext(run.owner);
-    context.history = agentService
-      .messages(run.owner)
+    context.history = personalAgentDb
+      .listMessages(run.owner, '', Number.MAX_SAFE_INTEGER, 200)
       .filter((item) => item.role !== 'user' || item.id < run.revision)
       .slice(-16);
   }
@@ -52,7 +51,7 @@ function claim(run: AgentRun): boolean {
   if (!personalAgentDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'))) return false;
   if (run.task) {
     personalAgentDb.markTaskRunningIfQueued(run.task);
-    queueMicrotask(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
+    afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
   }
   return true;
 }
@@ -60,7 +59,7 @@ function claim(run: AgentRun): boolean {
 async function submit(run: AgentRun) {
   if (run.input.length > 1000000) throw new AssistantError('inputLimit');
   const binding = personalAgentDb.getBindingSessionAndLegacy(run.binding);
-  if (binding.session) {
+  if (binding?.session) {
     const session = sessionsDb.getSessionById(binding.session);
     if (
       binding.legacyTools || !session ||
@@ -160,16 +159,18 @@ function tick() {
     console.error('[Assistant] Could not enqueue scheduled checks', error);
   }
   agentWorkspace.tick();
-  void processTaskDeletions();
-  maintainOpenCodeBackgroundHost(personalAgentDb.hasActiveOpenCodeToolReportingTask());
+  void processTaskDeletions().catch((error) => {
+    console.error('[Assistant] Could not process task deletions', error);
+  });
+  maintainOpenCodeBackgroundHost(personalAgentDb.hasActiveToolReportingTaskForProvider('opencode'));
   for (const run of eligible()) {
-    if (run.state === 'queued' && agentService.moving(run.owner)) continue;
+    if (run.state === 'queued' && personalAgentDb.isWorkspaceMoving(run.owner)) continue;
     if (busy.has(run.id)) continue;
-    if (!db().transaction(() => claim(run))()) continue;
+    if (!runCommittedTransaction(() => claim(run))) continue;
     busy.add(run.id);
     void processRun(run)
       .catch((error) => {
-        const stopping = run.task && agentService.task(run.owner, run.task).status === 'stopping';
+        const stopping = Boolean(run.task && personalAgentDb.getTask(run.owner, run.task)?.status === 'stopping');
         settle(
           run,
           stopping ? 'interrupted' : 'failed',

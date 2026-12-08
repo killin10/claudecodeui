@@ -7,11 +7,8 @@ import { assistantInstructions, backgroundReportInstructions } from './agent-rep
 import { resumeAssistantRun, runAssistantChat } from './agent-session.js';
 
 export { agentRouter } from './agent.routes.js';
-export { agentMcpRouter, handleAssistantMcpJsonRpc } from './agent-mcp.js';
+export { agentMcpRouter } from './agent-mcp.js';
 export { agentWorker } from './agent-worker.js';
-export { resumeAssistantRun, runAssistantChat } from './agent-session.js';
-export { assistantInstructions, backgroundReportInstructions } from './agent-report.js';
-export { assistantStrings } from './agent-i18n.js';
 
 /**
  * Registers all personal-agent provider and restart hooks in one call.

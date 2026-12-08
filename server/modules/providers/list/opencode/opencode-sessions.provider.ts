@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { isSessionNotFoundError } from '@opencode/client';
 
 import { assistantHistoryRequest } from '@/modules/database/index.js';
+import { withOpenCodeDb } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { readOpenCodeUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 import { OpenCodeForkProvider } from '@/modules/providers/list/opencode/opencode-fork.provider.js';
 import { isOpenCodeSessionActive } from '@/modules/providers/list/opencode/opencode-runtime.provider.js';
@@ -198,13 +199,13 @@ const openOpenCodeDatabase = (): Database.Database | null => {
 
 /** Assistant handoff only replaces a binding after a successful native history lookup. */
 export function openCodeHistoryExists(sessionId: string): boolean {
-  const db = openOpenCodeDatabase();
-  if (!db) throw new Error('OpenCode history store unavailable. Retry after it is accessible.');
-  try {
-    return Boolean(db.prepare('SELECT 1 FROM session_v2 WHERE id=?').get(sessionId));
-  } finally {
-    db.close();
+  const exists = withOpenCodeDb((db) =>
+    Boolean(db.prepare('SELECT 1 FROM session_v2 WHERE id=?').get(sessionId)),
+  );
+  if (exists === undefined) {
+    throw new Error('OpenCode history store unavailable. Retry after it is accessible.');
   }
+  return exists;
 }
 
 const formatToolContent = (value: unknown): string => {
@@ -479,10 +480,20 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
   normalizeMessage(rawMessage: unknown, sessionId: string | null, options: { hydrateSubagents?: boolean } = {}): NormalizedMessage[] {
     const raw = readObjectRecord(rawMessage);
     if (raw?.type !== 'session.message' || !readObjectRecord(raw.message)) return [];
-    // Text-only search already has a reader and must not open a new database per row.
-    const db = options.hydrateSubagents === false ? null : openOpenCodeDatabaseForLiveEvent();
+    const message = readObjectRecord(raw.message);
+    if (!message) return [];
+    const rows = messageRows(message);
+    // Open opencode.db lazily only when this message carries a subagent/task tool call.
+    const needsSubagentDb =
+      options.hydrateSubagents !== false &&
+      Array.isArray(message.content) &&
+      message.content.some((part: AnyRecord) => {
+        const name = typeof part?.name === 'string' ? part.name.toLowerCase() : '';
+        return part?.type === 'tool' && (name === 'task' || name === 'agent' || name === 'subagent');
+      });
+    const db = needsSubagentDb ? openOpenCodeDatabaseForLiveEvent() : null;
     try {
-      return this.normalizeHistoryRows(messageRows(raw.message), sessionId ?? '', db);
+      return this.normalizeHistoryRows(rows, sessionId ?? '', db);
     } finally {
       db?.close();
     }
@@ -699,20 +710,37 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
 
 /** Task removal cancels future native wakeups belonging to this task session and verifies quiescence. */
 export async function cancelAssistantAutomations(sessionId: string) {
-  const store = openOpenCodeDatabase();
-  if (!store) throw new Error('OpenCode history store unavailable.');
-  try {
-    if (store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation'").get()) {
-      const pending = store.prepare("SELECT id FROM automation WHERE session_id=? AND status IN ('active','paused')");
-      for (const { id } of pending.all(sessionId) as { id: string }[]) {
-        await execFileAsync('opencode', ['api', '--standalone', 'experimental.automation.delete', '--param', 'automationID=' + id],
-          { timeout: 30000 });
-      }
-      if (pending.get(sessionId)) throw new Error('OpenCode automation cancellation was not confirmed.');
+  const pendingIds = withOpenCodeDb((store) => {
+    if (!store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation'").get()) {
+      return [] as string[];
     }
-    if (readOpenCodeExecution(store, sessionId, 1)?.status === 'running')
-      throw new Error('OpenCode session is still running.');
-  } finally {
-    store.close();
+    return (
+      store
+        .prepare("SELECT id FROM automation WHERE session_id=? AND status IN ('active','paused')")
+        .all(sessionId) as { id: string }[]
+    ).map((row) => row.id);
+  });
+  if (pendingIds === undefined) throw new Error('OpenCode history store unavailable.');
+  // Close opencode.db before spawning CLI deletion commands so SQLite handles are not held across subprocess waits.
+  for (const id of pendingIds) {
+    await execFileAsync(
+      'opencode',
+      ['api', '--standalone', 'experimental.automation.delete', '--param', `automationID=${id}`],
+      { timeout: 30000 },
+    );
   }
+  const stillActive = withOpenCodeDb((store) => {
+    if (store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation'").get()) {
+      if (store.prepare("SELECT id FROM automation WHERE session_id=? AND status IN ('active','paused')").get(sessionId)) {
+        return 'automation';
+      }
+    }
+    if (readOpenCodeExecution(store, sessionId, 1)?.status === 'running') {
+      return 'running';
+    }
+    return null;
+  });
+  if (stillActive === undefined) throw new Error('OpenCode history store unavailable.');
+  if (stillActive === 'automation') throw new Error('OpenCode automation cancellation was not confirmed.');
+  if (stillActive === 'running') throw new Error('OpenCode session is still running.');
 }

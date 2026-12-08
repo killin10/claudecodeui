@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import Database from 'better-sqlite3';
+import { withOpenCodeDb } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import type { ModelInfo } from '@opencode/client';
 
 import { sessionsDb } from '@/modules/database/index.js';
@@ -145,10 +145,7 @@ export class OpenCodeProviderModels implements IProviderModels {
     const providerSessionId = appSession?.provider_session_id ?? sessionId;
 
     try {
-      const dbPath = getOpenCodeDatabasePath();
-      const db = new Database(dbPath, { readonly: true, fileMustExist: true });
-
-      try {
+      const selection = withOpenCodeDb((db) => {
         const row = db.prepare(`
           SELECT
             s.id AS sessionId,
@@ -169,12 +166,9 @@ export class OpenCodeProviderModels implements IProviderModels {
           timeUpdated?: number | null;
           timeCreated?: number | null;
         } | undefined;
-
-        const selection = parseOpenCodeSessionModelValue(row?.model);
-        if (selection) return selection;
-      } finally {
-        db.close();
-      }
+        return parseOpenCodeSessionModelValue(row?.model);
+      });
+      if (selection) return selection;
     } catch {
       // Fall through to the project's native default when session lookup fails.
     }

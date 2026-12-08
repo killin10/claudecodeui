@@ -9,10 +9,15 @@ import { AssistantError } from './agent-i18n.js';
 const processing = new Set<string>();
 
 async function removeTask(owner: number, id: string) {
+  // Defer cleanly while a workspace relocation is in progress rather than cancelling automations and failing deletion.
+  if (personalAgentDb.isWorkspaceMoving(owner)) return;
   const bindings = personalAgentDb.listTaskSessionBindings(owner, id);
   const running = await sessionsService.listRunningSessions();
   for (const session of bindings) {
     if (running.some(item => item.sessionId === session.session_id)) throw new AssistantError('cancelUnverified');
+    if (sessionControlDb.pending(session.session_id) > 0) return;
+  }
+  for (const session of bindings) {
     await cancelProviderAssistantAutomations(session.provider, session.provider_session_id);
   }
   await agentWorkspace.preserveTaskArtifacts(owner, id);
