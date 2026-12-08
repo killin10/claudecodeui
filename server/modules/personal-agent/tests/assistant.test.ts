@@ -343,6 +343,13 @@ test('task questions survive supplements, validate references, and deliver a tex
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0].body, '42');
   assert.deepEqual(taskEvents(2, 0), []);
+  const interactionHistory = db
+    .prepare('SELECT id, status FROM agent_interactions WHERE task_id = ? ORDER BY rowid ASC')
+    .all(item.id);
+  assert.deepEqual(interactionHistory, [
+    { id: pending.questionId, status: 'cancelled' },
+    { id: revised.questionId, status: 'answered' },
+  ]);
 });
 
 test('a bound task can report after its submission ends and retry a delivered occurrence', async () => {
@@ -568,6 +575,10 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
   const runs = agentService.detail(1,item.id).runs;
   assert.equal(runs.length,2);
   assert.equal(runs[0].scheduledFor,new Date(item.nextCheck!).toISOString());
+  const triggerLink = db
+    .prepare('SELECT r.trigger_id, tr.id AS expected_id FROM agent_runs r JOIN agent_triggers tr ON tr.task_id = r.task_id WHERE r.id = ?')
+    .get(runs[0].id) as { trigger_id: string | null; expected_id: string };
+  assert.equal(triggerLink.trigger_id, triggerLink.expected_id);
   const current = agentService.task(1,item.id);
   assert.ok(current.nextCheck! > after.getTime());
   const revised = agentService.change(1,item.id,{action:'reschedule',revision:current.revision,cron:'0 9 * * 1',timezone:'Asia/Shanghai'});

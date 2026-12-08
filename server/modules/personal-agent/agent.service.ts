@@ -225,6 +225,7 @@ function schedule(
   body: string,
   approvalQuestion = '',
   scheduledFor?: string,
+  triggerId: string | null = null,
 ) {
   const run = randomUUID();
   const context = settings(owner);
@@ -253,6 +254,7 @@ function schedule(
     provider: selection.provider,
     effort: selection.effort,
     permissionMode: selection.permissionMode,
+    triggerId,
   });
   return { run };
 }
@@ -260,23 +262,23 @@ function schedule(
 function setTracking(owner: number, id: string, cron: unknown, timezone: unknown) {
   const timing = scheduleTiming({ cron, timezone });
   const next = nextScheduleTime(timing, new Date());
-  personalAgentDb.updateTaskTracking(owner, id, timing.cron!, timing.timezone, Date.parse(next!));
+  personalAgentDb.upsertTaskCronTrigger(owner, id, randomUUID(), timing.cron!, timing.timezone, Date.parse(next!));
 }
 
 /** The worker coalesces missed checks and enqueues a normal run under the original task. */
 export function queueDueChecks(now = new Date()) {
   const due = personalAgentDb.listDueCheckTasks(now.getTime());
-  for (const { id, owner } of due) {
+  for (const { triggerId, id, owner, cron, timezone, nextFireAt } of due) {
     runCommittedTransaction(() => {
       const current = task(owner, id);
-      if (!current.nextCheck || current.nextCheck > now.getTime()) return;
-      const timing = { cron: current.trackingCron!, timezone: current.trackingZone!, runAt: null };
+      if (!nextFireAt || nextFireAt > now.getTime()) return;
+      const timing = { cron, timezone, runAt: null };
       const next = nextScheduleTime(timing, now);
-      if (!personalAgentDb.advanceTaskCheck(id, Date.parse(next!), now.getTime(), current.nextCheck)) return;
-      const scheduledFor = new Date(current.nextCheck).toISOString();
+      if (!personalAgentDb.advanceTaskCheck(triggerId, id, Date.parse(next!), now.getTime(), nextFireAt)) return;
+      const scheduledFor = new Date(nextFireAt).toISOString();
       schedule(owner, id, current, current.revision + 1,
         'Scheduled check. Review previous findings and report only material changes or a need for input.',
-        '', scheduledFor);
+        '', scheduledFor, triggerId);
     });
   }
 }
@@ -401,15 +403,16 @@ export const agentService = {
         if (!input.questionId || !item.question || !item.approval) invalid('noDraft', 409);
         personalAgentDb.clearTaskApproval(id);
       }
+      if (input.questionId) {
+        personalAgentDb.resolveInteraction(
+          String(input.questionId),
+          input.approve === true ? 'approved' : 'answered',
+          JSON.stringify({ body, approved: input.approve === true }),
+        );
+      }
       personalAgentDb.insertMessage(owner, id, 'user', body);
       const status = ['paused', 'running'].includes(item.status) ? item.status : 'queued';
-      personalAgentDb.updateTaskAfterReply(
-        id,
-        status,
-        input.questionId ? '' : item.question,
-        input.questionId ? '' : item.questionId,
-        Date.now(),
-      );
+      personalAgentDb.updateTaskAfterReply(id, status, Date.now());
       notifyTasksChanged(owner);
       const result = schedule(
         owner,

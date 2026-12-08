@@ -97,21 +97,33 @@ function validateReport(origin: AgentRun, result: ReportPayload): ValidatedRepor
 export function reportResult(origin: AgentRun, reportId: string, result: Record<string, unknown>) {
   const validated = validateReport(origin, result);
   const { status, summary, question, artifacts, files } = validated;
-  const questionRef = question ? `${origin.id}:${reportId}` : '';
 
   personalAgentDb.markRunReported(origin.id);
   const queued = personalAgentDb.hasRunInState({ task: origin.task, state: 'queued' });
   const paused = agentService.task(origin.owner, origin.task).status === 'paused';
   const next = paused && (queued || question) ? 'paused' : queued ? 'queued' : status;
-  personalAgentDb.updateTaskReport(origin.task, next, question, questionRef, summary, Date.now());
+  personalAgentDb.updateTaskReport(origin.task, next, summary, Date.now());
 
   let eventId: number;
   if (queued && !question) {
+    personalAgentDb.cancelPendingInteractions(origin.task);
     eventId = recordTaskEvent(origin, 'progress', summary, reportId);
   } else {
     personalAgentDb.insertMessage(origin.owner, origin.task, 'assistant', summary);
     eventId = recordTaskEvent(origin, question ? 'question' : 'delivery', question || summary, reportId);
     if (files !== null) personalAgentDb.markMessageFilesReported(eventId);
+    personalAgentDb.cancelPendingInteractions(origin.task);
+    if (question) {
+      personalAgentDb.createInteraction({
+        id: randomUUID(),
+        owner: origin.owner,
+        taskId: origin.task,
+        runId: origin.id,
+        timelineEntryId: eventId,
+        kind: 'question',
+        prompt: question,
+      });
+    }
   }
 
   for (const entry of artifacts) {
@@ -158,7 +170,8 @@ export function settle(run: AgentRun, state: AgentRun['state'], output: string) 
     }
     const outcome = status;
     if (current.status === 'paused') status = 'paused';
-    personalAgentDb.updateTaskReport(run.task, status, '', '', summary, Date.now());
+    personalAgentDb.cancelPendingInteractions(run.task);
+    personalAgentDb.updateTaskReport(run.task, status, summary, Date.now());
     if (['failed', 'interrupted'].includes(outcome)) recordTaskEvent(run, 'issue', summary);
     else afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
     personalAgentDb.insertMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);

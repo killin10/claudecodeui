@@ -6,6 +6,62 @@ import { personalAgentRunsDb } from './personal-agent-runs.db.js';
 import { personalAgentTasksDb } from './personal-agent-tasks.db.js';
 import { personalAgentWorkspaceDb } from './personal-agent-workspace.db.js';
 
+const AGENT_TASKS_TABLE_COLUMNS_SQL = `
+  id TEXT PRIMARY KEY,
+  owner INTEGER NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL,
+  requirement TEXT NOT NULL,
+  criteria TEXT NOT NULL,
+  approval INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'queued',
+  summary TEXT NOT NULL DEFAULT '',
+  updated INTEGER NOT NULL,
+  deletion INTEGER NOT NULL DEFAULT 0,
+  cwd TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT 'opencode',
+  permissionMode TEXT NOT NULL DEFAULT 'default',
+  effort TEXT NOT NULL DEFAULT '',
+  created_by_run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL
+`;
+
+const AGENT_TRIGGERS_TABLE_COLUMNS_SQL = `
+  id TEXT PRIMARY KEY,
+  owner INTEGER NOT NULL REFERENCES users(id),
+  task_id TEXT REFERENCES agent_tasks(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'cron' CHECK (kind IN ('cron', 'once', 'deadline', 'file_watch', 'heartbeat')),
+  cron TEXT,
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  spec_json TEXT NOT NULL DEFAULT '{}',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  next_fire_at INTEGER NOT NULL DEFAULT 0,
+  last_fired_at INTEGER,
+  last_succeeded_at INTEGER,
+  last_error TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+`;
+
+const AGENT_INTERACTIONS_TABLE_COLUMNS_SQL = `
+  id TEXT PRIMARY KEY,
+  owner INTEGER NOT NULL REFERENCES users(id),
+  task_id TEXT NOT NULL REFERENCES agent_tasks(id),
+  run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
+  timeline_entry_id INTEGER REFERENCES agent_timeline_entries(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL DEFAULT 'question' CHECK (kind IN ('question', 'action_approval', 'verify_action')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'answered', 'approved', 'rejected', 'expired', 'verified', 'cancelled')),
+  prompt TEXT NOT NULL,
+  target_account TEXT,
+  target_object TEXT,
+  payload_version INTEGER NOT NULL DEFAULT 1,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  resolution_json TEXT,
+  expires_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  resolved_at TEXT
+`;
+
 const AGENT_SESSIONS_TABLE_COLUMNS_SQL = `
   id TEXT PRIMARY KEY,
   owner INTEGER NOT NULL REFERENCES users(id),
@@ -32,6 +88,7 @@ const AGENT_RUNS_TABLE_COLUMNS_SQL = `
   kind TEXT NOT NULL DEFAULT 'task' CHECK (kind IN ('main', 'task', 'heartbeat')),
   revision INTEGER NOT NULL,
   agent_session_id TEXT NOT NULL REFERENCES agent_sessions(id),
+  trigger_id TEXT REFERENCES agent_triggers(id) ON DELETE SET NULL,
   state TEXT NOT NULL DEFAULT 'queued',
   session_id TEXT REFERENCES sessions(session_id) ON DELETE SET NULL,
   submission_id TEXT REFERENCES session_submissions(id) ON DELETE SET NULL,
@@ -60,6 +117,7 @@ const AGENT_TIMELINE_ENTRIES_TABLE_COLUMNS_SQL = `
   subject_task_id TEXT REFERENCES agent_tasks(id),
   run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
   report_key TEXT,
+  interaction_id TEXT REFERENCES agent_interactions(id) ON DELETE SET NULL,
   event_provider TEXT,
   event_model TEXT,
   files_reported INTEGER NOT NULL DEFAULT 0,
@@ -108,21 +166,13 @@ CREATE TABLE IF NOT EXISTS agent_assistants (
   identity TEXT NOT NULL,
   settings TEXT
 );
-CREATE TABLE IF NOT EXISTS agent_tasks (
-  id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL,
-  requirement TEXT NOT NULL, criteria TEXT NOT NULL, approval INTEGER NOT NULL,
-  model TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'queued',
-  summary TEXT NOT NULL DEFAULT '', question TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL,
-  deletion INTEGER NOT NULL DEFAULT 0, questionId TEXT NOT NULL DEFAULT '',
-  cwd TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT 'opencode',
-  permissionMode TEXT NOT NULL DEFAULT 'default', effort TEXT NOT NULL DEFAULT '',
-  trackingCron TEXT NOT NULL DEFAULT '', trackingZone TEXT NOT NULL DEFAULT '',
-  nextCheck INTEGER NOT NULL DEFAULT 0, created_by_run_id TEXT
-);
+CREATE TABLE IF NOT EXISTS agent_tasks (${AGENT_TASKS_TABLE_COLUMNS_SQL});
 CREATE INDEX IF NOT EXISTS agent_task_list ON agent_tasks(owner,updated DESC);
+CREATE TABLE IF NOT EXISTS agent_triggers (${AGENT_TRIGGERS_TABLE_COLUMNS_SQL});
 CREATE TABLE IF NOT EXISTS agent_sessions (${AGENT_SESSIONS_TABLE_COLUMNS_SQL});
 CREATE TABLE IF NOT EXISTS agent_runs (${AGENT_RUNS_TABLE_COLUMNS_SQL});
 CREATE TABLE IF NOT EXISTS agent_timeline_entries (${AGENT_TIMELINE_ENTRIES_TABLE_COLUMNS_SQL});
+CREATE TABLE IF NOT EXISTS agent_interactions (${AGENT_INTERACTIONS_TABLE_COLUMNS_SQL});
 CREATE TABLE IF NOT EXISTS agent_artifacts (${AGENT_ARTIFACTS_TABLE_COLUMNS_SQL});
 CREATE TABLE IF NOT EXISTS agent_output_files (${AGENT_OUTPUT_FILES_TABLE_COLUMNS_SQL});
 `;
@@ -141,8 +191,12 @@ BEGIN UPDATE sessions SET project_path = (
 ) WHERE session_id = NEW.session_id; END`;
 
 const AGENT_STOP_TRACKING_TRIGGER_SQL = `CREATE TRIGGER agent_stop_tracking AFTER UPDATE OF status ON agent_tasks
-WHEN NEW.trackingCron<>'' AND NEW.status IN ('stopping','stopped','completed')
-BEGIN UPDATE agent_tasks SET trackingCron='',trackingZone='',nextCheck=0 WHERE id=NEW.id; END`;
+WHEN NEW.status IN ('stopping', 'stopped', 'completed')
+BEGIN
+  UPDATE agent_triggers
+  SET enabled = 0, next_fire_at = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE task_id = NEW.id AND (enabled = 1 OR next_fire_at > 0);
+END`;
 
 const SQLITE_UUID_SQL = `
 lower(hex(randomblob(4))) || '-' ||
@@ -254,7 +308,7 @@ function migrateLegacyBindingsAndRuns(db: Database): void {
     db.exec(`CREATE TABLE agent_runs__new (${AGENT_RUNS_TABLE_COLUMNS_SQL})`);
     db.exec(`
       INSERT INTO agent_runs__new (
-        id, seq, owner, task_id, kind, revision, agent_session_id, state, session_id, submission_id,
+        id, seq, owner, task_id, kind, revision, agent_session_id, trigger_id, state, session_id, submission_id,
         provider, model, permission_mode, effort, input, error, capability, reported,
         tokens_used, cost_usd, created_at, started_at, finished_at
       )
@@ -266,6 +320,7 @@ function migrateLegacyBindingsAndRuns(db: Database): void {
         CASE WHEN r.task = '' THEN 'main' ELSE 'task' END,
         r.revision,
         r.binding,
+        NULL,
         r.state,
         CASE WHEN r.session <> '' AND EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = r.session) THEN r.session ELSE NULL END,
         CASE WHEN r.submission <> '' AND EXISTS (SELECT 1 FROM session_submissions sub WHERE sub.id = r.submission) THEN r.submission ELSE NULL END,
@@ -445,6 +500,126 @@ function migrateLegacyTimelineAndOutputs(db: Database): void {
   }
 }
 
+function hasLegacyTaskEmbeddedColumns(db: Database): boolean {
+  if (!tableExists(db, 'agent_tasks')) return false;
+  const cols = getColumnNames(db, 'agent_tasks');
+  return (
+    cols.includes('trackingCron')
+    || cols.includes('trackingZone')
+    || cols.includes('nextCheck')
+    || cols.includes('question')
+    || cols.includes('questionId')
+  );
+}
+
+function migrateLegacyTriggersAndInteractions(db: Database): void {
+  const runCols = getColumnNames(db, 'agent_runs');
+  if (!runCols.includes('trigger_id')) {
+    db.exec('ALTER TABLE agent_runs ADD COLUMN trigger_id TEXT REFERENCES agent_triggers(id) ON DELETE SET NULL');
+  }
+  const timelineCols = getColumnNames(db, 'agent_timeline_entries');
+  if (!timelineCols.includes('interaction_id')) {
+    db.exec('ALTER TABLE agent_timeline_entries ADD COLUMN interaction_id TEXT REFERENCES agent_interactions(id) ON DELETE SET NULL');
+  }
+
+  if (!hasLegacyTaskEmbeddedColumns(db)) return;
+
+  const taskCols = getColumnNames(db, 'agent_tasks');
+  const hasTracking = taskCols.includes('trackingCron');
+  const hasQuestion = taskCols.includes('question');
+  const hasQuestionId = taskCols.includes('questionId');
+  const deletionExpr = taskCols.includes('deletion') ? 't.deletion' : '0';
+  const cwdExpr = taskCols.includes('cwd') ? 't.cwd' : "''";
+  const providerExpr = taskCols.includes('provider') ? 't.provider' : "'opencode'";
+  const permExpr = taskCols.includes('permissionMode') ? 't.permissionMode' : "'default'";
+  const effortExpr = taskCols.includes('effort') ? 't.effort' : "''";
+  const createdByExpr = taskCols.includes('created_by_run_id')
+    ? 'CASE WHEN t.created_by_run_id IS NOT NULL AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = t.created_by_run_id) THEN t.created_by_run_id ELSE NULL END'
+    : 'NULL';
+
+  db.exec('DROP TRIGGER IF EXISTS agent_stop_tracking');
+
+  if (hasTracking) {
+    const zoneExpr = taskCols.includes('trackingZone')
+      ? "CASE WHEN t.trackingZone <> '' THEN t.trackingZone ELSE 'UTC' END"
+      : "'UTC'";
+    const nextCheckExpr = taskCols.includes('nextCheck') ? 't.nextCheck' : '0';
+    db.exec(`
+      INSERT INTO agent_triggers (id, owner, task_id, kind, cron, timezone, enabled, next_fire_at)
+      SELECT
+        ${SQLITE_UUID_SQL},
+        t.owner,
+        t.id,
+        'cron',
+        t.trackingCron,
+        ${zoneExpr},
+        CASE WHEN t.status IN ('stopping', 'stopped', 'completed') OR ${deletionExpr} <> 0 THEN 0 ELSE 1 END,
+        CASE WHEN t.status IN ('stopping', 'stopped', 'completed') OR ${deletionExpr} <> 0 THEN 0 ELSE ${nextCheckExpr} END
+      FROM agent_tasks t
+      WHERE t.trackingCron <> '';
+    `);
+  }
+
+  if (hasQuestion) {
+    const qIdExpr = hasQuestionId
+      ? `CASE WHEN t.questionId <> '' THEN t.questionId ELSE ${SQLITE_UUID_SQL} END`
+      : SQLITE_UUID_SQL;
+    const matchEntrySql = hasQuestionId
+      ? `(SELECT e.id FROM agent_timeline_entries e
+          WHERE e.owner = t.owner AND e.subject_task_id = t.id AND e.entry_kind = 'task_event' AND e.role = 'question'
+          ORDER BY (
+            CASE WHEN e.run_id IS NOT NULL AND e.report_key IS NOT NULL THEN e.run_id || ':' || e.report_key
+            ELSE COALESCE(e.run_id, e.report_key, '') END = t.questionId
+          ) DESC, e.id DESC LIMIT 1)`
+      : `(SELECT e.id FROM agent_timeline_entries e
+          WHERE e.owner = t.owner AND e.subject_task_id = t.id AND e.entry_kind = 'task_event' AND e.role = 'question'
+          ORDER BY e.id DESC LIMIT 1)`;
+    const matchRunSql = `(SELECT e.run_id FROM agent_timeline_entries e WHERE e.id = ${matchEntrySql})`;
+    db.exec(`
+      INSERT OR IGNORE INTO agent_interactions (
+        id, owner, task_id, run_id, timeline_entry_id, kind, status, prompt, resolved_at
+      )
+      SELECT
+        ${qIdExpr},
+        t.owner,
+        t.id,
+        ${matchRunSql},
+        ${matchEntrySql},
+        'question',
+        CASE WHEN t.status IN ('stopping', 'stopped', 'completed') OR ${deletionExpr} <> 0 THEN 'cancelled' ELSE 'pending' END,
+        t.question,
+        CASE WHEN t.status IN ('stopping', 'stopped', 'completed') OR ${deletionExpr} <> 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END
+      FROM agent_tasks t
+      WHERE t.question <> '';
+    `);
+    db.exec(`
+      UPDATE agent_timeline_entries
+      SET interaction_id = (
+        SELECT i.id FROM agent_interactions i
+        WHERE i.timeline_entry_id = agent_timeline_entries.id
+        ORDER BY i.rowid DESC LIMIT 1
+      )
+      WHERE interaction_id IS NULL
+        AND EXISTS (SELECT 1 FROM agent_interactions i WHERE i.timeline_entry_id = agent_timeline_entries.id);
+    `);
+  }
+
+  db.exec('DROP TABLE IF EXISTS agent_tasks__new');
+  db.exec(`CREATE TABLE agent_tasks__new (${AGENT_TASKS_TABLE_COLUMNS_SQL})`);
+  db.exec(`
+    INSERT INTO agent_tasks__new (
+      id, owner, title, requirement, criteria, approval, model, revision, status,
+      summary, updated, deletion, cwd, provider, permissionMode, effort, created_by_run_id
+    )
+    SELECT
+      t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model, t.revision, t.status,
+      t.summary, t.updated, ${deletionExpr}, ${cwdExpr}, ${providerExpr}, ${permExpr}, ${effortExpr}, ${createdByExpr}
+    FROM agent_tasks t;
+  `);
+  db.exec('DROP TABLE agent_tasks');
+  db.exec('ALTER TABLE agent_tasks__new RENAME TO agent_tasks');
+}
+
 /** Initialize Personal Agent schema and apply idempotent upgrades for pre-existing databases. */
 export function initializePersonalAgent(db: Database) {
   const needsTableRebuild =
@@ -452,6 +627,7 @@ export function initializePersonalAgent(db: Database) {
     || tableExists(db, 'agent_workspaces')
     || tableExists(db, 'agent_settings')
     || tableExists(db, 'agent_messages')
+    || hasLegacyTaskEmbeddedColumns(db)
     || (tableExists(db, 'agent_runs') && getColumnNames(db, 'agent_runs').includes('binding'))
     || (tableExists(db, 'agent_artifacts') && getColumnNames(db, 'agent_artifacts').includes('task'))
     || (tableExists(db, 'agent_output_files') && getColumnNames(db, 'agent_output_files').includes('task'));
@@ -463,47 +639,10 @@ export function initializePersonalAgent(db: Database) {
     db.transaction(() => {
       db.exec(PERSONAL_AGENT_SCHEMA);
 
-      const taskColumns = getColumnNames(db, 'agent_tasks');
-      if (!taskColumns.includes('deletion')) {
-        db.exec('ALTER TABLE agent_tasks ADD COLUMN deletion INTEGER NOT NULL DEFAULT 0');
-      }
-      const addedQuestionId = !taskColumns.includes('questionId');
-      if (addedQuestionId) {
-        db.exec(`ALTER TABLE agent_tasks ADD COLUMN questionId TEXT NOT NULL DEFAULT '';
-          UPDATE agent_tasks SET questionId=lower(hex(randomblob(16))) WHERE question<>'';`);
-      }
-      if (!taskColumns.includes('cwd')) {
-        db.exec("ALTER TABLE agent_tasks ADD COLUMN cwd TEXT NOT NULL DEFAULT ''");
-      }
-      if (!taskColumns.includes('provider')) {
-        db.exec("ALTER TABLE agent_tasks ADD COLUMN provider TEXT NOT NULL DEFAULT 'opencode'");
-      }
-      if (!taskColumns.includes('permissionMode')) {
-        db.exec("ALTER TABLE agent_tasks ADD COLUMN permissionMode TEXT NOT NULL DEFAULT 'default'");
-      }
-      if (!taskColumns.includes('effort')) {
-        db.exec("ALTER TABLE agent_tasks ADD COLUMN effort TEXT NOT NULL DEFAULT ''");
-      }
-      if (!taskColumns.includes('trackingCron')) {
-        db.exec(`ALTER TABLE agent_tasks ADD COLUMN trackingCron TEXT NOT NULL DEFAULT '';
-          ALTER TABLE agent_tasks ADD COLUMN trackingZone TEXT NOT NULL DEFAULT '';
-          ALTER TABLE agent_tasks ADD COLUMN nextCheck INTEGER NOT NULL DEFAULT 0;`);
-      }
-      if (!taskColumns.includes('created_by_run_id')) {
-        db.exec('ALTER TABLE agent_tasks ADD COLUMN created_by_run_id TEXT');
-      }
-
       migrateLegacyAssistantProfiles(db);
       migrateLegacyBindingsAndRuns(db);
       migrateLegacyTimelineAndOutputs(db);
-
-      if (addedQuestionId) {
-        db.exec(`
-          INSERT INTO agent_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, report_key, event_time)
-          SELECT owner, NULL, 'task_event', 'question', question, id, questionId, updated
-          FROM agent_tasks WHERE question <> '';
-        `);
-      }
+      migrateLegacyTriggersAndInteractions(db);
 
       // Remove legacy per-row snapshot triggers from earlier installs.
       for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
@@ -513,12 +652,20 @@ export function initializePersonalAgent(db: Database) {
       }
       db.exec('DROP TABLE IF EXISTS agent_task_resources; DROP TABLE IF EXISTS agent_resources;');
 
-      // Indexes for agent_sessions, agent_runs, agent_timeline_entries, agent_tasks, artifacts, and output files.
+      // Indexes for Personal Agent tables.
       db.exec('DROP INDEX IF EXISTS agent_runs_by_task');
       db.exec('DROP INDEX IF EXISTS idx_agent_runs_binding');
       db.exec('DROP INDEX IF EXISTS agent_conversation');
       db.exec('DROP INDEX IF EXISTS agent_task_events');
-      db.exec('CREATE INDEX IF NOT EXISTS agent_due_checks ON agent_tasks(nextCheck) WHERE nextCheck>0');
+      db.exec('DROP INDEX IF EXISTS agent_due_checks');
+      db.exec('CREATE INDEX IF NOT EXISTS agent_task_list ON agent_tasks(owner, updated DESC)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_triggers_due ON agent_triggers(next_fire_at) WHERE enabled = 1 AND next_fire_at > 0');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_triggers_task ON agent_triggers(task_id) WHERE task_id IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_triggers_owner ON agent_triggers(owner, enabled)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_interactions_task_status ON agent_interactions(task_id, status, created_at DESC)');
+      db.exec("CREATE INDEX IF NOT EXISTS idx_agent_interactions_owner_pending ON agent_interactions(owner, created_at DESC) WHERE status = 'pending'");
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_interactions_run ON agent_interactions(run_id) WHERE run_id IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_interactions_entry ON agent_interactions(timeline_entry_id) WHERE timeline_entry_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_sessions_session ON agent_sessions(session_id) WHERE session_id IS NOT NULL');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_sessions_report_token ON agent_sessions(report_token) WHERE report_token IS NOT NULL');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_sessions_current_main ON agent_sessions(owner) WHERE task_id IS NULL AND is_current = 1');
@@ -527,12 +674,14 @@ export function initializePersonalAgent(db: Database) {
       db.exec('CREATE INDEX IF NOT EXISTS agent_work ON agent_runs(state, seq)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_task ON agent_runs(task_id, seq DESC)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_agent_session ON agent_runs(agent_session_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_trigger ON agent_runs(trigger_id) WHERE trigger_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_session ON agent_runs(session_id) WHERE session_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_submission ON agent_runs(submission_id) WHERE submission_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_timeline_stream ON agent_timeline_entries(owner, stream_task_id, id)');
       db.exec("CREATE INDEX IF NOT EXISTS idx_agent_timeline_events ON agent_timeline_entries(owner, id) WHERE entry_kind = 'task_event'");
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_timeline_subject ON agent_timeline_entries(owner, subject_task_id, id DESC) WHERE subject_task_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_timeline_run ON agent_timeline_entries(run_id) WHERE run_id IS NOT NULL');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_timeline_interaction ON agent_timeline_entries(interaction_id) WHERE interaction_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_artifacts_run ON agent_artifacts(run_id) WHERE run_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_artifacts_entry ON agent_artifacts(timeline_entry_id) WHERE timeline_entry_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_output_files_task ON agent_output_files(task_id, id DESC)');

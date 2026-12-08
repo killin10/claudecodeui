@@ -228,17 +228,18 @@ export const personalAgentRunsDb = {
     provider: string;
     effort: string;
     permissionMode: string;
+    triggerId?: string | null;
   }) {
     const taskId = toNullableId(input.task);
     const kind = taskId ? 'task' : 'main';
     getConnection()
       .prepare(
         `INSERT INTO agent_runs (
-           id, seq, owner, task_id, kind, revision, agent_session_id, provider, model,
+           id, seq, owner, task_id, kind, revision, agent_session_id, trigger_id, provider, model,
            permission_mode, effort, input, created_at
          ) VALUES (
            ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_runs),
-           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          )`,
       )
       .run(
@@ -248,6 +249,7 @@ export const personalAgentRunsDb = {
         kind,
         input.revision,
         input.binding,
+        toNullableId(input.triggerId),
         input.provider,
         input.model,
         input.permissionMode,

@@ -93,10 +93,20 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     assert.ok(names.has('idx_schedule_runs_session'));
     assert.ok(names.has('agent_assistants'));
     assert.ok(names.has('agent_sessions'));
+    assert.ok(names.has('agent_triggers'));
+    assert.ok(names.has('agent_interactions'));
     assert.ok(names.has('agent_timeline_entries'));
+    assert.ok(names.has('idx_agent_triggers_due'));
+    assert.ok(names.has('idx_agent_triggers_task'));
+    assert.ok(names.has('idx_agent_triggers_owner'));
+    assert.ok(names.has('idx_agent_interactions_task_status'));
+    assert.ok(names.has('idx_agent_interactions_owner_pending'));
+    assert.ok(names.has('idx_agent_interactions_run'));
+    assert.ok(names.has('idx_agent_interactions_entry'));
     assert.ok(names.has('idx_agent_sessions_current_main'));
     assert.ok(names.has('idx_agent_sessions_current_task'));
     assert.ok(names.has('idx_agent_runs_agent_session'));
+    assert.ok(names.has('idx_agent_runs_trigger'));
     assert.ok(names.has('idx_agent_runs_task'));
     assert.ok(names.has('idx_agent_runs_session'));
     assert.ok(names.has('idx_agent_runs_submission'));
@@ -104,18 +114,21 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     assert.ok(names.has('idx_agent_timeline_events'));
     assert.ok(names.has('idx_agent_timeline_subject'));
     assert.ok(names.has('idx_agent_timeline_run'));
+    assert.ok(names.has('idx_agent_timeline_interaction'));
     assert.ok(names.has('idx_agent_artifacts_run'));
     assert.ok(names.has('idx_agent_artifacts_entry'));
     assert.ok(names.has('idx_agent_output_files_task'));
     assert.ok(names.has('idx_agent_output_files_run'));
     assert.ok(names.has('idx_agent_output_files_entry'));
     assert.ok(names.has('agent_session_directory'));
+    assert.ok(names.has('agent_stop_tracking'));
     assert.ok(!names.has('agent_workspaces'));
     assert.ok(!names.has('agent_settings'));
     assert.ok(!names.has('agent_bindings'));
     assert.ok(!names.has('agent_messages'));
     assert.ok(!names.has('agent_conversation'));
     assert.ok(!names.has('agent_task_events'));
+    assert.ok(!names.has('agent_due_checks'));
     assert.ok(!names.has('idx_agent_runs_binding'));
     assert.ok(!names.has('session_control_receipts'));
     assert.ok(!names.has('session_control_delete_receipts'));
@@ -412,6 +425,14 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
     );
 
     // agent_tasks.created_by_run_id tracks originating run independently of receipt pruning.
+    db.prepare(
+      `INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id, cwd)
+       VALUES ('b-origin', ?, NULL, 'm', '/tmp/b-origin', NULL, '')`,
+    ).run(owner);
+    db.prepare(
+      `INSERT INTO agent_runs(id, seq, owner, kind, task_id, revision, agent_session_id, state, model, input)
+       VALUES ('run-origin-1', 1, ?, 'main', NULL, 1, 'b-origin', 'active', 'm', '{}')`,
+    ).run(owner);
     personalAgentDb.insertTask({
       id: 'task-origin',
       owner,
@@ -433,9 +454,10 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
     // agent_session_directory does not crash when agent_sessions.cwd is absent from projects,
     // and enforces the bound cwd once that project exists.
     projectsDb.createProjectPath('/workspace/other');
+    db.prepare('UPDATE agent_sessions SET is_current = 0 WHERE id = ?').run('b-origin');
     db.prepare(
-      `INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id, cwd)
-       VALUES ('b-missing', ?, NULL, 'm', '/tmp/b-missing', 'sched-mig', '/workspace/not-in-projects')`,
+      `INSERT INTO agent_sessions(id, owner, task_id, generation, is_current, model, directory, session_id, cwd)
+       VALUES ('b-missing', ?, NULL, 2, 1, 'm', '/tmp/b-missing', 'sched-mig', '/workspace/not-in-projects')`,
     ).run(owner);
     assert.doesNotThrow(() => {
       db.prepare("UPDATE sessions SET project_path = '/workspace/other' WHERE session_id = 'sched-mig'").run();
@@ -768,6 +790,104 @@ test('initializeDatabase migrates legacy agent_messages and colon-encoded artifa
       { task_id: 'tl-live', run_id: 'tl-run-1', report_key: 'rep-live', timeline_entry_id: 12, path: '/tmp/a.md', change: 'created' },
       { task_id: 'tl-deleted', run_id: null, report_key: 'rep-del', timeline_entry_id: 13, path: '/tmp/b.md', change: 'modified' },
     ]);
+
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
+  });
+});
+
+test('initializeDatabase migrates embedded agent_tasks tracking and question columns into agent_triggers and agent_interactions', async () => {
+  await withIsolatedDatabase(async () => {
+    const db = getConnection();
+    const owner = Number(userDb.createUser('legacy-ti-user', 'hash').id);
+
+    db.pragma('foreign_keys = OFF');
+    db.exec(`
+      DROP TRIGGER IF EXISTS agent_stop_tracking;
+      DROP TABLE IF EXISTS agent_interactions;
+      DROP TABLE IF EXISTS agent_triggers;
+      DROP TABLE IF EXISTS agent_tasks;
+
+      CREATE TABLE agent_tasks (
+        id TEXT PRIMARY KEY,
+        owner INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        requirement TEXT NOT NULL,
+        criteria TEXT NOT NULL,
+        approval INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'queued',
+        summary TEXT NOT NULL DEFAULT '',
+        question TEXT NOT NULL DEFAULT '',
+        updated INTEGER NOT NULL,
+        deletion INTEGER NOT NULL DEFAULT 0,
+        questionId TEXT NOT NULL DEFAULT '',
+        cwd TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL DEFAULT 'opencode',
+        permissionMode TEXT NOT NULL DEFAULT 'default',
+        effort TEXT NOT NULL DEFAULT '',
+        trackingCron TEXT NOT NULL DEFAULT '',
+        trackingZone TEXT NOT NULL DEFAULT '',
+        nextCheck INTEGER NOT NULL DEFAULT 0,
+        created_by_run_id TEXT
+      );
+    `);
+    db.prepare(
+      `INSERT INTO agent_tasks(id, owner, title, requirement, criteria, approval, model, status, question, questionId, updated, trackingCron, trackingZone, nextCheck)
+       VALUES
+         ('t-cron', ?, 'Cron Task', 'r', 'c', 0, 'm1', 'running', '', '', 1700000000000, '0 9 * * *', 'Asia/Shanghai', 1800000000000),
+         ('t-ask', ?, 'Ask Task', 'r', 'c', 1, 'm1', 'waiting', 'Approve draft?', 'legacy-q-1', 1700000000000, '', '', 0)`,
+    ).run(owner, owner);
+    db.prepare(
+      `INSERT INTO agent_timeline_entries(id, owner, stream_task_id, entry_kind, role, body, subject_task_id, report_key, event_time)
+       VALUES (501, ?, NULL, 'task_event', 'question', 'Approve draft?', 't-ask', 'legacy-q-1', 1700000000000)`,
+    ).run(owner);
+    db.pragma('foreign_keys = ON');
+
+    await initializeDatabase();
+    await initializeDatabase();
+
+    const taskCols = (db.pragma('table_info(agent_tasks)') as Array<{ name: string }>).map((c) => c.name);
+    assert.ok(!taskCols.includes('trackingCron'));
+    assert.ok(!taskCols.includes('trackingZone'));
+    assert.ok(!taskCols.includes('nextCheck'));
+    assert.ok(!taskCols.includes('question'));
+    assert.ok(!taskCols.includes('questionId'));
+
+    const triggers = db
+      .prepare('SELECT task_id, kind, cron, timezone, enabled, next_fire_at FROM agent_triggers WHERE owner = ?')
+      .all(owner);
+    assert.deepEqual(triggers, [
+      { task_id: 't-cron', kind: 'cron', cron: '0 9 * * *', timezone: 'Asia/Shanghai', enabled: 1, next_fire_at: 1800000000000 },
+    ]);
+
+    const interactions = db
+      .prepare('SELECT id, task_id, timeline_entry_id, kind, status, prompt FROM agent_interactions WHERE owner = ?')
+      .all(owner);
+    assert.deepEqual(interactions, [
+      { id: 'legacy-q-1', task_id: 't-ask', timeline_entry_id: 501, kind: 'question', status: 'pending', prompt: 'Approve draft?' },
+    ]);
+
+    const linkedEntry = db
+      .prepare('SELECT interaction_id FROM agent_timeline_entries WHERE id = 501')
+      .get() as { interaction_id: string | null };
+    assert.equal(linkedEntry.interaction_id, 'legacy-q-1');
+
+    // DTO projection keeps full compatibility.
+    const cronTask = personalAgentDb.getTask(owner, 't-cron');
+    assert.equal(cronTask?.trackingCron, '0 9 * * *');
+    assert.equal(cronTask?.trackingZone, 'Asia/Shanghai');
+    assert.equal(cronTask?.nextCheck, 1800000000000);
+    const askTask = personalAgentDb.getTask(owner, 't-ask');
+    assert.equal(askTask?.question, 'Approve draft?');
+    assert.equal(askTask?.questionId, 'legacy-q-1');
+
+    // Stopping a task disables its trigger via agent_stop_tracking trigger.
+    db.prepare("UPDATE agent_tasks SET status = 'stopped' WHERE id = 't-cron'").run();
+    const disabledTrigger = db
+      .prepare("SELECT enabled, next_fire_at FROM agent_triggers WHERE task_id = 't-cron'")
+      .get() as { enabled: number; next_fire_at: number };
+    assert.deepEqual(disabledTrigger, { enabled: 0, next_fire_at: 0 });
 
     assert.deepEqual(db.pragma('foreign_key_check'), []);
   });
