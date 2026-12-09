@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { AssistantPage } from '@/modules/personal-agent/AssistantPage';
+import { AssistantHeaderChip, AssistantSidebarCard } from '@/modules/personal-agent/AssistantSidebarCard';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
 import { TaskDetailView } from '@/modules/personal-agent/TaskDetailView';
 import {
@@ -14,10 +15,11 @@ import {
   formatAssistantTaskReplyPrefix,
   replaceAssistantTaskReplyPrefix,
 } from '@/modules/personal-agent/AssistantTaskEventCard';
+import { deriveAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
 import { useAssistantSession } from '@/modules/personal-agent/hooks/useAssistantSession';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import type { ChatHostExtension } from '@/shared/types';
-import type { AgentTaskEvent } from '@shared/personal-agent';
+import type { AgentTask, AgentTaskEvent } from '@shared/personal-agent';
 
 const personalAgentApi = vi.hoisted(() => ({
   workspace: vi.fn(),
@@ -25,6 +27,7 @@ const personalAgentApi = vi.hoisted(() => ({
   moveWorkspace: vi.fn(),
   settings: vi.fn(),
   saveSettings: vi.fn(),
+  tasks: vi.fn(),
   taskCommand: vi.fn(),
   models: vi.fn(),
   openSession: vi.fn(),
@@ -97,6 +100,7 @@ describe('personal-agent UI', () => {
     personalAgentApi.moveWorkspace.mockReset();
     personalAgentApi.settings.mockReset();
     personalAgentApi.saveSettings.mockReset();
+    personalAgentApi.tasks.mockReset();
     personalAgentApi.models.mockReset();
     personalAgentApi.openSession.mockReset();
     personalAgentApi.events.mockReset();
@@ -525,5 +529,104 @@ describe('personal-agent UI', () => {
     await waitFor(() => assert.ok(result.current.error.length > 0));
     assert.equal(result.current.ready, false);
     assert.equal(result.current.id, '');
+  });
+
+  it('deriveAssistantOverview prioritizes paused, attention, active, and upcoming schedule states', () => {
+    const baseTask: AgentTask = {
+      id: 't1',
+      title: 'Weekly Digest',
+      requirement: 'req',
+      criteria: 'done',
+      approval: 0,
+      revision: 1,
+      status: 'running',
+      summary: '',
+      question: '',
+      questionId: '',
+      updated: 1000,
+      cwd: '/tmp',
+      provider: 'opencode',
+      model: 'm1',
+      effort: '',
+      permissionMode: 'default',
+    };
+
+    const idle = deriveAssistantOverview([], { paused: false }, 5000);
+    assert.equal(idle.visualState, 'idle');
+    assert.equal(idle.attentionCount, 0);
+
+    const activeWithNext = deriveAssistantOverview(
+      [{ ...baseTask, nextCheck: 10_000 }],
+      { paused: false },
+      5000,
+    );
+    assert.equal(activeWithNext.visualState, 'active');
+    assert.equal(activeWithNext.activeCount, 1);
+    assert.deepEqual(activeWithNext.nextTrigger, { at: 10_000, title: 'Weekly Digest' });
+
+    const attention = deriveAssistantOverview(
+      [
+        { ...baseTask, id: 't1', status: 'running' },
+        { ...baseTask, id: 't2', title: 'Approve Release', status: 'running', question: 'Ship now?', updated: 2000 },
+      ],
+      { paused: false },
+      5000,
+    );
+    assert.equal(attention.visualState, 'attention');
+    assert.equal(attention.attentionCount, 1);
+    assert.equal(attention.activeCount, 1);
+    assert.equal(attention.latestAttentionTitle, 'Approve Release');
+
+    const paused = deriveAssistantOverview(
+      [{ ...baseTask, id: 't2', title: 'Approve Release', status: 'waiting' }],
+      { paused: true },
+      5000,
+    );
+    assert.equal(paused.visualState, 'paused');
+    assert.equal(paused.paused, true);
+  });
+
+  it('AssistantSidebarCard, AssistantHeaderChip, and AssistantPage reflect live attention and paused banners', async () => {
+    personalAgentApi.tasks.mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          {
+            id: 't-ask',
+            title: 'Approve Release',
+            requirement: 'req',
+            criteria: 'done',
+            approval: 0,
+            revision: 1,
+            status: 'waiting',
+            summary: '',
+            question: 'Ship now?',
+            questionId: 'q1',
+            updated: 2000,
+            cwd: '/tmp',
+            provider: 'opencode',
+            model: 'm1',
+            effort: '',
+            permissionMode: 'default',
+          },
+        ]),
+      ),
+    );
+    personalAgentApi.settings.mockResolvedValue(new Response(JSON.stringify({ paused: true })));
+
+    const { findByText, getAllByRole } = render(
+      <MemoryRouter initialEntries={['/assistant']}>
+        <AssistantSidebarCard />
+        <AssistantSidebarCard variant="collapsed" />
+        <AssistantHeaderChip />
+        <AssistantPage>
+          <div>chat-body</div>
+        </AssistantPage>
+      </MemoryRouter>,
+    );
+
+    await findByText('pausedBanner');
+    await findByText('pausedSubtitle');
+    assert.ok(getAllByRole('link').some((link) => link.getAttribute('href') === '/assistant'));
+    assert.ok(getAllByRole('link').some((link) => link.getAttribute('href') === '/assistant/settings'));
   });
 });

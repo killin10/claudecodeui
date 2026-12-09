@@ -1,3 +1,4 @@
+import { Activity, AlertTriangle, CheckCircle2, CircleHelp, FileText } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router-dom';
@@ -8,9 +9,48 @@ import {
   assistantTaskLink,
 } from '@/modules/personal-agent/utils/assistantNavigation';
 import { copyTextToClipboard } from '@/shared/utils';
-import type { AgentTaskEvent } from '@shared/personal-agent';
+import type { AgentTaskEvent, AgentTaskEventKind } from '@shared/personal-agent';
 
 const ASSISTANT_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/assistant#assistant-event-\d+\)\s*/;
+
+type EventVisualStyle = {
+  icon: typeof CheckCircle2;
+  labelKey: string;
+  card: string;
+  badge: string;
+  replyButton: string;
+};
+
+const EVENT_STYLES: Record<AgentTaskEventKind, EventVisualStyle> = {
+  question: {
+    icon: CircleHelp,
+    labelKey: 'assistant:eventQuestion',
+    card: 'border-amber-500/35 bg-amber-500/[0.06] dark:border-amber-400/30 dark:bg-amber-400/[0.06]',
+    badge: 'bg-amber-500/15 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200',
+    replyButton: 'rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-amber-700 dark:bg-amber-500 dark:text-zinc-950 dark:hover:bg-amber-400',
+  },
+  delivery: {
+    icon: CheckCircle2,
+    labelKey: 'assistant:eventDelivery',
+    card: 'border-emerald-500/30 bg-emerald-500/[0.05] dark:border-emerald-400/25 dark:bg-emerald-400/[0.05]',
+    badge: 'bg-emerald-500/15 text-emerald-800 dark:bg-emerald-400/20 dark:text-emerald-200',
+    replyButton: 'rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent',
+  },
+  issue: {
+    icon: AlertTriangle,
+    labelKey: 'assistant:eventIssue',
+    card: 'border-destructive/35 bg-destructive/[0.05]',
+    badge: 'bg-destructive/15 text-destructive',
+    replyButton: 'rounded-lg border border-destructive/30 bg-background/80 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10',
+  },
+  progress: {
+    icon: Activity,
+    labelKey: 'assistant:eventProgress',
+    card: 'border-border/70 bg-muted/35',
+    badge: 'bg-muted text-muted-foreground',
+    replyButton: 'text-xs text-primary hover:underline',
+  },
+};
 
 /** Builds the markdown reference prefix inserted when replying to an assistant task event. Used by `AssistantPage`. */
 export function formatAssistantTaskReplyPrefix(id: number, title: string): string {
@@ -43,6 +83,8 @@ export function AssistantTaskEventCard({
   const location = useLocation();
   const cardRef = useRef<HTMLDivElement>(null);
   const anchorHash = assistantEventHash(event.id);
+  const style = EVENT_STYLES[event.kind] ?? EVENT_STYLES.progress;
+  const KindIcon = style.icon;
 
   useEffect(() => {
     if (location.hash !== anchorHash) return;
@@ -50,61 +92,95 @@ export function AssistantTaskEventCard({
   }, [location.hash, location.key, anchorHash]);
 
   return (
-    <div ref={cardRef} className="space-y-2 border-s-2 border-primary/40 ps-3 text-sm">
-      {event.deleted ? (
-        <span className="font-medium text-muted-foreground">
-          {event.title} · {t('assistant:deletedTask')}
+    <div ref={cardRef} className={`space-y-2.5 rounded-xl border px-3.5 py-3 text-sm transition-colors ${style.card}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${style.badge}`}>
+          <KindIcon aria-hidden="true" className="h-3 w-3" />
+          {t(style.labelKey)}
         </span>
-      ) : (
-        <Link to={assistantTaskLink(event.task)} className="font-medium text-muted-foreground hover:underline">
-          {event.title}
-        </Link>
-      )}
-      <p className="whitespace-pre-wrap break-words">{event.body}</p>
-      {event.artifacts.map((artifact) => (
-        <div key={artifact.id}>
-          {artifact.path && onFileOpen ? (
-            <button
-              type="button"
-              className="text-start text-primary underline"
-              onClick={() => onFileOpen(artifact.path!)}
-            >
-              {artifact.title}
-              <code className="block break-all text-xs">{artifact.path}</code>
-            </button>
-          ) : (
-            !event.deleted && (
-              <Link to={assistantTaskLink(event.task, artifact.id)}>{artifact.title}</Link>
-            )
-          )}
+        {event.deleted ? (
+          <span className="font-medium text-muted-foreground">
+            {event.title} · {t('assistant:deletedTask')}
+          </span>
+        ) : (
+          <Link to={assistantTaskLink(event.task)} className="font-medium text-foreground hover:underline">
+            {event.title}
+          </Link>
+        )}
+      </div>
+      <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground/95">{event.body}</p>
+      {event.artifacts.length > 0 && (
+        <div className="space-y-1.5">
+          {event.artifacts.map((artifact) => (
+            <div key={artifact.id} className="rounded-lg border border-border/60 bg-background/70 px-2.5 py-1.5">
+              {artifact.path && onFileOpen ? (
+                <button
+                  type="button"
+                  className="flex w-full items-start gap-2 text-start text-primary hover:underline"
+                  onClick={() => onFileOpen(artifact.path!)}
+                >
+                  <FileText aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">{artifact.title}</span>
+                    <code className="block break-all text-xs text-muted-foreground">{artifact.path}</code>
+                  </span>
+                </button>
+              ) : (
+                !event.deleted && (
+                  <Link
+                    to={assistantTaskLink(event.task, artifact.id)}
+                    className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                  >
+                    <FileText aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    {artifact.title}
+                  </Link>
+                )
+              )}
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       {Boolean(event.filesReported) && !event.files?.length && !event.artifacts.length && (
         <span className="text-xs text-muted-foreground">{t('assistant:noDeliveredFiles')}</span>
       )}
-      {event.files?.map((file) => (
-        <div key={file.path} className="flex flex-wrap items-center gap-2">
-          <span>{t('assistant:' + file.change)}</span>
+      {event.files && event.files.length > 0 && (
+        <div className="space-y-1">
+          {event.files.map((file) => (
+            <div
+              key={file.path}
+              className="flex flex-wrap items-center gap-2 rounded-lg border border-border/50 bg-background/60 px-2.5 py-1 text-xs"
+            >
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {t('assistant:' + file.change)}
+              </span>
+              <button
+                type="button"
+                className="min-w-0 flex-1 break-all text-start text-primary underline"
+                onClick={() => onFileOpen?.(file.path)}
+              >
+                {file.path}
+              </button>
+              <button
+                type="button"
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+                onClick={() => void copyTextToClipboard(file.path)}
+              >
+                {t('common:fileOperations.copyPath')}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {!event.deleted && (
+        <div className="pt-0.5">
           <button
             type="button"
-            className="break-all text-start text-primary underline"
-            onClick={() => onFileOpen?.(file.path)}
+            className={`transition-colors ${style.replyButton}`}
+            onClick={() => onReply(event.id, event.title)}
           >
-            {file.path}
-          </button>
-          <button type="button" onClick={() => void copyTextToClipboard(file.path)}>
-            {t('common:fileOperations.copyPath')}
+            {t('assistant:reply')}
           </button>
         </div>
-      ))}
-      {!event.deleted && (
-        <button
-          type="button"
-          className="text-xs text-primary hover:underline"
-          onClick={() => onReply(event.id, event.title)}
-        >
-          {t('assistant:reply')}
-        </button>
       )}
     </div>
   );

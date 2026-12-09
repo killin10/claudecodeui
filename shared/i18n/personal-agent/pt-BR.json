@@ -121,5 +121,20 @@
   "modified": "Modificado",
   "noDeliveredFiles": "Nenhum arquivo entregue",
   "controlHint": "A execução atual pode terminar. Concluir manualmente fecha a tarefa sem gerar outro resultado.",
-  "nextCheck": "Próxima verificação"
+  "nextCheck": "Próxima verificação",
+  "ready": "Ready",
+  "standbySubtitle": "Personal AI · Ready",
+  "pausedSubtitle": "Paused · Background runs off",
+  "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",
+  "manageSettings": "Open settings",
+  "waitingSubtitle": "Reply needed · {{title}}",
+  "activeSubtitle": "Working on {{count}} task(s)…",
+  "nextReminderSubtitle": "Next {{time}} · {{title}}",
+  "statusActive": "{{count}} active",
+  "statusAttention": "{{count}} waiting",
+  "statusScheduled": "{{count}} scheduled",
+  "eventQuestion": "Needs your reply",
+  "eventDelivery": "Delivered",
+  "eventIssue": "Attention",
+  "eventProgress": "Update"
 }

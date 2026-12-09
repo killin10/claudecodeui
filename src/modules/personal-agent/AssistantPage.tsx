@@ -2,17 +2,19 @@ import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
-import { Bot, CircleAlert, ListChecks, MessageCircle, Settings2 } from 'lucide-react';
+import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, Sparkles } from 'lucide-react';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
+import { AssistantAvatar } from '@/modules/personal-agent/AssistantAvatar';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
 import {
   AssistantTaskEventCard,
   replaceAssistantTaskReplyPrefix,
 } from '@/modules/personal-agent/AssistantTaskEventCard';
 import { AssistantTasksView } from '@/modules/personal-agent/AssistantTasksView';
+import { useAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
 import { useTaskEvents } from '@/modules/personal-agent/hooks/useTaskEvents';
 import {
   ASSISTANT_CONVERSATION_PATH,
@@ -121,6 +123,7 @@ export function AssistantPage({
   const location = useLocation();
   const navigate = useNavigate();
   const { openFileInEditor } = usePaletteOps();
+  const overview = useAssistantOverview();
   const main = Boolean(useMatch(ASSISTANT_CONVERSATION_PATH));
   const settings = Boolean(useMatch('/assistant/settings'));
   const ready = sessionState
@@ -133,35 +136,124 @@ export function AssistantPage({
     openFileInEditor(outputPath);
     navigate(ASSISTANT_CONVERSATION_PATH, { replace: true, state: null });
   }, [main, navigate, openFileInEditor, outputPath, ready]);
+
+  const statusChips: Array<{ key: string; label: string; tone: string }> = [];
+  if (overview.paused) {
+    statusChips.push({
+      key: 'paused',
+      label: t('paused'),
+      tone: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    });
+  } else {
+    if (overview.attentionCount > 0) {
+      statusChips.push({
+        key: 'attention',
+        label: t('statusAttention', { count: overview.attentionCount }),
+        tone: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+      });
+    }
+    if (overview.activeCount > 0) {
+      statusChips.push({
+        key: 'active',
+        label: t('statusActive', { count: overview.activeCount }),
+        tone: 'border-primary/25 bg-primary/10 text-primary',
+      });
+    }
+    if (overview.scheduledCount > 0) {
+      statusChips.push({
+        key: 'scheduled',
+        label: t('statusScheduled', { count: overview.scheduledCount }),
+        tone: 'border-border/70 bg-muted/60 text-muted-foreground',
+      });
+    }
+  }
+
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className="pwa-header-safe flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/95 px-3 py-1.5 backdrop-blur-sm sm:px-4 sm:py-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="pwa-header-safe flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-gradient-to-r from-primary/[0.05] via-background to-background px-3 py-2 backdrop-blur-sm sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
           {mobileMenu}
-          <Bot aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <h1 title={t('title')} className="truncate text-sm font-medium">{t('title')}</h1>
+          <AssistantAvatar state={overview.visualState} size="sm" />
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 title={t('title')} className="truncate text-sm font-semibold tracking-tight text-foreground">
+              {t('title')}
+            </h1>
+            {statusChips.length > 0 ? (
+              <div className="hidden items-center gap-1.5 sm:flex">
+                {statusChips.map((chip) => (
+                  <span
+                    key={chip.key}
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none ${chip.tone}`}
+                  >
+                    {chip.label}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <span className="hidden text-xs text-muted-foreground sm:inline">{t('ready')}</span>
+            )}
+          </div>
         </div>
-        <nav aria-label={t('title')} className="flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto sm:gap-1">
+        <nav
+          aria-label={t('title')}
+          className="flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/45 p-0.5"
+        >
           {([
             ['/assistant', t('conversation'), MessageCircle],
             ['/assistant/tasks', t('common:tabs.tasks'), ListChecks],
             ['/assistant/settings', t('common:navigation.settings'), Settings2],
-          ] as const).map(([url, label, Icon]) => (
-            <NavLink
-              end={url === '/assistant'}
-              key={url}
-              to={url}
-              className={({ isActive }) =>
-                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-sm focus-visible:outline-offset-[-2px] sm:px-3 ' +
-                (isActive ? 'bg-muted font-semibold' : 'text-muted-foreground hover:bg-accent hover:text-foreground')
-              }
-            >
-              <Icon aria-hidden="true" size={15} className="hidden sm:block" />
-              {label}
-            </NavLink>
-          ))}
+          ] as const).map(([url, label, Icon]) => {
+            const taskBadgeCount =
+              url === '/assistant/tasks'
+                ? overview.attentionCount > 0
+                  ? overview.attentionCount
+                  : overview.activeCount
+                : 0;
+            const taskBadgeIsAttention = url === '/assistant/tasks' && overview.attentionCount > 0;
+            return (
+              <NavLink
+                end={url === '/assistant'}
+                key={url}
+                to={url}
+                className={({ isActive }) =>
+                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs transition-all focus-visible:outline-offset-[-2px] sm:px-3 sm:text-sm ' +
+                  (isActive
+                    ? 'bg-background font-semibold text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground')
+                }
+              >
+                <Icon aria-hidden="true" size={14} className="hidden sm:block" />
+                {label}
+                {taskBadgeCount > 0 && (
+                  <span
+                    className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none ${
+                      taskBadgeIsAttention
+                        ? 'bg-amber-500 text-white'
+                        : 'bg-primary/15 text-primary'
+                    }`}
+                  >
+                    {taskBadgeCount > 9 ? '9+' : taskBadgeCount}
+                  </span>
+                )}
+              </NavLink>
+            );
+          })}
         </nav>
       </header>
+      {overview.paused && !settings && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 border-b border-amber-500/25 bg-amber-500/[0.08] px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200 sm:px-4"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <PauseCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t('pausedBanner')}</span>
+          </span>
+          <NavLink to="/assistant/settings" className="shrink-0 font-medium underline underline-offset-2">
+            {t('manageSettings')}
+          </NavLink>
+        </div>
+      )}
       <div className={main ? 'min-h-0 flex-1' : 'hidden'}>
         {sessionState ? (
           <>
@@ -193,9 +285,9 @@ export function AssistantPage({
                   </div>
                 ) : (
                   <div role="status" className="flex flex-col items-center gap-4 motion-safe:animate-[settings-fade-in_180ms_ease-out_150ms_both]">
-                    <span aria-hidden="true" className="relative grid h-14 w-14 place-items-center rounded-full bg-primary/5 text-primary">
+                    <span aria-hidden="true" className="relative grid h-14 w-14 place-items-center rounded-full bg-primary/10 text-primary">
                       <span className="absolute inset-0 rounded-full border-2 border-primary/10 border-t-primary/70 motion-safe:animate-[spin_1.6s_linear_infinite]" />
-                      <Bot className="h-6 w-6" strokeWidth={1.6} />
+                      <Sparkles className="h-6 w-6" strokeWidth={1.6} />
                     </span>
                     <span className="text-sm font-medium text-muted-foreground">{t('openConversation')}</span>
                   </div>

@@ -121,5 +121,20 @@
   "modified": "已修改",
   "noDeliveredFiles": "本次无文件交付",
   "controlHint": "暂停后当前轮仍会继续。标记为完成会关闭任务，不会生成新的交付结果。",
-  "nextCheck": "下次检查"
+  "nextCheck": "下次检查",
+  "ready": "随时待命",
+  "standbySubtitle": "个人助理 · 随时待命",
+  "pausedSubtitle": "已暂停 · 后台调度已关闭",
+  "pausedBanner": "后台自动调度已暂停，定时任务与提醒暂不会自动执行。",
+  "manageSettings": "前往设置",
+  "waitingSubtitle": "等你回复 · {{title}}",
+  "activeSubtitle": "正在处理 {{count}} 个任务…",
+  "nextReminderSubtitle": "下次 {{time}} · {{title}}",
+  "statusActive": "{{count}} 进行中",
+  "statusAttention": "{{count}} 待确认",
+  "statusScheduled": "{{count}} 定时中",
+  "eventQuestion": "等你回复",
+  "eventDelivery": "已交付",
+  "eventIssue": "异常提醒",
+  "eventProgress": "进展同步"
 }

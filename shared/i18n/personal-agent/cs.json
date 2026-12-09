@@ -121,5 +121,20 @@
   "modified": "Změněno",
   "noDeliveredFiles": "Žádné předané soubory",
   "controlHint": "Aktuální běh může doběhnout. Ruční dokončení zavře úkol bez nového výsledku.",
-  "nextCheck": "Další kontrola"
+  "nextCheck": "Další kontrola",
+  "ready": "Ready",
+  "standbySubtitle": "Personal AI · Ready",
+  "pausedSubtitle": "Paused · Background runs off",
+  "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",
+  "manageSettings": "Open settings",
+  "waitingSubtitle": "Reply needed · {{title}}",
+  "activeSubtitle": "Working on {{count}} task(s)…",
+  "nextReminderSubtitle": "Next {{time}} · {{title}}",
+  "statusActive": "{{count}} active",
+  "statusAttention": "{{count}} waiting",
+  "statusScheduled": "{{count}} scheduled",
+  "eventQuestion": "Needs your reply",
+  "eventDelivery": "Delivered",
+  "eventIssue": "Attention",
+  "eventProgress": "Update"
 }

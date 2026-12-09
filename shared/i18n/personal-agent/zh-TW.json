@@ -121,5 +121,20 @@
   "modified": "已修改",
   "noDeliveredFiles": "本次未交付檔案",
   "controlHint": "暫停後目前這一輪仍會繼續。標記為完成會關閉任務，不會產生新的交付結果。",
-  "nextCheck": "下次檢查"
+  "nextCheck": "下次檢查",
+  "ready": "隨時待命",
+  "standbySubtitle": "個人助理 · 隨時待命",
+  "pausedSubtitle": "已暫停 · 背景排程已關閉",
+  "pausedBanner": "背景自動排程已暫停，定時任務與提醒暫不會自動執行。",
+  "manageSettings": "前往設定",
+  "waitingSubtitle": "等你回覆 · {{title}}",
+  "activeSubtitle": "正在處理 {{count}} 個任務…",
+  "nextReminderSubtitle": "下次 {{time}} · {{title}}",
+  "statusActive": "{{count}} 進行中",
+  "statusAttention": "{{count}} 待確認",
+  "statusScheduled": "{{count}} 排程中",
+  "eventQuestion": "等你回覆",
+  "eventDelivery": "已交付",
+  "eventIssue": "異常提醒",
+  "eventProgress": "進度同步"
 }
