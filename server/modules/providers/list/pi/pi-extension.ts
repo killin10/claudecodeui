@@ -5,7 +5,7 @@ type TurnBinding = {
   ready: string;
   mode: string;
   tools: string[];
-  sessionAllowed?: string[];
+  approvedRules?: string[];
   endpoint?: string;
   token?: string;
 };
@@ -23,6 +23,26 @@ type ExtensionHost = {
     ui: { notify(message: string, level: string): void };
   }) => void): void;
 };
+
+const SHELL_COMPOUND_PATTERN = /[|&;<>`\n\r]|\$\(/;
+
+function buildRuleKey(toolName: string, input: unknown): string {
+  const record = input && typeof input === 'object' && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : {};
+  if (toolName === 'bash') {
+    const command = typeof record.command === 'string' ? record.command.trim() : '';
+    if (!command) return 'Bash';
+    if (SHELL_COMPOUND_PATTERN.test(command)) return `Bash(${command})`;
+    const tokens = command.split(/\s+/);
+    const head = tokens[0] ?? '';
+    if (!head || head.includes('=')) return `Bash(${command})`;
+    return tokens.length === 1 ? `Bash(${head})` : `Bash(${head}:*)`;
+  }
+  if (toolName === 'edit') return 'Edit';
+  if (toolName === 'write') return 'Write';
+  return toolName;
+}
 
 function readTurnBinding(): TurnBinding {
   const scopeFile = process.env.CLOUDCLI_PI_TURN_FILE;
@@ -56,7 +76,7 @@ export default function cloudCliExtension(pi: ExtensionHost) {
   }
   const readOnly = new Set(['read', 'find', 'grep', 'ls']);
   const fileEditTools = new Set(['edit', 'write']);
-  const sessionAllowed = new Set(binding.sessionAllowed ?? []);
+  const approvedRules = new Set(binding.approvedRules ?? []);
   // MCP connects asynchronously. Confirm the actual model-facing role before sending any user data.
   pi.registerCommand('cloudcli-check-tools', {
     description: 'Verify the tools for this CloudCLI submission.',
@@ -82,7 +102,8 @@ export default function cloudCliExtension(pi: ExtensionHost) {
       };
     }
     if (binding.mode === 'bypassPermissions') return;
-    if (sessionAllowed.has(event.toolName)) return;
+    const rule = buildRuleKey(event.toolName, event.input);
+    if (approvedRules.has(rule) || (event.toolName === 'bash' && approvedRules.has('Bash'))) return;
     if (binding.mode === 'acceptEdits' && fileEditTools.has(event.toolName)) return;
     if (await ctx.ui.confirm('CloudCLI tool permission', JSON.stringify(event))) return;
     return { block: true, reason: 'CloudCLI denied this tool call.' };

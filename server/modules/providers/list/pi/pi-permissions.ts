@@ -1,0 +1,122 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import { getDatabasePath } from '@/modules/database/index.js';
+import type { AnyRecord } from '@/shared/types.js';
+
+const SHELL_COMPOUND_PATTERN = /[|&;<>`\n\r]|\$\(/;
+
+function asRecord(value: unknown): AnyRecord {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as AnyRecord) : {};
+}
+
+function readBashRule(command: string): { rule: string; pattern?: string } {
+  const trimmed = command.trim();
+  if (!trimmed) return { rule: 'Bash' };
+  // Never broaden compound/piped/subshell commands into a first-token wildcard rule.
+  if (SHELL_COMPOUND_PATTERN.test(trimmed)) {
+    return { rule: `Bash(${trimmed})`, pattern: trimmed };
+  }
+  const tokens = trimmed.split(/\s+/);
+  const head = tokens[0] ?? '';
+  if (!head || head.includes('=')) {
+    return { rule: `Bash(${trimmed})`, pattern: trimmed };
+  }
+  if (tokens.length === 1) {
+    return { rule: `Bash(${head})`, pattern: trimmed };
+  }
+  return { rule: `Bash(${head}:*)`, pattern: trimmed };
+}
+
+/**
+ * Derives a fine-grained permission rule string and display pattern for a Pi tool call.
+ * Used by `list/pi/pi-turn.ts` and `list/pi/pi-runtime.ts`.
+ */
+export function buildPiPermissionRule(toolName: string, rawInput: unknown): { rule: string; pattern?: string } {
+  const input = asRecord(rawInput);
+  if (toolName === 'bash' || toolName === 'Bash') {
+    return readBashRule(typeof input.command === 'string' ? input.command : '');
+  }
+  if (toolName === 'edit' || toolName === 'Edit') {
+    const filePath = typeof input.path === 'string' ? input.path : (typeof input.file_path === 'string' ? input.file_path : undefined);
+    return { rule: 'Edit', ...(filePath ? { pattern: filePath } : {}) };
+  }
+  if (toolName === 'write' || toolName === 'Write') {
+    const filePath = typeof input.path === 'string' ? input.path : (typeof input.file_path === 'string' ? input.file_path : undefined);
+    return { rule: 'Write', ...(filePath ? { pattern: filePath } : {}) };
+  }
+  return { rule: toolName };
+}
+
+/** Reports whether a Pi tool call matches any rule in `approvedRules`. Used by `list/pi/pi-turn.ts`. */
+export function isPiToolCallApproved(approvedRules: ReadonlySet<string>, toolName: string, rawInput: unknown): boolean {
+  if (approvedRules.size === 0) return false;
+  const { rule } = buildPiPermissionRule(toolName, rawInput);
+  if (approvedRules.has(rule)) return true;
+  if ((toolName === 'bash' || toolName === 'Bash') && approvedRules.has('Bash')) return true;
+  return false;
+}
+
+function getApprovalsFilePath(): string {
+  return path.join(path.dirname(getDatabasePath()), 'pi-approvals.json');
+}
+
+type StoredApprovalsFile = {
+  users: Record<string, string[]>;
+};
+
+async function readApprovalsFile(filePath: string): Promise<StoredApprovalsFile> {
+  if (!existsSync(filePath)) return { users: {} };
+  try {
+    const parsed = JSON.parse(await readFile(filePath, 'utf8')) as Partial<StoredApprovalsFile>;
+    if (parsed && typeof parsed.users === 'object' && parsed.users) {
+      const normalized: Record<string, string[]> = {};
+      for (const [key, value] of Object.entries(parsed.users)) {
+        if (Array.isArray(value)) {
+          normalized[key] = value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+        }
+      }
+      return { users: normalized };
+    }
+  } catch {
+    // Ignore corrupted approval store and start clean.
+  }
+  return { users: {} };
+}
+
+async function writeApprovalsFile(filePath: string, data: StoredApprovalsFile): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  const tempPath = `${filePath}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tempPath, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await rename(tempPath, filePath);
+  } finally {
+    await rm(tempPath, { force: true });
+  }
+}
+
+/**
+ * File-backed per-user persistent approval store (`~/.cloudcli/pi-approvals.json`).
+ * Survives CloudCLI restarts without altering SQLite schema or upstream files.
+ * Used by `list/pi/pi-runtime.ts`.
+ */
+export const piApprovalStore = {
+  async listRules(userId: string | number | null | undefined, filePath = getApprovalsFilePath()): Promise<string[]> {
+    if (userId == null) return [];
+    const data = await readApprovalsFile(filePath);
+    return [...(data.users[String(userId)] ?? [])];
+  },
+
+  async addRule(userId: string | number | null | undefined, rule: string, filePath = getApprovalsFilePath()): Promise<void> {
+    if (userId == null || !rule.trim()) return;
+    const key = String(userId);
+    const data = await readApprovalsFile(filePath);
+    const existing = new Set(data.users[key] ?? []);
+    if (existing.has(rule)) return;
+    existing.add(rule);
+    data.users[key] = Array.from(existing).sort();
+    await writeApprovalsFile(filePath, data);
+  },
+};

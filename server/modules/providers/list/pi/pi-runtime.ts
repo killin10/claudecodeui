@@ -15,6 +15,7 @@ import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/
 import { bindPiAssistantTurn, type PiAssistantTurnBinding } from './pi-assistant.provider.js';
 import {
   hasPiMcpConfig,
+  hasPiProjectMcpConfig,
   PI_CHAT_BASE_FLAGS,
   PI_ISOLATED_FLAGS,
   piSessionArgs,
@@ -23,6 +24,7 @@ import {
 } from './pi-environment.js';
 import { askPiSideQuestion } from './pi-fork.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from './pi-models.provider.js';
+import { piApprovalStore } from './pi-permissions.js';
 import { PiRpc } from './pi-rpc.js';
 import { PiTurn } from './pi-turn.js';
 
@@ -33,19 +35,9 @@ const PLAN_MODE_SYSTEM_PROMPT = [
 ].join(' ');
 
 const active = new Map<string, PiTurn>();
-const sessionApprovedTools = new Map<string, Set<string>>();
 
 const reportRunStopped = notifyRunStopped as (input: AnyRecord) => void;
 const reportRunFailed = notifyRunFailed as (input: AnyRecord) => void;
-
-function getSessionApprovedTools(sessionId: string): Set<string> {
-  let allowed = sessionApprovedTools.get(sessionId);
-  if (!allowed) {
-    allowed = new Set<string>();
-    sessionApprovedTools.set(sessionId, allowed);
-  }
-  return allowed;
-}
 
 function resolveExtensionPath(): string {
   const compiled = fileURLToPath(new URL('pi-extension.js', import.meta.url));
@@ -91,6 +83,7 @@ async function startRpc(
   options: AnyRecord,
   native: string | null,
   storedJsonlPath: string | null | undefined,
+  approvedRules: string[],
   agent: Awaited<ReturnType<typeof preparePiAgent>>,
   binding: PiAssistantTurnBinding,
 ) {
@@ -98,7 +91,7 @@ async function startRpc(
     ready: turn.ready,
     mode: options.permissionMode,
     tools: binding.tools,
-    sessionAllowed: Array.from(getSessionApprovedTools(turn.sessionId)),
+    approvedRules,
     endpoint: binding.endpoint,
     token: binding.token,
   };
@@ -114,6 +107,9 @@ async function startRpc(
 
   const baseFlags = binding.isAssistant ? PI_ISOLATED_FLAGS : PI_CHAT_BASE_FLAGS;
   const enableMcp = Boolean(binding.endpoint) || (!binding.isAssistant && hasPiMcpConfig(options.projectPath));
+  const projectMcpArgs = !binding.isAssistant && hasPiProjectMcpConfig(options.projectPath)
+    ? ['--mcp-project-servers', 'allow']
+    : [];
   const args = [
     ...baseFlags,
     '--agent-dir', agent.directory,
@@ -122,7 +118,7 @@ async function startRpc(
     ...formatPiModelArgs(options.model, agent.defaultArgs),
     ...formatPiEffortArgs(options.effort),
     ...systemPromptArgs,
-    ...(enableMcp ? ['-e', 'builtin:mcp'] : ['--no-mcp']),
+    ...(enableMcp ? ['-e', 'builtin:mcp', ...projectMcpArgs] : ['--no-mcp']),
     '--tools', ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', ...binding.tools].join(','),
   ];
   turn.cancelled.signal.throwIfAborted();
@@ -166,12 +162,16 @@ async function verifyBinding(
     throw new Error('Could not bind the native Pi session.');
   }
   turn.transcript.model = selected;
+  if (typeof state.model?.contextWindow === 'number' && state.model.contextWindow > 0) {
+    turn.contextWindow = state.model.contextWindow;
+  }
 }
 
 async function execute(
   turn: PiTurn,
   command: string,
   options: AnyRecord,
+  approvedRules: string[],
   context: ProviderRuntimeContext,
 ) {
   const binding = await bindPiAssistantTurn(options.projectPath, turn.sessionId, command);
@@ -179,7 +179,7 @@ async function execute(
   try {
     const native = context.resolveProviderSessionId(turn.sessionId);
     const storedJsonlPath = native ? sessionsDb.getSessionById(turn.sessionId)?.jsonl_path : null;
-    const rpc = await startRpc(turn, options, native, storedJsonlPath, agent, binding);
+    const rpc = await startRpc(turn, options, native, storedJsonlPath, approvedRules, agent, binding);
     await verifyBinding(turn, rpc, native, options.model, binding.isAssistant, context);
     turn.cancelled.signal.throwIfAborted();
 
@@ -278,7 +278,13 @@ export const piRuntime: IProviderRuntime = {
     if (active.has(session)) {
       throw new Error('This Pi session is already running.');
     }
-    const turn = new PiTurn(session, writer, undefined, getSessionApprovedTools(session));
+    const persistedRules = await piApprovalStore.listRules(writer.userId);
+    const turnRules = new Set(persistedRules);
+    const turn = new PiTurn(session, writer, {
+      approvedRules: turnRules,
+      onRememberRule: (rule) => piApprovalStore.addRule(writer.userId, rule),
+      onLiveUsage: sessionExtensionsDb.saveUsage,
+    });
     turn.projectPath = options.projectPath;
     active.set(session, turn);
     let exitCode = 1;
@@ -287,7 +293,7 @@ export const piRuntime: IProviderRuntime = {
       const model = options.model || await context.resolveResumeModel(session);
       const permissionMode = options.permissionMode ?? sessionRow?.permission_mode ?? 'default';
       const effort = options.effort ?? sessionRow?.effort ?? undefined;
-      await execute(turn, command, { ...options, model, permissionMode, effort }, context);
+      await execute(turn, command, { ...options, model, permissionMode, effort }, persistedRules, context);
       // This completes the submission; only the Personal Agent reporting tools change the task outcome.
       exitCode = 0;
       if (!turn.cancelled.signal.aborted) {

@@ -18,6 +18,7 @@ import {
 import { piFork } from '../list/pi/pi-fork.provider.js';
 import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
+import { buildPiPermissionRule, piApprovalStore } from '../list/pi/pi-permissions.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
 
@@ -164,11 +165,31 @@ test('Pi model helpers read configured defaultProvider/defaultModel and validate
   assert.throws(() => formatPiModelArgs('invalid', []), /provider\/model/);
 });
 
-test('Pi session-scoped approval auto-approves subsequent requests for the same tool without re-prompting', () => {
+test('Pi fine-grained always approval scopes Bash rules by command prefix and persists to disk', async (t) => {
+  assert.deepEqual(buildPiPermissionRule('bash', { command: 'npm test' }), { rule: 'Bash(npm:*)', pattern: 'npm test' });
+  assert.deepEqual(buildPiPermissionRule('bash', { command: 'ls' }), { rule: 'Bash(ls)', pattern: 'ls' });
+  assert.deepEqual(buildPiPermissionRule('bash', { command: 'echo ok && rm -rf /tmp/x' }), {
+    rule: 'Bash(echo ok && rm -rf /tmp/x)',
+    pattern: 'echo ok && rm -rf /tmp/x',
+  });
+  assert.deepEqual(buildPiPermissionRule('edit', { path: 'src/a.ts' }), { rule: 'Edit', pattern: 'src/a.ts' });
+
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-approvals-'));
+  const approvalsFile = path.join(root, 'pi-approvals.json');
+  t.after(async () => rm(root, { recursive: true, force: true }));
+
   const frames: NormalizedMessage[] = [];
   const rpcSent: unknown[] = [];
   const approved = new Set<string>();
-  const turn = new PiTurn('app-s', { userId: 7, send: (msg) => frames.push(msg as NormalizedMessage) }, () => {}, approved);
+  const remembered: string[] = [];
+  const turn = new PiTurn('app-s', { userId: 7, send: (msg) => frames.push(msg as NormalizedMessage) }, {
+    save: () => {},
+    approvedRules: approved,
+    onRememberRule: async (rule) => {
+      remembered.push(rule);
+      await piApprovalStore.addRule(7, rule, approvalsFile);
+    },
+  });
   turn.rpc = { signal: new AbortController().signal, send: (record: unknown) => rpcSent.push(record) } as never;
 
   turn.event({
@@ -176,32 +197,71 @@ test('Pi session-scoped approval auto-approves subsequent requests for the same 
     method: 'confirm',
     id: 'rpc-1',
     title: 'CloudCLI tool permission',
-    message: JSON.stringify({ toolName: 'bash', input: { command: 'ls' } }),
+    message: JSON.stringify({ toolName: 'bash', input: { command: 'npm test' } }),
   });
-  assert.equal((frames[0]?.context as { approvalPersistence?: string } | undefined)?.approvalPersistence, 'session');
+  const ctx = frames[0]?.context as { always?: string[]; patterns?: string[] } | undefined;
+  assert.deepEqual(ctx?.always, ['Bash(npm:*)']);
+  assert.deepEqual(ctx?.patterns, ['npm test']);
   const [reqId] = turn.permissions.keys();
-  turn.decide(reqId, { allow: true, rememberEntry: 'session', sessionId: 'app-s', userId: 7 });
-  assert.equal(approved.has('bash'), true);
+  turn.decide(reqId, { allow: true, rememberEntry: 'always', sessionId: 'app-s', userId: 7 });
+  assert.equal(approved.has('Bash(npm:*)'), true);
   assert.deepEqual(rpcSent[0], { type: 'extension_ui_response', id: 'rpc-1', confirmed: true });
+  // Wait a microtask for async persistence.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(remembered, ['Bash(npm:*)']);
+  assert.deepEqual(await piApprovalStore.listRules(7, approvalsFile), ['Bash(npm:*)']);
 
-  // Second bash request in the same turn is auto-approved immediately with no UI prompt.
+  // Another `npm ...` command in the same turn is auto-approved immediately.
   const beforeFrames = frames.length;
   turn.event({
     type: 'extension_ui_request',
     method: 'confirm',
     id: 'rpc-2',
     title: 'CloudCLI tool permission',
-    message: JSON.stringify({ toolName: 'bash', input: { command: 'pwd' } }),
+    message: JSON.stringify({ toolName: 'bash', input: { command: 'npm run build' } }),
   });
   assert.equal(frames.length, beforeFrames);
   assert.equal(turn.permissions.size, 0);
   assert.deepEqual(rpcSent[1], { type: 'extension_ui_response', id: 'rpc-2', confirmed: true });
+
+  // A different command (`git push`) still requires explicit approval.
+  turn.event({
+    type: 'extension_ui_request',
+    method: 'confirm',
+    id: 'rpc-3',
+    title: 'CloudCLI tool permission',
+    message: JSON.stringify({ toolName: 'bash', input: { command: 'git push' } }),
+  });
+  assert.equal(turn.permissions.size, 1);
 });
 
-test('Pi publishUsage emits token_budget with cost and persists context usage', () => {
+test('Pi emits live mid-turn token_budget on message_end and reconciles on publishUsage', () => {
   const frames: NormalizedMessage[] = [];
   const persisted: Array<[string, number, number]> = [];
-  const turn = new PiTurn('app-u', { send: (msg) => frames.push(msg as NormalizedMessage) }, () => {});
+  const turn = new PiTurn('app-u', { send: (msg) => frames.push(msg as NormalizedMessage) }, {
+    save: () => {},
+    onLiveUsage: (sessionId, used, total) => persisted.push([sessionId, used, total]),
+  });
+  turn.contextWindow = 128000;
+
+  turn.event({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      stopReason: 'toolUse',
+      usage: { input: 1000, output: 200, totalTokens: 1200, cost: { total: 0.005 } },
+    },
+  });
+  assert.equal(frames.length, 1);
+  assert.deepEqual(frames[0]?.tokenBudget, {
+    used: 1200,
+    total: 128000,
+    cost: 0.005,
+    inputTokens: 1000,
+    outputTokens: 200,
+  });
+  assert.deepEqual(persisted, [['app-u', 1200, 128000]]);
+
   turn.publishUsage(
     {
       tokens: { input: 1200, output: 300, total: 1500 },
@@ -211,11 +271,8 @@ test('Pi publishUsage emits token_budget with cost and persists context usage', 
     (sessionId, used, total) => persisted.push([sessionId, used, total]),
   );
 
-  assert.deepEqual(persisted, [['app-u', 4200, 128000]]);
-  assert.equal(frames.length, 1);
-  assert.equal(frames[0]?.kind, 'status');
-  assert.equal(frames[0]?.text, 'token_budget');
-  assert.deepEqual(frames[0]?.tokenBudget, {
+  assert.deepEqual(persisted[1], ['app-u', 4200, 128000]);
+  assert.deepEqual(frames[1]?.tokenBudget, {
     used: 4200,
     total: 128000,
     cost: 0.012,
@@ -346,5 +403,5 @@ test('PiMcpProvider manages user and project mcp.json and readPiAuthStatus inspe
     anthropic: { type: 'api_key', key: 'redacted-test' },
     openai: { type: 'oauth', access: 'redacted-oauth' },
   }));
-  assert.deepEqual(await readPiAuthStatus(agentDir), { authenticated: true, method: 'oauth' });
+  assert.deepEqual(await readPiAuthStatus(agentDir, { verifyOauth: false }), { authenticated: true, method: 'oauth' });
 });

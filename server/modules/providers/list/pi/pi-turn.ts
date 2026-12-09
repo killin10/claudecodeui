@@ -7,6 +7,7 @@ import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import type { AnyRecord, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
+import { buildPiPermissionRule, isPiToolCallApproved } from './pi-permissions.js';
 import type { PiRpc } from './pi-rpc.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from './pi-tools.adapter.js';
 
@@ -17,9 +18,16 @@ type PendingSteerEntry = {
   files: ChatAttachmentDescriptor[];
 };
 
+type PiTurnCallbacks = {
+  save?: (message: NormalizedMessage) => void;
+  approvedRules?: Set<string>;
+  onRememberRule?: (rule: string) => void | Promise<void>;
+  onLiveUsage?: (sessionId: string, used: number, total: number) => void;
+};
+
 /**
  * Projects a single Pi RPC run onto CloudCLI's shared `ManagedTranscript` and owns
- * its turn-scoped approvals via `TurnPermissionGate` and steering delivery tracking.
+ * its turn-scoped approvals via `TurnPermissionGate`, live usage updates, and steering tracking.
  * Used by `list/pi/pi-runtime.ts`.
  */
 export class PiTurn {
@@ -30,6 +38,7 @@ export class PiTurn {
   installed = false;
   toolsReady = false;
   projectPath = '';
+  contextWindow = 0;
   error?: string;
   readonly permissions: TurnPermissionGate;
   readonly transcript: ManagedTranscript;
@@ -37,17 +46,29 @@ export class PiTurn {
   private readonly pendingSteers: PendingSteerEntry[] = [];
   private initialUserMessageSeen = false;
   private readonly closed = new AbortController();
-  private readonly sessionApprovedTools: Set<string>;
+  private readonly approvedRules: Set<string>;
+  private readonly onRememberRule?: (rule: string) => void | Promise<void>;
+  private readonly onLiveUsage?: (sessionId: string, used: number, total: number) => void;
 
   constructor(
     readonly sessionId: string,
     readonly writer: ProviderRuntimeWriter,
-    save: (message: NormalizedMessage) => void = sessionMessagesDb.save,
-    sessionApprovedTools: Set<string> = new Set(),
+    optionsOrSave: ((message: NormalizedMessage) => void) | PiTurnCallbacks = sessionMessagesDb.save,
+    legacyApprovedRules?: Set<string>,
   ) {
-    this.transcript = new ManagedTranscript('pi', sessionId, (message) => writer.send(message), save);
+    const callbacks: PiTurnCallbacks = typeof optionsOrSave === 'function'
+      ? { save: optionsOrSave, approvedRules: legacyApprovedRules }
+      : optionsOrSave;
+    this.transcript = new ManagedTranscript(
+      'pi',
+      sessionId,
+      (message) => writer.send(message),
+      callbacks.save ?? sessionMessagesDb.save,
+    );
     this.permissions = new TurnPermissionGate('pi', sessionId, writer);
-    this.sessionApprovedTools = sessionApprovedTools;
+    this.approvedRules = callbacks.approvedRules ?? new Set();
+    this.onRememberRule = callbacks.onRememberRule;
+    this.onLiveUsage = callbacks.onLiveUsage;
   }
 
   /** Whether this turn has a live RPC connection capable of accepting steering input. */
@@ -96,7 +117,9 @@ export class PiTurn {
     saveUsage?: (sessionId: string, used: number, total: number) => void,
   ): void {
     const contextUsed = typeof stats.contextUsage?.tokens === 'number' ? stats.contextUsage.tokens : null;
-    const contextTotal = typeof stats.contextUsage?.contextWindow === 'number' ? stats.contextUsage.contextWindow : 0;
+    const contextTotal = typeof stats.contextUsage?.contextWindow === 'number'
+      ? stats.contextUsage.contextWindow
+      : this.contextWindow;
     const totalTokens = typeof stats.tokens?.total === 'number' ? stats.tokens.total : 0;
     const used = contextUsed ?? totalTokens;
     if (used <= 0 && contextTotal <= 0) return;
@@ -119,6 +142,38 @@ export class PiTurn {
         ...(cost !== undefined ? { cost } : {}),
         ...(inputTokens !== undefined ? { inputTokens } : {}),
         ...(outputTokens !== undefined ? { outputTokens } : {}),
+      },
+    }));
+  }
+
+  private emitMessageUsage(message: AnyRecord): void {
+    const usage = message.usage;
+    if (!usage || typeof usage !== 'object') return;
+    const input = typeof usage.input === 'number' ? usage.input : 0;
+    const output = typeof usage.output === 'number' ? usage.output : 0;
+    const cacheRead = typeof usage.cacheRead === 'number' ? usage.cacheRead : 0;
+    const cacheWrite = typeof usage.cacheWrite === 'number' ? usage.cacheWrite : 0;
+    const totalTokens = typeof usage.totalTokens === 'number'
+      ? usage.totalTokens
+      : input + output + cacheRead + cacheWrite;
+    if (totalTokens <= 0) return;
+    const cost = typeof usage.cost?.total === 'number' && Number.isFinite(usage.cost.total)
+      ? usage.cost.total
+      : undefined;
+    if (this.contextWindow > 0) {
+      this.onLiveUsage?.(this.sessionId, totalTokens, this.contextWindow);
+    }
+    this.writer.send(createNormalizedMessage({
+      provider: 'pi',
+      sessionId: this.sessionId,
+      kind: 'status',
+      text: 'token_budget',
+      tokenBudget: {
+        used: totalTokens,
+        total: this.contextWindow,
+        ...(cost !== undefined ? { cost } : {}),
+        inputTokens: input,
+        outputTokens: output,
       },
     }));
   }
@@ -160,6 +215,9 @@ export class PiTurn {
           this.error = event.message.stopReason === 'error'
             ? event.message.errorMessage || 'Pi model request failed.'
             : undefined;
+          if (!this.error) {
+            this.emitMessageUsage(event.message);
+          }
         }
         this.transcript.flush();
         return;
@@ -220,20 +278,30 @@ export class PiTurn {
     if (event.method === 'notify' && event.message === this.ready + ':tools') this.toolsReady = true;
     if (event.method === 'confirm' && event.title === 'CloudCLI tool permission') {
       const { toolName, input } = JSON.parse(event.message) as { toolName: string; input: unknown };
-      if (this.sessionApprovedTools.has(toolName)) {
+      if (isPiToolCallApproved(this.approvedRules, toolName, input)) {
         this.rpc?.send({ type: 'extension_ui_response', id: event.id, confirmed: true });
         return;
       }
       const normalized = normalizePiToolStart(toolName, input);
+      const { rule, pattern } = buildPiPermissionRule(toolName, input);
       this.permissions.open(
         {
           toolName: normalized.toolName,
           input: normalized.toolInput,
-          context: { approvalPersistence: 'session', allowOnceAvailable: true, waitForResolution: true },
+          context: {
+            provider: 'pi',
+            always: [rule],
+            ...(pattern ? { patterns: [pattern] } : {}),
+            allowOnceAvailable: true,
+            waitForResolution: true,
+          },
         },
         (outcome) => {
-          if (outcome.allow && outcome.rememberEntry === 'session') {
-            this.sessionApprovedTools.add(toolName);
+          if (outcome.allow && (outcome.rememberEntry === 'always' || outcome.rememberEntry === 'session')) {
+            this.approvedRules.add(rule);
+            if (outcome.rememberEntry === 'always') {
+              void Promise.resolve(this.onRememberRule?.(rule)).catch(() => {});
+            }
           }
           if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return;
           this.rpc?.send({

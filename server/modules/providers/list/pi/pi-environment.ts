@@ -1,10 +1,17 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { getDatabasePath } from '@/modules/database/index.js';
+
+const execFileAsync = promisify(execFile);
+
+const AUTH_CHECK_CACHE_TTL_MS = 60_000;
+let cachedOauthCheck: { key: string; expiresAt: number; ready: boolean } | null = null;
 
 /** CLI flags that fully isolate ephemeral Pi RPC runs (catalog probe, headless draft, assistant). Used by `list/pi/*`. */
 export const PI_ISOLATED_FLAGS = [
@@ -17,10 +24,14 @@ export const PI_ISOLATED_FLAGS = [
   '--no-themes',
 ] as const;
 
-/** CLI flags for ordinary Pi coding chats: enables workspace context (`AGENTS.md`/`CLAUDE.md`), skills, and prompt templates while isolating extensions/MCP. Used by `list/pi/*`. */
+/**
+ * CLI flags for ordinary Pi coding chats: trusts workspace skills/prompts/MCP (`--approve`)
+ * while `-ne` blocks arbitrary project extensions so only CloudCLI's explicit extension runs.
+ * Used by `list/pi/*`.
+ */
 export const PI_CHAT_BASE_FLAGS = [
   '--offline',
-  '--no-approve',
+  '--approve',
   '-ne',
   '--no-themes',
 ] as const;
@@ -108,15 +119,59 @@ export async function preparePiAgent(options: { includeUserResources?: boolean }
 
 /** Reports whether user or workspace Pi MCP config files exist so ordinary chats only load MCP when configured. Used by `list/pi/pi-runtime.ts`. */
 export function hasPiMcpConfig(projectPath: string, sourceDir = getPiAgentSourceDir()): boolean {
-  return existsSync(path.join(sourceDir, 'mcp.json')) || existsSync(path.join(projectPath, '.pi', 'mcp.json'));
+  return existsSync(path.join(sourceDir, 'mcp.json')) || hasPiProjectMcpConfig(projectPath);
+}
+
+/** Reports whether the current workspace defines a project `.pi/mcp.json` file. Used by `list/pi/pi-runtime.ts`. */
+export function hasPiProjectMcpConfig(projectPath: string): boolean {
+  return existsSync(path.join(projectPath, '.pi', 'mcp.json'));
+}
+
+async function verifyPiOauthCredential(provider: string, authFilePath: string): Promise<boolean | null> {
+  try {
+    const info = await stat(authFilePath);
+    const cacheKey = `${provider}:${info.size}:${info.mtimeMs}`;
+    if (cachedOauthCheck && cachedOauthCheck.key === cacheKey && cachedOauthCheck.expiresAt > Date.now()) {
+      return cachedOauthCheck.ready;
+    }
+    const { stdout } = await execFileAsync(
+      'pi',
+      ['auth', 'check', '--provider', provider, '--json', '--no-refresh'],
+      { timeout: 3_000, windowsHide: true },
+    );
+    const parsed = JSON.parse(stdout) as { status?: unknown };
+    const ready = parsed.status === 'ready';
+    cachedOauthCheck = { key: cacheKey, expiresAt: Date.now() + AUTH_CHECK_CACHE_TTL_MS, ready };
+    return ready;
+  } catch (error) {
+    // `pi auth check` exits 1/2 with JSON on stdout for `not_ready`/`invalid`.
+    const stdout = typeof (error as { stdout?: unknown })?.stdout === 'string'
+      ? (error as { stdout: string }).stdout
+      : '';
+    if (stdout.trim()) {
+      try {
+        const parsed = JSON.parse(stdout) as { status?: unknown };
+        if (parsed.status === 'not_ready' || parsed.status === 'invalid') {
+          return false;
+        }
+      } catch {
+        // Ignore non-JSON failure output.
+      }
+    }
+    return null;
+  }
 }
 
 /**
  * Inspects Pi's local `auth.json` and `models.json` without exposing credentials
- * to report real readiness in Settings → Agents.
+ * to report real readiness in Settings → Agents. For OAuth credentials, verifies
+ * token readiness via `pi auth check --json --no-refresh` (cached 60s).
  * Used by `list/pi/pi.provider.ts`.
  */
-export async function readPiAuthStatus(sourceDir = getPiAgentSourceDir()): Promise<{
+export async function readPiAuthStatus(
+  sourceDir = getPiAgentSourceDir(),
+  options: { verifyOauth?: boolean } = {},
+): Promise<{
   authenticated: boolean;
   method: string | null;
 }> {
@@ -134,8 +189,15 @@ export async function readPiAuthStatus(sourceDir = getPiAgentSourceDir()): Promi
       });
       if (entries.length > 0) {
         const preferred = defaultProvider ? entries.find(([key]) => key === defaultProvider) : undefined;
-        const chosen = (preferred ?? entries[0])[1] as Record<string, unknown>;
+        const [chosenProvider, chosenRaw] = preferred ?? entries[0];
+        const chosen = chosenRaw as Record<string, unknown>;
         const method = typeof chosen.type === 'string' && chosen.type.trim() ? chosen.type.trim() : 'api_key';
+        if (method === 'oauth' && options.verifyOauth !== false && sourceDir === getPiAgentSourceDir()) {
+          const verified = await verifyPiOauthCredential(chosenProvider, authPath);
+          if (verified !== null) {
+            return { authenticated: verified, method };
+          }
+        }
         return { authenticated: true, method };
       }
     } catch {
