@@ -1052,7 +1052,7 @@ export type ProviderSkillSource = {
   scope: ProviderSkillScope;
   rootDir: string;
   recursive?: boolean;
-  commandPrefix?: '/' | '$';
+  commandPrefix?: '/' | '$' | '/skill:';
   commandForSkill?: (skillName: string) => string;
   pluginName?: string;
   pluginId?: string;

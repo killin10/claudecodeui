@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -33,7 +33,7 @@ import {
   resolvePiSessionFile,
 } from '../list/pi/pi-environment.js';
 import cloudCliExtension from '../list/pi/pi-extension.js';
-import { piFork, resolvePiEditAnchor, rewindPiSession } from '../list/pi/pi-fork.provider.js';
+import { askPiSideQuestion, piFork, resolvePiEditAnchor, rewindPiSession } from '../list/pi/pi-fork.provider.js';
 import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL, piModels } from '../list/pi/pi-models.provider.js';
 import { buildPiPermissionRule, isHighRiskPiBashCommand, piApprovalStore } from '../list/pi/pi-permissions.js';
@@ -45,7 +45,7 @@ import {
 } from '../list/pi/pi-session-file.js';
 import { PiSessionSynchronizer } from '../list/pi/pi-session-synchronizer.provider.js';
 import { fetchPiSessionHistory, projectPiBranchToMessages } from '../list/pi/pi-sessions.provider.js';
-import { mergePiBuiltinInvocations } from '../list/pi/pi-skills.provider.js';
+import { mergePiBuiltinInvocations, PiSkillsProvider } from '../list/pi/pi-skills.provider.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
 import { createProviderModelsService } from '../services/provider-models.service.js';
@@ -362,13 +362,14 @@ test('Pi steering echoes delivered user messages with messageId and emits compac
   turn.event({ type: 'message_start', message: { role: 'user', content: 'initial' } });
   assert.equal(frames.length, 0);
 
-  // Queued steer is persisted and echoed with its exact messageId once Pi consumes it.
+  // Queued steer is persisted and echoed with its exact messageId and steerMessageId once Pi consumes it.
   turn.queueSteer({ messageId: 'steer-uuid-1', content: 'focus on tests', images: [], files: [] });
   turn.event({ type: 'message_start', message: { role: 'user', content: 'focus on tests' } });
   assert.equal(frames.length, 1);
   assert.equal(frames[0]?.kind, 'text');
   assert.equal(frames[0]?.role, 'user');
   assert.equal(frames[0]?.id, 'steer-uuid-1');
+  assert.equal(frames[0]?.steerMessageId, 'steer-uuid-1');
   assert.equal(frames[0]?.content, 'focus on tests');
   assert.equal(saved.length, 1);
 
@@ -1007,7 +1008,7 @@ test('Pi extension allows read-only MCP discovery/resource tools and preserves d
   assert.equal(planResult.details.feedback, 'Add rollback steps before deploying');
   assert.match(planResult.content[0].text, /Add rollback steps before deploying/);
 
-  // 2. In default mode: denial message from ctx.ui.input becomes tool_call block reason.
+  // 2. In default mode: denial message from ctx.ui.input prefixes "User denied tool use:" for ToolRenderer matching.
   const defaultExt = await loadExtension({ ready: 'r2', mode: 'default', isAssistant: false, tools: [] });
   const denyUi = {
     notify() {},
@@ -1018,7 +1019,18 @@ test('Pi extension allows read-only MCP discovery/resource tools and preserves d
     block?: boolean;
     reason?: string;
   };
-  assert.deepEqual(denied, { block: true, reason: 'Use pnpm instead of npm' });
+  assert.deepEqual(denied, { block: true, reason: 'User denied tool use: Use pnpm instead of npm' });
+
+  const blankDenyUi = {
+    notify() {},
+    confirm: async () => false,
+    input: async () => JSON.stringify({ allow: false }),
+  };
+  const blankDenied = await defaultExt.toolCallHandler({ toolName: 'powershell', input: { command: 'Get-ChildItem' } }, { ui: blankDenyUi }) as {
+    block?: boolean;
+    reason?: string;
+  };
+  assert.deepEqual(blankDenied, { block: true, reason: 'CloudCLI denied this tool call.' });
 
   // 3. Structured input response from PiTurn carries denial message and plan revision feedback.
   const rpcSent: unknown[] = [];
@@ -1451,4 +1463,575 @@ rl.on('line', (line) => {
   assert.deepEqual(spawns[3].approvedRules, []);
   const compactCmd = logged.find((row) => row.event === 'cmd' && row.cmd.type === 'compact');
   assert.equal(compactCmd?.cmd.customInstructions, 'focus on tests');
+});
+
+test('PiSkillsProvider prefixes skill commands with /skill: and invalidates invocation cache on add/remove', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-skills-prefix-'));
+  const agentDir = path.join(root, 'pi-agent');
+  const workspaceDir = path.join(root, 'workspace');
+  const binDir = path.join(root, 'bin');
+  const probeCountFile = path.join(root, 'probe-count.txt');
+  await mkdir(path.join(agentDir, 'skills'), { recursive: true });
+  await mkdir(path.join(workspaceDir, '.pi', 'skills', 'proj-lint'), { recursive: true });
+  await mkdir(binDir, { recursive: true });
+
+  await writeFile(
+    path.join(workspaceDir, '.pi', 'skills', 'proj-lint', 'SKILL.md'),
+    '---\nname: proj-lint\ndescription: Lint project files\n---\nRun lint.\n',
+    'utf8',
+  );
+
+  const fakeScript = path.join(binDir, 'fake-pi-skills.cjs');
+  await writeFile(fakeScript, `
+const fs = require('node:fs');
+const readline = require('node:readline');
+if (process.argv.includes('--version')) {
+  process.stdout.write('1.8.0\\n');
+  process.exit(0);
+}
+const countFile = process.env.FAKE_PI_PROBE_COUNT;
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  if (cmd.type === 'get_commands') {
+    const prev = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) : 0;
+    const next = prev + 1;
+    fs.writeFileSync(countFile, String(next), 'utf8');
+    process.stdout.write(JSON.stringify({
+      type: 'response',
+      id: cmd.id,
+      command: 'get_commands',
+      success: true,
+      data: {
+        commands: [{ name: '/skill:probe-' + next, description: 'Probe #' + next, source: 'skill' }],
+      },
+    }) + '\\n');
+  }
+});
+`, 'utf8');
+  const wrapperPath = path.join(binDir, 'pi');
+  await writeFile(wrapperPath, `#!/bin/sh\nexec "${process.execPath}" "${fakeScript}" "$@"\n`, 'utf8');
+  await chmod(wrapperPath, 0o755);
+
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  const previousPath = process.env.PATH;
+  const previousCount = process.env.FAKE_PI_PROBE_COUNT;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.PATH = `${binDir}${path.delimiter}${previousPath || ''}`;
+  process.env.FAKE_PI_PROBE_COUNT = probeCountFile;
+  t.after(async () => {
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    process.env.PATH = previousPath;
+    if (previousCount === undefined) delete process.env.FAKE_PI_PROBE_COUNT;
+    else process.env.FAKE_PI_PROBE_COUNT = previousCount;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const provider = new PiSkillsProvider();
+  const added = await provider.addSkills({
+    entries: [{
+      directoryName: 'deploy-check',
+      content: '---\nname: deploy-check\ndescription: Verify deployment\n---\nCheck rollout.',
+    }],
+  });
+  assert.equal(added[0]?.command, '/skill:deploy-check');
+
+  const listed = await provider.listSkills({ workspacePath: workspaceDir });
+  assert.equal(listed.find((skill) => skill.name === 'deploy-check')?.command, '/skill:deploy-check');
+  assert.equal(listed.find((skill) => skill.name === 'proj-lint')?.command, '/skill:proj-lint');
+
+  // First invocation call probes Pi; second uses cache; addSkills/removeSkill clear cache and re-probe.
+  const inv1 = await provider.listInvocations({ workspacePath: workspaceDir });
+  const inv1Cached = await provider.listInvocations({ workspacePath: workspaceDir });
+  assert.equal(inv1.some((cmd) => cmd.name === '/skill:probe-1'), true);
+  assert.equal(inv1Cached.some((cmd) => cmd.name === '/skill:probe-1'), true);
+  assert.equal(await readFile(probeCountFile, 'utf8'), '1');
+
+  await provider.addSkills({
+    entries: [{
+      directoryName: 'second-skill',
+      content: '---\nname: second-skill\ndescription: Second\n---\nBody.',
+    }],
+  });
+  const inv2 = await provider.listInvocations({ workspacePath: workspaceDir });
+  assert.equal(inv2.some((cmd) => cmd.name === '/skill:probe-2'), true);
+  assert.equal(await readFile(probeCountFile, 'utf8'), '2');
+
+  const removed = await provider.removeSkill({ directoryName: 'second-skill' });
+  assert.equal(removed.removed, true);
+  const inv3 = await provider.listInvocations({ workspacePath: workspaceDir });
+  assert.equal(inv3.some((cmd) => cmd.name === '/skill:probe-3'), true);
+  assert.equal(await readFile(probeCountFile, 'utf8'), '3');
+});
+
+test('preparePiAgent copies user settings.json when includeUserResources is enabled without symlinking', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-agent-settings-'));
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
+  t.after(async () => {
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const userSettings = {
+    defaultProvider: 'anthropic',
+    defaultModel: 'claude-sonnet-4',
+    defaultThinkingLevel: 'high',
+    shellPath: '/bin/zsh',
+    shellCommandPrefix: 'set -e',
+    compaction: { enabled: true, reserveTokens: 20000 },
+    retry: { enabled: true, maxRetries: 5 },
+    enabledModels: ['anthropic/*', 'openai/*'],
+  };
+  const sourceSettingsPath = path.join(root, 'settings.json');
+  await writeFile(sourceSettingsPath, JSON.stringify(userSettings, null, 2), 'utf8');
+
+  const chatAgent = await preparePiAgent({ includeUserResources: true });
+  try {
+    const tempSettingsPath = path.join(chatAgent.directory, 'settings.json');
+    const info = await lstat(tempSettingsPath);
+    assert.equal(info.isFile(), true);
+    assert.equal(info.isSymbolicLink(), false);
+    assert.deepEqual(JSON.parse(await readFile(tempSettingsPath, 'utf8')), userSettings);
+
+    // Mutating the temp copy must never touch the user's real ~/.pi/agent/settings.json.
+    await writeFile(tempSettingsPath, JSON.stringify({ mutated: true }), 'utf8');
+    assert.deepEqual(JSON.parse(await readFile(sourceSettingsPath, 'utf8')), userSettings);
+  } finally {
+    await chatAgent.cleanup();
+  }
+
+  const isolatedAgent = await preparePiAgent();
+  try {
+    assert.equal(existsSync(path.join(isolatedAgent.directory, 'settings.json')), false);
+  } finally {
+    await isolatedAgent.cleanup();
+  }
+});
+
+test('Pi history projects bashExecution and visible custom_message entries, and anchor fork preserves matching toolResults', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-history-fork-safety-'));
+  const previousDb = process.env.DATABASE_PATH;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  process.env.DATABASE_PATH = path.join(root, 'fork-safety.db');
+  process.env.PI_CODING_AGENT_DIR = path.join(root, 'pi-agent');
+  t.after(async () => {
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // 1. Project bashExecution (success, error/cancelled, truncated) and custom_message (visible + hidden).
+  const projected = projectPiBranchToMessages('s-hist', [
+    {
+      type: 'message',
+      id: 'b1',
+      parentId: null,
+      timestamp: '2026-12-09T06:00:00.000Z',
+      message: {
+        role: 'bashExecution',
+        command: 'git status -s',
+        output: ' M server/index.ts',
+        exitCode: 0,
+        cancelled: false,
+        truncated: false,
+      },
+    },
+    {
+      type: 'message',
+      id: 'b2',
+      parentId: 'b1',
+      timestamp: '2026-12-09T06:00:01.000Z',
+      message: {
+        role: 'bashExecution',
+        command: 'npm test',
+        output: 'FAIL',
+        exitCode: 1,
+        cancelled: false,
+        truncated: true,
+        fullOutputPath: '/tmp/pi-out.log',
+      },
+    },
+    {
+      type: 'message',
+      id: 'b3',
+      parentId: 'b2',
+      timestamp: '2026-12-09T06:00:02.000Z',
+      message: {
+        role: 'bashExecution',
+        command: 'sleep 100',
+        output: '',
+        exitCode: undefined,
+        cancelled: true,
+        truncated: false,
+      },
+    },
+    {
+      type: 'custom_message',
+      id: 'cm-hidden',
+      parentId: 'b3',
+      timestamp: '2026-12-09T06:00:03.000Z',
+      customType: 'internal-ext',
+      content: 'Hidden context',
+      display: false,
+    },
+    {
+      type: 'custom_message',
+      id: 'cm-visible',
+      parentId: 'cm-hidden',
+      timestamp: '2026-12-09T06:00:04.000Z',
+      customType: 'review-ext',
+      content: [
+        { type: 'text', text: 'Extension note: checks passed.' },
+        { type: 'image', data: 'AQID', mimeType: 'image/png' },
+      ],
+      display: true,
+    },
+  ]);
+
+  assert.equal(projected.length, 4);
+  assert.equal(projected[0]?.kind, 'tool_use');
+  assert.equal(projected[0]?.toolName, 'Bash');
+  assert.deepEqual(projected[0]?.toolInput, { command: 'git status -s' });
+  assert.equal(projected[0]?.status, 'completed');
+  assert.deepEqual(projected[0]?.toolResult, { content: ' M server/index.ts', isError: false });
+  assert.equal(projected[0]?.transcriptAnchorId, 'b1');
+
+  assert.equal(projected[1]?.status, 'error');
+  assert.equal(projected[1]?.toolResult?.isError, true);
+  assert.match(String(projected[1]?.toolResult?.content), /FAIL/);
+  assert.match(String(projected[1]?.toolResult?.content), /\/tmp\/pi-out\.log/);
+
+  assert.equal(projected[2]?.status, 'error');
+  assert.match(String(projected[2]?.toolResult?.content), /cancelled/i);
+
+  assert.equal(projected.some((m) => m.content === 'Hidden context'), false);
+  assert.equal(projected[3]?.kind, 'text');
+  assert.equal(projected[3]?.role, 'assistant');
+  assert.equal(projected[3]?.content, 'Extension note: checks passed.');
+  assert.equal(Array.isArray(projected[3]?.images) ? projected[3].images.length : 0, 1);
+  assert.equal(projected[3]?.transcriptAnchorId, 'cm-visible');
+
+  // 2. Anchor fork landing on an assistant toolCall entry automatically retains its matching toolResults.
+  const projectDir = path.join(root, 'repo');
+  const sessionArgs = await piSessionArgs('app-tc', null, { projectPath: projectDir });
+  const sourceFile = path.join(sessionArgs[1], '2026-12-09T06-00-00-000Z_native-tc.jsonl');
+  await writeFile(sourceFile, [
+    JSON.stringify({ type: 'session', version: 3, id: 'native-tc', timestamp: '2026-12-09T06:00:00.000Z', cwd: projectDir }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: '2026-12-09T06:00:01.000Z', message: { role: 'user', content: 'inspect' } }),
+    JSON.stringify({
+      type: 'message',
+      id: 'a1',
+      parentId: 'u1',
+      timestamp: '2026-12-09T06:00:02.000Z',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', id: 'tc1', name: 'read', arguments: { path: 'a.ts' } },
+          { type: 'toolCall', id: 'tc2', name: 'grep', arguments: { pattern: 'foo' } },
+        ],
+      },
+    }),
+    JSON.stringify({ type: 'message', id: 'tr1', parentId: 'a1', timestamp: '2026-12-09T06:00:03.000Z', message: { role: 'toolResult', toolCallId: 'tc1', toolName: 'read', content: [{ type: 'text', text: 'content a' }], isError: false } }),
+    JSON.stringify({ type: 'message', id: 'tr2', parentId: 'tr1', timestamp: '2026-12-09T06:00:04.000Z', message: { role: 'toolResult', toolCallId: 'tc2', toolName: 'grep', content: [{ type: 'text', text: 'match' }], isError: false } }),
+    JSON.stringify({ type: 'message', id: 'a2', parentId: 'tr2', timestamp: '2026-12-09T06:00:05.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } }),
+    JSON.stringify({ type: 'message', id: 'u2', parentId: 'a2', timestamp: '2026-12-09T06:00:06.000Z', message: { role: 'user', content: 'next' } }),
+  ].join('\n') + '\n', 'utf8');
+
+  const forked = await piFork.forkSession({
+    sessionId: 'app-tc',
+    providerSessionId: 'native-tc',
+    jsonlPath: sourceFile,
+    projectPath: projectDir,
+    upToAnchorId: 'a1',
+  });
+  const parsedFork = await parsePiSessionFile(forked.jsonlPath!);
+  assert.deepEqual(parsedFork.entries.map((entry) => entry.id), ['u1', 'a1', 'tr1', 'tr2']);
+  assert.equal(parsedFork.entries[2]?.parentId, 'a1');
+  assert.equal(parsedFork.entries[3]?.parentId, 'tr1');
+});
+
+test('Pi handles Windows powershell normalization, steer deduplication/cancellation/assistant rejection, side questions, handled usage, and --name', async (t) => {
+  // 1. Windows powershell tool normalizes to Bash and shares Bash permission rules.
+  assert.deepEqual(normalizePiToolStart('powershell', { command: 'Get-Process', description: 'List processes' }), {
+    toolName: 'Bash',
+    toolInput: { command: 'Get-Process', description: 'List processes' },
+  });
+  assert.deepEqual(buildPiPermissionRule('powershell', { command: 'Get-ChildItem src' }), {
+    rule: 'Bash(Get-ChildItem:*)',
+    pattern: 'Get-ChildItem src',
+  });
+
+  // 2. Unconsumed pendingSteers emit steer_cancelled on PiTurn.finish() and assistant turns reject steering.
+  const finishFrames: NormalizedMessage[] = [];
+  const finishTurn = new PiTurn('app-steer-cancel', { send: (msg) => finishFrames.push(msg as NormalizedMessage) }, {});
+  finishTurn.rpc = { signal: new AbortController().signal, send() {} } as never;
+  assert.equal(finishTurn.canSteer, true);
+  finishTurn.isAssistant = true;
+  assert.equal(finishTurn.canSteer, false);
+  finishTurn.isAssistant = false;
+  finishTurn.queueSteer({ messageId: 'unconsumed-1', content: 'change course', images: [], files: [] });
+  finishTurn.queueSteer({ messageId: 'unconsumed-2', content: 'also check docs', images: [], files: [] });
+  finishTurn.finish();
+  assert.deepEqual(
+    finishFrames
+      .filter((frame) => frame.kind === 'status' && frame.text === 'steer_cancelled')
+      .map((frame) => frame.steerMessageId),
+    ['unconsumed-1', 'unconsumed-2'],
+  );
+
+  // 3. buildPiRpcArgs passes --name only for non-assistant sessions with a non-empty name.
+  const namedArgs = buildPiRpcArgs({
+    agentDir: '/tmp/agent',
+    sessionArgs: ['--session-dir', '/tmp/sessions'],
+    sessionName: 'Refactor auth flow',
+    extensionPath: '/tmp/pi-extension.js',
+    modelArgs: [],
+    effortArgs: [],
+    systemPromptArgs: [],
+    isAssistant: false,
+    hasAssistantEndpoint: false,
+    hasUserMcpConfig: false,
+    unattended: false,
+    permissionMode: 'default',
+    bindingTools: [],
+  });
+  assert.equal(namedArgs[namedArgs.indexOf('--name') + 1], 'Refactor auth flow');
+  const assistantNamedArgs = buildPiRpcArgs({
+    agentDir: '/tmp/agent',
+    sessionArgs: ['--session-dir', '/tmp/sessions'],
+    sessionName: 'Should be omitted',
+    extensionPath: '/tmp/pi-extension.js',
+    modelArgs: [],
+    effortArgs: [],
+    systemPromptArgs: [],
+    isAssistant: true,
+    hasAssistantEndpoint: false,
+    hasUserMcpConfig: false,
+    unattended: true,
+    permissionMode: 'default',
+    bindingTools: [],
+  });
+  assert.equal(assistantNamedArgs.includes('--name'), false);
+
+  // 4. E2E runtime checks with fake Pi:
+  //    - steer() deduplicates concurrent calls with the same messageId & echoes steerMessageId on handled steers
+  //    - prompt returning disposition: 'handled' still publishes token_budget usage
+  //    - new session passes --name <custom_name>
+  //    - askPiSideQuestion uses --tools read,grep,find,ls (not --no-tools) and inherits sessionRow.model
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-iter2-e2e-'));
+  const binDir = path.join(root, 'bin');
+  const projectDir = path.join(root, 'project');
+  const agentDir = path.join(root, 'pi-agent');
+  await mkdir(binDir, { recursive: true });
+  await mkdir(projectDir, { recursive: true });
+  await mkdir(agentDir, { recursive: true });
+  await writeFile(path.join(agentDir, 'settings.json'), JSON.stringify({
+    defaultProvider: 'anthropic',
+    defaultModel: 'claude-default',
+  }), 'utf8');
+
+  const logPath = path.join(root, 'fake-pi-iter2.jsonl');
+  const fakeScript = path.join(binDir, 'fake-pi-iter2.cjs');
+  await writeFile(fakeScript, `
+const fs = require('node:fs');
+const readline = require('node:readline');
+const logPath = process.env.FAKE_PI_LOG;
+const mode = process.env.FAKE_PI_MODE || 'normal';
+const scopeFile = process.env.CLOUDCLI_PI_TURN_FILE;
+const scope = scopeFile && fs.existsSync(scopeFile) ? JSON.parse(fs.readFileSync(scopeFile, 'utf8')) : { ready: 'ready' };
+fs.appendFileSync(logPath, JSON.stringify({ event: 'spawn', argv: process.argv.slice(2) }) + '\\n');
+function emit(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }
+if (scope.ready) {
+  emit({ type: 'extension_ui_request', id: 'ready-1', method: 'notify', message: scope.ready });
+}
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  fs.appendFileSync(logPath, JSON.stringify({ event: 'cmd', cmd }) + '\\n');
+  if (cmd.type === 'get_state') {
+    emit({
+      type: 'response',
+      id: cmd.id,
+      command: 'get_state',
+      success: true,
+      data: {
+        sessionId: 'native-iter2',
+        sessionFile: '',
+        model: { provider: 'openai', id: 'gpt-6', contextWindow: 128000 },
+      },
+    });
+    return;
+  }
+  if (cmd.type === 'get_session_stats') {
+    emit({
+      type: 'response',
+      id: cmd.id,
+      command: 'get_session_stats',
+      success: true,
+      data: {
+        cost: 0.04,
+        contextUsage: { tokens: 1234, contextWindow: 128000, percent: 0.96 },
+      },
+    });
+    return;
+  }
+  if (cmd.type === 'clone') {
+    emit({ type: 'response', id: cmd.id, command: 'clone', success: true, data: { cancelled: false } });
+    return;
+  }
+  if (cmd.type === 'prompt') {
+    if (mode === 'handled') {
+      emit({ type: 'response', id: cmd.id, command: 'prompt', success: true, data: { disposition: 'handled' } });
+      return;
+    }
+    emit({ type: 'response', id: cmd.id, command: 'prompt', success: true, data: { disposition: 'started' } });
+    if (mode === 'side') {
+      emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Read-only side answer.' } });
+      emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } });
+      emit({ type: 'agent_settled', aborted: false });
+      return;
+    }
+    if (mode === 'steer-wait') return;
+    emit({ type: 'agent_settled', aborted: false });
+    return;
+  }
+  if (cmd.type === 'steer') {
+    setTimeout(() => {
+      emit({ type: 'response', id: cmd.id, command: 'steer', success: true, data: { disposition: 'handled' } });
+      emit({ type: 'agent_settled', aborted: false });
+    }, 30);
+    return;
+  }
+});
+`, 'utf8');
+  const wrapperPath = path.join(binDir, 'pi');
+  await writeFile(wrapperPath, `#!/bin/sh\nexec "${process.execPath}" "${fakeScript}" "$@"\n`, 'utf8');
+  await chmod(wrapperPath, 0o755);
+
+  const previousDb = process.env.DATABASE_PATH;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  const previousPath = process.env.PATH;
+  const previousLog = process.env.FAKE_PI_LOG;
+  const previousMode = process.env.FAKE_PI_MODE;
+
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'iter2.db');
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.PATH = `${binDir}${path.delimiter}${previousPath || ''}`;
+  process.env.FAKE_PI_LOG = logPath;
+  await initializeDatabase();
+
+  t.after(async () => {
+    closeConnection();
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    process.env.PATH = previousPath;
+    if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
+    else process.env.FAKE_PI_LOG = previousLog;
+    if (previousMode === undefined) delete process.env.FAKE_PI_MODE;
+    else process.env.FAKE_PI_MODE = previousMode;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const makeCtx = () => {
+    const bound = new Map<string, string>();
+    return {
+      resolveProviderSessionId: (sid?: string | null) => (sid ? bound.get(sid) ?? null : null),
+      resolveResumeModel: async () => undefined,
+      getProviderModels: async () => ({ OPTIONS: [], DEFAULT: PI_DEFAULT_MODEL }),
+      normalizeMessage: () => [],
+      isProviderInstalled: async () => true,
+      _bound: bound,
+    } as ProviderRuntimeContext & { _bound: Map<string, string> };
+  };
+
+  // 4a. prompt disposition === 'handled' publishes usage AND new session passes --name.
+  process.env.FAKE_PI_MODE = 'handled';
+  const sessionHandled = sessionsDb.createSession('pi-handled-1', 'pi', projectDir, 'My Named Pi Session');
+  const handledFrames: NormalizedMessage[] = [];
+  const ctxHandled = makeCtx();
+  await piRuntime.run('/custom-cmd', { sessionId: sessionHandled, projectPath: projectDir }, {
+    send: (msg) => handledFrames.push(msg as NormalizedMessage),
+    setSessionId: (id) => ctxHandled._bound.set(sessionHandled, id),
+  }, ctxHandled);
+  const handledBudget = handledFrames.find((m) => m.text === 'token_budget')?.tokenBudget as { used?: number; total?: number } | undefined;
+  assert.deepEqual(handledBudget, { used: 1234, total: 128000, cost: 0.04 });
+
+  // 4b. Concurrent steer() calls with same messageId deduplicate to ONE RPC steer and echo steerMessageId.
+  process.env.FAKE_PI_MODE = 'steer-wait';
+  const sessionSteer = sessionsDb.createSession('pi-steer-dedupe', 'pi', projectDir, 'Steer Session');
+  const steerFrames: NormalizedMessage[] = [];
+  const ctxSteer = makeCtx();
+  let steerBound = false;
+  const runPromise = piRuntime.run('start task', { sessionId: sessionSteer, projectPath: projectDir }, {
+    send: (msg) => steerFrames.push(msg as NormalizedMessage),
+    setSessionId: (id) => {
+      ctxSteer._bound.set(sessionSteer, id);
+      steerBound = true;
+    },
+  }, ctxSteer);
+  const waitUntil = async (fn: () => boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!fn()) {
+      if (Date.now() > deadline) throw new Error('Timed out waiting');
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  };
+  await waitUntil(() => steerBound);
+  const [ok1, ok2] = await Promise.all([
+    piRuntime.steer!(sessionSteer, 'focus on error handling', { messageId: 'dedupe-id-1' }),
+    piRuntime.steer!(sessionSteer, 'focus on error handling', { messageId: 'dedupe-id-1' }),
+  ]);
+  assert.equal(ok1, true);
+  assert.equal(ok2, true);
+  await runPromise;
+  const echoedSteer = steerFrames.find((m) => m.role === 'user' && m.id === 'dedupe-id-1');
+  assert.equal(echoedSteer?.steerMessageId, 'dedupe-id-1');
+
+  // 4c. askPiSideQuestion uses --tools read,grep,find,ls and inherits sessionRow.model when request.model is null.
+  process.env.FAKE_PI_MODE = 'side';
+  const nativeSideId = 'native-side-1';
+  const sideAppSession = sessionsDb.createSession(nativeSideId, 'pi', projectDir, 'Side Session');
+  sessionsDb.setSessionModel(sideAppSession, 'openai/gpt-6-mini');
+  const sideDir = getPiNativeSessionDir(projectDir);
+  await mkdir(sideDir, { recursive: true });
+  const sideFile = path.join(sideDir, `2026-12-09T07-00-00-000Z_${nativeSideId}.jsonl`);
+  await writeFile(sideFile, JSON.stringify({ type: 'session', version: 3, id: nativeSideId, timestamp: '2026-12-09T07:00:00.000Z', cwd: projectDir }) + '\n', 'utf8');
+  sessionsDb.repointSessionToProviderSession(sideAppSession, { providerSessionId: nativeSideId, jsonlPath: sideFile });
+
+  const deltas: string[] = [];
+  const sideOutcome = await askPiSideQuestion({
+    appSessionId: sideAppSession,
+    providerSessionId: nativeSideId,
+    projectPath: projectDir,
+    question: 'What does index.ts export?',
+    model: null,
+    signal: new AbortController().signal,
+  }, {
+    delta: (chunk) => deltas.push(chunk),
+  });
+  assert.equal(sideOutcome.status, 'done');
+  assert.equal(sideOutcome.answer, 'Read-only side answer.');
+  assert.deepEqual(deltas, ['Read-only side answer.']);
+
+  const logged = (await readFile(logPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  const spawns = logged.filter((row) => row.event === 'spawn');
+  assert.equal(spawns[0].argv[spawns[0].argv.indexOf('--name') + 1], 'My Named Pi Session');
+  const steerCmds = logged.filter((row) => row.event === 'cmd' && row.cmd.type === 'steer');
+  assert.equal(steerCmds.length, 1);
+
+  const sideSpawn = spawns.at(-1);
+  assert.equal(sideSpawn.argv.includes('--no-tools'), false);
+  assert.equal(sideSpawn.argv[sideSpawn.argv.indexOf('--tools') + 1], 'read,grep,find,ls');
+  assert.equal(sideSpawn.argv[sideSpawn.argv.indexOf('--provider') + 1], 'openai');
+  assert.equal(sideSpawn.argv[sideSpawn.argv.indexOf('--model') + 1], 'gpt-6-mini');
 });

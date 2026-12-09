@@ -223,6 +223,7 @@
     "effortDefault": "Default",
     "loadingModels": "Loading models…",
     "modelMenu": "Select model and reasoning effort",
+    "manageModels": "Manage models",
     "permissionHeading": "How should {{provider}} actions be approved?",
     "permissionCycleHint": "Press Tab in the message box to switch modes",
     "permissionTriggerLabel": "{{mode}}: {{heading}}",
@@ -256,6 +257,7 @@
       "cursor": "Ready to use Cursor with {{model}}. Start typing your message below.",
       "codex": "Ready to use Codex with {{model}}. Start typing your message below.",
       "opencode": "Ready to use OpenCode with {{model}}. Start typing your message below.",
+      "pi": "Ready to use Pi with {{model}}. Start typing your message below.",
       "default": "Select a provider above to begin"
     },
     "pressToSearch": "Press <kbd>{{shortcut}}</kbd> to search sessions, files, and commits",
@@ -347,10 +349,10 @@
     },
     "loading": "Loading terminal...",
     "connecting": "Connecting to shell...",
-    "startSession": "Start a new Claude session",
+    "startSession": "Start a new {{provider}} session",
     "resumeSession": "Resume session: {{displayName}}...",
     "runCommand": "Run {{command}} in {{projectName}}",
-    "startCli": "Starting Claude CLI in {{projectName}}",
+    "startCli": "Starting {{provider}} CLI in {{projectName}}",
     "defaultCommand": "command"
   },
   "claudeStatus": {

@@ -49,6 +49,7 @@ export function normalizePiToolStart(toolName: string, rawArgs: unknown): Normal
   const input = asRecord(rawArgs);
   switch (toolName) {
     case 'bash':
+    case 'powershell':
       return {
         toolName: 'Bash',
         toolInput: {

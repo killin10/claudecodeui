@@ -94,6 +94,13 @@ export async function preparePiAgent(options: { includeUserResources?: boolean }
       }
     }
     if (options.includeUserResources) {
+      // Copy settings.json rather than symlinking so Pi turns preserve user preferences
+      // (compaction, retry, shellPath, enabledModels, defaultThinkingLevel, custom paths)
+      // without ever mutating the user's real ~/.pi/agent/settings.json.
+      const userSettingsFile = path.join(source, 'settings.json');
+      if (existsSync(userSettingsFile)) {
+        await copyFile(userSettingsFile, path.join(directory, 'settings.json'));
+      }
       for (const dirName of ['skills', 'prompts']) {
         const target = path.join(source, dirName);
         if (existsSync(target)) {

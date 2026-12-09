@@ -142,6 +142,77 @@ export function findPiTokenUsageInText(content: string): PiTokenUsageSnapshot | 
   return null;
 }
 
+function extractAssistantToolCallIds(entry: PiSessionEntry | undefined): Set<string> {
+  const ids = new Set<string>();
+  if (!entry || entry.type !== 'message' || entry.message?.role !== 'assistant') return ids;
+  const content = entry.message.content;
+  if (!Array.isArray(content)) return ids;
+  for (const block of content) {
+    if (block && typeof block === 'object' && (block as Record<string, unknown>).type === 'toolCall') {
+      const id = (block as Record<string, unknown>).id;
+      if (typeof id === 'string' && id) ids.add(id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * If an anchor fork stops on an assistant entry containing `toolCall` blocks, extends the branch
+ * to include its matching immediately following `toolResult` entries so the forked transcript never
+ * leaves dangling tool calls without results.
+ */
+function extendBranchPastMatchingToolResults(
+  entries: PiSessionEntry[],
+  leafId: string | null,
+  branch: PiSessionEntry[],
+): PiSessionEntry[] {
+  const tip = branch.at(-1);
+  const remaining = extractAssistantToolCallIds(tip);
+  if (!tip || remaining.size === 0) return branch;
+
+  const extended = [...branch];
+  const fullActiveBranch = extractPiActiveBranch(entries, leafId);
+  const tipIndex = fullActiveBranch.findIndex((entry) => entry.id === tip.id);
+  if (tipIndex >= 0) {
+    const bufferedMeta: PiSessionEntry[] = [];
+    for (let i = tipIndex + 1; i < fullActiveBranch.length && remaining.size > 0; i++) {
+      const candidate = fullActiveBranch[i];
+      if (candidate.type === 'message') {
+        const callId = candidate.message?.role === 'toolResult' && typeof candidate.message.toolCallId === 'string'
+          ? candidate.message.toolCallId
+          : '';
+        if (callId && remaining.has(callId)) {
+          extended.push(...bufferedMeta, candidate);
+          bufferedMeta.length = 0;
+          remaining.delete(callId);
+          continue;
+        }
+        break;
+      }
+      bufferedMeta.push(candidate);
+    }
+    return extended;
+  }
+
+  // Fallback when forking from an older non-active branch: walk direct matching toolResult children.
+  let cursor = tip.id;
+  while (remaining.size > 0) {
+    const child = entries.find(
+      (entry) =>
+        entry.parentId === cursor
+        && entry.type === 'message'
+        && entry.message?.role === 'toolResult'
+        && typeof entry.message.toolCallId === 'string'
+        && remaining.has(entry.message.toolCallId),
+    );
+    if (!child) break;
+    extended.push(child);
+    remaining.delete(String(child.message?.toolCallId));
+    cursor = child.id;
+  }
+  return extended;
+}
+
 /**
  * Creates a new Pi v3 branched session JSONL file containing the ancestor chain up to `upToEntryId`
  * (or the current branch leaf when omitted), matching Pi `SessionManager.createBranchedSession`.
@@ -155,13 +226,16 @@ export async function createPiBranchedSessionFile(input: {
 }): Promise<{ providerSessionId: string; jsonlPath: string }> {
   const { header, entries, leafId } = await parsePiSessionFile(input.sourceFile);
   const targetLeafId = input.upToEntryId ?? leafId;
-  const branch = extractPiActiveBranch(entries, targetLeafId);
-  if (input.upToEntryId && branch.length === 0) {
+  const rawBranch = extractPiActiveBranch(entries, targetLeafId);
+  if (input.upToEntryId && rawBranch.length === 0) {
     throw new AppError(`Pi entry "${input.upToEntryId}" was not found in this session.`, {
       code: 'INVALID_ANCHOR',
       statusCode: 409,
     });
   }
+  const branch = input.upToEntryId
+    ? extendBranchPastMatchingToolResults(entries, leafId, rawBranch)
+    : rawBranch;
 
   const newSessionId = randomUUID();
   const timestamp = new Date().toISOString();

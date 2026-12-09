@@ -54,6 +54,7 @@ export class PiTurn {
   sessionFile?: string;
   installed = false;
   toolsReady = false;
+  isAssistant = false;
   projectPath = '';
   contextWindow = 0;
   error?: string;
@@ -61,6 +62,7 @@ export class PiTurn {
   readonly transcript: ManagedTranscript;
   private readonly runningTools = new Map<string, string>();
   private readonly pendingSteers: PendingSteerEntry[] = [];
+  private readonly activeSteers = new Map<string, Promise<boolean>>();
   private initialUserMessageSeen = false;
   private lastMessageUsage: LastMessageUsage | null = null;
   private compactedSinceLastMessage = false;
@@ -101,7 +103,24 @@ export class PiTurn {
 
   /** Whether this turn has a live RPC connection capable of accepting steering input. */
   get canSteer(): boolean {
-    return Boolean(this.rpc && !this.rpc.signal.aborted && !this.cancelled.signal.aborted && !this.settled.signal.aborted);
+    return Boolean(
+      !this.isAssistant
+      && this.rpc
+      && !this.rpc.signal.aborted
+      && !this.cancelled.signal.aborted
+      && !this.settled.signal.aborted
+      && !this.closed.signal.aborted,
+    );
+  }
+
+  /** Deduplicates concurrent or repeated steering submissions with the same client `messageId`. */
+  dedupeSteer(messageId: string | undefined, submit: () => Promise<boolean>): Promise<boolean> {
+    if (!messageId) return submit();
+    const existing = this.activeSteers.get(messageId);
+    if (existing) return existing;
+    const submitted = submit();
+    this.activeSteers.set(messageId, submitted);
+    return submitted;
   }
 
   /** Registers a steering message so its `message_start` echo carries the client's `messageId`. */
@@ -142,6 +161,17 @@ export class PiTurn {
       });
     }
     this.runningTools.clear();
+    for (const pending of this.pendingSteers) {
+      if (pending.messageId) {
+        this.writer.send(createNormalizedMessage({
+          provider: 'pi',
+          sessionId: this.sessionId,
+          kind: 'status',
+          text: 'steer_cancelled',
+          steerMessageId: pending.messageId,
+        }));
+      }
+    }
     this.pendingSteers.length = 0;
     this.transcript.close();
     this.permissions.cancelAll();
@@ -264,7 +294,7 @@ export class PiTurn {
               delivered.content,
               delivered.images,
               delivered.files,
-              delivered.messageId ? { id: delivered.messageId } : {},
+              delivered.messageId ? { id: delivered.messageId, steerMessageId: delivered.messageId } : {},
             );
             this.writer.send(persisted);
           }

@@ -653,7 +653,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                          - Source for auto-generated branch names (if createBranch=true and no branchName)
    *                          - Fallback for PR title if no commits are made
    *
-   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode'
+   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode' | 'pi'
    *                           Default: 'claude'
    *
    * @param {boolean} stream - (Optional) Enable Server-Sent Events (SSE) streaming for real-time updates.
@@ -691,8 +691,9 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                                   claude: bypassPermissions | default | acceptEdits | plan
    *                                   codex: bypassPermissions | acceptEdits (workspace-write sandbox, never asks)
    *                                   opencode: bypassPermissions | default;  cursor: bypassPermissions
-   *                                   Claude default/acceptEdits and OpenCode default show approval requests in
-   *                                   the session's tab.
+   *                                   pi: bypassPermissions | auto | default | acceptEdits | plan
+   *                                   Claude default/acceptEdits, OpenCode default, and Pi default/acceptEdits/auto
+   *                                   show approval requests in the session's tab.
    *
    * @param {boolean} unattended - (Optional) Whether nobody will answer the run's MCP elicitation forms.
    *                              Claude only. Default: true
@@ -802,7 +803,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * Input Validations (400 Bad Request):
    *   - Either githubUrl OR projectPath must be provided (not neither)
    *   - message must be non-empty string
-   *   - provider must be 'claude', 'cursor', 'codex', or 'opencode'
+   *   - provider must be 'claude', 'cursor', 'codex', 'opencode', or 'pi'
    *   - createBranch/createPR requires githubUrl OR projectPath (not neither)
    *   - branchName must pass Git naming rules (if provided)
    *
@@ -964,7 +965,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     }
 
     if (requestedProvider !== null && !AGENT_RUN_PROVIDERS.includes(requestedProvider)) {
-      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", or "opencode"' });
+      return res.status(400).json({ error: 'provider must be "claude", "cursor", "codex", "opencode", or "pi"' });
     }
 
     // Validate GitHub branch/PR creation requirements

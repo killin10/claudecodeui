@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 
 import type { ProviderModelOption } from '@/shared/types';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
@@ -25,6 +25,8 @@ type ComposerModelMenuProps = {
   modelOptions: ProviderModelOption[];
   onSelectModel: (model: string) => void;
   modelsLoading: boolean;
+  /** Opens the Model Library modal directly from the composer dropdown when supplied. */
+  onOpenModelLibrary?: () => void;
 };
 
 /**
@@ -39,6 +41,7 @@ function ComposerModelMenu({
   modelOptions,
   onSelectModel,
   modelsLoading,
+  onOpenModelLibrary,
 }: ComposerModelMenuProps) {
   const { t } = useTranslation('chat');
   const [isOpen, setIsOpen] = useState(false);
@@ -164,6 +167,23 @@ function ComposerModelMenu({
                   ))}
                 </>
               )}
+            </>
+          )}
+
+          {onOpenModelLibrary && (
+            <>
+              <ComposerMenuSeparator />
+              <ComposerMenuItem
+                role="menuitem"
+                icon={<Plus className="h-3.5 w-3.5 text-muted-foreground" />}
+                label={t('composer.manageModels', { defaultValue: 'Manage models' })}
+                isSelected={false}
+                onSelect={() => {
+                  setIsOpen(false);
+                  onOpenModelLibrary();
+                }}
+                className="text-muted-foreground"
+              />
             </>
           )}
         </ComposerMenuSurface>,

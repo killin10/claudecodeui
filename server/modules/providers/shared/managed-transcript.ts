@@ -51,7 +51,7 @@ export class ManagedTranscript {
     content: string,
     images: ChatAttachmentDescriptor[] = [],
     files: ChatAttachmentDescriptor[] = [],
-    extra: Partial<Pick<NormalizedMessage, 'id' | 'timestamp'>> = {},
+    extra: Partial<Pick<NormalizedMessage, 'id' | 'timestamp' | 'steerMessageId'>> = {},
   ): NormalizedMessage {
     this.flush();
     const message = createNormalizedMessage({

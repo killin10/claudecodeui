@@ -57,7 +57,9 @@ export default function DefaultPermissionModeContent({ provider }: { provider: '
           let style = 'border-border bg-card/50';
           if (option.value === selectedValue) {
             style = 'border-border bg-accent';
+            if (option.value === 'auto') style = 'border-blue-400 bg-blue-50 dark:border-blue-600 dark:bg-blue-900/20';
             if (option.value === 'acceptEdits') style = 'border-green-400 bg-green-50 dark:border-green-600 dark:bg-green-900/20';
+            if (option.value === 'plan') style = 'border-primary/40 bg-primary/5';
             if (warning) style = 'border-orange-400 bg-orange-50 dark:border-orange-600 dark:bg-orange-900/20';
           }
           return (

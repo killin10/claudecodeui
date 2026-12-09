@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 import type { Project, ProjectSession } from '@/shared/types';
 import { useShellRuntime } from '@/modules/shell/hooks/useShellRuntime';
 import { sendSocketMessage } from '@/modules/shell/utils/socket';
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { getSessionTitle } from '@/shared/utils';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 import { getClaudeSettings } from '@/modules/chat';
@@ -219,6 +220,9 @@ export default function Shell({
   const shellProvider = isPlainShell
     ? 'plain-shell'
     : selectedSession?.__provider || readSelectedProvider();
+  const shellProviderLabel = shellProvider === 'plain-shell'
+    ? ''
+    : PROVIDER_DISPLAY_NAMES[shellProvider] ?? shellProvider;
 
   const handleToggleBypassPermissions = useCallback(() => {
     setBypassPermissions((enabled) => !enabled);
@@ -283,14 +287,17 @@ export default function Shell({
       })
     : selectedSession
       ? t('shell.resumeSession', { displayName: sessionDisplayNameLong })
-      : t('shell.startSession');
+      : t('shell.startSession', { provider: shellProviderLabel });
 
   const connectingDescription = isPlainShell
     ? t('shell.runCommand', {
         command: initialCommand || t('shell.defaultCommand'),
         projectName: selectedProject.displayName,
       })
-    : t('shell.startCli', { projectName: selectedProject.displayName });
+    : t('shell.startCli', {
+        provider: shellProviderLabel,
+        projectName: selectedProject.displayName,
+      });
 
   const overlayMode = !isInitialized ? 'loading' : isConnecting ? 'connecting' : !isConnected ? 'connect' : null;
   const overlayDescription = overlayMode === 'connecting' ? connectingDescription : readyDescription;

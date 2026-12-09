@@ -145,7 +145,7 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
                 {authStatus.loading ? (
                   t('agents.authStatus.checkingAuth')
                 ) : authStatus.authenticated ? (
-                  agent === 'opencode' ? authStatus.email || authStatus.method : t('agents.authStatus.loggedInAs', {
+                  agent === 'opencode' || agent === 'pi' ? authStatus.email || authStatus.method : t('agents.authStatus.loggedInAs', {
                     email: authStatus.email || t('agents.authStatus.authenticatedUser'),
                   })
                 ) : (

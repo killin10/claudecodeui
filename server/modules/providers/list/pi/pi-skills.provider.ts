@@ -3,15 +3,23 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { SkillsProvider } from '@/modules/providers/shared/skills/skills.provider.js';
-import type { AnyRecord, ProviderInvocation, ProviderSkillListOptions, ProviderSkillSource } from '@/shared/types.js';
+import type {
+  AnyRecord,
+  LLMProvider,
+  ProviderInvocation,
+  ProviderSkill,
+  ProviderSkillCreateInput,
+  ProviderSkillListOptions,
+  ProviderSkillRemoveInput,
+  ProviderSkillSource,
+} from '@/shared/types.js';
 import { AppError, addUniqueProviderSkillSource, findTopmostGitRoot, probeCliVersion } from '@/shared/utils.js';
 
 import { getPiAgentSourceDir, PI_CHAT_BASE_FLAGS, preparePiAgent } from './pi-environment.js';
 import { PiRpc } from './pi-rpc.js';
 
 const INVOCATION_CACHE_TTL_MS = 60_000;
-const invocationCache = new Map<string, { expiresAt: number; commands: ProviderInvocation[] }>();
-const pendingInvocations = new Map<string, Promise<ProviderInvocation[]>>();
+const PI_SKILL_COMMAND_PREFIX = '/skill:';
 
 /** Built-in TUI commands omitted by Pi's `get_commands` RPC that CloudCLI maps to native RPC commands. */
 const PI_BUILTIN_INVOCATIONS: readonly ProviderInvocation[] = [
@@ -70,41 +78,70 @@ async function probePiInvocations(cwd: string): Promise<ProviderInvocation[]> {
  * Used by `list/pi/pi.provider.ts`.
  */
 export class PiSkillsProvider extends SkillsProvider {
+  private readonly invocationCache = new Map<string, { expiresAt: number; commands: ProviderInvocation[] }>();
+  private readonly pendingInvocations = new Map<string, Promise<ProviderInvocation[]>>();
+
   constructor() {
     super('pi');
   }
 
   async listInvocations(options?: ProviderSkillListOptions): Promise<ProviderInvocation[]> {
     const cwd = path.resolve(options?.workspacePath ?? process.cwd());
-    const cached = invocationCache.get(cwd);
+    const cached = this.invocationCache.get(cwd);
     if (cached && cached.expiresAt > Date.now()) {
       return [...cached.commands];
     }
-    const existing = pendingInvocations.get(cwd);
+    const existing = this.pendingInvocations.get(cwd);
     if (existing) return existing;
 
     const pending = probePiInvocations(cwd)
       .then((commands) => {
-        invocationCache.set(cwd, { expiresAt: Date.now() + INVOCATION_CACHE_TTL_MS, commands });
+        this.invocationCache.set(cwd, { expiresAt: Date.now() + INVOCATION_CACHE_TTL_MS, commands });
         return [...commands];
       })
-      .finally(() => pendingInvocations.delete(cwd));
-    pendingInvocations.set(cwd, pending);
+      .finally(() => this.pendingInvocations.delete(cwd));
+    this.pendingInvocations.set(cwd, pending);
     return pending;
+  }
+
+  async addSkills(input: ProviderSkillCreateInput): Promise<ProviderSkill[]> {
+    const added = await super.addSkills(input);
+    this.invocationCache.clear();
+    return added;
+  }
+
+  async removeSkill(
+    input: ProviderSkillRemoveInput,
+  ): Promise<{ removed: boolean; provider: LLMProvider; directoryName: string }> {
+    const result = await super.removeSkill(input);
+    this.invocationCache.clear();
+    return result;
   }
 
   protected async getSkillSources(workspacePath: string): Promise<ProviderSkillSource[]> {
     const globalPiRoot = getGlobalPiSkillsDir();
     const sources: ProviderSkillSource[] = [];
     const seen = new Set<string>();
-    addUniqueProviderSkillSource(sources, seen, { scope: 'user', rootDir: globalPiRoot });
-    addUniqueProviderSkillSource(sources, seen, { scope: 'user', rootDir: path.join(os.homedir(), '.agents', 'skills') });
+    addUniqueProviderSkillSource(sources, seen, {
+      scope: 'user',
+      rootDir: globalPiRoot,
+      commandPrefix: PI_SKILL_COMMAND_PREFIX,
+    });
+    addUniqueProviderSkillSource(sources, seen, {
+      scope: 'user',
+      rootDir: path.join(os.homedir(), '.agents', 'skills'),
+      commandPrefix: PI_SKILL_COMMAND_PREFIX,
+    });
 
     if (workspacePath === os.homedir()) return sources;
     const root = await findTopmostGitRoot(workspacePath) ?? workspacePath;
     for (let directory = workspacePath; ; directory = path.dirname(directory)) {
       for (const relative of [path.join('.pi', 'skills'), path.join('.pi', 'agent', 'skills'), path.join('.agents', 'skills')]) {
-        addUniqueProviderSkillSource(sources, seen, { scope: 'project', rootDir: path.join(directory, relative) });
+        addUniqueProviderSkillSource(sources, seen, {
+          scope: 'project',
+          rootDir: path.join(directory, relative),
+          commandPrefix: PI_SKILL_COMMAND_PREFIX,
+        });
       }
       if (directory === root) break;
     }
@@ -123,7 +160,7 @@ export class PiSkillsProvider extends SkillsProvider {
         statusCode: 400,
       });
     }
-    return { scope: 'user', rootDir };
+    return { scope: 'user', rootDir, commandPrefix: PI_SKILL_COMMAND_PREFIX };
   }
 
   async listSkills(options?: ProviderSkillListOptions) {

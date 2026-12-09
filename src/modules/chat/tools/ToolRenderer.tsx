@@ -48,12 +48,13 @@ function getToolCategory(toolName: string): string {
   return 'default';
 }
 
-// Exact denial messages from the Claude runtime adapter — other providers can't reliably signal denial
-const CLAUDE_DENIAL_MESSAGES = [
+// Exact denial messages emitted by runtime adapters (Claude / Pi) when a tool call is rejected
+const TOOL_DENIAL_MESSAGES = [
   'user denied tool use',
   'tool disallowed by settings',
   'permission request timed out',
   'permission request cancelled',
+  'cloudcli denied this tool call',
 ];
 
 function deriveToolStatus(toolResult: any, reportedStatus?: string): ToolStatus {
@@ -64,7 +65,7 @@ function deriveToolStatus(toolResult: any, reportedStatus?: string): ToolStatus 
   if (!toolResult) return 'running';
   if (toolResult.isError) {
     const content = String(toolResult.content || '').toLowerCase().trim();
-    if (CLAUDE_DENIAL_MESSAGES.some((msg) => content.includes(msg))) {
+    if (TOOL_DENIAL_MESSAGES.some((msg) => content.includes(msg))) {
       return 'denied';
     }
     return 'error';

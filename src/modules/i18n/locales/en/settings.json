@@ -534,6 +534,9 @@
       },
       "opencode": {
         "description": "OpenCode CLI assistant"
+      },
+      "pi": {
+        "description": "Pi Coding Agent CLI"
       }
     },
     "connectionStatus": "Connection Status",
@@ -847,7 +850,7 @@
   },
   "skillsPage": {
     "remove": "Remove Skill",
-    "confirmRemove": "Remove {{name}} and all its files from the OpenCode user Skill directory?",
+    "confirmRemove": "Remove {{name}} and all its files from the user Skill directory?",
     "description": "Manage {{provider}} skills from local files, complete folders, and project-aware locations.",
     "searchPlaceholder": "Search skills...",
     "searchAriaLabel": "Search skills",

@@ -56,7 +56,7 @@ function readBashRule(command: string): { rule: string; pattern?: string } {
  */
 export function buildPiPermissionRule(toolName: string, rawInput: unknown): { rule: string; pattern?: string } {
   const input = asRecord(rawInput);
-  if (toolName === 'bash' || toolName === 'Bash') {
+  if (toolName === 'bash' || toolName === 'Bash' || toolName === 'powershell') {
     return readBashRule(typeof input.command === 'string' ? input.command : '');
   }
   if (toolName === 'edit' || toolName === 'Edit') {
@@ -75,7 +75,7 @@ export function isPiToolCallApproved(approvedRules: ReadonlySet<string>, toolNam
   if (approvedRules.size === 0) return false;
   const { rule } = buildPiPermissionRule(toolName, rawInput);
   if (approvedRules.has(rule)) return true;
-  if ((toolName === 'bash' || toolName === 'Bash') && approvedRules.has('Bash')) return true;
+  if ((toolName === 'bash' || toolName === 'Bash' || toolName === 'powershell') && approvedRules.has('Bash')) return true;
   return false;
 }
 

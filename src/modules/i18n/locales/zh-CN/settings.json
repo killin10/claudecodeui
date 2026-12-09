@@ -540,6 +540,9 @@
       },
       "opencode": {
         "description": "OpenCode CLI 助手"
+      },
+      "pi": {
+        "description": "Pi 编程助手 CLI"
       }
     },
     "connectionStatus": "连接状态",
@@ -863,7 +866,7 @@
   },
   "skillsPage": {
     "remove": "删除 Skill",
-    "confirmRemove": "从 OpenCode 用户 Skill 目录删除 {{name}} 及其所有文件？",
+    "confirmRemove": "从用户 Skill 目录删除 {{name}} 及其所有文件？",
     "description": "从本地文件、完整文件夹及项目相关位置管理 {{provider}} 技能。",
     "searchPlaceholder": "搜索技能...",
     "searchAriaLabel": "搜索技能",

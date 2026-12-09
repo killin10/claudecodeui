@@ -87,6 +87,7 @@ export function parsePiCompactCommand(text: string): { customInstructions?: stri
 export function buildPiRpcArgs(input: {
   agentDir: string;
   sessionArgs: string[];
+  sessionName?: string;
   extensionPath: string;
   modelArgs: string[];
   effortArgs: string[];
@@ -109,10 +110,15 @@ export function buildPiRpcArgs(input: {
     ? []
     : ['ask_user_question', ...(input.permissionMode === 'plan' ? ['exit_plan_mode'] : [])];
   const userMcpTools = !input.isAssistant && enableMcp ? [...USER_MCP_TOOLS] : [];
+  const trimmedSessionName = !input.isAssistant && typeof input.sessionName === 'string'
+    ? input.sessionName.trim()
+    : '';
+  const sessionNameArgs = trimmedSessionName ? ['--name', trimmedSessionName] : [];
   return [
     ...baseFlags,
     '--agent-dir', input.agentDir,
     ...input.sessionArgs,
+    ...sessionNameArgs,
     '-e', input.extensionPath,
     ...input.modelArgs,
     ...input.effortArgs,
@@ -161,11 +167,22 @@ async function preparePiUserInput(
   return { images, files, rpcImages, message };
 }
 
+async function publishBestEffortUsage(turn: PiTurn, rpc: PiRpc): Promise<void> {
+  if (turn.cancelled.signal.aborted || rpc.signal.aborted) return;
+  try {
+    const stats = await rpc.request('get_session_stats', {}, 5_000);
+    turn.publishUsage(stats, sessionExtensionsDb.saveUsage);
+  } catch {
+    // Usage reporting is best-effort and must not fail a completed turn or command.
+  }
+}
+
 async function startRpc(
   turn: PiTurn,
   options: AnyRecord,
   native: string | null,
   storedJsonlPath: string | null | undefined,
+  initialSessionName: string | undefined,
   approvedRules: string[],
   agent: Awaited<ReturnType<typeof preparePiAgent>>,
   binding: PiAssistantTurnBinding,
@@ -197,6 +214,7 @@ async function startRpc(
   const args = buildPiRpcArgs({
     agentDir: agent.directory,
     sessionArgs,
+    sessionName: initialSessionName,
     extensionPath: resolveExtensionPath(),
     modelArgs: formatPiModelArgs(options.model, agent.defaultArgs),
     effortArgs: formatPiEffortArgs(options.effort),
@@ -272,11 +290,31 @@ async function execute(
   context: ProviderRuntimeContext,
 ) {
   const binding = await bindPiAssistantTurn(options.projectPath, turn.sessionId, command);
+  turn.isAssistant = binding.isAssistant;
   const agent = await preparePiAgent({ includeUserResources: !binding.isAssistant });
   try {
     const native = context.resolveProviderSessionId(turn.sessionId);
-    const storedJsonlPath = native ? sessionsDb.getSessionById(turn.sessionId)?.jsonl_path : null;
-    const rpc = await startRpc(turn, options, native, storedJsonlPath, approvedRules, agent, binding);
+    const sessionRow = sessionsDb.getSessionById(turn.sessionId);
+    const storedJsonlPath = native ? sessionRow?.jsonl_path : null;
+    const rawSessionName = sessionRow?.custom_name?.trim()
+      || (typeof options.sessionSummary === 'string' ? options.sessionSummary.trim() : '');
+    const initialSessionName = !native
+      && !binding.isAssistant
+      && rawSessionName
+      && rawSessionName !== 'Untitled Pi Session'
+      && rawSessionName !== 'New Session'
+      ? rawSessionName
+      : undefined;
+    const rpc = await startRpc(
+      turn,
+      options,
+      native,
+      storedJsonlPath,
+      initialSessionName,
+      approvedRules,
+      agent,
+      binding,
+    );
     await verifyBinding(turn, rpc, native, options.model, binding.isAssistant, context);
     turn.cancelled.signal.throwIfAborted();
 
@@ -297,14 +335,7 @@ async function execute(
         compactCommand.customInstructions ? { customInstructions: compactCommand.customInstructions } : {},
         5 * 60_000,
       );
-      if (!turn.cancelled.signal.aborted && !rpc.signal.aborted) {
-        try {
-          const stats = await rpc.request('get_session_stats', {}, 5_000);
-          turn.publishUsage(stats, sessionExtensionsDb.saveUsage);
-        } catch {
-          // Usage reporting is best-effort and must not fail a completed compaction.
-        }
-      }
+      await publishBestEffortUsage(turn, rpc);
       return;
     }
 
@@ -315,20 +346,14 @@ async function execute(
       ...(prepared.rpcImages.length > 0 ? { images: prepared.rpcImages } : {}),
     });
     if (accepted.disposition === 'handled') {
+      await publishBestEffortUsage(turn, rpc);
       return;
     }
     if (accepted.disposition !== 'started') {
       throw new Error(`Pi did not start this turn (${accepted.disposition}).`);
     }
     await turn.wait(rpc.signal);
-    if (!turn.cancelled.signal.aborted && !rpc.signal.aborted) {
-      try {
-        const stats = await rpc.request('get_session_stats', {}, 5_000);
-        turn.publishUsage(stats, sessionExtensionsDb.saveUsage);
-      } catch {
-        // Usage reporting is best-effort and must not fail a completed turn.
-      }
-    }
+    await publishBestEffortUsage(turn, rpc);
   } finally {
     await turn.rpc?.close();
     await agent.cleanup();
@@ -354,34 +379,41 @@ export const piRuntime: IProviderRuntime = {
   async steer(sessionId, command, options) {
     const turn = active.get(sessionId);
     if (!turn || !turn.canSteer || !turn.rpc) return false;
-    const prepared = await preparePiUserInput(command, options, turn.projectPath, true);
-    const entry = {
-      messageId: typeof options.messageId === 'string' && options.messageId ? options.messageId : undefined,
-      content: command,
-      images: prepared.images,
-      files: prepared.files,
-    };
-    turn.queueSteer(entry);
-    try {
-      const response = await turn.rpc.request('steer', {
-        message: prepared.message,
-        ...(prepared.rpcImages.length > 0 ? { images: prepared.rpcImages } : {}),
-      });
-      if (response.disposition === 'handled') {
+    const messageId = typeof options.messageId === 'string' && options.messageId.length > 0
+      ? options.messageId
+      : undefined;
+    return turn.dedupeSteer(messageId, async () => {
+      if (!turn.canSteer || !turn.rpc) return false;
+      const prepared = await preparePiUserInput(command, options, turn.projectPath, true);
+      if (!turn.canSteer || !turn.rpc) return false;
+      const entry = {
+        messageId,
+        content: command,
+        images: prepared.images,
+        files: prepared.files,
+      };
+      turn.queueSteer(entry);
+      try {
+        const response = await turn.rpc.request('steer', {
+          message: prepared.message,
+          ...(prepared.rpcImages.length > 0 ? { images: prepared.rpcImages } : {}),
+        });
+        if (response.disposition === 'handled') {
+          turn.dropSteer(entry);
+          const persisted = turn.transcript.user(
+            entry.content,
+            entry.images,
+            entry.files,
+            entry.messageId ? { id: entry.messageId, steerMessageId: entry.messageId } : {},
+          );
+          turn.writer.send(persisted);
+        }
+        return true;
+      } catch (error) {
         turn.dropSteer(entry);
-        const persisted = turn.transcript.user(
-          entry.content,
-          entry.images,
-          entry.files,
-          entry.messageId ? { id: entry.messageId } : {},
-        );
-        turn.writer.send(persisted);
+        throw error;
       }
-      return true;
-    } catch (error) {
-      turn.dropSteer(entry);
-      throw error;
-    }
+    });
   },
   async abort(session) {
     const turn = active.get(session);

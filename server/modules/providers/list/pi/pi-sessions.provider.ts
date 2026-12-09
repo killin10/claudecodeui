@@ -134,6 +134,24 @@ export function projectPiBranchToMessages(
       continue;
     }
 
+    if (entry.type === 'custom_message') {
+      if (entry.display === false) continue;
+      const { text, images } = extractUserMessageParts(entry.content);
+      if (!text.trim() && images.length === 0) continue;
+      messages.push(createNormalizedMessage({
+        provider: 'pi',
+        sessionId,
+        id: `pi-custom:${entry.id}`,
+        timestamp,
+        kind: 'text',
+        role: 'assistant',
+        content: text,
+        transcriptAnchorId: entry.id,
+        ...(images.length > 0 ? { images } : {}),
+      }));
+      continue;
+    }
+
     if (entry.type !== 'message' || !entry.message || typeof entry.message !== 'object') {
       continue;
     }
@@ -238,6 +256,46 @@ export function projectPiBranchToMessages(
           timestamp,
           kind: 'error',
           content: errorText,
+        }));
+      }
+      continue;
+    }
+
+    if (role === 'bashExecution') {
+      const command = typeof msg.command === 'string' ? msg.command : '';
+      const output = typeof msg.output === 'string' ? msg.output : '';
+      const cancelled = Boolean(msg.cancelled);
+      const exitCode = typeof msg.exitCode === 'number' && Number.isFinite(msg.exitCode)
+        ? msg.exitCode
+        : undefined;
+      const isError = cancelled || (exitCode !== undefined && exitCode !== 0);
+      const outputParts: string[] = [];
+      if (output) outputParts.push(output);
+      if (cancelled) {
+        outputParts.push('[Command cancelled]');
+      } else if (exitCode !== undefined && exitCode !== 0 && !output) {
+        outputParts.push(`Command exited with code ${exitCode}.`);
+      }
+      if (msg.truncated && typeof msg.fullOutputPath === 'string' && msg.fullOutputPath) {
+        outputParts.push(`[Output truncated; full output saved to ${msg.fullOutputPath}]`);
+      }
+      const resultContent = outputParts.join('\n');
+      if (command || resultContent) {
+        messages.push(createNormalizedMessage({
+          provider: 'pi',
+          sessionId,
+          id: `pi:${entry.id}:bash`,
+          timestamp,
+          kind: 'tool_use',
+          toolId: `bash:${entry.id}`,
+          toolName: 'Bash',
+          toolInput: { command },
+          status: isError ? 'error' : 'completed',
+          toolResult: {
+            content: resultContent,
+            isError,
+          },
+          transcriptAnchorId: entry.id,
         }));
       }
       continue;

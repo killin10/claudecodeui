@@ -550,3 +550,22 @@ test('Agent route enforces an explicitly requested Claude mode and leaves the im
   assert.equal(implicit.permissionMode, 'bypassPermissions');
   assert.equal(implicit.enforcePermissionMode, false);
 });
+
+test('Agent route reports pi among valid providers when an unknown provider is requested', async () => {
+  await withAgentServer(createDependencies(), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        projectPath: '/workspace/project',
+        message: 'Inspect project',
+        provider: 'unknown-provider',
+        stream: false,
+      }),
+    });
+    const body = await response.json() as { error: string };
+
+    assert.equal(response.status, 400);
+    assert.equal(body.error, 'provider must be "claude", "cursor", "codex", "opencode", or "pi"');
+  });
+});

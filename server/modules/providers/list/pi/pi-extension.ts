@@ -69,7 +69,7 @@ function buildRuleKey(toolName: string, input: unknown): string {
   const record = input && typeof input === 'object' && !Array.isArray(input)
     ? (input as Record<string, unknown>)
     : {};
-  if (toolName === 'bash') {
+  if (toolName === 'bash' || toolName === 'powershell') {
     const command = typeof record.command === 'string' ? record.command.trim() : '';
     if (!command) return 'Bash';
     if (SHELL_COMPOUND_PATTERN.test(command)) return `Bash(${command})`;
@@ -257,17 +257,21 @@ export default function cloudCliExtension(pi: ExtensionHost) {
       };
     }
     if (currentMode === 'bypassPermissions') return;
+    const isShellTool = event.toolName === 'bash' || event.toolName === 'powershell';
     const rule = buildRuleKey(event.toolName, event.input);
-    if (approvedRules.has(rule) || (event.toolName === 'bash' && approvedRules.has('Bash'))) return;
+    if (approvedRules.has(rule) || (isShellTool && approvedRules.has('Bash'))) return;
     if (currentMode === 'acceptEdits' && fileEditTools.has(event.toolName)) return;
     if (currentMode === 'auto') {
       if (fileEditTools.has(event.toolName)) return;
-      if (event.toolName === 'bash' && !isHighRiskBash(event.input)) return;
+      if (isShellTool && !isHighRiskBash(event.input)) return;
     }
     const rawDecision = await ctx.ui.input('CloudCLI tool permission', JSON.stringify(event));
     const decision = parseApprovalDecision(rawDecision);
     if (decision.allow) return;
-    return { block: true, reason: decision.message || 'CloudCLI denied this tool call.' };
+    return {
+      block: true,
+      reason: decision.message ? `User denied tool use: ${decision.message}` : 'CloudCLI denied this tool call.',
+    };
   });
   pi.on('session_start', (_, ctx) => ctx.ui.notify(binding.ready, 'info'));
 }

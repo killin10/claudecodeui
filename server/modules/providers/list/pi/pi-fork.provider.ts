@@ -173,14 +173,17 @@ export async function askPiSideQuestion(
 
   try {
     signal.throwIfAborted();
+    const requestedModel = typeof request.model === 'string' && request.model.trim()
+      ? request.model.trim()
+      : (sessionRow?.model?.trim() || undefined);
     const args = [
       ...PI_ISOLATED_FLAGS,
       '--agent-dir', agent.directory,
       '--session-dir', tempDir,
       '--session', sourceFile,
       '--no-mcp',
-      '--no-tools',
-      ...formatPiModelArgs(request.model ?? undefined, agent.defaultArgs),
+      '--tools', 'read,grep,find,ls',
+      ...formatPiModelArgs(requestedModel, agent.defaultArgs),
     ];
     rpc = new PiRpc(args, request.projectPath, process.env, (event: AnyRecord) => {
       if (signal.aborted) return;

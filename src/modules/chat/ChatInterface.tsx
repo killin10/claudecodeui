@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
@@ -30,9 +30,11 @@ import {
   useProcessingSessions,
   useSessionProtectionActions,
 } from '@/shared/context/SessionProtectionContext';
+import { Button, Dialog, DialogContent, DialogTitle } from '@/shared/ui';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
+import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
 
 type ChatInterfaceProps = {
   isActive: boolean;
@@ -92,6 +94,10 @@ function ChatInterface({
   } = useSessionProtectionActions();
 
   const sessionStore = useSessionStore();
+  // Tracks whether the in-session Model Library dialog opened from the composer model menu is visible.
+  const [isModelLibraryOpen, setIsModelLibraryOpen] = useState(false);
+  const handleOpenModelLibrary = useCallback(() => setIsModelLibraryOpen(true), []);
+  const handleCloseModelLibrary = useCallback(() => setIsModelLibraryOpen(false), []);
   const streamTimerRef = useRef<number | null>(null);
   const accumulatedStreamRef = useRef('');
   // When each session's `chat.subscribe` was last sent; idle acks older than
@@ -669,6 +675,7 @@ function ChatInterface({
           availableModelOptions={currentProviderModelOptions}
           onSelectModel={handleSelectComposerModel}
           modelsLoading={providerModelsLoading}
+          onOpenModelLibrary={handleOpenModelLibrary}
           tokenBudget={tokenBudget}
           onShowTokenUsage={showCostModal}
           onClearContext={supportsContextClearing && (currentSessionId || selectedSession?.id) ? handleClearContextClick : undefined}
@@ -743,6 +750,27 @@ function ChatInterface({
         savesPickOnSession={savesPickOnSession}
         onSelectProviderModel={handleSelectModalModel}
       />
+
+      <Dialog open={isModelLibraryOpen} onOpenChange={setIsModelLibraryOpen}>
+        <DialogContent className="flex h-[min(90dvh,46rem)] w-[calc(100vw-1rem)] max-w-4xl flex-col overflow-hidden rounded-3xl p-4 sm:p-5">
+          <DialogTitle>
+            {t('composer.manageModels', { defaultValue: 'Manage models' })}
+          </DialogTitle>
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <ModelLibraryPanel
+              initialProvider={provider}
+              providerModelCatalog={providerModelCatalog}
+              actions={providerModelActions}
+            />
+          </div>
+          <div className="mt-3 flex shrink-0 items-center justify-between border-t border-border/70 pt-3 text-xs text-muted-foreground">
+            <span>{t('misc.escClosesModal')}</span>
+            <Button type="button" variant="outline" size="sm" onClick={handleCloseModelLibrary} className="rounded-xl">
+              {t('misc.close')}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </PermissionContext.Provider>
   );
 }

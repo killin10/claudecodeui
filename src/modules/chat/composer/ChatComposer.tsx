@@ -76,6 +76,8 @@ type ChatComposerProps = {
   availableModelOptions: ProviderModelOption[];
   onSelectModel: (model: string) => void;
   modelsLoading: boolean;
+  /** Opens the in-session Model Library modal from the composer model menu. */
+  onOpenModelLibrary?: () => void;
   tokenBudget: Record<string, unknown> | null;
   onShowTokenUsage?: () => void;
   /** Clears the session's context; absent when the session cannot be cleared. */
@@ -167,6 +169,7 @@ export default function ChatComposer({
   availableModelOptions,
   onSelectModel,
   modelsLoading,
+  onOpenModelLibrary,
   tokenBudget,
   onClearContext,
   onShowTokenUsage,
@@ -569,6 +572,7 @@ export default function ChatComposer({
               modelOptions={availableModelOptions}
               onSelectModel={onSelectModel}
               modelsLoading={modelsLoading}
+              onOpenModelLibrary={onOpenModelLibrary}
             />
             <ComposerPermissionMenu
               permissionMode={permissionMode}

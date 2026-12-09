@@ -36,8 +36,9 @@ type ModelLibraryPanelProps = {
 };
 
 /**
- * Rendered by chat's ProviderSelectionEmptyState and CommandResultModal so the
- * user can browse each provider's model catalog and add or remove custom models.
+ * Rendered by chat's ChatInterface, ProviderSelectionEmptyState, and
+ * CommandResultModal so the user can browse each provider's model catalog and
+ * add or remove custom models.
  *
  * It is dialog body rather than a dialog — it opens no overlay of its own, and
  * each consumer supplies the Dialog around it. That is why it sits in modals/
