@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import type { Nodes, Root } from 'mdast';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
@@ -30,16 +30,52 @@ type MarkdownProps = {
 const isExternalHref = (href?: string): boolean =>
   !!href && (/^(https?:|mailto:|tel:|data:)/i.test(href) || href.startsWith('#'));
 
-// Read the trailing `:line` / `:line:col` suffix so the editor can reveal it.
+// Match trailing `:line`, `:line:col`, or GitHub-style `#L10` / `#L10-L20`
+// (with optional column `C\d+`) so the editor can open the target line.
+const LINE_SUFFIX_PATTERN = /(?::(\d+)(?::\d+)?|#L(\d+)(?:C\d+)?(?:-L\d+(?:C\d+)?)?)$/i;
+
+// Read the trailing line suffix so the editor can reveal it.
 // Both this and stripLineSuffix are anchored at the end, so callers pass an
 // already-trimmed reference.
 const lineFromRef = (value: string): number | null => {
-  const match = value.match(/:(\d+)(?::\d+)?$/);
-  return match ? Number(match[1]) : null;
+  const match = value.match(LINE_SUFFIX_PATTERN);
+  const line = match?.[1] ?? match?.[2];
+  return line ? Number(line) : null;
 };
 
-// Strip a trailing `:line` / `:line:col` suffix (e.g. `src/foo.ts:130`).
-const stripLineSuffix = (value: string): string => value.replace(/:\d+(?::\d+)?$/, '');
+// Strip a trailing `:line` / `:line:col` or `#L10` / `#L10-L20` suffix.
+const stripLineSuffix = (value: string): string => value.replace(LINE_SUFFIX_PATTERN, '');
+
+// Convert a `file://` URI into a filesystem path the editor API accepts.
+const stripFileScheme = (value: string): string => {
+  if (!/^file:\/\//i.test(value)) {
+    return value;
+  }
+  const withoutScheme = value.replace(/^file:\/\/(?:localhost)?/i, '');
+  // Standard Windows file URIs carry a leading slash (`file:///C:/...`).
+  return /^\/[a-z]:[\\/]/i.test(withoutScheme) ? withoutScheme.slice(1) : withoutScheme;
+};
+
+// react-markdown's defaultUrlTransform strips any URI whose scheme is not
+// http(s)/mailto/tel/irc(s)/xmpp — which drops `file://...` links (and
+// root-level `filename.ext:12` refs, where the filename before `:` looks like
+// a scheme). Preserve local file references while keeping dangerous schemes
+// like `javascript:` or `vbscript:` blocked.
+const markdownUrlTransform = (url: string): string => {
+  const safe = defaultUrlTransform(url);
+  if (safe) {
+    return safe;
+  }
+  const trimmed = url.trim();
+  if (
+    /^file:\/\//i.test(trimmed)
+    || /^[a-z]:[\\/]/i.test(trimmed)
+    || /^[^:/?#\s]+\.[a-z0-9]+:\d+(?::\d+)?$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return '';
+};
 
 // Markdown hrefs are URLs, while the editor needs a filesystem path. Decode
 // once at this boundary; repeated decoding would rename literal `%20` files.
@@ -64,7 +100,7 @@ const looksLikeFilePath = (value?: string): value is string => {
   if (!value) {
     return false;
   }
-  const cleaned = stripLineSuffix(value.trim());
+  const cleaned = stripLineSuffix(stripFileScheme(value.trim()));
   if (!cleaned || cleaned === '#') {
     return false;
   }
@@ -351,10 +387,11 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
                 // trailing space (``[`src/foo.ts:12` ]()``), and that space
                 // defeats the `$`-anchored suffix strip.
                 const reference = fileRef.trim();
-                // Strip line metadata before decoding so an encoded colon in
-                // a filename is not mistaken for a line suffix. Link text is
-                // already literal text and must not be URL-decoded.
-                const path = stripLineSuffix(reference);
+                // Strip line metadata and `file://` before decoding so an
+                // encoded colon or `#` in a filename is not mistaken for line
+                // metadata. Link text is already literal text and must not be
+                // URL-decoded.
+                const path = stripFileScheme(stripLineSuffix(reference));
                 const filePath = href === fileRef ? decodeFileHref(path) : path;
                 if (filePath.endsWith('/')) {
                   openDirectory(filePath);
@@ -384,7 +421,12 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
   );
 
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components as any}>
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      urlTransform={markdownUrlTransform}
+      components={components as any}
+    >
       {content}
     </ReactMarkdown>
   );

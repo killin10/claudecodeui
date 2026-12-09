@@ -77,3 +77,77 @@ test('external URLs keep their browser navigation and encoding', () => {
   assert.equal(openFileInEditor.mock.calls.length, 0);
   assert.equal(openDirectory.mock.calls.length, 0);
 });
+
+test.each([
+  [
+    'file:///Users/shiwei/.gemini/antigravity-cli/brain/90800990/personal-agent-domain-review.md',
+    '/Users/shiwei/.gemini/antigravity-cli/brain/90800990/personal-agent-domain-review.md',
+    null,
+  ],
+  [
+    'file:///Users/shiwei/notes.md#L10-L20',
+    '/Users/shiwei/notes.md',
+    10,
+  ],
+  [
+    'file:///Users/shiwei/notes.md#L42',
+    '/Users/shiwei/notes.md',
+    42,
+  ],
+  [
+    'file:///Users/shiwei/my%20doc.md#L10C2-L20C5',
+    '/Users/shiwei/my doc.md',
+    10,
+  ],
+  [
+    'file://localhost/Users/shiwei/notes.md:15',
+    '/Users/shiwei/notes.md',
+    15,
+  ],
+  [
+    'file:///C:/Users/dev/notes.md#L8',
+    'C:/Users/dev/notes.md',
+    8,
+  ],
+  [
+    'file:///workspace/notes.md%23L10',
+    '/workspace/notes.md#L10',
+    null,
+  ],
+  [
+    'src/foo.ts#L10-L20',
+    'src/foo.ts',
+    10,
+  ],
+  [
+    'README.md:12',
+    'README.md',
+    12,
+  ],
+])('preserves file:// URIs, #L anchors, and bare filename:line href %s', (href, expected, line) => {
+  const { getByRole } = render(<Markdown>{`[personal-agent-domain-review.md](${href})`}</Markdown>);
+  fireEvent.click(getByRole('link'));
+  assert.deepEqual(openFileInEditor.mock.calls, [[expected, line]]);
+  assert.equal(openDirectory.mock.calls.length, 0);
+});
+
+test('file:// directory href opens in the file tree', () => {
+  const { getByRole } = render(<Markdown>{'[brain](file:///Users/shiwei/.gemini/brain/)'}</Markdown>);
+  fireEvent.click(getByRole('link'));
+  assert.deepEqual(openDirectory.mock.calls, [['/Users/shiwei/.gemini/brain/']]);
+  assert.equal(openFileInEditor.mock.calls.length, 0);
+});
+
+test.each([
+  'javascript:alert(1)',
+  'javascript:alert(1).js:1',
+  'vbscript:msgbox(1)',
+])('keeps dangerous scheme %s blocked', (href) => {
+  const { container } = render(<Markdown>{`[click](${href})`}</Markdown>);
+  const link = container.querySelector('a');
+  assert.ok(link);
+  assert.equal(link.getAttribute('href'), '');
+  fireEvent.click(link);
+  assert.equal(openFileInEditor.mock.calls.length, 0);
+  assert.equal(openDirectory.mock.calls.length, 0);
+});
