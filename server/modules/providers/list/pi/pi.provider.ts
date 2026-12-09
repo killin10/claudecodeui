@@ -13,6 +13,7 @@ import { PiMcpProvider } from './pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, piModels } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
 import { piRuntime } from './pi-runtime.js';
+import { PiSessionSynchronizer } from './pi-session-synchronizer.provider.js';
 import { fetchPiSessionHistory } from './pi-sessions.provider.js';
 import { PiSkillsProvider } from './pi-skills.provider.js';
 
@@ -108,7 +109,7 @@ export const piProvider: IProvider = {
     rewindSession: rewindPiSession,
     deleteSessionData: deletePiSessionData,
   },
-  sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },
+  sessionSynchronizer: new PiSessionSynchronizer(),
   skills: new PiSkillsProvider(),
   mcp: new PiMcpProvider(),
 };

@@ -30,7 +30,9 @@ import {
   findPiTokenUsageInText,
   parsePiSessionFile,
 } from '../list/pi/pi-session-file.js';
+import { PiSessionSynchronizer } from '../list/pi/pi-session-synchronizer.provider.js';
 import { fetchPiSessionHistory } from '../list/pi/pi-sessions.provider.js';
+import { searchConversations } from '../services/session-conversations-search.service.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
 
@@ -655,4 +657,72 @@ test('Pi maps ExitPlanMode, AskUserQuestion, generic select UI, and auto-mode ri
     userId: 9,
   });
   assert.deepEqual(rpcSent[2], { type: 'extension_ui_response', id: 'rpc-select', value: 'develop' });
+});
+
+test('PiSessionSynchronizer discovers native sessions, skips empty/superseded files, and supports full-text search', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-sync-search-'));
+  const previousDb = process.env.DATABASE_PATH;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'sync.db');
+  process.env.PI_CODING_AGENT_DIR = path.join(root, 'pi-agent');
+  await initializeDatabase();
+  t.after(async () => {
+    closeConnection();
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const projectDir = path.join(root, 'workspace');
+  const nativeDir = getPiNativeSessionDir(projectDir);
+  await mkdir(nativeDir, { recursive: true });
+
+  // 1. Real session with model_change, thinking_level_change, and searchable conversation content.
+  const activeFile = path.join(nativeDir, '2026-12-09T01-00-00-000Z_pi-sync-1.jsonl');
+  await writeFile(activeFile, [
+    JSON.stringify({ type: 'session', version: 3, id: 'pi-sync-1', timestamp: '2026-12-09T01:00:00.000Z', cwd: projectDir }),
+    JSON.stringify({ type: 'model_change', id: 'm1', parentId: null, timestamp: '2026-12-09T01:00:00.100Z', provider: 'openai', modelId: 'gpt-6-astra' }),
+    JSON.stringify({ type: 'thinking_level_change', id: 't1', parentId: 'm1', timestamp: '2026-12-09T01:00:00.200Z', thinkingLevel: 'high' }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: 't1', timestamp: '2026-12-09T01:00:01.000Z', message: { role: 'user', content: [{ type: 'text', text: 'Investigate quantum_flux_capacitor timeout' }] } }),
+    JSON.stringify({ type: 'message', id: 'a1', parentId: 'u1', timestamp: '2026-12-09T01:00:02.000Z', message: { role: 'assistant', provider: 'openai', model: 'gpt-6-astra', content: [{ type: 'text', text: 'Found root cause in quantum_flux_capacitor retry loop.' }] } }),
+  ].join('\n') + '\n');
+
+  // 2. Empty session (header only) should be ignored.
+  const emptyFile = path.join(nativeDir, '2026-12-09T01-01-00-000Z_pi-empty-1.jsonl');
+  await writeFile(emptyFile, JSON.stringify({ type: 'session', version: 3, id: 'pi-empty-1', timestamp: '2026-12-09T01:01:00.000Z', cwd: projectDir }) + '\n');
+
+  // 3. Superseded session should be ignored and have its path backfilled.
+  const supersededFile = path.join(nativeDir, '2026-12-09T01-02-00-000Z_pi-old-1.jsonl');
+  await writeFile(supersededFile, [
+    JSON.stringify({ type: 'session', version: 3, id: 'pi-old-1', timestamp: '2026-12-09T01:02:00.000Z', cwd: projectDir }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: '2026-12-09T01:02:01.000Z', message: { role: 'user', content: 'old message' } }),
+  ].join('\n') + '\n');
+  sessionsDb.markProviderSessionSuperseded({
+    providerSessionId: 'pi-old-1',
+    provider: 'pi',
+    sessionId: 'some-parent',
+    jsonlPath: null,
+  });
+
+  const synchronizer = new PiSessionSynchronizer();
+  const count = await synchronizer.synchronize();
+  assert.equal(count, 1);
+
+  const row = sessionsDb.getSessionById('pi-sync-1');
+  assert.ok(row);
+  assert.equal(row.provider, 'pi');
+  assert.equal(row.jsonl_path, activeFile);
+  assert.equal(row.model, 'openai/gpt-6-astra');
+  assert.equal(row.effort, 'high');
+  assert.ok(row.custom_name?.includes('quantum_flux_capacitor'));
+  assert.equal(sessionsDb.getSessionById('pi-empty-1'), null);
+  assert.equal(sessionsDb.getSessionById('pi-old-1'), null);
+
+  // Full-text conversation search finds matches directly in Pi's native JSONL.
+  const search = await searchConversations('quantum_flux_capacitor', 20);
+  assert.equal(search.totalMatches >= 1, true);
+  assert.equal(search.results.some((proj) => proj.sessions.some((s) => s.sessionId === 'pi-sync-1' && s.provider === 'pi')), true);
 });

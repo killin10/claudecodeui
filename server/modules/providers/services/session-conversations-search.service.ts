@@ -9,6 +9,7 @@ import { isManagedTranscriptProvider, LLM_PROVIDER_LABELS } from '@/shared/index
 import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js';
 import { projectsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { readOpenCodeSearchMessages } from '@/modules/providers/list/opencode/opencode-search.provider.js';
+import { extractPiActiveBranch, parsePiSessionFile } from '@/modules/providers/list/pi/pi-session-file.js';
 
 type AnyRecord = Record<string, any>;
 type SearchableProvider = 'claude' | 'codex' | 'opencode' | 'antigravity' | 'pi';
@@ -1158,6 +1159,86 @@ async function parseDatabaseSessionMatches(
   } : null;
 }
 
+async function parsePiSessionMatches(
+  session: SearchableSessionRow,
+  runtime: SearchRuntime,
+): Promise<SessionConversationResult | null> {
+  if (!session.jsonl_path) {
+    return null;
+  }
+
+  const matches: SessionConversationMatch[] = [];
+  const seenMessageFingerprints = new Set<string>();
+  let latestUserMessageText: string | null = null;
+
+  try {
+    const parsed = await parsePiSessionFile(session.jsonl_path);
+    const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
+
+    for (const entry of branch) {
+      if (runtime.totalMatches >= runtime.limit || matches.length >= MAX_MATCHES_PER_SESSION || runtime.isAborted()) {
+        break;
+      }
+      if (entry.type !== 'message' || !entry.message || typeof entry.message !== 'object') {
+        continue;
+      }
+      const msg = entry.message as AnyRecord;
+      const role = msg.role === 'user' || msg.role === 'assistant' ? msg.role : null;
+      if (!role) continue;
+
+      let text = '';
+      if (typeof msg.content === 'string') {
+        text = msg.content;
+      } else if (Array.isArray(msg.content)) {
+        text = msg.content
+          .map((block: unknown) => {
+            if (!block || typeof block !== 'object') return '';
+            const rec = block as AnyRecord;
+            if (rec.type === 'text' && typeof rec.text === 'string') return rec.text;
+            if (rec.type === 'thinking' && typeof rec.thinking === 'string') return rec.thinking;
+            return '';
+          })
+          .filter(Boolean)
+          .join('\n');
+      }
+
+      if (!text.trim()) continue;
+      if (role === 'user') {
+        latestUserMessageText = text;
+      }
+
+      const fingerprint = `${role}:${text.trim().toLowerCase()}`;
+      if (seenMessageFingerprints.has(fingerprint)) continue;
+      seenMessageFingerprints.add(fingerprint);
+
+      if (!runtime.matchesQuery(text)) continue;
+
+      const { snippet, highlights } = runtime.buildSnippet(text);
+      addSessionMatch(runtime, matches, {
+        role,
+        snippet,
+        highlights,
+        timestamp: entry.timestamp ? String(entry.timestamp) : null,
+        messageUuid: entry.id,
+        provider: 'pi',
+      });
+    }
+  } catch {
+    return null;
+  }
+
+  if (matches.length === 0) {
+    return null;
+  }
+
+  return {
+    sessionId: session.session_id,
+    provider: 'pi',
+    sessionSummary: toSummaryText(session.custom_name, latestUserMessageText, 'Pi Session'),
+    matches,
+  };
+}
+
 async function parseSessionMatches(
   session: SearchableSessionRow,
   runtime: SearchRuntime,
@@ -1167,6 +1248,9 @@ async function parseSessionMatches(
   }
   if (session.provider === 'codex') {
     return parseCodexSessionMatches(session, runtime);
+  }
+  if (session.provider === 'pi') {
+    return parsePiSessionMatches(session, runtime);
   }
   if (session.provider === 'opencode' || isManagedTranscriptProvider(session.provider)) {
     return parseDatabaseSessionMatches(session, runtime);
