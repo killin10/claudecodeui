@@ -7,6 +7,7 @@ import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-wind
 import { openOpenCodeDbReadonly } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
+import { isManagedTranscriptProvider } from '@/shared/index.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { AppError, getOpenCodeDatabasePath, readCodexContextUsage } from '@/shared/utils.js';
 
@@ -410,7 +411,7 @@ export function createProviderTokenUsageService(
 
       const providerSessionId = session.provider_session_id || sessionId;
 
-      if (session.provider === 'antigravity') {
+      if (isManagedTranscriptProvider(session.provider)) {
         return sessionExtensionsDb.readUsage(sessionId) ?? { used: 0, contextUnavailable: true };
       }
 

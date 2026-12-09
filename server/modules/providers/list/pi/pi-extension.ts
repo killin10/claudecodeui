@@ -5,6 +5,7 @@ type TurnBinding = {
   ready: string;
   mode: string;
   tools: string[];
+  sessionAllowed?: string[];
   endpoint?: string;
   token?: string;
 };
@@ -54,6 +55,8 @@ export default function cloudCliExtension(pi: ExtensionHost) {
     });
   }
   const readOnly = new Set(['read', 'find', 'grep', 'ls']);
+  const fileEditTools = new Set(['edit', 'write']);
+  const sessionAllowed = new Set(binding.sessionAllowed ?? []);
   // MCP connects asynchronously. Confirm the actual model-facing role before sending any user data.
   pi.registerCommand('cloudcli-check-tools', {
     description: 'Verify the tools for this CloudCLI submission.',
@@ -72,9 +75,16 @@ export default function cloudCliExtension(pi: ExtensionHost) {
   });
   pi.on('tool_call', async (event, ctx) => {
     if (binding.tools.includes(event.toolName) || readOnly.has(event.toolName)) return;
-    if (binding.mode === 'default' && ['bash', 'edit', 'write'].includes(event.toolName)) {
-      if (await ctx.ui.confirm('CloudCLI tool permission', JSON.stringify(event))) return;
+    if (binding.mode === 'plan') {
+      return {
+        block: true,
+        reason: 'Plan mode is read-only. Present your plan to the user without modifying files or running shell commands.',
+      };
     }
+    if (binding.mode === 'bypassPermissions') return;
+    if (sessionAllowed.has(event.toolName)) return;
+    if (binding.mode === 'acceptEdits' && fileEditTools.has(event.toolName)) return;
+    if (await ctx.ui.confirm('CloudCLI tool permission', JSON.stringify(event))) return;
     return { block: true, reason: 'CloudCLI denied this tool call.' };
   });
   pi.on('session_start', (_, ctx) => ctx.ui.notify(binding.ready, 'info'));

@@ -5,12 +5,13 @@ import readline from 'node:readline';
 import { spawn } from 'cross-spawn';
 import { rgPath } from '@vscode/ripgrep';
 
+import { isManagedTranscriptProvider, LLM_PROVIDER_LABELS } from '@/shared/index.js';
 import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js';
 import { projectsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { readOpenCodeSearchMessages } from '@/modules/providers/list/opencode/opencode-search.provider.js';
 
 type AnyRecord = Record<string, any>;
-type SearchableProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
+type SearchableProvider = 'claude' | 'codex' | 'opencode' | 'antigravity' | 'pi';
 
 type SearchSnippetHighlight = {
   start: number;
@@ -96,7 +97,7 @@ type ProjectBucket = {
   sessions: SearchableSessionRow[];
 };
 
-const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'opencode', 'antigravity']);
+const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'opencode', 'antigravity', 'pi']);
 const MAX_MATCHES_PER_SESSION = 2;
 const RIPGREP_FILE_CHUNK_SIZE = 40;
 const RIPGREP_CHUNK_CONCURRENCY = 6;
@@ -540,7 +541,7 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
     const absoluteJsonlPath = rawJsonlPath ? path.resolve(rawJsonlPath) : '';
     if (provider === 'opencode') {
       if (!row.provider_session_id) continue;
-    } else if (provider !== 'antigravity' && (!absoluteJsonlPath || !fsSync.existsSync(absoluteJsonlPath))) continue;
+    } else if (!isManagedTranscriptProvider(provider) && (!absoluteJsonlPath || !fsSync.existsSync(absoluteJsonlPath))) continue;
 
     /**
      * Active session rows can still belong to an archived project because
@@ -1130,10 +1131,11 @@ async function parseDatabaseSessionMatches(
   runtime: SearchRuntime,
 ): Promise<SessionConversationResult | null> {
   const matches: SessionConversationMatch[] = [];
-  if (session.provider === 'antigravity' && runtime.userId == null) {
+  const managed = isManagedTranscriptProvider(session.provider);
+  if (managed && runtime.userId == null) {
     return null;
   }
-  const messages = session.provider === 'antigravity'
+  const messages = managed
     ? sessionMessagesDb.searchMessages(session.session_id, runtime.userId as number, runtime.isAborted)
     : readOpenCodeSearchMessages(session.provider_session_id!, runtime.isAborted);
   for await (const message of messages) {
@@ -1151,7 +1153,7 @@ async function parseDatabaseSessionMatches(
   return matches.length ? {
     sessionId: session.session_id,
     provider: session.provider,
-    sessionSummary: toSummaryText(session.custom_name, null, session.provider === 'antigravity' ? 'Antigravity Session' : 'OpenCode Session'),
+    sessionSummary: toSummaryText(session.custom_name, null, `${LLM_PROVIDER_LABELS[session.provider]} Session`),
     matches,
   } : null;
 }
@@ -1166,7 +1168,7 @@ async function parseSessionMatches(
   if (session.provider === 'codex') {
     return parseCodexSessionMatches(session, runtime);
   }
-  if (session.provider === 'opencode' || session.provider === 'antigravity') {
+  if (session.provider === 'opencode' || isManagedTranscriptProvider(session.provider)) {
     return parseDatabaseSessionMatches(session, runtime);
   }
   return null;
@@ -1215,7 +1217,7 @@ export async function searchConversations(
   const searchablePathEntries: SearchablePathEntry[] = [];
 
   for (const session of searchableSessions) {
-    if (session.provider === 'opencode' || session.provider === 'antigravity') continue;
+    if (session.provider === 'opencode' || isManagedTranscriptProvider(session.provider)) continue;
     const normalizedPath = normalizeComparablePath(session.jsonl_path);
     if (!normalizedPath) {
       continue;
@@ -1245,7 +1247,7 @@ export async function searchConversations(
 
   const matchedSessionKeys = new Set<string>();
   for (const session of searchableSessions) {
-    if (session.provider === 'opencode' || session.provider === 'antigravity') matchedSessionKeys.add(getSessionKey(session));
+    if (session.provider === 'opencode' || isManagedTranscriptProvider(session.provider)) matchedSessionKeys.add(getSessionKey(session));
   }
   for (const fileKey of matchedFileKeys) {
     const sessions = sessionsByPathKey.get(fileKey);

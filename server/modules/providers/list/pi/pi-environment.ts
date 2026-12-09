@@ -17,6 +17,16 @@ export const PI_ISOLATED_FLAGS = [
   '--no-themes',
 ] as const;
 
+/** CLI flags for ordinary Pi coding chats: keeps project context (`AGENTS.md`/`CLAUDE.md`) while keeping extensions/MCP isolated. Used by `list/pi/pi-runtime.ts`. */
+export const PI_CHAT_BASE_FLAGS = [
+  '--offline',
+  '--no-approve',
+  '-ne',
+  '-ns',
+  '-np',
+  '--no-themes',
+] as const;
+
 /** Resolves Pi's configured agent directory (`PI_CODING_AGENT_DIR` or `~/.pi/agent`). Used by `list/pi/*`. */
 export function getPiAgentSourceDir(): string {
   return process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');

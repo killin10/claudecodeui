@@ -4,6 +4,7 @@ import { sessionMessagesDb } from '@/modules/database/index.js';
 import { ManagedTranscript } from '@/modules/providers/shared/managed-transcript.js';
 import { TurnPermissionGate } from '@/modules/providers/shared/turn-permission-gate.js';
 import type { AnyRecord, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeWriter } from '@/shared/types.js';
+import { createNormalizedMessage } from '@/shared/utils.js';
 
 import type { PiRpc } from './pi-rpc.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from './pi-tools.adapter.js';
@@ -25,14 +26,17 @@ export class PiTurn {
   readonly transcript: ManagedTranscript;
   private readonly runningTools = new Map<string, string>();
   private readonly closed = new AbortController();
+  private readonly sessionApprovedTools: Set<string>;
 
   constructor(
     readonly sessionId: string,
     readonly writer: ProviderRuntimeWriter,
     save: (message: NormalizedMessage) => void = sessionMessagesDb.save,
+    sessionApprovedTools: Set<string> = new Set(),
   ) {
     this.transcript = new ManagedTranscript('pi', sessionId, (message) => writer.send(message), save);
     this.permissions = new TurnPermissionGate('pi', sessionId, writer);
+    this.sessionApprovedTools = sessionApprovedTools;
   }
 
   finish() {
@@ -56,6 +60,39 @@ export class PiTurn {
         this.closed.signal.addEventListener('abort', () => resolve(), { once: true }),
       );
     }
+  }
+
+  /** Publishes Pi's `get_session_stats` snapshot as a standard CloudCLI `token_budget` frame. */
+  publishUsage(
+    stats: AnyRecord,
+    saveUsage?: (sessionId: string, used: number, total: number) => void,
+  ): void {
+    const contextUsed = typeof stats.contextUsage?.tokens === 'number' ? stats.contextUsage.tokens : null;
+    const contextTotal = typeof stats.contextUsage?.contextWindow === 'number' ? stats.contextUsage.contextWindow : 0;
+    const totalTokens = typeof stats.tokens?.total === 'number' ? stats.tokens.total : 0;
+    const used = contextUsed ?? totalTokens;
+    if (used <= 0 && contextTotal <= 0) return;
+
+    if (contextTotal > 0) {
+      saveUsage?.(this.sessionId, used, contextTotal);
+    }
+
+    const cost = typeof stats.cost === 'number' && Number.isFinite(stats.cost) ? stats.cost : undefined;
+    const inputTokens = typeof stats.tokens?.input === 'number' ? stats.tokens.input : undefined;
+    const outputTokens = typeof stats.tokens?.output === 'number' ? stats.tokens.output : undefined;
+    this.writer.send(createNormalizedMessage({
+      provider: 'pi',
+      sessionId: this.sessionId,
+      kind: 'status',
+      text: 'token_budget',
+      tokenBudget: {
+        used,
+        total: contextTotal,
+        ...(cost !== undefined ? { cost } : {}),
+        ...(inputTokens !== undefined ? { inputTokens } : {}),
+        ...(outputTokens !== undefined ? { outputTokens } : {}),
+      },
+    }));
   }
 
   event(event: AnyRecord) {
@@ -120,14 +157,21 @@ export class PiTurn {
     if (event.method === 'notify' && event.message === this.ready + ':tools') this.toolsReady = true;
     if (event.method === 'confirm' && event.title === 'CloudCLI tool permission') {
       const { toolName, input } = JSON.parse(event.message) as { toolName: string; input: unknown };
+      if (this.sessionApprovedTools.has(toolName)) {
+        this.rpc?.send({ type: 'extension_ui_response', id: event.id, confirmed: true });
+        return;
+      }
       const normalized = normalizePiToolStart(toolName, input);
       this.permissions.open(
         {
           toolName: normalized.toolName,
           input: normalized.toolInput,
-          context: { approvalPersistence: 'none', allowOnceAvailable: true, waitForResolution: true },
+          context: { approvalPersistence: 'session', allowOnceAvailable: true, waitForResolution: true },
         },
         (outcome) => {
+          if (outcome.allow && outcome.rememberEntry === 'session') {
+            this.sessionApprovedTools.add(toolName);
+          }
           if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return;
           this.rpc?.send({
             type: 'extension_ui_response',

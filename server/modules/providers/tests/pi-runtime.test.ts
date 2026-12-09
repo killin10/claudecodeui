@@ -158,3 +158,63 @@ test('Pi model helpers read configured defaultProvider/defaultModel and validate
   assert.deepEqual(formatPiModelArgs('openai/gpt-5', []), ['--provider', 'openai', '--model', 'gpt-5']);
   assert.throws(() => formatPiModelArgs('invalid', []), /provider\/model/);
 });
+
+test('Pi session-scoped approval auto-approves subsequent requests for the same tool without re-prompting', () => {
+  const frames: NormalizedMessage[] = [];
+  const rpcSent: unknown[] = [];
+  const approved = new Set<string>();
+  const turn = new PiTurn('app-s', { userId: 7, send: (msg) => frames.push(msg as NormalizedMessage) }, () => {}, approved);
+  turn.rpc = { signal: new AbortController().signal, send: (record: unknown) => rpcSent.push(record) } as never;
+
+  turn.event({
+    type: 'extension_ui_request',
+    method: 'confirm',
+    id: 'rpc-1',
+    title: 'CloudCLI tool permission',
+    message: JSON.stringify({ toolName: 'bash', input: { command: 'ls' } }),
+  });
+  assert.equal((frames[0]?.context as { approvalPersistence?: string } | undefined)?.approvalPersistence, 'session');
+  const [reqId] = turn.permissions.keys();
+  turn.decide(reqId, { allow: true, rememberEntry: 'session', sessionId: 'app-s', userId: 7 });
+  assert.equal(approved.has('bash'), true);
+  assert.deepEqual(rpcSent[0], { type: 'extension_ui_response', id: 'rpc-1', confirmed: true });
+
+  // Second bash request in the same turn is auto-approved immediately with no UI prompt.
+  const beforeFrames = frames.length;
+  turn.event({
+    type: 'extension_ui_request',
+    method: 'confirm',
+    id: 'rpc-2',
+    title: 'CloudCLI tool permission',
+    message: JSON.stringify({ toolName: 'bash', input: { command: 'pwd' } }),
+  });
+  assert.equal(frames.length, beforeFrames);
+  assert.equal(turn.permissions.size, 0);
+  assert.deepEqual(rpcSent[1], { type: 'extension_ui_response', id: 'rpc-2', confirmed: true });
+});
+
+test('Pi publishUsage emits token_budget with cost and persists context usage', () => {
+  const frames: NormalizedMessage[] = [];
+  const persisted: Array<[string, number, number]> = [];
+  const turn = new PiTurn('app-u', { send: (msg) => frames.push(msg as NormalizedMessage) }, () => {});
+  turn.publishUsage(
+    {
+      tokens: { input: 1200, output: 300, total: 1500 },
+      cost: 0.012,
+      contextUsage: { tokens: 4200, contextWindow: 128000, percent: 3.28 },
+    },
+    (sessionId, used, total) => persisted.push([sessionId, used, total]),
+  );
+
+  assert.deepEqual(persisted, [['app-u', 4200, 128000]]);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0]?.kind, 'status');
+  assert.equal(frames[0]?.text, 'token_budget');
+  assert.deepEqual(frames[0]?.tokenBudget, {
+    used: 4200,
+    total: 128000,
+    cost: 0.012,
+    inputTokens: 1200,
+    outputTokens: 300,
+  });
+});

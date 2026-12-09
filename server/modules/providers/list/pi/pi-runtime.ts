@@ -1,18 +1,44 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
+import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AnyRecord, ProviderRuntimeContext } from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
 
 import { bindPiAssistantTurn, type PiAssistantTurnBinding } from './pi-assistant.provider.js';
-import { PI_ISOLATED_FLAGS, piSessionArgs, preparePiAgent, writePiTempFile } from './pi-environment.js';
+import {
+  PI_CHAT_BASE_FLAGS,
+  PI_ISOLATED_FLAGS,
+  piSessionArgs,
+  preparePiAgent,
+  writePiTempFile,
+} from './pi-environment.js';
 import { formatPiModelArgs, PI_DEFAULT_MODEL } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
 import { PiTurn } from './pi-turn.js';
 
+const PLAN_MODE_SYSTEM_PROMPT = [
+  'You are operating in read-only Plan Mode.',
+  'Inspect the codebase with read-only tools only (`read`, `grep`, `find`, `ls`).',
+  'Do not attempt to run shell commands or modify files; instead present a clear, actionable implementation plan for the user to approve.',
+].join(' ');
+
 const active = new Map<string, PiTurn>();
+const sessionApprovedTools = new Map<string, Set<string>>();
+
+const reportRunStopped = notifyRunStopped as (input: AnyRecord) => void;
+const reportRunFailed = notifyRunFailed as (input: AnyRecord) => void;
+
+function getSessionApprovedTools(sessionId: string): Set<string> {
+  let allowed = sessionApprovedTools.get(sessionId);
+  if (!allowed) {
+    allowed = new Set<string>();
+    sessionApprovedTools.set(sessionId, allowed);
+  }
+  return allowed;
+}
 
 function resolveExtensionPath(): string {
   const compiled = fileURLToPath(new URL('pi-extension.js', import.meta.url));
@@ -30,16 +56,23 @@ async function startRpc(
     ready: turn.ready,
     mode: options.permissionMode,
     tools: binding.tools,
+    sessionAllowed: Array.from(getSessionApprovedTools(turn.sessionId)),
     endpoint: binding.endpoint,
     token: binding.token,
   };
   const scopeFile = await writePiTempFile(agent.directory, 'turn-scope.json', JSON.stringify(scope));
-  const systemPromptArgs = binding.systemPrompt
-    ? ['--append-system-prompt', await writePiTempFile(agent.directory, 'system-prompt.md', binding.systemPrompt)]
+
+  const appendedPrompts = [
+    binding.systemPrompt,
+    options.permissionMode === 'plan' ? PLAN_MODE_SYSTEM_PROMPT : undefined,
+  ].filter((text): text is string => Boolean(text));
+  const systemPromptArgs = appendedPrompts.length > 0
+    ? ['--append-system-prompt', await writePiTempFile(agent.directory, 'system-prompt.md', appendedPrompts.join('\n\n'))]
     : [];
 
+  const baseFlags = binding.isAssistant ? PI_ISOLATED_FLAGS : PI_CHAT_BASE_FLAGS;
   const args = [
-    ...PI_ISOLATED_FLAGS,
+    ...baseFlags,
     '--agent-dir', agent.directory,
     ...await piSessionArgs(turn.sessionId, native),
     '-e', resolveExtensionPath(),
@@ -111,6 +144,14 @@ async function execute(
       throw new Error(`Pi did not start this turn (${accepted.disposition}).`);
     }
     await turn.wait(rpc.signal);
+    if (!turn.cancelled.signal.aborted && !rpc.signal.aborted) {
+      try {
+        const stats = await rpc.request('get_session_stats', {}, 5_000);
+        turn.publishUsage(stats, sessionExtensionsDb.saveUsage);
+      } catch {
+        // Usage reporting is best-effort and must not fail a completed turn.
+      }
+    }
   } finally {
     await turn.rpc?.close();
     await agent.cleanup();
@@ -145,7 +186,7 @@ export const piRuntime: IProviderRuntime = {
     if (options.images?.length || options.files?.length) {
       throw new Error('Pi attachments are not supported.');
     }
-    const turn = new PiTurn(session, writer);
+    const turn = new PiTurn(session, writer, undefined, getSessionApprovedTools(session));
     active.set(session, turn);
     let exitCode = 1;
     try {
@@ -154,9 +195,26 @@ export const piRuntime: IProviderRuntime = {
       await execute(turn, command, { ...options, model, permissionMode }, context);
       // This completes the submission; only the Personal Agent reporting tools change the task outcome.
       exitCode = 0;
+      if (!turn.cancelled.signal.aborted) {
+        reportRunStopped({
+          userId: writer.userId ?? null,
+          provider: 'pi',
+          sessionId: session,
+          sessionName: options.sessionSummary,
+          stopReason: 'completed',
+        });
+      }
     } catch (error) {
       if (!turn.cancelled.signal.aborted) {
-        writer.send(createNormalizedMessage({ provider: 'pi', sessionId: session, kind: 'error', content: errorMessage(error) }));
+        const failure = errorMessage(error);
+        writer.send(createNormalizedMessage({ provider: 'pi', sessionId: session, kind: 'error', content: failure }));
+        reportRunFailed({
+          userId: writer.userId ?? null,
+          provider: 'pi',
+          sessionId: session,
+          sessionName: options.sessionSummary,
+          error: failure,
+        });
         throw error;
       }
     } finally {
