@@ -346,7 +346,7 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
       workspacePath,
     });
 
-    assert.equal(globalResult.length, 4);
+    assert.equal(globalResult.length, 5);
     assert.ok(globalResult.every((entry) => entry.created === true));
 
     const claudeProject = await readJson(path.join(workspacePath, '.mcp.json'));
@@ -360,6 +360,9 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
 
     const cursorProject = await readJson(path.join(workspacePath, '.cursor', 'mcp.json'));
     assert.ok((cursorProject.mcpServers as Record<string, unknown>)['global-http']);
+
+    const piProject = await readJson(path.join(workspacePath, '.pi', 'mcp.json'));
+    assert.ok((piProject.mcpServers as Record<string, unknown>)['global-http']);
 
     await assert.rejects(
       providerMcpService.addMcpServerToAllProviders({
@@ -487,6 +490,7 @@ test('providerMcpService aggregates one row per name across providers with prese
       cursor: { presence: 'present', differs: false },
       opencode: { presence: 'absent', differs: false },
       antigravity: { presence: 'absent', differs: false },
+      pi: { presence: 'absent', differs: false },
     });
     assert.equal(shared.hasDrift, true);
     assert.equal(withoutWorkspace.user.find((row) => row.name === 'cloudcli-browser')?.managed, true);
@@ -565,6 +569,7 @@ test('providerMcpService fan-out save writes listed providers, removes the rest 
       { provider: 'cursor', action: 'unchanged' },
       { provider: 'opencode', action: 'removed' },
       { provider: 'antigravity', action: 'unchanged' },
+      { provider: 'pi', action: 'unchanged' },
     ]);
 
     const aggregated = await providerMcpService.listAggregatedMcpServers({ workspacePath });
