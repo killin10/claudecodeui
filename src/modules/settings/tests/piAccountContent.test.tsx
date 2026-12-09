@@ -23,17 +23,30 @@ const makeStatus = (overrides: Partial<ProviderAuthStatus> = {}): ProviderAuthSt
 });
 
 describe('AccountContent for Pi', () => {
-  it('displays authStatus.method when email is absent instead of generic Authenticated User', () => {
+  it('formats oauth authStatus.method nicely when email is absent instead of generic Authenticated User', () => {
     render(<AccountContent agent="pi" authStatus={makeStatus({ method: 'oauth' })} onLogin={() => {}} />);
 
-    expect(screen.getByText('oauth')).toBeTruthy();
+    expect(screen.getByText('OAuth')).toBeTruthy();
     expect(screen.queryByText(/authenticated user/i)).toBeNull();
   });
 
-  it('displays api_key method for Pi API-key authentication when email is absent', () => {
+  it('formats api_key authStatus.method nicely for Pi API-key authentication when email is absent', () => {
     render(<AccountContent agent="pi" authStatus={makeStatus({ method: 'api_key' })} onLogin={() => {}} />);
 
-    expect(screen.getByText('api_key')).toBeTruthy();
+    expect(screen.getByText('API Key')).toBeTruthy();
+    expect(screen.queryByText('api_key')).toBeNull();
     expect(screen.queryByText(/logged in as/i)).toBeNull();
+  });
+
+  it('falls back to raw authStatus.method for unrecognized Pi methods and prefers email when present', () => {
+    const { rerender } = render(
+      <AccountContent agent="pi" authStatus={makeStatus({ method: 'custom_sso' })} onLogin={() => {}} />,
+    );
+    expect(screen.getByText('custom_sso')).toBeTruthy();
+
+    rerender(
+      <AccountContent agent="pi" authStatus={makeStatus({ email: 'dev@example.com', method: 'oauth' })} onLogin={() => {}} />,
+    );
+    expect(screen.getByText('dev@example.com')).toBeTruthy();
   });
 });

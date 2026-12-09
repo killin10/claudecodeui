@@ -8,7 +8,13 @@ import { openOpenCodeDbReadonly } from '@/modules/providers/list/opencode/openco
 import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 import { resolvePiSessionFile } from '@/modules/providers/list/pi/pi-environment.js';
 import { lookupPiModelContextWindow } from '@/modules/providers/list/pi/pi-models.provider.js';
-import { findPiTokenUsageInText } from '@/modules/providers/list/pi/pi-session-file.js';
+import {
+  extractPiActiveBranch,
+  findPiTokenUsageInBranch,
+  findPiTokenUsageInText,
+  parsePiSessionContent,
+  type PiTokenUsageSnapshot,
+} from '@/modules/providers/list/pi/pi-session-file.js';
 import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
 import { isManagedTranscriptProvider } from '@/shared/index.js';
 import type { AnyRecord } from '@/shared/types.js';
@@ -345,6 +351,15 @@ function claudeEntriesHaveUsage(entries: AnyRecord[]): boolean {
   return entries.some((entry) => entry?.type === 'assistant' && entry.message?.usage);
 }
 
+function readPiTokenUsageFromCompleteText(content: string): PiTokenUsageSnapshot | null {
+  try {
+    const parsed = parsePiSessionContent(content);
+    return findPiTokenUsageInBranch(extractPiActiveBranch(parsed.entries, parsed.leafId));
+  } catch {
+    return findPiTokenUsageInText(content);
+  }
+}
+
 async function readOpenCodeTokenUsage(
   databasePath: string,
   providerSessionId: string,
@@ -458,10 +473,18 @@ export function createProviderTokenUsageService(
         }
         if (piFilePath && dependencies.fileExists(piFilePath)) {
           const tail = await dependencies.readTextFileTail(piFilePath, TOKEN_USAGE_TAIL_BYTES);
-          const parsed = findPiTokenUsageInText(tail.content)
-            ?? (tail.isComplete ? null : findPiTokenUsageInText(await dependencies.readTextFile(piFilePath)));
+          const parsed = tail.isComplete
+            ? readPiTokenUsageFromCompleteText(tail.content)
+            : (findPiTokenUsageInText(tail.content)
+              ?? readPiTokenUsageFromCompleteText(await dependencies.readTextFile(piFilePath)));
           if (parsed) {
             const total = storedUsage?.total ?? await lookupPiModelContextWindow(parsed.model);
+            if (parsed.compacted) {
+              return {
+                used: 0,
+                ...(total ? { total } : {}),
+              };
+            }
             return {
               used: parsed.used,
               ...(total ? { total } : {}),

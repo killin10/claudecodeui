@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, it, vi } from 'vitest';
+
+import type { NormalizedMessage } from '@/shared/types';
+
+const sessionMessages = vi.fn();
+
+vi.mock('@/shared/api', () => ({
+  api: {
+    providers: {
+      sessionMessages: (...args: unknown[]) => sessionMessages(...args),
+    },
+  },
+}));
+
+const createRow = (overrides: Partial<NormalizedMessage>): NormalizedMessage => ({
+  id: 'msg-1',
+  kind: 'text',
+  role: 'assistant',
+  provider: 'pi',
+  sessionId: 'pi-session-1',
+  content: '',
+  timestamp: '2026-01-01T00:00:01.000Z',
+  ...overrides,
+} as NormalizedMessage);
+
+const BASE_HISTORY: NormalizedMessage[] = [
+  createRow({ id: 'u1', role: 'user', content: 'Summarize the repo', timestamp: '2026-01-01T00:00:01.000Z' }),
+  createRow({ id: 'a1', role: 'assistant', content: 'Here is the summary.', timestamp: '2026-01-01T00:00:02.000Z' }),
+];
+
+const mockServerHistory = (messages: NormalizedMessage[]) => {
+  sessionMessages.mockResolvedValue({
+    ok: true,
+    json: async () => ({ data: { messages, total: messages.length, hasMore: false } }),
+  });
+};
+
+beforeEach(() => {
+  sessionMessages.mockReset();
+  mockServerHistory(BASE_HISTORY);
+});
+
+afterEach(() => {
+  vi.resetModules();
+});
+
+async function loadPiSessionStore(initialHistory = BASE_HISTORY) {
+  mockServerHistory(initialHistory);
+  const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+  const view = renderHook(() => useSessionStore());
+  await act(async () => {
+    await view.result.current.fetchFromServer('pi-session-1', { limit: 20, offset: 0 });
+  });
+  return view;
+}
+
+describe('useSessionStore compaction live-to-history reconciliation', () => {
+  it('prunes live compact row, live summary, and optimistic /compact bubble when a newly persisted compact row arrives', async () => {
+    const { result } = await loadPiSessionStore();
+
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_1700000000',
+        role: 'user',
+        content: '/compact focus on auth',
+        timestamp: '2026-01-01T00:00:03.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'pi-compaction:live-uuid',
+        content: 'Context compacted · 82.1k → 12.4k tokens · 1.2s',
+        compact: { phase: 'done', trigger: 'manual', preTokens: 82_100, postTokens: 12_400, durationMs: 1200 },
+        timestamp: '2026-01-01T00:00:04.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'pi-compaction-summary:live-uuid',
+        content: 'Compacted summary body',
+        isCompactSummary: true,
+        timestamp: '2026-01-01T00:00:04.100Z',
+      }));
+    });
+
+    const persistedHistory = [
+      ...BASE_HISTORY,
+      createRow({
+        id: 'pi-compaction:entry-42',
+        content: 'Context compacted · 82.1k tokens',
+        compact: { phase: 'done', trigger: 'manual', preTokens: 82_100 },
+        timestamp: '2026-01-01T00:00:04.500Z',
+      }),
+      createRow({
+        id: 'pi-compaction-summary:entry-42',
+        content: 'Compacted summary body',
+        isCompactSummary: true,
+        timestamp: '2026-01-01T00:00:04.600Z',
+      }),
+    ];
+    mockServerHistory(persistedHistory);
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    const merged = result.current.getMessages('pi-session-1');
+    assert.deepEqual(
+      merged.map((message) => message.id),
+      ['u1', 'a1', 'pi-compaction:entry-42', 'pi-compaction-summary:entry-42'],
+    );
+  });
+
+  it('keeps live running/failed compaction rows and optimistic /compact bubble when no newly persisted compact row exists', async () => {
+    const historyWithOlderCompaction = [
+      ...BASE_HISTORY,
+      createRow({
+        id: 'pi-compaction:older-entry',
+        content: 'Context compacted · 50k tokens',
+        compact: { phase: 'done', trigger: 'auto', preTokens: 50_000 },
+        timestamp: '2026-01-01T00:00:02.500Z',
+      }),
+    ];
+    const { result } = await loadPiSessionStore(historyWithOlderCompaction);
+
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_1700000001',
+        role: 'user',
+        content: '/compact',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'pi-compaction:live-running',
+        content: 'Compacting conversation…',
+        compact: { phase: 'running', trigger: 'manual' },
+        timestamp: '2026-01-01T00:00:05.100Z',
+      }));
+    });
+
+    // Server refresh returns the same history (only the already-known older compaction).
+    mockServerHistory(historyWithOlderCompaction);
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    assert.deepEqual(
+      result.current.getMessages('pi-session-1').map((message) => message.id),
+      ['u1', 'a1', 'pi-compaction:older-entry', 'local_1700000001', 'pi-compaction:live-running'],
+    );
+
+    // A failed compaction also stays visible until a persisted compaction replaces it.
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'pi-compaction:live-running',
+        content: 'Compaction failed: context still too large',
+        compact: { phase: 'failed', trigger: 'manual', error: 'context still too large' },
+        timestamp: '2026-01-01T00:00:05.500Z',
+      }));
+    });
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    const failedRow = result.current
+      .getMessages('pi-session-1')
+      .find((message) => message.id === 'pi-compaction:live-running');
+    assert.equal(failedRow?.compact?.phase, 'failed');
+  });
+
+  it('does not prune non-/compact optimistic user messages when a newly persisted compact row arrives', async () => {
+    const { result } = await loadPiSessionStore();
+
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_normal',
+        role: 'user',
+        content: 'Please continue with the refactor',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'pi-compaction:live-auto',
+        content: 'Context compacted · 82.1k → 12.4k tokens · 1.2s',
+        compact: { phase: 'done', trigger: 'auto', preTokens: 82_100, postTokens: 12_400 },
+        timestamp: '2026-01-01T00:00:04.000Z',
+      }));
+    });
+
+    mockServerHistory([
+      ...BASE_HISTORY,
+      createRow({
+        id: 'pi-compaction:entry-99',
+        content: 'Context compacted · 82.1k tokens',
+        compact: { phase: 'done', trigger: 'auto', preTokens: 82_100 },
+        timestamp: '2026-01-01T00:00:04.500Z',
+      }),
+    ]);
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    assert.deepEqual(
+      result.current.getMessages('pi-session-1').map((message) => message.id),
+      ['u1', 'a1', 'pi-compaction:entry-99', 'local_normal'],
+    );
+  });
+});

@@ -239,7 +239,7 @@ export default function cloudCliExtension(pi: ExtensionHost) {
       const expected = [...binding.tools].sort().join(',');
       const deadline = Date.now() + 10_000;
       do {
-        const active = pi.getActiveTools().filter((name) => name.startsWith('mcp__')).sort();
+        const active = pi.getActiveTools().filter((name) => name.startsWith('mcp__cloudcli_assistant__')).sort();
         if (active.join(',') === expected) {
           ctx.ui.notify(binding.ready + ':tools', 'info');
           return;

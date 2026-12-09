@@ -224,6 +224,22 @@ describe('schedules translations', () => {
   });
 });
 
+describe('shell provider interpolation', () => {
+  test.each(languages.map(({ value }) => value))(
+    '%s interpolates {{provider}} in shell.startSession and shell.startCli without hardcoding Claude',
+    locale => {
+      const bundle = flatten(i18n.getResourceBundle(locale, 'chat'));
+      const startSession = bundle.get('shell.startSession') ?? '';
+      const startCli = bundle.get('shell.startCli') ?? '';
+
+      expect(placeholdersOf(startSession)).toContain('{{provider}}');
+      expect(startSession).not.toContain('Claude');
+      expect(placeholdersOf(startCli)).toEqual(expect.arrayContaining(['{{provider}}', '{{projectName}}']));
+      expect(startCli).not.toContain('Claude');
+    },
+  );
+});
+
 test('Korean renders the sidebar setting, browser tab and Git counts', () => {
   const t = i18n.getFixedT('ko');
   expect(t('settings:appearanceSettings.keepProjectsExpanded.label')).toBe('프로젝트 펼침 상태 유지');

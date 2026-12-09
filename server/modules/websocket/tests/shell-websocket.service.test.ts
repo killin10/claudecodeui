@@ -927,7 +927,7 @@ test('Pi Shell tab launches interactive pi for new sessions and resumes via --se
     launch(dependencies, { provider: 'pi', hasSession: true }, projectPath);
     assert.deepEqual(
       calls.map((call) => call.command),
-      ['pi', "pi --session 'resumed-session-id'"],
+      ['pi', "pi --session 'resumed-session-id' || pi"],
     );
   } finally {
     fs.rmSync(projectPath, { recursive: true, force: true });

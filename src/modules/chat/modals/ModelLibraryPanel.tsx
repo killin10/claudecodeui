@@ -340,7 +340,11 @@ export default function ModelLibraryPanel({
               <option value="">{t('chat:providerSelection.chooseModel')}</option>
               {editing ? <option value={editing.value}>{editing.value}</option> :
                 nativeLibrary.available.filter((item) => !customModels.some((saved) => saved.value === item.value))
-                  .map((item) => <option key={item.value} value={item.value}>{item.label} ({item.value})</option>)}
+                  .map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label !== item.value ? `${item.label} (${item.value})` : item.value}
+                    </option>
+                  ))}
             </select>
           ) : <Input
             id="custom-model-id"

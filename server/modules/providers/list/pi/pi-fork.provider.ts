@@ -10,7 +10,7 @@ import { AppError, errorMessage, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/sha
 
 import {
   PI_ISOLATED_FLAGS,
-  preparePiAgent,
+  resolvePiAgentConfig,
   resolvePiBranchTargetDir,
   resolvePiSessionFile,
 } from './pi-environment.js';
@@ -78,7 +78,12 @@ export async function resolvePiEditAnchor(
   }
   for (let i = index - 1; i >= 0; i--) {
     const entry = branch[i];
-    if (entry.type === 'message' && entry.message?.role && entry.message.role !== 'system') {
+    if (
+      (entry.type === 'message' && entry.message?.role && entry.message.role !== 'system')
+      || entry.type === 'compaction'
+      || entry.type === 'branch_summary'
+      || entry.type === 'custom_message'
+    ) {
       return { found: true, resumeThroughId: entry.id };
     }
   }
@@ -162,7 +167,7 @@ export async function askPiSideQuestion(
     return { status: 'error', error: errorMessage(error), answer: '' };
   }
 
-  const agent = await preparePiAgent();
+  const agent = await resolvePiAgentConfig();
   const tempDir = await mkdtemp(path.join(tmpdir(), 'cloudcli-pi-side-'));
   let rpc: PiRpc | undefined;
   const stop = () => {
@@ -178,7 +183,7 @@ export async function askPiSideQuestion(
       : (sessionRow?.model?.trim() || undefined);
     const args = [
       ...PI_ISOLATED_FLAGS,
-      '--agent-dir', agent.directory,
+      '--agent-dir', agent.agentDir,
       '--session-dir', tempDir,
       '--session', sourceFile,
       '--no-mcp',
@@ -230,6 +235,5 @@ export async function askPiSideQuestion(
     signal.removeEventListener('abort', stop);
     await rpc?.close().catch(() => {});
     await rm(tempDir, { recursive: true, force: true });
-    await agent.cleanup();
   }
 }

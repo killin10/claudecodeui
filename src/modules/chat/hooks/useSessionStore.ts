@@ -297,6 +297,13 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
   return out;
 }
 
+/** Matches an optimistic local user bubble created for a `/compact` slash command. */
+function isOptimisticCompactCommand(message: NormalizedMessage): boolean {
+  return message.role === 'user'
+    && message.id.startsWith('local_')
+    && /^\/compact(?:\s|$)/i.test((message.content || '').trim());
+}
+
 /**
  * After a server refresh, drop only the realtime rows the persisted transcript
  * already owns. Anything not yet on disk (common right after `complete`, while
@@ -319,9 +326,21 @@ function pruneRealtimeSupersededByServer(
     if (message.provider === 'opencode' && message.role === 'user') knownIds.add(message.id);
   }
   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages, knownIds);
+  // Only retire live compaction rows and optimistic `/compact` bubbles once a
+  // brand-new persisted compaction boundary arrives from the server.
+  const hasNewServerCompaction = serverMessages.some(
+    (message) => Boolean(message.compact) && !knownIds.has(message.id),
+  );
 
   return reconciledRealtimeMessages.filter((message) => {
     if (serverIds.has(message.id)) {
+      return false;
+    }
+
+    if (
+      hasNewServerCompaction
+      && (Boolean(message.compact) || Boolean(message.isCompactSummary) || isOptimisticCompactCommand(message))
+    ) {
       return false;
     }
 

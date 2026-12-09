@@ -20,8 +20,15 @@ type PiProcessCandidate = {
 
 const SESSION_FLAG_PATTERN = /(?:^|\s)--session(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/;
 const PI_BINARY_PATTERN = /(?:^|\/|\s)pi(?:\s|$)/;
+const PI_NON_INTERACTIVE_SUBCOMMAND_PATTERN = /(?:^|\/|\s)pi\s+(?:auth|update)(?:\s|$)/;
 
-function parseInteractivePiProcesses(psOutput: string): PiProcessCandidate[] {
+/**
+ * Extracts interactive `pi` CLI process candidates from `ps -eo pid=,args=` output,
+ * skipping managed `--mode rpc` turns, `-p`/`--print` one-shot invocations, and
+ * `pi auth` / `pi update` subcommands without false-matching prompt words.
+ * Used by `pi-cli-liveness.provider.ts` and Pi unit tests.
+ */
+export function parseInteractivePiProcesses(psOutput: string): PiProcessCandidate[] {
   const candidates: PiProcessCandidate[] = [];
   for (const rawLine of psOutput.split('\n')) {
     const line = rawLine.trim();
@@ -31,9 +38,10 @@ function parseInteractivePiProcesses(psOutput: string): PiProcessCandidate[] {
     const pid = Number(match[1]);
     const command = match[2];
     if (!Number.isFinite(pid) || pid <= 0) continue;
-    // Skip CloudCLI's own managed RPC turns and non-interactive print/auth probes.
+    // Skip CloudCLI's own managed RPC turns and non-interactive print/auth/update subcommands.
     if (/(?:^|\s)--mode(?:\s+|=)rpc(?:\s|$)/.test(command)) continue;
-    if (/(?:^|\s)(?:-p|--print|auth|update)(?:\s|$)/.test(command)) continue;
+    if (/(?:^|\s)(?:-p|--print)(?:\s|$)/.test(command)) continue;
+    if (PI_NON_INTERACTIVE_SUBCOMMAND_PATTERN.test(command)) continue;
     if (!PI_BINARY_PATTERN.test(command)) continue;
 
     const sessionMatch = SESSION_FLAG_PATTERN.exec(command);

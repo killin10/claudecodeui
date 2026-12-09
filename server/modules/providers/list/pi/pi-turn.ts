@@ -253,12 +253,11 @@ export class PiTurn {
       breakdown,
     };
     this.compactedSinceLastMessage = false;
-    const cost = typeof usage.cost?.total === 'number' && Number.isFinite(usage.cost.total)
-      ? usage.cost.total
-      : undefined;
     if (this.contextWindow > 0) {
       this.onLiveUsage?.(this.sessionId, totalTokens, this.contextWindow);
     }
+    // Omit per-message cost here because `publishUsage()` reports cumulative session `stats.cost`;
+    // mixing single-message and cumulative costs makes the budget indicator jump backwards mid-turn.
     this.writer.send(createNormalizedMessage({
       provider: 'pi',
       sessionId: this.sessionId,
@@ -267,7 +266,6 @@ export class PiTurn {
       tokenBudget: {
         used: totalTokens,
         total: this.contextWindow,
-        ...(cost !== undefined ? { cost } : {}),
         inputTokens: input,
         outputTokens: output,
         cacheReadTokens: cacheRead,
@@ -312,10 +310,11 @@ export class PiTurn {
       }
       case 'message_end':
         if (event.message?.role === 'assistant') {
-          this.error = event.message.stopReason === 'error'
+          const stopReason = typeof event.message.stopReason === 'string' ? event.message.stopReason : '';
+          this.error = stopReason === 'error'
             ? event.message.errorMessage || 'Pi model request failed.'
             : undefined;
-          if (!this.error) {
+          if (!this.error && stopReason !== 'aborted') {
             this.emitMessageUsage(event.message);
           }
         }
@@ -405,7 +404,6 @@ export class PiTurn {
       sessionId: this.sessionId,
       provider: 'pi',
       timestamp,
-      summary,
       compact: {
         phase,
         trigger,
@@ -415,6 +413,18 @@ export class PiTurn {
         ...(error ? { error } : {}),
       },
     }));
+    if (phase === 'done' && summary) {
+      this.writer.send(createNormalizedMessage({
+        id: `${id}:summary`,
+        sessionId: this.sessionId,
+        provider: 'pi',
+        kind: 'text',
+        role: 'assistant',
+        timestamp,
+        content: summary,
+        isCompactSummary: true,
+      }));
+    }
   }
 
   private startTool(event: AnyRecord) {

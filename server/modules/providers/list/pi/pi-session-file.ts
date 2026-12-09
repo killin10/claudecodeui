@@ -32,7 +32,7 @@ export type ParsedPiSessionFile = {
   leafId: string | null;
 };
 
-/** Latest token usage snapshot read from a Pi JSONL transcript. Used by `provider-token-usage.service.ts`. */
+/** Latest token usage snapshot read from a Pi JSONL transcript. Used by `provider-token-usage.service.ts` and `list/pi/pi-sessions.provider.ts`. */
 export type PiTokenUsageSnapshot = {
   used: number;
   inputTokens: number;
@@ -42,6 +42,8 @@ export type PiTokenUsageSnapshot = {
   cacheTokens: number;
   breakdown: { input: number; output: number };
   model?: string;
+  /** True when the active branch or transcript tail ends at a `compaction` boundary with no subsequent assistant turn yet. */
+  compacted?: boolean;
 };
 
 /** Parses a Pi v3 JSONL session file into its header, tree entries, and active leaf id, skipping malformed trailing lines. Used by `list/pi/*`. */
@@ -98,10 +100,90 @@ export function extractPiActiveBranch(
   return branch.reverse();
 }
 
+function extractPiEntryModel(entry: PiSessionEntry): string | undefined {
+  if (entry.type === 'model_change') {
+    const provider = typeof entry.provider === 'string' ? entry.provider.trim() : '';
+    const modelId = typeof entry.modelId === 'string' ? entry.modelId.trim() : '';
+    return provider && modelId ? `${provider}/${modelId}` : undefined;
+  }
+  if (entry.type === 'message' && entry.message?.role === 'assistant') {
+    const provider = typeof entry.message.provider === 'string' ? entry.message.provider.trim() : '';
+    const modelId = typeof entry.message.model === 'string' ? entry.message.model.trim() : '';
+    return provider && modelId ? `${provider}/${modelId}` : modelId || undefined;
+  }
+  return undefined;
+}
+
+function createCompactedUsageSnapshot(model?: string): PiTokenUsageSnapshot {
+  return {
+    used: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    cacheTokens: 0,
+    breakdown: { input: 0, output: 0 },
+    compacted: true,
+    ...(model ? { model } : {}),
+  };
+}
+
+function extractUsageFromPiEntry(entry: PiSessionEntry): PiTokenUsageSnapshot | null {
+  if (entry.type !== 'message' || entry.message?.role !== 'assistant') return null;
+  // Match Pi 1.8.0 compaction semantics: aborted/error assistant turns do not reflect active context usage.
+  const stopReason = typeof entry.message.stopReason === 'string' ? entry.message.stopReason : '';
+  if (stopReason === 'aborted' || stopReason === 'error') return null;
+  const usage = entry.message.usage as Record<string, unknown> | undefined;
+  if (!usage || typeof usage !== 'object') return null;
+  const input = typeof usage.input === 'number' ? usage.input : 0;
+  const output = typeof usage.output === 'number' ? usage.output : 0;
+  const cacheRead = typeof usage.cacheRead === 'number' ? usage.cacheRead : 0;
+  const cacheWrite = typeof usage.cacheWrite === 'number' ? usage.cacheWrite : 0;
+  const totalTokens = typeof usage.totalTokens === 'number'
+    ? usage.totalTokens
+    : input + output + cacheRead + cacheWrite;
+  if (totalTokens <= 0) return null;
+  const model = extractPiEntryModel(entry);
+  return {
+    used: totalTokens,
+    inputTokens: input,
+    outputTokens: output,
+    cacheReadTokens: cacheRead,
+    cacheCreationTokens: cacheWrite,
+    cacheTokens: cacheRead + cacheWrite,
+    breakdown: { input, output },
+    ...(model ? { model } : {}),
+  };
+}
+
 /**
- * Reads the latest assistant usage snapshot from a Pi JSONL transcript (tail or full content).
- * Stops at a trailing `compaction` boundary so pre-compaction context size is never reported as current.
- * Used by `provider-token-usage.service.ts` and `list/pi/pi-sessions.provider.ts`.
+ * Reads the latest assistant token usage snapshot along an active Pi `parentId` branch so
+ * `/tree` branch switches never leak abandoned-branch usage. Returns an explicit `compacted: true`
+ * snapshot when the newest relevant entry on the branch is a `compaction` boundary.
+ * Used by `list/pi/pi-sessions.provider.ts`, `provider-token-usage.service.ts`, and Pi unit tests.
+ */
+export function findPiTokenUsageInBranch(branch: PiSessionEntry[]): PiTokenUsageSnapshot | null {
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry = branch[i];
+    if (entry.type === 'compaction') {
+      let model: string | undefined;
+      for (let j = i - 1; j >= 0; j--) {
+        model = extractPiEntryModel(branch[j]);
+        if (model) break;
+      }
+      return createCompactedUsageSnapshot(model);
+    }
+    const usage = extractUsageFromPiEntry(entry);
+    if (usage) return usage;
+  }
+  return null;
+}
+
+/**
+ * Reads the latest assistant usage snapshot from raw Pi JSONL tail text.
+ * Stops at a trailing `compaction` boundary and returns an explicit `compacted: true` snapshot
+ * so callers do not fall back to stale pre-compaction stored usage or re-read the whole file.
+ * Used by `provider-token-usage.service.ts` and Pi unit tests.
  */
 export function findPiTokenUsageInText(content: string): PiTokenUsageSnapshot | null {
   const lines = content.split('\n');
@@ -110,31 +192,22 @@ export function findPiTokenUsageInText(content: string): PiTokenUsageSnapshot | 
     if (!line || (!line.includes('"usage"') && !line.includes('"compaction"'))) continue;
     try {
       const entry = JSON.parse(line) as PiSessionEntry;
-      if (entry.type === 'compaction') return null;
-      if (entry.type !== 'message' || entry.message?.role !== 'assistant') continue;
-      const usage = entry.message.usage as Record<string, unknown> | undefined;
-      if (!usage || typeof usage !== 'object') continue;
-      const input = typeof usage.input === 'number' ? usage.input : 0;
-      const output = typeof usage.output === 'number' ? usage.output : 0;
-      const cacheRead = typeof usage.cacheRead === 'number' ? usage.cacheRead : 0;
-      const cacheWrite = typeof usage.cacheWrite === 'number' ? usage.cacheWrite : 0;
-      const totalTokens = typeof usage.totalTokens === 'number'
-        ? usage.totalTokens
-        : input + output + cacheRead + cacheWrite;
-      if (totalTokens <= 0) continue;
-      const provider = typeof entry.message.provider === 'string' ? entry.message.provider : '';
-      const modelId = typeof entry.message.model === 'string' ? entry.message.model : '';
-      const model = provider && modelId ? `${provider}/${modelId}` : modelId || undefined;
-      return {
-        used: totalTokens,
-        inputTokens: input,
-        outputTokens: output,
-        cacheReadTokens: cacheRead,
-        cacheCreationTokens: cacheWrite,
-        cacheTokens: cacheRead + cacheWrite,
-        breakdown: { input, output },
-        ...(model ? { model } : {}),
-      };
+      if (entry.type === 'compaction') {
+        let model: string | undefined;
+        for (let j = i - 1; j >= 0; j--) {
+          const priorLine = lines[j]?.trim();
+          if (!priorLine || (!priorLine.includes('"model"') && !priorLine.includes('"model_change"'))) continue;
+          try {
+            model = extractPiEntryModel(JSON.parse(priorLine) as PiSessionEntry);
+            if (model) break;
+          } catch {
+            // Skip malformed lines.
+          }
+        }
+        return createCompactedUsageSnapshot(model);
+      }
+      const usage = extractUsageFromPiEntry(entry);
+      if (usage) return usage;
     } catch {
       // Skip partial or malformed lines.
     }

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -13,7 +13,7 @@ const execFileAsync = promisify(execFile);
 const AUTH_CHECK_CACHE_TTL_MS = 60_000;
 let cachedOauthCheck: { key: string; expiresAt: number; ready: boolean } | null = null;
 
-/** CLI flags that fully isolate ephemeral Pi RPC runs (catalog probe, headless draft, assistant). Used by `list/pi/*`. */
+/** CLI flags that fully isolate ephemeral Pi RPC runs (catalog probe, headless draft, side questions). Used by `list/pi/*`. */
 export const PI_ISOLATED_FLAGS = [
   '--offline',
   '--no-approve',
@@ -25,8 +25,9 @@ export const PI_ISOLATED_FLAGS = [
 ] as const;
 
 /**
- * CLI flags for ordinary Pi coding chats: trusts workspace skills/prompts/MCP (`--approve`)
- * while `-ne` blocks arbitrary project extensions so only CloudCLI's explicit extension runs.
+ * CLI flags for Pi interactive coding chats and Personal Agent turns: trusts workspace
+ * skills/prompts/MCP (`--approve`) while `-ne` blocks arbitrary project extensions so only
+ * CloudCLI's explicit extension runs.
  * Used by `list/pi/*`.
  */
 export const PI_CHAT_BASE_FLAGS = [
@@ -75,58 +76,38 @@ export async function fingerprintPiConfigFiles(sourceDir = getPiAgentSourceDir()
 }
 
 /**
- * Creates a temporary Pi agent directory retaining auth and model configuration
- * while isolating CloudCLI-managed runs from global extensions/MCP side effects.
+ * Resolves Pi's real configured agent directory (`PI_CODING_AGENT_DIR` or `~/.pi/agent`)
+ * and default model CLI arguments directly without cloning or symlinking user files.
  * Used by `list/pi/*`.
  */
-export async function preparePiAgent(options: { includeUserResources?: boolean } = {}) {
-  const source = getPiAgentSourceDir();
-  const directory = await mkdtemp(path.join(tmpdir(), 'cloudcli-pi-'));
-  const cleanup = () => rm(directory, { recursive: true, force: true });
-  try {
-    // Pi locks the real path of auth.json for serialized native credential refresh.
-    if (existsSync(path.join(source, 'auth.json'))) {
-      await symlink(path.join(source, 'auth.json'), path.join(directory, 'auth.json'));
-    }
-    for (const file of ['models.json', 'models-store.json']) {
-      if (existsSync(path.join(source, file))) {
-        await copyFile(path.join(source, file), path.join(directory, file));
-      }
-    }
-    if (options.includeUserResources) {
-      // Copy settings.json rather than symlinking so Pi turns preserve user preferences
-      // (compaction, retry, shellPath, enabledModels, defaultThinkingLevel, custom paths)
-      // without ever mutating the user's real ~/.pi/agent/settings.json.
-      const userSettingsFile = path.join(source, 'settings.json');
-      if (existsSync(userSettingsFile)) {
-        await copyFile(userSettingsFile, path.join(directory, 'settings.json'));
-      }
-      for (const dirName of ['skills', 'prompts']) {
-        const target = path.join(source, dirName);
-        if (existsSync(target)) {
-          await symlink(target, path.join(directory, dirName));
-        }
-      }
-      for (const fileName of ['mcp.json', 'mcp-auth.json']) {
-        const userMcpFile = path.join(source, fileName);
-        if (existsSync(userMcpFile)) {
-          await symlink(userMcpFile, path.join(directory, fileName));
-        }
-      }
-    }
-    const defaultModelId = await readPiDefaultModel(source);
-    const slash = defaultModelId ? defaultModelId.indexOf('/') : -1;
-    const defaultArgs = defaultModelId && slash > 0
-      ? ['--provider', defaultModelId.slice(0, slash), '--model', defaultModelId.slice(slash + 1)]
-      : [];
-    return { directory, defaultModelId, defaultArgs, cleanup };
-  } catch (error) {
-    await cleanup();
-    throw error;
-  }
+export async function resolvePiAgentConfig(sourceDir = getPiAgentSourceDir()): Promise<{
+  agentDir: string;
+  defaultModelId: string | null;
+  defaultArgs: string[];
+}> {
+  const defaultModelId = await readPiDefaultModel(sourceDir);
+  const slash = defaultModelId ? defaultModelId.indexOf('/') : -1;
+  const defaultArgs = defaultModelId && slash > 0
+    ? ['--provider', defaultModelId.slice(0, slash), '--model', defaultModelId.slice(slash + 1)]
+    : [];
+  return { agentDir: sourceDir, defaultModelId, defaultArgs };
 }
 
-/** Reports whether user or workspace Pi MCP config files exist so ordinary chats only load MCP when configured. Used by `list/pi/pi-runtime.ts`. */
+/**
+ * Creates a lightweight ephemeral scratch directory solely for per-turn files
+ * (`turn-scope.json`, `system-prompt.md`) so turn secrets never land inside `~/.pi/agent`.
+ * Used by `list/pi/pi-runtime.ts`.
+ */
+export async function createPiTurnScratchDir(): Promise<{
+  directory: string;
+  cleanup: () => Promise<void>;
+}> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'cloudcli-pi-turn-'));
+  const cleanup = () => rm(directory, { recursive: true, force: true });
+  return { directory, cleanup };
+}
+
+/** Reports whether user or workspace Pi MCP config files exist so runs only load MCP extensions when configured. Used by `list/pi/pi-runtime.ts`. */
 export function hasPiMcpConfig(projectPath: string, sourceDir = getPiAgentSourceDir()): boolean {
   return existsSync(path.join(sourceDir, 'mcp.json')) || hasPiProjectMcpConfig(projectPath);
 }
@@ -293,7 +274,7 @@ export async function readPiAuthStatus(
   return { authenticated: false, method: null };
 }
 
-/** Writes a `0o600` private file inside the turn's temporary agent directory so secrets never appear in process env. Used by `list/pi/pi-runtime.ts`. */
+/** Writes a `0o600` private file inside the turn's temporary scratch directory so secrets never appear in process env or `~/.pi/agent`. Used by `list/pi/pi-runtime.ts`. */
 export async function writePiTempFile(directory: string, filename: string, content: string): Promise<string> {
   const filePath = path.join(directory, filename);
   await writeFile(filePath, content, { encoding: 'utf8', mode: 0o600 });

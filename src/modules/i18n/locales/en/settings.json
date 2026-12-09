@@ -520,7 +520,11 @@
       "disconnected": "Disconnected",
       "checkingAuth": "Checking authentication status...",
       "loggedInAs": "Logged in as {{email}}",
-      "authenticatedUser": "authenticated user"
+      "authenticatedUser": "authenticated user",
+      "methods": {
+        "api_key": "API Key",
+        "oauth": "OAuth"
+      }
     },
     "account": {
       "claude": {

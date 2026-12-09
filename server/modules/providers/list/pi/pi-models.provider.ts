@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
@@ -9,8 +10,8 @@ import {
   findPiSessionFileByNativeId,
   fingerprintPiConfigFiles,
   PI_ISOLATED_FLAGS,
-  preparePiAgent,
   readPiDefaultModel,
+  resolvePiAgentConfig,
   resolvePiSessionFile,
 } from './pi-environment.js';
 import { PiRpc } from './pi-rpc.js';
@@ -72,10 +73,10 @@ async function probeSupportedModels(): Promise<CatalogResult> {
   if (!probeCliVersion('pi').installed) {
     return { DEFAULT: PI_DEFAULT_MODEL, OPTIONS: options, contextWindows };
   }
-  const agent = await preparePiAgent();
+  const agent = await resolvePiAgentConfig();
   const rpc = new PiRpc(
-    [...PI_ISOLATED_FLAGS, '--agent-dir', agent.directory, '--no-session', '--no-mcp', '--no-tools'],
-    agent.directory,
+    [...PI_ISOLATED_FLAGS, '--agent-dir', agent.agentDir, '--no-session', '--no-mcp', '--no-tools'],
+    tmpdir(),
     process.env,
     () => {},
   );
@@ -98,7 +99,6 @@ async function probeSupportedModels(): Promise<CatalogResult> {
     return { DEFAULT: PI_DEFAULT_MODEL, OPTIONS: options, contextWindows };
   } finally {
     await rpc.close();
-    await agent.cleanup();
   }
 }
 

@@ -11,7 +11,7 @@ import { resolvePiSessionFile } from './pi-environment.js';
 import { lookupPiModelContextWindow } from './pi-models.provider.js';
 import {
   extractPiActiveBranch,
-  findPiTokenUsageInText,
+  findPiTokenUsageInBranch,
   parsePiSessionContent,
   type PiSessionEntry,
 } from './pi-session-file.js';
@@ -104,18 +104,30 @@ export function projectPiBranchToMessages(
       const postTokens = typeof entry.estimatedTokensAfter === 'number' && Number.isFinite(entry.estimatedTokensAfter)
         ? entry.estimatedTokensAfter
         : undefined;
+      const compactId = `pi-compaction:${entry.id}`;
       messages.push(createCompactionMessage({
         provider: 'pi',
         sessionId,
-        id: `pi-compaction:${entry.id}`,
+        id: compactId,
         timestamp,
-        summary,
         compact: {
           phase: 'done',
           ...(preTokens !== undefined ? { preTokens } : {}),
           ...(postTokens !== undefined ? { postTokens } : {}),
         },
       }));
+      if (summary) {
+        messages.push(createNormalizedMessage({
+          id: `${compactId}:summary`,
+          sessionId,
+          provider: 'pi',
+          kind: 'text',
+          role: 'assistant',
+          timestamp,
+          content: summary,
+          isCompactSummary: true,
+        }));
+      }
       continue;
     }
 
@@ -368,20 +380,25 @@ export async function fetchPiSessionHistory(
   const offset = options.offset ?? 0;
   const { page: messages, hasMore } = sliceTailPage(allMessages, limit, offset);
   const storedUsage = sessionExtensionsDb.readUsage(sessionId);
-  const nativeUsage = findPiTokenUsageInText(rawContent);
+  const nativeUsage = findPiTokenUsageInBranch(branch);
   let tokenUsage: unknown = storedUsage;
   if (nativeUsage) {
     const total = storedUsage?.total ?? await lookupPiModelContextWindow(nativeUsage.model);
-    tokenUsage = {
-      used: nativeUsage.used,
-      ...(total ? { total } : {}),
-      inputTokens: nativeUsage.inputTokens,
-      outputTokens: nativeUsage.outputTokens,
-      cacheReadTokens: nativeUsage.cacheReadTokens,
-      cacheCreationTokens: nativeUsage.cacheCreationTokens,
-      cacheTokens: nativeUsage.cacheTokens,
-      breakdown: nativeUsage.breakdown,
-    };
+    tokenUsage = nativeUsage.compacted
+      ? {
+          used: 0,
+          ...(total ? { total } : {}),
+        }
+      : {
+          used: nativeUsage.used,
+          ...(total ? { total } : {}),
+          inputTokens: nativeUsage.inputTokens,
+          outputTokens: nativeUsage.outputTokens,
+          cacheReadTokens: nativeUsage.cacheReadTokens,
+          cacheCreationTokens: nativeUsage.cacheCreationTokens,
+          cacheTokens: nativeUsage.cacheTokens,
+          breakdown: nativeUsage.breakdown,
+        };
   }
 
   return {

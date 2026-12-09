@@ -55,10 +55,33 @@ export function readCompactionDuration(start: unknown, end: unknown): number | u
     && typeof end === 'number' && Number.isFinite(end) && end >= start ? end - start : undefined;
 }
 
+function formatCompactionTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
+  return String(Math.round(tokens));
+}
+
+function formatCompactionTokenDelta(preTokens?: number, postTokens?: number): string {
+  const hasPre = typeof preTokens === 'number' && Number.isFinite(preTokens) && preTokens > 0;
+  const hasPost = typeof postTokens === 'number' && Number.isFinite(postTokens) && postTokens > 0;
+  if (hasPre && hasPost) {
+    return ` · ${formatCompactionTokens(preTokens)} → ${formatCompactionTokens(postTokens)} tokens`;
+  }
+  if (hasPre) {
+    return ` · ${formatCompactionTokens(preTokens)} tokens`;
+  }
+  if (hasPost) {
+    return ` · ${formatCompactionTokens(postTokens)} tokens`;
+  }
+  return '';
+}
+
 /**
- * Codex and OpenCode use the same compact row in live and history projections.
+ * Codex, OpenCode, and Pi use the same compact row in live and history projections.
  * Only reported context sizes belong in pre/postTokens; request usage is not
- * a measurement of the context left after compaction. Summary text is preserved.
+ * a measurement of the context left after compaction. When token counts are
+ * provided on a completed compaction, they are formatted concisely into the
+ * single-line header. Optional summary text is appended only when passed directly.
  */
 export function createCompactionMessage(input: {
   id: string; sessionId: string | null; provider: NormalizedMessage['provider'];
@@ -67,9 +90,12 @@ export function createCompactionMessage(input: {
   const { compact, summary, ...base } = input;
   const label = compact.phase === 'running' ? 'Compacting conversation…'
     : compact.phase === 'failed' ? `Compaction failed: ${compact.error ?? 'Unknown error'}` : 'Context compacted';
+  const tokens = compact.phase === 'done'
+    ? formatCompactionTokenDelta(compact.preTokens, compact.postTokens)
+    : '';
   const elapsed = compact.durationMs === undefined ? '' : ` · ${(compact.durationMs / 1000).toFixed(1)}s`;
   return createNormalizedMessage({ ...base, kind: 'text', role: 'assistant', compact,
-    content: `${label}${elapsed}${summary ? `\n${summary}` : ''}` });
+    content: `${label}${tokens}${elapsed}${summary ? `\n${summary}` : ''}` });
 }
 
 //----------------- SECRET COMPARISON UTILITIES ------------

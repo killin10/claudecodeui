@@ -252,6 +252,39 @@ test('Pi merges deduplicated filesystem skills when native invocations only cont
   );
 });
 
+test('stably sorts interleaved native commands and skills into CommandMenu visual namespace order', async () => {
+  capabilities.mockResolvedValue({
+    pi: { supportsSideQuestions: true, supportsContextClearing: true, usesNativeSlashCommands: true },
+  });
+  listSkills.mockResolvedValue(jsonResponse({
+    success: true,
+    data: {
+      invocations: [
+        { name: '/skill:alpha', description: 'Alpha skill', kind: 'skill' },
+        { name: '/compact', description: 'Compact Pi context', kind: 'command' },
+        { name: '/skill:beta', description: 'Beta skill', kind: 'skill' },
+        { name: '/help', description: 'Pi native help', kind: 'command' },
+      ],
+    },
+  }));
+
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const { result } = renderHook(() => useProjectSlashCommands(project, 'pi'));
+  await waitFor(() => assert.equal(result.current.isLoading, false));
+
+  assert.deepEqual(
+    result.current.commands.map((command) => [command.name, command.namespace]),
+    [
+      ['/btw', 'builtin'],
+      ['/clear', 'builtin'],
+      ['/compact', 'builtin'],
+      ['/help', 'builtin'],
+      ['/skill:alpha', 'skill'],
+      ['/skill:beta', 'skill'],
+    ],
+  );
+});
+
 for (const provider of ['claude', 'codex', 'opencode', 'cursor'] as const) {
   test(`/btw is listed once according to ${provider} capabilities`, async () => {
     const supported = provider !== 'cursor';

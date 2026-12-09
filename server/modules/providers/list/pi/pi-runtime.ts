@@ -14,11 +14,11 @@ import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/
 
 import { bindPiAssistantTurn, type PiAssistantTurnBinding } from './pi-assistant.provider.js';
 import {
+  createPiTurnScratchDir,
   hasPiMcpConfig,
   PI_CHAT_BASE_FLAGS,
-  PI_ISOLATED_FLAGS,
   piSessionArgs,
-  preparePiAgent,
+  resolvePiAgentConfig,
   writePiTempFile,
 } from './pi-environment.js';
 import { askPiSideQuestion } from './pi-fork.provider.js';
@@ -79,9 +79,11 @@ export function parsePiCompactCommand(text: string): { customInstructions?: stri
 }
 
 /**
- * Builds the CLI arguments for launching a Pi RPC subprocess so ordinary coding chats load
- * user MCP extensions (`builtin:mcp`, `builtin:codemode`, `builtin:tool-search`) and allow
- * `codemode`, `deferred`, and `direct` MCP tools while isolated assistant runs stay strictly scoped.
+ * Builds the CLI arguments for launching a Pi RPC subprocess. Both ordinary coding chats
+ * and Personal Agent turns run against the user's real Pi agent directory with `PI_CHAT_BASE_FLAGS`;
+ * user MCP extensions (`builtin:mcp`, `builtin:codemode`, `builtin:tool-search`) and `USER_MCP_TOOLS`
+ * are enabled whenever user/workspace MCP config exists, while Personal Agent turns also attach
+ * `builtin:mcp` and `bindingTools` for `cloudcli_assistant`.
  * Used by `pi-runtime.ts` and Pi unit tests.
  */
 export function buildPiRpcArgs(input: {
@@ -99,23 +101,21 @@ export function buildPiRpcArgs(input: {
   permissionMode: string | undefined;
   bindingTools: string[];
 }): string[] {
-  const baseFlags = input.isAssistant ? PI_ISOLATED_FLAGS : PI_CHAT_BASE_FLAGS;
-  const enableMcp = input.hasAssistantEndpoint || (!input.isAssistant && input.hasUserMcpConfig);
-  const mcpArgs = !enableMcp
-    ? ['--no-mcp']
-    : input.isAssistant
+  const mcpArgs = input.hasUserMcpConfig
+    ? ['-e', 'builtin:mcp', '-e', 'builtin:codemode', '-e', 'builtin:tool-search']
+    : input.hasAssistantEndpoint
       ? ['-e', 'builtin:mcp']
-      : ['-e', 'builtin:mcp', '-e', 'builtin:codemode', '-e', 'builtin:tool-search'];
+      : ['--no-mcp'];
   const interactiveTools = input.isAssistant || input.unattended
     ? []
     : ['ask_user_question', ...(input.permissionMode === 'plan' ? ['exit_plan_mode'] : [])];
-  const userMcpTools = !input.isAssistant && enableMcp ? [...USER_MCP_TOOLS] : [];
+  const userMcpTools = input.hasUserMcpConfig ? [...USER_MCP_TOOLS] : [];
   const trimmedSessionName = !input.isAssistant && typeof input.sessionName === 'string'
     ? input.sessionName.trim()
     : '';
   const sessionNameArgs = trimmedSessionName ? ['--name', trimmedSessionName] : [];
   return [
-    ...baseFlags,
+    ...PI_CHAT_BASE_FLAGS,
     '--agent-dir', input.agentDir,
     ...input.sessionArgs,
     ...sessionNameArgs,
@@ -184,7 +184,8 @@ async function startRpc(
   storedJsonlPath: string | null | undefined,
   initialSessionName: string | undefined,
   approvedRules: string[],
-  agent: Awaited<ReturnType<typeof preparePiAgent>>,
+  agent: Awaited<ReturnType<typeof resolvePiAgentConfig>>,
+  scratchDir: string,
   binding: PiAssistantTurnBinding,
 ) {
   const scope = {
@@ -196,14 +197,14 @@ async function startRpc(
     endpoint: binding.endpoint,
     token: binding.token,
   };
-  const scopeFile = await writePiTempFile(agent.directory, 'turn-scope.json', JSON.stringify(scope));
+  const scopeFile = await writePiTempFile(scratchDir, 'turn-scope.json', JSON.stringify(scope));
 
   const appendedPrompts = [
     binding.systemPrompt,
     options.permissionMode === 'plan' ? PLAN_MODE_SYSTEM_PROMPT : undefined,
   ].filter((text): text is string => Boolean(text));
   const systemPromptArgs = appendedPrompts.length > 0
-    ? ['--append-system-prompt', await writePiTempFile(agent.directory, 'system-prompt.md', appendedPrompts.join('\n\n'))]
+    ? ['--append-system-prompt', await writePiTempFile(scratchDir, 'system-prompt.md', appendedPrompts.join('\n\n'))]
     : [];
 
   const sessionArgs = await piSessionArgs(turn.sessionId, native, {
@@ -212,7 +213,7 @@ async function startRpc(
     isAssistant: binding.isAssistant,
   });
   const args = buildPiRpcArgs({
-    agentDir: agent.directory,
+    agentDir: agent.agentDir,
     sessionArgs,
     sessionName: initialSessionName,
     extensionPath: resolveExtensionPath(),
@@ -221,7 +222,7 @@ async function startRpc(
     systemPromptArgs,
     isAssistant: binding.isAssistant,
     hasAssistantEndpoint: Boolean(binding.endpoint),
-    hasUserMcpConfig: !binding.isAssistant && hasPiMcpConfig(options.projectPath),
+    hasUserMcpConfig: hasPiMcpConfig(options.projectPath, agent.agentDir),
     unattended: options.unattended === true,
     permissionMode: typeof options.permissionMode === 'string' ? options.permissionMode : undefined,
     bindingTools: binding.tools,
@@ -237,6 +238,17 @@ async function startRpc(
   return rpc;
 }
 
+function syncFlushedPiSessionBinding(sessionId: string, providerSessionId: string, sessionFile: string): void {
+  if (!existsSync(sessionFile)) return;
+  const row = sessionsDb.getSessionById(sessionId);
+  if (row && (row.jsonl_path !== sessionFile || row.provider_session_id !== providerSessionId)) {
+    sessionsDb.repointSessionToProviderSession(sessionId, {
+      providerSessionId,
+      jsonlPath: sessionFile,
+    });
+  }
+}
+
 async function verifyBinding(
   turn: PiTurn,
   rpc: PiRpc,
@@ -244,7 +256,7 @@ async function verifyBinding(
   model: string | undefined,
   requireStrictTools: boolean,
   context: ProviderRuntimeContext,
-) {
+): Promise<string> {
   const state = await rpc.request('get_state');
   if (!turn.installed || typeof state.sessionId !== 'string' || !state.sessionId || (native && state.sessionId !== native)) {
     throw new Error('Pi session or permission extension did not initialize.');
@@ -269,17 +281,14 @@ async function verifyBinding(
   turn.transcript.model = selected;
   if (typeof state.sessionFile === 'string' && state.sessionFile) {
     turn.sessionFile = state.sessionFile;
-    const row = sessionsDb.getSessionById(turn.sessionId);
-    if (row && row.jsonl_path !== state.sessionFile) {
-      sessionsDb.repointSessionToProviderSession(turn.sessionId, {
-        providerSessionId: state.sessionId,
-        jsonlPath: state.sessionFile,
-      });
-    }
+    // Pi creates new JSONL files lazily on first message flush; only persist jsonl_path
+    // once the file exists on disk so pre-prompt failures never brick brand-new sessions.
+    syncFlushedPiSessionBinding(turn.sessionId, state.sessionId, state.sessionFile);
   }
   if (typeof state.model?.contextWindow === 'number' && state.model.contextWindow > 0) {
     turn.contextWindow = state.model.contextWindow;
   }
+  return state.sessionId;
 }
 
 async function execute(
@@ -291,9 +300,20 @@ async function execute(
 ) {
   const binding = await bindPiAssistantTurn(options.projectPath, turn.sessionId, command);
   turn.isAssistant = binding.isAssistant;
-  const agent = await preparePiAgent({ includeUserResources: !binding.isAssistant });
+  const native = context.resolveProviderSessionId(turn.sessionId);
+  const hasAttachments = normalizeAttachmentDescriptors(options.images).length > 0
+    || normalizeAttachmentDescriptors(options.files).length > 0;
+  const compactCommand = !binding.isAssistant && !hasAttachments
+    ? parsePiCompactCommand(binding.userPrompt)
+    : null;
+  if (compactCommand && !native) {
+    throw new Error('Cannot compact an empty session before the first message.');
+  }
+
+  const agent = await resolvePiAgentConfig();
+  const scratch = await createPiTurnScratchDir();
+  let boundNativeId: string | null = native;
   try {
-    const native = context.resolveProviderSessionId(turn.sessionId);
     const sessionRow = sessionsDb.getSessionById(turn.sessionId);
     const storedJsonlPath = native ? sessionRow?.jsonl_path : null;
     const rawSessionName = sessionRow?.custom_name?.trim()
@@ -313,9 +333,10 @@ async function execute(
       initialSessionName,
       approvedRules,
       agent,
+      scratch.directory,
       binding,
     );
-    await verifyBinding(turn, rpc, native, options.model, binding.isAssistant, context);
+    boundNativeId = await verifyBinding(turn, rpc, native, options.model, binding.isAssistant, context);
     turn.cancelled.signal.throwIfAborted();
 
     const prepared = await preparePiUserInput(
@@ -326,9 +347,6 @@ async function execute(
     );
     turn.cancelled.signal.throwIfAborted();
 
-    const compactCommand = !binding.isAssistant && prepared.images.length === 0 && prepared.files.length === 0
-      ? parsePiCompactCommand(binding.userPrompt)
-      : null;
     if (compactCommand) {
       await rpc.request(
         'compact',
@@ -353,10 +371,22 @@ async function execute(
       throw new Error(`Pi did not start this turn (${accepted.disposition}).`);
     }
     await turn.wait(rpc.signal);
+    if (turn.sessionFile && boundNativeId) {
+      syncFlushedPiSessionBinding(turn.sessionId, boundNativeId, turn.sessionFile);
+    }
     await publishBestEffortUsage(turn, rpc);
   } finally {
     await turn.rpc?.close();
-    await agent.cleanup();
+    if (!native && turn.sessionFile && boundNativeId) {
+      if (existsSync(turn.sessionFile)) {
+        syncFlushedPiSessionBinding(turn.sessionId, boundNativeId, turn.sessionFile);
+      } else {
+        // Pi never flushed a session file to disk (e.g. pre-prompt failure or early abort);
+        // detach the phantom binding so the next message starts cleanly.
+        sessionsDb.detachProviderSession(turn.sessionId);
+      }
+    }
+    await scratch.cleanup();
   }
 }
 

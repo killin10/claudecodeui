@@ -57,18 +57,21 @@ const TOOL_DENIAL_MESSAGES = [
   'cloudcli denied this tool call',
 ];
 
+function isToolDenialResult(toolResult: any): boolean {
+  const content = String(toolResult?.content || '').toLowerCase().trim();
+  return TOOL_DENIAL_MESSAGES.some((msg) => content.includes(msg));
+}
+
 function deriveToolStatus(toolResult: any, reportedStatus?: string): ToolStatus {
   // Codex reports a command's lifecycle directly, so a row can show as running
   // while its output is still streaming in rather than only once it finishes.
   if (reportedStatus === 'in_progress') return 'running';
-  if (reportedStatus === 'failed') return 'error';
+  if (reportedStatus === 'failed') {
+    return isToolDenialResult(toolResult) ? 'denied' : 'error';
+  }
   if (!toolResult) return 'running';
   if (toolResult.isError) {
-    const content = String(toolResult.content || '').toLowerCase().trim();
-    if (TOOL_DENIAL_MESSAGES.some((msg) => content.includes(msg))) {
-      return 'denied';
-    }
-    return 'error';
+    return isToolDenialResult(toolResult) ? 'denied' : 'error';
   }
   return 'completed';
 }

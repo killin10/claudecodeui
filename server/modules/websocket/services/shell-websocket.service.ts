@@ -283,7 +283,10 @@ function buildShellCommand(
         }
       }
       const target = storedPath && fs.existsSync(storedPath) ? storedPath : resumeSessionId;
-      return otherProgram(`pi --session ${quoteShellArgument(target)}`);
+      if (os.platform() === 'win32') {
+        return otherProgram(`pi --session ${quoteShellArgument(target)}; if ($LASTEXITCODE -ne 0) { pi }`);
+      }
+      return otherProgram(`pi --session ${quoteShellArgument(target)} || pi`);
     }
     return otherProgram(initialCommand || 'pi');
   }

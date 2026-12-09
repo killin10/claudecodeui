@@ -6,8 +6,8 @@ import { listBusyPiCliSessions } from './pi-cli-liveness.provider.js';
 import {
   deletePiSessionData,
   PI_ISOLATED_FLAGS,
-  preparePiAgent,
   readPiAuthStatus,
+  resolvePiAgentConfig,
 } from './pi-environment.js';
 import { piFork, resolvePiEditAnchor, rewindPiSession } from './pi-fork.provider.js';
 import { PiMcpProvider } from './pi-mcp.provider.js';
@@ -20,7 +20,7 @@ import { PiSkillsProvider } from './pi-skills.provider.js';
 
 /** Runs an ephemeral, tool-less Pi RPC turn to generate a headless draft (e.g. Git commit message). */
 async function generatePiDraft(input: { prompt: string; cwd: string; model: string; effort?: string | null }): Promise<string> {
-  const agent = await preparePiAgent();
+  const agent = await resolvePiAgentConfig();
   let text = '';
   let failure: string | undefined;
   const settled = new AbortController();
@@ -42,7 +42,7 @@ async function generatePiDraft(input: { prompt: string; cwd: string; model: stri
 
   const args = [
     ...PI_ISOLATED_FLAGS,
-    '--agent-dir', agent.directory,
+    '--agent-dir', agent.agentDir,
     '--no-session',
     '--no-mcp',
     '--no-tools',
@@ -66,7 +66,6 @@ async function generatePiDraft(input: { prompt: string; cwd: string; model: stri
     return text.trim();
   } finally {
     await rpc.close();
-    await agent.cleanup();
   }
 }
 

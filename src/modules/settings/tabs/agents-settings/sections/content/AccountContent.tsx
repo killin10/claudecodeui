@@ -115,6 +115,23 @@ function SubscriptionOverrideNotice({ override }: SubscriptionOverrideNoticeProp
   );
 }
 
+/** Formats raw provider auth method slugs into human-readable localized labels. */
+function formatAuthMethod(
+  method: string | null | undefined,
+  t: (key: string, options?: { defaultValue?: string }) => string,
+): string | null {
+  if (!method) {
+    return null;
+  }
+  if (method === 'api_key') {
+    return t('agents.authStatus.methods.api_key', { defaultValue: 'API Key' });
+  }
+  if (method === 'oauth') {
+    return t('agents.authStatus.methods.oauth', { defaultValue: 'OAuth' });
+  }
+  return method;
+}
+
 /** Rendered by AgentCategoryContentSection for the "account" category to show sign-in state for one provider. */
 export default function AccountContent({ agent, authStatus, onLogin, projects = [] }: AccountContentProps) {
   const { t } = useTranslation('settings');
@@ -145,9 +162,15 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
                 {authStatus.loading ? (
                   t('agents.authStatus.checkingAuth')
                 ) : authStatus.authenticated ? (
-                  agent === 'opencode' || agent === 'pi' ? authStatus.email || authStatus.method : t('agents.authStatus.loggedInAs', {
-                    email: authStatus.email || t('agents.authStatus.authenticatedUser'),
-                  })
+                  agent === 'opencode' ? (
+                    authStatus.email || authStatus.method
+                  ) : agent === 'pi' ? (
+                    authStatus.email || formatAuthMethod(authStatus.method, t)
+                  ) : (
+                    t('agents.authStatus.loggedInAs', {
+                      email: authStatus.email || t('agents.authStatus.authenticatedUser'),
+                    })
+                  )
                 ) : (
                   authStatus.authenticated === null ? t('agents.authStatus.unknown', 'Unknown') : agent === 'opencode' ? t('opencodeAvailability.noCredentials', 'No credentials detected here; check project availability below.') : t('agents.authStatus.notConnected')
                 )}

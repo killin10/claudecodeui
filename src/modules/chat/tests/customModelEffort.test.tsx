@@ -229,3 +229,20 @@ test('Antigravity model library only offers native model IDs and saves the chose
   fireEvent.click(screen.getByRole('button', { name: 'Add model' }));
   await waitFor(() => assert.deepEqual(created, [{ provider: 'antigravity', input: { id: 'neon', model: 'Daily' } }]));
 });
+
+test('Pi model library omits redundant parenthetical value when label matches value', () => {
+  const { actions } = createActions();
+  const sameLabelEntry = { value: 'anthropic/claude-sonnet-4-5', label: 'anthropic/claude-sonnet-4-5' };
+  const namedEntry = { value: 'openai/gpt-5', label: 'GPT 5' };
+  render(<ModelLibraryPanel initialProvider="pi" providerModelCatalog={{ pi: {
+    OPTIONS: [sameLabelEntry, namedEntry],
+    DEFAULT: sameLabelEntry.value,
+    NATIVE_MODEL_LIBRARY: { available: [sameLabelEntry, namedEntry], saved: [] },
+  } }} actions={actions} />);
+
+  const options = Array.from(screen.getByRole('combobox', { name: 'Model ID' }).querySelectorAll('option'))
+    .map((option) => option.textContent);
+  assert.equal(options.includes('anthropic/claude-sonnet-4-5'), true);
+  assert.equal(options.includes('anthropic/claude-sonnet-4-5 (anthropic/claude-sonnet-4-5)'), false);
+  assert.equal(options.includes('GPT 5 (openai/gpt-5)'), true);
+});

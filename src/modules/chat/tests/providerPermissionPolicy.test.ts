@@ -5,6 +5,7 @@ import {
   resolveEffectivePermissionMode,
   shouldTrackExplicitPermissionChoice,
   supportsLastPermissionModeFallback,
+  usesNativeEffortLevelsOnly,
 } from '@/modules/chat/utils/providerPermissionPolicy';
 
 describe('providerPermissionPolicy', () => {
@@ -106,5 +107,12 @@ describe('providerPermissionPolicy', () => {
         permissionMode: 'plan',
       }),
     ).toBe(false);
+  });
+
+  it('falls back to native-effort-only for Pi and Antigravity before capabilities hydrate', () => {
+    expect(usesNativeEffortLevelsOnly('pi', null)).toBe(true);
+    expect(usesNativeEffortLevelsOnly('antigravity', null)).toBe(true);
+    expect(usesNativeEffortLevelsOnly('claude', null)).toBe(false);
+    expect(usesNativeEffortLevelsOnly('pi', { pi: { nativeEffortLevelsOnly: false } as never })).toBe(false);
   });
 });

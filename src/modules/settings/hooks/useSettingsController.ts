@@ -208,6 +208,15 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     setShowLoginModal(true);
   }, []);
 
+  const handleLoginClose = useCallback(() => {
+    setShowLoginModal(false);
+    // Interactive CLI logins (such as Pi's `/login`) can complete without the
+    // terminal process exiting on its own, so closing the modal refreshes status.
+    if (loginProvider) {
+      void checkProviderAuthStatus(loginProvider);
+    }
+  }, [checkProviderAuthStatus, loginProvider]);
+
   const handleLoginComplete = useCallback((exitCode: number) => {
     if (!loginProvider) {
       return;
@@ -383,7 +392,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     providerAuthStatus,
     openLoginForProvider,
     showLoginModal,
-    setShowLoginModal,
+    handleLoginClose,
     loginProvider,
     handleLoginComplete,
   };

@@ -14,14 +14,14 @@ export function isOpenCodeFormPermissionRequest(
 
 /**
  * Reports whether a provider only exposes native effort levels (no editable
- * per-model custom effort list), falling back to Antigravity until the
+ * per-model custom effort list), falling back to Antigravity and Pi until the
  * capability matrix loads.
  */
 export function usesNativeEffortLevelsOnly(
   provider: LLMProvider,
   capabilities: Partial<Record<LLMProvider, ProviderCapabilities>> | null,
 ): boolean {
-  return capabilities?.[provider]?.nativeEffortLevelsOnly ?? provider === 'antigravity';
+  return capabilities?.[provider]?.nativeEffortLevelsOnly ?? (provider === 'antigravity' || provider === 'pi');
 }
 
 /**

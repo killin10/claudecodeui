@@ -15,7 +15,7 @@ import type {
 } from '@/shared/types.js';
 import { AppError, addUniqueProviderSkillSource, findTopmostGitRoot, probeCliVersion } from '@/shared/utils.js';
 
-import { getPiAgentSourceDir, PI_CHAT_BASE_FLAGS, preparePiAgent } from './pi-environment.js';
+import { getPiAgentSourceDir, PI_CHAT_BASE_FLAGS, resolvePiAgentConfig } from './pi-environment.js';
 import { PiRpc } from './pi-rpc.js';
 
 const INVOCATION_CACHE_TTL_MS = 60_000;
@@ -30,11 +30,19 @@ const PI_BUILTIN_INVOCATIONS: readonly ProviderInvocation[] = [
   },
 ];
 
-/** Merges CloudCLI-supported built-in Pi slash commands (e.g. `/compact`) into discovered `get_commands` invocations. Used by `pi-skills.provider.ts` and Pi unit tests. */
+/**
+ * Merges CloudCLI-supported built-in Pi slash commands (e.g. `/compact`) into discovered
+ * `get_commands` invocations and orders non-skill commands before `/skill:*` invocations
+ * so array order matches `CommandMenu`'s visual `builtin -> skill` grouping.
+ * Used by `pi-skills.provider.ts` and Pi unit tests.
+ */
 export function mergePiBuiltinInvocations(discovered: ProviderInvocation[]): ProviderInvocation[] {
   const seen = new Set(discovered.map((item) => item.name.toLowerCase()));
   const extras = PI_BUILTIN_INVOCATIONS.filter((item) => !seen.has(item.name.toLowerCase()));
-  return [...discovered, ...extras];
+  const combined = [...extras, ...discovered];
+  const commands = combined.filter((item) => item.kind !== 'skill');
+  const skills = combined.filter((item) => item.kind === 'skill');
+  return [...commands, ...skills];
 }
 
 function getGlobalPiSkillsDir(): string {
@@ -43,9 +51,9 @@ function getGlobalPiSkillsDir(): string {
 
 async function probePiInvocations(cwd: string): Promise<ProviderInvocation[]> {
   if (!probeCliVersion('pi').installed) return [];
-  const agent = await preparePiAgent({ includeUserResources: true });
+  const agent = await resolvePiAgentConfig();
   const rpc = new PiRpc(
-    [...PI_CHAT_BASE_FLAGS, '--agent-dir', agent.directory, '--no-session', '--no-mcp', '--no-tools'],
+    [...PI_CHAT_BASE_FLAGS, '--agent-dir', agent.agentDir, '--no-session', '--no-mcp', '--no-tools'],
     cwd,
     process.env,
     () => {},
@@ -68,7 +76,6 @@ async function probePiInvocations(cwd: string): Promise<ProviderInvocation[]> {
     return mergePiBuiltinInvocations([]);
   } finally {
     await rpc.close();
-    await agent.cleanup();
   }
 }
 

@@ -36,6 +36,28 @@ type UseProjectSlashCommandsResult = {
 
 const NO_COMMANDS: SlashCommand[] = [];
 
+// Matches CommandMenu's visual group order so keyboard navigation moves
+// monotonically through rendered groups instead of jumping between sections.
+const COMMAND_MENU_NAMESPACE_ORDER = ['builtin', 'skill', 'project', 'user', 'other'] as const;
+
+const resolveCommandNamespace = (command: SlashCommand): string => {
+  if (command.namespace) {
+    return command.namespace;
+  }
+  if (command.type === 'built-in' || command.type === 'native') {
+    return 'builtin';
+  }
+  return command.type || 'other';
+};
+
+const getNamespaceSortRank = (command: SlashCommand): number => {
+  const namespace = resolveCommandNamespace(command);
+  const rank = COMMAND_MENU_NAMESPACE_ORDER.indexOf(
+    namespace as (typeof COMMAND_MENU_NAMESPACE_ORDER)[number],
+  );
+  return rank >= 0 ? rank : COMMAND_MENU_NAMESPACE_ORDER.length;
+};
+
 const dedupeProviderSkills = (skills: ProviderSkill[]): ProviderSkill[] => {
   const seenCommands = new Set<string>();
 
@@ -175,8 +197,12 @@ export function useProjectSlashCommands(
         ];
 
         if (!cancelled) {
-          // CloudCLI intercepts /btw before provider commands. Show that same precedence in both lists.
-          setCatalog({ provider, commands: allCommands.filter(command => command.name !== '/btw' || appCommands.includes(command)) });
+          // CloudCLI intercepts /btw before provider commands. Show that same precedence in both lists
+          // and stably align command order with CommandMenu's visual namespace groups.
+          const orderedCommands = allCommands
+            .filter((command) => command.name !== '/btw' || appCommands.includes(command))
+            .sort((left, right) => getNamespaceSortRank(left) - getNamespaceSortRank(right));
+          setCatalog({ provider, commands: orderedCommands });
           setIsLoading(false);
         }
       } catch (fetchError) {
