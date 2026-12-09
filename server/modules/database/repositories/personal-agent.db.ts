@@ -21,7 +21,7 @@ const AGENT_TASKS_TABLE_COLUMNS_SQL = `
   deletion INTEGER NOT NULL DEFAULT 0,
   cwd TEXT NOT NULL DEFAULT '',
   provider TEXT NOT NULL DEFAULT 'opencode',
-  permissionMode TEXT NOT NULL DEFAULT 'default',
+  permission_mode TEXT NOT NULL DEFAULT 'default',
   effort TEXT NOT NULL DEFAULT '',
   created_by_run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL
 `;
@@ -522,7 +522,13 @@ function migrateLegacyTriggersAndInteractions(db: Database): void {
     db.exec('ALTER TABLE agent_timeline_entries ADD COLUMN interaction_id TEXT REFERENCES agent_interactions(id) ON DELETE SET NULL');
   }
 
-  if (!hasLegacyTaskEmbeddedColumns(db)) return;
+  if (!hasLegacyTaskEmbeddedColumns(db)) {
+    const taskCols = getColumnNames(db, 'agent_tasks');
+    if (taskCols.includes('permissionMode') && !taskCols.includes('permission_mode')) {
+      db.exec('ALTER TABLE agent_tasks RENAME COLUMN permissionMode TO permission_mode');
+    }
+    return;
+  }
 
   const taskCols = getColumnNames(db, 'agent_tasks');
   const hasTracking = taskCols.includes('trackingCron');
@@ -531,7 +537,11 @@ function migrateLegacyTriggersAndInteractions(db: Database): void {
   const deletionExpr = taskCols.includes('deletion') ? 't.deletion' : '0';
   const cwdExpr = taskCols.includes('cwd') ? 't.cwd' : "''";
   const providerExpr = taskCols.includes('provider') ? 't.provider' : "'opencode'";
-  const permExpr = taskCols.includes('permissionMode') ? 't.permissionMode' : "'default'";
+  const permExpr = taskCols.includes('permission_mode')
+    ? 't.permission_mode'
+    : taskCols.includes('permissionMode')
+      ? 't.permissionMode'
+      : "'default'";
   const effortExpr = taskCols.includes('effort') ? 't.effort' : "''";
   const createdByExpr = taskCols.includes('created_by_run_id')
     ? 'CASE WHEN t.created_by_run_id IS NOT NULL AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = t.created_by_run_id) THEN t.created_by_run_id ELSE NULL END'
@@ -609,7 +619,7 @@ function migrateLegacyTriggersAndInteractions(db: Database): void {
   db.exec(`
     INSERT INTO agent_tasks__new (
       id, owner, title, requirement, criteria, approval, model, revision, status,
-      summary, updated, deletion, cwd, provider, permissionMode, effort, created_by_run_id
+      summary, updated, deletion, cwd, provider, permission_mode, effort, created_by_run_id
     )
     SELECT
       t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model, t.revision, t.status,

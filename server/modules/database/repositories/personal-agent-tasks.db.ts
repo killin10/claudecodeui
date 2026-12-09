@@ -41,7 +41,9 @@ const TIMELINE_RUN_REF_SQL = `COALESCE(
 )`;
 
 /** Shared SQL projection on `agent_tasks t` keeping full backwards-compatible `AgentTask` DTO fields. */
-const AGENT_TASK_PROJECTION_SQL = `t.*,
+const AGENT_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model,
+  t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.provider,
+  t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
   COALESCE((
     SELECT tr.cron FROM agent_triggers tr
     WHERE tr.task_id = t.id AND tr.kind = 'cron' AND tr.enabled = 1
@@ -112,7 +114,7 @@ export const personalAgentTasksDb = {
   }) {
     getConnection()
       .prepare(
-        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort,permissionMode,cwd,created_by_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort,permission_mode,cwd,created_by_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.id,
@@ -352,7 +354,7 @@ export const personalAgentTasksDb = {
   updateTaskExecution(id: string, execution: AgentExecution, updated: number) {
     getConnection()
       .prepare(
-        'UPDATE agent_tasks SET provider=?,model=?,effort=?,permissionMode=?,revision=revision+1,updated=? WHERE id=?',
+        'UPDATE agent_tasks SET provider=?,model=?,effort=?,permission_mode=?,revision=revision+1,updated=? WHERE id=?',
       )
       .run(execution.provider, execution.model, execution.effort, execution.permissionMode, updated, id);
   },

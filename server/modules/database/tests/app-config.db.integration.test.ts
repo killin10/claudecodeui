@@ -853,6 +853,15 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
     assert.ok(!taskCols.includes('nextCheck'));
     assert.ok(!taskCols.includes('question'));
     assert.ok(!taskCols.includes('questionId'));
+    assert.ok(!taskCols.includes('permissionMode'));
+    assert.ok(taskCols.includes('permission_mode'));
+
+    // Also verify in-place column rename path when embedded columns are already gone.
+    db.exec('ALTER TABLE agent_tasks RENAME COLUMN permission_mode TO permissionMode');
+    await initializeDatabase();
+    const renamedCols = (db.pragma('table_info(agent_tasks)') as Array<{ name: string }>).map((c) => c.name);
+    assert.ok(!renamedCols.includes('permissionMode'));
+    assert.ok(renamedCols.includes('permission_mode'));
 
     const triggers = db
       .prepare('SELECT task_id, kind, cron, timezone, enabled, next_fire_at FROM agent_triggers WHERE owner = ?')
