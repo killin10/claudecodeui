@@ -31,6 +31,10 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
     defaultModelId: ANTIGRAVITY_DEFAULT_MODEL_ID,
     effortConfigId: ANTIGRAVITY_EFFORT_CONFIG_ID,
     mapPermissionMode: mapAntigravityPermissionMode,
+    bindTurn: () => mode.startsWith('assistant-') ? {
+      mcpServers: [{ type: 'http', name: 'assistant', url: 'http://127.0.0.1', headers: [{ name: 'Authorization', value: 'Bearer fixture-turn' }] }],
+      promptPrefix: [{ type: 'text', text: 'role instructions\nfresh context' }], request: 'Original user request',
+    } : undefined,
   });
   const sessionId = 'app-id';
   const options = { projectPath: cwd, sessionId };
@@ -42,6 +46,7 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
     userId: 1, setSessionId: (id: string) => { nativeId = id; },
     send: (frame: unknown) => {
       const row = frame as NormalizedMessage;
+      if (row.kind === 'complete') assert.equal(runtime.isBusy(sessionId), false, 'completion releases the next turn');
       frames.push(row);
       if (row.kind === 'text' || row.kind === 'thinking') visibleHistory.push(transcript.get(row.id)?.content);
       if (row.requestId && row.kind === 'permission_request') announce(row.requestId);
@@ -55,6 +60,33 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
   return { cwd, frames, run, usage, transcript, visibleHistory, runtime, sessionId, permission,
     requests: () => readFileSync(path.join(cwd, 'requests'), 'utf8').trim().split('\n') };
 }
+
+test('a bound turn fails before opening a session if the peer cannot install HTTP MCP servers', async t => {
+  const f = fixture(t, 'assistant-no-http');
+  await assert.rejects(f.run(), /session-scoped HTTP tools/);
+  assert.deepEqual(f.requests(), ['initialize']);
+  assert.equal(f.frames.at(-1)?.success, false);
+});
+
+for (const method of ['new', 'resume', 'load']) {
+  test(`assistant session/${method} receives only the trusted MCP binding`, async t => {
+    const f = fixture(t, `assistant-${method}`, method === 'new' ? null : 'native-fixture-id');
+    const done = f.run({ mcpServers: [{ command: 'unexpected' }] });
+    f.runtime.permissions.resolve(await f.permission, { sessionId: f.sessionId, userId: 1, allow: false });
+    await done;
+    assert.deepEqual(f.requests(), ['initialize', `session/${method}`, 'session/prompt']);
+    assert.equal([...f.transcript.values()].find(row => row.role === 'user')?.content, 'Original user request');
+    assert.doesNotMatch(JSON.stringify(f.frames), /fixture-turn|fresh context/);
+  });
+}
+
+test('chat options cannot attach assistant tools to an ordinary session', async t => {
+  const f = fixture(t);
+  const done = f.run({ mcpServers: [{ command: 'unexpected' }] });
+  f.runtime.permissions.resolve(await f.permission, { sessionId: f.sessionId, userId: 1, allow: false });
+  await done;
+  assert.equal(f.frames.at(-1)?.success, true);
+});
 
 for (const allow of [true, false]) {
   test(`one owner-scoped ACP ${allow ? 'approval' : 'denial'} settles the original tool`, { timeout: 10_000 }, async t => {

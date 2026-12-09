@@ -60,6 +60,7 @@ export function findActiveAssistantContext(
   directory: string,
   session: string | null,
   submissionId: string,
+  turnScoped = false,
 ): { owner: number; task: string; capability: string; context: string | null } | null {
   if (!hasAgentSessionsTable()) return null;
   const resolvedDirectory = path.resolve(directory);
@@ -67,19 +68,24 @@ export function findActiveAssistantContext(
     .prepare(
       `SELECT r.owner,
               COALESCE(r.task_id, '') AS task,
-              CASE WHEN r.task_id IS NOT NULL AND r.reporting_mode = 'tools'
+              CASE WHEN @turnScoped = 0 AND r.task_id IS NOT NULL AND r.reporting_mode = 'tools'
                 THEN COALESCE(b.report_token, '') ELSE COALESCE(r.capability, '') END AS capability,
-              CASE WHEN json_extract(r.input, '$.interactive') = 1
+              CASE WHEN @turnScoped = 1 OR json_extract(r.input, '$.interactive') = 1
                 OR json_type(r.input, '$.authorizedSources') = 'array' THEN r.input END AS context
        FROM agent_runs r
        JOIN agent_sessions b ON b.id = r.agent_session_id
-       WHERE COALESCE(NULLIF(b.cwd, ''), b.directory) IN (?, ?)
-         AND b.session_id = ?
-         AND r.submission_id = ?
+       WHERE COALESCE(NULLIF(b.cwd, ''), b.directory) IN (@resolvedDirectory, @directory)
+         AND b.session_id = @session
+         AND r.submission_id = @submissionId
          AND r.state = 'active'
-         AND r.session_id = b.session_id`,
+         AND r.session_id = b.session_id
+         AND (@turnScoped = 0 OR EXISTS (
+           SELECT 1 FROM session_submissions s
+           WHERE s.id = r.submission_id AND s.session_id = r.session_id
+             AND s.user_id = r.owner AND s.state = 'running'
+         ))`,
     )
-    .get(resolvedDirectory, directory, session, submissionId) as
+    .get({ turnScoped: Number(turnScoped), resolvedDirectory, directory, session, submissionId }) as
     | { owner: number; task: string; capability: string; context: string | null }
     | undefined;
   return row ?? null;

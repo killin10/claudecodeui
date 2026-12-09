@@ -1,5 +1,5 @@
 /** Executors with native support for assistant sessions and scoped task tools. */
-export const assistantProviders = { opencode: 'OpenCode', codex: 'Codex' } as const;
+export const assistantProviders = { opencode: 'OpenCode', codex: 'Codex', antigravity: 'Antigravity' } as const;
 export type AgentExecution = { provider: keyof typeof assistantProviders; model: string; effort: string; permissionMode: string };
 
 export type AgentTriggerKind = 'cron' | 'once' | 'deadline' | 'file_watch' | 'heartbeat';

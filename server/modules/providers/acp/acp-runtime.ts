@@ -4,7 +4,7 @@ import type { ContentBlock } from '@agentclientprotocol/sdk';
 
 import { appendFilesInputTag, normalizeAttachmentDescriptors, readBase64ImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
-import type { AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
+import type { AcpTurnBinding, AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
 
 import { AcpClient } from './acp-client.js';
@@ -17,12 +17,14 @@ type ActiveTurn = {
   nativeId: string | null;
   cancelled: boolean;
   prompt?: Promise<unknown>;
+  input: AcpTurnBinding;
 };
 
 /** Configuration supplied by a concrete ACP provider adapter when constructing `AcpRuntime`. */
 type AcpRuntimeOptions = {
   provider: LLMProvider;
-  launch: (permissionMode?: string) => { executable: string; args: string[] };
+  launch: (permissionMode?: string, bound?: boolean) => { executable: string; args: string[] };
+  bindTurn?: (cwd: string, sessionId: string) => AcpTurnBinding | undefined;
   save: (message: NormalizedMessage) => void;
   saveUsage?: (sessionId: string, used: number, total: number) => void;
   askSideQuestion?: IProviderRuntime['askSideQuestion'];
@@ -50,7 +52,8 @@ export class AcpRuntime implements IProviderRuntime {
   private forking = new Set<string>();
   private active = new Map<string, ActiveTurn>();
   private readonly provider: LLMProvider;
-  private readonly launch: (permissionMode?: string) => { executable: string; args: string[] };
+  private readonly launch: AcpRuntimeOptions['launch'];
+  private readonly bindTurn?: AcpRuntimeOptions['bindTurn'];
   private readonly save: (message: NormalizedMessage) => void;
   private readonly saveUsage?: (sessionId: string, used: number, total: number) => void;
   readonly askSideQuestion?: IProviderRuntime['askSideQuestion'];
@@ -62,6 +65,7 @@ export class AcpRuntime implements IProviderRuntime {
   constructor(options: AcpRuntimeOptions) {
     this.provider = options.provider;
     this.launch = options.launch;
+    this.bindTurn = options.bindTurn;
     this.save = options.save;
     this.saveUsage = options.saveUsage;
     this.askSideQuestion = options.askSideQuestion;
@@ -107,20 +111,20 @@ export class AcpRuntime implements IProviderRuntime {
     if (this.active.has(sessionId)) throw new Error('This ACP session already has a turn in progress.');
     const transcript = new AcpTranscript(this.provider, sessionId, message => writer.send(message), this.save);
     let turn: ActiveTurn | undefined;
+    let exitCode = 0;
     try {
       validateChatOptions(command, options, writer);
-      turn = this.start(sessionId, options.projectPath, writer, transcript, options.permissionMode);
+      turn = this.start(sessionId, command, options.projectPath, writer, transcript, options.permissionMode);
       await this.beforeNativeAccess?.(sessionId);
-      await this.prompt(turn, sessionId, command, options, transcript, writer, context);
+      await this.prompt(turn, sessionId, options, transcript, writer, context);
       if (turn.cancelled) return;
       transcript.flush();
-      writer.send(createCompleteMessage({ ...base, exitCode: 0 }));
     } catch (error) {
       if (turn?.cancelled) return;
+      exitCode = 1;
       transcript.flush();
       const content = errorMessage(error);
       writer.send(createNormalizedMessage({ ...base, kind: 'error', content }));
-      writer.send(createCompleteMessage({ ...base, exitCode: 1 }));
       throw error;
     } finally {
       transcript.close();
@@ -130,18 +134,29 @@ export class AcpRuntime implements IProviderRuntime {
         liveAcpClients.delete(turn.client);
         this.active.delete(sessionId);
       }
+      // A client can start the next turn as soon as it sees complete.
+      if (!turn?.cancelled) writer.send(createCompleteMessage({ ...base, exitCode }));
     }
   }
 
-  private async prompt(turn: ActiveTurn, sessionId: string, command: string, options: AnyRecord, transcript: AcpTranscript,
+  private async openSession(turn: ActiveTurn, sessionId: string,
     writer: ProviderRuntimeWriter, context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId'>) {
     const { agentCapabilities } = await turn.client.initialize();
-    const nativeId = await turn.client.open(context.resolveProviderSessionId(sessionId), agentCapabilities);
+    if (turn.input.mcpServers.length && !agentCapabilities?.mcpCapabilities?.http) {
+      throw new Error('This ACP agent does not support session-scoped HTTP tools.');
+    }
+    const nativeId = await turn.client.open(context.resolveProviderSessionId(sessionId), agentCapabilities, turn.input.mcpServers);
     writer.setSessionId?.(nativeId);
     if (context.resolveProviderSessionId(sessionId) !== nativeId) throw new Error('Could not save the native ACP session id.');
-    if (turn.cancelled) return;
     // Enable live projection only after load (and all of its historical updates) has completed.
     turn.nativeId = nativeId;
+    return { nativeId, acceptsImages: agentCapabilities?.promptCapabilities?.image };
+  }
+
+  private async prompt(turn: ActiveTurn, sessionId: string, options: AnyRecord, transcript: AcpTranscript,
+    writer: ProviderRuntimeWriter, context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId'>) {
+    const { nativeId, acceptsImages } = await this.openSession(turn, sessionId, writer, context);
+    if (turn.cancelled) return;
     transcript.model = await turn.client.configure(nativeId, {
       model: options.model,
       defaultModelId: this.defaultModelId,
@@ -151,35 +166,23 @@ export class AcpRuntime implements IProviderRuntime {
       effortConfigId: this.effortConfigId,
     });
     if (turn.cancelled) return;
-    const images = normalizeAttachmentDescriptors(options.images);
-    const files = normalizeAttachmentDescriptors(options.files);
-    if (images.length && !agentCapabilities?.promptCapabilities?.image) {
-      throw new Error('This ACP agent does not accept images.');
-    }
-    const text = appendFilesInputTag(command, files);
-    const encodedImages = await readBase64ImageAttachments(images, options.projectPath);
-    if (encodedImages.length !== images.length) throw new Error('One or more attached images could not be read.');
-    const input: ContentBlock[] = [
-      { type: 'text', text },
-      ...encodedImages.map((image): ContentBlock => ({
-        type: 'image',
-        mimeType: image.mediaType,
-        data: image.data,
-      })),
-    ];
+    const { request, promptPrefix } = turn.input;
+    const { images, files, input } = await prepareUserInput(request, options, acceptsImages);
     if (turn.cancelled) return;
-    transcript.user(command, images, files);
-    const prompt = turn.client.prompt(nativeId, input);
+    transcript.user(request, images, files);
+    const prompt = turn.client.prompt(nativeId, [...promptPrefix, ...input]);
     turn.prompt = prompt;
     const { stopReason } = await prompt;
     if (stopReason !== 'end_turn' && !turn.cancelled) throw new Error(`ACP turn stopped: ${stopReason}`);
   }
 
-  private start(sessionId: string, cwd: string, writer: ProviderRuntimeWriter, transcript: AcpTranscript, permissionMode?: string) {
+  private start(sessionId: string, command: string, cwd: string, writer: ProviderRuntimeWriter, transcript: AcpTranscript, permissionMode?: string) {
     const approvals = new AcpPermissions(this.provider, sessionId, writer);
-    const { executable, args } = this.launch(permissionMode);
+    const binding = this.bindTurn?.(cwd, sessionId);
+    const { executable, args } = this.launch(permissionMode, Boolean(binding));
     const turn: ActiveTurn = {
       nativeId: null, cancelled: false, approvals,
+      input: binding ?? { request: command, mcpServers: [], promptPrefix: [] },
       client: new AcpClient(executable, args, cwd, {
         update: ({ sessionId: native, update }) => {
           if (turn.cancelled || native !== turn.nativeId) return;
@@ -223,4 +226,17 @@ export class AcpRuntime implements IProviderRuntime {
     }
     return true;
   }
+}
+
+async function prepareUserInput(request: string, options: AnyRecord, acceptsImages?: boolean) {
+  const images = normalizeAttachmentDescriptors(options.images);
+  const files = normalizeAttachmentDescriptors(options.files);
+  if (images.length && !acceptsImages) throw new Error('This ACP agent does not accept images.');
+  const encoded = await readBase64ImageAttachments(images, options.projectPath);
+  if (encoded.length !== images.length) throw new Error('One or more attached images could not be read.');
+  const input: ContentBlock[] = [
+    { type: 'text', text: appendFilesInputTag(request, files) },
+    ...encoded.map((image): ContentBlock => ({ type: 'image', mimeType: image.mediaType, data: image.data })),
+  ];
+  return { images, files, input };
 }

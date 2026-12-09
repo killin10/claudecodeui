@@ -55,10 +55,12 @@ export function findAgy() {
 }
 
 /** Resolves the `agy acp` executable and approval flags. Used by Antigravity runtime and terminal adapters. */
-export function launch(permissionMode?: string) {
+export function launch(permissionMode?: string, bound = false) {
   const executable = findAgy();
   if (!executable) throw new Error('Antigravity CLI (agy) was not found on the CloudCLI server PATH.');
-  return { executable, args: ['acp', ...antigravityApprovalArgs(permissionMode)] };
+  // The ACP open request carries an Authorization header. Keep it out of the CLI's diagnostic log.
+  const sessionArgs = bound ? ['--process-per-session', '--log-file', os.devNull] : [];
+  return { executable, args: ['acp', ...sessionArgs, ...antigravityApprovalArgs(permissionMode)] };
 }
 
 /** Permanently deletes one Antigravity native conversation by UUID. Used by Antigravity adapters and cleanup helpers. */

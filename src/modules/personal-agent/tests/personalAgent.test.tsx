@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { useContext, useEffect } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { beforeEach, describe, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { AssistantPage } from '@/modules/personal-agent/AssistantPage';
@@ -46,6 +46,7 @@ vi.mock('@/shared/hooks/useProviderCapabilities', () => ({
   useProviderCapabilities: () => ({
     codex: { provider: 'codex', permissionModes: ['default', 'bypassPermissions'], defaultPermissionMode: 'bypassPermissions' },
     opencode: { provider: 'opencode', permissionModes: ['default', 'plan'], defaultPermissionMode: 'plan' },
+    antigravity: { provider: 'antigravity', permissionModes: ['default', 'plan'], defaultPermissionMode: 'default' },
   }),
 }));
 
@@ -259,6 +260,28 @@ describe('personal-agent UI', () => {
     assert.equal(firstPayload.provider, 'opencode');
     assert.equal(firstPayload.permissionMode, 'plan');
     assert.equal(secondPayload.requestId, firstPayload.requestId);
+  });
+
+  it('selects an Antigravity model and permission mode only when the settings are saved', async () => {
+    const initial = { provider: 'opencode', model: '', effort: '', permissionMode: 'default', instructions: '', profile: '', memory: '' };
+    const saved = { ...initial, provider: 'antigravity', model: 'agy-test', permissionMode: 'plan' };
+    personalAgentApi.settings.mockResolvedValue(Response.json(initial));
+    personalAgentApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
+    personalAgentApi.models.mockImplementation(async (provider: string) => Response.json({
+      DEFAULT: 'acp-default', OPTIONS: provider === 'antigravity' ? [{ value: 'agy-test', label: 'AGY test' }] : [],
+    }));
+    personalAgentApi.saveSettings.mockResolvedValue(Response.json(saved));
+    const view = render(<AssistantSettings />);
+    const executor = await view.findByLabelText('executor');
+    assert.equal((executor as HTMLSelectElement).value, 'opencode');
+    fireEvent.change(executor, { target: { value: 'antigravity' } });
+    await view.findByRole('option', { name: 'AGY test' });
+    fireEvent.change(view.getByLabelText('model'), { target: { value: 'agy-test' } });
+    fireEvent.change(view.getByLabelText('chat:codex.permissionMode'), { target: { value: 'plan' } });
+    assert.equal(personalAgentApi.saveSettings.mock.calls.length, 0);
+    fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
+    await waitFor(() => assert.equal(personalAgentApi.saveSettings.mock.calls.length, 1));
+    expect(personalAgentApi.saveSettings.mock.calls[0][0]).toMatchObject(saved);
   });
 
   it('useAssistantSession preserves initialTitle in execution override', async () => {

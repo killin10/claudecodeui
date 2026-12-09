@@ -116,11 +116,12 @@ export async function callAssistantMcp(
  * the current `dispatchIdentity` AsyncLocalStorage context. Throws HTTP 403
  * `ASSISTANT_SESSION_LOCKED` if an assistant-managed workspace/session is invoked
  * outside an active dispatched run.
- * Used by OpenCode/Codex assistant runtimes and Personal Agent tests.
+ * AGY requests turn-scoped credentials and the full structured input for its ACP session.
+ * Other assistant hosts retain the background reporting token used by their detached clients.
  */
-export function resolveActiveAssistantContext(directory: string, session: string | null) {
+export function resolveActiveAssistantContext(directory: string, session: string | null, turnScoped = false) {
   if (!assistantWorkspace(directory) && !assistantSession(session)) return null;
-  const context = findActiveAssistantContext(directory, session, dispatchIdentity.getStore() ?? '');
+  const context = findActiveAssistantContext(directory, session, dispatchIdentity.getStore() ?? '', turnScoped);
   if (!context) {
     throw new AppError('Open this conversation from Assistant.', {
       statusCode: 403,

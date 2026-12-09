@@ -65,14 +65,14 @@ export class AcpClient {
     return result;
   }
 
-  newSession() {
-    return this.connection.agent.request('session/new', { cwd: this.cwd, mcpServers: [] }, this.deadline(60_000));
+  newSession(mcpServers: NewSessionRequest['mcpServers'] = []) {
+    return this.connection.agent.request('session/new', { cwd: this.cwd, mcpServers }, this.deadline(60_000));
   }
 
-  async open(nativeId: string | null, capabilities?: AgentCapabilities | null) {
-    const params: NewSessionRequest = { cwd: this.cwd, mcpServers: [] };
+  async open(nativeId: string | null, capabilities?: AgentCapabilities | null, mcpServers: NewSessionRequest['mcpServers'] = []) {
+    const params: NewSessionRequest = { cwd: this.cwd, mcpServers };
     if (nativeId === null) {
-      const { sessionId, configOptions } = await this.newSession();
+      const { sessionId, configOptions } = await this.newSession(mcpServers);
       this.openedModel = this.readModel(configOptions);
       if (typeof sessionId !== 'string' || !sessionId.trim()) throw new Error('ACP session/new returned no session id.');
       return sessionId;

@@ -13,14 +13,23 @@ const finish = stopReason => send({ id: promptId, result: { stopReason } });
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, result, params } = JSON.parse(line);
   if (method) appendFileSync('requests', `${method}\n`);
+  if (['session/new', 'session/resume', 'session/load'].includes(method)) {
+    const [server] = params.mcpServers;
+    if (mode.startsWith('assistant-')) {
+      if (server?.headers[0]?.value !== 'Bearer fixture-turn') throw new Error('Missing current credential');
+    } else if (server) throw new Error('Ordinary chat received an MCP server');
+  }
   switch (method) {
     case 'initialize':
-      send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true }, loadSession: mode === 'load' } } });
+      send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true },
+        mcpCapabilities: { http: mode !== 'assistant-no-http' }, sessionCapabilities: mode === 'assistant-resume' ? { resume: {} } : {},
+        loadSession: mode === 'load' || mode === 'assistant-load' } } });
       break;
     case 'session/new':
       send({ id, result: { sessionId, configOptions: [{ id: 'model', name: 'Model', type: 'select',
         currentValue: 'fixture-default', options: [{ value: 'fixture-default', name: 'Default' }] }] } });
       break;
+    case 'session/resume':
     case 'session/load':
       if (params.sessionId !== sessionId) throw new Error('Incorrect resume id');
       chunk('old history');
@@ -35,6 +44,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: {} });
       break;
     case 'session/prompt':
+      if (mode.startsWith('assistant-')) {
+        const text = params.prompt.map(block => block.text).join('\n');
+        if (!text.includes('role instructions') || !text.includes('fresh context') || text.includes('fixture-turn')) {
+          throw new Error('Incorrect assistant prompt');
+        }
+      }
       if (mode === 'attachments') {
         const [text, image] = params.prompt;
         if (!text.text.includes('/note.txt') || image.type !== 'image' || image.mimeType !== 'image/png'

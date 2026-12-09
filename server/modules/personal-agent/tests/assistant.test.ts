@@ -371,6 +371,60 @@ test('task questions survive supplements, validate references, and deliver a tex
   ]);
 });
 
+test('Antigravity tasks sharing a directory receive separate turn capabilities, revoked on recovery and completion', async () => {
+  const { randomBytes } = await import('node:crypto');
+  const { sessionControlDb } = await import('@/modules/database/index.js');
+  const { resolveActiveAssistantContext } = await import('@/modules/providers/index.js');
+  const { sessionControlService } = await import('@/modules/session-control/index.js');
+  const { handleAssistantMcpJsonRpc } = await import('../agent-mcp.js');
+  const db = getConnection();
+  function start(name: string) {
+    const selection = { ...execution('acp-default'), provider: 'antigravity' as const };
+    const task = agentService.create(1, selection, {
+      title: name, requirement: name, criteria: 'Reply', requiresApproval: false,
+    });
+    const [run] = agentService.detail(1, task.id).runs;
+    const session = `app-${task.id}`;
+    sessionsDb.createAppSession(session, selection.provider, root);
+    sessionsDb.assignOwner(session, 1);
+    const { submissionId } = sessionControlService.enqueue(1, session, name);
+    sessionControlDb.transition(submissionId, ['queued'], 'running');
+    const capability = randomBytes(32).toString('hex');
+    db.prepare(`UPDATE agent_sessions SET session_id=?, cwd=? WHERE task_id=?`).run(session, root, task.id);
+    db.prepare(`UPDATE agent_runs SET session_id=?, submission_id=?, capability=?, state='active', reporting_mode='tools' WHERE id=?`)
+      .run(session, submissionId, capability, run.id);
+    db.prepare(`UPDATE agent_tasks SET status='running' WHERE id=?`).run(task.id);
+    return { session, submissionId, task, capability };
+  }
+  const first = start('first credential');
+  const second = start('second credential');
+  const bind = (submission: string, session: string) =>
+    dispatchIdentity.run(submission, () => resolveActiveAssistantContext(root, session, true));
+  const list = (token: string) => handleAssistantMcpJsonRpc(token, { id: 1, method: 'tools/list' });
+  assert.throws(() => bind(first.submissionId, second.session));
+  for (const turn of [first, second]) {
+    const bound = bind(turn.submissionId, turn.session);
+    assert.equal(bound?.task, turn.task.id);
+    assert.equal(bound.capability, turn.capability);
+    assert.equal(JSON.parse(bound.context!).task.id, turn.task.id);
+    const tools = (await list(bound.capability)).payload?.result?.tools as Array<{ name: string }>;
+    assert.deepEqual(tools.map(tool => tool.name), ['notify_user', 'ask_user', 'deliver_result']);
+  }
+  sessionControlDb.transition(first.submissionId, ['running'], 'interrupted');
+  resumeAssistantRun(first.session, 'Continue without repeating finished work.');
+  assert.equal((await list(first.capability)).status, 401);
+  assert.throws(() => bind(first.submissionId, first.session));
+  const [replacement] = sessionControlDb.queued().filter(row => row.sessionId === first.session);
+  assert.throws(() => bind(replacement.submissionId, first.session));
+  sessionControlDb.transition(replacement.submissionId, ['queued'], 'running');
+  const resumed = bind(replacement.submissionId, first.session)!;
+  assert.notEqual(resumed.capability, first.capability);
+  assert.equal(JSON.parse(resumed.context!).restartInstruction, replacement.content);
+  assert.equal((await list(second.capability)).status, 200);
+  sessionControlDb.transition(replacement.submissionId, ['running'], 'succeeded');
+  assert.equal((await list(resumed.capability)).status, 401);
+});
+
 test('a bound task can report after its submission ends and retry a delivered occurrence', async () => {
   const { default: express } = await import('express');
   const { randomBytes } = await import('node:crypto');

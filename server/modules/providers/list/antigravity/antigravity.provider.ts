@@ -21,6 +21,7 @@ import { antigravityTerminalOpen, prepareAntigravityTerminal, recoverAntigravity
 import { AntigravitySkillsProvider } from './antigravity-skills.provider.js';
 import { AntigravityMcpProvider } from './antigravity-mcp.provider.js';
 import { fetchAntigravityPlanUsage } from './antigravity-plan-usage.provider.js';
+import { bindAntigravityAssistantTurn } from './antigravity-assistant.provider.js';
 
 const run = promisify(execFile);
 
@@ -220,6 +221,7 @@ const finishAntigravityTerminalHistory = async (sessionId: string): Promise<void
 const runtime = new AcpRuntime({
   provider: 'antigravity',
   launch,
+  bindTurn: bindAntigravityAssistantTurn,
   save: sessionMessagesDb.save,
   saveUsage: sessionExtensionsDb.saveUsage,
   askSideQuestion,
@@ -237,7 +239,7 @@ export async function openAntigravityTerminal(sessionId: string, cwd: string, ow
   return { ...handoff, executable };
 }
 
-/** Registered only as an ordinary Chat provider. Cached credentials are used by agy itself. */
+/** Ordinary Chat and assistant sessions share ACP; only a bound assistant dispatch receives task tools. */
 export const antigravityProvider: IProvider = {
   id: 'antigravity',
   runtime,

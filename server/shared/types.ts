@@ -1,6 +1,16 @@
 import type { IncomingMessage } from 'node:http';
 import type { Readable } from 'node:stream';
 
+import type { ContentBlock, McpServer } from '@agentclientprotocol/sdk';
+
+//----------------- ACP TURN CONTEXT ------------
+/** Per-dispatch data supplied by a trusted provider adapter: session tools, model-only input, and the user text to persist. */
+export type AcpTurnBinding = {
+  mcpServers: McpServer[];
+  promptPrefix: ContentBlock[];
+  request: string;
+};
+
 //----------------- HTTP RESPONSE SHAPES ------------
 /**
  * Canonical success envelope used by backend APIs that return a structured payload.
