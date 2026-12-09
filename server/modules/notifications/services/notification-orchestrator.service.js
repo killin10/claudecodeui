@@ -11,9 +11,12 @@ const KIND_TO_PREF_KEY = {
 };
 
 const PROVIDER_LABELS = {
+  antigravity: 'Antigravity',
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',
+  opencode: 'OpenCode',
+  pi: 'Pi',
   system: 'System'
 };
 

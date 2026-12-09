@@ -123,3 +123,12 @@ test('an Antigravity reply shows its provider beside the matching logo, includin
   expect(view.getByRole('img', { name: 'Antigravity' })).toBeTruthy();
   expect(view.queryByText('Claude')).toBeNull();
 });
+
+test('a Pi reply shows "Pi" beside the official Pi SVG logo', () => {
+  const [reply] = normalizedToChatMessages([normalized({ provider: 'pi' })]);
+  const view = renderMessage(reply, 'pi');
+  expect(view.getByText('Pi')).toBeTruthy();
+  expect(view.queryByText('pi')).toBeNull();
+  const logo = view.getByRole('img', { name: 'Pi' });
+  expect(logo.tagName.toLowerCase()).toBe('svg');
+});

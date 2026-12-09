@@ -2,7 +2,7 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'reac
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
-import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { DEFAULT_EFFORT_VALUE, PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
@@ -517,7 +517,9 @@ function ChatInterface({
   const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
 
   const selectedProviderLabel =
-    t(`messageTypes.${provider}`, { defaultValue: provider });
+    t(`messageTypes.${provider}`, {
+      defaultValue: PROVIDER_DISPLAY_NAMES[provider as LLMProvider] ?? provider,
+    });
 
   const quoteIntoComposer = useCallback((transform: (current: string) => string) => {
     setInput(transform);

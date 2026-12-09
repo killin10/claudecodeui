@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
 
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,Project } from '@/shared/types';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
 import { ToolRenderer, ToolErrorDisplay, SubagentPanel, WorkflowPanel, shouldHideToolResult } from '@/modules/chat/tools';
@@ -320,7 +321,9 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                   : message.type === 'tool'
                     ? t('messageTypes.tool')
                     : message.hostEvent && !provider ? (message.hostEvent.authorLabel ?? '')
-                    : t(`messageTypes.${provider || 'claude'}`, { defaultValue: provider })}
+                    : t(`messageTypes.${provider || 'claude'}`, {
+                      defaultValue: PROVIDER_DISPLAY_NAMES[(provider || 'claude') as LLMProvider] ?? provider,
+                    })}
               </div>
             </div>
           )}

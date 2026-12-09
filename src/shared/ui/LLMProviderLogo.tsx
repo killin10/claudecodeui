@@ -4,6 +4,7 @@ import ClaudeLogo from '@/shared/ui/ClaudeLogo';
 import CodexLogo from '@/shared/ui/CodexLogo';
 import CursorLogo from '@/shared/ui/CursorLogo';
 import OpenCodeLogo from '@/shared/ui/OpenCodeLogo';
+import PiLogo from '@/shared/ui/PiLogo';
 
 type LLMProviderLogoProps = {
   provider?: LLMProvider | string | null;
@@ -23,7 +24,7 @@ export function LLMProviderLogo({
     return <img src={antigravityLogo} alt="Antigravity" className={className} />;
   }
   if (provider === 'pi') {
-    return <span aria-label="Pi" className={className}>π</span>;
+    return <PiLogo className={className} />;
   }
 
   if (provider === 'codex') {

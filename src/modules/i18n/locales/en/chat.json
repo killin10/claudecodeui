@@ -15,6 +15,7 @@
   },
   "messageTypes": {
     "antigravity": "Antigravity",
+    "pi": "Pi",
     "user": "U",
     "error": "Error",
     "tool": "Tool",
