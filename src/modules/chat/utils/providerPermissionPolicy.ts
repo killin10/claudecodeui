@@ -61,7 +61,7 @@ export function shouldTrackExplicitPermissionChoice(
   provider: LLMProvider,
   hasComposerSession: boolean,
 ): boolean {
-  return provider === 'codex' || provider === 'opencode' || ((provider === 'antigravity' || provider === 'pi') && !hasComposerSession);
+  return provider === 'codex' || provider === 'opencode' || provider === 'pi' || (provider === 'antigravity' && !hasComposerSession);
 }
 
 /**
@@ -92,7 +92,7 @@ export function isPermissionModeExplicit(input: {
     configuredMode,
     permissionMode,
   } = input;
-  if (provider === 'codex') {
+  if (provider === 'codex' || provider === 'pi') {
     return hasExplicitScopeChoice;
   }
   if (provider === 'opencode') {

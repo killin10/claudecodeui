@@ -44,6 +44,13 @@ const providerCards = [
     iconContainerClassName: 'bg-muted',
     loginButtonClassName: 'bg-blue-600 hover:bg-blue-700',
   },
+  {
+    provider: 'pi' as const,
+    title: 'Pi Coding Agent',
+    connectedClassName: 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800',
+    iconContainerClassName: 'bg-emerald-100 dark:bg-emerald-900/30',
+    loginButtonClassName: 'bg-emerald-600 hover:bg-emerald-700',
+  },
 ];
 
 /** Rendered by Onboarding as its second step, listing every CLI provider the user can log into. */

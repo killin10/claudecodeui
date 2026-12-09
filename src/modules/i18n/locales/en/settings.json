@@ -25,6 +25,17 @@
       "plan": "Start in read-only planning mode to inspect and propose a plan before making changes."
     }
   },
+  "piPermissions": {
+    "title": "Saved Always-Allow Rules",
+    "description": "Tool rules persisted when you choose \"Always allow\" in Pi chats (stored in ~/.cloudcli/pi-approvals.json).",
+    "placeholder": "e.g., Bash(npm test:*), Edit, Write",
+    "add": "Add",
+    "loading": "Loading saved rules...",
+    "empty": "No saved always-allow rules yet.",
+    "loadFailed": "Could not load saved Pi approval rules.",
+    "saveFailed": "Could not update saved Pi approval rules.",
+    "removeAria": "Remove rule {{rule}}"
+  },
   "opencodePermissions": {
     "updateSaved": "Update approval",
     "revoke": "Revoke approval",

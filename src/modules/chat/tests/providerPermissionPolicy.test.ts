@@ -62,9 +62,30 @@ describe('providerPermissionPolicy', () => {
 
   it('tracks explicit permission flags according to provider rules', () => {
     expect(shouldTrackExplicitPermissionChoice('codex', true)).toBe(true);
+    expect(shouldTrackExplicitPermissionChoice('pi', true)).toBe(true);
     expect(shouldTrackExplicitPermissionChoice('opencode', true)).toBe(true);
     expect(shouldTrackExplicitPermissionChoice('antigravity', false)).toBe(true);
     expect(shouldTrackExplicitPermissionChoice('antigravity', true)).toBe(false);
+    expect(
+      isPermissionModeExplicit({
+        provider: 'pi',
+        hasExplicitScopeChoice: true,
+        hasComposerSession: true,
+        hasProjectPermissionMode: false,
+        configuredMode: 'default',
+        permissionMode: 'plan',
+      }),
+    ).toBe(true);
+    expect(
+      isPermissionModeExplicit({
+        provider: 'pi',
+        hasExplicitScopeChoice: false,
+        hasComposerSession: true,
+        hasProjectPermissionMode: false,
+        configuredMode: 'default',
+        permissionMode: 'plan',
+      }),
+    ).toBe(false);
     expect(
       isPermissionModeExplicit({
         provider: 'opencode',

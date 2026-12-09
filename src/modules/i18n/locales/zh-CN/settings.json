@@ -25,6 +25,17 @@
       "plan": "以只读计划模式启动，先分析代码并给出方案，不执行修改。"
     }
   },
+  "piPermissions": {
+    "title": "已保存的始终允许规则",
+    "description": "在 Pi 对话中选择“始终允许”后持久化的工具授权规则（存储在 ~/.cloudcli/pi-approvals.json）。",
+    "placeholder": "例如：Bash(npm test:*)、Edit、Write",
+    "add": "添加",
+    "loading": "正在加载已保存规则...",
+    "empty": "暂无已保存的始终允许规则。",
+    "loadFailed": "无法加载 Pi 审批规则。",
+    "saveFailed": "无法更新 Pi 审批规则。",
+    "removeAria": "删除规则 {{rule}}"
+  },
   "opencodePermissions": {
     "updateSaved": "修改授权",
     "revoke": "撤销授权",

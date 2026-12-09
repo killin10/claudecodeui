@@ -20,6 +20,7 @@ type PendingSteerEntry = {
 type PiTurnCallbacks = {
   save?: (message: NormalizedMessage) => void;
   approvedRules?: Set<string>;
+  unattended?: boolean;
   onRememberRule?: (rule: string) => void | Promise<void>;
   onLiveUsage?: (sessionId: string, used: number, total: number) => void;
   onPlanApproved?: () => void;
@@ -48,6 +49,7 @@ export class PiTurn {
   private initialUserMessageSeen = false;
   private readonly closed = new AbortController();
   private readonly approvedRules: Set<string>;
+  private readonly unattended: boolean;
   private readonly onRememberRule?: (rule: string) => void | Promise<void>;
   private readonly onLiveUsage?: (sessionId: string, used: number, total: number) => void;
   private readonly onPlanApproved?: () => void;
@@ -71,6 +73,7 @@ export class PiTurn {
     );
     this.permissions = new TurnPermissionGate('pi', sessionId, writer);
     this.approvedRules = callbacks.approvedRules ?? new Set();
+    this.unattended = Boolean(callbacks.unattended);
     this.onRememberRule = callbacks.onRememberRule;
     this.onLiveUsage = callbacks.onLiveUsage;
     this.onPlanApproved = callbacks.onPlanApproved;
@@ -287,6 +290,10 @@ export class PiTurn {
         this.rpc?.send({ type: 'extension_ui_response', id: event.id, confirmed: true });
         return;
       }
+      if (this.unattended) {
+        this.rpc?.send({ type: 'extension_ui_response', id: event.id, confirmed: false });
+        return;
+      }
       const normalized = normalizePiToolStart(toolName, input);
       const { rule, pattern } = buildPiPermissionRule(toolName, input);
       this.permissions.open(
@@ -321,6 +328,10 @@ export class PiTurn {
     }
 
     if (event.method === 'confirm' && event.title === 'CloudCLI exit plan mode') {
+      if (this.unattended) {
+        this.rpc?.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
+        return;
+      }
       const payload = JSON.parse(String(event.message || '{}')) as { plan?: string };
       this.permissions.open(
         {
@@ -345,6 +356,10 @@ export class PiTurn {
     }
 
     if (event.method === 'input' && event.title === 'CloudCLI ask user question') {
+      if (this.unattended) {
+        this.rpc?.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
+        return;
+      }
       const payload = JSON.parse(String(event.placeholder || '{}')) as { questions?: unknown[] };
       this.permissions.open(
         {
@@ -367,6 +382,10 @@ export class PiTurn {
     }
 
     if (event.method === 'select' || event.method === 'input' || event.method === 'editor' || event.method === 'confirm') {
+      if (this.unattended) {
+        this.rpc?.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
+        return;
+      }
       this.openGenericExtensionQuestion(event);
     }
   }

@@ -129,14 +129,34 @@ export const piApprovalStore = {
     return [...(data.users[String(userId)] ?? [])];
   },
 
-  async addRule(userId: string | number | null | undefined, rule: string, filePath = getApprovalsFilePath()): Promise<void> {
-    if (userId == null || !rule.trim()) return;
+  async addRule(userId: string | number | null | undefined, rule: string, filePath = getApprovalsFilePath()): Promise<string[]> {
+    const trimmed = rule.trim();
+    if (userId == null || !trimmed) return this.listRules(userId, filePath);
     const key = String(userId);
     const data = await readApprovalsFile(filePath);
     const existing = new Set(data.users[key] ?? []);
-    if (existing.has(rule)) return;
-    existing.add(rule);
-    data.users[key] = Array.from(existing).sort();
-    await writeApprovalsFile(filePath, data);
+    if (!existing.has(trimmed)) {
+      existing.add(trimmed);
+      data.users[key] = Array.from(existing).sort();
+      await writeApprovalsFile(filePath, data);
+    }
+    return [...(data.users[key] ?? [])];
+  },
+
+  async removeRule(userId: string | number | null | undefined, rule: string, filePath = getApprovalsFilePath()): Promise<string[]> {
+    const trimmed = rule.trim();
+    if (userId == null || !trimmed) return this.listRules(userId, filePath);
+    const key = String(userId);
+    const data = await readApprovalsFile(filePath);
+    const next = (data.users[key] ?? []).filter((entry) => entry !== trimmed);
+    if (next.length !== (data.users[key] ?? []).length) {
+      if (next.length === 0) {
+        delete data.users[key];
+      } else {
+        data.users[key] = next;
+      }
+      await writeApprovalsFile(filePath, data);
+    }
+    return next;
   },
 };

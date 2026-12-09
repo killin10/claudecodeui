@@ -29,6 +29,7 @@ const CATALOG_CACHE_TTL_MS = 60_000;
 type CatalogResult = {
   DEFAULT: string;
   OPTIONS: ProviderModelOption[];
+  contextWindows: Record<string, number>;
 };
 
 let cachedCatalog: {
@@ -61,8 +62,9 @@ export function formatPiEffortArgs(effort: string | null | undefined): string[] 
 
 async function probeSupportedModels(): Promise<CatalogResult> {
   const options: ProviderModelOption[] = [DEFAULT_MODEL_OPTION];
+  const contextWindows: Record<string, number> = {};
   if (!probeCliVersion('pi').installed) {
-    return { DEFAULT: PI_DEFAULT_MODEL, OPTIONS: options };
+    return { DEFAULT: PI_DEFAULT_MODEL, OPTIONS: options, contextWindows };
   }
   const agent = await preparePiAgent();
   const rpc = new PiRpc(
@@ -78,16 +80,49 @@ async function probeSupportedModels(): Promise<CatalogResult> {
         throw new Error('Invalid Pi model catalog.');
       }
       const value = `${model.provider}/${model.id}`;
+      if (typeof model.contextWindow === 'number' && Number.isFinite(model.contextWindow) && model.contextWindow > 0) {
+        contextWindows[value] = model.contextWindow;
+      }
       options.push({
         value,
         label: value,
         ...(model.reasoning === true ? { effort: { default: 'medium', values: PI_EFFORT_OPTIONS } } : {}),
       });
     }
-    return { DEFAULT: PI_DEFAULT_MODEL, OPTIONS: options };
+    return { DEFAULT: PI_DEFAULT_MODEL, OPTIONS: options, contextWindows };
   } finally {
     await rpc.close();
     await agent.cleanup();
+  }
+}
+
+async function loadCachedPiCatalog(): Promise<CatalogResult> {
+  const fingerprint = await fingerprintPiConfigFiles();
+  const now = Date.now();
+  if (cachedCatalog && cachedCatalog.fingerprint === fingerprint && cachedCatalog.expiresAt > now) {
+    return cachedCatalog.result;
+  }
+  if (!inFlightCatalog) {
+    inFlightCatalog = probeSupportedModels()
+      .then((result) => {
+        cachedCatalog = { fingerprint, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS, result };
+        return result;
+      })
+      .finally(() => {
+        inFlightCatalog = null;
+      });
+  }
+  return inFlightCatalog;
+}
+
+/** Looks up the context window size for a Pi `provider/model` from the cached Pi model catalog. Used by `provider-token-usage.service.ts`. */
+export async function lookupPiModelContextWindow(modelId: string | undefined): Promise<number | undefined> {
+  if (!modelId || modelId === PI_DEFAULT_MODEL) return undefined;
+  try {
+    const catalog = await loadCachedPiCatalog();
+    return catalog.contextWindows[modelId];
+  } catch {
+    return undefined;
   }
 }
 
@@ -105,25 +140,7 @@ export const piModels: IProviderModels = {
   catalogPolicy: { usesNativeOptions: true, nativeAliasOnly: true },
 
   async getSupportedModels() {
-    const fingerprint = await fingerprintPiConfigFiles();
-    const now = Date.now();
-    if (cachedCatalog && cachedCatalog.fingerprint === fingerprint && cachedCatalog.expiresAt > now) {
-      return {
-        DEFAULT: cachedCatalog.result.DEFAULT,
-        OPTIONS: [...cachedCatalog.result.OPTIONS],
-      };
-    }
-    if (!inFlightCatalog) {
-      inFlightCatalog = probeSupportedModels()
-        .then((result) => {
-          cachedCatalog = { fingerprint, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS, result };
-          return result;
-        })
-        .finally(() => {
-          inFlightCatalog = null;
-        });
-    }
-    const result = await inFlightCatalog;
+    const result = await loadCachedPiCatalog();
     return { DEFAULT: result.DEFAULT, OPTIONS: [...result.OPTIONS] };
   },
 

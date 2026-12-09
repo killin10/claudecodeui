@@ -28,6 +28,7 @@ import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
 import { buildPiPermissionRule, isHighRiskPiBashCommand, piApprovalStore } from '../list/pi/pi-permissions.js';
 import {
+  appendPiSessionName,
   findPiTokenUsageInText,
   parsePiSessionFile,
 } from '../list/pi/pi-session-file.js';
@@ -752,4 +753,53 @@ test('Pi CLI liveness detects active external turns and ignores idle completed t
   const busy = await reader();
   assert.equal(busy.length, 1);
   assert.equal(busy[0]?.providerSessionId, '11111111-2222-3333-4444-555555555555');
+});
+
+test('Pi supports rule removal, unattended auto-cancel, and bidirectional session_info rename', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-polish-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // 1. piApprovalStore.addRule / removeRule
+  const approvalsPath = path.join(root, 'pi-approvals.json');
+  assert.deepEqual(await piApprovalStore.addRule(7, 'Bash(npm test:*)', approvalsPath), ['Bash(npm test:*)']);
+  assert.deepEqual(await piApprovalStore.addRule(7, 'Edit', approvalsPath), ['Bash(npm test:*)', 'Edit']);
+  assert.deepEqual(await piApprovalStore.removeRule(7, 'Edit', approvalsPath), ['Bash(npm test:*)']);
+  assert.deepEqual(await piApprovalStore.removeRule(7, 'Bash(npm test:*)', approvalsPath), []);
+
+  // 2. Unattended turn immediately denies permissions and cancels interactive UI prompts without hanging
+  const rpcSent: unknown[] = [];
+  const unattendedTurn = new PiTurn('app-unattended', { send() {} }, { unattended: true });
+  unattendedTurn.rpc = { signal: new AbortController().signal, send: (record: unknown) => rpcSent.push(record) } as never;
+  unattendedTurn.event({
+    type: 'extension_ui_request',
+    method: 'confirm',
+    id: 'u-perm',
+    title: 'CloudCLI tool permission',
+    message: JSON.stringify({ toolName: 'bash', input: { command: 'rm -rf /tmp/x' } }),
+  });
+  unattendedTurn.event({
+    type: 'extension_ui_request',
+    method: 'input',
+    id: 'u-ask',
+    title: 'CloudCLI ask user question',
+    placeholder: JSON.stringify({ questions: [{ question: 'Proceed?' }] }),
+  });
+  assert.equal(unattendedTurn.permissions.size, 0);
+  assert.deepEqual(rpcSent, [
+    { type: 'extension_ui_response', id: 'u-perm', confirmed: false },
+    { type: 'extension_ui_response', id: 'u-ask', cancelled: true },
+  ]);
+
+  // 3. Bidirectional rename appends native Pi session_info chained to leafId
+  const sessionFile = path.join(root, '2026-12-09T03-00-00-000Z_rename-1.jsonl');
+  await writeFile(sessionFile, [
+    JSON.stringify({ type: 'session', version: 3, id: 'rename-1', timestamp: '2026-12-09T03:00:00.000Z', cwd: root }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: '2026-12-09T03:00:01.000Z', message: { role: 'user', content: 'hello' } }),
+  ].join('\n') + '\n');
+  assert.equal(await appendPiSessionName(sessionFile, 'Renamed From CloudCLI'), true);
+  const parsed = await parsePiSessionFile(sessionFile);
+  const lastEntry = parsed.entries.at(-1);
+  assert.equal(lastEntry?.type, 'session_info');
+  assert.equal(lastEntry?.parentId, 'u1');
+  assert.equal(lastEntry?.name, 'Renamed From CloudCLI');
 });

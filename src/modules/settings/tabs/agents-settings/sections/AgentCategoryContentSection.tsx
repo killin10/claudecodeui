@@ -4,6 +4,7 @@ import DefaultPermissionModeContent from '@/modules/settings/tabs/agents-setting
 import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
 import PermissionsContent from '@/modules/settings/tabs/agents-settings/sections/content/PermissionsContent';
 import { OpenCodePermissionsContent } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodePermissionsContent';
+import PiPermissionsContent from '@/modules/settings/tabs/agents-settings/sections/content/PiPermissionsContent';
 
 type AgentCategoryContentSectionProps = {
   selectedAgent: AgentProvider;
@@ -95,7 +96,12 @@ export default function AgentCategoryContentSection({
 
       {selectedCategory === 'permissions' && selectedAgent === 'antigravity' && <DefaultPermissionModeContent provider="antigravity" />}
 
-      {selectedCategory === 'permissions' && selectedAgent === 'pi' && <DefaultPermissionModeContent provider="pi" />}
+      {selectedCategory === 'permissions' && selectedAgent === 'pi' && (
+        <div className="space-y-6">
+          <DefaultPermissionModeContent provider="pi" />
+          <PiPermissionsContent />
+        </div>
+      )}
 
       {selectedCategory === 'skills' && (
         <ProviderSkills

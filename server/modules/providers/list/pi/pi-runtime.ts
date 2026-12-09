@@ -112,7 +112,7 @@ async function startRpc(
   const projectMcpArgs = !binding.isAssistant && hasPiProjectMcpConfig(options.projectPath)
     ? ['--mcp-project-servers', 'allow']
     : [];
-  const interactiveTools = binding.isAssistant
+  const interactiveTools = binding.isAssistant || options.unattended === true
     ? []
     : ['ask_user_question', ...(options.permissionMode === 'plan' ? ['exit_plan_mode'] : [])];
   const args = [
@@ -301,7 +301,10 @@ export const piRuntime: IProviderRuntime = {
     const turnRules = new Set(persistedRules);
     const turn = new PiTurn(session, writer, {
       approvedRules: turnRules,
-      onRememberRule: (rule) => piApprovalStore.addRule(writer.userId, rule),
+      unattended: options.unattended === true,
+      onRememberRule: async (rule) => {
+        await piApprovalStore.addRule(writer.userId, rule);
+      },
       onLiveUsage: sessionExtensionsDb.saveUsage,
       onPlanApproved: () => sessionsDb.setSessionPermissionMode(session, 'acceptEdits'),
     });

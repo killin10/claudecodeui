@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { appendPiSessionName } from '@/modules/providers/list/pi/pi-session-file.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -1055,6 +1056,9 @@ export const sessionsService = {
     }
 
     sessionsDb.updateSessionCustomName(sessionId, summary);
+    if (session.provider === 'pi' && session.jsonl_path) {
+      void appendPiSessionName(session.jsonl_path, summary).catch(() => {});
+    }
     void broadcastSessionUpserted(sessionId, true).catch(error => console.error('[Sidebar] Failed to announce renamed session', error));
     return { sessionId, summary };
   },

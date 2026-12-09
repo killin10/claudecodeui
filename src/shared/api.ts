@@ -466,6 +466,9 @@ export const api = {
     updateCli: (provider: string) =>
       post(`/api/providers/${encodeURIComponent(provider)}/cli/update`),
     claudeSettingsPermissions: () => get('/api/providers/claude/settings-permissions'),
+    piSettingsPermissions: () => get('/api/providers/pi/settings-permissions'),
+    addPiSettingsPermission: (rule: string) => post('/api/providers/pi/settings-permissions', { rule }),
+    removePiSettingsPermission: (rule: string) => del(`/api/providers/pi/settings-permissions${query({ rule })}`),
     opencodeSettingsPermissions: (workspacePath?: string) => get(`/api/providers/opencode/settings-permissions${query({ workspacePath })}`),
     saveOpenCodeSettingsPermissions: (input: unknown) => put('/api/providers/opencode/settings-permissions', input),
     changeOpenCodeSavedPermission: (input: unknown) => put('/api/providers/opencode/settings-permissions/saved', input),

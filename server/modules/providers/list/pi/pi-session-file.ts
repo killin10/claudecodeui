@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { AppError } from '@/shared/utils.js';
@@ -214,5 +214,25 @@ export async function relocatePiSessionFileCwd(filePath: string, newDirectory: s
   } finally {
     await rm(tempPath, { force: true });
   }
+  return true;
+}
+
+/**
+ * Appends a native Pi `session_info` entry so a rename performed in CloudCLI is also
+ * visible in `pi -r` and external Pi CLI listings.
+ * Used by `sessions.service.ts` (`renameSessionById`).
+ */
+export async function appendPiSessionName(filePath: string, name: string): Promise<boolean> {
+  const trimmed = name.trim();
+  if (!trimmed) return false;
+  const parsed = await parsePiSessionFile(filePath);
+  const entry = {
+    type: 'session_info',
+    id: randomUUID().slice(0, 8),
+    parentId: parsed.leafId,
+    timestamp: new Date().toISOString(),
+    name: trimmed,
+  };
+  await appendFile(filePath, JSON.stringify(entry) + '\n', 'utf8');
   return true;
 }

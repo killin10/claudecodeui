@@ -7,6 +7,7 @@ import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-wind
 import { openOpenCodeDbReadonly } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 import { resolvePiSessionFile } from '@/modules/providers/list/pi/pi-environment.js';
+import { lookupPiModelContextWindow } from '@/modules/providers/list/pi/pi-models.provider.js';
 import { findPiTokenUsageInText } from '@/modules/providers/list/pi/pi-session-file.js';
 import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
 import { isManagedTranscriptProvider } from '@/shared/index.js';
@@ -460,9 +461,10 @@ export function createProviderTokenUsageService(
           const parsed = findPiTokenUsageInText(tail.content)
             ?? (tail.isComplete ? null : findPiTokenUsageInText(await dependencies.readTextFile(piFilePath)));
           if (parsed) {
+            const total = storedUsage?.total ?? await lookupPiModelContextWindow(parsed.model);
             return {
               used: parsed.used,
-              ...(storedUsage?.total ? { total: storedUsage.total } : {}),
+              ...(total ? { total } : {}),
               inputTokens: parsed.inputTokens,
               outputTokens: parsed.outputTokens,
               cacheReadTokens: parsed.cacheReadTokens,
