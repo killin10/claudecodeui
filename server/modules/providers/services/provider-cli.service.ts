@@ -198,6 +198,7 @@ function getProviderLabel(provider: LLMProvider): string {
     cursor: 'Cursor CLI',
     opencode: 'OpenCode',
     antigravity: 'Antigravity',
+    pi: 'Pi',
   };
   return labels[provider];
 }

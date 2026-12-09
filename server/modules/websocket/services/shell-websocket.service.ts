@@ -621,6 +621,9 @@ export function handleShellConnection(
           provider === 'plain-shell';
 
         if (nativeTerminal) throw new Error('This socket already opened an Antigravity terminal.');
+        if (provider === 'pi' && !isPlainShell) {
+          throw new Error('Open this Pi conversation in Chat. Native terminal resume is not supported.');
+        }
         if (provider === 'antigravity' && !readBoolean(data.isPlainShell)) {
           nativeTerminal = true;
           try {

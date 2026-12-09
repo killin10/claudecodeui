@@ -271,7 +271,7 @@ async function dispatchRun(
   }
   if (isOwnerScopedProvider(session.provider) && (userId == null || session.user_id == null || session.user_id !== Number(userId))) {
     if (ws) sendProtocolError(ws, 'SESSION_NOT_FOUND', 'Session not found.', sessionId);
-    return { started: false, error: 'Antigravity requires the session owner.', reason: 'unauthorized' };
+    return { started: false, error: 'This conversation requires the session owner.', reason: 'unauthorized' };
   }
   if (userId !== null && Number.isSafeInteger(Number(userId))) {
     sessionsDb.assignOwner(sessionId, Number(userId));

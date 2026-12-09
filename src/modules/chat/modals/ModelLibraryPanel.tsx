@@ -25,7 +25,7 @@ import type {
 } from '@/shared/types';
 
 const PROVIDERS: Array<{ id: LLMProvider; label: string }> = (
-  ['claude', 'codex', 'cursor', 'opencode', 'antigravity'] as const
+  ['claude', 'codex', 'cursor', 'opencode', 'antigravity', 'pi'] as const
 ).map((id) => ({ id, label: PROVIDER_DISPLAY_NAMES[id] }));
 
 type ModelLibraryPanelProps = {

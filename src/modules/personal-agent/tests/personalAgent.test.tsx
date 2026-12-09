@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { AssistantPage } from '@/modules/personal-agent/AssistantPage';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
+import { TaskDetailView } from '@/modules/personal-agent/TaskDetailView';
 import {
   AssistantTaskEventCard,
   formatAssistantTaskReplyPrefix,
@@ -24,6 +25,7 @@ const personalAgentApi = vi.hoisted(() => ({
   moveWorkspace: vi.fn(),
   settings: vi.fn(),
   saveSettings: vi.fn(),
+  taskCommand: vi.fn(),
   models: vi.fn(),
   openSession: vi.fn(),
   events: vi.fn(),
@@ -47,6 +49,7 @@ vi.mock('@/shared/hooks/useProviderCapabilities', () => ({
     codex: { provider: 'codex', permissionModes: ['default', 'bypassPermissions'], defaultPermissionMode: 'bypassPermissions' },
     opencode: { provider: 'opencode', permissionModes: ['default', 'plan'], defaultPermissionMode: 'plan' },
     antigravity: { provider: 'antigravity', permissionModes: ['default', 'plan'], defaultPermissionMode: 'default' },
+    pi: { provider: 'pi', permissionModes: ['default', 'plan'], defaultPermissionMode: 'default' },
   }),
 }));
 
@@ -84,7 +87,7 @@ vi.mock('@/modules/project-creation-wizard', () => ({
 const mockT = vi.hoisted(() => (key: string) => key);
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: mockT }),
+  useTranslation: () => ({ t: mockT, i18n: { language: 'en' } }),
 }));
 
 describe('personal-agent UI', () => {
@@ -282,6 +285,49 @@ describe('personal-agent UI', () => {
     fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
     await waitFor(() => assert.equal(personalAgentApi.saveSettings.mock.calls.length, 1));
     expect(personalAgentApi.saveSettings.mock.calls[0][0]).toMatchObject(saved);
+  });
+
+  it('saves Pi with a qualified model only after the user changes the assistant executor', async () => {
+    const initial = { provider: 'codex', model: '', effort: '', permissionMode: 'default', instructions: '', profile: '', memory: '' };
+    personalAgentApi.settings.mockResolvedValue(Response.json(initial));
+    personalAgentApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
+    personalAgentApi.models.mockImplementation(async () => Response.json({
+      DEFAULT: 'pi-default', OPTIONS: [{ value: 'example/test', label: 'example/test' }],
+    }));
+    personalAgentApi.saveSettings.mockResolvedValue(Response.json({ ...initial, provider: 'pi', model: 'example/test' }));
+    const view = render(<AssistantSettings />);
+    const executor = await view.findByLabelText('executor');
+    assert.equal((executor as HTMLSelectElement).value, 'codex');
+    fireEvent.change(executor, { target: { value: 'pi' } });
+    await view.findByRole('option', { name: 'example/test' });
+    fireEvent.change(view.getByLabelText('model'), { target: { value: 'example/test' } });
+    assert.equal(personalAgentApi.saveSettings.mock.calls.length, 0);
+    fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
+    await waitFor(() => expect(personalAgentApi.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'pi', model: 'example/test', permissionMode: 'default' }),
+    ));
+  });
+
+  it('task management saves a Pi override to that task without changing assistant defaults', async () => {
+    const task = {
+      id: 'task-pi', revision: 3, title: 'Choose executor', criteria: '', requirement: '', updated: 1,
+      status: 'waiting' as const, model: 'old', provider: 'codex' as const, effort: '', permissionMode: 'default',
+      approval: 0, cwd: '', summary: '', question: '', questionId: '',
+    };
+    personalAgentApi.models.mockImplementation(async () => Response.json({
+      DEFAULT: 'pi-default', OPTIONS: [{ value: 'service/test', label: 'service/test' }],
+    }));
+    personalAgentApi.taskCommand.mockResolvedValue(Response.json({ accepted: true }));
+    const view = render(<MemoryRouter><TaskDetailView detail={{ task, artifacts: [], runs: [], messages: [] }} refresh={async () => {}} /></MemoryRouter>);
+    fireEvent.click(view.getByRole('button', { name: 'taskManagement' }));
+    fireEvent.change(view.getByLabelText('executor'), { target: { value: 'pi' } });
+    await view.findByRole('option', { name: 'service/test' });
+    fireEvent.change(view.getByLabelText('model'), { target: { value: 'service/test' } });
+    fireEvent.click(view.getByRole('button', { name: 'saveExecution' }));
+    await waitFor(() => expect(personalAgentApi.taskCommand).toHaveBeenCalledWith('task-pi', expect.objectContaining({
+      revision: 3, action: 'execution', provider: 'pi', model: 'service/test',
+    })));
+    expect(personalAgentApi.saveSettings).not.toHaveBeenCalled();
   });
 
   it('useAssistantSession preserves initialTitle in execution override', async () => {

@@ -43,9 +43,10 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   codex: 'gpt-5.6-sol',
   opencode: 'anthropic/claude-sonnet-4-5',
   antigravity: 'acp-default',
+  pi: 'pi-default',
 };
 
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
+const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'pi'];
 
 type ComposerSession = { provider: LLMProvider; sessionId: string };
 type SeededSession = ComposerSession & { newSessionTrigger: number | undefined; projectPath: string | null };
@@ -76,6 +77,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   codex: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
   opencode: [...OPENCODE_PERMISSION_MODES],
   antigravity: [...ANTIGRAVITY_PERMISSION_MODES],
+  pi: ['default', 'plan'],
 };
 
 type UseChatProviderStateArgs = {
@@ -371,7 +373,7 @@ export function useChatProviderState({
   ): string => {
     // Native variant IDs are open-ended. Wait for the project catalog before
     // validating a saved value instead of discarding it against a static list.
-    if ((targetProvider === 'opencode' || targetProvider === 'antigravity') && !providerModelCatalog[targetProvider]) {
+    if (['opencode', 'antigravity', 'pi'].includes(targetProvider) && !providerModelCatalog[targetProvider]) {
       return currentEffort || DEFAULT_EFFORT_VALUE;
     }
     const allowedValues = getAllowedEffortValues(targetProvider, model);

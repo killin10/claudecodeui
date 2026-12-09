@@ -90,6 +90,24 @@ type ProviderCapabilities = {
  * - Cursor has no token usage endpoint support (its store.db has no usage rows).
  */
 const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
+  pi: {
+    provider: 'pi',
+    permissionModes: ['default', 'plan'],
+    defaultPermissionMode: 'default',
+    supportsAbort: true,
+    supportsPermissionRequests: true,
+    supportsImages: false,
+    supportsFiles: false,
+    supportsTokenUsage: false,
+    supportsEffort: false,
+    effortLevels: [],
+    supportsMessageEditing: false,
+    supportsSessionForking: false,
+    supportsSideQuestions: false,
+    supportsSteering: false,
+    supportsContextClearing: false,
+    mcp: { scopes: [], transports: [], fields: [] },
+  },
   antigravity: {
     provider: 'antigravity',
     permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],

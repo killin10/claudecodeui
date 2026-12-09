@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
-import { MCP_PROVIDER_NAMES } from '@/shared/constants';
+import { MCP_PROVIDER_NAMES, MCP_PROVIDERS } from '@/shared/constants';
 import { useProviderCapabilitiesState } from '@/shared/hooks/useProviderCapabilities';
 import type {
   AggregatedMcpServer,
@@ -66,9 +66,10 @@ export function useMcpServers({ currentProjects }: UseMcpServersArgs) {
   const capabilities = useMemo<McpCapabilitiesByProvider | null>(() => {
     if (!providerMatrix) return null;
     const byProvider: McpCapabilitiesByProvider = {};
-    for (const entry of Object.values(providerMatrix)) {
-      if (entry?.mcp) {
-        byProvider[entry.provider] = entry.mcp;
+    for (const provider of MCP_PROVIDERS) {
+      const mcp = providerMatrix[provider]?.mcp;
+      if (mcp) {
+        byProvider[provider] = mcp;
       }
     }
     return byProvider;

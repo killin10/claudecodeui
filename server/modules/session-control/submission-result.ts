@@ -45,9 +45,15 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
     if (truncated) {
       return;
     }
-    bytes += Buffer.byteLength(JSON.stringify(event));
-    if (messages.length < 1000 && bytes <= 4000000) {
-      messages.push({ ...event, sessionId: row.sessionId });
+    // Pi streams cumulative snapshots under a stable row id, as its history reader does.
+    const previous = messages.at(-1);
+    const replace = event.provider === 'pi' && previous && previous.id === event.id;
+    const snapshot = { ...event, sessionId: row.sessionId };
+    bytes += Buffer.byteLength(JSON.stringify(snapshot));
+    if (replace) bytes -= Buffer.byteLength(JSON.stringify(previous));
+    if ((replace || messages.length < 1000) && bytes <= 4000000) {
+      if (replace) messages[messages.length - 1] = snapshot;
+      else messages.push(snapshot);
       return;
     }
     truncated = true;

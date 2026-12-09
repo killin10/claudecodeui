@@ -336,7 +336,7 @@ function renderPicker(
       provider="claude"
       setProvider={() => {}}
       textareaRef={{ current: null }}
-      providerModels={{ claude: 'default', codex: 'gpt-5.6-sol', cursor: 'auto', opencode: '', antigravity: 'acp-default' }}
+      providerModels={{ claude: 'default', codex: 'gpt-5.6-sol', cursor: 'auto', opencode: '', antigravity: 'acp-default', pi: 'pi-default' }}
       setProviderModel={onSelect}
       providerModelCatalog={providerModelCatalog}
       providerModelActions={createActions(async () => {})}
@@ -355,6 +355,14 @@ test('ordinary chat can select the Antigravity native default from the model pic
   renderPicker({ antigravity: { OPTIONS: [{ value: 'acp-default', label: 'Antigravity CLI default' }], DEFAULT: 'acp-default' } }, onSelect);
   fireEvent.click(screen.getByText('Antigravity CLI default'));
   assert.deepEqual(onSelect.mock.calls, [['antigravity', 'acp-default']]);
+});
+
+test('ordinary Chat retains the upstream provider when Pi models share a name', () => {
+  const onSelect = vi.fn();
+  const ids = ['first/same', 'second/same'];
+  renderPicker({ pi: { DEFAULT: ids[0], OPTIONS: ids.map(value => ({ value, label: value })) } }, onSelect);
+  fireEvent.click(screen.getByText('second/same'));
+  assert.deepEqual(onSelect.mock.calls, [['pi', 'second/same']]);
 });
 
 test('the model picker says which providers list only your models', () => {

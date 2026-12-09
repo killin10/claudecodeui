@@ -5,7 +5,7 @@ import { personalAgentDb, projectsDb, sessionControlDb, sessionsDb } from '@/mod
 import { isProviderNativeHistoryAvailable, providerModelsService } from '@/modules/providers/index.js';
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
-import { dispatchIdentity } from '@/shared/index.js';
+import { dispatchIdentity, isOwnerScopedProvider } from '@/shared/index.js';
 import type { AgentExecution, ProviderRuntimeWriter, SessionSubmission } from '@/shared/index.js';
 
 import { assistantStrings } from './agent-i18n.js';
@@ -25,8 +25,8 @@ export async function ensureRuntimeSession(owner: number, id: string) {
   if (!agentSession) throw new Error(assistantStrings(owner).denied);
   if (agentSession.session) return agentSession.session;
   await mkdir(agentSession.directory, { recursive: true, mode: 0o700 });
-  // The owner-scoped ACP provider accepts only registered projects. This path came from the binding.
-  if (agentSession.provider === 'antigravity' && !projectsDb.getProjectPath(agentSession.directory)) {
+  // Owner-scoped providers accept only registered projects. This path came from the binding.
+  if (isOwnerScopedProvider(agentSession.provider) && !projectsDb.getProjectPath(agentSession.directory)) {
     projectsDb.createProjectPath(agentSession.directory);
   }
   const token = 'assistant.' + id;

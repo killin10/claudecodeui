@@ -507,7 +507,7 @@ const addProviderModelEffortColumns = (db: Database): void => {
 /** SQLite requires rebuilding the old provider CHECK constraint. Retain retired record IDs too. */
 const migrateProviderModelCatalog = (db: Database): void => {
   const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'provider_models' AND type = 'table'").get() as { sql: string };
-  if (sql.includes("'antigravity'")) return;
+  if (sql.includes("'pi'")) return;
   db.transaction(() => {
     db.exec('ALTER TABLE provider_models RENAME TO provider_models_legacy');
     db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);

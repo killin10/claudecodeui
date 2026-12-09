@@ -5,7 +5,7 @@ import type { NavigateFunction } from 'react-router-dom';
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */
-export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigravity';
+export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigravity' | 'pi';
 
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
 export type ProviderModelOption = {
@@ -1338,7 +1338,7 @@ export type CommitGraphRow = {
 //----------------- MCP SERVERS ------------
 
 /** The LLM provider whose MCP server configuration is being read or written; use it to key provider-specific MCP capabilities such as supported scopes and transports. */
-export type McpProvider = LLMProvider;
+export type McpProvider = Exclude<LLMProvider, 'pi'>;
 
 /** Where an MCP server definition is stored - the user's global provider config, Claude's project-local config, or a project workspace config - and therefore which config file a read or write targets. */
 export type McpScope = 'user' | 'local' | 'project';
@@ -1632,8 +1632,8 @@ export type AgentContext = {
 /** Identifier of a top-level section in the settings dialog; use it whenever a tab is stored, compared or requested so deep links, the sidebar and the command palette all agree on the same set of names. */
 export type SettingsMainTab = 'account' | 'agents' | 'mcp' | 'appearance' | 'git' | 'api' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about';
 
-/** The coding-agent CLI a settings screen is configuring, aliasing LLMProvider so agent-scoped settings read as being about an agent rather than a chat model. */
-export type AgentProvider = LLMProvider;
+/** A CLI with globally managed account, permission or skill settings. Pi uses run-scoped resources. */
+export type AgentProvider = Exclude<LLMProvider, 'pi'>;
 
 /** One category of per-agent configuration in the agents settings tab (account, permissions or skills); use it to key which panel the tab renders. MCP servers are cross-provider and have their own main tab. */
 export type AgentCategory = 'account' | 'permissions' | 'skills';

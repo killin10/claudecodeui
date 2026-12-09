@@ -34,6 +34,7 @@ const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "cursor", name: "Cursor" },
   { id: "opencode", name: "OpenCode" },
   { id: "antigravity", name: "Antigravity" },
+  { id: "pi", name: "Pi" },
 ];
 
 const MOD_KEY =
@@ -319,6 +320,7 @@ export default function ProviderSelectionEmptyState({
             {
               {
                 antigravity: t("providerSelection.readyPrompt.antigravity", { defaultValue: "Ready with Antigravity" }),
+                pi: t("providerSelection.readyPrompt.pi", { defaultValue: "Pi · {{model}}", model: providerModels.pi }),
                 claude: t("providerSelection.readyPrompt.claude", {
                   model: providerModels.claude,
                 }),

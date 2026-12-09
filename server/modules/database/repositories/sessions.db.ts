@@ -113,7 +113,7 @@ export function ownerVisibilityFilter(
       ? ` AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
       : '';
     return {
-      clause: ` AND ${prefix}provider <> 'antigravity'${assistantClause}`,
+      clause: ` AND ${prefix}provider NOT IN ('antigravity', 'pi')${assistantClause}`,
       params: [],
     };
   }
@@ -123,7 +123,7 @@ export function ownerVisibilityFilter(
       ? `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
       : `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id AND b.owner <> ?)`;
   return {
-    clause: ` AND (${prefix}provider <> 'antigravity' OR ${prefix}user_id = ?) ${assistantClause}`,
+    clause: ` AND (${prefix}provider NOT IN ('antigravity', 'pi') OR ${prefix}user_id = ?) ${assistantClause}`,
     params: !hasAgentSessions || excludeAssistantSessions ? [userId] : [userId, userId],
   };
 }
@@ -404,7 +404,7 @@ export const sessionsDb = {
 
       if (duplicate) {
         // ACP never indexes external sessions. A collision cannot be a watcher-created alias.
-        if (duplicate.provider === 'antigravity' || this.getSessionById(sessionId)?.provider === 'antigravity') {
+        if (isOwnerScopedProvider(duplicate.provider) || isOwnerScopedProvider(this.getSessionById(sessionId)?.provider)) {
           throw new Error('The native session id is already bound to a different chat.');
         }
         preservePinsOnReplacement(duplicate.session_id, sessionId, () => {

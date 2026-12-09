@@ -5,6 +5,7 @@ const INSTRUCTION_FILE_BY_PROVIDER: Readonly<Record<string, string>> = {
   claude: 'CLAUDE.md',
   cursor: 'CLAUDE.md',
   antigravity: 'AGENTS.md',
+  pi: 'AGENTS.md',
   codex: 'AGENTS.md',
   opencode: 'AGENTS.md',
 };

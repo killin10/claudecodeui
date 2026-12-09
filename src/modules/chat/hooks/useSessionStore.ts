@@ -361,7 +361,7 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
     return dedupeAdjacentAssistantEchoes(realtime);
   }
 
-  const liveSnapshots = new Map(realtime.filter((message) => ['opencode', 'antigravity'].includes(message.provider)).map((message) => [message.id, message]));
+  const liveSnapshots = new Map(realtime.filter((message) => ['opencode', 'antigravity', 'pi'].includes(message.provider)).map((message) => [message.id, message]));
   server = server.map((message) => liveSnapshots.get(message.id) ?? message);
   const serverIds = new Set(server.map((message) => message.id));
   const extra = realtime.filter((message) => !serverIds.has(message.id));
@@ -784,7 +784,7 @@ export function useSessionStore() {
         ? msg
         : { ...msg, sessionId };
     // OpenCode and Codex publish evolving snapshots with stable item ids.
-    const previous = ['opencode', 'codex', 'antigravity'].includes(normalizedMessage.provider)
+    const previous = ['opencode', 'codex', 'antigravity', 'pi'].includes(normalizedMessage.provider)
       ? slot.realtimeMessages.findIndex((message) => message.id === normalizedMessage.id)
       : -1;
     let updated = [...slot.realtimeMessages];

@@ -16,7 +16,7 @@ export const dispatchIdentity = new AsyncLocalStorage<string>();
 // ---------------------------
 //----------------- PROVIDER POLICY PREDICATES ------------
 /** Canonical list of supported LLM provider identifiers used across routes and services. */
-export const LLM_PROVIDERS = ['claude', 'codex', 'opencode', 'cursor', 'antigravity'] as const;
+export const LLM_PROVIDERS = ['claude', 'codex', 'opencode', 'cursor', 'antigravity', 'pi'] as const;
 
 /** Human-readable provider display names for backend command output and diagnostics. */
 export const LLM_PROVIDER_LABELS: Readonly<Record<(typeof LLM_PROVIDERS)[number], string>> = {
@@ -25,6 +25,7 @@ export const LLM_PROVIDER_LABELS: Readonly<Record<(typeof LLM_PROVIDERS)[number]
   codex: 'Codex',
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
+  pi: 'Pi',
 };
 
 /**
@@ -34,7 +35,7 @@ export const LLM_PROVIDER_LABELS: Readonly<Record<(typeof LLM_PROVIDERS)[number]
  * policy is defined in one place instead of scattering raw provider string checks.
  */
 export function isOwnerScopedProvider(provider: string | null | undefined): boolean {
-  return provider === 'antigravity';
+  return provider === 'antigravity' || provider === 'pi';
 }
 
 /**
@@ -53,7 +54,7 @@ export function isAcpStoredProvider(provider: string | null | undefined): boolea
  * directly and must explicitly touch and broadcast sidebar activity.
  */
 export function hasExternalTranscriptWatcher(provider: string | null | undefined): boolean {
-  return !isAcpStoredProvider(provider);
+  return provider !== 'pi' && !isAcpStoredProvider(provider);
 }
 
 // ---------------------------

@@ -22,6 +22,9 @@ export function LLMProviderLogo({
   if (provider === 'antigravity') {
     return <img src={antigravityLogo} alt="Antigravity" className={className} />;
   }
+  if (provider === 'pi') {
+    return <span aria-label="Pi" className={className}>π</span>;
+  }
 
   if (provider === 'codex') {
     return <CodexLogo className={className} />;

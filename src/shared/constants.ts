@@ -137,6 +137,7 @@ export const MCP_PROVIDERS: McpProvider[] = ['claude', 'cursor', 'codex', 'openc
 /** Canonical display name for each LLM provider, shared across chat, MCP, settings, and model library UI. */
 export const PROVIDER_DISPLAY_NAMES: Record<LLMProvider, string> = {
   antigravity: 'Antigravity',
+  pi: 'Pi',
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',
