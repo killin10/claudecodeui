@@ -34,7 +34,7 @@ function decodeRun(row: AgentRunRow): AgentRun {
     revision: row.revision,
     model: row.model,
     input: row.input,
-    binding: row.agent_session_id,
+    agentSessionId: row.agent_session_id,
     state: row.state,
     session: row.session_id ?? '',
     submission: row.submission_id ?? '',
@@ -46,14 +46,14 @@ function decodeRun(row: AgentRunRow): AgentRun {
 }
 
 /**
- * Persistence for Personal Agent session bindings and execution runs
+ * Persistence for Personal Agent sessions and execution runs
  * (`agent_sessions`, `agent_runs`, and their joins with `sessions` and `session_submissions`).
  * Composed into `personalAgentDb` for `server/modules/personal-agent/`.
  */
 export const personalAgentRunsDb = {
-  //----------------- AGENT SESSIONS (BINDINGS) ------------
+  //----------------- AGENT SESSIONS ------------
 
-  findLatestBinding(owner: number, taskId: string) {
+  findLatestAgentSession(owner: number, taskId: string) {
     const task = toNullableId(taskId);
     return getConnection()
       .prepare(
@@ -66,7 +66,7 @@ export const personalAgentRunsDb = {
       .get(owner, task) as (AgentExecution & { id: string; cwd: string; legacyTools: number }) | undefined;
   },
 
-  insertBinding(input: {
+  insertAgentSession(input: {
     id: string;
     owner: number;
     task: string;
@@ -109,7 +109,7 @@ export const personalAgentRunsDb = {
     })();
   },
 
-  getBindingForSessionEnsure(owner: number, bindingId: string) {
+  getAgentSessionForEnsure(owner: number, agentSessionId: string) {
     return getConnection()
       .prepare(
         `SELECT coalesce(nullif(cwd, ''), directory) AS directory, provider, model, effort,
@@ -118,35 +118,35 @@ export const personalAgentRunsDb = {
          FROM agent_sessions
          WHERE owner = ? AND id = ?`,
       )
-      .get(owner, bindingId) as (AgentExecution & { directory: string; session: string; task: string }) | undefined;
+      .get(owner, agentSessionId) as (AgentExecution & { directory: string; session: string; task: string }) | undefined;
   },
 
-  setBindingSession(bindingId: string, sessionId: string) {
+  attachRuntimeSession(agentSessionId: string, sessionId: string) {
     getConnection()
       .prepare('UPDATE agent_sessions SET session_id = ? WHERE id = ?')
-      .run(toNullableId(sessionId), bindingId);
+      .run(toNullableId(sessionId), agentSessionId);
   },
 
-  getBindingSession(bindingId: string): string | undefined {
+  getAgentSessionRuntimeId(agentSessionId: string): string | undefined {
     const row = getConnection()
       .prepare("SELECT COALESCE(session_id, '') AS session FROM agent_sessions WHERE id = ?")
-      .get(bindingId) as { session: string } | undefined;
+      .get(agentSessionId) as { session: string } | undefined;
     return row?.session;
   },
 
-  getBindingSessionAndLegacy(bindingId: string): { session: string; legacyTools: number } | undefined {
+  getAgentSessionRuntimeAndLegacy(agentSessionId: string): { session: string; legacyTools: number } | undefined {
     return getConnection()
       .prepare("SELECT COALESCE(session_id, '') AS session, legacy_tools AS legacyTools FROM agent_sessions WHERE id = ?")
-      .get(bindingId) as { session: string; legacyTools: number } | undefined;
+      .get(agentSessionId) as { session: string; legacyTools: number } | undefined;
   },
 
-  findMainBindingBySession(sessionId: string, owner: number) {
+  findMainAgentSessionByRuntimeId(sessionId: string, owner: number) {
     return getConnection()
       .prepare('SELECT id, provider, model FROM agent_sessions WHERE session_id = ? AND owner = ? AND task_id IS NULL')
       .get(sessionId, owner) as (AgentExecution & { id: string }) | undefined;
   },
 
-  listLegacyBindings(owner: number) {
+  listLegacyAgentSessions(owner: number) {
     return getConnection()
       .prepare(
         `SELECT id, directory, COALESCE(task_id, '') AS task
@@ -174,37 +174,37 @@ export const personalAgentRunsDb = {
     }>;
   },
 
-  updateBindingCwd(bindingId: string, cwd: string) {
-    getConnection().prepare('UPDATE agent_sessions SET cwd = ? WHERE id = ?').run(cwd, bindingId);
+  updateAgentSessionCwd(agentSessionId: string, cwd: string) {
+    getConnection().prepare('UPDATE agent_sessions SET cwd = ? WHERE id = ?').run(cwd, agentSessionId);
   },
 
-  getFirstTaskBindingDirectory(owner: number, taskId: string): string | undefined {
+  getFirstTaskAgentSessionDirectory(owner: number, taskId: string): string | undefined {
     const row = getConnection()
       .prepare('SELECT directory FROM agent_sessions WHERE owner = ? AND task_id = ? ORDER BY generation ASC LIMIT 1')
       .get(owner, taskId) as { directory: string } | undefined;
     return row?.directory;
   },
 
-  getLatestMainBindingDirectory(owner: number): string | undefined {
+  getLatestMainAgentSessionDirectory(owner: number): string | undefined {
     const row = getConnection()
       .prepare('SELECT directory FROM agent_sessions WHERE owner = ? AND task_id IS NULL ORDER BY is_current DESC, generation DESC LIMIT 1')
       .get(owner) as { directory: string } | undefined;
     return row?.directory;
   },
 
-  ensureBindingReportToken(bindingId: string, reportToken: string) {
+  ensureAgentSessionReportToken(agentSessionId: string, reportToken: string) {
     getConnection()
       .prepare('UPDATE agent_sessions SET report_token = ? WHERE id = ? AND report_token IS NULL')
-      .run(toNullableId(reportToken), bindingId);
+      .run(toNullableId(reportToken), agentSessionId);
   },
 
-  clearTaskBindingReportTokens(owner: number, taskId: string) {
+  clearTaskAgentSessionReportTokens(owner: number, taskId: string) {
     getConnection()
       .prepare('UPDATE agent_sessions SET report_token = NULL WHERE owner = ? AND task_id = ?')
       .run(owner, taskId);
   },
 
-  listTaskSessionBindings(owner: number, taskId: string) {
+  listTaskRuntimeSessions(owner: number, taskId: string) {
     return getConnection()
       .prepare(
         `SELECT DISTINCT s.session_id, s.provider, s.provider_session_id
@@ -224,7 +224,7 @@ export const personalAgentRunsDb = {
     revision: number;
     model: string;
     input: string;
-    binding: string;
+    agentSessionId: string;
     provider: string;
     effort: string;
     permissionMode: string;
@@ -249,7 +249,7 @@ export const personalAgentRunsDb = {
         taskId,
         kind,
         input.revision,
-        input.binding,
+        input.agentSessionId,
         toNullableId(input.triggerId),
         input.provider,
         input.model,
@@ -267,7 +267,7 @@ export const personalAgentRunsDb = {
     revision: number;
     model: string;
     input: string;
-    binding: string;
+    agentSessionId: string;
     session: string;
     submission: string;
     capability: string;
@@ -290,7 +290,7 @@ export const personalAgentRunsDb = {
         input.id,
         input.owner,
         input.revision,
-        input.binding,
+        input.agentSessionId,
         toNullableId(input.session),
         toNullableId(input.submission),
         toNullableId(input.capability),
@@ -318,14 +318,14 @@ export const personalAgentRunsDb = {
     return rows.map(({ endRequested, ...rest }) => (endRequested ? { ...rest, endRequested: true } : rest));
   },
 
-  reassignPendingRunsBinding(newBinding: string, oldBinding: string) {
+  reassignPendingRunsAgentSession(newAgentSessionId: string, oldAgentSessionId: string) {
     getConnection()
       .prepare(
         `UPDATE agent_runs
          SET agent_session_id = ?, session_id = NULL
          WHERE agent_session_id = ? AND submission_id IS NULL AND state IN ('queued', 'active')`,
       )
-      .run(newBinding, oldBinding);
+      .run(newAgentSessionId, oldAgentSessionId);
   },
 
   cancelQueuedTaskRuns(taskId: string) {
@@ -366,7 +366,7 @@ export const personalAgentRunsDb = {
       .run(taskId);
   },
 
-  listQueuedRunsForBindingCwd(owner: number, cwd: string) {
+  listQueuedRunsForAgentSessionCwd(owner: number, cwd: string) {
     const rows = getConnection()
       .prepare(
         `SELECT r.id, r.owner, r.task_id, r.agent_session_id, r.provider, r.model, r.permission_mode, r.effort
@@ -389,7 +389,7 @@ export const personalAgentRunsDb = {
       id: row.id,
       owner: row.owner,
       task: row.task_id ?? '',
-      binding: row.agent_session_id,
+      agentSessionId: row.agent_session_id,
       provider: row.provider,
       model: row.model,
       permissionMode: row.permission_mode,
@@ -397,21 +397,21 @@ export const personalAgentRunsDb = {
     }));
   },
 
-  updateRunBinding(runId: string, bindingId: string) {
-    getConnection().prepare('UPDATE agent_runs SET agent_session_id = ? WHERE id = ?').run(bindingId, runId);
+  updateRunAgentSession(runId: string, agentSessionId: string) {
+    getConnection().prepare('UPDATE agent_runs SET agent_session_id = ? WHERE id = ?').run(agentSessionId, runId);
   },
 
   getLatestActiveMainRun(owner: number) {
     return getConnection()
       .prepare(
-        `SELECT session_id AS session, agent_session_id AS binding, provider, model, effort,
+        `SELECT session_id AS session, agent_session_id AS agentSessionId, provider, model, effort,
                 permission_mode AS permissionMode
          FROM agent_runs
          WHERE owner = ? AND task_id IS NULL AND state = 'active' AND session_id IS NOT NULL
          ORDER BY seq DESC, created_at DESC
          LIMIT 1`,
       )
-      .get(owner) as (AgentExecution & { session: string; binding: string }) | undefined;
+      .get(owner) as (AgentExecution & { session: string; agentSessionId: string }) | undefined;
   },
 
   findResumableRun(sessionId: string): AgentRun | undefined {

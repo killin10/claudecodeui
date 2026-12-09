@@ -48,10 +48,10 @@ export {
 export { openAntigravityTerminal } from './list/antigravity/antigravity.provider.js';
 
 // Assistant MCP bridge exports: used by the server composition root and Personal Agent
-// so Providers invokes personal-agent hooks, shares the MCP path, and enforces binding authorization.
+// so Providers invokes personal-agent hooks, shares the MCP path, and enforces session authorization.
 export {
   ASSISTANT_MCP_ENDPOINT_PATH,
   getAssistantMcpEndpointUrl,
   registerAssistantProviderHooks,
-  resolveActiveAssistantBinding,
+  resolveActiveAssistantContext,
 } from './services/assistant-mcp-bridge.service.js';

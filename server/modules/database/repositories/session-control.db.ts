@@ -73,7 +73,7 @@ export const sessionControlDb = {
     ];
     limit: number;
   }) {
-    const ownerFilter = ownerVisibilityFilter(input.userId, { alias: 'sessions', excludeAssistantBindings: true });
+    const ownerFilter = ownerVisibilityFilter(input.userId, { alias: 'sessions', excludeAssistantSessions: true });
     const predicates = [`1=1${ownerFilter.clause}`];
     const args: Array<string | number> = [...ownerFilter.params];
     if (input.archiveState !== 'all') {

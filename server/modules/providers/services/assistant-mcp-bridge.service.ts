@@ -1,7 +1,7 @@
 import {
   assistantSession,
   assistantWorkspace,
-  findActiveAssistantBinding,
+  findActiveAssistantContext,
   sessionsDb,
 } from '@/modules/database/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -118,16 +118,16 @@ export async function callAssistantMcp(
  * outside an active dispatched run.
  * Used by OpenCode/Codex assistant runtimes and Personal Agent tests.
  */
-export function resolveActiveAssistantBinding(directory: string, session: string | null) {
+export function resolveActiveAssistantContext(directory: string, session: string | null) {
   if (!assistantWorkspace(directory) && !assistantSession(session)) return null;
-  const binding = findActiveAssistantBinding(directory, session, dispatchIdentity.getStore() ?? '');
-  if (!binding) {
+  const context = findActiveAssistantContext(directory, session, dispatchIdentity.getStore() ?? '');
+  if (!context) {
     throw new AppError('Open this conversation from Assistant.', {
       statusCode: 403,
       code: 'ASSISTANT_SESSION_LOCKED',
     });
   }
-  return binding;
+  return context;
 }
 
 /**

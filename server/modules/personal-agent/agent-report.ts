@@ -71,7 +71,7 @@ async function ensureStaticReportScript(scriptPath: string) {
  */
 export async function backgroundReportInstructions(session: string, token: string) {
   if (!/^[\w-]+$/.test(session) || !/^[a-f0-9]{64}$/.test(token)) {
-    throw new Error('Invalid reporting binding');
+    throw new Error('Invalid reporting session');
   }
   const directory = reportClientsDir();
   await mkdir(directory, { recursive: true, mode: 0o700 });

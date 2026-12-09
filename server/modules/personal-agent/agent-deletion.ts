@@ -13,18 +13,18 @@ const inFlightDeletions = new Set<Promise<void>>();
 async function removeTask(owner: number, id: string) {
   // Defer cleanly while a workspace relocation is in progress rather than cancelling automations and failing deletion.
   if (personalAgentDb.isWorkspaceMoving(owner)) return;
-  const bindings = personalAgentDb.listTaskSessionBindings(owner, id);
+  const runtimeSessions = personalAgentDb.listTaskRuntimeSessions(owner, id);
   const running = await sessionsService.listRunningSessions();
-  for (const session of bindings) {
+  for (const session of runtimeSessions) {
     if (running.some(item => item.sessionId === session.session_id)) throw new AssistantError('cancelUnverified');
     if (sessionControlDb.pending(session.session_id) > 0) return;
   }
-  for (const session of bindings) {
+  for (const session of runtimeSessions) {
     await cancelProviderAssistantAutomations(session.provider, session.provider_session_id);
   }
   await agentWorkspace.preserveTaskArtifacts(owner, id);
   runCommittedTransaction(() => {
-    for (const { session_id } of bindings) {
+    for (const { session_id } of runtimeSessions) {
       if (sessionControlDb.pending(session_id) > 0)
         throw new AssistantError('waitStop');
       sessionsDb.updateSessionIsArchived(session_id, true);
@@ -32,13 +32,13 @@ async function removeTask(owner: number, id: string) {
     }
     // Keep the identity for historical chat references and workspace artifact snapshots.
     personalAgentDb.completeTaskDeletion(owner, id);
-    personalAgentDb.clearTaskBindingReportTokens(owner, id);
+    personalAgentDb.clearTaskAgentSessionReportTokens(owner, id);
     personalAgentDb.snapshotDeletedTaskEventMetadata(owner, id);
     personalAgentDb.deleteTaskRuns(owner, id);
     personalAgentDb.deleteTaskMessages(owner, id);
   });
   const reportKeys = new Set(
-    bindings.flatMap(({ session_id, provider_session_id }) =>
+    runtimeSessions.flatMap(({ session_id, provider_session_id }) =>
       provider_session_id && provider_session_id !== session_id
         ? [session_id, provider_session_id]
         : [session_id],

@@ -107,7 +107,7 @@ function report(run: AgentRun, name: string, args: Record<string, unknown>) {
   if (!taskTools.some(entry => entry.name === name)) throw new Error('Unknown task tool.');
   const message = name === 'notify_user' ? bounded(args.message, 'message', 8000) : '';
   const key = bounded(args.eventKey ?? (message || undefined), 'eventKey', args.eventKey ? 300 : 8000);
-  const id = createHash('sha256').update(JSON.stringify([run.binding, args.eventKey ? null : run.id, name, key])).digest('hex');
+  const id = createHash('sha256').update(JSON.stringify([run.agentSessionId, args.eventKey ? null : run.id, name, key])).digest('hex');
   return command(run.owner, 'report:' + id, args, () => {
     const task = agentService.task(run.owner, run.task);
     const finishingPausedTurn = task.status === 'paused' && run.state === 'active' && Boolean(run.submission) &&
@@ -207,7 +207,7 @@ function liveRun(capability: string) {
   return personalAgentDb.findLiveRunByCapability(capability);
 }
 
-/** Resolve background reports only for the most recent binding of this task. */
+/** Resolve background reports only for the most recent agent session of this task. */
 function reportingRun(token: string) {
   return personalAgentDb.findReportingRunByToken(token);
 }

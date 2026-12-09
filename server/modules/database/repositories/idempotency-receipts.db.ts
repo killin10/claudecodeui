@@ -130,7 +130,7 @@ export const idempotencyReceiptsDb = {
   /**
    * Prunes non-agent, non-assistant-create receipts older than `maxAgeDays` and retains at most
    * the newest `keep` remaining entries ordered by `created_at DESC, rowid DESC`.
-   * Assistant binding creation receipts (`scope = 'create' AND token LIKE 'assistant.%'`)
+   * Assistant session creation receipts (`scope = 'create' AND token LIKE 'assistant.%'`)
    * are preserved so retries after UI language changes keep matching the original fingerprint.
    */
   pruneSessionControl(keep = 2000, maxAgeDays = DEFAULT_RECEIPT_TTL_DAYS, nowMs = Date.now()): number {

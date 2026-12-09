@@ -13,8 +13,8 @@ import { parseOpenCodeJsonc } from './opencode-config.js';
 import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 /** OpenCode launches a private host for each assistant run. Task reporting is bound to the execution session. */
-export function assistantHostConfig(binding: { task: string; capability: string }) {
-  if (!binding.capability) return undefined;
+export function assistantHostConfig(assistant: { task: string; capability: string }) {
+  if (!assistant.capability) return undefined;
   const inline = parseOpenCodeJsonc(process.env.OPENCODE_CONFIG_CONTENT || '{}');
   if (!inline) throw new Error('Invalid OPENCODE_CONFIG_CONTENT');
   const nativeMcp = readObjectRecord(inline.mcp);
@@ -29,7 +29,7 @@ export function assistantHostConfig(binding: { task: string; capability: string 
           codemode: false,
           oauth: false,
           url: getAssistantMcpEndpointUrl(),
-          headers: { Authorization: 'Bearer ' + binding.capability },
+          headers: { Authorization: 'Bearer ' + assistant.capability },
         },
       },
     },
@@ -41,21 +41,21 @@ export async function prepareAssistantHost(
   client: OpenCodeClient,
   directory: string,
   sessionID: string,
-  binding: { owner: number; task: string; capability: string },
+  assistant: { owner: number; task: string; capability: string },
   signal: AbortSignal,
   appSessionId?: string | null,
 ) {
   const hooks = getAssistantProviderHooks();
-  const strings = hooks.strings(binding.owner);
+  const strings = hooks.strings(assistant.owner);
   // Key report credentials by CloudCLI's app session id (matching Codex) so task deletion cleans them up reliably.
   const reportSessionId = appSessionId || sessionID;
-  const background = binding.task && binding.capability ? await hooks.backgroundReportInstructions(reportSessionId, binding.capability) : '';
+  const background = assistant.task && assistant.capability ? await hooks.backgroundReportInstructions(reportSessionId, assistant.capability) : '';
   await client.session.instructions.entry.put({
     sessionID,
     key: 'cloudcli-assistant',
-    value: [hooks.instructions(binding.task), background].filter(Boolean).join(' '),
+    value: [hooks.instructions(assistant.task), background].filter(Boolean).join(' '),
   }, { signal });
-  if (!binding.capability) return;
+  if (!assistant.capability) return;
   // V2 creates its native MCP registry lazily during prompt execution. Check its effective config
   // and exercise the scoped endpoint before sending; the model uses the native transport afterwards.
   const entries = await client.config.get({ location: { directory } }, { signal });
@@ -69,14 +69,14 @@ export async function prepareAssistantHost(
   const url = getAssistantMcpEndpointUrl();
   if (server?.type !== 'remote' || server.url !== url)
     throw new Error(strings.taskServer);
-  const result = await callAssistantMcp(binding.capability, 'tools/list', {}, {
-    owner: binding.owner,
+  const result = await callAssistantMcp(assistant.capability, 'tools/list', {}, {
+    owner: assistant.owner,
     signal,
     timeoutMs: 5_000,
   });
   const tools = result.tools;
   // Probe the capabilities required by the registered assistant role.
-  const required = hooks.requiredTools(binding.task);
+  const required = hooks.requiredTools(assistant.task);
   const available = new Set(Array.isArray(tools) ? tools.map(tool => readObjectRecord(tool)?.name) : []);
   if (!required.every(name => available.has(name))) {
     throw new Error(strings.toolsOffline);

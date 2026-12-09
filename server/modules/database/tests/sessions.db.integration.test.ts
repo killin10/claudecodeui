@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
-import { hasAgentBindingsTable } from '@/modules/database/repositories/assistant-binding.db.js';
+import { hasAgentSessionsTable } from '@/modules/database/repositories/assistant-session.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 import { sessionMessagesDb, userDb } from '@/modules/database/index.js';
@@ -359,18 +359,18 @@ test('sessionMessagesDb.save and touchSession advance Antigravity updated_at ahe
   });
 });
 
-test('hasAgentBindingsTable caches positive detection per connection without caching false before table creation', async () => {
+test('hasAgentSessionsTable caches positive detection per connection without caching false before table creation', async () => {
   const previousDatabasePath = process.env.DATABASE_PATH;
-  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'agent-bindings-cache-'));
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'agent-sessions-cache-'));
   const databasePath = path.join(tempDirectory, 'auth.db');
 
   closeConnection();
   process.env.DATABASE_PATH = databasePath;
   try {
-    assert.equal(hasAgentBindingsTable(), false);
+    assert.equal(hasAgentSessionsTable(), false);
     getConnection().exec('CREATE TABLE agent_sessions (id TEXT PRIMARY KEY, session_id TEXT)');
-    assert.equal(hasAgentBindingsTable(), true);
-    assert.equal(hasAgentBindingsTable(), true);
+    assert.equal(hasAgentSessionsTable(), true);
+    assert.equal(hasAgentSessionsTable(), true);
   } finally {
     closeConnection();
     if (previousDatabasePath === undefined) {

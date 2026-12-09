@@ -70,7 +70,7 @@ export async function listAssistantModels(owner: number, requestedProvider: unkn
 
 /** Opens the owner's active assistant session together with its workspace session summary. Used by `agent.routes.ts`. */
 export async function openAssistantSessionWithDetails(owner: number) {
-  const binding = await openAssistantSession(owner);
-  const details = sessionsService.getSessionDetailsById(binding.sessionId);
-  return { ...binding, details };
+  const session = await openAssistantSession(owner);
+  const details = sessionsService.getSessionDetailsById(session.sessionId);
+  return { ...session, details };
 }

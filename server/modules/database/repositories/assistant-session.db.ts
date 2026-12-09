@@ -10,7 +10,7 @@ const agentSessionsTableExists = new WeakMap<object, boolean>();
  * Checks whether the optional Personal Agent `agent_sessions` table has been initialized.
  * Consumed by `sessions.db.ts` and `projects.db.ts` to gate optional assistant-session SQL predicates.
  */
-export function hasAgentBindingsTable(): boolean {
+export function hasAgentSessionsTable(): boolean {
   const db = getConnection();
   if (agentSessionsTableExists.get(db)) {
     return true;
@@ -41,7 +41,7 @@ export function assistantWorkspace(directory: string | null | undefined): boolea
  * Consumed by Providers, Session Control, Schedules, and WebSocket via `@/modules/database/index.js`.
  */
 export function assistantSession(session: string | null | undefined): boolean {
-  if (!session || !hasAgentBindingsTable()) return false;
+  if (!session || !hasAgentSessionsTable()) return false;
   return Boolean(
     getConnection()
       .prepare(
@@ -56,18 +56,18 @@ export function assistantSession(session: string | null | undefined): boolean {
  * Pure persistence lookup for an active assistant run matching `(directory, session, submissionId)`.
  * Consumed by Providers (`assistant-mcp-bridge.service.ts`) via `@/modules/database/index.js`.
  */
-export function findActiveAssistantBinding(
+export function findActiveAssistantContext(
   directory: string,
   session: string | null,
   submissionId: string,
 ): { owner: number; task: string; capability: string; context: string | null } | null {
-  if (!hasAgentBindingsTable()) return null;
+  if (!hasAgentSessionsTable()) return null;
   const resolvedDirectory = path.resolve(directory);
   const row = getConnection()
     .prepare(
       `SELECT r.owner,
               COALESCE(r.task_id, '') AS task,
-              CASE WHEN r.task_id IS NOT NULL AND json_extract(r.input, '$.reporting') = 'tools'
+              CASE WHEN r.task_id IS NOT NULL AND r.reporting_mode = 'tools'
                 THEN COALESCE(b.report_token, '') ELSE COALESCE(r.capability, '') END AS capability,
               CASE WHEN json_extract(r.input, '$.interactive') = 1
                 OR json_type(r.input, '$.authorizedSources') = 'array' THEN r.input END AS context
@@ -90,7 +90,7 @@ export function findActiveAssistantBinding(
  * was stored as native prompt text. Consumed by Providers history readers via `@/modules/database/index.js`.
  */
 export function assistantHistoryRequest(session: string, content: string): string {
-  if (!content.startsWith('{"instructions":') || !hasAgentBindingsTable()) return content;
+  if (!content.startsWith('{"instructions":') || !hasAgentSessionsTable()) return content;
   const row = getConnection()
     .prepare(
       `SELECT json_extract(r.input, '$.request') AS request

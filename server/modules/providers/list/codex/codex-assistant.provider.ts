@@ -2,35 +2,35 @@ import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.
 import {
   callAssistantMcp,
   getAssistantProviderHooks,
-  resolveActiveAssistantBinding,
+  resolveActiveAssistantContext,
 } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import type { AnyRecord } from '@/shared/types.js';
 
 /** Adds assistant instructions and task tools to a native Codex thread and forwards its dynamic tools to the live submission's MCP endpoint. */
 export class CodexAssistantHost {
-  private constructor(private binding: NonNullable<ReturnType<typeof resolveActiveAssistantBinding>>, private session: string) {}
+  private constructor(private assistantContext: NonNullable<ReturnType<typeof resolveActiveAssistantContext>>, private session: string) {}
 
   static forSession(cwd: string, session: string) {
-    const binding = resolveActiveAssistantBinding(cwd, session);
-    return binding ? new CodexAssistantHost(binding, session) : null;
+    const context = resolveActiveAssistantContext(cwd, session);
+    return context ? new CodexAssistantHost(context, session) : null;
   }
 
   private async mcp(method: string, params: AnyRecord = {}) {
-    const strings = getAssistantProviderHooks().strings(this.binding.owner);
-    if (!this.binding.capability)
+    const strings = getAssistantProviderHooks().strings(this.assistantContext.owner);
+    if (!this.assistantContext.capability)
       throw new Error(strings.taskToolsDenied);
-    return callAssistantMcp(this.binding.capability, method, params, {
-      owner: this.binding.owner,
+    return callAssistantMcp(this.assistantContext.capability, method, params, {
+      owner: this.assistantContext.owner,
       timeoutMs: 10_000,
     });
   }
 
   async threadOptions(resume: boolean) {
     const hooks = getAssistantProviderHooks();
-    const tools = !this.binding.capability || resume ? [] : (await this.mcp('tools/list')).tools;
+    const tools = !this.assistantContext.capability || resume ? [] : (await this.mcp('tools/list')).tools;
     return {
-      developerInstructions: [hooks.instructions(this.binding.task),
-        this.binding.task && this.binding.capability ? await hooks.backgroundReportInstructions(this.session, this.binding.capability) : '',
+      developerInstructions: [hooks.instructions(this.assistantContext.task),
+        this.assistantContext.task && this.assistantContext.capability ? await hooks.backgroundReportInstructions(this.session, this.assistantContext.capability) : '',
       ].filter(Boolean).join(' '),
       ...(!resume && {
         dynamicTools: tools.map((tool: AnyRecord) => ({
@@ -45,14 +45,14 @@ export class CodexAssistantHost {
 
   turnOptions() {
     return {
-      additionalContext: this.binding.context
-        ? { assistant: { kind: 'untrusted', name: 'assistant_context', value: this.binding.context } }
+      additionalContext: this.assistantContext.context
+        ? { assistant: { kind: 'untrusted', name: 'assistant_context', value: this.assistantContext.context } }
         : {},
     };
   }
 
   async toolCall(params: AnyRecord) {
-    const strings = getAssistantProviderHooks().strings(this.binding.owner);
+    const strings = getAssistantProviderHooks().strings(this.assistantContext.owner);
     if (!params.tool?.startsWith('assistant_')) throw new Error(strings.unknownTool);
     const result = await this.mcp('tools/call', {
       name: params.tool.slice('assistant_'.length),

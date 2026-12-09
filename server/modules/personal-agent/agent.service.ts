@@ -195,14 +195,14 @@ function task(owner: number, id: string): AgentTask {
   return personalAgentDb.getTask(owner, id) ?? invalid('taskMissing', 404);
 }
 
-function binding(owner: number, id: string, selection: AgentExecution, replace = false, directoryOverride?: string) {
+function ensureAgentSession(owner: number, id: string, selection: AgentExecution, replace = false, directoryOverride?: string) {
   const cwd = directoryOverride ?? ((id && task(owner, id).cwd) || personalAgentDb.getWorkspacePath(owner));
-  const previous = personalAgentDb.findLatestBinding(owner, id);
+  const previous = personalAgentDb.findLatestAgentSession(owner, id);
   if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
     return previous.id;
   const key = randomUUID();
   const directory = path.join(assistantWorkspacesRoot(), key);
-  personalAgentDb.insertBinding({
+  personalAgentDb.insertAgentSession({
     id: key,
     owner,
     task: id,
@@ -250,7 +250,7 @@ function schedule(
     revision,
     model: selection.model,
     input,
-    binding: binding(owner, id, selection),
+    agentSessionId: ensureAgentSession(owner, id, selection),
     provider: selection.provider,
     effort: selection.effort,
     permissionMode: selection.permissionMode,
@@ -337,14 +337,14 @@ function checkRevision(owner: number, id: string, revision: unknown) {
 /** Used by authenticated HTTP routes, MCP handlers and the dispatcher. Mutations run atomically with post-commit side effects. */
 export const agentService = {
   settings,
-  binding,
+  ensureAgentSession,
   list,
   detail,
   task,
-  replaceBinding(run: AgentExecution & { owner: number; task: string; binding: string }) {
+  replaceAgentSession(run: AgentExecution & { owner: number; task: string; agentSessionId: string }) {
     return runCommittedTransaction(() => {
-      const fresh = binding(run.owner, run.task, run, true);
-      personalAgentDb.reassignPendingRunsBinding(fresh, run.binding);
+      const fresh = ensureAgentSession(run.owner, run.task, run, true);
+      personalAgentDb.reassignPendingRunsAgentSession(fresh, run.agentSessionId);
       return fresh;
     });
   },

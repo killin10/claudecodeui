@@ -2,7 +2,7 @@ import { readdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { resolveActiveAssistantBinding } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+import { resolveActiveAssistantContext } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import { assistantHostConfig, prepareAssistantHost } from './assistant-host.provider.js';
 import type {
   OpenCodeClient as OpencodeClient,
@@ -438,8 +438,8 @@ class OpenCodeRun {
 
   private async startHost(): Promise<OpencodeClient> {
     this.turn.abortController.signal.throwIfAborted();
-    const binding = resolveActiveAssistantBinding(this.directory, this.appSessionId);
-    const config = binding ? assistantHostConfig(binding) : undefined;
+    const assistant = resolveActiveAssistantContext(this.directory, this.appSessionId);
+    const config = assistant ? assistantHostConfig(assistant) : undefined;
     let started: Awaited<ReturnType<typeof startOpenCodeServer>>;
     try {
       started = await startOpenCodeServer(this.turn.abortController.signal, undefined, config);
@@ -497,7 +497,7 @@ class OpenCodeRun {
     await this.connectEvents(client);
     const model = await this.selectModel(client);
     const signal = this.turn.abortController.signal;
-    const assistant = resolveActiveAssistantBinding(this.directory, this.appSessionId);
+    const assistant = resolveActiveAssistantContext(this.directory, this.appSessionId);
     const nativeSession = await prepareOpenCodeSession(client, {
       sessionID: this.turn.providerSessionId, appSessionId: this.appSessionId, directory: this.directory,
       assistantSession: Boolean(assistant),

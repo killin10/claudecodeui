@@ -1,5 +1,5 @@
 import { getConnection } from '@/modules/database/connection.js';
-import { hasAgentBindingsTable } from '@/modules/database/repositories/assistant-binding.db.js';
+import { hasAgentSessionsTable } from '@/modules/database/repositories/assistant-session.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionExtensionsDb } from '@/modules/database/repositories/session-extensions.db.js';
 import { sessionMessagesDb } from '@/modules/database/repositories/session-messages.db.js';
@@ -96,20 +96,20 @@ function normalizeProjectPathForProvider(provider: string, projectPath: string):
 
 /**
  * Shared SQL visibility predicate for owner-scoped providers (`antigravity`) and
- * Personal Agent bindings. Fail-closed when `userId` is null or omitted unless
+ * Personal Agent sessions. Fail-closed when `userId` is null or omitted unless
  * `allowUnscoped` is explicitly requested by an internal administrative check.
  * Used by `sessionsDb` and `sessionControlDb`.
  */
 export function ownerVisibilityFilter(
   userId: number | null | undefined,
-  options: { alias?: string; excludeAssistantBindings?: boolean; allowUnscoped?: boolean } = {},
+  options: { alias?: string; excludeAssistantSessions?: boolean; allowUnscoped?: boolean } = {},
 ): { clause: string; params: number[] } {
-  const { alias = '', excludeAssistantBindings = false, allowUnscoped = false } = options;
+  const { alias = '', excludeAssistantSessions = false, allowUnscoped = false } = options;
   if (allowUnscoped && userId === undefined) return { clause: '', params: [] };
   const prefix = `${alias || 'sessions'}.`;
-  const hasBindings = hasAgentBindingsTable();
+  const hasAgentSessions = hasAgentSessionsTable();
   if (userId === null || userId === undefined) {
-    const assistantClause = hasBindings
+    const assistantClause = hasAgentSessions
       ? ` AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
       : '';
     return {
@@ -117,47 +117,47 @@ export function ownerVisibilityFilter(
       params: [],
     };
   }
-  const assistantClause = !hasBindings
+  const assistantClause = !hasAgentSessions
     ? ''
-    : excludeAssistantBindings
+    : excludeAssistantSessions
       ? `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
       : `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id AND b.owner <> ?)`;
   return {
     clause: ` AND (${prefix}provider <> 'antigravity' OR ${prefix}user_id = ?) ${assistantClause}`,
-    params: !hasBindings || excludeAssistantBindings ? [userId] : [userId, userId],
+    params: !hasAgentSessions || excludeAssistantSessions ? [userId] : [userId, userId],
   };
 }
 
 export const sessionsDb = {
   /**
    * Authorizes access to any indexed session: ordinary workspaces are shared,
-   * while owner-scoped providers (`antigravity`) and assistant bindings require
+   * while owner-scoped providers (`antigravity`) and assistant sessions require
    * a matching authenticated owner id.
    * Used by providers, projects, schedules, session-control, and websocket modules.
    */
   canAccessSession(session: string, owner: unknown): boolean {
-    const query = hasAgentBindingsTable()
-      ? `SELECT s.provider, s.user_id, b.owner AS binding_owner
+    const query = hasAgentSessionsTable()
+      ? `SELECT s.provider, s.user_id, b.owner AS assistant_owner
          FROM sessions s LEFT JOIN agent_sessions b ON b.session_id = s.session_id
          WHERE s.session_id = ? OR s.provider_session_id = ?
          ORDER BY (s.session_id = ?) DESC LIMIT 1`
-      : `SELECT s.provider, s.user_id, NULL AS binding_owner
+      : `SELECT s.provider, s.user_id, NULL AS assistant_owner
          FROM sessions s
          WHERE s.session_id = ? OR s.provider_session_id = ?
          ORDER BY (s.session_id = ?) DESC LIMIT 1`;
     const row = getConnection()
       .prepare(query)
       .get(session, session, session) as
-      | { provider: string; user_id: number | null; binding_owner: number | null }
+      | { provider: string; user_id: number | null; assistant_owner: number | null }
       | undefined;
     if (!row) return true;
     const ownerScoped = isOwnerScopedProvider(row.provider);
-    if (!ownerScoped && row.binding_owner == null) return true;
+    if (!ownerScoped && row.assistant_owner == null) return true;
     const ownerId =
       typeof owner === 'number' || (typeof owner === 'string' && owner.trim() !== '') ? Number(owner) : NaN;
     if (!Number.isSafeInteger(ownerId)) return false;
     if (ownerScoped && row.user_id !== ownerId) return false;
-    if (row.binding_owner != null && row.binding_owner !== ownerId) return false;
+    if (row.assistant_owner != null && row.assistant_owner !== ownerId) return false;
     return true;
   },
 
@@ -844,7 +844,7 @@ export const sessionsDb = {
    */
   getRecentSessionsPage(limit: number, offset: number, userId?: number | null): RecentSessionsPage {
     const db = getConnection();
-    const ownerFilter = ownerVisibilityFilter(userId, { alias: 'sessions', excludeAssistantBindings: true });
+    const ownerFilter = ownerVisibilityFilter(userId, { alias: 'sessions', excludeAssistantSessions: true });
     const visibilityClause = `
       sessions.isArchived = 0
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
@@ -899,7 +899,7 @@ export const sessionsDb = {
   getSessionsByProjectPath(projectPath: string, userId?: number | null): SessionRow[] {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantBindings: true });
+    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantSessions: true });
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
@@ -940,7 +940,7 @@ export const sessionsDb = {
   getSessionsByProjectPathPage(projectPath: string, limit: number, offset: number, userId?: number | null): SessionRow[] {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantBindings: true });
+    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantSessions: true });
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
@@ -959,7 +959,7 @@ export const sessionsDb = {
   countSessionsByProjectPath(projectPath: string, userId?: number | null): number {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantBindings: true });
+    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantSessions: true });
     const row = db
       .prepare(
         `SELECT COUNT(*) AS count

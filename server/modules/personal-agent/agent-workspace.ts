@@ -90,7 +90,7 @@ function contains(parent: string, child: string) {
 
 function sources(row: Workspace) {
   if (row.directory) return [{ source: row.directory, prefix: '' }];
-  const legacy = personalAgentDb.listLegacyBindings(row.owner);
+  const legacy = personalAgentDb.listLegacyAgentSessions(row.owner);
   const main = legacy.find((item) => !item.task);
   return legacy.map((item) => ({
     source: item.directory,
@@ -264,28 +264,28 @@ async function atomicFile(file: string, content: string) {
 
 async function switchDirectory(row: Workspace) {
   const candidates = personalAgentDb.listRelocationCandidates(row.owner, row.directory);
-  const bindings: typeof candidates = [];
+  const relocated: typeof candidates = [];
   for (const candidate of candidates) {
     try {
       if (await relocateAssistantThread(candidate.provider, candidate.thread ?? '', row.target))
-        bindings.push(candidate);
+        relocated.push(candidate);
     } catch (error) {
-      // Files have been verified. A new binding can recover the conversation from the local history.
+      // Files have been verified. A new session generation can recover the conversation from local history.
       console.warn('[Assistant] Could not relocate native session', candidate.session, String(error));
     }
   }
   runCommittedTransaction(() => {
     projectsDb.createProjectPath(row.target);
-    for (const binding of bindings) {
-      personalAgentDb.updateBindingCwd(binding.id, row.target);
-      if (binding.session)
-        sessionsDb.updateSessionProjectPath(binding.session, row.target);
+    for (const agentSession of relocated) {
+      personalAgentDb.updateAgentSessionCwd(agentSession.id, row.target);
+      if (agentSession.session)
+        sessionsDb.updateSessionProjectPath(agentSession.session, row.target);
     }
     personalAgentDb.completeWorkspaceMove(row.owner, row.revision);
-    const queued = personalAgentDb.listQueuedRunsForBindingCwd(row.owner, row.directory);
+    const queued = personalAgentDb.listQueuedRunsForAgentSessionCwd(row.owner, row.directory);
     for (const run of queued) {
-      const binding = agentService.binding(row.owner, run.task, run, false, row.target);
-      personalAgentDb.updateRunBinding(run.id, binding);
+      const nextAgentSessionId = agentService.ensureAgentSession(row.owner, run.task, run, false, row.target);
+      personalAgentDb.updateRunAgentSession(run.id, nextAgentSessionId);
     }
   });
   broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed' }), row.owner);
@@ -355,8 +355,8 @@ export const agentWorkspace = {
     if (!records.length) return;
     const row = status(owner);
     if (row.target) throw new AssistantError('workspaceBusy', 409);
-    const bindingDirectory = personalAgentDb.getFirstTaskBindingDirectory(owner, id);
-    const root = row.directory || bindingDirectory;
+    const sessionDirectory = personalAgentDb.getFirstTaskAgentSessionDirectory(owner, id);
+    const root = row.directory || sessionDirectory;
     if (!root) return;
     if (!row.directory) await fs.mkdir(root, { recursive: true, mode: 0o700 });
     const meta = await metadata(root, row.identity, !row.directory);
@@ -369,7 +369,7 @@ export const agentWorkspace = {
   },
   status(owner: number) {
     const { directory, target, error, saved, revision } = status(owner);
-    const mainDirectory = personalAgentDb.getLatestMainBindingDirectory(owner);
+    const mainDirectory = personalAgentDb.getLatestMainAgentSessionDirectory(owner);
     return {
       directory,
       target,

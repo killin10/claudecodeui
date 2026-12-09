@@ -15,7 +15,7 @@ import { assistantProviders, type AgentRun } from '@/shared/index.js';
 import { drainTaskDeletions, processTaskDeletions } from './agent-deletion.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
-import { ensureBindingSession } from './agent-session.js';
+import { ensureRuntimeSession } from './agent-session.js';
 import { taskContext, referencedEvent } from './agent-events.js';
 import {
   afterCommit,
@@ -53,7 +53,7 @@ function claim(run: AgentRun): boolean {
   if (run.task && isTaskRunInput(context)) {
     context.reporting = 'tools';
     reportingMode = 'tools';
-    personalAgentDb.ensureBindingReportToken(run.binding, randomBytes(32).toString('hex'));
+    personalAgentDb.ensureAgentSessionReportToken(run.agentSessionId, randomBytes(32).toString('hex'));
     const current = agentService.task(run.owner, run.task);
     context.task.question = current.question;
     context.task.questionId = current.questionId;
@@ -77,19 +77,19 @@ function claim(run: AgentRun): boolean {
 
 async function submit(run: AgentRun) {
   if (run.input.length > 1000000) throw new AssistantError('inputLimit');
-  const binding = personalAgentDb.getBindingSessionAndLegacy(run.binding);
-  if (binding?.session) {
-    const session = sessionsDb.getSessionById(binding.session);
+  const agentSession = personalAgentDb.getAgentSessionRuntimeAndLegacy(run.agentSessionId);
+  if (agentSession?.session) {
+    const session = sessionsDb.getSessionById(agentSession.session);
     if (
-      binding.legacyTools || !session ||
+      agentSession.legacyTools || !session ||
       session.isArchived ||
       !isProviderNativeHistoryAvailable(session.provider, session.provider_session_id)
     ) {
-      agentService.replaceBinding(run);
+      agentService.replaceAgentSession(run);
       return;
     }
   }
-  run.session = await ensureBindingSession(run.owner, run.binding);
+  run.session = await ensureRuntimeSession(run.owner, run.agentSessionId);
   if (!running) return;
   personalAgentDb.setRunSession(run.id, run.session);
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.

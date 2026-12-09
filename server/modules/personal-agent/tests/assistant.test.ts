@@ -12,7 +12,7 @@ import type { AgentExecution, AgentRun } from '../../../../shared/personal-agent
 
 const execution = (model: string) => ({ provider: 'opencode' as const, model, effort: '', permissionMode: 'default' });
 const AGENT_RUN_COLS =
-  "id, owner, coalesce(task_id,'') AS task, revision, model, input, agent_session_id AS binding, state, coalesce(session_id,'') AS session, coalesce(submission_id,'') AS submission, error, provider, permission_mode AS permissionMode, effort";
+  "id, owner, coalesce(task_id,'') AS task, revision, model, input, agent_session_id AS agentSessionId, state, coalesce(session_id,'') AS session, coalesce(submission_id,'') AS submission, error, provider, permission_mode AS permissionMode, effort";
 const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-agent-db-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
 await writeFile(process.env.DATABASE_PATH, '');
@@ -157,9 +157,9 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   const { sessionControlDb, sessionsDb } = await import(
     '@/modules/database/index.js'
   );
-  const { resolveActiveAssistantBinding } = await import('@/modules/providers/index.js');
+  const { resolveActiveAssistantContext } = await import('@/modules/providers/index.js');
   agentService.saveSettings(1, { model: 'test-chat-model', profile: 'test profile' });
-  const id = agentService.binding(1, '', execution('test-chat-model'));
+  const id = agentService.ensureAgentSession(1, '', execution('test-chat-model'));
   const db = getConnection();
   const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(id) as {
     directory: string;
@@ -177,9 +177,9 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   await assert.rejects(runAssistantChat(sessionId, 2, 'private', writer, async () => {}));
   await runAssistantChat(sessionId, 1, 'Hello', writer, async (output, selection) => {
     assert.equal(selection.permissionMode, 'plan');
-    const binding = resolveActiveAssistantBinding(directory, sessionId);
-    assert.equal(JSON.parse(binding!.context!).profile, 'test profile');
-    assert.match(binding!.capability, /^[a-f0-9]{64}$/);
+    const context = resolveActiveAssistantContext(directory, sessionId);
+    assert.equal(JSON.parse(context!.context!).profile, 'test profile');
+    assert.match(context!.capability, /^[a-f0-9]{64}$/);
     output.send(
       createNormalizedMessage({
         sessionId,
@@ -210,7 +210,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   assert.equal(sessionControlDb.get(row.submission, 1)?.state, 'succeeded');
   assert.equal(row.tokens_used, 420);
   assert.equal(row.cost_usd, 0.012);
-  assert.throws(() => resolveActiveAssistantBinding(directory, sessionId));
+  assert.throws(() => resolveActiveAssistantContext(directory, sessionId));
 });
 
 test('executor switches preserve earlier run settings while effort changes resume the task binding', () => {
@@ -253,7 +253,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   const destination = await fs.realpath(await mkdtemp(path.join(tmpdir(),'assistant-destination-')));
   t.after(() => rm(destination,{recursive:true,force:true}));
   const initial = execution('native-model');
-  const main = agentService.binding(owner,'',initial);
+  const main = agentService.ensureAgentSession(owner,'',initial);
   const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(main) as {directory:string};
   sessionsDb.createAppSession('workspace-move-main','opencode',directory);
   db.prepare('UPDATE agent_sessions SET session_id=? WHERE id=?').run('workspace-move-main',main);
@@ -317,11 +317,11 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
 
 test('an obsolete Codex tool schema rotates once and preserves the old binding', () => {
   const selection = { ...execution('codex-tools'), provider: 'codex' as const };
-  const old = agentService.binding(1, '', selection);
+  const old = agentService.ensureAgentSession(1, '', selection);
   getConnection().prepare('UPDATE agent_sessions SET legacy_tools=1 WHERE id=?').run(old);
-  const fresh = agentService.binding(1, '', selection);
+  const fresh = agentService.ensureAgentSession(1, '', selection);
   assert.notEqual(fresh, old);
-  assert.equal(agentService.binding(1, '', selection), fresh);
+  assert.equal(agentService.ensureAgentSession(1, '', selection), fresh);
   assert.ok(getConnection().prepare('SELECT id FROM agent_sessions WHERE id=?').get(old));
 });
 
@@ -383,7 +383,7 @@ test('a bound task can report after its submission ends and retry a delivered oc
   sessionsDb.createAppSession('background', 'opencode', root);
   const run = db.prepare(`UPDATE agent_runs SET state='active',session_id='background',reporting_mode='tools',input=json_set(input,'$.reporting','tools') WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`).get(row.id) as AgentRun;
   const capability = randomBytes(32).toString('hex');
-  db.prepare("UPDATE agent_sessions SET session_id='background',report_token=? WHERE id=?").run(capability, run.binding);
+  db.prepare("UPDATE agent_sessions SET session_id='background',report_token=? WHERE id=?").run(capability, run.agentSessionId);
   db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(row.id);
   settle(run, 'succeeded', '{"outcome":"completed","summary":"only setup","artifacts":[]}');
   const events = () => taskEvents(1, 0).filter(e => e.task === row.id);
@@ -430,9 +430,9 @@ test('deleting a task drains its run and keeps its conversation, reported files 
     title: 'Draft', requirement: 'Write', criteria: 'Return two versions', requiresApproval: false,
   });
   const run = db.prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`).get(item.id) as AgentRun;
-  const binding = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(run.binding) as { directory: string };
-  await mkdir(binding.directory, { recursive: true });
-  const original = path.join(binding.directory, 'draft.txt');
+  const agentSession = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(run.agentSessionId) as { directory: string };
+  await mkdir(agentSession.directory, { recursive: true });
+  const original = path.join(agentSession.directory, 'draft.txt');
   await writeFile(original, 'original');
   const files = [{ path: original, change: 'created' }];
   const artifacts = ['first', 'second'].map(body => ({ title: 'Draft', body }));
@@ -458,7 +458,7 @@ test('deleting a task drains its run and keeps its conversation, reported files 
 
 test('restart continues an unfinished task once with its original session, execution settings and reporting tools', async t => {
   const { sessionControlDb } = await import('@/modules/database/index.js');
-  const { resolveActiveAssistantBinding, sessionsService } = await import('@/modules/providers/index.js');
+  const { resolveActiveAssistantContext, sessionsService } = await import('@/modules/providers/index.js');
   const { registerAssistantRestartResumer, resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
   registerAssistantRestartResumer(resumeAssistantRun);
   t.after(() => registerAssistantRestartResumer(null));
@@ -476,7 +476,7 @@ test('restart continues an unfinished task once with its original session, execu
     const prior = sessionControlService.enqueue(1, session, 'Original request');
     sessionControlDb.transition(prior.submissionId, ['queued'], 'failed', null, 'Provider did not complete successfully.');
     db.prepare('UPDATE agent_tasks SET status=? WHERE id=?').run(status, task.id);
-    db.prepare('UPDATE agent_sessions SET session_id=?, cwd=? WHERE id=?').run(session, root, run.binding);
+    db.prepare('UPDATE agent_sessions SET session_id=?, cwd=? WHERE id=?').run(session, root, run.agentSessionId);
     db.prepare(`UPDATE agent_runs SET session_id=?, submission_id=?, state='active', reported=?,
       reporting_mode='tools', input=json_set(input,'$.reporting','tools') WHERE id=?`)
       .run(session, prior.submissionId, Number(reported), run.id);
@@ -504,9 +504,9 @@ test('restart continues an unfinished task once with its original session, execu
   assert.equal(detail.runs.length, 1);
   assert.equal(detail.runs[0].id, active.run.id);
   assert.equal(detail.runs[0].submission, resume.submissionId);
-  const binding = dispatchIdentity.run(resume.submissionId, () => resolveActiveAssistantBinding(root, active.session));
-  assert.equal(binding?.task, active.task.id);
-  assert.ok(binding?.capability);
+  const assistantCtx = dispatchIdentity.run(resume.submissionId, () => resolveActiveAssistantContext(root, active.session));
+  assert.equal(assistantCtx?.task, active.task.id);
+  assert.ok(assistantCtx?.capability);
   assert.equal(sessionControlDb.get(active.prior.submissionId, 1)?.state, 'failed');
   assert.deepEqual(agentService.detail(1, followup.task.id).runs.map(run => run.state).sort(), ['interrupted', 'queued']);
   for (const item of [followup, unrelated, ...skipped]) {
@@ -516,7 +516,7 @@ test('restart continues an unfinished task once with its original session, execu
 
 test('restart reattaches a main conversation to its existing context and tool receipts', async t => {
   const { sessionControlDb } = await import('@/modules/database/index.js');
-  const { resolveActiveAssistantBinding, sessionsService } = await import('@/modules/providers/index.js');
+  const { resolveActiveAssistantContext, sessionsService } = await import('@/modules/providers/index.js');
   const { registerAssistantRestartResumer, resumeSessionsAfterRestart, sessionControlService } = await import('@/modules/session-control/index.js');
   registerAssistantRestartResumer(resumeAssistantRun);
   t.after(() => registerAssistantRestartResumer(null));
@@ -525,7 +525,7 @@ test('restart reattaches a main conversation to its existing context and tool re
   const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('restart-main','unused')").run().lastInsertRowid);
   const session = 'restart-main-session';
   const restartExec = execution('restart-main');
-  const restartBinding = agentService.binding(owner, '', restartExec);
+  const restartAgentSession = agentService.ensureAgentSession(owner, '', restartExec);
   const run = 'restart-main-active-run';
   db.prepare(
     "INSERT INTO agent_runs(id,seq,owner,kind,task_id,revision,model,input,agent_session_id,state,provider,effort,permission_mode) VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM agent_runs),?,'main',NULL,1,?,?,?,'active',?,?,?)",
@@ -534,7 +534,7 @@ test('restart reattaches a main conversation to its existing context and tool re
     owner,
     restartExec.model,
     JSON.stringify({ request: 'Original question', authorizedSources: [] }),
-    restartBinding,
+    restartAgentSession,
     restartExec.provider,
     restartExec.effort,
     restartExec.permissionMode,
@@ -550,9 +550,9 @@ test('restart reattaches a main conversation to its existing context and tool re
   await resumeSessionsAfterRestart();
   const [next] = sessionControlDb.queued().filter(row => row.sessionId === session);
   assert.equal(next.userId, owner);
-  const binding = dispatchIdentity.run(next.submissionId, () => resolveActiveAssistantBinding(root, session));
-  assert.ok(binding?.capability);
-  const context = JSON.parse(binding.context!);
+  const assistantCtx = dispatchIdentity.run(next.submissionId, () => resolveActiveAssistantContext(root, session));
+  assert.ok(assistantCtx?.capability);
+  const context = JSON.parse(assistantCtx.context!);
   assert.equal(context.request, 'Original question');
   assert.equal(context.restartInstruction, next.content);
   assert.equal(sessionControlDb.get(original.submissionId, owner)?.state, 'interrupted');
@@ -570,7 +570,7 @@ test('a revision reuses the delivered task and binding; cancellation requires ex
   const delivered = agentService.task(1, item.id);
   const revised = agentService.reply(1, item.id, {revision:delivered.revision,body:'Add mobile support'});
   const next = db.prepare(`SELECT ${AGENT_RUN_COLS} FROM agent_runs WHERE id=?`).get(revised.run) as AgentRun;
-  assert.equal(next.binding, first.binding);
+  assert.equal(next.agentSessionId, first.agentSessionId);
   assert.equal(agentService.detail(1, item.id).artifacts[0].body, 'Original');
   const stopped = agentService.change(1, item.id, {action:'stop',revision:next.revision});
   assert.throws(() => agentService.reply(1,item.id,{revision:stopped.revision,body:'Add more'}));
@@ -668,9 +668,9 @@ test('deleting a task with artifacts before configuring a custom workspace still
     requiresApproval: false,
   });
   const run = db.prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`).get(item.id) as AgentRun;
-  const binding = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(run.binding) as { directory: string };
-  await fs.mkdir(binding.directory, { recursive: true });
-  await fs.writeFile(path.join(binding.directory, 'work.txt'), 'keep me');
+  const agentSession = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(run.agentSessionId) as { directory: string };
+  await fs.mkdir(agentSession.directory, { recursive: true });
+  await fs.writeFile(path.join(agentSession.directory, 'work.txt'), 'keep me');
   reportResult(run, 'early-art', {
     outcome: 'completed',
     summary: 'Done',
@@ -682,7 +682,7 @@ test('deleting a task with artifacts before configuring a custom workspace still
   agentService.change(owner, item.id, { revision, action: 'delete' });
   await processTaskDeletions();
   assert.equal(agentWorkspace.status(owner).directory, '');
-  assert.equal(await fs.readFile(assistantArtifactPath(binding.directory, item.id, 1), 'utf8'), 'preserved artifact body');
+  assert.equal(await fs.readFile(assistantArtifactPath(agentSession.directory, item.id, 1), 'utf8'), 'preserved artifact body');
 
   const preview = await agentWorkspace.preview(owner, destination);
   assert.ok(!preview.files.some((file) => file.includes('.cloudcli-assistant')));
@@ -703,8 +703,8 @@ test('deleting a task with artifacts before configuring a custom workspace still
   );
   const rogueDest = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-rogue-dest-')));
   t.after(() => rm(rogueDest, { recursive: true, force: true }));
-  const rogueBinding = agentService.binding(rogueOwner, '', execution('rogue'));
-  const { directory: rogueDir } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(rogueBinding) as { directory: string };
+  const rogueSession = agentService.ensureAgentSession(rogueOwner, '', execution('rogue'));
+  const { directory: rogueDir } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(rogueSession) as { directory: string };
   await fs.mkdir(path.join(rogueDir, '.cloudcli-assistant'), { recursive: true });
   await fs.writeFile(path.join(rogueDir, '.cloudcli-assistant', 'identity'), 'not-this-owner');
   await assert.rejects(agentWorkspace.preview(rogueOwner, rogueDest));

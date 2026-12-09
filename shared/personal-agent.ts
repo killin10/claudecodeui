@@ -49,7 +49,7 @@ export type AgentRun = AgentExecution & {
   revision: number;
   state: AgentRunState;
   input: string;
-  binding: string;
+  agentSessionId: string;
   session: string;
   submission: string;
   error: string;

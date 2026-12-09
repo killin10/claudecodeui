@@ -187,7 +187,7 @@ function readHistoryRows(db: Database.Database, sessionId: string): OpenCodeHist
   });
 }
 
-/** Assistant handoff only replaces a binding after a successful native history lookup. */
+/** Assistant handoff only replaces an agent session after a successful native history lookup. */
 export function openCodeHistoryExists(sessionId: string): boolean {
   const exists = withOpenCodeDb((db) =>
     Boolean(db.prepare('SELECT 1 FROM session_v2 WHERE id=?').get(sessionId)),

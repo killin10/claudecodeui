@@ -10,7 +10,7 @@ export function assistantArtifactPath(root: string, taskId: string, version: num
   return path.join(root, ASSISTANT_META_DIR, 'artifacts', taskId, `${version}.md`);
 }
 
-/** Root directory holding managed per-binding assistant workspaces alongside the SQLite database. Used by `agent.service.ts` and `agent-workspace.ts`. */
+/** Root directory holding managed per-session assistant workspaces alongside the SQLite database. Used by `agent.service.ts` and `agent-workspace.ts`. */
 export function assistantWorkspacesRoot(dbRoot = path.dirname(getDatabasePath())): string {
   return path.join(dbRoot, 'assistant-workspaces');
 }

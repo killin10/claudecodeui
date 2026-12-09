@@ -14,33 +14,33 @@ import { extractRunUsage, type AgentRunUsage } from './agent-results.js';
 import { wakeAgentWorker } from './agent-wake.js';
 import { agentService, runCommittedTransaction, serializeAgentRunInput } from './agent.service.js';
 
-function initialSessionTitle(owner: number, bindingId: string): string | undefined {
-  const receipt = sessionControlDb.receipt(owner, 'create', 'assistant.' + bindingId);
+function initialSessionTitle(owner: number, agentSessionId: string): string | undefined {
+  const receipt = sessionControlDb.receipt(owner, 'create', 'assistant.' + agentSessionId);
   return receipt ? JSON.parse(receipt.response).title : undefined;
 }
 
-/** Worker and interactive entry share an idempotent allocation per assistant binding. */
-export async function ensureBindingSession(owner: number, id: string) {
-  const binding = personalAgentDb.getBindingForSessionEnsure(owner, id);
-  if (!binding) throw new Error(assistantStrings(owner).denied);
-  if (binding.session) return binding.session;
-  await mkdir(binding.directory, { recursive: true, mode: 0o700 });
+/** Worker and interactive entry share an idempotent allocation per assistant session generation. */
+export async function ensureRuntimeSession(owner: number, id: string) {
+  const agentSession = personalAgentDb.getAgentSessionForEnsure(owner, id);
+  if (!agentSession) throw new Error(assistantStrings(owner).denied);
+  if (agentSession.session) return agentSession.session;
+  await mkdir(agentSession.directory, { recursive: true, mode: 0o700 });
   const token = 'assistant.' + id;
   // A retry must use the original creation title even if the owner has since changed languages.
   const previousTitle = initialSessionTitle(owner, id);
-  const title = previousTitle ?? assistantStrings(owner)[binding.task ? 'taskSession' : 'title'];
+  const title = previousTitle ?? assistantStrings(owner)[agentSession.task ? 'taskSession' : 'title'];
   // Persist ownership before the session service can publish a sidebar event in a shared project.
-  const bind = (sessionId: string) => personalAgentDb.setBindingSession(id, sessionId);
+  const attach = (sessionId: string) => personalAgentDb.attachRuntimeSession(id, sessionId);
   const created = await sessionControlService.create(owner, {
-    provider: binding.provider,
-    effort: binding.effort || undefined,
-    model: binding.model || undefined,
-    projectPath: binding.directory,
+    provider: agentSession.provider,
+    effort: agentSession.effort || undefined,
+    model: agentSession.model || undefined,
+    projectPath: agentSession.directory,
     title,
-    permissionMode: binding.permissionMode,
+    permissionMode: agentSession.permissionMode,
     clientToken: token,
-  }, bind);
-  if (previousTitle !== undefined) bind(created.sessionId);
+  }, attach);
+  if (previousTitle !== undefined) attach(created.sessionId);
   return created.sessionId;
 }
 
@@ -57,12 +57,12 @@ async function defaultExecution(owner: number): Promise<AgentExecution> {
 
 const opening = new Map<number,number>();
 
-/** The migrator waits for session creation to finish publishing its binding before switching cwd. */
+/** The migrator waits for session creation to finish attaching its runtime session before switching cwd. */
 export function openingAssistantSession(owner: number) {
   return opening.has(owner);
 }
 
-/** Opens the current executor binding, including sessions created by earlier releases. */
+/** Opens the current executor session generation, including sessions created by earlier releases. */
 export async function openAssistantSession(owner:number) {
   opening.set(owner,(opening.get(owner) ?? 0) + 1);
   try { return await openSession(owner); }
@@ -78,12 +78,12 @@ async function openSession(owner: number) {
   if (personalAgentDb.isWorkspaceMoving(owner)) {
     const active = personalAgentDb.getLatestActiveMainRun(owner);
     if (!active) throw new Error(assistantStrings(owner).workspaceBusy);
-    const { session, binding, ...execution } = active;
-    return { sessionId: session, initialTitle: initialSessionTitle(owner,binding), execution };
+    const { session, agentSessionId, ...execution } = active;
+    return { sessionId: session, initialTitle: initialSessionTitle(owner, agentSessionId), execution };
   }
   const id = runCommittedTransaction(() => {
-    let key = agentService.binding(owner, '', selection);
-    const existingSession = personalAgentDb.getBindingSession(key);
+    let key = agentService.ensureAgentSession(owner, '', selection);
+    const existingSession = personalAgentDb.getAgentSessionRuntimeId(key);
     if (existingSession) {
       const session = sessionsDb.getSessionById(existingSession);
       if (
@@ -91,12 +91,12 @@ async function openSession(owner: number) {
         session.isArchived ||
         !isProviderNativeHistoryAvailable(session.provider, session.provider_session_id)
       ) {
-        key = agentService.binding(owner, '', selection, true);
+        key = agentService.ensureAgentSession(owner, '', selection, true);
       }
     }
     return key;
   });
-  const sessionId = await ensureBindingSession(owner, id);
+  const sessionId = await ensureRuntimeSession(owner, id);
   const row = sessionsDb.getSessionById(sessionId);
   if (row && (row.effort || '') !== selection.effort)
     sessionsDb.setSessionEffort(sessionId, selection.effort);
@@ -148,19 +148,19 @@ export async function runAssistantChat(
     const snapshot = personalAgentDb.getActiveRunExecutionSnapshot(sessionId, submitted, owner);
     if (snapshot) return run(writer, snapshot);
   }
-  const binding = personalAgentDb.findMainBindingBySession(sessionId, owner);
-  if (!binding) throw new Error(assistantStrings(owner).denied);
+  const agentSession = personalAgentDb.findMainAgentSessionByRuntimeId(sessionId, owner);
+  if (!agentSession) throw new Error(assistantStrings(owner).denied);
   const selection = await defaultExecution(owner);
-  const latest = personalAgentDb.findLatestBinding(owner, '');
+  const latest = personalAgentDb.findLatestAgentSession(owner, '');
   const expectedCwd = personalAgentDb.getWorkspacePath(owner);
   if (
     personalAgentDb.isWorkspaceMoving(owner) ||
     !latest ||
-    latest.id !== binding.id ||
+    latest.id !== agentSession.id ||
     latest.legacyTools ||
     latest.cwd !== expectedCwd ||
-    selection.provider !== binding.provider ||
-    selection.model !== binding.model
+    selection.provider !== agentSession.provider ||
+    selection.model !== agentSession.model
   )
     throw new Error(assistantStrings(owner).defaultsChanged);
   const { model, provider, effort } = selection;
@@ -202,7 +202,7 @@ export async function runAssistantChat(
       revision,
       model,
       input,
-      binding: binding.id,
+      agentSessionId: agentSession.id,
       session: sessionId,
       submission: row.submissionId,
       capability: randomBytes(32).toString('hex'),

@@ -27,7 +27,7 @@ export async function cancelProviderAssistantAutomations(
   }
 }
 
-/** The assistant migrator retains a native binding only after the executor confirms its new location. Used by Personal Agent. */
+/** The assistant migrator retains a native session only after the executor confirms its new location. Used by Personal Agent. */
 export async function relocateAssistantThread(provider: string, thread: string, directory: string): Promise<boolean> {
   if (!thread) return true;
   if (provider === 'codex') return relocateCodexAssistantThread(thread, directory);
