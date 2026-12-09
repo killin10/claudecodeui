@@ -7,6 +7,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { useTranslation } from 'react-i18next';
+import { Link, useInRouterContext } from 'react-router-dom';
 
 import { MermaidDiagram } from '@/modules/code-editor';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
@@ -29,6 +30,29 @@ type MarkdownProps = {
 // everything else is treated as a workspace file reference.
 const isExternalHref = (href?: string): boolean =>
   !!href && (/^(https?:|mailto:|tel:|data:)/i.test(href) || href.startsWith('#'));
+
+// CloudCLI's own client-side routes (see src/App.tsx). These start with `/`
+// and would otherwise be mistaken for absolute filesystem paths.
+const APP_ROUTE_PATTERN = /^\/(?:assistant(?:[/?#].*)?|schedules(?:[?#].*)?|session\/[^/?#]+(?:[?#].*)?)$/;
+const isAppRouteHref = (href?: string): href is string => Boolean(href && APP_ROUTE_PATTERN.test(href));
+
+// Navigates to CloudCLI in-app routes via React Router when mounted inside a
+// Router, falling back to a plain anchor in standalone/unit-test renders.
+function AppRouteLink({ href, children }: { href: string; children?: React.ReactNode }) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <Link to={href} className="text-blue-600 hover:underline dark:text-blue-400">
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={href} className="text-blue-600 hover:underline dark:text-blue-400">
+      {children}
+    </a>
+  );
+}
 
 // Match trailing `:line`, `:line:col`, or GitHub-style `#L10` / `#L10-L20`
 // (with optional column `C\d+`) so the editor can open the target line.
@@ -367,6 +391,10 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
     () => ({
       ...markdownComponents,
       a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {
+        if (isAppRouteHref(href)) {
+          return <AppRouteLink href={href}>{linkChildren}</AppRouteLink>;
+        }
+
         // Prefer the href when it is a real path; otherwise fall back to the
         // link text, since models often emit `[src/foo.ts]()` with an empty href.
         const linkText = childrenToText(linkChildren);

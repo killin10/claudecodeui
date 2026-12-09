@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { fireEvent, render } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, test, vi } from 'vitest';
 
 import { Markdown } from '@/modules/chat/transcript/Markdown';
@@ -148,6 +149,32 @@ test.each([
   assert.ok(link);
   assert.equal(link.getAttribute('href'), '');
   fireEvent.click(link);
+  assert.equal(openFileInEditor.mock.calls.length, 0);
+  assert.equal(openDirectory.mock.calls.length, 0);
+});
+
+test.each([
+  ['/assistant/tasks/87add1c5-5178-4f32-a505-e7d0c3cde69d', '/assistant/tasks/87add1c5-5178-4f32-a505-e7d0c3cde69d'],
+  ['/assistant/tasks/t1#artifact-a1', '/assistant/tasks/t1#artifact-a1'],
+  ['/assistant#assistant-event-42', '/assistant#assistant-event-42'],
+  ['/assistant/settings', '/assistant/settings'],
+  ['/schedules', '/schedules'],
+  ['/session/abc-123', '/session/abc-123'],
+])('in-app route link %s navigates via React Router instead of opening the code editor', (href, expectedLocation) => {
+  function LocationProbe() {
+    const location = useLocation();
+    return <span data-testid="loc">{`${location.pathname}${location.search}${location.hash}`}</span>;
+  }
+
+  const { getByRole, getByTestId } = render(
+    <MemoryRouter initialEntries={['/assistant']}>
+      <Markdown>{`[提醒已设好](${href})`}</Markdown>
+      <LocationProbe />
+    </MemoryRouter>,
+  );
+
+  fireEvent.click(getByRole('link'));
+  assert.equal(getByTestId('loc').textContent, expectedLocation);
   assert.equal(openFileInEditor.mock.calls.length, 0);
   assert.equal(openDirectory.mock.calls.length, 0);
 });
