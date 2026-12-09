@@ -34,6 +34,13 @@ const PLAN_MODE_SYSTEM_PROMPT = [
   'When your implementation plan is ready, call the `exit_plan_mode` tool with the complete Markdown plan so the user can approve and switch to execution.',
 ].join(' ');
 
+const PLAN_MODE_READONLY_SYSTEM_PROMPT = [
+  'You are operating in read-only Plan Mode.',
+  'Inspect the codebase with read-only tools only (`read`, `grep`, `find`, `ls`).',
+  'Do not attempt to run shell commands or modify files.',
+  'Present your complete implementation plan directly in your response.',
+].join(' ');
+
 const MAX_SESSION_APPROVAL_ENTRIES = 500;
 const USER_MCP_TOOLS = [
   'codemode',
@@ -188,10 +195,12 @@ async function startRpc(
   scratchDir: string,
   binding: PiAssistantTurnBinding,
 ) {
+  const isInteractivePlan = !binding.isAssistant && options.unattended !== true;
   const scope = {
     ready: turn.ready,
     mode: options.permissionMode,
     isAssistant: binding.isAssistant,
+    unattended: options.unattended === true,
     tools: binding.tools,
     approvedRules,
     endpoint: binding.endpoint,
@@ -201,7 +210,9 @@ async function startRpc(
 
   const appendedPrompts = [
     binding.systemPrompt,
-    options.permissionMode === 'plan' ? PLAN_MODE_SYSTEM_PROMPT : undefined,
+    options.permissionMode === 'plan'
+      ? (isInteractivePlan ? PLAN_MODE_SYSTEM_PROMPT : PLAN_MODE_READONLY_SYSTEM_PROMPT)
+      : undefined,
   ].filter((text): text is string => Boolean(text));
   const systemPromptArgs = appendedPrompts.length > 0
     ? ['--append-system-prompt', await writePiTempFile(scratchDir, 'system-prompt.md', appendedPrompts.join('\n\n'))]

@@ -194,7 +194,7 @@ function getUserTurnOrdinalBefore(
       break;
     }
 
-    if (candidate.kind === 'text' && candidate.role === 'user') {
+    if (candidate.kind === 'text' && candidate.role === 'user' && !isOptimisticCompactCommand(candidate)) {
       userCount++;
     }
   }
@@ -235,13 +235,14 @@ function findServerTurnRangeByOrdinal(
   return { start, end };
 }
 
-function isAssistantTextEchoedInSameTurnOnServer(
+function isAssistantBlockEchoedInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
+  targetKind: 'text' | 'thinking',
 ): boolean {
-  const assistantText = (message.content || '').trim();
-  if (!assistantText) {
+  const blockText = (message.content || '').trim();
+  if (!blockText) {
     return false;
   }
 
@@ -253,19 +254,23 @@ function isAssistantTextEchoedInSameTurnOnServer(
 
   return serverMessages
     .slice(turnRange.start + 1, turnRange.end)
-    .some((serverMessage) =>
-      serverMessage.kind === 'text'
-      && serverMessage.role === 'assistant'
-      && (serverMessage.content || '').trim() === assistantText,
-    );
+    .some((serverMessage) => {
+      if (targetKind === 'thinking') {
+        return serverMessage.kind === 'thinking'
+          && (serverMessage.content || '').trim() === blockText;
+      }
+      return serverMessage.kind === 'text'
+        && serverMessage.role === 'assistant'
+        && (serverMessage.content || '').trim() === blockText;
+    });
 }
 
 /**
  * After `finalizeStreaming`, the client holds a synthetic assistant `text` row
  * while the sessions API soon returns the same reply with a different id.
  * Those sit back-to-back in merged order and look like duplicate bubbles until
- * A persisted-tail refresh reconciles realtime. Collapse same-text assistant rows and
- * stream_placeholder → text when content matches.
+ * A persisted-tail refresh reconciles realtime. Collapse same-text assistant rows,
+ * adjacent duplicate thinking blocks, and stream_placeholder → text when content matches.
  */
 function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedMessage[] {
   const out: NormalizedMessage[] = [];
@@ -286,6 +291,12 @@ function dedupeAdjacentAssistantEchoes(merged: NormalizedMessage[]): NormalizedM
         && prev.role === 'assistant'
         && m.role === 'assistant'
       ) {
+        const ms = (m.content || '').trim();
+        if (ms.length > 0 && ms === (prev.content || '').trim()) {
+          continue;
+        }
+      }
+      if (prev.kind === 'thinking' && m.kind === 'thinking') {
         const ms = (m.content || '').trim();
         if (ms.length > 0 && ms === (prev.content || '').trim()) {
           continue;
@@ -314,11 +325,13 @@ function pruneRealtimeSupersededByServer(
   previousServerMessages: NormalizedMessage[],
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
+  options: { allowCompactionPrune?: boolean } = {},
 ): NormalizedMessage[] {
   if (realtimeMessages.length === 0) {
     return realtimeMessages;
   }
 
+  const { allowCompactionPrune = true } = options;
   const serverIds = new Set(serverMessages.map((message) => message.id));
   // A previously seen native row must not acknowledge a second send of the same text.
   const knownIds = new Set(previousServerMessages.map((message) => message.id));
@@ -327,8 +340,9 @@ function pruneRealtimeSupersededByServer(
   }
   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages, knownIds);
   // Only retire live compaction rows and optimistic `/compact` bubbles once a
-  // brand-new persisted compaction boundary arrives from the server.
-  const hasNewServerCompaction = serverMessages.some(
+  // brand-new persisted compaction boundary arrives on a tail refresh (never on
+  // `fetchMore` loading older historical pages).
+  const hasNewServerCompaction = allowCompactionPrune && serverMessages.some(
     (message) => Boolean(message.compact) && !knownIds.has(message.id),
   );
 
@@ -345,14 +359,21 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'stream_delta' || message.id === `__streaming_${message.sessionId}`) {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
+      if (isAssistantBlockEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages, 'text')) {
         return false;
       }
       return true;
     }
 
     if (message.kind === 'text' && message.role === 'assistant') {
-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
+      if (isAssistantBlockEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages, 'text')) {
+        return false;
+      }
+      return true;
+    }
+
+    if (message.kind === 'thinking') {
+      if (isAssistantBlockEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages, 'thinking')) {
         return false;
       }
       return true;
@@ -726,7 +747,12 @@ export function useSessionStore() {
           const liveIds = new Set(slot.realtimeMessages.map(message => message.id));
           prependedCount = data.messages.slice(0, olderMerge.prependedCount)
             .filter(message => !liveIds.has(message.id)).length;
-          slot.realtimeMessages = pruneRealtimeSupersededByServer(cachedMessages, olderMerge.messages, slot.realtimeMessages);
+          slot.realtimeMessages = pruneRealtimeSupersededByServer(
+            cachedMessages,
+            olderMerge.messages,
+            slot.realtimeMessages,
+            { allowCompactionPrune: false },
+          );
           slot.serverMessages = olderMerge.messages;
           slot.hasMore = data.hasMore;
           slot.total = data.total;

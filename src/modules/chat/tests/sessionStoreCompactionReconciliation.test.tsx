@@ -205,4 +205,174 @@ describe('useSessionStore compaction live-to-history reconciliation', () => {
       ['u1', 'a1', 'pi-compaction:entry-99', 'local_normal'],
     );
   });
+
+  it('prunes both live thinking and assistant text rows on a Pi reasoning turn without duplicating either', async () => {
+    const { result } = await loadPiSessionStore();
+
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_user_2',
+        role: 'user',
+        content: 'Explain why this fails',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-thinking-uuid',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Let me trace the branch carefully.',
+        timestamp: '2026-01-01T00:00:05.100Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-text-uuid',
+        kind: 'text',
+        role: 'assistant',
+        content: 'It fails because of a null check.',
+        timestamp: '2026-01-01T00:00:05.200Z',
+      }));
+    });
+
+    mockServerHistory([
+      ...BASE_HISTORY,
+      createRow({
+        id: 'pi:u2:user',
+        role: 'user',
+        content: 'Explain why this fails',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }),
+      createRow({
+        id: 'pi:a2:thinking:0',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Let me trace the branch carefully.',
+        timestamp: '2026-01-01T00:00:06.000Z',
+      }),
+      createRow({
+        id: 'pi:a2:text:1',
+        kind: 'text',
+        role: 'assistant',
+        content: 'It fails because of a null check.',
+        timestamp: '2026-01-01T00:00:06.000Z',
+      }),
+    ]);
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    const merged = result.current.getMessages('pi-session-1');
+    assert.deepEqual(
+      merged.map((message) => message.id),
+      ['u1', 'a1', 'pi:u2:user', 'pi:a2:thinking:0', 'pi:a2:text:1'],
+    );
+  });
+
+  it('does not let fetchMore loading an older compaction prune an active live compaction row', async () => {
+    sessionMessages.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { messages: BASE_HISTORY, total: 4, hasMore: true } }),
+    });
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const { result } = renderHook(() => useSessionStore());
+    await act(async () => {
+      await result.current.fetchFromServer('pi-session-1', { limit: 2, offset: 0 });
+    });
+
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_compact_live',
+        role: 'user',
+        content: '/compact',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'pi-compaction:live-active',
+        content: 'Compacting conversation…',
+        compact: { phase: 'running', trigger: 'manual' },
+        timestamp: '2026-01-01T00:00:05.100Z',
+      }));
+    });
+
+    const olderPage = [
+      createRow({ id: 'u0', role: 'user', content: 'Earlier prompt', timestamp: '2026-01-01T00:00:00.100Z' }),
+      createRow({
+        id: 'pi-compaction:ancient',
+        content: 'Context compacted · 40k tokens',
+        compact: { phase: 'done', trigger: 'auto', preTokens: 40_000 },
+        timestamp: '2026-01-01T00:00:00.500Z',
+      }),
+    ];
+    sessionMessages.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { messages: olderPage, total: 4, hasMore: false } }),
+    });
+
+    await act(async () => {
+      await result.current.fetchMore('pi-session-1', { limit: 2 });
+    });
+
+    const ids = result.current.getMessages('pi-session-1').map((message) => message.id);
+    assert.ok(ids.includes('pi-compaction:ancient'));
+    assert.ok(ids.includes('local_compact_live'));
+    assert.ok(ids.includes('pi-compaction:live-active'));
+  });
+
+  it('ignores retained failed /compact optimistic bubbles when aligning subsequent turns', async () => {
+    const { result } = await loadPiSessionStore();
+
+    act(() => {
+      // A failed /compact bubble remains visible in realtimeMessages.
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_failed_compact',
+        role: 'user',
+        content: '/compact',
+        timestamp: '2026-01-01T00:00:03.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'pi-compaction:failed',
+        content: 'Compaction failed: too small',
+        compact: { phase: 'failed', trigger: 'manual', error: 'too small' },
+        timestamp: '2026-01-01T00:00:03.100Z',
+      }));
+      // Next real turn arrives.
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_real_turn',
+        role: 'user',
+        content: 'Next real question',
+        timestamp: '2026-01-01T00:00:04.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-reply-after-failed-compact',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Direct answer',
+        timestamp: '2026-01-01T00:00:04.500Z',
+      }));
+    });
+
+    mockServerHistory([
+      ...BASE_HISTORY,
+      createRow({
+        id: 'pi:u2',
+        role: 'user',
+        content: 'Next real question',
+        timestamp: '2026-01-01T00:00:04.000Z',
+      }),
+      createRow({
+        id: 'pi:a2',
+        role: 'assistant',
+        content: 'Direct answer',
+        timestamp: '2026-01-01T00:00:04.800Z',
+      }),
+    ]);
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    const merged = result.current.getMessages('pi-session-1');
+    const answers = merged.filter((message) => message.content === 'Direct answer');
+    assert.equal(answers.length, 1);
+    assert.equal(answers[0]?.id, 'pi:a2');
+  });
 });

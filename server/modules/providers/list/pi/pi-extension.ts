@@ -5,6 +5,7 @@ type TurnBinding = {
   ready: string;
   mode: string;
   isAssistant?: boolean;
+  unattended?: boolean;
   tools: string[];
   approvedRules?: string[];
   endpoint?: string;
@@ -251,9 +252,12 @@ export default function cloudCliExtension(pi: ExtensionHost) {
   pi.on('tool_call', async (event, ctx) => {
     if (binding.tools.includes(event.toolName) || readOnly.has(event.toolName)) return;
     if (currentMode === 'plan') {
+      const reason = binding.isAssistant || binding.unattended
+        ? 'Plan mode is read-only. Present your plan in your response without modifying files or running shell commands.'
+        : 'Plan mode is read-only. Call exit_plan_mode with your plan for user approval before modifying files or running shell commands.';
       return {
         block: true,
-        reason: 'Plan mode is read-only. Call exit_plan_mode with your plan for user approval before modifying files or running shell commands.',
+        reason,
       };
     }
     if (currentMode === 'bypassPermissions') return;

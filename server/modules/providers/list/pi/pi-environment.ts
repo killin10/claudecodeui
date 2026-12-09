@@ -219,6 +219,7 @@ export async function readPiAuthStatus(
 }> {
   const defaultModel = await readPiDefaultModel(sourceDir);
   const defaultProvider = defaultModel ? defaultModel.slice(0, defaultModel.indexOf('/')) : null;
+  let failedOauthMethod: string | null = null;
 
   const authPath = path.join(sourceDir, 'auth.json');
   if (existsSync(authPath)) {
@@ -231,16 +232,21 @@ export async function readPiAuthStatus(
       });
       if (entries.length > 0) {
         const preferred = defaultProvider ? entries.find(([key]) => key === defaultProvider) : undefined;
-        const [chosenProvider, chosenRaw] = preferred ?? entries[0];
-        const chosen = chosenRaw as Record<string, unknown>;
-        const method = typeof chosen.type === 'string' && chosen.type.trim() ? chosen.type.trim() : 'api_key';
-        if (method === 'oauth' && options.verifyOauth !== false && sourceDir === getPiAgentSourceDir()) {
-          const verified = await verifyPiOauthCredential(chosenProvider, authPath);
-          if (verified !== null) {
-            return { authenticated: verified, method };
+        const orderedEntries = preferred
+          ? [preferred, ...entries.filter(([key]) => key !== defaultProvider)]
+          : entries;
+        for (const [chosenProvider, chosenRaw] of orderedEntries) {
+          const chosen = chosenRaw as Record<string, unknown>;
+          const method = typeof chosen.type === 'string' && chosen.type.trim() ? chosen.type.trim() : 'api_key';
+          if (method === 'oauth' && options.verifyOauth !== false && sourceDir === getPiAgentSourceDir()) {
+            const verified = await verifyPiOauthCredential(chosenProvider, authPath);
+            if (verified === false) {
+              failedOauthMethod ??= method;
+              continue;
+            }
           }
+          return { authenticated: true, method };
         }
-        return { authenticated: true, method };
       }
     } catch {
       // Fall through to check models.json custom providers.
@@ -271,7 +277,7 @@ export async function readPiAuthStatus(
     return { authenticated: true, method: 'api_key' };
   }
 
-  return { authenticated: false, method: null };
+  return { authenticated: false, method: failedOauthMethod };
 }
 
 /** Writes a `0o600` private file inside the turn's temporary scratch directory so secrets never appear in process env or `~/.pi/agent`. Used by `list/pi/pi-runtime.ts`. */

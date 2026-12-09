@@ -2303,3 +2303,78 @@ test('parseInteractivePiProcesses skips auth/update subcommands without false-ma
     { pid: 204 },
   ]);
 });
+
+test('Pi extension omits exit_plan_mode wording in assistant/unattended plan mode and readPiAuthStatus falls back past invalid OAuth', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-final-edge-'));
+  const binDir = path.join(root, 'bin');
+  const agentDir = path.join(root, 'pi-agent');
+  await mkdir(binDir, { recursive: true });
+  await mkdir(agentDir, { recursive: true });
+
+  // Fake `pi auth check` reporting OAuth not ready so we verify fallback behavior.
+  const fakePi = path.join(binDir, 'pi');
+  await writeFile(fakePi, `#!/bin/sh\necho '{"ready":false}'\n`, 'utf8');
+  await chmod(fakePi, 0o755);
+
+  const prevAgent = process.env.PI_CODING_AGENT_DIR;
+  const prevPath = process.env.PATH;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.PATH = `${binDir}${path.delimiter}${prevPath || ''}`;
+  t.after(async () => {
+    if (prevAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prevAgent;
+    process.env.PATH = prevPath;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // 1. Expired/unready OAuth alone -> authenticated: false, method: 'oauth'
+  await writeFile(path.join(agentDir, 'auth.json'), JSON.stringify({
+    openai: { type: 'oauth', access: 'stale-token' },
+  }));
+  const onlyBadOauth = await readPiAuthStatus(agentDir, { env: {} });
+  assert.deepEqual(onlyBadOauth, { authenticated: false, method: 'oauth' });
+
+  // 2. Same unready OAuth + valid env API key -> falls back cleanly to authenticated: true
+  const envFallback = await readPiAuthStatus(agentDir, { env: { ANTHROPIC_API_KEY: 'sk-ant-valid' } });
+  assert.deepEqual(envFallback, { authenticated: true, method: 'api_key' });
+
+  // 3. Same unready OAuth + valid secondary api_key entry in auth.json -> authenticated: true
+  await writeFile(path.join(agentDir, 'auth.json'), JSON.stringify({
+    openai: { type: 'oauth', access: 'stale-token' },
+    anthropic: { type: 'api_key', key: 'sk-ant-key' },
+  }));
+  const secondaryEntry = await readPiAuthStatus(agentDir, { env: {} });
+  assert.deepEqual(secondaryEntry, { authenticated: true, method: 'api_key' });
+
+  // 4. Plan-mode block reason omits exit_plan_mode for unattended/assistant runs.
+  const runPlanBlock = async (binding: Record<string, unknown>) => {
+    const scopePath = path.join(root, `scope-${Math.random().toString(36).slice(2)}.json`);
+    await writeFile(scopePath, JSON.stringify(binding), 'utf8');
+    const prevTurnFile = process.env.CLOUDCLI_PI_TURN_FILE;
+    process.env.CLOUDCLI_PI_TURN_FILE = scopePath;
+    let toolCallHandler: ((event: { toolName: string; input: unknown }, ctx: unknown) => Promise<unknown>) | undefined;
+    try {
+      cloudCliExtension({
+        registerMcpServer: () => {},
+        getActiveTools: () => [],
+        registerTool: () => {},
+        registerCommand: () => {},
+        on: (name, cb) => {
+          if (name === 'tool_call') toolCallHandler = cb as typeof toolCallHandler;
+        },
+      });
+    } finally {
+      if (prevTurnFile === undefined) delete process.env.CLOUDCLI_PI_TURN_FILE;
+      else process.env.CLOUDCLI_PI_TURN_FILE = prevTurnFile;
+    }
+    return toolCallHandler?.({ toolName: 'bash', input: { command: 'ls' } }, {}) as Promise<{ block?: boolean; reason?: string }>;
+  };
+
+  const unattendedBlock = await runPlanBlock({ ready: 'r1', mode: 'plan', unattended: true, tools: [] });
+  assert.equal(unattendedBlock?.block, true);
+  assert.equal(unattendedBlock?.reason?.includes('exit_plan_mode'), false);
+
+  const interactiveBlock = await runPlanBlock({ ready: 'r2', mode: 'plan', isAssistant: false, unattended: false, tools: [] });
+  assert.equal(interactiveBlock?.block, true);
+  assert.equal(interactiveBlock?.reason?.includes('exit_plan_mode'), true);
+});
