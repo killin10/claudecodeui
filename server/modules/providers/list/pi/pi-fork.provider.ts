@@ -3,32 +3,37 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
+import { sessionsDb } from '@/modules/database/index.js';
 import type { IProviderFork } from '@/shared/interfaces.js';
 import type { AnyRecord, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
 import {
-  createPiIsolatedBucketDir,
   PI_ISOLATED_FLAGS,
   preparePiAgent,
+  resolvePiBranchTargetDir,
   resolvePiSessionFile,
 } from './pi-environment.js';
 import { formatPiModelArgs } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
-import { createPiBranchedSessionFile } from './pi-session-file.js';
+import {
+  createPiBranchedSessionFile,
+  extractPiActiveBranch,
+  parsePiSessionFile,
+} from './pi-session-file.js';
 
 /**
  * Whole-session and per-message anchor fork contract for Pi via direct Pi v3 JSONL tree branching.
- * Stores each branched JSONL in its own isolated bucket under `pi-sessions/`.
+ * Writes forked sessions into Pi's native project session directory so they are immediately resumable
+ * from both CloudCLI and the `pi` terminal CLI.
  * Used by `list/pi/pi.provider.ts`.
  */
 export const piFork: IProviderFork = {
   requiresTranscriptFile: false,
 
   async forkSession({ sessionId, providerSessionId, jsonlPath, projectPath, upToAnchorId }) {
-    const sourceFile = await resolvePiSessionFile(sessionId, providerSessionId, jsonlPath);
-    const targetDir = await createPiIsolatedBucketDir(`fork:${randomUUID()}`);
+    const sourceFile = await resolvePiSessionFile(sessionId, providerSessionId, jsonlPath, projectPath);
+    const targetDir = await resolvePiBranchTargetDir(projectPath, `fork:${randomUUID()}`);
     return createPiBranchedSessionFile({
       sourceFile,
       targetDir,
@@ -40,24 +45,41 @@ export const piFork: IProviderFork = {
 
 /**
  * Resolves the Pi entry anchor immediately preceding the edited user prompt `anchorId`
- * within the session's active (post-context-clear) transcript segment.
+ * directly from the session's active native Pi JSONL branch.
  * Used by `list/pi/pi.provider.ts` (`sessions.resolveEditAnchor`).
  */
 export async function resolvePiEditAnchor(
   sessionId: string,
   anchorId: string,
 ): Promise<{ found: boolean; resumeThroughId: string | null }> {
-  const messages = sessionMessagesDb.listActiveSegmentMessages(sessionId);
-  const index = messages.findIndex(
-    (msg) => msg.role === 'user' && msg.transcriptAnchorId === anchorId,
+  const session = sessionsDb.getSessionById(sessionId);
+  if (!session?.provider_session_id) {
+    return { found: false, resumeThroughId: null };
+  }
+  let sourceFile: string;
+  try {
+    sourceFile = await resolvePiSessionFile(
+      sessionId,
+      session.provider_session_id,
+      session.jsonl_path,
+      session.project_path,
+    );
+  } catch {
+    return { found: false, resumeThroughId: null };
+  }
+
+  const parsed = await parsePiSessionFile(sourceFile);
+  const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
+  const index = branch.findIndex(
+    (entry) => entry.type === 'message' && entry.message?.role === 'user' && entry.id === anchorId,
   );
   if (index < 0) {
     return { found: false, resumeThroughId: null };
   }
   for (let i = index - 1; i >= 0; i--) {
-    const candidate = messages[i]?.transcriptAnchorId;
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return { found: true, resumeThroughId: candidate };
+    const entry = branch[i];
+    if (entry.type === 'message' && entry.message?.role && entry.message.role !== 'system') {
+      return { found: true, resumeThroughId: entry.id };
     }
   }
   return { found: true, resumeThroughId: null };
@@ -65,7 +87,7 @@ export async function resolvePiEditAnchor(
 
 /**
  * Rewinds a Pi session onto a fresh branched JSONL ending at `keepThroughId` (or detaches
- * when editing the very first prompt) and truncates `session_messages` to match.
+ * when editing the very first prompt) and marks the retired native session superseded.
  * Used by `list/pi/pi.provider.ts` (`sessions.rewindSession`).
  */
 export async function rewindPiSession(sessionId: string, keepThroughId: string | null): Promise<void> {
@@ -86,12 +108,11 @@ export async function rewindPiSession(sessionId: string, keepThroughId: string |
       jsonlPath: session.jsonl_path ?? null,
     });
     sessionsDb.detachProviderSession(sessionId);
-    sessionMessagesDb.truncateAfterAnchor(sessionId, null);
     return;
   }
 
-  const sourceFile = await resolvePiSessionFile(sessionId, supersededId, session.jsonl_path);
-  const targetDir = await createPiIsolatedBucketDir(`rewind:${randomUUID()}`);
+  const sourceFile = await resolvePiSessionFile(sessionId, supersededId, session.jsonl_path, session.project_path);
+  const targetDir = await resolvePiBranchTargetDir(session.project_path, `rewind:${randomUUID()}`);
   const branched = await createPiBranchedSessionFile({
     sourceFile,
     targetDir,
@@ -109,7 +130,6 @@ export async function rewindPiSession(sessionId: string, keepThroughId: string |
     providerSessionId: branched.providerSessionId,
     jsonlPath: branched.jsonlPath,
   });
-  sessionMessagesDb.truncateAfterAnchor(sessionId, keepThroughId);
 }
 
 /**
@@ -132,7 +152,12 @@ export async function askPiSideQuestion(
   const sessionRow = sessionsDb.getSessionById(request.appSessionId);
   let sourceFile: string;
   try {
-    sourceFile = await resolvePiSessionFile(request.appSessionId, request.providerSessionId, sessionRow?.jsonl_path);
+    sourceFile = await resolvePiSessionFile(
+      request.appSessionId,
+      request.providerSessionId,
+      sessionRow?.jsonl_path,
+      request.projectPath,
+    );
   } catch (error) {
     return { status: 'error', error: errorMessage(error), answer: '' };
   }

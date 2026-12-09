@@ -6,6 +6,8 @@ import path from 'node:path';
 import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import { openOpenCodeDbReadonly } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
+import { resolvePiSessionFile } from '@/modules/providers/list/pi/pi-environment.js';
+import { findPiTokenUsageInText } from '@/modules/providers/list/pi/pi-session-file.js';
 import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
 import { isManagedTranscriptProvider } from '@/shared/index.js';
 import type { AnyRecord } from '@/shared/types.js';
@@ -438,6 +440,39 @@ export function createProviderTokenUsageService(
         }
 
         return readOpenCodeTokenUsage(databasePath, providerSessionId, session.session_id);
+      }
+
+      if (session.provider === 'pi') {
+        const storedUsage = sessionExtensionsDb.readUsage(sessionId);
+        let piFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
+          ? session.jsonl_path
+          : null;
+        if (!piFilePath && session.provider_session_id) {
+          piFilePath = await resolvePiSessionFile(
+            session.session_id,
+            session.provider_session_id,
+            session.jsonl_path,
+            session.project_path,
+          ).catch(() => null);
+        }
+        if (piFilePath && dependencies.fileExists(piFilePath)) {
+          const tail = await dependencies.readTextFileTail(piFilePath, TOKEN_USAGE_TAIL_BYTES);
+          const parsed = findPiTokenUsageInText(tail.content)
+            ?? (tail.isComplete ? null : findPiTokenUsageInText(await dependencies.readTextFile(piFilePath)));
+          if (parsed) {
+            return {
+              used: parsed.used,
+              ...(storedUsage?.total ? { total: storedUsage.total } : {}),
+              inputTokens: parsed.inputTokens,
+              outputTokens: parsed.outputTokens,
+              cacheReadTokens: parsed.cacheReadTokens,
+              cacheCreationTokens: parsed.cacheCreationTokens,
+              cacheTokens: parsed.cacheTokens,
+              breakdown: parsed.breakdown,
+            };
+          }
+        }
+        return storedUsage ?? { used: 0, contextUnavailable: true };
       }
 
       if (session.provider === 'codex') {

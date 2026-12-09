@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-import { sessionMessagesDb } from '@/modules/database/index.js';
 import { ManagedTranscript } from '@/modules/providers/shared/managed-transcript.js';
 import { TurnPermissionGate } from '@/modules/providers/shared/turn-permission-gate.js';
 import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
@@ -44,10 +43,6 @@ export class PiTurn {
   error?: string;
   readonly permissions: TurnPermissionGate;
   readonly transcript: ManagedTranscript;
-  private readonly saveMessage: (message: NormalizedMessage) => void;
-  private readonly turnUserMessages: NormalizedMessage[] = [];
-  private lastAssistantMessage?: NormalizedMessage;
-  private lastNonUserMessage?: NormalizedMessage;
   private readonly runningTools = new Map<string, string>();
   private readonly pendingSteers: PendingSteerEntry[] = [];
   private initialUserMessageSeen = false;
@@ -60,27 +55,19 @@ export class PiTurn {
   constructor(
     readonly sessionId: string,
     readonly writer: ProviderRuntimeWriter,
-    optionsOrSave: ((message: NormalizedMessage) => void) | PiTurnCallbacks = sessionMessagesDb.save,
+    optionsOrSave: ((message: NormalizedMessage) => void) | PiTurnCallbacks = () => {},
     legacyApprovedRules?: Set<string>,
   ) {
     const callbacks: PiTurnCallbacks = typeof optionsOrSave === 'function'
       ? { save: optionsOrSave, approvedRules: legacyApprovedRules }
       : optionsOrSave;
-    this.saveMessage = callbacks.save ?? sessionMessagesDb.save;
-    const trackingSave = (message: NormalizedMessage) => {
-      if (message.role === 'assistant' && message.kind === 'text') {
-        this.lastAssistantMessage = message;
-      }
-      if (message.role !== 'user') {
-        this.lastNonUserMessage = message;
-      }
-      this.saveMessage(message);
-    };
+    // Native Pi JSONL is the single source of truth; ManagedTranscript streams live
+    // snapshots to WebSocket without duplicating rows into session_messages.
     this.transcript = new ManagedTranscript(
       'pi',
       sessionId,
       (message) => writer.send(message),
-      trackingSave,
+      callbacks.save ?? (() => {}),
     );
     this.permissions = new TurnPermissionGate('pi', sessionId, writer);
     this.approvedRules = callbacks.approvedRules ?? new Set();
@@ -92,37 +79,6 @@ export class PiTurn {
   /** Whether this turn has a live RPC connection capable of accepting steering input. */
   get canSteer(): boolean {
     return Boolean(this.rpc && !this.rpc.signal.aborted && !this.cancelled.signal.aborted && !this.settled.signal.aborted);
-  }
-
-  /** Tracks a persisted user message that entered Pi's JSONL transcript so its native entry anchor can be stamped on completion. */
-  recordUserMessage(message: NormalizedMessage): void {
-    this.turnUserMessages.push(message);
-  }
-
-  /**
-   * Stamps Pi's native JSONL entry ids onto the turn's persisted user messages and
-   * terminal assistant output so message editing and per-message anchor forking stay exact.
-   */
-  stampAnchors(userEntryIds: string[], leafEntryId: string | null): void {
-    this.transcript.flush();
-    if (userEntryIds.length > 0 && this.turnUserMessages.length > 0) {
-      const count = Math.min(userEntryIds.length, this.turnUserMessages.length);
-      const entryIds = userEntryIds.slice(-count);
-      const userMessages = this.turnUserMessages.slice(-count);
-      for (let i = 0; i < count; i++) {
-        const stamped: NormalizedMessage = { ...userMessages[i], transcriptAnchorId: entryIds[i] };
-        const originalIndex = this.turnUserMessages.length - count + i;
-        this.turnUserMessages[originalIndex] = stamped;
-        this.saveMessage(stamped);
-      }
-    }
-    const terminal = this.lastAssistantMessage ?? this.lastNonUserMessage;
-    if (terminal && leafEntryId && terminal.transcriptAnchorId !== leafEntryId) {
-      const stamped: NormalizedMessage = { ...terminal, transcriptAnchorId: leafEntryId };
-      if (this.lastAssistantMessage === terminal) this.lastAssistantMessage = stamped;
-      if (this.lastNonUserMessage === terminal) this.lastNonUserMessage = stamped;
-      this.saveMessage(stamped);
-    }
   }
 
   /** Registers a steering message so its `message_start` echo carries the client's `messageId`. */
@@ -245,7 +201,6 @@ export class PiTurn {
               delivered.files,
               delivered.messageId ? { id: delivered.messageId } : {},
             );
-            this.recordUserMessage(persisted);
             this.writer.send(persisted);
           }
         }

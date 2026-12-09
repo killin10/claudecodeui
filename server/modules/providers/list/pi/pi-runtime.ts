@@ -20,14 +20,12 @@ import {
   PI_ISOLATED_FLAGS,
   piSessionArgs,
   preparePiAgent,
-  resolvePiSessionFile,
   writePiTempFile,
 } from './pi-environment.js';
 import { askPiSideQuestion } from './pi-fork.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from './pi-models.provider.js';
 import { piApprovalStore } from './pi-permissions.js';
 import { PiRpc } from './pi-rpc.js';
-import { findPiEntryIdsForActiveBranch } from './pi-session-file.js';
 import { PiTurn } from './pi-turn.js';
 
 const PLAN_MODE_SYSTEM_PROMPT = [
@@ -120,7 +118,11 @@ async function startRpc(
   const args = [
     ...baseFlags,
     '--agent-dir', agent.directory,
-    ...await piSessionArgs(turn.sessionId, native, storedJsonlPath),
+    ...await piSessionArgs(turn.sessionId, native, {
+      storedJsonlPath,
+      projectPath: options.projectPath,
+      isAssistant: binding.isAssistant,
+    }),
     '-e', resolveExtensionPath(),
     ...formatPiModelArgs(options.model, agent.defaultArgs),
     ...formatPiEffortArgs(options.effort),
@@ -171,6 +173,13 @@ async function verifyBinding(
   turn.transcript.model = selected;
   if (typeof state.sessionFile === 'string' && state.sessionFile) {
     turn.sessionFile = state.sessionFile;
+    const row = sessionsDb.getSessionById(turn.sessionId);
+    if (row && row.jsonl_path !== state.sessionFile) {
+      sessionsDb.repointSessionToProviderSession(turn.sessionId, {
+        providerSessionId: state.sessionId,
+        jsonlPath: state.sessionFile,
+      });
+    }
   }
   if (typeof state.model?.contextWindow === 'number' && state.model.contextWindow > 0) {
     turn.contextWindow = state.model.contextWindow;
@@ -200,7 +209,7 @@ async function execute(
       !binding.isAssistant,
     );
     turn.cancelled.signal.throwIfAborted();
-    turn.recordUserMessage(turn.transcript.user(binding.request, prepared.images, prepared.files));
+    turn.transcript.user(binding.request, prepared.images, prepared.files);
 
     const accepted = await rpc.request('prompt', {
       message: prepared.message,
@@ -219,17 +228,6 @@ async function execute(
         turn.publishUsage(stats, sessionExtensionsDb.saveUsage);
       } catch {
         // Usage reporting is best-effort and must not fail a completed turn.
-      }
-      try {
-        const activeNativeId = context.resolveProviderSessionId(turn.sessionId);
-        const sessionFile = turn.sessionFile
-          ?? (activeNativeId ? await resolvePiSessionFile(turn.sessionId, activeNativeId, storedJsonlPath) : undefined);
-        if (sessionFile) {
-          const { userEntryIds, leafEntryId } = await findPiEntryIdsForActiveBranch(sessionFile);
-          turn.stampAnchors(userEntryIds, leafEntryId);
-        }
-      } catch {
-        // Anchor stamping is best-effort and must not fail a completed turn.
       }
     }
   } finally {

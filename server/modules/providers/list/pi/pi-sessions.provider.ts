@@ -1,0 +1,308 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
+import { sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
+import { parseFilesInputTag } from '@/shared/image-attachments.js';
+import type { AnyRecord, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
+import { createNormalizedMessage, sliceTailPage } from '@/shared/utils.js';
+
+import { resolvePiSessionFile } from './pi-environment.js';
+import {
+  extractPiActiveBranch,
+  parsePiSessionFile,
+  type PiSessionEntry,
+} from './pi-session-file.js';
+import { buildPiToolResult, normalizePiToolStart } from './pi-tools.adapter.js';
+
+function asRecord(value: unknown): AnyRecord {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as AnyRecord) : {};
+}
+
+function stripSanitizedPromptWrapper(text: string): string {
+  if (text.startsWith('User request:\n')) {
+    const inner = text.slice('User request:\n'.length);
+    const trimmed = inner.trimStart();
+    if (trimmed.startsWith('!') || trimmed.startsWith('/')) {
+      return inner;
+    }
+  }
+  return text;
+}
+
+function extractUserMessageParts(rawContent: unknown): {
+  text: string;
+  images: Array<{ name: string; data: string; mediaType: string }>;
+} {
+  const images: Array<{ name: string; data: string; mediaType: string }> = [];
+  if (typeof rawContent === 'string') {
+    return { text: rawContent, images };
+  }
+  if (!Array.isArray(rawContent)) {
+    return { text: '', images };
+  }
+  const textParts: string[] = [];
+  let imageIndex = 0;
+  for (const rawBlock of rawContent) {
+    const block = asRecord(rawBlock);
+    if (block.type === 'text' && typeof block.text === 'string') {
+      textParts.push(block.text);
+    } else if (block.type === 'image' && typeof block.data === 'string' && block.data) {
+      imageIndex += 1;
+      const mimeType = typeof block.mimeType === 'string' && block.mimeType ? block.mimeType : 'image/png';
+      images.push({
+        name: `image-${imageIndex}`,
+        data: `data:${mimeType};base64,${block.data}`,
+        mediaType: mimeType,
+      });
+    }
+  }
+  return { text: textParts.join('\n'), images };
+}
+
+function formatModelName(message: AnyRecord, currentModel: string | undefined): string | undefined {
+  const provider = typeof message.provider === 'string' && message.provider ? message.provider : '';
+  const model = typeof message.model === 'string' && message.model ? message.model : '';
+  if (provider && model) return `${provider}/${model}`;
+  if (model) return model;
+  return currentModel;
+}
+
+/**
+ * Projects a Pi v3 JSONL active branch onto CloudCLI's `NormalizedMessage[]` format.
+ * Pairs `toolCall` blocks with subsequent `toolResult` entries and binds native entry ids
+ * directly as `transcriptAnchorId` for editing and per-message anchor forking.
+ * Used by `fetchPiSessionHistory`.
+ */
+export function projectPiBranchToMessages(
+  sessionId: string,
+  branch: PiSessionEntry[],
+): NormalizedMessage[] {
+  const messages: NormalizedMessage[] = [];
+  const toolMessageByCallId = new Map<string, { message: NormalizedMessage; normalizedName: string }>();
+  let currentModel: string | undefined;
+
+  for (const entry of branch) {
+    const timestamp = typeof entry.timestamp === 'string' && entry.timestamp
+      ? entry.timestamp
+      : new Date().toISOString();
+
+    if (entry.type === 'model_change') {
+      const provider = typeof entry.provider === 'string' ? entry.provider : '';
+      const modelId = typeof entry.modelId === 'string' ? entry.modelId : '';
+      if (provider && modelId) currentModel = `${provider}/${modelId}`;
+      continue;
+    }
+
+    if (entry.type === 'compaction') {
+      const summary = typeof entry.summary === 'string' ? entry.summary.trim() : '';
+      messages.push(createNormalizedMessage({
+        provider: 'pi',
+        sessionId,
+        id: `pi-compaction:${entry.id}`,
+        timestamp,
+        kind: 'status',
+        text: summary ? `Context compacted: ${summary.slice(0, 120)}` : 'Conversation context compacted.',
+      }));
+      continue;
+    }
+
+    if (entry.type === 'branch_summary') {
+      const summary = typeof entry.summary === 'string' ? entry.summary.trim() : '';
+      if (summary) {
+        messages.push(createNormalizedMessage({
+          provider: 'pi',
+          sessionId,
+          id: `pi-branch:${entry.id}`,
+          timestamp,
+          kind: 'status',
+          text: summary,
+        }));
+      }
+      continue;
+    }
+
+    if (entry.type !== 'message' || !entry.message || typeof entry.message !== 'object') {
+      continue;
+    }
+
+    const msg = entry.message as AnyRecord;
+    const role = typeof msg.role === 'string' ? msg.role : '';
+
+    if (role === 'user') {
+      const { text: rawText, images } = extractUserMessageParts(msg.content);
+      const unwrapped = stripSanitizedPromptWrapper(rawText);
+      const parsedFiles = parseFilesInputTag(unwrapped);
+      const files = parsedFiles.attachments.map((file) => ({
+        name: file.name || path.basename(file.path),
+        path: file.path,
+      }));
+      if (!parsedFiles.text && images.length === 0 && files.length === 0) continue;
+
+      messages.push(createNormalizedMessage({
+        provider: 'pi',
+        sessionId,
+        id: `pi:${entry.id}`,
+        timestamp,
+        kind: 'text',
+        role: 'user',
+        content: parsedFiles.text,
+        transcriptAnchorId: entry.id,
+        ...(images.length > 0 ? { images } : {}),
+        ...(files.length > 0 ? { files } : {}),
+      }));
+      continue;
+    }
+
+    if (role === 'assistant') {
+      const model = formatModelName(msg, currentModel);
+      if (model) currentModel = model;
+      const blocks = Array.isArray(msg.content) ? msg.content : [];
+      let blockIdx = 0;
+      let emittedText = false;
+
+      for (const rawBlock of blocks) {
+        const block = asRecord(rawBlock);
+        blockIdx += 1;
+
+        if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking) {
+          messages.push(createNormalizedMessage({
+            provider: 'pi',
+            sessionId,
+            id: `pi:${entry.id}:thinking:${blockIdx}`,
+            timestamp,
+            kind: 'thinking',
+            role: 'assistant',
+            model,
+            content: block.thinking,
+          }));
+          continue;
+        }
+
+        if (block.type === 'text' && typeof block.text === 'string' && block.text) {
+          emittedText = true;
+          messages.push(createNormalizedMessage({
+            provider: 'pi',
+            sessionId,
+            id: `pi:${entry.id}:text:${blockIdx}`,
+            timestamp,
+            kind: 'text',
+            role: 'assistant',
+            model,
+            content: block.text,
+            transcriptAnchorId: entry.id,
+          }));
+          continue;
+        }
+
+        if (block.type === 'toolCall') {
+          const callId = typeof block.id === 'string' && block.id ? block.id : `${entry.id}:call:${blockIdx}`;
+          const normalized = normalizePiToolStart(String(block.name ?? 'Tool'), block.arguments);
+          const toolMsg = createNormalizedMessage({
+            provider: 'pi',
+            sessionId,
+            id: `pi:${entry.id}:tool:${callId}`,
+            timestamp,
+            kind: 'tool_use',
+            toolId: callId,
+            toolName: normalized.toolName,
+            toolInput: normalized.toolInput,
+            status: 'in_progress',
+            transcriptAnchorId: entry.id,
+          });
+          toolMessageByCallId.set(callId, { message: toolMsg, normalizedName: normalized.toolName });
+          messages.push(toolMsg);
+        }
+      }
+
+      if (msg.stopReason === 'error' && !emittedText) {
+        const errorText = typeof msg.errorMessage === 'string' && msg.errorMessage
+          ? msg.errorMessage
+          : 'Pi model request failed.';
+        messages.push(createNormalizedMessage({
+          provider: 'pi',
+          sessionId,
+          id: `pi:${entry.id}:error`,
+          timestamp,
+          kind: 'error',
+          content: errorText,
+        }));
+      }
+      continue;
+    }
+
+    if (role === 'toolResult') {
+      const callId = typeof msg.toolCallId === 'string' ? msg.toolCallId : '';
+      const target = callId ? toolMessageByCallId.get(callId) : undefined;
+      const isError = Boolean(msg.isError);
+      if (target) {
+        const resultPayload = buildPiToolResult(
+          target.normalizedName,
+          { content: msg.content, details: msg.details },
+          isError,
+        );
+        target.message.status = isError ? 'error' : 'completed';
+        target.message.toolResult = resultPayload;
+      }
+    }
+  }
+
+  return messages;
+}
+
+/**
+ * Reads a Pi session's transcript directly from its native v3 JSONL file (single source of truth),
+ * falling back to legacy `session_messages` rows only if a pre-migration session has no JSONL file.
+ * Used by `list/pi/pi.provider.ts` (`sessions.fetchHistory`).
+ */
+export async function fetchPiSessionHistory(
+  sessionId: string,
+  options: FetchHistoryOptions = {},
+): Promise<FetchHistoryResult> {
+  const sessionRow = sessionsDb.getSessionById(sessionId);
+  const providerSessionId = options.providerSessionId ?? sessionRow?.provider_session_id ?? null;
+  const projectPath = options.projectPath ?? sessionRow?.project_path ?? null;
+
+  let filePath: string | null = null;
+  if (options.transcriptPath && existsSync(options.transcriptPath)) {
+    filePath = options.transcriptPath;
+  } else if (providerSessionId) {
+    try {
+      const storedPath = sessionRow && sessionRow.provider_session_id === providerSessionId
+        ? sessionRow.jsonl_path
+        : null;
+      filePath = await resolvePiSessionFile(sessionId, providerSessionId, storedPath, projectPath);
+    } catch {
+      filePath = null;
+    }
+  }
+
+  if (!filePath) {
+    // Graceful fallback for pre-migration archived Pi sessions that only have legacy session_messages rows.
+    const legacy = await sessionMessagesDb.fetchHistory(sessionId, options);
+    if (legacy.messages.length > 0) return legacy;
+    return {
+      messages: [],
+      total: 0,
+      hasMore: false,
+      offset: options.offset ?? 0,
+      limit: options.limit ?? null,
+    };
+  }
+
+  const parsed = await parsePiSessionFile(filePath);
+  const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
+  const allMessages = projectPiBranchToMessages(sessionId, branch);
+  const limit = options.limit ?? null;
+  const offset = options.offset ?? 0;
+  const { page: messages, hasMore } = sliceTailPage(allMessages, limit, offset);
+  const tokenUsage = sessionExtensionsDb.readUsage(sessionId);
+
+  return {
+    messages,
+    total: allMessages.length,
+    hasMore,
+    offset,
+    limit,
+    ...(tokenUsage ? { tokenUsage } : {}),
+  };
+}

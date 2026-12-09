@@ -235,85 +235,142 @@ export async function writePiTempFile(directory: string, filename: string, conte
   return filePath;
 }
 
-function getPiSessionsRootDir(): string {
+function getPiManagedSessionsRootDir(): string {
   return path.join(path.dirname(getDatabasePath()), 'pi-sessions');
 }
 
-function isSafeManagedSessionFile(filePath: string, nativeId: string): boolean {
-  const root = path.resolve(getPiSessionsRootDir());
-  const resolved = path.resolve(filePath);
+/** Resolves Pi's native session storage root (`~/.pi/agent/sessions`). Used by `list/pi/*` and `sessions-watcher.service.ts`. */
+export function getPiNativeSessionsRootDir(sourceDir = getPiAgentSourceDir()): string {
+  return path.join(path.resolve(sourceDir), 'sessions');
+}
+
+/**
+ * Computes Pi's native per-project session directory matching Pi's own `getDefaultSessionDirPath`
+ * (`~/.pi/agent/sessions/--<encoded-cwd>--`). Used by `list/pi/*`.
+ */
+export function getPiNativeSessionDir(projectPath: string, sourceDir = getPiAgentSourceDir()): string {
+  const resolvedCwd = path.resolve(projectPath);
+  const safePath = `--${resolvedCwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
+  return path.join(getPiNativeSessionsRootDir(sourceDir), safePath);
+}
+
+function isWithinRoot(rootDir: string, candidatePath: string): boolean {
+  const root = path.resolve(rootDir);
+  const resolved = path.resolve(candidatePath);
   const rel = path.relative(root, resolved);
-  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function isSafePiSessionFile(filePath: string, nativeId: string): boolean {
+  const resolved = path.resolve(filePath);
+  const insideAllowedRoot = isWithinRoot(getPiNativeSessionsRootDir(), resolved)
+    || isWithinRoot(getPiManagedSessionsRootDir(), resolved);
+  return insideAllowedRoot
     && path.basename(resolved).endsWith(`_${nativeId}.jsonl`)
     && existsSync(resolved);
 }
 
-/** Resolves the exact private Pi JSONL file for `(appId, nativeId)`, validating any stored fork path. Used by `list/pi/pi-environment.ts` and `list/pi/pi-fork.provider.ts`. */
+async function findSingleMatchInDir(directory: string, suffix: string): Promise<string | null> {
+  if (!existsSync(directory)) return null;
+  const matches = (await readdir(directory)).filter((name) => name.endsWith(suffix));
+  return matches.length === 1 ? path.join(directory, matches[0]) : null;
+}
+
+/**
+ * Resolves the exact Pi JSONL file for `(appId, nativeId)`, checking validated stored path,
+ * Pi's native project session directory, legacy/assistant managed bucket, and cross-directory lookup.
+ * Used by `list/pi/*`.
+ */
 export async function resolvePiSessionFile(
   appId: string,
   nativeId: string,
   storedJsonlPath?: string | null,
+  projectPath?: string | null,
 ): Promise<string> {
-  if (storedJsonlPath && isSafeManagedSessionFile(storedJsonlPath, nativeId)) {
-    return path.resolve(storedJsonlPath);
-  }
-  const hash = createHash('sha256').update(appId).digest('hex');
-  const directory = path.join(getPiSessionsRootDir(), hash);
-  if (!existsSync(directory)) {
+  const normalizedId = nativeId.trim();
+  if (!normalizedId || /[/\\]/.test(normalizedId) || normalizedId.includes('..')) {
     throw new Error('The bound Pi session file is missing or ambiguous.');
   }
-  const matches = (await readdir(directory)).filter((name) => name.endsWith(`_${nativeId}.jsonl`));
-  if (matches.length !== 1) throw new Error('The bound Pi session file is missing or ambiguous.');
-  return path.join(directory, matches[0]);
+  if (storedJsonlPath && isSafePiSessionFile(storedJsonlPath, normalizedId)) {
+    return path.resolve(storedJsonlPath);
+  }
+  const suffix = `_${normalizedId}.jsonl`;
+  if (projectPath) {
+    const nativeMatch = await findSingleMatchInDir(getPiNativeSessionDir(projectPath), suffix);
+    if (nativeMatch) return nativeMatch;
+  }
+  const hash = createHash('sha256').update(appId).digest('hex');
+  const managedMatch = await findSingleMatchInDir(path.join(getPiManagedSessionsRootDir(), hash), suffix);
+  if (managedMatch) return managedMatch;
+
+  const discovered = await findPiSessionFileByNativeId(normalizedId);
+  if (discovered) return discovered;
+  throw new Error('The bound Pi session file is missing or ambiguous.');
 }
 
-/** Keeps native lookup private to one app session and refuses Pi's create-if-missing resume behavior. Used by `list/pi/pi-runtime.ts`. */
+/**
+ * Computes Pi CLI `--session-dir` / `--session` flags. Ordinary coding chats use Pi's native
+ * `~/.pi/agent/sessions/--<cwd>--` directory for seamless CLI/UI handoff; Personal Agent runs
+ * stay isolated under CloudCLI's private `pi-sessions/` root.
+ * Used by `list/pi/pi-runtime.ts`.
+ */
 export async function piSessionArgs(
   appId: string,
   nativeId: string | null,
-  storedJsonlPath?: string | null,
+  options: { storedJsonlPath?: string | null; projectPath?: string | null; isAssistant?: boolean } = {},
 ) {
   if (nativeId) {
-    const file = await resolvePiSessionFile(appId, nativeId, storedJsonlPath);
+    const file = await resolvePiSessionFile(appId, nativeId, options.storedJsonlPath, options.projectPath);
     return ['--session-dir', path.dirname(file), '--session', file];
   }
+  if (!options.isAssistant && options.projectPath) {
+    const nativeDir = getPiNativeSessionDir(options.projectPath);
+    await mkdir(nativeDir, { recursive: true, mode: 0o700 });
+    return ['--session-dir', nativeDir];
+  }
   const hash = createHash('sha256').update(appId).digest('hex');
-  const directory = path.join(getPiSessionsRootDir(), hash);
+  const directory = path.join(getPiManagedSessionsRootDir(), hash);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   return ['--session-dir', directory];
 }
 
-/** Creates an isolated session directory bucket under `pi-sessions/` for a forked or rewound native session. Used by `list/pi/pi-fork.provider.ts`. */
-export async function createPiIsolatedBucketDir(key: string): Promise<string> {
-  const hash = createHash('sha256').update(key).digest('hex');
-  const targetDir = path.join(getPiSessionsRootDir(), hash);
+/** Resolves or creates the target directory for a forked/rewound Pi JSONL file. Used by `list/pi/pi-fork.provider.ts`. */
+export async function resolvePiBranchTargetDir(projectPath?: string | null, fallbackKey?: string): Promise<string> {
+  if (projectPath && path.isAbsolute(projectPath)) {
+    const nativeDir = getPiNativeSessionDir(projectPath);
+    await mkdir(nativeDir, { recursive: true, mode: 0o700 });
+    return nativeDir;
+  }
+  const hash = createHash('sha256').update(fallbackKey || 'branch').digest('hex');
+  const targetDir = path.join(getPiManagedSessionsRootDir(), hash);
   await mkdir(targetDir, { recursive: true, mode: 0o700 });
   return targetDir;
 }
 
-/** Locates a Pi native session JSONL file across all managed buckets by its native session id. Used by `list/pi/pi-assistant.provider.ts`. */
+/** Locates a Pi session JSONL file across native `~/.pi/agent/sessions` and CloudCLI's private buckets by native id. Used by `list/pi/*`. */
 export async function findPiSessionFileByNativeId(providerSessionId: string): Promise<string | null> {
   const normalizedId = providerSessionId.trim();
   if (!normalizedId || /[/\\]/.test(normalizedId) || normalizedId.includes('..')) {
     return null;
   }
-  const root = getPiSessionsRootDir();
-  if (!existsSync(root)) return null;
   const suffix = `_${normalizedId}.jsonl`;
-  const buckets = await readdir(root, { withFileTypes: true });
-  for (const bucket of buckets) {
-    if (!bucket.isDirectory()) continue;
-    const bucketDir = path.join(root, bucket.name);
-    const files = await readdir(bucketDir);
-    const match = files.find((file) => file.endsWith(suffix));
-    if (match) return path.join(bucketDir, match);
+  for (const root of [getPiNativeSessionsRootDir(), getPiManagedSessionsRootDir()]) {
+    if (!existsSync(root)) continue;
+    const buckets = await readdir(root, { withFileTypes: true });
+    for (const bucket of buckets) {
+      if (!bucket.isDirectory()) continue;
+      const bucketDir = path.join(root, bucket.name);
+      const files = await readdir(bucketDir);
+      const match = files.find((file) => file.endsWith(suffix));
+      if (match) return path.join(bucketDir, match);
+    }
   }
   return null;
 }
 
 /**
- * Deletes the native Pi JSONL transcript file matching `providerSessionId` under
- * CloudCLI's private `pi-sessions/` directory and prunes empty session buckets.
+ * Deletes the Pi JSONL transcript file matching `providerSessionId` across native
+ * `~/.pi/agent/sessions` and CloudCLI's private `pi-sessions/` directories, pruning empty buckets.
  * Used by `list/pi/pi.provider.ts` (`sessions.deleteSessionData`).
  */
 export async function deletePiSessionData(providerSessionId: string): Promise<boolean> {
@@ -321,27 +378,29 @@ export async function deletePiSessionData(providerSessionId: string): Promise<bo
   if (!normalizedId || /[/\\]/.test(normalizedId) || normalizedId.includes('..')) {
     return false;
   }
-  const root = getPiSessionsRootDir();
-  if (!existsSync(root)) return false;
-
   const suffix = `_${normalizedId}.jsonl`;
   let removed = false;
-  const buckets = await readdir(root, { withFileTypes: true });
-  for (const bucket of buckets) {
-    if (!bucket.isDirectory()) continue;
-    const bucketDir = path.join(root, bucket.name);
-    const files = await readdir(bucketDir);
-    let bucketModified = false;
-    for (const file of files) {
-      if (!file.endsWith(suffix)) continue;
-      await rm(path.join(bucketDir, file), { force: true });
-      removed = true;
-      bucketModified = true;
-    }
-    if (bucketModified) {
-      const remaining = await readdir(bucketDir);
-      if (remaining.length === 0) {
-        await rmdir(bucketDir).catch(() => {});
+  const managedRoot = path.resolve(getPiManagedSessionsRootDir());
+  for (const root of [getPiNativeSessionsRootDir(), managedRoot]) {
+    if (!existsSync(root)) continue;
+    const isManaged = path.resolve(root) === managedRoot;
+    const buckets = await readdir(root, { withFileTypes: true });
+    for (const bucket of buckets) {
+      if (!bucket.isDirectory()) continue;
+      const bucketDir = path.join(root, bucket.name);
+      const files = await readdir(bucketDir);
+      let bucketModified = false;
+      for (const file of files) {
+        if (!file.endsWith(suffix)) continue;
+        await rm(path.join(bucketDir, file), { force: true });
+        removed = true;
+        bucketModified = true;
+      }
+      if (bucketModified && isManaged) {
+        const remaining = await readdir(bucketDir);
+        if (remaining.length === 0) {
+          await rmdir(bucketDir).catch(() => {});
+        }
       }
     }
   }

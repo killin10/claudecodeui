@@ -29,10 +29,10 @@ export const LLM_PROVIDER_LABELS: Readonly<Record<(typeof LLM_PROVIDERS)[number]
 };
 
 /** Providers whose sessions are strictly private to the creating user. */
-export const OWNER_SCOPED_PROVIDERS = ['antigravity', 'pi'] as const;
+export const OWNER_SCOPED_PROVIDERS = ['antigravity'] as const;
 
 /** Providers whose conversation transcript is persisted directly in CloudCLI's `session_messages` table. */
-export const MANAGED_TRANSCRIPT_PROVIDERS = ['antigravity', 'pi'] as const;
+export const MANAGED_TRANSCRIPT_PROVIDERS = ['antigravity'] as const;
 
 /**
  * Returns true for providers whose sessions are strictly scoped to the creating

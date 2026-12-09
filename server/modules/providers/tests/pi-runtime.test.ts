@@ -8,15 +8,15 @@ import test from 'node:test';
 import {
   closeConnection,
   initializeDatabase,
-  sessionMessagesDb,
   sessionsDb,
-  userDb,
 } from '@/modules/database/index.js';
+import { appendFilesInputTag } from '@/shared/image-attachments.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 import { relocatePiAssistantThread } from '../list/pi/pi-assistant.provider.js';
 import {
   deletePiSessionData,
+  getPiNativeSessionDir,
   piSessionArgs,
   readPiAuthStatus,
   readPiDefaultModel,
@@ -27,9 +27,10 @@ import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
 import { buildPiPermissionRule, isHighRiskPiBashCommand, piApprovalStore } from '../list/pi/pi-permissions.js';
 import {
-  findPiEntryIdsForActiveBranch,
+  findPiTokenUsageInText,
   parsePiSessionFile,
 } from '../list/pi/pi-session-file.js';
+import { fetchPiSessionHistory } from '../list/pi/pi-sessions.provider.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
 
@@ -136,29 +137,40 @@ test('Pi tools normalize onto CloudCLI ToolRenderer shapes and extract readable 
   assert.equal(saved.length, 3);
 });
 
-test('two app sessions never resolve one another’s native file, and deletePiSessionData cleans up empty buckets', async (t) => {
+test('Pi routes coding chats to native session dir, isolates assistant sessions, and deletes safely', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'pi-native-binding-'));
-  const previous = process.env.DATABASE_PATH;
+  const previousDb = process.env.DATABASE_PATH;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.DATABASE_PATH = path.join(root, 'isolated.db');
+  process.env.PI_CODING_AGENT_DIR = path.join(root, 'pi-agent');
   t.after(async () => {
-    if (previous === undefined) delete process.env.DATABASE_PATH;
-    else process.env.DATABASE_PATH = previous;
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
     await rm(root, { recursive: true, force: true });
   });
-  const [, first] = await piSessionArgs('app-a', null);
-  const [, second] = await piSessionArgs('app-b', null);
-  assert.notEqual(first, second);
+
+  const projectDir = path.join(root, 'my-repo');
+  const expectedNativeDir = getPiNativeSessionDir(projectDir);
+  const [, chatDir] = await piSessionArgs('app-chat', null, { projectPath: projectDir, isAssistant: false });
+  assert.equal(chatDir, expectedNativeDir);
+
+  const [, assistantDir] = await piSessionArgs('app-assistant', null, { projectPath: projectDir, isAssistant: true });
+  assert.notEqual(assistantDir, expectedNativeDir);
+
   const native = '8a42044f-994e-446b-ad12-b1f31165ea40';
-  const filename = path.join(first, `time_${native}.jsonl`);
-  await writeFile(filename, JSON.stringify({ type: 'session', id: native }) + '\n');
-  assert.deepEqual(await piSessionArgs('app-a', native), ['--session-dir', first, '--session', filename]);
-  await assert.rejects(piSessionArgs('app-b', native), /missing or ambiguous/);
-  await assert.rejects(piSessionArgs('app-a', native.slice(0, 8)), /missing or ambiguous/);
+  const filename = path.join(chatDir, `2026-12-09T00-00-00-000Z_${native}.jsonl`);
+  await writeFile(filename, JSON.stringify({ type: 'session', id: native, cwd: projectDir }) + '\n');
+  assert.deepEqual(
+    await piSessionArgs('app-chat', native, { projectPath: projectDir }),
+    ['--session-dir', chatDir, '--session', filename],
+  );
+  await assert.rejects(piSessionArgs('app-chat', native.slice(0, 8), { projectPath: projectDir }), /missing or ambiguous/);
 
   assert.equal(await deletePiSessionData('../bad'), false);
   assert.equal(await deletePiSessionData(native), true);
   assert.equal(existsSync(filename), false);
-  assert.equal(existsSync(first), false);
   assert.equal(await deletePiSessionData(native), false);
 });
 
@@ -326,15 +338,20 @@ test('Pi effort args, JSONL anchor forking, and relocation maintain valid v3 ses
   assert.deepEqual(formatPiEffortArgs('invalid-level'), []);
 
   const root = await mkdtemp(path.join(tmpdir(), 'pi-fork-iso-'));
-  const previous = process.env.DATABASE_PATH;
+  const previousDb = process.env.DATABASE_PATH;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.DATABASE_PATH = path.join(root, 'isolated.db');
+  process.env.PI_CODING_AGENT_DIR = path.join(root, 'pi-agent');
   t.after(async () => {
-    if (previous === undefined) delete process.env.DATABASE_PATH;
-    else process.env.DATABASE_PATH = previous;
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
     await rm(root, { recursive: true, force: true });
   });
 
-  const args = await piSessionArgs('app-1', null);
+  const projectDir = path.join(root, 'project');
+  const args = await piSessionArgs('app-1', null, { projectPath: projectDir });
   const bucketDir = args[1];
   const sourceFile = path.join(bucketDir, '2026-12-09T00-00-00-000Z_native-1.jsonl');
   const sampleLines = [
@@ -346,21 +363,19 @@ test('Pi effort args, JSONL anchor forking, and relocation maintain valid v3 ses
   ];
   await writeFile(sourceFile, sampleLines.join('\n') + '\n');
 
-  const branchInfo = await findPiEntryIdsForActiveBranch(sourceFile);
-  assert.deepEqual(branchInfo, { userEntryIds: ['u1', 'u2'], leafEntryId: 'a2' });
-
-  // Per-message anchor fork stops at `u1` and writes an isolated Pi v3 JSONL file.
+  // Per-message anchor fork stops at `u1` and writes into Pi's native session dir.
   const partialFork = await piFork.forkSession({
     sessionId: 'app-1',
     providerSessionId: 'native-1',
     jsonlPath: null,
-    projectPath: '/new/project',
+    projectPath: projectDir,
     upToAnchorId: 'u1',
   });
   assert.ok(partialFork.jsonlPath && existsSync(partialFork.jsonlPath));
+  assert.equal(path.dirname(partialFork.jsonlPath), getPiNativeSessionDir(projectDir));
   const parsedPartial = await parsePiSessionFile(partialFork.jsonlPath);
   assert.equal(parsedPartial.header.id, partialFork.providerSessionId);
-  assert.equal(parsedPartial.header.cwd, '/new/project');
+  assert.equal(parsedPartial.header.cwd, projectDir);
   assert.equal(parsedPartial.header.parentSession, sourceFile);
   assert.deepEqual(parsedPartial.entries.map((entry) => entry.id), ['u1']);
 
@@ -369,7 +384,7 @@ test('Pi effort args, JSONL anchor forking, and relocation maintain valid v3 ses
     sessionId: 'app-1',
     providerSessionId: 'native-1',
     jsonlPath: null,
-    projectPath: '/new/project',
+    projectPath: projectDir,
   });
   assert.ok(wholeFork.jsonlPath && existsSync(wholeFork.jsonlPath));
   const parsedWhole = await parsePiSessionFile(wholeFork.jsonlPath);
@@ -381,16 +396,16 @@ test('Pi effort args, JSONL anchor forking, and relocation maintain valid v3 ses
       sessionId: 'app-1',
       providerSessionId: 'native-1',
       jsonlPath: null,
-      projectPath: '/new/project',
+      projectPath: projectDir,
       upToAnchorId: 'missing-entry',
     }),
     /was not found/,
   );
 
-  // Forked session resolves via its stored isolated path, while external paths are rejected.
+  // Forked session resolves via its stored native path, while external paths are rejected.
   assert.equal(await resolvePiSessionFile('new-app-id', wholeFork.providerSessionId, wholeFork.jsonlPath), wholeFork.jsonlPath);
   await assert.rejects(
-    resolvePiSessionFile('new-app-id', wholeFork.providerSessionId, '/etc/passwd'),
+    resolvePiSessionFile('new-app-id', 'nonexistent-native', '/etc/passwd'),
     /missing or ambiguous/,
   );
 
@@ -403,108 +418,106 @@ test('Pi effort args, JSONL anchor forking, and relocation maintain valid v3 ses
   assert.equal(await deletePiSessionData(wholeFork.providerSessionId), true);
 });
 
-test('PiTurn stamps anchors and Pi message editing rewinds JSONL and active transcript segment', async (t) => {
+test('Pi reads native v3 JSONL as single source of truth for history, usage, editing, and forking', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'pi-edit-rewind-'));
-  const previous = process.env.DATABASE_PATH;
+  const previousDb = process.env.DATABASE_PATH;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
   closeConnection();
   process.env.DATABASE_PATH = path.join(root, 'edit.db');
+  process.env.PI_CODING_AGENT_DIR = path.join(root, 'pi-agent');
   await initializeDatabase();
   t.after(async () => {
     closeConnection();
-    if (previous === undefined) delete process.env.DATABASE_PATH;
-    else process.env.DATABASE_PATH = previous;
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
     await rm(root, { recursive: true, force: true });
   });
 
-  const user = userDb.createUser('pi-editor', 'hash');
   const nativeId = 'native-edit-1';
-  const sessionId = sessionsDb.createSession(nativeId, 'pi', root, 'Pi edit test');
-  sessionsDb.assignOwner(sessionId, Number(user.id));
+  const sessionId = sessionsDb.createSession(nativeId, 'pi', root, 'Pi native history test');
 
-  const args = await piSessionArgs(sessionId, null);
+  const args = await piSessionArgs(sessionId, null, { projectPath: root });
   await mkdir(args[1], { recursive: true });
   const sourceFile = path.join(args[1], `2026-12-09T00-00-00-000Z_${nativeId}.jsonl`);
-  await writeFile(sourceFile, [
+  const jsonlText = [
     JSON.stringify({ type: 'session', version: 3, id: nativeId, timestamp: '2026-12-09T00:00:00.000Z', cwd: root }),
-    JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: '2026-12-09T00:00:01.000Z', message: { role: 'user', content: 'first prompt' } }),
-    JSON.stringify({ type: 'message', id: 'a1', parentId: 'u1', timestamp: '2026-12-09T00:00:02.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'first answer' }] } }),
-    JSON.stringify({ type: 'message', id: 'u2', parentId: 'a1', timestamp: '2026-12-09T00:00:03.000Z', message: { role: 'user', content: 'second prompt' } }),
-    JSON.stringify({ type: 'message', id: 'a2', parentId: 'u2', timestamp: '2026-12-09T00:00:04.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'second answer' }] } }),
-  ].join('\n') + '\n');
+    JSON.stringify({ type: 'model_change', id: 'm1', parentId: null, timestamp: '2026-12-09T00:00:00.100Z', provider: 'openai', modelId: 'gpt-6' }),
+    JSON.stringify({ type: 'message', id: 's1', parentId: 'm1', timestamp: '2026-12-09T00:00:00.200Z', message: { role: 'system', content: 'hidden system' } }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: 's1', timestamp: '2026-12-09T00:00:01.000Z', message: { role: 'user', content: [{ type: 'text', text: appendFilesInputTag('first prompt', [{ name: 'spec.md', path: '/tmp/spec.md' }]) }] } }),
+    JSON.stringify({
+      type: 'message',
+      id: 'a1',
+      parentId: 'u1',
+      timestamp: '2026-12-09T00:00:02.000Z',
+      message: {
+        role: 'assistant',
+        provider: 'openai',
+        model: 'gpt-6',
+        content: [
+          { type: 'thinking', thinking: 'checking files' },
+          { type: 'toolCall', id: 'tc1', name: 'bash', arguments: { command: 'ls' } },
+          { type: 'text', text: 'first answer' },
+        ],
+        usage: { input: 100, output: 40, cacheRead: 20, cacheWrite: 10, totalTokens: 170 },
+      },
+    }),
+    JSON.stringify({ type: 'message', id: 'tr1', parentId: 'a1', timestamp: '2026-12-09T00:00:02.500Z', message: { role: 'toolResult', toolCallId: 'tc1', toolName: 'bash', content: [{ type: 'text', text: 'README.md' }], isError: false } }),
+    JSON.stringify({ type: 'message', id: 'u2', parentId: 'tr1', timestamp: '2026-12-09T00:00:03.000Z', message: { role: 'user', content: 'User request:\n!git status' } }),
+    JSON.stringify({ type: 'message', id: 'a2', parentId: 'u2', timestamp: '2026-12-09T00:00:04.000Z', message: { role: 'assistant', provider: 'openai', model: 'gpt-6', content: [{ type: 'text', text: 'second answer' }], usage: { input: 200, output: 50, cacheRead: 30, cacheWrite: 5, totalTokens: 285 } } }),
+  ].join('\n') + '\n';
+  await writeFile(sourceFile, jsonlText);
+  sessionsDb.repointSessionToProviderSession(sessionId, { providerSessionId: nativeId, jsonlPath: sourceFile });
 
-  // Record a pre-clear message and clear marker to verify active-segment isolation.
-  sessionMessagesDb.save({
-    provider: 'pi',
-    sessionId,
-    id: 'pre-clear-u0',
-    timestamp: '2026-12-09T00:00:00.000Z',
-    kind: 'text',
-    role: 'user',
-    content: 'before clear',
-    transcriptAnchorId: 'u0',
+  // Direct JSONL history projection pairs tool calls, strips file tags/wrappers, and exposes native entry anchors.
+  const history = await fetchPiSessionHistory(sessionId);
+  assert.equal(history.messages.some((m) => m.content === 'hidden system'), false);
+  const userMsgs = history.messages.filter((m) => m.role === 'user');
+  assert.deepEqual(userMsgs.map((m) => ({ content: m.content, anchor: m.transcriptAnchorId })), [
+    { content: 'first prompt', anchor: 'u1' },
+    { content: '!git status', anchor: 'u2' },
+  ]);
+  assert.deepEqual(userMsgs[0]?.files, [{ name: 'spec.md', path: '/tmp/spec.md' }]);
+  const toolMsg = history.messages.find((m) => m.kind === 'tool_use');
+  assert.equal(toolMsg?.toolName, 'Bash');
+  assert.equal(toolMsg?.status, 'completed');
+  assert.equal(toolMsg?.toolResult?.content, 'README.md');
+
+  // Native usage tail reader recovers full token breakdown.
+  const usage = findPiTokenUsageInText(jsonlText);
+  assert.deepEqual(usage, {
+    used: 285,
+    inputTokens: 200,
+    outputTokens: 50,
+    cacheReadTokens: 30,
+    cacheCreationTokens: 5,
+    cacheTokens: 35,
+    breakdown: { input: 200, output: 50 },
+    model: 'openai/gpt-6',
   });
-  sessionMessagesDb.recordContextCleared(sessionId, 'pi');
 
-  // Turn 1: stamp anchors for initial user + assistant response.
-  const turn1 = new PiTurn(sessionId, { send() {} });
-  turn1.recordUserMessage(turn1.transcript.user('first prompt'));
-  turn1.event({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'first answer' } });
-  turn1.event({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } });
-  turn1.stampAnchors(['u1'], 'a1');
-
-  // Turn 2: stamp anchors for second user + assistant response.
-  const turn2 = new PiTurn(sessionId, { send() {} });
-  turn2.recordUserMessage(turn2.transcript.user('second prompt'));
-  turn2.event({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'second answer' } });
-  turn2.event({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } });
-  turn2.stampAnchors(['u1', 'u2'], 'a2');
-
-  // Active-segment edit anchor resolution ignores pre-clear messages.
-  assert.deepEqual(await resolvePiEditAnchor(sessionId, 'u0'), { found: false, resumeThroughId: null });
+  // Edit anchor resolution reads the native JSONL branch directly (skipping system/model entries before u1).
+  assert.deepEqual(await resolvePiEditAnchor(sessionId, 'missing'), { found: false, resumeThroughId: null });
   assert.deepEqual(await resolvePiEditAnchor(sessionId, 'u1'), { found: true, resumeThroughId: null });
-  assert.deepEqual(await resolvePiEditAnchor(sessionId, 'u2'), { found: true, resumeThroughId: 'a1' });
+  assert.deepEqual(await resolvePiEditAnchor(sessionId, 'u2'), { found: true, resumeThroughId: 'tr1' });
 
-  // Rewind to `a1` branches JSONL, repoints session, and truncates `u2`/`a2` from session_messages.
-  await rewindPiSession(sessionId, 'a1');
+  // Rewind to `tr1` branches JSONL into native session dir and repoints session without touching session_messages.
+  await rewindPiSession(sessionId, 'tr1');
   const afterMidRewind = sessionsDb.getSessionById(sessionId);
   assert.ok(afterMidRewind?.provider_session_id && afterMidRewind.provider_session_id !== nativeId);
   assert.ok(afterMidRewind.jsonl_path && existsSync(afterMidRewind.jsonl_path));
+  const rewoundHistory = await fetchPiSessionHistory(sessionId);
   assert.deepEqual(
-    (await parsePiSessionFile(afterMidRewind.jsonl_path)).entries.map((entry) => entry.id),
-    ['u1', 'a1'],
-  );
-  assert.deepEqual(
-    sessionMessagesDb.listActiveSegmentMessages(sessionId).map((msg) => msg.transcriptAnchorId),
-    ['u1', 'a1'],
-  );
-
-  // Forking from `u1` via sessionsDb.createForkedSession copies session_messages up to `u1`.
-  const forkedId = sessionsDb.createForkedSession({
-    sessionId: 'pi-forked-from-u1',
-    forkedFromSessionId: sessionId,
-    provider: 'pi',
-    projectPath: root,
-    customName: 'Fork at u1',
-    providerSessionId: 'fork-native-u1',
-    jsonlPath: null,
-    model: null,
-    effort: null,
-    upToAnchorId: 'u1',
-  });
-  assert.equal(forkedId, 'pi-forked-from-u1');
-  assert.deepEqual(
-    sessionMessagesDb.listActiveSegmentMessages('pi-forked-from-u1').map((msg) => msg.transcriptAnchorId),
+    rewoundHistory.messages.filter((m) => m.role === 'user').map((m) => m.transcriptAnchorId),
     ['u1'],
   );
 
-  // Rewind to `null` (editing first message after /clear) detaches native session and preserves pre-clear history.
+  // Rewind to `null` detaches native session cleanly.
   await rewindPiSession(sessionId, null);
   const afterNullRewind = sessionsDb.getSessionById(sessionId);
   assert.equal(afterNullRewind?.provider_session_id, null);
   assert.equal(afterNullRewind?.jsonl_path, null);
-  assert.deepEqual(sessionMessagesDb.listActiveSegmentMessages(sessionId), []);
-  const fullHistory = await sessionMessagesDb.fetchHistory(sessionId);
-  assert.equal(fullHistory.messages.some((msg) => msg.content === 'before clear'), true);
 });
 
 test('PiMcpProvider manages user and project mcp.json and readPiAuthStatus inspects auth.json safely', async (t) => {

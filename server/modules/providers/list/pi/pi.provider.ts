@@ -1,4 +1,3 @@
-import { sessionMessagesDb } from '@/modules/database/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { probeCliVersion } from '@/shared/utils.js';
@@ -14,6 +13,7 @@ import { PiMcpProvider } from './pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, piModels } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
 import { piRuntime } from './pi-runtime.js';
+import { fetchPiSessionHistory } from './pi-sessions.provider.js';
 import { PiSkillsProvider } from './pi-skills.provider.js';
 
 /** Runs an ephemeral, tool-less Pi RPC turn to generate a headless draft (e.g. Git commit message). */
@@ -103,7 +103,7 @@ export const piProvider: IProvider = {
   },
   sessions: {
     normalizeMessage: () => [],
-    fetchHistory: (session, options) => sessionMessagesDb.fetchHistory(session, options),
+    fetchHistory: fetchPiSessionHistory,
     resolveEditAnchor: resolvePiEditAnchor,
     rewindSession: rewindPiSession,
     deleteSessionData: deletePiSessionData,

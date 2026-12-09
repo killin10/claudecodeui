@@ -4,7 +4,8 @@ import path from 'node:path';
 
 import { AppError } from '@/shared/utils.js';
 
-type PiSessionHeader = {
+/** Pi v3 JSONL header entry (line 1 of every session file). Used by `list/pi/*`. */
+export type PiSessionHeader = {
   type: 'session';
   version?: number;
   id: string;
@@ -14,7 +15,8 @@ type PiSessionHeader = {
   [key: string]: unknown;
 };
 
-type PiSessionEntry = {
+/** Single entry on a Pi v3 JSONL session tree. Used by `list/pi/*`. */
+export type PiSessionEntry = {
   type: string;
   id: string;
   parentId: string | null;
@@ -23,15 +25,33 @@ type PiSessionEntry = {
   [key: string]: unknown;
 };
 
-type ParsedPiSessionFile = {
+/** Parsed Pi v3 JSONL session file with header, tree entries, and active branch tip. Used by `list/pi/*`. */
+export type ParsedPiSessionFile = {
   header: PiSessionHeader;
   entries: PiSessionEntry[];
   leafId: string | null;
 };
 
-/** Parses a Pi v3 JSONL session file into its header, tree entries, and active leaf id. Used by `list/pi/*`. */
+/** Latest token usage snapshot read from a Pi JSONL transcript. Used by `provider-token-usage.service.ts`. */
+export type PiTokenUsageSnapshot = {
+  used: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  cacheTokens: number;
+  breakdown: { input: number; output: number };
+  model?: string;
+};
+
+/** Parses a Pi v3 JSONL session file into its header, tree entries, and active leaf id, skipping malformed trailing lines. Used by `list/pi/*`. */
 export async function parsePiSessionFile(filePath: string): Promise<ParsedPiSessionFile> {
   const content = await readFile(filePath, 'utf8');
+  return parsePiSessionContent(content);
+}
+
+/** Parses Pi v3 JSONL text into header, entries, and active leaf id. Used by `list/pi/*`. */
+export function parsePiSessionContent(content: string): ParsedPiSessionFile {
   const lines = content.split('\n').filter((line) => line.trim().length > 0);
   if (lines.length === 0) {
     throw new Error('Pi session file is empty.');
@@ -43,16 +63,24 @@ export async function parsePiSessionFile(filePath: string): Promise<ParsedPiSess
   const entries: PiSessionEntry[] = [];
   let leafId: string | null = null;
   for (let idx = 1; idx < lines.length; idx++) {
-    const entry = JSON.parse(lines[idx]) as PiSessionEntry;
-    if (typeof entry.id === 'string' && entry.id) {
-      entries.push(entry);
-      leafId = entry.id;
+    try {
+      const entry = JSON.parse(lines[idx]) as PiSessionEntry;
+      if (entry && typeof entry === 'object' && typeof entry.id === 'string' && entry.id) {
+        entries.push(entry);
+        leafId = entry.id;
+      }
+    } catch {
+      // Ignore a partially flushed trailing line while an external Pi process is mid-write.
     }
   }
   return { header, entries, leafId };
 }
 
-function extractBranch(entries: PiSessionEntry[], targetLeafId: string | null): PiSessionEntry[] {
+/** Walks the active `parentId` ancestor chain from `targetLeafId` (or file leaf) to root in chronological order. Used by `list/pi/*`. */
+export function extractPiActiveBranch(
+  entries: PiSessionEntry[],
+  targetLeafId: string | null,
+): PiSessionEntry[] {
   if (!targetLeafId) return [];
   const byId = new Map<string, PiSessionEntry>();
   for (const entry of entries) byId.set(entry.id, entry);
@@ -71,24 +99,50 @@ function extractBranch(entries: PiSessionEntry[], targetLeafId: string | null): 
 }
 
 /**
- * Extracts ordered user message entry IDs and the active branch tip leaf ID from a Pi JSONL file.
- * Used by `list/pi/pi-runtime.ts` to bind CloudCLI `transcriptAnchorId`s onto persisted messages.
+ * Reads the latest assistant usage snapshot from a Pi JSONL transcript (tail or full content).
+ * Used by `provider-token-usage.service.ts`.
  */
-export async function findPiEntryIdsForActiveBranch(filePath: string): Promise<{
-  userEntryIds: string[];
-  leafEntryId: string | null;
-}> {
-  const { entries, leafId } = await parsePiSessionFile(filePath);
-  const branch = extractBranch(entries, leafId);
-  const userEntryIds = branch
-    .filter((entry) => entry.type === 'message' && entry.message?.role === 'user')
-    .map((entry) => entry.id);
-  return { userEntryIds, leafEntryId: leafId };
+export function findPiTokenUsageInText(content: string): PiTokenUsageSnapshot | null {
+  const lines = content.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]?.trim();
+    if (!line || !line.includes('"usage"')) continue;
+    try {
+      const entry = JSON.parse(line) as PiSessionEntry;
+      if (entry.type !== 'message' || entry.message?.role !== 'assistant') continue;
+      const usage = entry.message.usage as Record<string, unknown> | undefined;
+      if (!usage || typeof usage !== 'object') continue;
+      const input = typeof usage.input === 'number' ? usage.input : 0;
+      const output = typeof usage.output === 'number' ? usage.output : 0;
+      const cacheRead = typeof usage.cacheRead === 'number' ? usage.cacheRead : 0;
+      const cacheWrite = typeof usage.cacheWrite === 'number' ? usage.cacheWrite : 0;
+      const totalTokens = typeof usage.totalTokens === 'number'
+        ? usage.totalTokens
+        : input + output + cacheRead + cacheWrite;
+      if (totalTokens <= 0) continue;
+      const provider = typeof entry.message.provider === 'string' ? entry.message.provider : '';
+      const modelId = typeof entry.message.model === 'string' ? entry.message.model : '';
+      const model = provider && modelId ? `${provider}/${modelId}` : modelId || undefined;
+      return {
+        used: totalTokens,
+        inputTokens: input,
+        outputTokens: output,
+        cacheReadTokens: cacheRead,
+        cacheCreationTokens: cacheWrite,
+        cacheTokens: cacheRead + cacheWrite,
+        breakdown: { input, output },
+        ...(model ? { model } : {}),
+      };
+    } catch {
+      // Skip partial or malformed lines.
+    }
+  }
+  return null;
 }
 
 /**
  * Creates a new Pi v3 branched session JSONL file containing the ancestor chain up to `upToEntryId`
- * (or the current branch leaf when omitted), matching Pi 1.7.0 `SessionManager.createBranchedSession`.
+ * (or the current branch leaf when omitted), matching Pi `SessionManager.createBranchedSession`.
  * Used by `list/pi/pi-fork.provider.ts`.
  */
 export async function createPiBranchedSessionFile(input: {
@@ -99,7 +153,7 @@ export async function createPiBranchedSessionFile(input: {
 }): Promise<{ providerSessionId: string; jsonlPath: string }> {
   const { header, entries, leafId } = await parsePiSessionFile(input.sourceFile);
   const targetLeafId = input.upToEntryId ?? leafId;
-  const branch = extractBranch(entries, targetLeafId);
+  const branch = extractPiActiveBranch(entries, targetLeafId);
   if (input.upToEntryId && branch.length === 0) {
     throw new AppError(`Pi entry "${input.upToEntryId}" was not found in this session.`, {
       code: 'INVALID_ANCHOR',

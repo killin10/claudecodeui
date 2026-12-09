@@ -181,48 +181,6 @@ export const sessionMessagesDb = {
     sessionExtensionsDb.copyContextState(sourceSessionId, targetSessionId);
   },
 
-  /** Lists messages after the latest `contextCleared` boundary in ascending sequence order. Used by `list/pi/pi-fork.provider.ts`. */
-  listActiveSegmentMessages(sessionId: string): NormalizedMessage[] {
-    const db = getConnection();
-    const cleared = db.prepare(`
-      SELECT MAX(id) AS cleared_id
-      FROM session_messages
-      WHERE session_id = ? AND json_extract(payload, '$.contextCleared') = 1
-    `).get(sessionId) as { cleared_id: number | null } | undefined;
-    const afterId = cleared?.cleared_id ?? 0;
-    const rows = db.prepare(`
-      SELECT payload
-      FROM session_messages
-      WHERE session_id = ? AND id > ?
-      ORDER BY id ASC
-    `).all(sessionId, afterId) as Array<{ payload: string }>;
-    return rows.map((row) => JSON.parse(row.payload) as NormalizedMessage);
-  },
-
-  /** Truncates `session_messages` after `keepThroughAnchorId` (or after the latest context clear when null). Used by `list/pi/pi-fork.provider.ts`. */
-  truncateAfterAnchor(sessionId: string, keepThroughAnchorId: string | null): void {
-    const db = getConnection();
-    if (keepThroughAnchorId === null) {
-      const cleared = db.prepare(`
-        SELECT MAX(id) AS cleared_id
-        FROM session_messages
-        WHERE session_id = ? AND json_extract(payload, '$.contextCleared') = 1
-      `).get(sessionId) as { cleared_id: number | null } | undefined;
-      const afterId = cleared?.cleared_id ?? 0;
-      db.prepare('DELETE FROM session_messages WHERE session_id = ? AND id > ?').run(sessionId, afterId);
-      sessionExtensionsDb.clearContextState(sessionId);
-      return;
-    }
-    const match = db.prepare(`
-      SELECT MAX(id) AS max_id
-      FROM session_messages
-      WHERE session_id = ? AND json_extract(payload, '$.transcriptAnchorId') = ?
-    `).get(sessionId, keepThroughAnchorId) as { max_id: number | null } | undefined;
-    if (match?.max_id != null) {
-      db.prepare('DELETE FROM session_messages WHERE session_id = ? AND id > ?').run(sessionId, match.max_id);
-    }
-  },
-
   /** Returns a reverse-paginated slice of messages and current token usage for the session. */
   async fetchHistory(sessionId: string, { limit = null, offset = 0 }: FetchHistoryOptions = {}) {
     const db = getConnection();
