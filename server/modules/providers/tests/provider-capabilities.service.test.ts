@@ -40,7 +40,7 @@ test('side question availability matches each provider runtime', () => {
   // Queue · Stop / Send anyway.
   const expected: Record<LLMProvider, boolean> = {
     antigravity: true,
-    pi: false,
+    pi: true,
     claude: true,
     codex: true,
     cursor: false,

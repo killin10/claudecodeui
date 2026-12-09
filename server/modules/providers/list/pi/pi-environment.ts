@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -17,13 +17,11 @@ export const PI_ISOLATED_FLAGS = [
   '--no-themes',
 ] as const;
 
-/** CLI flags for ordinary Pi coding chats: keeps project context (`AGENTS.md`/`CLAUDE.md`) while keeping extensions/MCP isolated. Used by `list/pi/pi-runtime.ts`. */
+/** CLI flags for ordinary Pi coding chats: enables workspace context (`AGENTS.md`/`CLAUDE.md`), skills, and prompt templates while isolating extensions/MCP. Used by `list/pi/*`. */
 export const PI_CHAT_BASE_FLAGS = [
   '--offline',
   '--no-approve',
   '-ne',
-  '-ns',
-  '-np',
   '--no-themes',
 ] as const;
 
@@ -68,9 +66,9 @@ export async function fingerprintPiConfigFiles(sourceDir = getPiAgentSourceDir()
 /**
  * Creates a temporary Pi agent directory retaining auth and model configuration
  * while isolating CloudCLI-managed runs from global extensions/MCP side effects.
- * Used by `list/pi/pi-models.provider.ts`, `list/pi/pi-runtime.ts`, and `list/pi/pi.provider.ts`.
+ * Used by `list/pi/*`.
  */
-export async function preparePiAgent() {
+export async function preparePiAgent(options: { includeUserResources?: boolean } = {}) {
   const source = getPiAgentSourceDir();
   const directory = await mkdtemp(path.join(tmpdir(), 'cloudcli-pi-'));
   const cleanup = () => rm(directory, { recursive: true, force: true });
@@ -82,6 +80,14 @@ export async function preparePiAgent() {
     for (const file of ['models.json', 'models-store.json']) {
       if (existsSync(path.join(source, file))) {
         await copyFile(path.join(source, file), path.join(directory, file));
+      }
+    }
+    if (options.includeUserResources) {
+      for (const dirName of ['skills', 'prompts']) {
+        const target = path.join(source, dirName);
+        if (existsSync(target)) {
+          await symlink(target, path.join(directory, dirName));
+        }
       }
     }
     const defaultModelId = await readPiDefaultModel(source);
@@ -107,16 +113,67 @@ function getPiSessionsRootDir(): string {
   return path.join(path.dirname(getDatabasePath()), 'pi-sessions');
 }
 
+function isSafeManagedSessionFile(filePath: string, nativeId: string): boolean {
+  const root = path.resolve(getPiSessionsRootDir());
+  const resolved = path.resolve(filePath);
+  const rel = path.relative(root, resolved);
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
+    && path.basename(resolved).endsWith(`_${nativeId}.jsonl`)
+    && existsSync(resolved);
+}
+
+/** Resolves the exact private Pi JSONL file for `(appId, nativeId)`, validating any stored fork path. Used by `list/pi/pi-environment.ts` and `list/pi/pi-fork.provider.ts`. */
+export async function resolvePiSessionFile(
+  appId: string,
+  nativeId: string,
+  storedJsonlPath?: string | null,
+): Promise<string> {
+  if (storedJsonlPath && isSafeManagedSessionFile(storedJsonlPath, nativeId)) {
+    return path.resolve(storedJsonlPath);
+  }
+  const hash = createHash('sha256').update(appId).digest('hex');
+  const directory = path.join(getPiSessionsRootDir(), hash);
+  if (!existsSync(directory)) {
+    throw new Error('The bound Pi session file is missing or ambiguous.');
+  }
+  const matches = (await readdir(directory)).filter((name) => name.endsWith(`_${nativeId}.jsonl`));
+  if (matches.length !== 1) throw new Error('The bound Pi session file is missing or ambiguous.');
+  return path.join(directory, matches[0]);
+}
+
 /** Keeps native lookup private to one app session and refuses Pi's create-if-missing resume behavior. Used by `list/pi/pi-runtime.ts`. */
-export async function piSessionArgs(appId: string, nativeId: string | null) {
+export async function piSessionArgs(
+  appId: string,
+  nativeId: string | null,
+  storedJsonlPath?: string | null,
+) {
+  if (nativeId) {
+    const file = await resolvePiSessionFile(appId, nativeId, storedJsonlPath);
+    return ['--session-dir', path.dirname(file), '--session', file];
+  }
   const hash = createHash('sha256').update(appId).digest('hex');
   const directory = path.join(getPiSessionsRootDir(), hash);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const args = ['--session-dir', directory];
-  if (!nativeId) return args;
-  const matches = (await readdir(directory)).filter((name) => name.endsWith(`_${nativeId}.jsonl`));
-  if (matches.length !== 1) throw new Error('The bound Pi session file is missing or ambiguous.');
-  return [...args, '--session', path.join(directory, matches[0])];
+  return ['--session-dir', directory];
+}
+
+/** Moves a cloned Pi session JSONL file into its own isolated bucket under `pi-sessions/`. Used by `list/pi/pi-fork.provider.ts`. */
+export async function isolateForkedPiSessionFile(sourceFile: string, newNativeId: string): Promise<string> {
+  const hash = createHash('sha256').update(`fork:${newNativeId}`).digest('hex');
+  const targetDir = path.join(getPiSessionsRootDir(), hash);
+  await mkdir(targetDir, { recursive: true, mode: 0o700 });
+  const targetFile = path.join(targetDir, path.basename(sourceFile));
+  try {
+    await rename(sourceFile, targetFile);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EXDEV') {
+      await copyFile(sourceFile, targetFile);
+      await rm(sourceFile, { force: true });
+    } else {
+      throw error;
+    }
+  }
+  return targetFile;
 }
 
 /**

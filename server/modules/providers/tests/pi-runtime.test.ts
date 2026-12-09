@@ -9,10 +9,13 @@ import type { NormalizedMessage } from '@/shared/types.js';
 
 import {
   deletePiSessionData,
+  isolateForkedPiSessionFile,
   piSessionArgs,
   readPiDefaultModel,
+  resolvePiSessionFile,
 } from '../list/pi/pi-environment.js';
-import { formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
+import { piFork } from '../list/pi/pi-fork.provider.js';
+import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
 
@@ -217,4 +220,72 @@ test('Pi publishUsage emits token_budget with cost and persists context usage', 
     inputTokens: 1200,
     outputTokens: 300,
   });
+});
+
+test('Pi steering echoes delivered user messages with messageId and emits compaction notices', () => {
+  const frames: NormalizedMessage[] = [];
+  const saved: NormalizedMessage[] = [];
+  const turn = new PiTurn('app-steer', { send: (msg) => frames.push(msg as NormalizedMessage) }, (msg) => saved.push(msg));
+
+  // Initial prompt user message is never echoed back onto the live stream.
+  turn.event({ type: 'message_start', message: { role: 'user', content: 'initial' } });
+  assert.equal(frames.length, 0);
+
+  // Queued steer is persisted and echoed with its exact messageId once Pi consumes it.
+  turn.queueSteer({ messageId: 'steer-uuid-1', content: 'focus on tests', images: [], files: [] });
+  turn.event({ type: 'message_start', message: { role: 'user', content: 'focus on tests' } });
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0]?.kind, 'text');
+  assert.equal(frames[0]?.role, 'user');
+  assert.equal(frames[0]?.id, 'steer-uuid-1');
+  assert.equal(frames[0]?.content, 'focus on tests');
+  assert.equal(saved.length, 1);
+
+  turn.event({ type: 'auto_compaction_start' });
+  turn.event({ type: 'auto_compaction_end', aborted: false });
+  assert.equal(frames[1]?.kind, 'status');
+  assert.match(String(frames[1]?.text), /Compacting/);
+  assert.equal(frames[2]?.kind, 'status');
+  assert.match(String(frames[2]?.text), /compacted/);
+});
+
+test('Pi effort args and forked session isolation enforce safe paths and whole-session forks', async (t) => {
+  assert.deepEqual(formatPiEffortArgs('high'), ['--thinking', 'high']);
+  assert.deepEqual(formatPiEffortArgs('minimal'), ['--thinking', 'minimal']);
+  assert.deepEqual(formatPiEffortArgs('off'), ['--thinking', 'off']);
+  assert.deepEqual(formatPiEffortArgs('invalid-level'), []);
+
+  await assert.rejects(
+    piFork.forkSession({
+      sessionId: 'app-1',
+      providerSessionId: 'native-1',
+      jsonlPath: null,
+      projectPath: '/tmp',
+      upToAnchorId: 'msg-1',
+    }),
+    /whole-session forks/,
+  );
+
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-fork-iso-'));
+  const previous = process.env.DATABASE_PATH;
+  process.env.DATABASE_PATH = path.join(root, 'isolated.db');
+  t.after(async () => {
+    if (previous === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const tempForkFile = path.join(root, '2026-12-09_fork-native-id.jsonl');
+  await writeFile(tempForkFile, JSON.stringify({ type: 'session', id: 'fork-native-id' }) + '\n');
+  const isolated = await isolateForkedPiSessionFile(tempForkFile, 'fork-native-id');
+  assert.equal(existsSync(isolated), true);
+  assert.equal(existsSync(tempForkFile), false);
+
+  // Forked session resolves cleanly via its stored isolated path, while external paths are rejected.
+  assert.equal(await resolvePiSessionFile('new-app-id', 'fork-native-id', isolated), isolated);
+  await assert.rejects(
+    resolvePiSessionFile('new-app-id', 'fork-native-id', '/etc/passwd'),
+    /missing or ambiguous/,
+  );
+  assert.equal(await deletePiSessionData('fork-native-id'), true);
 });

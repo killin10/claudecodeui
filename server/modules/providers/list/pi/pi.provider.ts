@@ -8,12 +8,14 @@ import {
   PI_ISOLATED_FLAGS,
   preparePiAgent,
 } from './pi-environment.js';
-import { formatPiModelArgs, piModels } from './pi-models.provider.js';
+import { piFork } from './pi-fork.provider.js';
+import { formatPiEffortArgs, formatPiModelArgs, piModels } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
 import { piRuntime } from './pi-runtime.js';
+import { PiSkillsProvider } from './pi-skills.provider.js';
 
 async function unsupported(): Promise<never> {
-  throw new Error('CloudCLI does not manage global Pi resources.');
+  throw new Error('CloudCLI does not manage global Pi MCP servers yet.');
 }
 
 /** Runs an ephemeral, tool-less Pi RPC turn to generate a headless draft (e.g. Git commit message). */
@@ -45,7 +47,7 @@ async function generatePiDraft(input: { prompt: string; cwd: string; model: stri
     '--no-mcp',
     '--no-tools',
     ...formatPiModelArgs(input.model, agent.defaultArgs),
-    ...(input.effort ? ['--thinking', input.effort] : []),
+    ...formatPiEffortArgs(input.effort),
   ];
   const rpc = new PiRpc(args, input.cwd, process.env, onEvent);
   try {
@@ -68,11 +70,12 @@ async function generatePiDraft(input: { prompt: string; cwd: string; model: stri
   }
 }
 
-/** Official Pi Coding Agent RPC adapter for ordinary Chat, Git drafts, and scoped personal-agent runs. Used by `provider.registry.ts`. */
+/** Official Pi Coding Agent RPC adapter for ordinary Chat, Git drafts, forks, side questions, skills, and scoped personal-agent runs. Used by `provider.registry.ts`. */
 export const piProvider: IProvider = {
   id: 'pi',
   runtime: piRuntime,
   models: piModels,
+  fork: piFork,
   generateDraft: generatePiDraft,
   auth: {
     checkInstalled: () => probeCliVersion('pi'),
@@ -94,7 +97,7 @@ export const piProvider: IProvider = {
     deleteSessionData: deletePiSessionData,
   },
   sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },
-  skills: { listSkills: async () => [], addSkills: unsupported, removeSkill: unsupported },
+  skills: new PiSkillsProvider(),
   mcp: {
     supportsScope: () => false,
     listServers: async () => ({ user: [], local: [], project: [] }),

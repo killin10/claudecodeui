@@ -13,9 +13,15 @@ import { PiRpc } from './pi-rpc.js';
 /** Sentinel value representing Pi CLI's configured default provider/model. Used by `list/pi/*`. */
 export const PI_DEFAULT_MODEL = 'pi-default';
 
+/** Native `--thinking` levels supported by Pi 1.7.0 and exposed in CloudCLI's effort selector. Used by `list/pi/*` and `provider-capabilities.service.ts`. */
+export const PI_EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+const PI_EFFORT_OPTIONS = PI_EFFORT_LEVELS.map((value) => ({ value }));
+
 const DEFAULT_MODEL_OPTION: ProviderModelOption = {
   value: PI_DEFAULT_MODEL,
   label: 'Pi CLI default',
+  effort: { values: PI_EFFORT_OPTIONS },
 };
 
 const CATALOG_CACHE_TTL_MS = 60_000;
@@ -32,7 +38,7 @@ let cachedCatalog: {
 } | null = null;
 let inFlightCatalog: Promise<CatalogResult> | null = null;
 
-/** Parses a `provider/model` identifier into Pi CLI `--provider` / `--model` arguments. Used by `list/pi/pi-runtime.ts` and `list/pi/pi.provider.ts`. */
+/** Parses a `provider/model` identifier into Pi CLI `--provider` / `--model` arguments. Used by `list/pi/*`. */
 export function formatPiModelArgs(model: string | undefined, defaultArgs: string[]): string[] {
   if (!model || model === PI_DEFAULT_MODEL) return defaultArgs;
   const slash = model.indexOf('/');
@@ -40,6 +46,17 @@ export function formatPiModelArgs(model: string | undefined, defaultArgs: string
     throw new Error('Select a Pi model as provider/model.');
   }
   return ['--provider', model.slice(0, slash), '--model', model.slice(slash + 1)];
+}
+
+/** Validates and converts a CloudCLI effort level into Pi CLI `--thinking` arguments. Used by `list/pi/*`. */
+export function formatPiEffortArgs(effort: string | null | undefined): string[] {
+  if (!effort || typeof effort !== 'string') return [];
+  const normalized = effort.trim().toLowerCase();
+  if (!normalized) return [];
+  if (normalized === 'off' || (PI_EFFORT_LEVELS as readonly string[]).includes(normalized)) {
+    return ['--thinking', normalized];
+  }
+  return [];
 }
 
 async function probeSupportedModels(): Promise<CatalogResult> {
@@ -61,7 +78,11 @@ async function probeSupportedModels(): Promise<CatalogResult> {
         throw new Error('Invalid Pi model catalog.');
       }
       const value = `${model.provider}/${model.id}`;
-      options.push({ value, label: value });
+      options.push({
+        value,
+        label: value,
+        ...(model.reasoning === true ? { effort: { default: 'medium', values: PI_EFFORT_OPTIONS } } : {}),
+      });
     }
     return { DEFAULT: PI_DEFAULT_MODEL, OPTIONS: options };
   } finally {

@@ -3,6 +3,11 @@ import { fileURLToPath } from 'node:url';
 
 import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import {
+  appendFilesInputTag,
+  normalizeAttachmentDescriptors,
+  readBase64ImageAttachments,
+} from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AnyRecord, ProviderRuntimeContext } from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
@@ -15,7 +20,8 @@ import {
   preparePiAgent,
   writePiTempFile,
 } from './pi-environment.js';
-import { formatPiModelArgs, PI_DEFAULT_MODEL } from './pi-models.provider.js';
+import { askPiSideQuestion } from './pi-fork.provider.js';
+import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
 import { PiTurn } from './pi-turn.js';
 
@@ -45,10 +51,45 @@ function resolveExtensionPath(): string {
   return existsSync(compiled) ? compiled : fileURLToPath(new URL('pi-extension.ts', import.meta.url));
 }
 
+function sanitizePiPromptText(text: string, allowSlashCommands: boolean): string {
+  const trimmed = text.trimStart();
+  // Never allow Pi's interactive `!` shell escape, which bypasses tool permission hooks.
+  if (trimmed.startsWith('!')) {
+    return `User request:\n${text}`;
+  }
+  if (!allowSlashCommands && trimmed.startsWith('/')) {
+    return `User request:\n${text}`;
+  }
+  return text;
+}
+
+async function preparePiUserInput(
+  text: string,
+  options: AnyRecord,
+  projectPath: string,
+  allowSlashCommands: boolean,
+) {
+  const images = normalizeAttachmentDescriptors(options.images);
+  const files = normalizeAttachmentDescriptors(options.files);
+  const encoded = await readBase64ImageAttachments(images, projectPath);
+  if (encoded.length !== images.length) {
+    throw new Error('One or more attached images could not be read.');
+  }
+  const rpcImages = encoded.map((image) => ({
+    type: 'image' as const,
+    data: image.data,
+    mimeType: image.mediaType,
+  }));
+  const withFiles = appendFilesInputTag(text, files);
+  const message = sanitizePiPromptText(withFiles, allowSlashCommands);
+  return { images, files, rpcImages, message };
+}
+
 async function startRpc(
   turn: PiTurn,
   options: AnyRecord,
   native: string | null,
+  storedJsonlPath: string | null | undefined,
   agent: Awaited<ReturnType<typeof preparePiAgent>>,
   binding: PiAssistantTurnBinding,
 ) {
@@ -74,9 +115,10 @@ async function startRpc(
   const args = [
     ...baseFlags,
     '--agent-dir', agent.directory,
-    ...await piSessionArgs(turn.sessionId, native),
+    ...await piSessionArgs(turn.sessionId, native, storedJsonlPath),
     '-e', resolveExtensionPath(),
     ...formatPiModelArgs(options.model, agent.defaultArgs),
+    ...formatPiEffortArgs(options.effort),
     ...systemPromptArgs,
     ...(binding.endpoint ? ['-e', 'builtin:mcp'] : ['--no-mcp']),
     '--tools', ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', ...binding.tools].join(','),
@@ -128,18 +170,30 @@ async function execute(
   context: ProviderRuntimeContext,
 ) {
   const binding = await bindPiAssistantTurn(options.projectPath, turn.sessionId, command);
-  const agent = await preparePiAgent();
+  const agent = await preparePiAgent({ includeUserResources: !binding.isAssistant });
   try {
     const native = context.resolveProviderSessionId(turn.sessionId);
-    const rpc = await startRpc(turn, options, native, agent, binding);
+    const storedJsonlPath = native ? sessionsDb.getSessionById(turn.sessionId)?.jsonl_path : null;
+    const rpc = await startRpc(turn, options, native, storedJsonlPath, agent, binding);
     await verifyBinding(turn, rpc, native, options.model, context);
     turn.cancelled.signal.throwIfAborted();
-    turn.transcript.user(binding.request, [], []);
-    // Chat messages must not dispatch Pi slash commands or shell shortcuts while isolated.
-    const message = /^[!/]/.test(binding.userPrompt.trimStart())
-      ? `User request:\n${binding.userPrompt}`
-      : binding.userPrompt;
-    const accepted = await rpc.request('prompt', { message });
+
+    const prepared = await preparePiUserInput(
+      binding.userPrompt,
+      options,
+      options.projectPath,
+      !binding.isAssistant,
+    );
+    turn.cancelled.signal.throwIfAborted();
+    turn.transcript.user(binding.request, prepared.images, prepared.files);
+
+    const accepted = await rpc.request('prompt', {
+      message: prepared.message,
+      ...(prepared.rpcImages.length > 0 ? { images: prepared.rpcImages } : {}),
+    });
+    if (accepted.disposition === 'handled') {
+      return;
+    }
     if (accepted.disposition !== 'started') {
       throw new Error(`Pi did not start this turn (${accepted.disposition}).`);
     }
@@ -158,11 +212,44 @@ async function execute(
   }
 }
 
-/** Provider registry runtime: each submission owns a subprocess, permission requests, and an exact native binding. Used by `list/pi/pi.provider.ts`. */
+/** Provider registry runtime: each submission owns a subprocess, permission requests, steering, and an exact native binding. Used by `list/pi/pi.provider.ts`. */
 export const piRuntime: IProviderRuntime = {
   permissions: {
     listPending: (session) => active.get(session)?.permissions.list() ?? [],
     resolve: (id, decision) => active.get(decision.sessionId ?? '')?.decide(id, decision),
+  },
+  askSideQuestion: askPiSideQuestion,
+  async steer(sessionId, command, options) {
+    const turn = active.get(sessionId);
+    if (!turn || !turn.canSteer || !turn.rpc) return false;
+    const prepared = await preparePiUserInput(command, options, turn.projectPath, true);
+    const entry = {
+      messageId: typeof options.messageId === 'string' && options.messageId ? options.messageId : undefined,
+      content: command,
+      images: prepared.images,
+      files: prepared.files,
+    };
+    turn.queueSteer(entry);
+    try {
+      const response = await turn.rpc.request('steer', {
+        message: prepared.message,
+        ...(prepared.rpcImages.length > 0 ? { images: prepared.rpcImages } : {}),
+      });
+      if (response.disposition === 'handled') {
+        turn.dropSteer(entry);
+        const persisted = turn.transcript.user(
+          entry.content,
+          entry.images,
+          entry.files,
+          entry.messageId ? { id: entry.messageId } : {},
+        );
+        turn.writer.send(persisted);
+      }
+      return true;
+    } catch (error) {
+      turn.dropSteer(entry);
+      throw error;
+    }
   },
   async abort(session) {
     const turn = active.get(session);
@@ -180,19 +267,22 @@ export const piRuntime: IProviderRuntime = {
     if (!session || !writer.setSessionId || !options.projectPath) {
       throw new Error('Pi requires a bound Chat session.');
     }
+    if (!command.trim() && !options.images?.length && !options.files?.length) {
+      throw new Error('Pi requires text or an attachment.');
+    }
     if (active.has(session)) {
       throw new Error('This Pi session is already running.');
     }
-    if (options.images?.length || options.files?.length) {
-      throw new Error('Pi attachments are not supported.');
-    }
     const turn = new PiTurn(session, writer, undefined, getSessionApprovedTools(session));
+    turn.projectPath = options.projectPath;
     active.set(session, turn);
     let exitCode = 1;
     try {
+      const sessionRow = sessionsDb.getSessionById(session);
       const model = options.model || await context.resolveResumeModel(session);
-      const permissionMode = options.permissionMode ?? sessionsDb.getPermissionMode(session) ?? 'default';
-      await execute(turn, command, { ...options, model, permissionMode }, context);
+      const permissionMode = options.permissionMode ?? sessionRow?.permission_mode ?? 'default';
+      const effort = options.effort ?? sessionRow?.effort ?? undefined;
+      await execute(turn, command, { ...options, model, permissionMode, effort }, context);
       // This completes the submission; only the Personal Agent reporting tools change the task outcome.
       exitCode = 0;
       if (!turn.cancelled.signal.aborted) {

@@ -3,15 +3,23 @@ import { randomUUID } from 'node:crypto';
 import { sessionMessagesDb } from '@/modules/database/index.js';
 import { ManagedTranscript } from '@/modules/providers/shared/managed-transcript.js';
 import { TurnPermissionGate } from '@/modules/providers/shared/turn-permission-gate.js';
+import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import type { AnyRecord, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
 import type { PiRpc } from './pi-rpc.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from './pi-tools.adapter.js';
 
+type PendingSteerEntry = {
+  messageId?: string;
+  content: string;
+  images: ChatAttachmentDescriptor[];
+  files: ChatAttachmentDescriptor[];
+};
+
 /**
  * Projects a single Pi RPC run onto CloudCLI's shared `ManagedTranscript` and owns
- * its turn-scoped approvals via `TurnPermissionGate`.
+ * its turn-scoped approvals via `TurnPermissionGate` and steering delivery tracking.
  * Used by `list/pi/pi-runtime.ts`.
  */
 export class PiTurn {
@@ -21,10 +29,13 @@ export class PiTurn {
   rpc?: PiRpc;
   installed = false;
   toolsReady = false;
+  projectPath = '';
   error?: string;
   readonly permissions: TurnPermissionGate;
   readonly transcript: ManagedTranscript;
   private readonly runningTools = new Map<string, string>();
+  private readonly pendingSteers: PendingSteerEntry[] = [];
+  private initialUserMessageSeen = false;
   private readonly closed = new AbortController();
   private readonly sessionApprovedTools: Set<string>;
 
@@ -39,6 +50,22 @@ export class PiTurn {
     this.sessionApprovedTools = sessionApprovedTools;
   }
 
+  /** Whether this turn has a live RPC connection capable of accepting steering input. */
+  get canSteer(): boolean {
+    return Boolean(this.rpc && !this.rpc.signal.aborted && !this.cancelled.signal.aborted && !this.settled.signal.aborted);
+  }
+
+  /** Registers a steering message so its `message_start` echo carries the client's `messageId`. */
+  queueSteer(entry: PendingSteerEntry): void {
+    this.pendingSteers.push(entry);
+  }
+
+  /** Removes a queued steering entry when the RPC `steer` request was rejected. */
+  dropSteer(entry: PendingSteerEntry): void {
+    const index = this.pendingSteers.indexOf(entry);
+    if (index >= 0) this.pendingSteers.splice(index, 1);
+  }
+
   finish() {
     this.closed.abort();
     for (const [toolCallId, normalizedName] of this.runningTools) {
@@ -50,6 +77,7 @@ export class PiTurn {
       });
     }
     this.runningTools.clear();
+    this.pendingSteers.length = 0;
     this.transcript.close();
     this.permissions.cancelAll();
   }
@@ -99,6 +127,24 @@ export class PiTurn {
     switch (event.type) {
       case 'extension_ui_request':
         return this.ui(event);
+      case 'message_start':
+        if (event.message?.role === 'user') {
+          if (!this.initialUserMessageSeen) {
+            this.initialUserMessageSeen = true;
+            return;
+          }
+          const delivered = this.pendingSteers.shift();
+          if (delivered) {
+            const persisted = this.transcript.user(
+              delivered.content,
+              delivered.images,
+              delivered.files,
+              delivered.messageId ? { id: delivered.messageId } : {},
+            );
+            this.writer.send(persisted);
+          }
+        }
+        return;
       case 'message_update': {
         const update = event.assistantMessageEvent;
         if (update?.type === 'text_delta' || update?.type === 'thinking_delta') {
@@ -135,6 +181,23 @@ export class PiTurn {
         });
         return;
       }
+      case 'auto_compaction_start':
+        this.transcript.flush();
+        this.writer.send(createNormalizedMessage({
+          provider: 'pi',
+          sessionId: this.sessionId,
+          kind: 'status',
+          text: 'Compacting conversation context...',
+        }));
+        return;
+      case 'auto_compaction_end':
+        this.writer.send(createNormalizedMessage({
+          provider: 'pi',
+          sessionId: this.sessionId,
+          kind: 'status',
+          text: event.aborted ? 'Context compaction aborted.' : 'Conversation context compacted.',
+        }));
+        return;
       case 'agent_settled':
         if (event.aborted) this.error ??= 'Pi aborted the turn.';
         this.settled.abort();

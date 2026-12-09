@@ -1,3 +1,4 @@
+import { PI_EFFORT_LEVELS } from '@/modules/providers/list/pi/pi-models.provider.js';
 import type { LLMProvider, ProviderMcpCapabilities } from '@/shared/types.js';
 
 /**
@@ -96,16 +97,18 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     defaultPermissionMode: 'default',
     supportsAbort: true,
     supportsPermissionRequests: true,
-    supportsImages: false,
-    supportsFiles: false,
+    supportsImages: true,
+    supportsFiles: true,
     supportsTokenUsage: true,
-    supportsEffort: false,
-    effortLevels: [],
+    supportsEffort: true,
+    effortLevels: [...PI_EFFORT_LEVELS],
     supportsMessageEditing: false,
-    supportsSessionForking: false,
-    supportsSideQuestions: false,
-    supportsSteering: false,
-    supportsContextClearing: false,
+    supportsSessionForking: true,
+    supportsMessageForking: false,
+    supportsSideQuestions: true,
+    supportsSteering: true,
+    supportsContextClearing: true,
+    usesNativeSlashCommands: true,
     mcp: { scopes: [], transports: [], fields: [] },
   },
   antigravity: {
