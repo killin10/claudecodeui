@@ -331,6 +331,7 @@ export const sessionsDb = {
     model: string | null;
     effort: string | null;
     permissionMode?: string | null;
+    upToAnchorId?: string;
   }): string {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(input.provider, input.projectPath);
@@ -349,7 +350,7 @@ export const sessionsDb = {
           FROM sessions WHERE session_id = ? AND provider = ? AND user_id IS NOT NULL`)
           .run(input.sessionId, input.providerSessionId, input.jsonlPath, input.customName, input.forkedFromSessionId, input.provider);
         if (inserted.changes !== 1) throw new Error('The original chat is unavailable.');
-        sessionMessagesDb.copySessionData(input.forkedFromSessionId, input.sessionId);
+        sessionMessagesDb.copySessionData(input.forkedFromSessionId, input.sessionId, input.upToAnchorId);
       })();
       return input.sessionId;
     }
@@ -514,7 +515,7 @@ export const sessionsDb = {
       });
       if (isManagedTranscriptProvider(session.provider)) {
         // Managed-transcript providers keep one paginated transcript across native conversations.
-        sessionMessagesDb.recordContextCleared(sessionId, session.provider_session_id);
+        sessionMessagesDb.recordContextCleared(sessionId, session.provider_session_id, session.provider as 'antigravity' | 'pi');
       } else {
         sessionExtensionsDb.clearContextState(sessionId);
       }

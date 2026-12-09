@@ -613,6 +613,7 @@ export const sessionsService = {
       model: source.model,
       effort: source.effort,
       permissionMode: source.permission_mode,
+      upToAnchorId: options.upToAnchorId,
     });
 
     await broadcastSessionUpserted(forkSessionId);

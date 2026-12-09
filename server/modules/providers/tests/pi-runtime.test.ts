@@ -1,24 +1,35 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import {
+  closeConnection,
+  initializeDatabase,
+  sessionMessagesDb,
+  sessionsDb,
+  userDb,
+} from '@/modules/database/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
+import { relocatePiAssistantThread } from '../list/pi/pi-assistant.provider.js';
 import {
   deletePiSessionData,
-  isolateForkedPiSessionFile,
   piSessionArgs,
   readPiAuthStatus,
   readPiDefaultModel,
   resolvePiSessionFile,
 } from '../list/pi/pi-environment.js';
-import { piFork } from '../list/pi/pi-fork.provider.js';
+import { piFork, resolvePiEditAnchor, rewindPiSession } from '../list/pi/pi-fork.provider.js';
 import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
 import { buildPiPermissionRule, isHighRiskPiBashCommand, piApprovalStore } from '../list/pi/pi-permissions.js';
+import {
+  findPiEntryIdsForActiveBranch,
+  parsePiSessionFile,
+} from '../list/pi/pi-session-file.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
 
@@ -308,22 +319,11 @@ test('Pi steering echoes delivered user messages with messageId and emits compac
   assert.match(String(frames[2]?.text), /compacted/);
 });
 
-test('Pi effort args and forked session isolation enforce safe paths and whole-session forks', async (t) => {
+test('Pi effort args, JSONL anchor forking, and relocation maintain valid v3 session trees', async (t) => {
   assert.deepEqual(formatPiEffortArgs('high'), ['--thinking', 'high']);
   assert.deepEqual(formatPiEffortArgs('minimal'), ['--thinking', 'minimal']);
   assert.deepEqual(formatPiEffortArgs('off'), ['--thinking', 'off']);
   assert.deepEqual(formatPiEffortArgs('invalid-level'), []);
-
-  await assert.rejects(
-    piFork.forkSession({
-      sessionId: 'app-1',
-      providerSessionId: 'native-1',
-      jsonlPath: null,
-      projectPath: '/tmp',
-      upToAnchorId: 'msg-1',
-    }),
-    /whole-session forks/,
-  );
 
   const root = await mkdtemp(path.join(tmpdir(), 'pi-fork-iso-'));
   const previous = process.env.DATABASE_PATH;
@@ -334,19 +334,177 @@ test('Pi effort args and forked session isolation enforce safe paths and whole-s
     await rm(root, { recursive: true, force: true });
   });
 
-  const tempForkFile = path.join(root, '2026-12-09_fork-native-id.jsonl');
-  await writeFile(tempForkFile, JSON.stringify({ type: 'session', id: 'fork-native-id' }) + '\n');
-  const isolated = await isolateForkedPiSessionFile(tempForkFile, 'fork-native-id');
-  assert.equal(existsSync(isolated), true);
-  assert.equal(existsSync(tempForkFile), false);
+  const args = await piSessionArgs('app-1', null);
+  const bucketDir = args[1];
+  const sourceFile = path.join(bucketDir, '2026-12-09T00-00-00-000Z_native-1.jsonl');
+  const sampleLines = [
+    JSON.stringify({ type: 'session', version: 3, id: 'native-1', timestamp: '2026-12-09T00:00:00.000Z', cwd: '/old/dir' }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: '2026-12-09T00:00:01.000Z', message: { role: 'user', content: 'first' } }),
+    JSON.stringify({ type: 'message', id: 'a1', parentId: 'u1', timestamp: '2026-12-09T00:00:02.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'reply 1' }] } }),
+    JSON.stringify({ type: 'message', id: 'u2', parentId: 'a1', timestamp: '2026-12-09T00:00:03.000Z', message: { role: 'user', content: 'second' } }),
+    JSON.stringify({ type: 'message', id: 'a2', parentId: 'u2', timestamp: '2026-12-09T00:00:04.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'reply 2' }] } }),
+  ];
+  await writeFile(sourceFile, sampleLines.join('\n') + '\n');
 
-  // Forked session resolves cleanly via its stored isolated path, while external paths are rejected.
-  assert.equal(await resolvePiSessionFile('new-app-id', 'fork-native-id', isolated), isolated);
+  const branchInfo = await findPiEntryIdsForActiveBranch(sourceFile);
+  assert.deepEqual(branchInfo, { userEntryIds: ['u1', 'u2'], leafEntryId: 'a2' });
+
+  // Per-message anchor fork stops at `u1` and writes an isolated Pi v3 JSONL file.
+  const partialFork = await piFork.forkSession({
+    sessionId: 'app-1',
+    providerSessionId: 'native-1',
+    jsonlPath: null,
+    projectPath: '/new/project',
+    upToAnchorId: 'u1',
+  });
+  assert.ok(partialFork.jsonlPath && existsSync(partialFork.jsonlPath));
+  const parsedPartial = await parsePiSessionFile(partialFork.jsonlPath);
+  assert.equal(parsedPartial.header.id, partialFork.providerSessionId);
+  assert.equal(parsedPartial.header.cwd, '/new/project');
+  assert.equal(parsedPartial.header.parentSession, sourceFile);
+  assert.deepEqual(parsedPartial.entries.map((entry) => entry.id), ['u1']);
+
+  // Whole-session fork preserves all four entries.
+  const wholeFork = await piFork.forkSession({
+    sessionId: 'app-1',
+    providerSessionId: 'native-1',
+    jsonlPath: null,
+    projectPath: '/new/project',
+  });
+  assert.ok(wholeFork.jsonlPath && existsSync(wholeFork.jsonlPath));
+  const parsedWhole = await parsePiSessionFile(wholeFork.jsonlPath);
+  assert.deepEqual(parsedWhole.entries.map((entry) => entry.id), ['u1', 'a1', 'u2', 'a2']);
+
+  // Missing anchor is rejected cleanly.
   await assert.rejects(
-    resolvePiSessionFile('new-app-id', 'fork-native-id', '/etc/passwd'),
+    piFork.forkSession({
+      sessionId: 'app-1',
+      providerSessionId: 'native-1',
+      jsonlPath: null,
+      projectPath: '/new/project',
+      upToAnchorId: 'missing-entry',
+    }),
+    /was not found/,
+  );
+
+  // Forked session resolves via its stored isolated path, while external paths are rejected.
+  assert.equal(await resolvePiSessionFile('new-app-id', wholeFork.providerSessionId, wholeFork.jsonlPath), wholeFork.jsonlPath);
+  await assert.rejects(
+    resolvePiSessionFile('new-app-id', wholeFork.providerSessionId, '/etc/passwd'),
     /missing or ambiguous/,
   );
-  assert.equal(await deletePiSessionData('fork-native-id'), true);
+
+  // Relocating a Pi assistant thread rewrites header.cwd atomically.
+  assert.equal(await relocatePiAssistantThread('native-1', '/relocated/dir'), true);
+  assert.equal((await parsePiSessionFile(sourceFile)).header.cwd, '/relocated/dir');
+  assert.equal(await relocatePiAssistantThread('nonexistent-id', '/relocated/dir'), false);
+
+  assert.equal(await deletePiSessionData(partialFork.providerSessionId), true);
+  assert.equal(await deletePiSessionData(wholeFork.providerSessionId), true);
+});
+
+test('PiTurn stamps anchors and Pi message editing rewinds JSONL and active transcript segment', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-edit-rewind-'));
+  const previous = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'edit.db');
+  await initializeDatabase();
+  t.after(async () => {
+    closeConnection();
+    if (previous === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const user = userDb.createUser('pi-editor', 'hash');
+  const nativeId = 'native-edit-1';
+  const sessionId = sessionsDb.createSession(nativeId, 'pi', root, 'Pi edit test');
+  sessionsDb.assignOwner(sessionId, Number(user.id));
+
+  const args = await piSessionArgs(sessionId, null);
+  await mkdir(args[1], { recursive: true });
+  const sourceFile = path.join(args[1], `2026-12-09T00-00-00-000Z_${nativeId}.jsonl`);
+  await writeFile(sourceFile, [
+    JSON.stringify({ type: 'session', version: 3, id: nativeId, timestamp: '2026-12-09T00:00:00.000Z', cwd: root }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: '2026-12-09T00:00:01.000Z', message: { role: 'user', content: 'first prompt' } }),
+    JSON.stringify({ type: 'message', id: 'a1', parentId: 'u1', timestamp: '2026-12-09T00:00:02.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'first answer' }] } }),
+    JSON.stringify({ type: 'message', id: 'u2', parentId: 'a1', timestamp: '2026-12-09T00:00:03.000Z', message: { role: 'user', content: 'second prompt' } }),
+    JSON.stringify({ type: 'message', id: 'a2', parentId: 'u2', timestamp: '2026-12-09T00:00:04.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'second answer' }] } }),
+  ].join('\n') + '\n');
+
+  // Record a pre-clear message and clear marker to verify active-segment isolation.
+  sessionMessagesDb.save({
+    provider: 'pi',
+    sessionId,
+    id: 'pre-clear-u0',
+    timestamp: '2026-12-09T00:00:00.000Z',
+    kind: 'text',
+    role: 'user',
+    content: 'before clear',
+    transcriptAnchorId: 'u0',
+  });
+  sessionMessagesDb.recordContextCleared(sessionId, 'pi');
+
+  // Turn 1: stamp anchors for initial user + assistant response.
+  const turn1 = new PiTurn(sessionId, { send() {} });
+  turn1.recordUserMessage(turn1.transcript.user('first prompt'));
+  turn1.event({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'first answer' } });
+  turn1.event({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } });
+  turn1.stampAnchors(['u1'], 'a1');
+
+  // Turn 2: stamp anchors for second user + assistant response.
+  const turn2 = new PiTurn(sessionId, { send() {} });
+  turn2.recordUserMessage(turn2.transcript.user('second prompt'));
+  turn2.event({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'second answer' } });
+  turn2.event({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } });
+  turn2.stampAnchors(['u1', 'u2'], 'a2');
+
+  // Active-segment edit anchor resolution ignores pre-clear messages.
+  assert.deepEqual(await resolvePiEditAnchor(sessionId, 'u0'), { found: false, resumeThroughId: null });
+  assert.deepEqual(await resolvePiEditAnchor(sessionId, 'u1'), { found: true, resumeThroughId: null });
+  assert.deepEqual(await resolvePiEditAnchor(sessionId, 'u2'), { found: true, resumeThroughId: 'a1' });
+
+  // Rewind to `a1` branches JSONL, repoints session, and truncates `u2`/`a2` from session_messages.
+  await rewindPiSession(sessionId, 'a1');
+  const afterMidRewind = sessionsDb.getSessionById(sessionId);
+  assert.ok(afterMidRewind?.provider_session_id && afterMidRewind.provider_session_id !== nativeId);
+  assert.ok(afterMidRewind.jsonl_path && existsSync(afterMidRewind.jsonl_path));
+  assert.deepEqual(
+    (await parsePiSessionFile(afterMidRewind.jsonl_path)).entries.map((entry) => entry.id),
+    ['u1', 'a1'],
+  );
+  assert.deepEqual(
+    sessionMessagesDb.listActiveSegmentMessages(sessionId).map((msg) => msg.transcriptAnchorId),
+    ['u1', 'a1'],
+  );
+
+  // Forking from `u1` via sessionsDb.createForkedSession copies session_messages up to `u1`.
+  const forkedId = sessionsDb.createForkedSession({
+    sessionId: 'pi-forked-from-u1',
+    forkedFromSessionId: sessionId,
+    provider: 'pi',
+    projectPath: root,
+    customName: 'Fork at u1',
+    providerSessionId: 'fork-native-u1',
+    jsonlPath: null,
+    model: null,
+    effort: null,
+    upToAnchorId: 'u1',
+  });
+  assert.equal(forkedId, 'pi-forked-from-u1');
+  assert.deepEqual(
+    sessionMessagesDb.listActiveSegmentMessages('pi-forked-from-u1').map((msg) => msg.transcriptAnchorId),
+    ['u1'],
+  );
+
+  // Rewind to `null` (editing first message after /clear) detaches native session and preserves pre-clear history.
+  await rewindPiSession(sessionId, null);
+  const afterNullRewind = sessionsDb.getSessionById(sessionId);
+  assert.equal(afterNullRewind?.provider_session_id, null);
+  assert.equal(afterNullRewind?.jsonl_path, null);
+  assert.deepEqual(sessionMessagesDb.listActiveSegmentMessages(sessionId), []);
+  const fullHistory = await sessionMessagesDb.fetchHistory(sessionId);
+  assert.equal(fullHistory.messages.some((msg) => msg.content === 'before clear'), true);
 });
 
 test('PiMcpProvider manages user and project mcp.json and readPiAuthStatus inspects auth.json safely', async (t) => {

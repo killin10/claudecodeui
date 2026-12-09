@@ -9,7 +9,7 @@ import {
   preparePiAgent,
   readPiAuthStatus,
 } from './pi-environment.js';
-import { piFork } from './pi-fork.provider.js';
+import { piFork, resolvePiEditAnchor, rewindPiSession } from './pi-fork.provider.js';
 import { PiMcpProvider } from './pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, piModels } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
@@ -104,6 +104,8 @@ export const piProvider: IProvider = {
   sessions: {
     normalizeMessage: () => [],
     fetchHistory: (session, options) => sessionMessagesDb.fetchHistory(session, options),
+    resolveEditAnchor: resolvePiEditAnchor,
+    rewindSession: rewindPiSession,
     deleteSessionData: deletePiSessionData,
   },
   sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },

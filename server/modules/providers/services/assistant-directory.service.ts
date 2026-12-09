@@ -1,5 +1,6 @@
 import { relocateCodexAssistantThread } from '@/modules/providers/list/codex/codex-assistant.provider.js';
 import { relocateOpenCodeAssistantThread } from '@/modules/providers/list/opencode/assistant-host.provider.js';
+import { relocatePiAssistantThread } from '@/modules/providers/list/pi/pi-assistant.provider.js';
 import { maintainOpenCodeBackgroundHost } from '@/modules/providers/list/opencode/opencode-server.provider.js';
 import {
   cancelAssistantAutomations,
@@ -32,6 +33,7 @@ export async function relocateAssistantThread(provider: string, thread: string, 
   if (!thread) return true;
   if (provider === 'codex') return relocateCodexAssistantThread(thread, directory);
   if (provider === 'opencode') return relocateOpenCodeAssistantThread(thread, directory);
+  if (provider === 'pi') return relocatePiAssistantThread(thread, directory);
   return false;
 }
 

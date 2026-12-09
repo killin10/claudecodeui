@@ -1,74 +1,116 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import type { IProviderFork } from '@/shared/interfaces.js';
 import type { AnyRecord, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
 import {
-  isolateForkedPiSessionFile,
+  createPiIsolatedBucketDir,
   PI_ISOLATED_FLAGS,
   preparePiAgent,
   resolvePiSessionFile,
 } from './pi-environment.js';
 import { formatPiModelArgs } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
+import { createPiBranchedSessionFile } from './pi-session-file.js';
 
 /**
- * Whole-session fork contract for Pi via its native `clone` RPC command.
- * Stores each cloned session JSONL in an isolated bucket under `pi-sessions/`.
+ * Whole-session and per-message anchor fork contract for Pi via direct Pi v3 JSONL tree branching.
+ * Stores each branched JSONL in its own isolated bucket under `pi-sessions/`.
  * Used by `list/pi/pi.provider.ts`.
  */
 export const piFork: IProviderFork = {
   requiresTranscriptFile: false,
 
   async forkSession({ sessionId, providerSessionId, jsonlPath, projectPath, upToAnchorId }) {
-    if (upToAnchorId) {
-      throw new AppError('Pi supports only whole-session forks.', {
-        statusCode: 409,
-        code: 'FORK_ANCHOR_UNSUPPORTED',
-      });
-    }
     const sourceFile = await resolvePiSessionFile(sessionId, providerSessionId, jsonlPath);
-    const agent = await preparePiAgent();
-    const tempDir = await mkdtemp(path.join(tmpdir(), 'cloudcli-pi-fork-'));
-    const rpc = new PiRpc(
-      [
-        ...PI_ISOLATED_FLAGS,
-        '--agent-dir', agent.directory,
-        '--session-dir', tempDir,
-        '--session', sourceFile,
-        '--no-mcp',
-        '--no-tools',
-      ],
-      projectPath || agent.directory,
-      process.env,
-      () => {},
-    );
-    try {
-      const cloned = await rpc.request('clone');
-      if (cloned.cancelled) {
-        throw new Error('Pi cancelled cloning this session.');
-      }
-      const state = await rpc.request('get_state');
-      if (typeof state.sessionId !== 'string' || !state.sessionId || typeof state.sessionFile !== 'string' || !state.sessionFile) {
-        throw new Error('Pi did not return the cloned session file.');
-      }
-      if (state.sessionId === providerSessionId || path.resolve(state.sessionFile) === path.resolve(sourceFile)) {
-        throw new Error('Pi clone did not create a distinct session.');
-      }
-      await rpc.close();
-      const isolatedPath = await isolateForkedPiSessionFile(state.sessionFile, state.sessionId);
-      return { providerSessionId: state.sessionId, jsonlPath: isolatedPath };
-    } finally {
-      await rpc.close().catch(() => {});
-      await rm(tempDir, { recursive: true, force: true });
-      await agent.cleanup();
-    }
+    const targetDir = await createPiIsolatedBucketDir(`fork:${randomUUID()}`);
+    return createPiBranchedSessionFile({
+      sourceFile,
+      targetDir,
+      upToEntryId: upToAnchorId,
+      cwd: projectPath || undefined,
+    });
   },
 };
+
+/**
+ * Resolves the Pi entry anchor immediately preceding the edited user prompt `anchorId`
+ * within the session's active (post-context-clear) transcript segment.
+ * Used by `list/pi/pi.provider.ts` (`sessions.resolveEditAnchor`).
+ */
+export async function resolvePiEditAnchor(
+  sessionId: string,
+  anchorId: string,
+): Promise<{ found: boolean; resumeThroughId: string | null }> {
+  const messages = sessionMessagesDb.listActiveSegmentMessages(sessionId);
+  const index = messages.findIndex(
+    (msg) => msg.role === 'user' && msg.transcriptAnchorId === anchorId,
+  );
+  if (index < 0) {
+    return { found: false, resumeThroughId: null };
+  }
+  for (let i = index - 1; i >= 0; i--) {
+    const candidate = messages[i]?.transcriptAnchorId;
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return { found: true, resumeThroughId: candidate };
+    }
+  }
+  return { found: true, resumeThroughId: null };
+}
+
+/**
+ * Rewinds a Pi session onto a fresh branched JSONL ending at `keepThroughId` (or detaches
+ * when editing the very first prompt) and truncates `session_messages` to match.
+ * Used by `list/pi/pi.provider.ts` (`sessions.rewindSession`).
+ */
+export async function rewindPiSession(sessionId: string, keepThroughId: string | null): Promise<void> {
+  const session = sessionsDb.getSessionById(sessionId);
+  const supersededId = session?.provider_session_id;
+  if (!session || !supersededId) {
+    throw new AppError('This Pi session has not produced a transcript yet.', {
+      code: 'EDIT_SOURCE_NOT_READY',
+      statusCode: 409,
+    });
+  }
+
+  if (keepThroughId === null) {
+    sessionsDb.markProviderSessionSuperseded({
+      providerSessionId: supersededId,
+      provider: 'pi',
+      sessionId,
+      jsonlPath: session.jsonl_path ?? null,
+    });
+    sessionsDb.detachProviderSession(sessionId);
+    sessionMessagesDb.truncateAfterAnchor(sessionId, null);
+    return;
+  }
+
+  const sourceFile = await resolvePiSessionFile(sessionId, supersededId, session.jsonl_path);
+  const targetDir = await createPiIsolatedBucketDir(`rewind:${randomUUID()}`);
+  const branched = await createPiBranchedSessionFile({
+    sourceFile,
+    targetDir,
+    upToEntryId: keepThroughId,
+    cwd: session.project_path || undefined,
+  });
+
+  sessionsDb.markProviderSessionSuperseded({
+    providerSessionId: supersededId,
+    provider: 'pi',
+    sessionId,
+    jsonlPath: session.jsonl_path ?? null,
+  });
+  sessionsDb.repointSessionToProviderSession(sessionId, {
+    providerSessionId: branched.providerSessionId,
+    jsonlPath: branched.jsonlPath,
+  });
+  sessionMessagesDb.truncateAfterAnchor(sessionId, keepThroughId);
+}
 
 /**
  * Answers a read-only side question by cloning the Pi session into an ephemeral directory

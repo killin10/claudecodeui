@@ -5,6 +5,9 @@ import {
   resolveActiveAssistantContext,
 } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 
+import { findPiSessionFileByNativeId } from './pi-environment.js';
+import { relocatePiSessionFileCwd } from './pi-session-file.js';
+
 /** Assistant binding resolved for a Pi submission, separating system instructions from per-turn user input. */
 export type PiAssistantTurnBinding = {
   isAssistant: boolean;
@@ -75,4 +78,14 @@ export async function bindPiAssistantTurn(
     endpoint: getAssistantMcpEndpointUrl(),
     token: run.capability,
   };
+}
+
+/**
+ * Updates the `cwd` header of a Pi assistant session file so workspace migration retains history.
+ * Used by `assistant-directory.service.ts`.
+ */
+export async function relocatePiAssistantThread(providerSessionId: string, directory: string): Promise<boolean> {
+  const filePath = await findPiSessionFileByNativeId(providerSessionId);
+  if (!filePath) return false;
+  return relocatePiSessionFileCwd(filePath, directory);
 }

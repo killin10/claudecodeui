@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -283,23 +283,32 @@ export async function piSessionArgs(
   return ['--session-dir', directory];
 }
 
-/** Moves a cloned Pi session JSONL file into its own isolated bucket under `pi-sessions/`. Used by `list/pi/pi-fork.provider.ts`. */
-export async function isolateForkedPiSessionFile(sourceFile: string, newNativeId: string): Promise<string> {
-  const hash = createHash('sha256').update(`fork:${newNativeId}`).digest('hex');
+/** Creates an isolated session directory bucket under `pi-sessions/` for a forked or rewound native session. Used by `list/pi/pi-fork.provider.ts`. */
+export async function createPiIsolatedBucketDir(key: string): Promise<string> {
+  const hash = createHash('sha256').update(key).digest('hex');
   const targetDir = path.join(getPiSessionsRootDir(), hash);
   await mkdir(targetDir, { recursive: true, mode: 0o700 });
-  const targetFile = path.join(targetDir, path.basename(sourceFile));
-  try {
-    await rename(sourceFile, targetFile);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EXDEV') {
-      await copyFile(sourceFile, targetFile);
-      await rm(sourceFile, { force: true });
-    } else {
-      throw error;
-    }
+  return targetDir;
+}
+
+/** Locates a Pi native session JSONL file across all managed buckets by its native session id. Used by `list/pi/pi-assistant.provider.ts`. */
+export async function findPiSessionFileByNativeId(providerSessionId: string): Promise<string | null> {
+  const normalizedId = providerSessionId.trim();
+  if (!normalizedId || /[/\\]/.test(normalizedId) || normalizedId.includes('..')) {
+    return null;
   }
-  return targetFile;
+  const root = getPiSessionsRootDir();
+  if (!existsSync(root)) return null;
+  const suffix = `_${normalizedId}.jsonl`;
+  const buckets = await readdir(root, { withFileTypes: true });
+  for (const bucket of buckets) {
+    if (!bucket.isDirectory()) continue;
+    const bucketDir = path.join(root, bucket.name);
+    const files = await readdir(bucketDir);
+    const match = files.find((file) => file.endsWith(suffix));
+    if (match) return path.join(bucketDir, match);
+  }
+  return null;
 }
 
 /**
