@@ -86,19 +86,22 @@ export function findActiveAssistantContext(
 }
 
 /**
- * Resolves the displayable user request for older dispatcher turns whose full JSON context
- * was stored as native prompt text. Consumed by Providers history readers via `@/modules/database/index.js`.
+ * Resolves the displayable user request for assistant turns whose full JSON context
+ * was stored as native prompt text (legacy runs and oversized-context fallbacks).
+ * Matches strictly on `agent_runs.input` so user-pasted JSON is never misidentified
+ * or collided with another turn's `session_submissions.content`.
+ * Consumed by Providers history readers via `@/modules/database/index.js`.
  */
 export function assistantHistoryRequest(session: string, content: string): string {
-  if (!content.startsWith('{"instructions":') || !hasAgentSessionsTable()) return content;
+  if (!content.startsWith('{') || !hasAgentSessionsTable()) return content;
   const row = getConnection()
     .prepare(
       `SELECT json_extract(r.input, '$.request') AS request
        FROM agent_runs r
-       JOIN session_submissions s ON s.id = r.submission_id
-       WHERE r.session_id = ? AND r.task_id IS NULL AND (s.content = ? OR r.input = ?)
+       WHERE r.session_id = ? AND r.task_id IS NULL AND r.input = ?
+       ORDER BY r.seq DESC
        LIMIT 1`,
     )
-    .get(session, content, content) as { request: string } | undefined;
-  return row?.request ?? content;
+    .get(session, content) as { request: unknown } | undefined;
+  return typeof row?.request === 'string' ? row.request : content;
 }

@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import {
   appConfigDb,
+  assistantHistoryRequest,
   closeConnection,
   getConnection,
   idempotencyReceiptsDb,
@@ -922,5 +923,98 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
     assert.match(workIdx.sql, /priority DESC/);
 
     assert.deepEqual(db.pragma('foreign_key_check'), []);
+  });
+});
+
+test('assistantHistoryRequest unwraps legacy and interactive wrapped runs without colliding on user-pasted JSON', async () => {
+  await withIsolatedDatabase(() => {
+    const owner = Number(userDb.createUser('history-user', 'hash').id);
+    const workspaceDir = '/tmp/assistant-history-test';
+    personalAgentDb.ensureWorkspace(owner, 'identity-history-test');
+    const sessionId = 'main-session-1';
+    sessionsDb.createAppSession(sessionId, 'opencode', workspaceDir);
+    sessionsDb.assignOwner(sessionId, owner);
+    const agentSessionId = 'agent-session-1';
+    personalAgentDb.insertAgentSession({
+      id: agentSessionId,
+      owner,
+      task: '',
+      provider: 'opencode',
+      model: 'openai/gpt-6.2',
+      permissionMode: 'default',
+      effort: '',
+      directory: workspaceDir,
+      cwd: workspaceDir,
+      reportToken: '',
+    });
+    personalAgentDb.attachRuntimeSession(agentSessionId, sessionId);
+
+    const legacyWrapped = JSON.stringify({
+      instructions: '',
+      profile: '',
+      memory: '',
+      request: '旧格式问题',
+    });
+    const interactiveWrapped = JSON.stringify({
+      interactive: true,
+      instructions: '',
+      profile: '',
+      memory: '',
+      taskUpdates: { recent: [{ taskId: 't1', body: 'done' }] },
+      request: '我有哪些未读的私聊消息？',
+    });
+    // Next turn: user pasted the leaked interactiveWrapped JSON back into the chat.
+    const pastedTurnWrapped = JSON.stringify({
+      interactive: true,
+      instructions: '',
+      profile: '',
+      memory: '',
+      taskUpdates: { recent: [{ taskId: 't1', body: 'done' }] },
+      request: interactiveWrapped,
+    });
+
+    const now = new Date().toISOString();
+    const insertTurn = (id: string, subId: string, subContent: string, runInput: string, revision: number) => {
+      sessionControlDb.insert({
+        submissionId: subId,
+        sessionId,
+        userId: owner,
+        content: subContent,
+        options: { model: 'openai/gpt-6.2', effort: '', permissionMode: 'default' },
+        state: 'succeeded',
+        result: [],
+        error: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      personalAgentDb.insertActiveMainRun({
+        id,
+        owner,
+        revision,
+        model: 'openai/gpt-6.2',
+        input: runInput,
+        agentSessionId,
+        session: sessionId,
+        submission: subId,
+        capability: 'cap-' + id,
+        provider: 'opencode',
+        effort: '',
+        permissionMode: 'default',
+      });
+    };
+
+    insertTurn('run-1', 'sub-1', '旧格式问题', legacyWrapped, 1);
+    insertTurn('run-2', 'sub-2', '我有哪些未读的私聊消息？', interactiveWrapped, 2);
+    insertTurn('run-3', 'sub-3', interactiveWrapped, pastedTurnWrapped, 3);
+
+    assert.equal(assistantHistoryRequest(sessionId, legacyWrapped), '旧格式问题');
+    assert.equal(assistantHistoryRequest(sessionId, interactiveWrapped), '我有哪些未读的私聊消息？');
+    // The turn where the user pasted the JSON must unwrap once to the pasted JSON, not lose it.
+    assert.equal(assistantHistoryRequest(sessionId, pastedTurnWrapped), interactiveWrapped);
+    // Arbitrary user-pasted JSON with a `request` field that was never an agent_runs.input stays intact.
+    const arbitraryJson = JSON.stringify({ interactive: true, request: 'should stay verbatim' });
+    assert.equal(assistantHistoryRequest(sessionId, arbitraryJson), arbitraryJson);
+    // Plain text bypasses lookup untouched.
+    assert.equal(assistantHistoryRequest(sessionId, '普通消息'), '普通消息');
   });
 });

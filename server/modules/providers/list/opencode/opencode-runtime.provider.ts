@@ -504,13 +504,22 @@ class OpenCodeRun {
       permissionMode: this.options.permissionMode, permissionModeExplicit: this.options.permissionModeExplicit === true, model,
     }, signal);
     this.projectId = nativeSession.projectID;
-    if (assistant) await prepareAssistantHost(client, this.directory, nativeSession.id, assistant, signal, this.appSessionId);
+    const assistantContextInjected = assistant
+      ? await prepareAssistantHost(client, this.directory, nativeSession.id, assistant, signal, this.appSessionId)
+      : false;
     if (!this.turn.providerSessionId) this.registerSession(nativeSession.id);
     signal.throwIfAborted();
     await recordOpenCodeContextWindows(client, this.turn.providerSessionId!, this.directory, signal, this.appSessionId)
       .catch((error) => console.warn('[OpenCode] Could not record model context windows:', error));
     if (assistant) {
-      await client.session.prompt({ sessionID: this.turn.providerSessionId!, text: assistant.context ?? text, ...(files.length ? { files } : {}) },{signal});
+      await client.session.prompt(
+        {
+          sessionID: this.turn.providerSessionId!,
+          text: assistantContextInjected ? text : (assistant.context ?? text),
+          ...(files.length ? { files } : {}),
+        },
+        { signal },
+      );
       return;
     }
     await sendOpenCodeInput(client, this.directory, {

@@ -267,3 +267,141 @@ test('codexPermissions and OpenCodePermissionGateway reject cross-user or cross-
   assert.equal(opencodeReplies.length, 1);
   gateway.close();
 });
+
+test('OpenCode main host splits assistant.context into instruction entries, removes empty keys, and falls back when oversized', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-host-context-'));
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  const { closeConnection, initializeDatabase } = await import('@/modules/database/index.js');
+  const { registerAssistantProviderHooks } = await import('@/modules/providers/index.js');
+  t.after(async () => {
+    registerAssistantProviderHooks(null);
+    closeConnection();
+    await rm(root, { recursive: true, force: true });
+  });
+  await initializeDatabase();
+  const { prepareAssistantHost } = await import('../list/opencode/assistant-host.provider.js');
+  const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
+  const puts: Array<{ key: string; value: unknown }> = [];
+  const removes: string[] = [];
+  const client = {
+    session: {
+      instructions: {
+        entry: {
+          put: async (payload: { key: string; value: unknown }) => {
+            puts.push({ key: payload.key, value: payload.value });
+          },
+          remove: async (payload: { key: string }) => {
+            removes.push(payload.key);
+          },
+        },
+      },
+    },
+    config: { get: async () => [{ type: 'document', info: { mcp: { servers: { assistant: { type: 'remote', url } } } } }] },
+  } as unknown as Parameters<typeof prepareAssistantHost>[0];
+  registerAssistantProviderHooks({
+    handleMcp: async () => ({
+      status: 200,
+      payload: {
+        result: {
+          tools: ['create_task', 'list_tasks', 'get_task', 'reply_to_task', 'read_artifact'].map((name) => ({ name })),
+        },
+      },
+    }),
+  });
+
+  // Turn 1: full context with profile, taskUpdates, and quotedEvent.
+  const injected1 = await prepareAssistantHost(
+    client,
+    root,
+    'ses_ctx',
+    {
+      owner: 1,
+      task: '',
+      capability: 'test',
+      context: JSON.stringify({
+        interactive: true,
+        instructions: 'Be concise',
+        profile: '',
+        memory: 'Likes tables',
+        taskUpdates: { recent: [{ taskId: 't1', body: 'done' }] },
+        quotedEvent: { taskId: 't1', body: 'done' },
+        request: '我有哪些未读的私聊消息？',
+      }),
+    },
+    new AbortController().signal,
+  );
+  assert.equal(injected1, true);
+  assert.deepEqual(
+    puts.filter((p) => p.key !== 'cloudcli-assistant'),
+    [
+      { key: 'cloudcli-assistant-profile', value: { instructions: 'Be concise', memory: 'Likes tables' } },
+      { key: 'cloudcli-assistant-context', value: { taskUpdates: { recent: [{ taskId: 't1', body: 'done' }] } } },
+      { key: 'cloudcli-assistant-quote', value: { taskId: 't1', body: 'done' } },
+    ],
+  );
+  assert.deepEqual(removes, []);
+
+  // Turn 2: profile cleared and no quotedEvent -> both keys are removed while injection still succeeds.
+  puts.length = 0;
+  removes.length = 0;
+  const injected2 = await prepareAssistantHost(
+    client,
+    root,
+    'ses_ctx',
+    {
+      owner: 1,
+      task: '',
+      capability: 'test',
+      context: JSON.stringify({
+        interactive: true,
+        instructions: '',
+        profile: '',
+        memory: '',
+        request: 'follow-up',
+      }),
+    },
+    new AbortController().signal,
+  );
+  assert.equal(injected2, true);
+  assert.deepEqual(
+    puts.filter((p) => p.key !== 'cloudcli-assistant'),
+    [],
+  );
+  assert.deepEqual(removes, [
+    'cloudcli-assistant-profile',
+    'cloudcli-assistant-context',
+    'cloudcli-assistant-quote',
+  ]);
+
+  // Turn 3: oversized entry (> 256 KiB) clears context keys and returns false so runtime falls back to prompt text.
+  puts.length = 0;
+  removes.length = 0;
+  const injected3 = await prepareAssistantHost(
+    client,
+    root,
+    'ses_ctx',
+    {
+      owner: 1,
+      task: '',
+      capability: 'test',
+      context: JSON.stringify({
+        interactive: true,
+        instructions: '',
+        profile: '',
+        memory: 'x'.repeat(270_000),
+        request: 'too large',
+      }),
+    },
+    new AbortController().signal,
+  );
+  assert.equal(injected3, false);
+  assert.deepEqual(
+    puts.filter((p) => p.key !== 'cloudcli-assistant'),
+    [],
+  );
+  assert.deepEqual(removes, [
+    'cloudcli-assistant-profile',
+    'cloudcli-assistant-context',
+    'cloudcli-assistant-quote',
+  ]);
+});
