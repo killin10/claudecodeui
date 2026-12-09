@@ -255,6 +255,7 @@ function schedule(
     effort: selection.effort,
     permissionMode: selection.permissionMode,
     triggerId,
+    scheduledFor: scheduledFor ?? null,
   });
   return { run };
 }
@@ -311,9 +312,7 @@ function detail(owner: number, id: string): AgentDetail {
   if (directory) {
     for (const artifact of artifacts) artifact.path = assistantArtifactPath(directory, id, artifact.version);
   }
-  const runs = personalAgentDb.listTaskRuns(owner, id).map((run) => (
-    run.error === 'end_requested' ? { ...run, endRequested: true } : run
-  ));
+  const runs = personalAgentDb.listTaskRuns(owner, id);
   const conversationEvent = personalAgentDb.getLatestTaskConversationEventId(owner, id, item.questionId);
   // Progress and delivery already have task-local summaries. Questions are posted to the main conversation.
   const questions = personalAgentDb.listTaskQuestions(owner, id);

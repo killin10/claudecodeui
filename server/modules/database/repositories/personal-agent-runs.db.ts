@@ -229,6 +229,7 @@ export const personalAgentRunsDb = {
     effort: string;
     permissionMode: string;
     triggerId?: string | null;
+    scheduledFor?: string | null;
   }) {
     const taskId = toNullableId(input.task);
     const kind = taskId ? 'task' : 'main';
@@ -236,10 +237,10 @@ export const personalAgentRunsDb = {
       .prepare(
         `INSERT INTO agent_runs (
            id, seq, owner, task_id, kind, revision, agent_session_id, trigger_id, provider, model,
-           permission_mode, effort, input, created_at
+           permission_mode, effort, input, scheduled_for, created_at
          ) VALUES (
            ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_runs),
-           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          )`,
       )
       .run(
@@ -255,6 +256,7 @@ export const personalAgentRunsDb = {
         input.permissionMode,
         input.effort,
         input.input,
+        toNullableId(input.scheduledFor),
         new Date().toISOString(),
       );
   },
@@ -303,16 +305,17 @@ export const personalAgentRunsDb = {
   },
 
   listTaskRuns(owner: number, taskId: string): AgentDetail['runs'] {
-    return getConnection()
+    const rows = getConnection()
       .prepare(
         `SELECT id, state, provider, model, effort, permission_mode AS permissionMode, revision,
                 COALESCE(session_id, '') AS session, COALESCE(submission_id, '') AS submission, error,
-                json_extract(input, '$.scheduledFor') AS scheduledFor
+                scheduled_for AS scheduledFor, end_requested AS endRequested
          FROM agent_runs
          WHERE owner = ? AND task_id = ?
          ORDER BY seq DESC, created_at DESC`,
       )
-      .all(owner, taskId) as AgentDetail['runs'];
+      .all(owner, taskId) as Array<AgentDetail['runs'][number] & { endRequested?: number }>;
+    return rows.map(({ endRequested, ...rest }) => (endRequested ? { ...rest, endRequested: true } : rest));
   },
 
   reassignPendingRunsBinding(newBinding: string, oldBinding: string) {
@@ -348,7 +351,7 @@ export const personalAgentRunsDb = {
   getLatestTaskRunStateAndProtocol(taskId: string): { state: string; protocol: string | null } | undefined {
     return getConnection()
       .prepare(
-        `SELECT state, json_extract(input, '$.reporting') AS protocol
+        `SELECT state, reporting_mode AS protocol
          FROM agent_runs
          WHERE task_id = ?
          ORDER BY seq DESC, created_at DESC
@@ -359,7 +362,7 @@ export const personalAgentRunsDb = {
 
   markActiveTaskRunEndRequested(taskId: string) {
     getConnection()
-      .prepare("UPDATE agent_runs SET error = 'end_requested' WHERE task_id = ? AND state = 'active'")
+      .prepare("UPDATE agent_runs SET end_requested = 1 WHERE task_id = ? AND state = 'active'")
       .run(taskId);
   },
 
@@ -473,15 +476,16 @@ export const personalAgentRunsDb = {
     return rows.map(decodeRun);
   },
 
-  claimQueuedRun(runId: string, inputJson: string, capability: string): boolean {
+  claimQueuedRun(runId: string, inputJson: string, capability: string, reportingMode: string | null = null): boolean {
     return (
       getConnection()
         .prepare(
           `UPDATE agent_runs
-           SET state = 'active', input = ?, capability = ?, started_at = COALESCE(started_at, ?)
+           SET state = 'active', input = ?, capability = ?, reporting_mode = COALESCE(?, reporting_mode),
+               started_at = COALESCE(started_at, ?)
            WHERE id = ? AND state = 'queued'`,
         )
-        .run(inputJson, toNullableId(capability), new Date().toISOString(), runId).changes > 0
+        .run(inputJson, toNullableId(capability), toNullableId(reportingMode), new Date().toISOString(), runId).changes > 0
     );
   },
 
@@ -516,20 +520,59 @@ export const personalAgentRunsDb = {
 
   isRunEndRequested(runId: string): boolean {
     return Boolean(
-      getConnection().prepare("SELECT 1 FROM agent_runs WHERE id = ? AND error = 'end_requested'").get(runId),
+      getConnection().prepare('SELECT 1 FROM agent_runs WHERE id = ? AND end_requested = 1').get(runId),
     );
   },
 
-  settleActiveRun(runId: string, state: string, error: string): boolean {
-    return (
-      getConnection()
-        .prepare(
-          `UPDATE agent_runs
-           SET state = ?, capability = NULL, error = ?, finished_at = ?
-           WHERE id = ? AND state = 'active'`,
-        )
-        .run(state, error, new Date().toISOString(), runId).changes > 0
-    );
+  recordRunUsage(runId: string, tokensUsed: number | null, costUsd: number | null) {
+    if (tokensUsed == null && costUsd == null) return;
+    getConnection()
+      .prepare(
+        `UPDATE agent_runs
+         SET tokens_used = COALESCE(?, tokens_used),
+             cost_usd = COALESCE(?, cost_usd)
+         WHERE id = ?`,
+      )
+      .run(tokensUsed, costUsd, runId);
+  },
+
+  settleActiveRun(
+    runId: string,
+    state: string,
+    error: string,
+    usage?: { tokensUsed?: number | null; costUsd?: number | null },
+  ): boolean {
+    const db = getConnection();
+    const nowIso = new Date().toISOString();
+    const settled = db
+      .prepare(
+        `UPDATE agent_runs
+         SET state = ?, capability = NULL, error = ?, finished_at = ?,
+             tokens_used = COALESCE(?, tokens_used),
+             cost_usd = COALESCE(?, cost_usd)
+         WHERE id = ? AND state = 'active'
+         RETURNING trigger_id`,
+      )
+      .get(state, error, nowIso, usage?.tokensUsed ?? null, usage?.costUsd ?? null, runId) as
+      | { trigger_id: string | null }
+      | undefined;
+    if (!settled) return false;
+    if (settled.trigger_id) {
+      if (state === 'succeeded') {
+        db.prepare(
+          `UPDATE agent_triggers
+           SET last_succeeded_at = ?, last_error = NULL, updated_at = ?
+           WHERE id = ?`,
+        ).run(Date.now(), nowIso, settled.trigger_id);
+      } else if (state === 'failed' || state === 'interrupted') {
+        db.prepare(
+          `UPDATE agent_triggers
+           SET last_error = ?, updated_at = ?
+           WHERE id = ?`,
+        ).run(error || state, nowIso, settled.trigger_id);
+      }
+    }
+    return true;
   },
 
   getRunReportedFlag(runId: string): number {

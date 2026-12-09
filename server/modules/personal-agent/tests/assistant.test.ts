@@ -141,6 +141,10 @@ test('a late foreground result honors end, while unverified cancellation stays i
       .get(task.id) as AgentRun;
     agentService.change(1, task.id, { action: 'end', revision: 1 });
     assert.equal(agentService.detail(1, task.id).runs[0].endRequested, true);
+    const endRow = getConnection()
+      .prepare('SELECT end_requested, error FROM agent_runs WHERE id = ?')
+      .get(run.id) as { end_requested: number; error: string };
+    assert.deepEqual(endRow, { end_requested: 1, error: '' });
     settle(run, state, 'Stopped');
     const result = agentService.detail(1, task.id);
     assert.equal(result.task.status, expected);
@@ -185,12 +189,27 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
         content: 'Welcome',
       }),
     );
+    output.send(
+      createNormalizedMessage({
+        sessionId,
+        provider: 'opencode',
+        kind: 'status',
+        text: 'token_budget',
+        tokenBudget: { used: 420, cumulative: { used: 420, cost: 0.012 } },
+      }),
+    );
     output.send(createNormalizedMessage({ sessionId, provider: 'opencode', kind: 'complete', exitCode: 0 }));
   });
-  const row = db.prepare('SELECT submission_id AS submission FROM agent_runs WHERE session_id=?').get(sessionId) as {
+  const row = db
+    .prepare('SELECT submission_id AS submission, tokens_used, cost_usd FROM agent_runs WHERE session_id=?')
+    .get(sessionId) as {
     submission: string;
+    tokens_used: number | null;
+    cost_usd: number | null;
   };
   assert.equal(sessionControlDb.get(row.submission, 1)?.state, 'succeeded');
+  assert.equal(row.tokens_used, 420);
+  assert.equal(row.cost_usd, 0.012);
   assert.throws(() => resolveActiveAssistantBinding(directory, sessionId));
 });
 
@@ -362,7 +381,7 @@ test('a bound task can report after its submission ends and retry a delivered oc
   });
   const db = getConnection();
   sessionsDb.createAppSession('background', 'opencode', root);
-  const run = db.prepare(`UPDATE agent_runs SET state='active',session_id='background',input=json_set(input,'$.reporting','tools') WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`).get(row.id) as AgentRun;
+  const run = db.prepare(`UPDATE agent_runs SET state='active',session_id='background',reporting_mode='tools',input=json_set(input,'$.reporting','tools') WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`).get(row.id) as AgentRun;
   const capability = randomBytes(32).toString('hex');
   db.prepare("UPDATE agent_sessions SET session_id='background',report_token=? WHERE id=?").run(capability, run.binding);
   db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(row.id);
@@ -459,7 +478,7 @@ test('restart continues an unfinished task once with its original session, execu
     db.prepare('UPDATE agent_tasks SET status=? WHERE id=?').run(status, task.id);
     db.prepare('UPDATE agent_sessions SET session_id=?, cwd=? WHERE id=?').run(session, root, run.binding);
     db.prepare(`UPDATE agent_runs SET session_id=?, submission_id=?, state='active', reported=?,
-      input=json_set(input,'$.reporting','tools') WHERE id=?`)
+      reporting_mode='tools', input=json_set(input,'$.reporting','tools') WHERE id=?`)
       .run(session, prior.submissionId, Number(reported), run.id);
     sessionsDb.setResumeAfterRestart(session, true);
     return { task, session, run, prior };
@@ -579,6 +598,19 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
     .prepare('SELECT r.trigger_id, tr.id AS expected_id FROM agent_runs r JOIN agent_triggers tr ON tr.task_id = r.task_id WHERE r.id = ?')
     .get(runs[0].id) as { trigger_id: string | null; expected_id: string };
   assert.equal(triggerLink.trigger_id, triggerLink.expected_id);
+  const triggeredRun = db
+    .prepare(`UPDATE agent_runs SET state='active', reporting_mode='tools' WHERE id=? RETURNING ${AGENT_RUN_COLS}`)
+    .get(runs[0].id) as AgentRun;
+  settle(triggeredRun, 'succeeded', '', { tokensUsed: 320, costUsd: 0.015 });
+  const triggerHealth = db
+    .prepare('SELECT last_succeeded_at, last_error FROM agent_triggers WHERE id = ?')
+    .get(triggerLink.expected_id) as { last_succeeded_at: number | null; last_error: string | null };
+  assert.ok(triggerHealth.last_succeeded_at && triggerHealth.last_succeeded_at > 0);
+  assert.equal(triggerHealth.last_error, null);
+  const settledUsage = db
+    .prepare('SELECT tokens_used, cost_usd FROM agent_runs WHERE id = ?')
+    .get(runs[0].id) as { tokens_used: number | null; cost_usd: number | null };
+  assert.deepEqual(settledUsage, { tokens_used: 320, cost_usd: 0.015 });
   const current = agentService.task(1,item.id);
   assert.ok(current.nextCheck! > after.getTime());
   const revised = agentService.change(1,item.id,{action:'reschedule',revision:current.revision,cron:'0 9 * * 1',timezone:'Asia/Shanghai'});

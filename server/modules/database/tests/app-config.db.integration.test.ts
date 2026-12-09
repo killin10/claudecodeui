@@ -584,7 +584,7 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
       `INSERT INTO agent_runs(id, owner, task, revision, provider, model, effort, permissionMode, input, binding, state, session, submission, capability, reported, error)
        VALUES
          ('r-main-1', ?, '', 0, 'opencode', 'm0', '', 'default', '{"request":"hi"}', 'b-main-1', 'succeeded', 'pa-main-sess', '', '', 0, ''),
-         ('r-task-1', ?, 'pa-task-1', 1, 'codex', 'm1', 'high', 'plan', '{"kind":"task"}', 'b-task-2', 'succeeded', 'pa-task-sess', 'pa-sub-1', 'cap-1', 1, '')`,
+         ('r-task-1', ?, 'pa-task-1', 1, 'codex', 'm1', 'high', 'plan', '{"kind":"task","reporting":"tools","scheduledFor":"2026-06-01T00:00:00.000Z"}', 'b-task-2', 'active', 'pa-task-sess', 'pa-sub-1', 'cap-1', 1, 'end_requested')`,
     ).run(owner, owner);
     db.pragma('foreign_keys = ON');
 
@@ -619,7 +619,7 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     ]);
 
     const runs = db
-      .prepare('SELECT id, seq, kind, task_id, agent_session_id, session_id, submission_id, capability, started_at, finished_at FROM agent_runs WHERE owner = ? ORDER BY seq')
+      .prepare('SELECT id, seq, kind, task_id, agent_session_id, session_id, submission_id, capability, error, end_requested, reporting_mode, scheduled_for, started_at, finished_at FROM agent_runs WHERE owner = ? ORDER BY seq')
       .all(owner) as Array<{
         id: string;
         seq: number;
@@ -629,6 +629,10 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
         session_id: string | null;
         submission_id: string | null;
         capability: string | null;
+        error: string;
+        end_requested: number;
+        reporting_mode: string | null;
+        scheduled_for: string | null;
         started_at: string | null;
         finished_at: string | null;
       }>;
@@ -641,6 +645,9 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     assert.equal(runs[0].session_id, 'pa-main-sess');
     assert.equal(runs[0].submission_id, null);
     assert.equal(runs[0].capability, null);
+    assert.equal(runs[0].end_requested, 0);
+    assert.equal(runs[0].reporting_mode, null);
+    assert.equal(runs[0].scheduled_for, null);
     assert.ok(runs[0].started_at && runs[0].finished_at);
 
     assert.equal(runs[1].id, 'r-task-1');
@@ -651,7 +658,11 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     assert.equal(runs[1].session_id, 'pa-task-sess');
     assert.equal(runs[1].submission_id, 'pa-sub-1');
     assert.equal(runs[1].capability, 'cap-1');
-    assert.ok(runs[1].started_at && runs[1].finished_at);
+    assert.equal(runs[1].error, '');
+    assert.equal(runs[1].end_requested, 1);
+    assert.equal(runs[1].reporting_mode, 'tools');
+    assert.equal(runs[1].scheduled_for, '2026-06-01T00:00:00.000Z');
+    assert.ok(runs[1].started_at);
 
     assert.deepEqual(db.pragma('foreign_key_check'), []);
   });

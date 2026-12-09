@@ -10,6 +10,7 @@ import type { AgentExecution, ProviderRuntimeWriter, SessionSubmission } from '@
 
 import { assistantStrings } from './agent-i18n.js';
 import { taskContext, referencedEvent } from './agent-events.js';
+import { extractRunUsage, type AgentRunUsage } from './agent-results.js';
 import { wakeAgentWorker } from './agent-wake.js';
 import { agentService, runCommittedTransaction, serializeAgentRunInput } from './agent.service.js';
 
@@ -176,6 +177,7 @@ export async function runAssistantChat(
     createdAt: now,
     updatedAt: now,
   };
+  const runId = randomUUID();
   runCommittedTransaction(() => {
     if (!existing) sessionControlDb.insert(row);
     const session = sessionsDb.getSessionById(sessionId);
@@ -195,7 +197,7 @@ export async function runAssistantChat(
       request: content,
     });
     personalAgentDb.insertActiveMainRun({
-      id: randomUUID(),
+      id: runId,
       owner,
       revision,
       model,
@@ -213,6 +215,7 @@ export async function runAssistantChat(
   if (existing) return run(writer, selection);
   const live = chatRunRegistry.getRun(sessionId);
   const tracker = createSubmissionResult(row, () => false);
+  let observedUsage: AgentRunUsage | undefined;
   let runError: string | null = null;
   try {
     await dispatchIdentity.run(row.submissionId, () =>
@@ -224,6 +227,13 @@ export async function runAssistantChat(
           send(event) {
             writer.send(event);
             tracker.observe(event);
+            const msg = event as { kind?: unknown; text?: unknown; tokenBudget?: unknown } | null;
+            if (msg?.kind === 'status' && msg.text === 'token_budget' && msg.tokenBudget) {
+              const extracted = extractRunUsage(msg.tokenBudget);
+              if (extracted.tokensUsed != null || extracted.costUsd != null) {
+                observedUsage = extracted;
+              }
+            }
           },
         },
         selection,
@@ -233,6 +243,9 @@ export async function runAssistantChat(
     runError = error instanceof Error ? error.message : String(error);
     throw error;
   } finally {
+    if (observedUsage) {
+      personalAgentDb.recordRunUsage(runId, observedUsage.tokensUsed, observedUsage.costUsd);
+    }
     tracker.finish(
       { started: true, error: runError },
       chatRunRegistry.findCompleteEvent(live),

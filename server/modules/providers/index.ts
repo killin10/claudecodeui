@@ -6,6 +6,7 @@ export { providerRuntimeService } from './services/provider-runtime.service.js';
 
 // providerModelsService: used by Commands to list models and resolve the active session model.
 export { providerModelsService } from './services/provider-models.service.js';
+export { providerTokenUsageService } from './services/provider-token-usage.service.js';
 
 // sessionsService: used by WebSocket to resolve edit resume points and by
 // Projects to permanently delete indexed sessions through their providers.

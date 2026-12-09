@@ -5,6 +5,7 @@ import {
   isProviderNativeHistoryAvailable,
   maintainAssistantBackgroundHosts,
   providerRuntimeService,
+  providerTokenUsageService,
   sessionsService,
 } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
@@ -26,7 +27,7 @@ import {
   runCommittedTransaction,
   serializeAgentRunInput,
 } from './agent.service.js';
-import { assistantText, settle } from './agent-results.js';
+import { assistantText, extractRunUsage, settle } from './agent-results.js';
 import { registerAgentWorkerWaker } from './agent-wake.js';
 
 const busy = new Set<string>();
@@ -48,8 +49,10 @@ function eligible() {
 function claim(run: AgentRun): boolean {
   if (run.state === 'active') return true;
   const context = parseAgentRunInput(run.input);
+  let reportingMode: string | null = null;
   if (run.task && isTaskRunInput(context)) {
     context.reporting = 'tools';
+    reportingMode = 'tools';
     personalAgentDb.ensureBindingReportToken(run.binding, randomBytes(32).toString('hex'));
     const current = agentService.task(run.owner, run.task);
     context.task.question = current.question;
@@ -64,7 +67,7 @@ function claim(run: AgentRun): boolean {
       .slice(-16);
   }
   run.input = serializeAgentRunInput(context);
-  if (!personalAgentDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'))) return false;
+  if (!personalAgentDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'), reportingMode)) return false;
   if (run.task) {
     personalAgentDb.markTaskRunningIfQueued(run.task);
     afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
@@ -129,15 +132,18 @@ async function processRun(run: AgentRun) {
     return;
   }
   if (!(await quiescent(run, stop))) return;
-  if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? assistantStrings(run.owner).reviewRun);
-  else if (stop) settle(run, 'cancelled', assistantStrings(run.owner).stopped);
+  const usage = run.session
+    ? extractRunUsage(await providerTokenUsageService.getSessionTokenUsage(run.session).catch(() => null))
+    : undefined;
+  if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? assistantStrings(run.owner).reviewRun, usage);
+  else if (stop) settle(run, 'cancelled', assistantStrings(run.owner).stopped, usage);
   else if (row.state === 'succeeded') {
     const parsedInput = run.task ? parseAgentRunInput(run.input) : undefined;
     const usesToolReporting = Boolean(parsedInput && isTaskRunInput(parsedInput) && parsedInput.reporting === 'tools');
-    settle(run, 'succeeded', usesToolReporting ? '' : assistantText(row.result, Boolean(run.task)));
+    settle(run, 'succeeded', usesToolReporting ? '' : assistantText(row.result, Boolean(run.task)), usage);
   } else {
     const terminalState: AgentRun['state'] = row.state === 'cancelled' ? 'cancelled' : 'failed';
-    settle(run, terminalState, row.error ?? assistantStrings(run.owner)[terminalState]);
+    settle(run, terminalState, row.error ?? assistantStrings(run.owner)[terminalState], usage);
   }
 }
 

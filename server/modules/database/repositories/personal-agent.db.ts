@@ -100,6 +100,9 @@ const AGENT_RUNS_TABLE_COLUMNS_SQL = `
   error TEXT NOT NULL DEFAULT '',
   capability TEXT,
   reported INTEGER NOT NULL DEFAULT 0,
+  end_requested INTEGER NOT NULL DEFAULT 0,
+  reporting_mode TEXT,
+  scheduled_for TEXT,
   tokens_used INTEGER,
   cost_usd REAL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -310,6 +313,7 @@ function migrateLegacyBindingsAndRuns(db: Database): void {
       INSERT INTO agent_runs__new (
         id, seq, owner, task_id, kind, revision, agent_session_id, trigger_id, state, session_id, submission_id,
         provider, model, permission_mode, effort, input, error, capability, reported,
+        end_requested, reporting_mode, scheduled_for,
         tokens_used, cost_usd, created_at, started_at, finished_at
       )
       SELECT
@@ -329,9 +333,12 @@ function migrateLegacyBindingsAndRuns(db: Database): void {
         ${permExpr},
         ${effortExpr},
         r.input,
-        r.error,
+        CASE WHEN r.error = 'end_requested' THEN '' ELSE r.error END,
         NULLIF(r.capability, ''),
         ${reportedExpr},
+        CASE WHEN r.error = 'end_requested' THEN 1 ELSE 0 END,
+        CASE WHEN json_valid(r.input) THEN NULLIF(json_extract(r.input, '$.reporting'), '') ELSE NULL END,
+        CASE WHEN json_valid(r.input) THEN NULLIF(json_extract(r.input, '$.scheduledFor'), '') ELSE NULL END,
         NULL,
         NULL,
         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
@@ -516,6 +523,26 @@ function migrateLegacyTriggersAndInteractions(db: Database): void {
   const runCols = getColumnNames(db, 'agent_runs');
   if (!runCols.includes('trigger_id')) {
     db.exec('ALTER TABLE agent_runs ADD COLUMN trigger_id TEXT REFERENCES agent_triggers(id) ON DELETE SET NULL');
+  }
+  if (!runCols.includes('end_requested')) {
+    db.exec('ALTER TABLE agent_runs ADD COLUMN end_requested INTEGER NOT NULL DEFAULT 0');
+    db.exec("UPDATE agent_runs SET end_requested = 1, error = '' WHERE error = 'end_requested'");
+  }
+  if (!runCols.includes('reporting_mode')) {
+    db.exec('ALTER TABLE agent_runs ADD COLUMN reporting_mode TEXT');
+    db.exec(`
+      UPDATE agent_runs
+      SET reporting_mode = NULLIF(json_extract(input, '$.reporting'), '')
+      WHERE json_valid(input) AND json_extract(input, '$.reporting') IS NOT NULL
+    `);
+  }
+  if (!runCols.includes('scheduled_for')) {
+    db.exec('ALTER TABLE agent_runs ADD COLUMN scheduled_for TEXT');
+    db.exec(`
+      UPDATE agent_runs
+      SET scheduled_for = NULLIF(json_extract(input, '$.scheduledFor'), '')
+      WHERE json_valid(input) AND json_extract(input, '$.scheduledFor') IS NOT NULL
+    `);
   }
   const timelineCols = getColumnNames(db, 'agent_timeline_entries');
   if (!timelineCols.includes('interaction_id')) {

@@ -427,7 +427,7 @@ export const personalAgentTasksDb = {
         .prepare(
           `SELECT 1 FROM agent_tasks t WHERE t.status='running' AND EXISTS (
              SELECT 1 FROM agent_runs r WHERE r.task_id=t.id AND r.provider=? AND r.state='succeeded'
-             AND json_extract(r.input,'$.reporting')='tools' AND r.seq=(SELECT max(seq) FROM agent_runs WHERE task_id=t.id)
+             AND r.reporting_mode='tools' AND r.seq=(SELECT max(seq) FROM agent_runs WHERE task_id=t.id)
            ) LIMIT 1`,
         )
         .get(provider),
