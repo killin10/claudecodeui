@@ -93,7 +93,7 @@ type ProviderCapabilities = {
 const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   pi: {
     provider: 'pi',
-    permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+    permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsAbort: true,
     supportsPermissionRequests: true,

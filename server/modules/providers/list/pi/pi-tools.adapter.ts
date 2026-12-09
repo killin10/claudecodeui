@@ -103,6 +103,20 @@ export function normalizePiToolStart(toolName: string, rawArgs: unknown): Normal
           ...(typeof input.path === 'string' ? { path: input.path } : {}),
         },
       };
+    case 'exit_plan_mode':
+      return {
+        toolName: 'ExitPlanMode',
+        toolInput: {
+          plan: typeof input.plan === 'string' ? input.plan : '',
+        },
+      };
+    case 'ask_user_question':
+      return {
+        toolName: 'AskUserQuestion',
+        toolInput: {
+          questions: Array.isArray(input.questions) ? input.questions : [],
+        },
+      };
     default:
       return { toolName, toolInput: rawArgs };
   }

@@ -4,20 +4,40 @@ import { readFileSync, unlinkSync } from 'node:fs';
 type TurnBinding = {
   ready: string;
   mode: string;
+  isAssistant?: boolean;
   tools: string[];
   approvedRules?: string[];
   endpoint?: string;
   token?: string;
 };
 
+type ExtensionUi = {
+  notify(message: string, level: string): void;
+  confirm(title: string, message: string): Promise<boolean>;
+  input(title: string, placeholder?: string): Promise<string | undefined>;
+};
+
 type ExtensionHost = {
   registerMcpServer(name: string, config: object): void;
   getActiveTools(): string[];
+  registerTool(tool: {
+    name: string;
+    label: string;
+    description: string;
+    parameters: Record<string, unknown>;
+    execute(
+      toolCallId: string,
+      params: Record<string, unknown>,
+      signal: AbortSignal | undefined,
+      onUpdate: unknown,
+      ctx: { ui: ExtensionUi },
+    ): Promise<{ content: Array<{ type: 'text'; text: string }>; details: Record<string, unknown> }>;
+  }): void;
   registerCommand(name: string, command: { description: string; handler(args: string, ctx: {
     ui: { notify(message: string, level: string): void };
   }): Promise<void> }): void;
   on(event: 'tool_call', callback: (event: { toolName: string; input: unknown }, context: {
-    ui: { confirm(title: string, message: string): Promise<boolean> };
+    ui: ExtensionUi;
   }) => Promise<void | { block: true; reason: string }>): void;
   on(event: 'session_start', callback: (_: unknown, context: {
     ui: { notify(message: string, level: string): void };
@@ -25,6 +45,25 @@ type ExtensionHost = {
 };
 
 const SHELL_COMPOUND_PATTERN = /[|&;<>`\n\r]|\$\(/;
+const HIGH_RISK_BASH_PATTERNS = [
+  /\brm\s+-[a-zA-Z]*[rf]/i,
+  /\bsudo\b/i,
+  /\bgit\s+push\b[^\n]*(?:--force\b|-f\b)/i,
+  /\bgit\s+reset\s+--hard\b/i,
+  /\bgit\s+clean\s+-[a-zA-Z]*f/i,
+  /\b(?:mkfs|dd|shutdown|reboot|halt|poweroff)\b/i,
+  /\b(?:chmod|chown)\s+-R\b/i,
+  /\b(?:kill\s+-9|pkill|killall)\b/i,
+  /\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh)\b/i,
+  /\bdrop\s+(?:table|database)\b/i,
+];
+
+function isHighRiskBash(input: unknown): boolean {
+  const command = input && typeof input === 'object' && !Array.isArray(input)
+    ? (input as Record<string, unknown>).command
+    : undefined;
+  return typeof command === 'string' && HIGH_RISK_BASH_PATTERNS.some((pattern) => pattern.test(command));
+}
 
 function buildRuleKey(toolName: string, input: unknown): string {
   const record = input && typeof input === 'object' && !Array.isArray(input)
@@ -64,9 +103,11 @@ function readTurnBinding(): TurnBinding {
   return JSON.parse(inline) as TurnBinding;
 }
 
-/** Explicit Pi 1.7 extension: binds loopback MCP and mediates tools before execution. */
+/** Explicit Pi 1.7 extension: binds loopback MCP, mediates tool approvals, and exposes ExitPlanMode & AskUserQuestion. */
 export default function cloudCliExtension(pi: ExtensionHost) {
   const binding = readTurnBinding();
+  let currentMode = binding.mode;
+
   if (binding.endpoint) {
     pi.registerMcpServer('cloudcli_assistant', {
       url: binding.endpoint,
@@ -74,7 +115,81 @@ export default function cloudCliExtension(pi: ExtensionHost) {
       headers: { Authorization: `Bearer ${binding.token}` },
     });
   }
-  const readOnly = new Set(['read', 'find', 'grep', 'ls']);
+
+  if (!binding.isAssistant) {
+    pi.registerTool({
+      name: 'exit_plan_mode',
+      label: 'Exit Plan Mode',
+      description: 'Present your completed Markdown implementation plan to the user for approval before exiting read-only Plan Mode and making changes.',
+      parameters: {
+        type: 'object',
+        properties: {
+          plan: { type: 'string', description: 'Complete Markdown implementation plan for user review.' },
+        },
+        required: ['plan'],
+      },
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const plan = typeof params.plan === 'string' ? params.plan : '';
+        const approved = await ctx.ui.confirm('CloudCLI exit plan mode', JSON.stringify({ plan }));
+        if (approved) {
+          currentMode = 'acceptEdits';
+          return {
+            content: [{ type: 'text', text: 'Plan approved by user. Plan Mode exited; proceed with implementation.' }],
+            details: { approved: true },
+          };
+        }
+        return {
+          content: [{ type: 'text', text: 'User requested revisions to the plan. Stay in Plan Mode and revise based on feedback.' }],
+          details: { approved: false },
+        };
+      },
+    });
+
+    pi.registerTool({
+      name: 'ask_user_question',
+      label: 'Ask User Question',
+      description: 'Ask the user one or more structured multiple-choice or free-text clarifying questions inline in Chat.',
+      parameters: {
+        type: 'object',
+        properties: {
+          questions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                question: { type: 'string' },
+                header: { type: 'string' },
+                multiSelect: { type: 'boolean' },
+                options: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      label: { type: 'string' },
+                      description: { type: 'string' },
+                    },
+                    required: ['label'],
+                  },
+                },
+              },
+              required: ['question', 'options'],
+            },
+          },
+        },
+        required: ['questions'],
+      },
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const questions = Array.isArray(params.questions) ? params.questions : [];
+        const response = await ctx.ui.input('CloudCLI ask user question', JSON.stringify({ questions }));
+        return {
+          content: [{ type: 'text', text: response || 'User skipped the question.' }],
+          details: {},
+        };
+      },
+    });
+  }
+
+  const readOnly = new Set(['read', 'find', 'grep', 'ls', 'exit_plan_mode', 'ask_user_question']);
   const fileEditTools = new Set(['edit', 'write']);
   const approvedRules = new Set(binding.approvedRules ?? []);
   // MCP connects asynchronously. Confirm the actual model-facing role before sending any user data.
@@ -95,16 +210,20 @@ export default function cloudCliExtension(pi: ExtensionHost) {
   });
   pi.on('tool_call', async (event, ctx) => {
     if (binding.tools.includes(event.toolName) || readOnly.has(event.toolName)) return;
-    if (binding.mode === 'plan') {
+    if (currentMode === 'plan') {
       return {
         block: true,
-        reason: 'Plan mode is read-only. Present your plan to the user without modifying files or running shell commands.',
+        reason: 'Plan mode is read-only. Call exit_plan_mode with your plan for user approval before modifying files or running shell commands.',
       };
     }
-    if (binding.mode === 'bypassPermissions') return;
+    if (currentMode === 'bypassPermissions') return;
     const rule = buildRuleKey(event.toolName, event.input);
     if (approvedRules.has(rule) || (event.toolName === 'bash' && approvedRules.has('Bash'))) return;
-    if (binding.mode === 'acceptEdits' && fileEditTools.has(event.toolName)) return;
+    if (currentMode === 'acceptEdits' && fileEditTools.has(event.toolName)) return;
+    if (currentMode === 'auto') {
+      if (fileEditTools.has(event.toolName)) return;
+      if (event.toolName === 'bash' && !isHighRiskBash(event.input)) return;
+    }
     if (await ctx.ui.confirm('CloudCLI tool permission', JSON.stringify(event))) return;
     return { block: true, reason: 'CloudCLI denied this tool call.' };
   });

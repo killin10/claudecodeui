@@ -8,6 +8,8 @@ export type TurnPermissionOutcome = {
   allow: boolean;
   cancelled: boolean;
   rememberEntry?: string;
+  updatedInput?: unknown;
+  message?: string;
 };
 
 type PendingApproval = {
@@ -66,6 +68,8 @@ export class TurnPermissionGate {
       rememberEntry: typeof decision.rememberEntry === 'string' && decision.rememberEntry.trim()
         ? decision.rememberEntry.trim()
         : undefined,
+      updatedInput: decision.updatedInput,
+      message: typeof decision.message === 'string' ? decision.message : undefined,
     });
     return true;
   }

@@ -18,7 +18,7 @@ import {
 import { piFork } from '../list/pi/pi-fork.provider.js';
 import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
-import { buildPiPermissionRule, piApprovalStore } from '../list/pi/pi-permissions.js';
+import { buildPiPermissionRule, isHighRiskPiBashCommand, piApprovalStore } from '../list/pi/pi-permissions.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
 
@@ -404,4 +404,84 @@ test('PiMcpProvider manages user and project mcp.json and readPiAuthStatus inspe
     openai: { type: 'oauth', access: 'redacted-oauth' },
   }));
   assert.deepEqual(await readPiAuthStatus(agentDir, { verifyOauth: false }), { authenticated: true, method: 'oauth' });
+});
+
+test('Pi maps ExitPlanMode, AskUserQuestion, generic select UI, and auto-mode risk detection cleanly', () => {
+  assert.equal(isHighRiskPiBashCommand('npm test'), false);
+  assert.equal(isHighRiskPiBashCommand('git status'), false);
+  assert.equal(isHighRiskPiBashCommand('rm -rf /tmp/foo'), true);
+  assert.equal(isHighRiskPiBashCommand('git push --force origin main'), true);
+  assert.equal(isHighRiskPiBashCommand('sudo ls'), true);
+
+  assert.deepEqual(normalizePiToolStart('exit_plan_mode', { plan: '## Plan\n1. Do X' }), {
+    toolName: 'ExitPlanMode',
+    toolInput: { plan: '## Plan\n1. Do X' },
+  });
+  assert.deepEqual(normalizePiToolStart('ask_user_question', { questions: [{ question: 'Pick?', options: [{ label: 'A' }] }] }), {
+    toolName: 'AskUserQuestion',
+    toolInput: { questions: [{ question: 'Pick?', options: [{ label: 'A' }] }] },
+  });
+
+  const frames: NormalizedMessage[] = [];
+  const rpcSent: unknown[] = [];
+  let planApproved = false;
+  const turn = new PiTurn('app-interactive', { userId: 9, send: (msg) => frames.push(msg as NormalizedMessage) }, {
+    save: () => {},
+    onPlanApproved: () => { planApproved = true; },
+  });
+  turn.rpc = { signal: new AbortController().signal, send: (record: unknown) => rpcSent.push(record) } as never;
+
+  // 1. ExitPlanMode approval card
+  turn.event({
+    type: 'extension_ui_request',
+    method: 'confirm',
+    id: 'rpc-plan',
+    title: 'CloudCLI exit plan mode',
+    message: JSON.stringify({ plan: '## Steps\n- Ship it' }),
+  });
+  assert.equal(frames[0]?.toolName, 'ExitPlanMode');
+  const [planReqId] = turn.permissions.keys();
+  turn.decide(planReqId, { allow: true, sessionId: 'app-interactive', userId: 9 });
+  assert.equal(planApproved, true);
+  assert.deepEqual(rpcSent[0], { type: 'extension_ui_response', id: 'rpc-plan', confirmed: true });
+
+  // 2. Structured AskUserQuestion tool
+  turn.event({
+    type: 'extension_ui_request',
+    method: 'input',
+    id: 'rpc-ask',
+    title: 'CloudCLI ask user question',
+    placeholder: JSON.stringify({ questions: [{ question: 'Target env?', options: [{ label: 'staging' }, { label: 'prod' }] }] }),
+  });
+  const askFrame = frames.find((f) => f.kind === 'permission_request' && f.toolName === 'AskUserQuestion');
+  assert.ok(askFrame);
+  const [askReqId] = turn.permissions.keys();
+  turn.decide(askReqId, {
+    allow: true,
+    updatedInput: { answers: { 'Target env?': 'staging' } },
+    sessionId: 'app-interactive',
+    userId: 9,
+  });
+  assert.deepEqual(rpcSent[1], {
+    type: 'extension_ui_response',
+    id: 'rpc-ask',
+    value: JSON.stringify({ 'Target env?': 'staging' }),
+  });
+
+  // 3. Generic Pi extension `select` UI request
+  turn.event({
+    type: 'extension_ui_request',
+    method: 'select',
+    id: 'rpc-select',
+    title: 'Choose branch',
+    options: ['main', 'develop'],
+  });
+  const [selectReqId] = turn.permissions.keys();
+  turn.decide(selectReqId, {
+    allow: true,
+    updatedInput: { answers: { 'Choose branch': 'develop' } },
+    sessionId: 'app-interactive',
+    userId: 9,
+  });
+  assert.deepEqual(rpcSent[2], { type: 'extension_ui_response', id: 'rpc-select', value: 'develop' });
 });

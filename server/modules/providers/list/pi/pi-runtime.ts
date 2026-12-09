@@ -31,7 +31,8 @@ import { PiTurn } from './pi-turn.js';
 const PLAN_MODE_SYSTEM_PROMPT = [
   'You are operating in read-only Plan Mode.',
   'Inspect the codebase with read-only tools only (`read`, `grep`, `find`, `ls`).',
-  'Do not attempt to run shell commands or modify files; instead present a clear, actionable implementation plan for the user to approve.',
+  'Do not attempt to run shell commands or modify files until your plan is approved.',
+  'When your implementation plan is ready, call the `exit_plan_mode` tool with the complete Markdown plan so the user can approve and switch to execution.',
 ].join(' ');
 
 const active = new Map<string, PiTurn>();
@@ -90,6 +91,7 @@ async function startRpc(
   const scope = {
     ready: turn.ready,
     mode: options.permissionMode,
+    isAssistant: binding.isAssistant,
     tools: binding.tools,
     approvedRules,
     endpoint: binding.endpoint,
@@ -110,6 +112,9 @@ async function startRpc(
   const projectMcpArgs = !binding.isAssistant && hasPiProjectMcpConfig(options.projectPath)
     ? ['--mcp-project-servers', 'allow']
     : [];
+  const interactiveTools = binding.isAssistant
+    ? []
+    : ['ask_user_question', ...(options.permissionMode === 'plan' ? ['exit_plan_mode'] : [])];
   const args = [
     ...baseFlags,
     '--agent-dir', agent.directory,
@@ -119,7 +124,7 @@ async function startRpc(
     ...formatPiEffortArgs(options.effort),
     ...systemPromptArgs,
     ...(enableMcp ? ['-e', 'builtin:mcp', ...projectMcpArgs] : ['--no-mcp']),
-    '--tools', ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', ...binding.tools].join(','),
+    '--tools', ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', ...interactiveTools, ...binding.tools].join(','),
   ];
   turn.cancelled.signal.throwIfAborted();
   const rpc = new PiRpc(
@@ -284,6 +289,7 @@ export const piRuntime: IProviderRuntime = {
       approvedRules: turnRules,
       onRememberRule: (rule) => piApprovalStore.addRule(writer.userId, rule),
       onLiveUsage: sessionExtensionsDb.saveUsage,
+      onPlanApproved: () => sessionsDb.setSessionPermissionMode(session, 'acceptEdits'),
     });
     turn.projectPath = options.projectPath;
     active.set(session, turn);

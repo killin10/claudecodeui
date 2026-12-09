@@ -19,6 +19,7 @@
     },
     "pi": {
       "default": "Prompt for approval before Pi runs shell commands or edits files.",
+      "auto": "Automatically approve file edits and safe commands; still prompt before destructive shell actions.",
       "acceptEdits": "Automatically approve file edits. Shell commands still prompt you.",
       "bypassPermissions": "Automatically approve all Pi tool calls without prompting.",
       "plan": "Start in read-only planning mode to inspect and propose a plan before making changes."

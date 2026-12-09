@@ -23,6 +23,7 @@ type PiTurnCallbacks = {
   approvedRules?: Set<string>;
   onRememberRule?: (rule: string) => void | Promise<void>;
   onLiveUsage?: (sessionId: string, used: number, total: number) => void;
+  onPlanApproved?: () => void;
 };
 
 /**
@@ -49,6 +50,7 @@ export class PiTurn {
   private readonly approvedRules: Set<string>;
   private readonly onRememberRule?: (rule: string) => void | Promise<void>;
   private readonly onLiveUsage?: (sessionId: string, used: number, total: number) => void;
+  private readonly onPlanApproved?: () => void;
 
   constructor(
     readonly sessionId: string,
@@ -69,6 +71,7 @@ export class PiTurn {
     this.approvedRules = callbacks.approvedRules ?? new Set();
     this.onRememberRule = callbacks.onRememberRule;
     this.onLiveUsage = callbacks.onLiveUsage;
+    this.onPlanApproved = callbacks.onPlanApproved;
   }
 
   /** Whether this turn has a live RPC connection capable of accepting steering input. */
@@ -312,9 +315,105 @@ export class PiTurn {
         },
         this.cancelled.signal,
       );
-    } else if (['select', 'confirm', 'input', 'editor'].includes(event.method)) {
-      this.rpc?.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
+      return;
     }
+
+    if (event.method === 'confirm' && event.title === 'CloudCLI exit plan mode') {
+      const payload = JSON.parse(String(event.message || '{}')) as { plan?: string };
+      this.permissions.open(
+        {
+          toolName: 'ExitPlanMode',
+          input: { plan: typeof payload.plan === 'string' ? payload.plan : '' },
+          context: { provider: 'pi', approvalPersistence: 'none', allowOnceAvailable: true, waitForResolution: true },
+        },
+        (outcome) => {
+          if (outcome.allow) {
+            this.onPlanApproved?.();
+          }
+          if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return;
+          this.rpc?.send({
+            type: 'extension_ui_response',
+            id: event.id,
+            ...(outcome.cancelled ? { cancelled: true } : { confirmed: outcome.allow }),
+          });
+        },
+        this.cancelled.signal,
+      );
+      return;
+    }
+
+    if (event.method === 'input' && event.title === 'CloudCLI ask user question') {
+      const payload = JSON.parse(String(event.placeholder || '{}')) as { questions?: unknown[] };
+      this.permissions.open(
+        {
+          toolName: 'AskUserQuestion',
+          input: { questions: Array.isArray(payload.questions) ? payload.questions : [] },
+          context: { provider: 'pi', waitForResolution: true },
+        },
+        (outcome) => {
+          if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return;
+          if (outcome.cancelled || !outcome.allow) {
+            this.rpc?.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
+            return;
+          }
+          const answers = (outcome.updatedInput as { answers?: Record<string, string> } | undefined)?.answers ?? {};
+          this.rpc?.send({ type: 'extension_ui_response', id: event.id, value: JSON.stringify(answers) });
+        },
+        this.cancelled.signal,
+      );
+      return;
+    }
+
+    if (event.method === 'select' || event.method === 'input' || event.method === 'editor' || event.method === 'confirm') {
+      this.openGenericExtensionQuestion(event);
+    }
+  }
+
+  private openGenericExtensionQuestion(event: AnyRecord): void {
+    const isConfirm = event.method === 'confirm';
+    const isSelect = event.method === 'select';
+    const questionText = isConfirm
+      ? String(event.message || event.title || 'Confirm action')
+      : String(event.title || event.placeholder || 'Provide input');
+    const options = isConfirm
+      ? [{ label: 'Yes' }, { label: 'No' }]
+      : isSelect && Array.isArray(event.options)
+        ? event.options.map((opt: unknown) => ({ label: String(opt) }))
+        : [];
+    this.permissions.open(
+      {
+        toolName: 'AskUserQuestion',
+        input: {
+          questions: [{
+            question: questionText,
+            header: typeof event.title === 'string' && event.title !== questionText ? event.title : undefined,
+            options,
+            multiSelect: false,
+            custom: !isConfirm,
+          }],
+        },
+        context: { provider: 'pi', waitForResolution: true },
+      },
+      (outcome) => {
+        if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return;
+        if (outcome.cancelled || !outcome.allow) {
+          this.rpc?.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
+          return;
+        }
+        const answers = (outcome.updatedInput as { answers?: Record<string, string> } | undefined)?.answers ?? {};
+        const picked = answers[questionText] ?? Object.values(answers)[0];
+        if (typeof picked !== 'string' || !picked.trim()) {
+          this.rpc?.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
+          return;
+        }
+        if (isConfirm) {
+          this.rpc?.send({ type: 'extension_ui_response', id: event.id, confirmed: picked === 'Yes' });
+        } else {
+          this.rpc?.send({ type: 'extension_ui_response', id: event.id, value: picked });
+        }
+      },
+      this.cancelled.signal,
+    );
   }
 
   decide(id: string, decision: ProviderPermissionDecision) {

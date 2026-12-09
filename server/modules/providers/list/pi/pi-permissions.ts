@@ -8,6 +8,26 @@ import type { AnyRecord } from '@/shared/types.js';
 
 const SHELL_COMPOUND_PATTERN = /[|&;<>`\n\r]|\$\(/;
 
+const HIGH_RISK_BASH_PATTERNS = [
+  /\brm\s+-[a-zA-Z]*[rf]/i,
+  /\bsudo\b/i,
+  /\bgit\s+push\b[^\n]*(?:--force\b|-f\b)/i,
+  /\bgit\s+reset\s+--hard\b/i,
+  /\bgit\s+clean\s+-[a-zA-Z]*f/i,
+  /\b(?:mkfs|dd|shutdown|reboot|halt|poweroff)\b/i,
+  /\b(?:chmod|chown)\s+-R\b/i,
+  /\b(?:kill\s+-9|pkill|killall)\b/i,
+  /\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh)\b/i,
+  /\bdrop\s+(?:table|database)\b/i,
+] as const;
+
+/** Reports whether a shell command should still prompt for explicit approval in `auto` mode. Used by Pi unit tests. */
+export function isHighRiskPiBashCommand(command: string): boolean {
+  const trimmed = command.trim();
+  if (!trimmed) return false;
+  return HIGH_RISK_BASH_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
+
 function asRecord(value: unknown): AnyRecord {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as AnyRecord) : {};
 }
