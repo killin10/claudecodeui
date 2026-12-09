@@ -2027,6 +2027,8 @@ export type {
   AgentStatus,
   AgentTask,
   AgentTaskEvent,
+  AgentTriggerKind,
+  AgentTriggerSummary,
 } from '../../shared/personal-agent.js';
 
 /** Persisted workspace relocation row in `agent_assistants`, shared between Database and Personal Agent. */

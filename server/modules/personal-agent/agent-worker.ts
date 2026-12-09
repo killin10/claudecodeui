@@ -200,11 +200,32 @@ function tick() {
     ),
   );
   maintainAssistantBackgroundHosts(activeReportingProviders);
-  for (const run of eligible()) {
+  const activeTaskCountByOwner = new Map<number, number>();
+  const governanceCache = new Map<number, { maxConcurrentRuns: number }>();
+  const eligibleRuns = eligible();
+  for (const run of eligibleRuns) {
+    if (run.state === 'active' && run.task) {
+      activeTaskCountByOwner.set(run.owner, (activeTaskCountByOwner.get(run.owner) ?? 0) + 1);
+    }
+  }
+  for (const run of eligibleRuns) {
     if (busy.size >= MAX_CONCURRENT_RUNS) break;
     if (run.state === 'queued' && personalAgentDb.isWorkspaceMoving(run.owner)) continue;
     if (busy.has(run.id)) continue;
+    if (run.state === 'queued' && run.task) {
+      let gov = governanceCache.get(run.owner);
+      if (!gov) {
+        gov = personalAgentDb.getGovernance(run.owner);
+        governanceCache.set(run.owner, gov);
+      }
+      const currentOwnerActive = activeTaskCountByOwner.get(run.owner) ?? 0;
+      if (currentOwnerActive >= gov.maxConcurrentRuns) continue;
+    }
+    const wasQueued = run.state === 'queued';
     if (!runCommittedTransaction(() => claim(run))) continue;
+    if (wasQueued && run.task) {
+      activeTaskCountByOwner.set(run.owner, (activeTaskCountByOwner.get(run.owner) ?? 0) + 1);
+    }
     busy.add(run.id);
     const work = processRun(run)
       .catch((error) => {

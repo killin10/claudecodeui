@@ -186,9 +186,35 @@ export function command<T>(owner: number, key: string, args: unknown, apply: () 
   });
 }
 
+const PRIORITY_USER = 100;
+const PRIORITY_DEADLINE_OR_ONCE = 80;
+const PRIORITY_CRON = 50;
+
 function settings(owner: number): AgentSettings {
   const raw = personalAgentDb.getSettingsJson(owner);
-  return { ...defaults, ...(raw && JSON.parse(raw)) };
+  const governance = personalAgentDb.getGovernance(owner);
+  return { ...defaults, ...(raw && JSON.parse(raw)), ...governance };
+}
+
+function parseGovernance(
+  input: Record<string, unknown>,
+  previous: AgentSettings,
+): { paused: boolean; dailyRunLimit: number; maxConcurrentRuns: number } {
+  const paused = input.paused === undefined ? Boolean(previous.paused) : input.paused;
+  if (typeof paused !== 'boolean') {
+    throw new AssistantError('invalidField', 400, { name: 'paused', max: 1 });
+  }
+  const dailyRunLimit =
+    input.dailyRunLimit === undefined ? (previous.dailyRunLimit ?? 0) : Number(input.dailyRunLimit);
+  if (!Number.isSafeInteger(dailyRunLimit) || dailyRunLimit < 0 || dailyRunLimit > 1000) {
+    throw new AssistantError('invalidField', 400, { name: 'dailyRunLimit', max: 1000 });
+  }
+  const maxConcurrentRuns =
+    input.maxConcurrentRuns === undefined ? (previous.maxConcurrentRuns ?? 1) : Number(input.maxConcurrentRuns);
+  if (!Number.isSafeInteger(maxConcurrentRuns) || maxConcurrentRuns < 1 || maxConcurrentRuns > 8) {
+    throw new AssistantError('invalidField', 400, { name: 'maxConcurrentRuns', max: 8 });
+  }
+  return { paused, dailyRunLimit, maxConcurrentRuns };
 }
 
 function task(owner: number, id: string): AgentTask {
@@ -226,6 +252,7 @@ function schedule(
   approvalQuestion = '',
   scheduledFor?: string,
   triggerId: string | null = null,
+  priority = PRIORITY_USER,
 ) {
   const run = randomUUID();
   const context = settings(owner);
@@ -256,30 +283,227 @@ function schedule(
     permissionMode: selection.permissionMode,
     triggerId,
     scheduledFor: scheduledFor ?? null,
+    priority,
   });
   return { run };
 }
 
-function setTracking(owner: number, id: string, cron: unknown, timezone: unknown) {
-  const timing = scheduleTiming({ cron, timezone });
+function setScheduleTrigger(
+  owner: number,
+  id: string,
+  input: { cron?: unknown; runAt?: unknown; timezone?: unknown },
+): 'cron' | 'once' {
+  const timezone = input.timezone === undefined || input.timezone === '' ? 'UTC' : input.timezone;
+  const timing = scheduleTiming({ cron: input.cron, runAt: input.runAt, timezone });
   const next = nextScheduleTime(timing, new Date());
-  personalAgentDb.upsertTaskCronTrigger(owner, id, randomUUID(), timing.cron!, timing.timezone, Date.parse(next!));
+  if (!next) invalid('invalidDate');
+  if (timing.cron) {
+    personalAgentDb.disableTaskTriggersByKind(owner, id, ['once']);
+    personalAgentDb.upsertTaskTrigger({
+      id: randomUUID(),
+      owner,
+      taskId: id,
+      kind: 'cron',
+      cron: timing.cron,
+      timezone: timing.timezone,
+      nextFireAt: Date.parse(next),
+    });
+    return 'cron';
+  }
+  personalAgentDb.disableTaskTriggersByKind(owner, id, ['cron']);
+  personalAgentDb.upsertTaskTrigger({
+    id: randomUUID(),
+    owner,
+    taskId: id,
+    kind: 'once',
+    cron: null,
+    timezone: timing.timezone,
+    nextFireAt: Date.parse(next),
+  });
+  return 'once';
 }
 
-/** The worker coalesces missed checks and enqueues a normal run under the original task. */
+function setDeadlineTrigger(owner: number, id: string, deadline: unknown, timezone?: unknown) {
+  if (deadline === '' || deadline === null) {
+    personalAgentDb.disableTaskTriggersByKind(owner, id, ['deadline']);
+    return;
+  }
+  const zone = timezone === undefined || timezone === '' ? 'UTC' : timezone;
+  const timing = scheduleTiming({ runAt: deadline, timezone: zone });
+  const next = nextScheduleTime(timing, new Date());
+  if (!next) invalid('invalidDate');
+  personalAgentDb.upsertTaskTrigger({
+    id: randomUUID(),
+    owner,
+    taskId: id,
+    kind: 'deadline',
+    cron: null,
+    timezone: timing.timezone,
+    nextFireAt: Date.parse(next),
+  });
+}
+
+/** The worker evaluates unified triggers (deadline, once, cron, heartbeat), enforces budgets/pauses, and coalesces downtime. */
 export function queueDueChecks(now = new Date()) {
-  const due = personalAgentDb.listDueCheckTasks(now.getTime());
-  for (const { triggerId, id, owner, cron, timezone, nextFireAt } of due) {
+  const nowMs = now.getTime();
+  const dayStartIso = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const due = personalAgentDb.listDueTriggers(nowMs);
+  for (const item of due) {
     runCommittedTransaction(() => {
-      const current = task(owner, id);
-      if (!nextFireAt || nextFireAt > now.getTime()) return;
-      const timing = { cron, timezone, runAt: null };
-      const next = nextScheduleTime(timing, now);
-      if (!personalAgentDb.advanceTaskCheck(triggerId, id, Date.parse(next!), now.getTime(), nextFireAt)) return;
-      const scheduledFor = new Date(nextFireAt).toISOString();
-      schedule(owner, id, current, current.revision + 1,
-        'Scheduled check. Review previous findings and report only material changes or a need for input.',
-        '', scheduledFor, triggerId);
+      if (item.kind === 'heartbeat') {
+        const nextIso = item.cron
+          ? nextScheduleTime({ cron: item.cron, timezone: item.timezone, runAt: null }, now)
+          : null;
+        const hasAttention = personalAgentDb.hasOwnerAttentionItems(item.owner, nowMs);
+        const advanced = personalAgentDb.advanceTrigger({
+          triggerId: item.triggerId,
+          taskId: null,
+          nextFireAt: nextIso ? Date.parse(nextIso) : 0,
+          nowMs,
+          expectedFireAt: item.nextFireAt,
+          disable: !nextIso,
+          markSucceeded: true,
+        });
+        if (advanced && hasAttention) {
+          afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), item.owner));
+        }
+        return;
+      }
+
+      if (!item.taskId) return;
+      const current = task(item.owner, item.taskId);
+      const overDailyLimit =
+        item.dailyRunLimit > 0 && personalAgentDb.countTaskRunsSince(item.owner, dayStartIso) >= item.dailyRunLimit;
+
+      if (item.kind === 'deadline') {
+        const advanced = personalAgentDb.advanceTrigger({
+          triggerId: item.triggerId,
+          taskId: item.taskId,
+          nextFireAt: 0,
+          nowMs,
+          expectedFireAt: item.nextFireAt,
+          disable: true,
+          markSucceeded: true,
+        });
+        if (!advanced) return;
+        const hasPendingOrActive =
+          personalAgentDb.hasRunInState({ task: item.taskId, state: 'active' })
+          || personalAgentDb.hasRunInState({ task: item.taskId, state: 'queued' });
+        const blockedFromModelRun =
+          Boolean(item.ownerPaused)
+          || overDailyLimit
+          || current.status === 'paused'
+          || current.status === 'waiting'
+          || hasPendingOrActive;
+        if (blockedFromModelRun) {
+          const prompt = `Deadline reached for "${current.title}". Reply with updated instructions, reschedule, or stop this task.`;
+          const eventId = personalAgentDb.insertTaskEventMessage(
+            {
+              id: '',
+              owner: item.owner,
+              task: item.taskId,
+              revision: current.revision + 1,
+              model: current.model,
+              provider: current.provider,
+              effort: current.effort,
+              permissionMode: current.permissionMode,
+              input: '',
+              agentSessionId: '',
+              state: 'succeeded',
+              session: '',
+              submission: '',
+              error: '',
+            },
+            'question',
+            prompt,
+            nowMs,
+            `deadline:${item.triggerId}`,
+          );
+          if (!current.question) {
+            personalAgentDb.createInteraction({
+              id: randomUUID(),
+              owner: item.owner,
+              taskId: item.taskId,
+              runId: null,
+              timelineEntryId: eventId,
+              kind: 'question',
+              prompt,
+            });
+          }
+          afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), item.owner));
+          notifyTasksChanged(item.owner);
+          return;
+        }
+        const scheduledFor = new Date(item.nextFireAt).toISOString();
+        schedule(
+          item.owner,
+          item.taskId,
+          current,
+          current.revision + 1,
+          'Task deadline reached. Finalize and deliver the result now, or ask the user whether to extend or stop.',
+          '',
+          scheduledFor,
+          item.triggerId,
+          PRIORITY_DEADLINE_OR_ONCE,
+        );
+        notifyTasksChanged(item.owner);
+        return;
+      }
+
+      if (overDailyLimit) return;
+
+      if (item.kind === 'once') {
+        const advanced = personalAgentDb.advanceTrigger({
+          triggerId: item.triggerId,
+          taskId: item.taskId,
+          nextFireAt: 0,
+          nowMs,
+          expectedFireAt: item.nextFireAt,
+          disable: true,
+        });
+        if (!advanced) return;
+        const scheduledFor = new Date(item.nextFireAt).toISOString();
+        schedule(
+          item.owner,
+          item.taskId,
+          current,
+          current.revision + 1,
+          'Scheduled reminder reached. Complete the requested action and deliver the result to the user.',
+          '',
+          scheduledFor,
+          item.triggerId,
+          PRIORITY_DEADLINE_OR_ONCE,
+        );
+        notifyTasksChanged(item.owner);
+        return;
+      }
+
+      if (item.kind === 'cron' && item.cron) {
+        const timing = { cron: item.cron, timezone: item.timezone, runAt: null };
+        const next = nextScheduleTime(timing, now);
+        if (!next) return;
+        const advanced = personalAgentDb.advanceTrigger({
+          triggerId: item.triggerId,
+          taskId: item.taskId,
+          nextFireAt: Date.parse(next),
+          nowMs,
+          expectedFireAt: item.nextFireAt,
+        });
+        if (!advanced) return;
+        const scheduledFor = new Date(item.nextFireAt).toISOString();
+        const priority = current.deadline ? PRIORITY_DEADLINE_OR_ONCE : PRIORITY_CRON;
+        schedule(
+          item.owner,
+          item.taskId,
+          current,
+          current.revision + 1,
+          'Scheduled check. Review previous findings and report only material changes or a need for input.',
+          '',
+          scheduledFor,
+          item.triggerId,
+          priority,
+        );
+      }
     });
   }
 }
@@ -317,8 +541,10 @@ function detail(owner: number, id: string): AgentDetail {
   // Progress and delivery already have task-local summaries. Questions are posted to the main conversation.
   const questions = personalAgentDb.listTaskQuestions(owner, id);
   const files = personalAgentDb.listTaskOutputFiles(id);
+  const triggers = personalAgentDb.listTaskTriggers(id);
   return {
     files,
+    triggers,
     conversationEvent,
     task: item,
     messages: personalAgentDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200),
@@ -350,14 +576,19 @@ export const agentService = {
   },
   saveSettings(owner: number, input: Record<string, unknown>, parsedExecution?: AgentExecution) {
     const previous = settings(owner);
-    const value = {
+    const governance = parseGovernance(input, previous);
+    const persisted = {
       ...(parsedExecution ?? parseExecution(input, previous)),
       instructions: bounded(input.instructions ?? previous.instructions, 'instructions', 8000, true),
       profile: bounded(input.profile ?? previous.profile, 'profile', 8000, true),
       memory: bounded(input.memory ?? previous.memory, 'memory', 16000, true),
     };
-    personalAgentDb.saveSettingsJson(owner, JSON.stringify(value));
-    return value;
+    runCommittedTransaction(() => {
+      personalAgentDb.saveSettingsJson(owner, JSON.stringify(persisted));
+      personalAgentDb.saveGovernance(owner, governance);
+      afterCommit(() => wakeAgentWorker());
+    });
+    return { ...persisted, ...governance };
   },
   create(owner: number, selection: AgentExecution, args: Record<string, unknown>, createdByRunId?: string | null) {
     return runCommittedTransaction(() => {
@@ -366,6 +597,8 @@ export const agentService = {
       const requirement = bounded(args.requirement, 'requirement');
       const criteria = bounded(args.criteria, 'criteria', 8000);
       if (typeof args.requiresApproval !== 'boolean') invalid('requiresApproval');
+      const hasSchedule = args.cron !== undefined || args.runAt !== undefined;
+      const isOneShotReminder = args.runAt !== undefined && args.cron === undefined;
       personalAgentDb.insertTask({
         id,
         owner,
@@ -374,6 +607,7 @@ export const agentService = {
         criteria,
         approval: Number(args.requiresApproval),
         model: selection.model,
+        status: isOneShotReminder ? 'running' : 'queued',
         updated: Date.now(),
         provider: selection.provider,
         effort: selection.effort,
@@ -381,10 +615,27 @@ export const agentService = {
         cwd: bounded(args.cwd, 'cwd', 4096, true),
         createdByRunId: createdByRunId ?? null,
       });
-      if (args.cron !== undefined) setTracking(owner, id, args.cron, args.timezone);
+      if (hasSchedule) {
+        setScheduleTrigger(owner, id, { cron: args.cron, runAt: args.runAt, timezone: args.timezone });
+      }
+      if (args.deadline !== undefined && args.deadline !== '') {
+        setDeadlineTrigger(owner, id, args.deadline, args.timezone);
+      }
       personalAgentDb.insertMessage(owner, '', 'assistant', '', id);
       personalAgentDb.insertMessage(owner, id, 'user', requirement);
-      schedule(owner, id, selection, 1, requirement);
+      if (!isOneShotReminder) {
+        schedule(
+          owner,
+          id,
+          selection,
+          1,
+          requirement,
+          '',
+          undefined,
+          null,
+          args.deadline ? PRIORITY_DEADLINE_OR_ONCE : PRIORITY_USER,
+        );
+      }
       notifyTasksChanged(owner);
       afterCommit(() => wakeAgentWorker());
       return task(owner, id);
@@ -438,8 +689,14 @@ export const agentService = {
       if (item.deletion || item.status === 'stopping') invalid('waitStop', 409);
       const action = input.action;
       if (action === 'reschedule') {
-        if (!item.trackingCron || ['completed', 'stopped'].includes(item.status)) invalid('actionUnavailable', 409);
-        setTracking(owner, id, input.cron, input.timezone);
+        const hasUpdate = input.cron !== undefined || input.runAt !== undefined || input.deadline !== undefined;
+        if (!hasUpdate || ['completed', 'stopped'].includes(item.status)) invalid('actionUnavailable', 409);
+        if (input.cron !== undefined || input.runAt !== undefined) {
+          setScheduleTrigger(owner, id, { cron: input.cron, runAt: input.runAt, timezone: input.timezone });
+        }
+        if (input.deadline !== undefined) {
+          setDeadlineTrigger(owner, id, input.deadline, input.timezone);
+        }
         personalAgentDb.bumpTaskRevision(id, Date.now());
         notifyTasksChanged(owner);
         afterCommit(() => wakeAgentWorker());
@@ -464,7 +721,8 @@ export const agentService = {
         status = active ? 'running' : pending ? 'queued' : item.question ? 'waiting' : 'completed';
         if (status === 'completed') {
           const last = personalAgentDb.getLatestTaskRunStateAndProtocol(id);
-          if (last?.state === 'succeeded' && last.protocol === 'tools') status = 'running';
+          if (item.nextCheck) status = 'running';
+          else if (last?.state === 'succeeded' && last.protocol === 'tools') status = 'running';
           else if (last && last.state !== 'succeeded') status = last.state === 'interrupted' ? 'interrupted' : 'failed';
         }
       } else if ((action === 'stop' || action === 'end') && item.status !== 'completed') {

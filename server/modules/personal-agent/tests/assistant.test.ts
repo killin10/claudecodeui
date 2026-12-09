@@ -766,3 +766,144 @@ test('artifact paths are omitted while a workspace move is active and restored o
   assert.equal(taskEvents(owner, 0).find((event) => event.task === item.id)?.artifacts[0]?.path, expectedPath);
   assert.equal(await fs.readFile(expectedPath, 'utf8'), 'created during move');
 });
+
+test('one-shot runAt reminder waits until due, supports reschedule/pause/resume, and fires once at high priority', async () => {
+  const { queueDueChecks } = await import('../agent.service.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('p0-once-owner','unused')").run().lastInsertRowid);
+  const runAt = new Date(Date.now() + 3600_000).toISOString();
+  const item = agentService.create(owner, execution('once-model'), {
+    title: 'One-shot reminder',
+    requirement: 'Remind me to send invoice',
+    criteria: 'Deliver reminder',
+    requiresApproval: false,
+    runAt,
+    timezone: 'Asia/Shanghai',
+  });
+  assert.equal(item.status, 'running');
+  assert.equal(item.nextCheck, Date.parse(runAt));
+  assert.equal(agentService.detail(owner, item.id).runs.length, 0);
+  assert.equal(agentService.detail(owner, item.id).triggers?.[0]?.kind, 'once');
+
+  const later = new Date(Date.now() + 7200_000).toISOString();
+  const rescheduled = agentService.change(owner, item.id, {
+    action: 'reschedule',
+    revision: item.revision,
+    runAt: later,
+    timezone: 'Asia/Shanghai',
+  });
+  assert.equal(rescheduled.nextCheck, Date.parse(later));
+
+  const paused = agentService.change(owner, item.id, { action: 'pause', revision: rescheduled.revision });
+  assert.equal(paused.status, 'paused');
+  const resumed = agentService.change(owner, item.id, { action: 'resume', revision: paused.revision });
+  assert.equal(resumed.status, 'running');
+
+  queueDueChecks(new Date(Date.parse(later) - 1000));
+  assert.equal(agentService.detail(owner, item.id).runs.length, 0);
+
+  queueDueChecks(new Date(Date.parse(later) + 1000));
+  queueDueChecks(new Date(Date.parse(later) + 5000));
+  const detail = agentService.detail(owner, item.id);
+  assert.equal(detail.runs.length, 1);
+  assert.equal(detail.runs[0].scheduledFor, later);
+  assert.equal(detail.task.nextCheck, 0);
+  assert.equal(detail.triggers?.[0]?.enabled, false);
+  const priorityRow = db.prepare('SELECT priority FROM agent_runs WHERE id = ?').get(detail.runs[0].id) as { priority: number };
+  assert.equal(priorityRow.priority, 80);
+});
+
+test('deadline escalates locally to inbox without model run when owner is paused or over daily budget, and empty heartbeat spends zero runs', async () => {
+  const { queueDueChecks } = await import('../agent.service.js');
+  const { personalAgentDb } = await import('@/modules/database/index.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('p0-deadline-owner','unused')").run().lastInsertRowid);
+  const deadline = new Date(Date.now() + 3600_000).toISOString();
+  const item = agentService.create(owner, execution('deadline-model'), {
+    title: 'Submit tax form',
+    requirement: 'Prepare tax form',
+    criteria: 'Deliver draft',
+    requiresApproval: false,
+    deadline,
+  });
+  db.prepare("UPDATE agent_runs SET state='succeeded', started_at=? WHERE task_id=?").run(new Date().toISOString(), item.id);
+  db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(item.id);
+  assert.equal(agentService.task(owner, item.id).deadline, Date.parse(deadline));
+
+  // Exhaust daily budget before deadline fires.
+  agentService.saveSettings(owner, { dailyRunLimit: 1 });
+  queueDueChecks(new Date(Date.parse(deadline) + 1000));
+
+  // Escalated to pending question interaction without creating a 2nd run.
+  const detail = agentService.detail(owner, item.id);
+  assert.equal(detail.runs.length, 1);
+  assert.match(detail.task.question, /Deadline reached/);
+  assert.ok(detail.task.questionId);
+  assert.equal(detail.task.deadline, 0);
+
+  // Empty heartbeat on a clean owner advances with last_succeeded_at and 0 runs.
+  const hbOwner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('p0-hb-owner','unused')").run().lastInsertRowid);
+  const hbDue = Date.now() - 1000;
+  personalAgentDb.upsertTaskTrigger({
+    id: 'hb-trig-1',
+    owner: hbOwner,
+    taskId: null,
+    kind: 'heartbeat',
+    cron: '*/30 * * * *',
+    timezone: 'UTC',
+    nextFireAt: hbDue,
+  });
+  queueDueChecks(new Date());
+  const hbRow = db
+    .prepare('SELECT next_fire_at, last_fired_at, last_succeeded_at FROM agent_triggers WHERE id = ?')
+    .get('hb-trig-1') as { next_fire_at: number; last_fired_at: number | null; last_succeeded_at: number | null };
+  assert.ok(hbRow.next_fire_at > hbDue);
+  assert.ok(hbRow.last_fired_at && hbRow.last_succeeded_at);
+  const hbRuns = db.prepare('SELECT COUNT(*) AS c FROM agent_runs WHERE owner = ?').get(hbOwner) as { c: number };
+  assert.equal(hbRuns.c, 0);
+});
+
+test('scheduler enforces priority order, global pause, daily run limit, and per-owner concurrency', async () => {
+  const { personalAgentDb } = await import('@/modules/database/index.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('p0-gov-owner','unused')").run().lastInsertRowid);
+
+  // Create a low-priority cron run first, then a high-priority user task second.
+  const lowTask = agentService.create(owner, execution('gov-model'), {
+    title: 'Low task',
+    requirement: 'Check',
+    criteria: 'Done',
+    requiresApproval: false,
+  });
+  db.prepare('UPDATE agent_runs SET priority = 50 WHERE task_id = ?').run(lowTask.id);
+
+  const highTask = agentService.create(owner, execution('gov-model'), {
+    title: 'High task',
+    requirement: 'Urgent',
+    criteria: 'Done',
+    requiresApproval: false,
+  });
+  // High task has priority 100 by default.
+  const ordered = personalAgentDb.listEligibleRuns().filter((r) => r.owner === owner);
+  assert.deepEqual(ordered.map((r) => r.task), [highTask.id, lowTask.id]);
+
+  // Global pause blocks queued task runs.
+  agentService.saveSettings(owner, { paused: true });
+  assert.equal(personalAgentDb.listEligibleRuns().filter((r) => r.owner === owner && r.task).length, 0);
+  assert.equal(agentService.settings(owner).paused, true);
+
+  // Unpause with maxConcurrentRuns = 1: once one task run is active, no second task run is eligible.
+  agentService.saveSettings(owner, { paused: false, maxConcurrentRuns: 1 });
+  db.prepare("UPDATE agent_runs SET state = 'active', started_at = ? WHERE task_id = ?").run(new Date().toISOString(), highTask.id);
+  const whileOneActive = personalAgentDb.listEligibleRuns().filter((r) => r.owner === owner && r.state === 'queued');
+  assert.equal(whileOneActive.length, 0);
+
+  // Raise maxConcurrentRuns to 2 -> lowTask becomes eligible.
+  agentService.saveSettings(owner, { maxConcurrentRuns: 2 });
+  const whileTwoAllowed = personalAgentDb.listEligibleRuns().filter((r) => r.owner === owner && r.state === 'queued');
+  assert.deepEqual(whileTwoAllowed.map((r) => r.task), [lowTask.id]);
+
+  // Set dailyRunLimit = 1 (highTask already started today) -> lowTask is blocked by budget.
+  agentService.saveSettings(owner, { dailyRunLimit: 1 });
+  assert.equal(personalAgentDb.listEligibleRuns().filter((r) => r.owner === owner && r.state === 'queued').length, 0);
+});

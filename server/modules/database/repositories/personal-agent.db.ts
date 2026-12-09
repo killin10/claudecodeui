@@ -86,6 +86,7 @@ const AGENT_RUNS_TABLE_COLUMNS_SQL = `
   owner INTEGER NOT NULL REFERENCES users(id),
   task_id TEXT REFERENCES agent_tasks(id),
   kind TEXT NOT NULL DEFAULT 'task' CHECK (kind IN ('main', 'task', 'heartbeat')),
+  priority INTEGER NOT NULL DEFAULT 50,
   revision INTEGER NOT NULL,
   agent_session_id TEXT NOT NULL REFERENCES agent_sessions(id),
   trigger_id TEXT REFERENCES agent_triggers(id) ON DELETE SET NULL,
@@ -167,7 +168,10 @@ CREATE TABLE IF NOT EXISTS agent_assistants (
   revision INTEGER NOT NULL DEFAULT 1,
   saved INTEGER NOT NULL DEFAULT 0,
   identity TEXT NOT NULL,
-  settings TEXT
+  settings TEXT,
+  paused INTEGER NOT NULL DEFAULT 0,
+  daily_run_limit INTEGER NOT NULL DEFAULT 0,
+  max_concurrent_runs INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS agent_tasks (${AGENT_TASKS_TABLE_COLUMNS_SQL});
 CREATE INDEX IF NOT EXISTS agent_task_list ON agent_tasks(owner,updated DESC);
@@ -311,7 +315,7 @@ function migrateLegacyBindingsAndRuns(db: Database): void {
     db.exec(`CREATE TABLE agent_runs__new (${AGENT_RUNS_TABLE_COLUMNS_SQL})`);
     db.exec(`
       INSERT INTO agent_runs__new (
-        id, seq, owner, task_id, kind, revision, agent_session_id, trigger_id, state, session_id, submission_id,
+        id, seq, owner, task_id, kind, priority, revision, agent_session_id, trigger_id, state, session_id, submission_id,
         provider, model, permission_mode, effort, input, error, capability, reported,
         end_requested, reporting_mode, scheduled_for,
         tokens_used, cost_usd, created_at, started_at, finished_at
@@ -322,6 +326,7 @@ function migrateLegacyBindingsAndRuns(db: Database): void {
         r.owner,
         CASE WHEN r.task <> '' AND EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = r.task) THEN r.task ELSE NULL END,
         CASE WHEN r.task = '' THEN 'main' ELSE 'task' END,
+        CASE WHEN r.task = '' THEN 100 ELSE 50 END,
         r.revision,
         r.binding,
         NULL,
@@ -520,7 +525,22 @@ function hasLegacyTaskEmbeddedColumns(db: Database): boolean {
 }
 
 function migrateLegacyTriggersAndInteractions(db: Database): void {
+  const assistantCols = getColumnNames(db, 'agent_assistants');
+  if (!assistantCols.includes('paused')) {
+    db.exec('ALTER TABLE agent_assistants ADD COLUMN paused INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!assistantCols.includes('daily_run_limit')) {
+    db.exec('ALTER TABLE agent_assistants ADD COLUMN daily_run_limit INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!assistantCols.includes('max_concurrent_runs')) {
+    db.exec('ALTER TABLE agent_assistants ADD COLUMN max_concurrent_runs INTEGER NOT NULL DEFAULT 1');
+  }
+
   const runCols = getColumnNames(db, 'agent_runs');
+  if (!runCols.includes('priority')) {
+    db.exec('ALTER TABLE agent_runs ADD COLUMN priority INTEGER NOT NULL DEFAULT 50');
+    db.exec("UPDATE agent_runs SET priority = 100 WHERE kind = 'main'");
+  }
   if (!runCols.includes('trigger_id')) {
     db.exec('ALTER TABLE agent_runs ADD COLUMN trigger_id TEXT REFERENCES agent_triggers(id) ON DELETE SET NULL');
   }
@@ -708,7 +728,13 @@ export function initializePersonalAgent(db: Database) {
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_sessions_current_main ON agent_sessions(owner) WHERE task_id IS NULL AND is_current = 1');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_sessions_current_task ON agent_sessions(owner, task_id) WHERE task_id IS NOT NULL AND is_current = 1');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_sessions_owner_task_gen ON agent_sessions(owner, task_id, generation DESC)');
-      db.exec('CREATE INDEX IF NOT EXISTS agent_work ON agent_runs(state, seq)');
+      const existingWorkIndex = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'agent_work'")
+        .get() as { sql: string | null } | undefined;
+      if (existingWorkIndex?.sql && !existingWorkIndex.sql.includes('priority')) {
+        db.exec('DROP INDEX IF EXISTS agent_work');
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS agent_work ON agent_runs(state, priority DESC, seq ASC)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_task ON agent_runs(task_id, seq DESC)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_agent_session ON agent_runs(agent_session_id)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_agent_runs_trigger ON agent_runs(trigger_id) WHERE trigger_id IS NOT NULL');

@@ -2,8 +2,29 @@
 export const assistantProviders = { opencode: 'OpenCode', codex: 'Codex' } as const;
 export type AgentExecution = { provider: keyof typeof assistantProviders; model: string; effort: string; permissionMode: string };
 
+export type AgentTriggerKind = 'cron' | 'once' | 'deadline' | 'file_watch' | 'heartbeat';
+
+export type AgentTriggerSummary = {
+  id: string;
+  kind: AgentTriggerKind;
+  cron: string | null;
+  timezone: string;
+  enabled: boolean;
+  nextFireAt: number;
+  lastFiredAt: number | null;
+  lastSucceededAt: number | null;
+  lastError: string | null;
+};
+
 /** Local assistant state returned to the authenticated workspace. */
-export type AgentSettings = AgentExecution & { instructions: string; profile: string; memory: string };
+export type AgentSettings = AgentExecution & {
+  instructions: string;
+  profile: string;
+  memory: string;
+  paused?: boolean;
+  dailyRunLimit?: number;
+  maxConcurrentRuns?: number;
+};
 export type AgentStatus =
   | 'queued'
   | 'running'
@@ -18,6 +39,7 @@ export type AgentTask = AgentExecution & {
   trackingCron?: string;
   trackingZone?: string;
   nextCheck?: number;
+  deadline?: number;
   questionEvent?: number | null;
   latestArtifact?: string | null;
   latestFile?: string | null;
@@ -57,6 +79,7 @@ export type AgentRun = AgentExecution & {
 export type AgentOutputFile = { path: string; change: 'created' | 'modified' };
 export type AgentDetail = {
   files?: AgentOutputFile[];
+  triggers?: AgentTriggerSummary[];
   conversationEvent?: number;
   questions?: AgentMessage[];
   task: AgentTask;

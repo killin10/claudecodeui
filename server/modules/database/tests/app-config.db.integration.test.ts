@@ -909,6 +909,18 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
       .get() as { enabled: number; next_fire_at: number };
     assert.deepEqual(disabledTrigger, { enabled: 0, next_fire_at: 0 });
 
+    // Governance columns on agent_assistants and priority column + index on agent_runs exist.
+    const assistantCols = (db.pragma('table_info(agent_assistants)') as Array<{ name: string }>).map((c) => c.name);
+    assert.ok(assistantCols.includes('paused'));
+    assert.ok(assistantCols.includes('daily_run_limit'));
+    assert.ok(assistantCols.includes('max_concurrent_runs'));
+    const runCols = (db.pragma('table_info(agent_runs)') as Array<{ name: string }>).map((c) => c.name);
+    assert.ok(runCols.includes('priority'));
+    const workIdx = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'agent_work'")
+      .get() as { sql: string };
+    assert.match(workIdx.sql, /priority DESC/);
+
     assert.deepEqual(db.pragma('foreign_key_check'), []);
   });
 });

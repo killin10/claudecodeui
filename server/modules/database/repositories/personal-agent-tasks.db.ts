@@ -8,6 +8,8 @@ import type {
   AgentStatus,
   AgentTask,
   AgentTaskEvent,
+  AgentTriggerKind,
+  AgentTriggerSummary,
 } from '@/shared/index.js';
 
 /** Raw task event row before service-layer attachment of artifact paths and output files. */
@@ -51,14 +53,17 @@ const AGENT_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.crit
   ), '') AS trackingCron,
   COALESCE((
     SELECT tr.timezone FROM agent_triggers tr
-    WHERE tr.task_id = t.id AND tr.kind = 'cron' AND tr.enabled = 1
-    ORDER BY tr.rowid DESC LIMIT 1
+    WHERE tr.task_id = t.id AND tr.kind IN ('cron', 'once') AND tr.enabled = 1
+    ORDER BY (tr.kind = 'cron') DESC, tr.rowid DESC LIMIT 1
   ), '') AS trackingZone,
   COALESCE((
-    SELECT tr.next_fire_at FROM agent_triggers tr
-    WHERE tr.task_id = t.id AND tr.kind = 'cron' AND tr.enabled = 1
-    ORDER BY tr.rowid DESC LIMIT 1
+    SELECT MIN(tr.next_fire_at) FROM agent_triggers tr
+    WHERE tr.task_id = t.id AND tr.kind IN ('cron', 'once') AND tr.enabled = 1 AND tr.next_fire_at > 0
   ), 0) AS nextCheck,
+  COALESCE((
+    SELECT MIN(tr.next_fire_at) FROM agent_triggers tr
+    WHERE tr.task_id = t.id AND tr.kind = 'deadline' AND tr.enabled = 1 AND tr.next_fire_at > 0
+  ), 0) AS deadline,
   COALESCE((
     SELECT i.prompt FROM agent_interactions i
     WHERE i.task_id = t.id AND i.status = 'pending'
@@ -110,11 +115,12 @@ export const personalAgentTasksDb = {
     effort: string;
     permissionMode: string;
     cwd: string;
+    status?: AgentStatus;
     createdByRunId?: string | null;
   }) {
     getConnection()
       .prepare(
-        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,provider,effort,permission_mode,cwd,created_by_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.id,
@@ -124,6 +130,7 @@ export const personalAgentTasksDb = {
         input.criteria,
         input.approval,
         input.model,
+        input.status ?? 'queued',
         input.updated,
         input.provider,
         input.effort,
@@ -150,92 +157,238 @@ export const personalAgentTasksDb = {
 
   //----------------- TRIGGERS ------------
 
-  upsertTaskCronTrigger(
-    owner: number,
-    taskId: string,
-    newTriggerId: string,
-    cron: string,
-    timezone: string,
-    nextFireAt: number,
-  ): string {
+  upsertTaskTrigger(input: {
+    id: string;
+    owner: number;
+    taskId: string | null;
+    kind: AgentTriggerKind;
+    cron: string | null;
+    timezone: string;
+    nextFireAt: number;
+    specJson?: string;
+  }): string {
     const db = getConnection();
     const existing = db
       .prepare(
         `SELECT id FROM agent_triggers
-         WHERE owner = ? AND task_id = ? AND kind = 'cron' AND enabled = 1
+         WHERE owner = ? AND task_id IS ? AND kind = ? AND enabled = 1
          ORDER BY rowid DESC LIMIT 1`,
       )
-      .get(owner, taskId) as { id: string } | undefined;
+      .get(input.owner, input.taskId, input.kind) as { id: string } | undefined;
     if (existing) {
       db.prepare(
         `UPDATE agent_triggers
-         SET cron = ?, timezone = ?, next_fire_at = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         SET cron = ?, timezone = ?, next_fire_at = ?, spec_json = COALESCE(?, spec_json),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?`,
-      ).run(cron, timezone, nextFireAt, existing.id);
+      ).run(input.cron, input.timezone, input.nextFireAt, input.specJson ?? null, existing.id);
       return existing.id;
     }
     db.prepare(
-      `INSERT INTO agent_triggers (id, owner, task_id, kind, cron, timezone, enabled, next_fire_at)
-       VALUES (?, ?, ?, 'cron', ?, ?, 1, ?)`,
-    ).run(newTriggerId, owner, taskId, cron, timezone, nextFireAt);
-    return newTriggerId;
+      `INSERT INTO agent_triggers (id, owner, task_id, kind, cron, timezone, spec_json, enabled, next_fire_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+    ).run(
+      input.id,
+      input.owner,
+      input.taskId,
+      input.kind,
+      input.cron,
+      input.timezone,
+      input.specJson ?? '{}',
+      input.nextFireAt,
+    );
+    return input.id;
   },
 
-  listDueCheckTasks(
-    nowMs: number,
-  ): Array<{ triggerId: string; id: string; owner: number; cron: string; timezone: string; nextFireAt: number }> {
+  disableTaskTriggersByKind(owner: number, taskId: string, kinds: AgentTriggerKind[]) {
+    if (!kinds.length) return;
+    const placeholders = kinds.map(() => '?').join(',');
+    getConnection()
+      .prepare(
+        `UPDATE agent_triggers
+         SET enabled = 0, next_fire_at = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE owner = ? AND task_id = ? AND kind IN (${placeholders}) AND enabled = 1`,
+      )
+      .run(owner, taskId, ...kinds);
+  },
+
+  listTaskTriggers(taskId: string): AgentTriggerSummary[] {
+    const rows = getConnection()
+      .prepare(
+        `SELECT id, kind, cron, timezone, enabled, next_fire_at, last_fired_at, last_succeeded_at, last_error
+         FROM agent_triggers
+         WHERE task_id = ?
+         ORDER BY enabled DESC, next_fire_at ASC, rowid DESC`,
+      )
+      .all(taskId) as Array<{
+      id: string;
+      kind: AgentTriggerKind;
+      cron: string | null;
+      timezone: string;
+      enabled: number;
+      next_fire_at: number;
+      last_fired_at: number | null;
+      last_succeeded_at: number | null;
+      last_error: string | null;
+    }>;
+    return rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      cron: row.cron,
+      timezone: row.timezone,
+      enabled: Boolean(row.enabled),
+      nextFireAt: row.next_fire_at,
+      lastFiredAt: row.last_fired_at,
+      lastSucceededAt: row.last_succeeded_at,
+      lastError: row.last_error,
+    }));
+  },
+
+  listDueTriggers(nowMs: number): Array<{
+    triggerId: string;
+    taskId: string | null;
+    owner: number;
+    kind: AgentTriggerKind;
+    cron: string | null;
+    timezone: string;
+    nextFireAt: number;
+    ownerPaused: number;
+    dailyRunLimit: number;
+    taskStatus: AgentStatus | null;
+    taskTitle: string | null;
+  }> {
     return getConnection()
       .prepare(
-        `SELECT tr.id AS triggerId, tr.task_id AS id, tr.owner, tr.cron, tr.timezone, tr.next_fire_at AS nextFireAt
+        `SELECT
+           tr.id AS triggerId,
+           tr.task_id AS taskId,
+           tr.owner,
+           tr.kind,
+           tr.cron,
+           tr.timezone,
+           tr.next_fire_at AS nextFireAt,
+           COALESCE(a.paused, 0) AS ownerPaused,
+           COALESCE(a.daily_run_limit, 0) AS dailyRunLimit,
+           t.status AS taskStatus,
+           t.title AS taskTitle
          FROM agent_triggers tr
-         JOIN agent_tasks t ON t.id = tr.task_id
+         LEFT JOIN agent_tasks t ON t.id = tr.task_id
+         LEFT JOIN agent_assistants a ON a.owner = tr.owner
          WHERE tr.enabled = 1
-           AND tr.kind = 'cron'
-           AND tr.cron IS NOT NULL
            AND tr.next_fire_at > 0
            AND tr.next_fire_at <= ?
-           AND t.status = 'running'
-           AND t.deletion = 0
-           AND NOT EXISTS (
-             SELECT 1 FROM agent_interactions i WHERE i.task_id = t.id AND i.status = 'pending'
+           AND (
+             (tr.kind = 'heartbeat' AND COALESCE(a.paused, 0) = 0)
+             OR (
+               t.id IS NOT NULL
+               AND t.deletion = 0
+               AND (
+                 (tr.kind IN ('cron', 'once')
+                   AND COALESCE(a.paused, 0) = 0
+                   AND t.status = 'running'
+                   AND NOT EXISTS (SELECT 1 FROM agent_interactions i WHERE i.task_id = t.id AND i.status = 'pending')
+                   AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.task_id = t.id AND r.state IN ('queued', 'active')))
+                 OR (tr.kind = 'deadline' AND t.status NOT IN ('completed', 'stopped', 'stopping'))
+               )
+             )
            )
-           AND NOT EXISTS (
-             SELECT 1 FROM agent_runs r WHERE r.task_id = t.id AND r.state IN ('queued', 'active')
-           )
-         ORDER BY tr.next_fire_at
+         ORDER BY
+           CASE tr.kind
+             WHEN 'deadline' THEN 1
+             WHEN 'once' THEN 2
+             WHEN 'cron' THEN 3
+             WHEN 'heartbeat' THEN 4
+             ELSE 5
+           END ASC,
+           tr.next_fire_at ASC
          LIMIT 64`,
       )
       .all(nowMs) as Array<{
       triggerId: string;
-      id: string;
+      taskId: string | null;
       owner: number;
-      cron: string;
+      kind: AgentTriggerKind;
+      cron: string | null;
       timezone: string;
       nextFireAt: number;
+      ownerPaused: number;
+      dailyRunLimit: number;
+      taskStatus: AgentStatus | null;
+      taskTitle: string | null;
     }>;
   },
 
-  advanceTaskCheck(
-    triggerId: string,
-    taskId: string,
-    nextCheckMs: number,
-    nowMs: number,
-    expectedCheckMs: number,
-  ): boolean {
+  advanceTrigger(input: {
+    triggerId: string;
+    taskId: string | null;
+    nextFireAt: number;
+    nowMs: number;
+    expectedFireAt: number;
+    disable?: boolean;
+    markSucceeded?: boolean;
+  }): boolean {
     const db = getConnection();
+    const enabled = input.disable ? 0 : 1;
+    const nextFireAt = input.disable ? 0 : input.nextFireAt;
+    const succeededSql = input.markSucceeded ? ', last_succeeded_at = ?, last_error = NULL' : '';
+    const params: Array<number | string | null> = [nextFireAt, input.nowMs, enabled];
+    if (input.markSucceeded) params.push(input.nowMs);
+    params.push(input.triggerId, input.expectedFireAt);
     const advanced =
       db
         .prepare(
           `UPDATE agent_triggers
-           SET next_fire_at = ?, last_fired_at = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ? AND task_id = ? AND enabled = 1 AND next_fire_at = ?
-             AND EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = ? AND t.status = 'running' AND t.deletion = 0)`,
+           SET next_fire_at = ?, last_fired_at = ?, enabled = ?${succeededSql},
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ? AND enabled = 1 AND next_fire_at = ?`,
         )
-        .run(nextCheckMs, nowMs, triggerId, taskId, expectedCheckMs, taskId).changes > 0;
-    if (advanced) {
-      db.prepare('UPDATE agent_tasks SET revision = revision + 1, updated = ? WHERE id = ?').run(nowMs, taskId);
+        .run(...params).changes > 0;
+    if (advanced && input.taskId) {
+      db.prepare('UPDATE agent_tasks SET revision = revision + 1, updated = ? WHERE id = ?').run(
+        input.nowMs,
+        input.taskId,
+      );
     }
     return advanced;
+  },
+
+  hasOwnerAttentionItems(owner: number, nowMs: number): boolean {
+    return Boolean(
+      getConnection()
+        .prepare(
+          `SELECT 1 WHERE
+            EXISTS (
+              SELECT 1 FROM agent_interactions i
+              JOIN agent_tasks t ON t.id = i.task_id
+              WHERE i.owner = ? AND i.status = 'pending' AND t.deletion = 0
+                AND t.status NOT IN ('completed', 'stopped', 'stopping')
+            )
+            OR EXISTS (
+              SELECT 1 FROM agent_tasks t
+              WHERE t.owner = ? AND t.deletion = 0 AND t.status IN ('failed', 'interrupted')
+            )
+            OR EXISTS (
+              SELECT 1 FROM agent_triggers tr
+              JOIN agent_tasks t ON t.id = tr.task_id
+              WHERE tr.owner = ? AND tr.kind = 'deadline' AND tr.enabled = 1
+                AND tr.next_fire_at > 0 AND tr.next_fire_at <= ?
+                AND t.deletion = 0 AND t.status NOT IN ('completed', 'stopped', 'stopping')
+            )`,
+        )
+        .get(owner, owner, owner, nowMs),
+    );
+  },
+
+  countTaskRunsSince(owner: number, sinceIso: string): number {
+    const row = getConnection()
+      .prepare(
+        `SELECT COUNT(*) AS count
+         FROM agent_runs
+         WHERE owner = ? AND task_id IS NOT NULL AND state <> 'cancelled'
+           AND COALESCE(started_at, created_at) >= ?`,
+      )
+      .get(owner, sinceIso) as { count: number };
+    return row.count;
   },
 
   findNextDueCheckTime(): number | null {
@@ -243,13 +396,20 @@ export const personalAgentTasksDb = {
       .prepare(
         `SELECT MIN(tr.next_fire_at) AS nextCheck
          FROM agent_triggers tr
-         JOIN agent_tasks t ON t.id = tr.task_id
+         LEFT JOIN agent_tasks t ON t.id = tr.task_id
+         LEFT JOIN agent_assistants a ON a.owner = tr.owner
          WHERE tr.enabled = 1
            AND tr.next_fire_at > 0
-           AND t.status = 'running'
-           AND t.deletion = 0
-           AND NOT EXISTS (
-             SELECT 1 FROM agent_interactions i WHERE i.task_id = t.id AND i.status = 'pending'
+           AND (
+             (tr.kind = 'heartbeat' AND COALESCE(a.paused, 0) = 0)
+             OR (
+               t.id IS NOT NULL AND t.deletion = 0
+               AND (
+                 (tr.kind IN ('cron', 'once') AND COALESCE(a.paused, 0) = 0 AND t.status = 'running'
+                   AND NOT EXISTS (SELECT 1 FROM agent_interactions i WHERE i.task_id = t.id AND i.status = 'pending'))
+                 OR (tr.kind = 'deadline' AND t.status NOT IN ('completed', 'stopped', 'stopping'))
+               )
+             )
            )`,
       )
       .get() as { nextCheck: number | null } | undefined;

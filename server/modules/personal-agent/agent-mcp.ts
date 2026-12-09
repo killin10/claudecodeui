@@ -27,8 +27,10 @@ const tools = [
     'create_task',
     'Schedule independent work. Include the full requirements, source material and approval conditions.',
     {
-      cron: { type:'string', description:'For ongoing monitoring, the five-field numeric cron schedule for checks.' },
-      timezone: { type:'string', description:'IANA timezone for cron.' },
+      cron: { type: 'string', description: 'For ongoing monitoring, the five-field numeric cron schedule for checks. Mutually exclusive with runAt.' },
+      runAt: { type: 'string', description: 'For a one-time reminder or deferred action, an ISO-8601 timestamp with explicit timezone offset (e.g. 2026-12-10T09:00:00+08:00). Mutually exclusive with cron.' },
+      deadline: { type: 'string', description: 'Optional ISO-8601 deadline with explicit timezone offset; escalates automatically if unfinished.' },
+      timezone: { type: 'string', description: 'IANA timezone for cron, runAt, or deadline (defaults to UTC).' },
       title: text,
       requirement: text,
       criteria: text,
@@ -53,10 +55,10 @@ const tools = [
     { query: text, status: text, since: text, until: text },
     [],
   ),
-  tool('manage_task', 'Change the cadence of an existing monitored task or pause, resume or cancel it at the user’s request.', {
-    taskId: text, revision: {type:'integer'}, action: {type:'string',enum:['reschedule','pause','resume','stop']},
-    cron: text, timezone: text,
-  }, ['taskId','revision','action']),
+  tool('manage_task', 'Change the schedule/deadline of an existing task or pause, resume or cancel it at the user’s request.', {
+    taskId: text, revision: { type: 'integer' }, action: { type: 'string', enum: ['reschedule', 'pause', 'resume', 'stop'] },
+    cron: text, runAt: text, deadline: text, timezone: text,
+  }, ['taskId', 'revision', 'action']),
   tool('delete_task', 'Stop and remove the identified task only on explicit user request. Keep all files and artifacts. Returns a pending deletion receipt.', {
     taskId: text, revision: { type: 'integer' },
   }),

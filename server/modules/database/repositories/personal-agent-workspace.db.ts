@@ -48,6 +48,30 @@ export const personalAgentWorkspaceDb = {
       .run(owner, randomUUID(), settingsJson);
   },
 
+  getGovernance(owner: number): { paused: boolean; dailyRunLimit: number; maxConcurrentRuns: number } {
+    const row = getConnection()
+      .prepare('SELECT paused, daily_run_limit, max_concurrent_runs FROM agent_assistants WHERE owner = ?')
+      .get(owner) as { paused: number; daily_run_limit: number; max_concurrent_runs: number } | undefined;
+    return {
+      paused: Boolean(row?.paused),
+      dailyRunLimit: row?.daily_run_limit ?? 0,
+      maxConcurrentRuns: row?.max_concurrent_runs ?? 1,
+    };
+  },
+
+  saveGovernance(owner: number, input: { paused: boolean; dailyRunLimit: number; maxConcurrentRuns: number }) {
+    getConnection()
+      .prepare(
+        `INSERT INTO agent_assistants (owner, identity, paused, daily_run_limit, max_concurrent_runs)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(owner) DO UPDATE SET
+           paused = excluded.paused,
+           daily_run_limit = excluded.daily_run_limit,
+           max_concurrent_runs = excluded.max_concurrent_runs`,
+      )
+      .run(owner, randomUUID(), Number(input.paused), input.dailyRunLimit, input.maxConcurrentRuns);
+  },
+
   //----------------- WORKSPACES ------------
 
   ensureWorkspace(owner: number, identity: string): PersonalAgentWorkspaceRow {

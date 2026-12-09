@@ -31,6 +31,8 @@ export type {
   AgentStatus,
   AgentTask,
   AgentTaskEvent,
+  AgentTriggerKind,
+  AgentTriggerSummary,
   PersonalAgentWorkspaceRow,
   Schedule,
   ScheduleDefinition,

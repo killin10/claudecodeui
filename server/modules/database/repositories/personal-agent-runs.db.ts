@@ -230,17 +230,19 @@ export const personalAgentRunsDb = {
     permissionMode: string;
     triggerId?: string | null;
     scheduledFor?: string | null;
+    priority?: number;
   }) {
     const taskId = toNullableId(input.task);
     const kind = taskId ? 'task' : 'main';
+    const priority = input.priority ?? (taskId ? 50 : 100);
     getConnection()
       .prepare(
         `INSERT INTO agent_runs (
-           id, seq, owner, task_id, kind, revision, agent_session_id, trigger_id, provider, model,
+           id, seq, owner, task_id, kind, priority, revision, agent_session_id, trigger_id, provider, model,
            permission_mode, effort, input, scheduled_for, created_at
          ) VALUES (
            ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_runs),
-           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          )`,
       )
       .run(
@@ -248,6 +250,7 @@ export const personalAgentRunsDb = {
         input.owner,
         taskId,
         kind,
+        priority,
         input.revision,
         input.agentSessionId,
         toNullableId(input.triggerId),
@@ -279,11 +282,11 @@ export const personalAgentRunsDb = {
     getConnection()
       .prepare(
         `INSERT INTO agent_runs (
-           id, seq, owner, task_id, kind, revision, agent_session_id, state, session_id, submission_id,
+           id, seq, owner, task_id, kind, priority, revision, agent_session_id, state, session_id, submission_id,
            capability, provider, model, permission_mode, effort, input, created_at, started_at
          ) VALUES (
            ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_runs),
-           ?, NULL, 'main', ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           ?, NULL, 'main', 100, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          )`,
       )
       .run(
@@ -456,23 +459,45 @@ export const personalAgentRunsDb = {
       .get(sessionId, submissionId, owner) as AgentExecution | undefined;
   },
 
-  listEligibleRuns(): AgentRun[] {
+  listEligibleRuns(now = new Date()): AgentRun[] {
+    const dayStartIso = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
     const rows = getConnection()
       .prepare(
         `SELECT r.* FROM agent_runs r
          LEFT JOIN agent_tasks t ON t.id = r.task_id
+         LEFT JOIN agent_assistants a ON a.owner = r.owner
          WHERE (r.state = 'active' AND NOT EXISTS (
              SELECT 1 FROM sessions s WHERE s.session_id = r.session_id AND s.resume_after_restart = 1
            ))
-           OR (r.state = 'queued' AND (r.task_id IS NULL OR t.status IN ('queued', 'running'))
+           OR (r.state = 'queued'
+             AND (
+               r.task_id IS NULL
+               OR (
+                 t.status IN ('queued', 'running')
+                 AND t.deletion = 0
+                 AND COALESCE(a.paused, 0) = 0
+                 AND (
+                   SELECT COUNT(*) FROM agent_runs act
+                   WHERE act.owner = r.owner AND act.task_id IS NOT NULL AND act.state = 'active'
+                 ) < COALESCE(a.max_concurrent_runs, 1)
+                 AND (
+                   COALESCE(a.daily_run_limit, 0) = 0
+                   OR (
+                     SELECT COUNT(*) FROM agent_runs daily
+                     WHERE daily.owner = r.owner AND daily.task_id IS NOT NULL
+                       AND daily.state <> 'cancelled' AND daily.started_at >= ?
+                   ) < a.daily_run_limit
+                 )
+               )
+             )
              AND NOT EXISTS (
                SELECT 1 FROM agent_runs earlier
                WHERE earlier.owner = r.owner AND earlier.task_id IS r.task_id
                  AND earlier.seq < r.seq AND earlier.state IN ('active', 'queued')
              ))
-         ORDER BY r.seq ASC, r.created_at ASC`,
+         ORDER BY (r.state = 'active') DESC, r.priority DESC, r.seq ASC, r.created_at ASC`,
       )
-      .all() as AgentRunRow[];
+      .all(dayStartIso) as AgentRunRow[];
     return rows.map(decodeRun);
   },
 
@@ -501,16 +526,36 @@ export const personalAgentRunsDb = {
       .run(toNullableId(submissionId), runId);
   },
 
-  hasAnyOpenWork(): boolean {
+  hasAnyOpenWork(now = new Date()): boolean {
+    const dayStartIso = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
     return Boolean(
       getConnection()
         .prepare(
           `SELECT 1 WHERE
-            EXISTS (SELECT 1 FROM agent_runs WHERE state IN ('active', 'queued'))
+            EXISTS (SELECT 1 FROM agent_runs WHERE state = 'active')
+            OR EXISTS (
+              SELECT 1 FROM agent_runs r
+              LEFT JOIN agent_assistants a ON a.owner = r.owner
+              WHERE r.state = 'queued'
+                AND (
+                  r.task_id IS NULL
+                  OR (
+                    COALESCE(a.paused, 0) = 0
+                    AND (
+                      COALESCE(a.daily_run_limit, 0) = 0
+                      OR (
+                        SELECT COUNT(*) FROM agent_runs daily
+                        WHERE daily.owner = r.owner AND daily.task_id IS NOT NULL
+                          AND daily.state <> 'cancelled' AND daily.started_at >= ?
+                      ) < a.daily_run_limit
+                    )
+                  )
+                )
+            )
             OR EXISTS (SELECT 1 FROM agent_tasks WHERE deletion = 1)
             OR EXISTS (SELECT 1 FROM agent_assistants WHERE error = '' AND target <> '')`,
         )
-        .get(),
+        .get(dayStartIso),
     );
   },
 
