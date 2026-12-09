@@ -68,7 +68,7 @@ export const ToolErrorDisplay: React.FC<ToolErrorDisplayProps> = ({ content, lab
         >
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
         </svg>
-        <span className="flex-shrink-0 text-xs font-medium text-red-700 dark:text-red-300">{label}</span>
+        <span className="min-w-0 max-w-[65%] truncate text-left text-xs font-medium text-red-700 dark:text-red-300" title={label}>{label}</span>
         {!open && hasContent && (
           /* Not a <code>/<pre> tag: the global `.chat-message code` rule forces
              `white-space: pre-wrap !important`, which would defeat `truncate`. */
