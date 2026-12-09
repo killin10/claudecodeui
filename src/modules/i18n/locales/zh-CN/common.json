@@ -388,6 +388,7 @@
     "unknownProvider": "未知",
     "browseFolders": "浏览文件夹",
     "closeLoginModal": "关闭登录对话框",
+    "piLoginHint": "请在下方 Pi 终端中运行 /login 登录模型提供方，完成后输入 /quit 或按 Ctrl+C 退出。",
     "pluginLoadFailed": "插件加载失败：{{error}}"
   },
   "workflow": {

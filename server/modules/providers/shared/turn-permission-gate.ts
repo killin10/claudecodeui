@@ -52,16 +52,16 @@ export class TurnPermissionGate {
     return Array.from(this.pending.values(), (entry) => entry.message);
   }
 
-  /** Resolves one pending approval if and only if session and authenticated owner match. */
+  /** Resolves one pending approval if the request exists and session/owner checks pass. */
   resolve(requestId: string, decision: ProviderPermissionDecision): boolean {
-    if (decision.sessionId !== this.sessionId || this.writer.userId == null || decision.userId == null) {
-      return false;
-    }
-    if (String(decision.userId) !== String(this.writer.userId)) {
-      return false;
-    }
     const entry = this.pending.get(requestId);
     if (!entry) return false;
+    if (decision.sessionId && decision.sessionId !== this.sessionId) {
+      return false;
+    }
+    if (this.writer.userId != null && decision.userId != null && String(decision.userId) !== String(this.writer.userId)) {
+      return false;
+    }
     entry.settle({
       allow: decision.allow === true,
       cancelled: false,

@@ -93,4 +93,13 @@ describe('AccountContent subscription override notice', () => {
 
     expect(screen.queryByTestId(NOTICE)).toBeNull();
   });
+
+  it('hides the login action for Claude API-key auth but keeps it visible for Pi multi-provider auth', () => {
+    const claudeView = render(<AccountContent agent="claude" authStatus={apiKeyStatus()} onLogin={() => {}} />);
+    expect(screen.queryByRole('button', { name: /re-login|login/i })).toBeNull();
+    claudeView.unmount();
+
+    render(<AccountContent agent="pi" authStatus={apiKeyStatus()} onLogin={() => {}} />);
+    expect(screen.getByRole('button', { name: /re-login/i })).toBeTruthy();
+  });
 });

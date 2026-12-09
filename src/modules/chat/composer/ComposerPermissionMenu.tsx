@@ -168,7 +168,7 @@ function ComposerPermissionMenu({
                 key={mode}
                 icon={<ModeIcon className="h-4 w-4" />}
                 label={modeLabel(mode)}
-                description={provider === 'antigravity' || provider === 'opencode'
+                description={provider === 'antigravity' || provider === 'opencode' || provider === 'pi'
                   ? t(`settings:defaultChatMode.${provider}.${mode}`)
                   : t(`codex.descriptions.${mode}`, { defaultValue: '' }) || undefined}
                 isSelected={mode === permissionMode}

@@ -1,15 +1,18 @@
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
 import type { AnyRecord, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
-import { createNormalizedMessage, sliceTailPage } from '@/shared/utils.js';
+import { createCompactionMessage, createNormalizedMessage, sliceTailPage } from '@/shared/utils.js';
 
 import { resolvePiSessionFile } from './pi-environment.js';
+import { lookupPiModelContextWindow } from './pi-models.provider.js';
 import {
   extractPiActiveBranch,
-  parsePiSessionFile,
+  findPiTokenUsageInText,
+  parsePiSessionContent,
   type PiSessionEntry,
 } from './pi-session-file.js';
 import { buildPiToolResult, normalizePiToolStart } from './pi-tools.adapter.js';
@@ -94,14 +97,24 @@ export function projectPiBranchToMessages(
     }
 
     if (entry.type === 'compaction') {
-      const summary = typeof entry.summary === 'string' ? entry.summary.trim() : '';
-      messages.push(createNormalizedMessage({
+      const summary = typeof entry.summary === 'string' && entry.summary.trim() ? entry.summary.trim() : undefined;
+      const preTokens = typeof entry.tokensBefore === 'number' && Number.isFinite(entry.tokensBefore)
+        ? entry.tokensBefore
+        : undefined;
+      const postTokens = typeof entry.estimatedTokensAfter === 'number' && Number.isFinite(entry.estimatedTokensAfter)
+        ? entry.estimatedTokensAfter
+        : undefined;
+      messages.push(createCompactionMessage({
         provider: 'pi',
         sessionId,
         id: `pi-compaction:${entry.id}`,
         timestamp,
-        kind: 'status',
-        text: summary ? `Context compacted: ${summary.slice(0, 120)}` : 'Conversation context compacted.',
+        summary,
+        compact: {
+          phase: 'done',
+          ...(preTokens !== undefined ? { preTokens } : {}),
+          ...(postTokens !== undefined ? { postTokens } : {}),
+        },
       }));
       continue;
     }
@@ -289,13 +302,29 @@ export async function fetchPiSessionHistory(
     };
   }
 
-  const parsed = await parsePiSessionFile(filePath);
+  const rawContent = await readFile(filePath, 'utf8');
+  const parsed = parsePiSessionContent(rawContent);
   const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
   const allMessages = projectPiBranchToMessages(sessionId, branch);
   const limit = options.limit ?? null;
   const offset = options.offset ?? 0;
   const { page: messages, hasMore } = sliceTailPage(allMessages, limit, offset);
-  const tokenUsage = sessionExtensionsDb.readUsage(sessionId);
+  const storedUsage = sessionExtensionsDb.readUsage(sessionId);
+  const nativeUsage = findPiTokenUsageInText(rawContent);
+  let tokenUsage: unknown = storedUsage;
+  if (nativeUsage) {
+    const total = storedUsage?.total ?? await lookupPiModelContextWindow(nativeUsage.model);
+    tokenUsage = {
+      used: nativeUsage.used,
+      ...(total ? { total } : {}),
+      inputTokens: nativeUsage.inputTokens,
+      outputTokens: nativeUsage.outputTokens,
+      cacheReadTokens: nativeUsage.cacheReadTokens,
+      cacheCreationTokens: nativeUsage.cacheCreationTokens,
+      cacheTokens: nativeUsage.cacheTokens,
+      breakdown: nativeUsage.breakdown,
+    };
+  }
 
   return {
     messages,

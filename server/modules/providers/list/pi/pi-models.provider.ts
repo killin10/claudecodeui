@@ -1,14 +1,20 @@
+import { existsSync } from 'node:fs';
+
+import { sessionsDb } from '@/modules/database/index.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type { ProviderModelOption } from '@/shared/types.js';
 import { probeCliVersion } from '@/shared/utils.js';
 
 import {
+  findPiSessionFileByNativeId,
   fingerprintPiConfigFiles,
   PI_ISOLATED_FLAGS,
   preparePiAgent,
   readPiDefaultModel,
+  resolvePiSessionFile,
 } from './pi-environment.js';
 import { PiRpc } from './pi-rpc.js';
+import { extractPiActiveBranch, parsePiSessionFile } from './pi-session-file.js';
 
 /** Sentinel value representing Pi CLI's configured default provider/model. Used by `list/pi/*`. */
 export const PI_DEFAULT_MODEL = 'pi-default';
@@ -115,7 +121,7 @@ async function loadCachedPiCatalog(): Promise<CatalogResult> {
   return inFlightCatalog;
 }
 
-/** Looks up the context window size for a Pi `provider/model` from the cached Pi model catalog. Used by `provider-token-usage.service.ts`. */
+/** Looks up the context window size for a Pi `provider/model` from the cached Pi model catalog. Used by `provider-token-usage.service.ts` and `list/pi/pi-sessions.provider.ts`. */
 export async function lookupPiModelContextWindow(modelId: string | undefined): Promise<number | undefined> {
   if (!modelId || modelId === PI_DEFAULT_MODEL) return undefined;
   try {
@@ -132,6 +138,66 @@ export function resetPiModelCatalogCache(): void {
   inFlightCatalog = null;
 }
 
+async function readPiSessionNativeSelection(sessionId: string): Promise<{ model: string; effort?: string } | null> {
+  const normalizedId = sessionId.trim();
+  if (!normalizedId) return null;
+
+  let row: ReturnType<typeof sessionsDb.getSessionById> = null;
+  try {
+    row = sessionsDb.getSessionById(normalizedId);
+  } catch {
+    row = null;
+  }
+
+  if (row?.model?.trim()) {
+    return {
+      model: row.model.trim(),
+      ...(row.effort?.trim() ? { effort: row.effort.trim() } : {}),
+    };
+  }
+
+  let filePath: string | null = null;
+  if (row?.jsonl_path && existsSync(row.jsonl_path)) {
+    filePath = row.jsonl_path;
+  } else if (row?.provider_session_id) {
+    filePath = await resolvePiSessionFile(
+      normalizedId,
+      row.provider_session_id,
+      row.jsonl_path,
+      row.project_path,
+    ).catch(() => null);
+  } else {
+    filePath = await findPiSessionFileByNativeId(normalizedId).catch(() => null);
+  }
+
+  if (!filePath || !existsSync(filePath)) return null;
+
+  try {
+    const parsed = await parsePiSessionFile(filePath);
+    const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
+    let model: string | undefined;
+    let effort: string | undefined;
+    for (const entry of branch) {
+      if (entry.type === 'model_change') {
+        const provider = typeof entry.provider === 'string' ? entry.provider.trim() : '';
+        const modelId = typeof entry.modelId === 'string' ? entry.modelId.trim() : '';
+        if (provider && modelId) model = `${provider}/${modelId}`;
+      } else if (entry.type === 'thinking_level_change') {
+        const level = typeof entry.thinkingLevel === 'string' ? entry.thinkingLevel.trim() : '';
+        if (level) effort = level;
+      } else if (entry.type === 'message' && entry.message?.role === 'assistant') {
+        const provider = typeof entry.message.provider === 'string' ? entry.message.provider.trim() : '';
+        const modelId = typeof entry.message.model === 'string' ? entry.message.model.trim() : '';
+        if (provider && modelId) model = `${provider}/${modelId}`;
+        else if (modelId) model = modelId;
+      }
+    }
+    return model ? { model, ...(effort ? { effort } : {}) } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Pi model catalog and active default resolver with config-mtime + TTL caching and in-flight deduplication.
  * Used by `list/pi/pi.provider.ts`.
@@ -144,11 +210,23 @@ export const piModels: IProviderModels = {
     return { DEFAULT: result.DEFAULT, OPTIONS: [...result.OPTIONS] };
   },
 
-  async getCurrentActiveModel() {
-    const configured = await readPiDefaultModel();
-    if (configured) {
-      return { model: configured, isFallback: false };
+  async getCurrentActiveModel(sessionId?: string) {
+    if (sessionId?.trim()) {
+      const sessionSelection = await readPiSessionNativeSelection(sessionId);
+      if (sessionSelection) {
+        return {
+          model: sessionSelection.model,
+          ...(sessionSelection.effort ? { effort: sessionSelection.effort } : {}),
+          isFallback: false,
+          source: 'session',
+        };
+      }
     }
-    return { model: PI_DEFAULT_MODEL, isFallback: true };
+    const configured = await readPiDefaultModel();
+    return {
+      model: configured ?? PI_DEFAULT_MODEL,
+      isFallback: true,
+      source: 'default',
+    };
   },
 };

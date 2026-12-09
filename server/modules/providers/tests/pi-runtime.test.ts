@@ -1,17 +1,25 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import type { WebSocket } from 'ws';
+
 import {
   closeConnection,
   initializeDatabase,
+  notificationPreferencesDb,
   sessionsDb,
+  userDb,
 } from '@/modules/database/index.js';
+import {
+  registerDesktopNotificationClient,
+  unregisterDesktopNotificationClient,
+} from '@/modules/notifications/index.js';
 import { appendFilesInputTag } from '@/shared/image-attachments.js';
-import type { NormalizedMessage } from '@/shared/types.js';
+import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.js';
 
 import { relocatePiAssistantThread } from '../list/pi/pi-assistant.provider.js';
 import { createPiCliLivenessReader } from '../list/pi/pi-cli-liveness.provider.js';
@@ -19,24 +27,29 @@ import {
   deletePiSessionData,
   getPiNativeSessionDir,
   piSessionArgs,
+  preparePiAgent,
   readPiAuthStatus,
   readPiDefaultModel,
   resolvePiSessionFile,
 } from '../list/pi/pi-environment.js';
+import cloudCliExtension from '../list/pi/pi-extension.js';
 import { piFork, resolvePiEditAnchor, rewindPiSession } from '../list/pi/pi-fork.provider.js';
 import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
-import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
+import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL, piModels } from '../list/pi/pi-models.provider.js';
 import { buildPiPermissionRule, isHighRiskPiBashCommand, piApprovalStore } from '../list/pi/pi-permissions.js';
+import { buildPiRpcArgs, parsePiCompactCommand, piRuntime } from '../list/pi/pi-runtime.js';
 import {
   appendPiSessionName,
   findPiTokenUsageInText,
   parsePiSessionFile,
 } from '../list/pi/pi-session-file.js';
 import { PiSessionSynchronizer } from '../list/pi/pi-session-synchronizer.provider.js';
-import { fetchPiSessionHistory } from '../list/pi/pi-sessions.provider.js';
-import { searchConversations } from '../services/session-conversations-search.service.js';
+import { fetchPiSessionHistory, projectPiBranchToMessages } from '../list/pi/pi-sessions.provider.js';
+import { mergePiBuiltinInvocations } from '../list/pi/pi-skills.provider.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
+import { createProviderModelsService } from '../services/provider-models.service.js';
+import { searchConversations } from '../services/session-conversations-search.service.js';
 
 test('Pi waits across low-level agent_end and retries, and propagates an unexpected process exit', async () => {
   const turn = new PiTurn('app', { send() {} }, () => {});
@@ -276,22 +289,27 @@ test('Pi emits live mid-turn token_budget on message_end and reconciles on publi
     message: {
       role: 'assistant',
       stopReason: 'toolUse',
-      usage: { input: 1000, output: 200, totalTokens: 1200, cost: { total: 0.005 } },
+      usage: { input: 1000, output: 200, cacheRead: 300, cacheWrite: 50, totalTokens: 1550, cost: { total: 0.005 } },
     },
   });
   assert.equal(frames.length, 1);
   assert.deepEqual(frames[0]?.tokenBudget, {
-    used: 1200,
+    used: 1550,
     total: 128000,
     cost: 0.005,
     inputTokens: 1000,
     outputTokens: 200,
+    cacheReadTokens: 300,
+    cacheCreationTokens: 50,
+    cacheTokens: 350,
+    breakdown: { input: 1000, output: 200 },
   });
-  assert.deepEqual(persisted, [['app-u', 1200, 128000]]);
+  assert.deepEqual(persisted, [['app-u', 1550, 128000]]);
 
+  // Cumulative stats.tokens (e.g. 50000 input across turns) must NOT overwrite per-turn breakdown.
   turn.publishUsage(
     {
-      tokens: { input: 1200, output: 300, total: 1500 },
+      tokens: { input: 50000, output: 10000, total: 60000 },
       cost: 0.012,
       contextUsage: { tokens: 4200, contextWindow: 128000, percent: 3.28 },
     },
@@ -303,8 +321,35 @@ test('Pi emits live mid-turn token_budget on message_end and reconciles on publi
     used: 4200,
     total: 128000,
     cost: 0.012,
-    inputTokens: 1200,
-    outputTokens: 300,
+    inputTokens: 1000,
+    outputTokens: 200,
+    cacheReadTokens: 300,
+    cacheCreationTokens: 50,
+    cacheTokens: 350,
+    breakdown: { input: 1000, output: 200 },
+  });
+
+  // Immediately after compaction, contextUsage.tokens is null: never fall back to cumulative stats.tokens.total.
+  turn.event({ type: 'compaction_start', reason: 'manual' });
+  turn.event({
+    type: 'compaction_end',
+    reason: 'manual',
+    result: { summary: 'Compact summary', tokensBefore: 90000, estimatedTokensAfter: 12000 },
+    aborted: false,
+  });
+  turn.publishUsage(
+    {
+      tokens: { input: 95000, output: 15000, total: 110000 },
+      cost: 0.05,
+      contextUsage: { tokens: null, contextWindow: 128000, percent: null },
+    },
+    (sessionId, used, total) => persisted.push([sessionId, used, total]),
+  );
+  assert.deepEqual(persisted[2], ['app-u', 0, 128000]);
+  assert.deepEqual(frames.at(-1)?.tokenBudget, {
+    used: 0,
+    total: 128000,
+    cost: 0.05,
   });
 });
 
@@ -327,12 +372,31 @@ test('Pi steering echoes delivered user messages with messageId and emits compac
   assert.equal(frames[0]?.content, 'focus on tests');
   assert.equal(saved.length, 1);
 
+  turn.event({ type: 'compaction_start', reason: 'threshold' });
+  turn.event({
+    type: 'compaction_end',
+    reason: 'threshold',
+    result: { summary: 'Kept key edits and test notes.', tokensBefore: 120000, estimatedTokensAfter: 18000 },
+    aborted: false,
+  });
+  assert.equal(frames[1]?.kind, 'text');
+  assert.equal(frames[1]?.compact?.phase, 'running');
+  assert.equal(frames[1]?.compact?.trigger, 'auto');
+  assert.equal(frames[2]?.kind, 'text');
+  assert.equal(frames[2]?.id, frames[1]?.id);
+  assert.equal(frames[2]?.compact?.phase, 'done');
+  assert.equal(frames[2]?.compact?.trigger, 'auto');
+  assert.equal(frames[2]?.compact?.preTokens, 120000);
+  assert.equal(frames[2]?.compact?.postTokens, 18000);
+  assert.equal(typeof frames[2]?.compact?.durationMs, 'number');
+  assert.match(String(frames[2]?.content), /Kept key edits and test notes\./);
+
+  // Legacy auto_compaction_* aliases and failure/abort reporting also emit structured compaction messages.
   turn.event({ type: 'auto_compaction_start' });
-  turn.event({ type: 'auto_compaction_end', aborted: false });
-  assert.equal(frames[1]?.kind, 'status');
-  assert.match(String(frames[1]?.text), /Compacting/);
-  assert.equal(frames[2]?.kind, 'status');
-  assert.match(String(frames[2]?.text), /compacted/);
+  turn.event({ type: 'auto_compaction_end', aborted: true });
+  assert.equal(frames[3]?.compact?.phase, 'running');
+  assert.equal(frames[4]?.compact?.phase, 'failed');
+  assert.equal(frames[4]?.compact?.error, 'Compaction aborted');
 });
 
 test('Pi effort args, JSONL anchor forking, and relocation maintain valid v3 session trees', async (t) => {
@@ -536,8 +600,17 @@ test('PiMcpProvider manages user and project mcp.json and readPiAuthStatus inspe
     await rm(root, { recursive: true, force: true });
   });
 
-  // Unauthenticated when neither auth.json nor models.json has credentials.
-  assert.deepEqual(await readPiAuthStatus(agentDir), { authenticated: false, method: null });
+  // Unauthenticated when neither auth.json, models.json, nor provider env vars have credentials.
+  assert.deepEqual(await readPiAuthStatus(agentDir, { env: {} }), { authenticated: false, method: null });
+  // Environment-variable API keys report api_key readiness without requiring auth.json.
+  assert.deepEqual(await readPiAuthStatus(agentDir, { env: { OPENAI_API_KEY: 'sk-test-env' } }), {
+    authenticated: true,
+    method: 'api_key',
+  });
+  assert.deepEqual(await readPiAuthStatus(agentDir, { env: { ANTHROPIC_API_KEY: '   ' } }), {
+    authenticated: false,
+    method: null,
+  });
 
   const mcp = new PiMcpProvider();
   assert.equal(mcp.supportsScope('user'), true);
@@ -802,4 +875,580 @@ test('Pi supports rule removal, unattended auto-cancel, and bidirectional sessio
   assert.equal(lastEntry?.type, 'session_info');
   assert.equal(lastEntry?.parentId, 'u1');
   assert.equal(lastEntry?.name, 'Renamed From CloudCLI');
+});
+
+test('Pi RPC args enable builtin codemode/tool-search/MCP tools for user chats while keeping assistant isolated', async (t) => {
+  const userChatMcpArgs = buildPiRpcArgs({
+    agentDir: '/tmp/agent',
+    sessionArgs: ['--session-dir', '/tmp/sessions'],
+    extensionPath: '/tmp/pi-extension.js',
+    modelArgs: [],
+    effortArgs: [],
+    systemPromptArgs: [],
+    isAssistant: false,
+    hasAssistantEndpoint: false,
+    hasUserMcpConfig: true,
+    unattended: false,
+    permissionMode: 'default',
+    bindingTools: [],
+  });
+  assert.ok(userChatMcpArgs.includes('builtin:mcp'));
+  assert.ok(userChatMcpArgs.includes('builtin:codemode'));
+  assert.ok(userChatMcpArgs.includes('builtin:tool-search'));
+  assert.equal(userChatMcpArgs.includes('--mcp-project-servers'), false);
+  const userTools = userChatMcpArgs[userChatMcpArgs.indexOf('--tools') + 1]?.split(',') ?? [];
+  for (const required of ['codemode', 'tool_search', 'mcp__*', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']) {
+    assert.ok(userTools.includes(required), `missing ${required} in --tools`);
+  }
+
+  const noMcpArgs = buildPiRpcArgs({
+    agentDir: '/tmp/agent',
+    sessionArgs: ['--session-dir', '/tmp/sessions'],
+    extensionPath: '/tmp/pi-extension.js',
+    modelArgs: [],
+    effortArgs: [],
+    systemPromptArgs: [],
+    isAssistant: false,
+    hasAssistantEndpoint: false,
+    hasUserMcpConfig: false,
+    unattended: false,
+    permissionMode: 'default',
+    bindingTools: [],
+  });
+  assert.ok(noMcpArgs.includes('--no-mcp'));
+  assert.equal(noMcpArgs.includes('builtin:codemode'), false);
+  assert.equal(noMcpArgs.includes('builtin:tool-search'), false);
+
+  const assistantArgs = buildPiRpcArgs({
+    agentDir: '/tmp/agent',
+    sessionArgs: ['--session-dir', '/tmp/sessions'],
+    extensionPath: '/tmp/pi-extension.js',
+    modelArgs: [],
+    effortArgs: [],
+    systemPromptArgs: [],
+    isAssistant: true,
+    hasAssistantEndpoint: true,
+    hasUserMcpConfig: true,
+    unattended: true,
+    permissionMode: 'default',
+    bindingTools: ['mcp__cloudcli_assistant__report'],
+  });
+  assert.ok(assistantArgs.includes('builtin:mcp'));
+  assert.equal(assistantArgs.includes('builtin:codemode'), false);
+  assert.equal(assistantArgs.includes('builtin:tool-search'), false);
+  const assistantTools = assistantArgs[assistantArgs.indexOf('--tools') + 1]?.split(',') ?? [];
+  assert.deepEqual(assistantTools, ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', 'mcp__cloudcli_assistant__report']);
+
+  // preparePiAgent symlinks both mcp.json and mcp-auth.json for ordinary chats.
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-agent-mcp-'));
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
+  t.after(async () => {
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeFile(path.join(root, 'mcp.json'), JSON.stringify({ mcpServers: {} }));
+  await writeFile(path.join(root, 'mcp-auth.json'), JSON.stringify({ tokens: {} }));
+  const agent = await preparePiAgent({ includeUserResources: true });
+  try {
+    assert.equal(existsSync(path.join(agent.directory, 'mcp.json')), true);
+    assert.equal(existsSync(path.join(agent.directory, 'mcp-auth.json')), true);
+  } finally {
+    await agent.cleanup();
+  }
+});
+
+test('Pi extension allows read-only MCP discovery/resource tools and preserves denial reason & plan feedback', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-ext-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+
+  async function loadExtension(scope: Record<string, unknown>) {
+    const scopeFile = path.join(root, `scope-${Math.random().toString(36).slice(2)}.json`);
+    await writeFile(scopeFile, JSON.stringify(scope));
+    process.env.CLOUDCLI_PI_TURN_FILE = scopeFile;
+    let toolCallHandler: ((event: { toolName: string; input: unknown }, ctx: { ui: unknown }) => Promise<unknown>) | undefined;
+    const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
+    cloudCliExtension({
+      registerMcpServer() {},
+      getActiveTools: () => [],
+      registerTool(tool) {
+        tools.set(tool.name, tool as unknown as { execute: (...args: unknown[]) => Promise<unknown> });
+      },
+      registerCommand() {},
+      on(event, callback) {
+        if (event === 'tool_call') toolCallHandler = callback as typeof toolCallHandler;
+      },
+    });
+    return { toolCallHandler: toolCallHandler!, tools };
+  }
+
+  // 1. In plan mode: tool_search and MCP resource tools are read-only; codemode/mcp__* are blocked; exit_plan_mode preserves revision feedback.
+  const planExt = await loadExtension({ ready: 'r1', mode: 'plan', isAssistant: false, tools: [] });
+  const noopUi = {
+    notify() {},
+    confirm: async () => false,
+    input: async () => JSON.stringify({ allow: false, message: 'Add rollback steps before deploying' }),
+  };
+  assert.equal(await planExt.toolCallHandler({ toolName: 'tool_search', input: { query: 'docs' } }, { ui: noopUi }), undefined);
+  assert.equal(await planExt.toolCallHandler({ toolName: 'list_mcp_resources', input: {} }, { ui: noopUi }), undefined);
+  assert.equal(await planExt.toolCallHandler({ toolName: 'read_mcp_resource', input: {} }, { ui: noopUi }), undefined);
+  const blockedMcp = await planExt.toolCallHandler({ toolName: 'mcp__docs__write', input: {} }, { ui: noopUi }) as { block?: boolean };
+  assert.equal(blockedMcp?.block, true);
+
+  const planResult = await planExt.tools.get('exit_plan_mode')!.execute(
+    'call-1',
+    { plan: '## Plan' },
+    undefined,
+    undefined,
+    { ui: noopUi },
+  ) as { content: Array<{ text: string }>; details: { approved: boolean; feedback?: string } };
+  assert.equal(planResult.details.approved, false);
+  assert.equal(planResult.details.feedback, 'Add rollback steps before deploying');
+  assert.match(planResult.content[0].text, /Add rollback steps before deploying/);
+
+  // 2. In default mode: denial message from ctx.ui.input becomes tool_call block reason.
+  const defaultExt = await loadExtension({ ready: 'r2', mode: 'default', isAssistant: false, tools: [] });
+  const denyUi = {
+    notify() {},
+    confirm: async () => false,
+    input: async () => JSON.stringify({ allow: false, message: 'Use pnpm instead of npm' }),
+  };
+  const denied = await defaultExt.toolCallHandler({ toolName: 'bash', input: { command: 'npm install' } }, { ui: denyUi }) as {
+    block?: boolean;
+    reason?: string;
+  };
+  assert.deepEqual(denied, { block: true, reason: 'Use pnpm instead of npm' });
+
+  // 3. Structured input response from PiTurn carries denial message and plan revision feedback.
+  const rpcSent: unknown[] = [];
+  const turn = new PiTurn('app-msg', { userId: null, send() {} }, {});
+  turn.rpc = { signal: new AbortController().signal, send: (record: unknown) => rpcSent.push(record) } as never;
+
+  turn.event({
+    type: 'extension_ui_request',
+    method: 'input',
+    id: 'perm-msg-1',
+    title: 'CloudCLI tool permission',
+    placeholder: JSON.stringify({ toolName: 'bash', input: { command: 'npm install' } }),
+  });
+  const [permId] = turn.permissions.keys();
+  // Omitted sessionId and null userId both resolve cleanly (P0-2).
+  assert.equal(turn.decide(permId, { allow: false, message: 'Use pnpm instead' }), true);
+  assert.deepEqual(rpcSent[0], {
+    type: 'extension_ui_response',
+    id: 'perm-msg-1',
+    value: JSON.stringify({ allow: false, message: 'Use pnpm instead' }),
+  });
+
+  turn.event({
+    type: 'extension_ui_request',
+    method: 'input',
+    id: 'plan-msg-1',
+    title: 'CloudCLI exit plan mode',
+    placeholder: JSON.stringify({ plan: '## Plan' }),
+  });
+  const [planId] = turn.permissions.keys();
+  assert.equal(turn.decide(planId, { allow: false, message: 'Include migration rollback' }), true);
+  assert.deepEqual(rpcSent[1], {
+    type: 'extension_ui_response',
+    id: 'plan-msg-1',
+    value: JSON.stringify({ allow: false, message: 'Include migration rollback' }),
+  });
+});
+
+test('Pi history projects structured compaction entries, computes JSONL tokenUsage, and adds /compact invocation', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-history-compact-'));
+  const previousDb = process.env.DATABASE_PATH;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'hist.db');
+  process.env.PI_CODING_AGENT_DIR = path.join(root, 'pi-agent');
+  await initializeDatabase();
+  t.after(async () => {
+    closeConnection();
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const longSummary = 'Summary of previous turns: ' + 'detail '.repeat(30) + 'END_MARKER';
+  const projected = projectPiBranchToMessages('s1', [
+    {
+      type: 'compaction',
+      id: 'c1',
+      parentId: null,
+      timestamp: '2026-12-09T04:00:00.000Z',
+      summary: longSummary,
+      tokensBefore: 145000,
+    },
+  ]);
+  assert.equal(projected.length, 1);
+  assert.equal(projected[0]?.kind, 'text');
+  assert.deepEqual(projected[0]?.compact, { phase: 'done', preTokens: 145000 });
+  assert.ok(projected[0]?.content?.includes('END_MARKER'), 'compaction summary must not be truncated at 120 chars');
+
+  // External Pi JSONL session (no stored session_extensions usage) still returns tokenUsage in fetchPiSessionHistory.
+  const nativeId = 'external-usage-1';
+  const sessionId = sessionsDb.createSession(nativeId, 'pi', root, 'External Pi session');
+  const nativeDir = getPiNativeSessionDir(root);
+  await mkdir(nativeDir, { recursive: true });
+  const jsonlPath = path.join(nativeDir, `2026-12-09T04-00-00-000Z_${nativeId}.jsonl`);
+  await writeFile(jsonlPath, [
+    JSON.stringify({ type: 'session', version: 3, id: nativeId, timestamp: '2026-12-09T04:00:00.000Z', cwd: root }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: '2026-12-09T04:00:01.000Z', message: { role: 'user', content: 'hi' } }),
+    JSON.stringify({
+      type: 'message',
+      id: 'a1',
+      parentId: 'u1',
+      timestamp: '2026-12-09T04:00:02.000Z',
+      message: {
+        role: 'assistant',
+        provider: 'openai',
+        model: 'gpt-6',
+        content: [{ type: 'text', text: 'hello' }],
+        usage: { input: 400, output: 100, cacheRead: 50, cacheWrite: 10, totalTokens: 560 },
+      },
+    }),
+  ].join('\n') + '\n');
+  sessionsDb.repointSessionToProviderSession(sessionId, { providerSessionId: nativeId, jsonlPath });
+
+  const history = await fetchPiSessionHistory(sessionId);
+  const tokenUsage = history.tokenUsage as Record<string, unknown> | undefined;
+  assert.equal(tokenUsage?.used, 560);
+  assert.equal(tokenUsage?.inputTokens, 400);
+  assert.equal(tokenUsage?.outputTokens, 100);
+  assert.equal(tokenUsage?.cacheReadTokens, 50);
+  assert.equal(tokenUsage?.cacheCreationTokens, 10);
+  assert.equal(tokenUsage?.cacheTokens, 60);
+
+  // Trailing compaction stops findPiTokenUsageInText from returning stale pre-compaction usage.
+  const compactedText = [
+    JSON.stringify({ type: 'session', version: 3, id: 'x', timestamp: '2026-12-09T04:00:00.000Z', cwd: root }),
+    JSON.stringify({ type: 'message', id: 'a1', parentId: null, message: { role: 'assistant', usage: { input: 90000, output: 1000, totalTokens: 91000 } } }),
+    JSON.stringify({ type: 'compaction', id: 'c1', parentId: 'a1', tokensBefore: 91000, summary: 'compacted' }),
+  ].join('\n') + '\n';
+  assert.equal(findPiTokenUsageInText(compactedText), null);
+
+  // /compact parsing and autocomplete invocation merging.
+  assert.deepEqual(parsePiCompactCommand('/compact'), {});
+  assert.deepEqual(parsePiCompactCommand('/compact   keep API notes  '), { customInstructions: 'keep API notes' });
+  assert.equal(parsePiCompactCommand('/compaction'), null);
+  assert.equal(parsePiCompactCommand('hello'), null);
+
+  const merged = mergePiBuiltinInvocations([{ name: '/skill:review', description: 'Review', kind: 'skill' }]);
+  assert.equal(merged.some((item) => item.name === '/compact' && item.kind === 'command'), true);
+  const deduped = mergePiBuiltinInvocations([{ name: '/compact', description: 'Custom', kind: 'command' }]);
+  assert.equal(deduped.filter((item) => item.name === '/compact').length, 1);
+});
+
+test('piModels.getCurrentActiveModel reads native JSONL model and marks global settings.json as fallback', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-active-model-'));
+  const previousDb = process.env.DATABASE_PATH;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'models.db');
+  process.env.PI_CODING_AGENT_DIR = path.join(root, 'pi-agent');
+  await mkdir(path.join(root, 'pi-agent'), { recursive: true });
+  await writeFile(path.join(root, 'pi-agent', 'settings.json'), JSON.stringify({
+    defaultProvider: 'anthropic',
+    defaultModel: 'claude-sonnet-4',
+  }));
+  await initializeDatabase();
+  t.after(async () => {
+    closeConnection();
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // No session / new session -> global default is marked isFallback + source: 'default'.
+  assert.deepEqual(await piModels.getCurrentActiveModel(), {
+    model: 'anthropic/claude-sonnet-4',
+    isFallback: true,
+    source: 'default',
+  });
+
+  // resolveSessionModel must honor requestedModel on a new Pi session instead of clobbering it with settings.json default.
+  const modelService = createProviderModelsService({
+    resolveProvider: () => ({
+      models: {
+        catalogPolicy: piModels.catalogPolicy,
+        getSupportedModels: async () => ({
+          DEFAULT: PI_DEFAULT_MODEL,
+          OPTIONS: [
+            { value: PI_DEFAULT_MODEL, label: 'Pi CLI default' },
+            { value: 'openai/gpt-5', label: 'openai/gpt-5' },
+          ],
+        }),
+        getCurrentActiveModel: (sessionId) => piModels.getCurrentActiveModel(sessionId),
+      },
+    }),
+  });
+  const newSessionResolved = await modelService.resolveSessionModel('pi', {
+    sessionId: 'brand-new-pi-session',
+    requestedModel: 'openai/gpt-5',
+  });
+  assert.equal(newSessionResolved.model, 'openai/gpt-5');
+  assert.equal(newSessionResolved.source, 'session');
+
+  // External session with JSONL model_change + thinking_level_change -> returns session model with isFallback: false.
+  const nativeId = 'external-model-1';
+  const sessionId = sessionsDb.createSession(nativeId, 'pi', root, 'External model session');
+  const nativeDir = getPiNativeSessionDir(root);
+  await mkdir(nativeDir, { recursive: true });
+  const jsonlPath = path.join(nativeDir, `2026-12-09T05-00-00-000Z_${nativeId}.jsonl`);
+  await writeFile(jsonlPath, [
+    JSON.stringify({ type: 'session', version: 3, id: nativeId, timestamp: '2026-12-09T05:00:00.000Z', cwd: root }),
+    JSON.stringify({ type: 'model_change', id: 'm1', parentId: null, timestamp: '2026-12-09T05:00:01.000Z', provider: 'openai', modelId: 'gpt-6' }),
+    JSON.stringify({ type: 'thinking_level_change', id: 't1', parentId: 'm1', timestamp: '2026-12-09T05:00:02.000Z', thinkingLevel: 'high' }),
+  ].join('\n') + '\n');
+  sessionsDb.repointSessionToProviderSession(sessionId, { providerSessionId: nativeId, jsonlPath });
+
+  assert.deepEqual(await piModels.getCurrentActiveModel(sessionId), {
+    model: 'openai/gpt-6',
+    effort: 'high',
+    isFallback: false,
+    source: 'session',
+  });
+});
+
+test('piRuntime handles /compact RPC, session-scoped approvals across turns, omitted sessionId resolve, and action-required/abort notifications', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-e2e-runtime-'));
+  const binDir = path.join(root, 'bin');
+  const projectDir = path.join(root, 'project');
+  const agentDir = path.join(root, 'pi-agent');
+  await mkdir(binDir, { recursive: true });
+  await mkdir(projectDir, { recursive: true });
+  await mkdir(agentDir, { recursive: true });
+
+  const logPath = path.join(root, 'fake-pi-log.jsonl');
+  const fakeScript = path.join(binDir, 'fake-pi.cjs');
+  await writeFile(fakeScript, `
+const fs = require('node:fs');
+const readline = require('node:readline');
+const logPath = process.env.FAKE_PI_LOG;
+const mode = process.env.FAKE_PI_MODE || 'normal';
+const scopeFile = process.env.CLOUDCLI_PI_TURN_FILE;
+const scope = scopeFile && fs.existsSync(scopeFile) ? JSON.parse(fs.readFileSync(scopeFile, 'utf8')) : { ready: 'ready', approvedRules: [] };
+fs.appendFileSync(logPath, JSON.stringify({ event: 'spawn', approvedRules: scope.approvedRules || [] }) + '\\n');
+
+function emit(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }
+// Announce extension installed immediately.
+emit({ type: 'extension_ui_request', id: 'ready-1', method: 'notify', message: scope.ready });
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const cmd = JSON.parse(line);
+  fs.appendFileSync(logPath, JSON.stringify({ event: 'cmd', cmd }) + '\\n');
+  if (cmd.type === 'get_state') {
+    emit({
+      type: 'response',
+      id: cmd.id,
+      command: 'get_state',
+      success: true,
+      data: {
+        sessionId: 'native-pi-e2e',
+        sessionFile: '',
+        model: { provider: 'openai', id: 'gpt-6', contextWindow: 128000 },
+      },
+    });
+    return;
+  }
+  if (cmd.type === 'compact') {
+    emit({ type: 'compaction_start', reason: 'manual' });
+    emit({
+      type: 'compaction_end',
+      reason: 'manual',
+      result: { summary: 'Compacted via RPC', tokensBefore: 80000, estimatedTokensAfter: 10000 },
+      aborted: false,
+    });
+    emit({
+      type: 'response',
+      id: cmd.id,
+      command: 'compact',
+      success: true,
+      data: { summary: 'Compacted via RPC', tokensBefore: 80000, estimatedTokensAfter: 10000 },
+    });
+    return;
+  }
+  if (cmd.type === 'get_session_stats') {
+    emit({
+      type: 'response',
+      id: cmd.id,
+      command: 'get_session_stats',
+      success: true,
+      data: {
+        tokens: { input: 80000, output: 10000, total: 90000 },
+        cost: 0.25,
+        contextUsage: { tokens: null, contextWindow: 128000, percent: null },
+      },
+    });
+    return;
+  }
+  if (cmd.type === 'prompt') {
+    emit({ type: 'response', id: cmd.id, command: 'prompt', success: true, data: { disposition: 'started' } });
+    if (mode === 'hang') return;
+    if (mode === 'permission') {
+      emit({
+        type: 'extension_ui_request',
+        id: 'perm-1',
+        method: 'input',
+        title: 'CloudCLI tool permission',
+        placeholder: JSON.stringify({ toolName: 'bash', input: { command: 'npm test' } }),
+      });
+      return;
+    }
+    emit({ type: 'agent_settled', aborted: false });
+    return;
+  }
+  if (cmd.type === 'extension_ui_response') {
+    emit({ type: 'agent_settled', aborted: false });
+  }
+});
+`, 'utf8');
+  const wrapperPath = path.join(binDir, 'pi');
+  await writeFile(wrapperPath, `#!/bin/sh\nexec "${process.execPath}" "${fakeScript}" "$@"\n`, 'utf8');
+  await chmod(wrapperPath, 0o755);
+
+  const previousDb = process.env.DATABASE_PATH;
+  const previousAgent = process.env.PI_CODING_AGENT_DIR;
+  const previousPath = process.env.PATH;
+  const previousLog = process.env.FAKE_PI_LOG;
+  const previousMode = process.env.FAKE_PI_MODE;
+
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'e2e.db');
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.PATH = `${binDir}${path.delimiter}${previousPath || ''}`;
+  process.env.FAKE_PI_LOG = logPath;
+  await initializeDatabase();
+
+  const notifications: Array<{ body: string; data: { code: string; provider: string; sessionId: string | null } }> = [];
+  const fakeSocket = {
+    OPEN: 1,
+    readyState: 1,
+    send: (raw: string) => notifications.push(JSON.parse(raw).payload),
+    close: () => {},
+  } as unknown as WebSocket;
+
+  const userId = Number(userDb.createUser('pi-notify-user', 'x').id);
+  notificationPreferencesDb.updatePreferences(userId, {
+    channels: { desktop: true },
+    events: { actionRequired: true, stop: true, error: true },
+  });
+  registerDesktopNotificationClient({ userId, deviceId: 'pi-device', ws: fakeSocket });
+
+  t.after(async () => {
+    unregisterDesktopNotificationClient(fakeSocket);
+    closeConnection();
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    process.env.PATH = previousPath;
+    if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
+    else process.env.FAKE_PI_LOG = previousLog;
+    if (previousMode === undefined) delete process.env.FAKE_PI_MODE;
+    else process.env.FAKE_PI_MODE = previousMode;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const makeContext = (): ProviderRuntimeContext => {
+    const bound = new Map<string, string>();
+    return {
+      resolveProviderSessionId: (sid) => (sid ? bound.get(sid) ?? null : null),
+      resolveResumeModel: async () => undefined,
+      getProviderModels: async () => ({ OPTIONS: [], DEFAULT: PI_DEFAULT_MODEL }),
+      normalizeMessage: () => [],
+      isProviderInstalled: async () => true,
+      // Keep bound map updated through writer.setSessionId below.
+      _bound: bound,
+    } as ProviderRuntimeContext & { _bound: Map<string, string> };
+  };
+
+  // 1. Turn 1: permission request triggers action_required notification, resolves WITHOUT sessionId, and persists 'session' rule.
+  process.env.FAKE_PI_MODE = 'permission';
+  const sessionA = sessionsDb.createSession('pi-e2e-a', 'pi', projectDir, 'Session A');
+  const framesA: NormalizedMessage[] = [];
+  const ctxA = makeContext() as ProviderRuntimeContext & { _bound: Map<string, string> };
+  const writerA = {
+    userId,
+    send: (msg: unknown) => framesA.push(msg as NormalizedMessage),
+    setSessionId: (nativeId: string) => ctxA._bound.set(sessionA, nativeId),
+  };
+  const run1 = piRuntime.run('run tests', { sessionId: sessionA, projectPath: projectDir }, writerA, ctxA);
+  const waitFor = async (check: () => boolean, label: string) => {
+    const start = Date.now();
+    while (!check()) {
+      if (Date.now() - start > 5_000) throw new Error(`Timed out waiting for ${label}`);
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  };
+  await waitFor(() => (piRuntime.permissions?.listPending(sessionA).length ?? 0) === 1, 'pending permission');
+  const pendingReq = piRuntime.permissions!.listPending(sessionA)[0] as NormalizedMessage;
+  assert.ok(notifications.some((n) => n.data.code === 'permission.required' && n.data.provider === 'pi' && n.data.sessionId === sessionA));
+  // Resolve with omitted sessionId!
+  piRuntime.permissions!.resolve(pendingReq.requestId!, { allow: true, rememberEntry: 'session', userId });
+  await run1;
+
+  // 2. Turn 2 in same sessionA: session-scoped approval is carried into turn-scope.json AND auto-approves without prompting!
+  const framesA2: NormalizedMessage[] = [];
+  const ctxA2 = makeContext() as ProviderRuntimeContext & { _bound: Map<string, string> };
+  const writerA2 = {
+    userId,
+    send: (msg: unknown) => framesA2.push(msg as NormalizedMessage),
+    setSessionId: (nativeId: string) => ctxA2._bound.set(sessionA, nativeId),
+  };
+  await piRuntime.run('run tests again', { sessionId: sessionA, projectPath: projectDir }, writerA2, ctxA2);
+  assert.equal(framesA2.some((m) => m.kind === 'permission_request'), false);
+
+  // 3. /compact command invokes native RPC `compact` instead of `prompt` and publishes post-compaction usage (used: 0).
+  process.env.FAKE_PI_MODE = 'normal';
+  const framesCompact: NormalizedMessage[] = [];
+  const ctxC = makeContext() as ProviderRuntimeContext & { _bound: Map<string, string> };
+  const writerC = {
+    userId,
+    send: (msg: unknown) => framesCompact.push(msg as NormalizedMessage),
+    setSessionId: (nativeId: string) => ctxC._bound.set(sessionA, nativeId),
+  };
+  await piRuntime.run('/compact focus on tests', { sessionId: sessionA, projectPath: projectDir }, writerC, ctxC);
+  assert.ok(framesCompact.some((m) => m.compact?.phase === 'done' && m.compact?.preTokens === 80000 && m.compact?.postTokens === 10000));
+  const postCompactBudget = framesCompact.find((m) => m.text === 'token_budget')?.tokenBudget as { used?: number; total?: number } | undefined;
+  assert.deepEqual(postCompactBudget, { used: 0, total: 128000, cost: 0.25 });
+
+  // 4. Aborting an active Pi turn emits run.stopped with aborted (NOT run.failed).
+  notifications.length = 0;
+  process.env.FAKE_PI_MODE = 'hang';
+  const sessionAbort = sessionsDb.createSession('pi-e2e-abort', 'pi', projectDir, 'Abort session');
+  const ctxAbort = makeContext() as ProviderRuntimeContext & { _bound: Map<string, string> };
+  let abortBound = false;
+  const writerAbort = {
+    userId,
+    send: () => {},
+    setSessionId: (nativeId: string) => {
+      ctxAbort._bound.set(sessionAbort, nativeId);
+      abortBound = true;
+    },
+  };
+  const abortRun = piRuntime.run('hang forever', { sessionId: sessionAbort, projectPath: projectDir }, writerAbort, ctxAbort);
+  await waitFor(() => abortBound, 'abort session to bind');
+  assert.equal(await piRuntime.abort(sessionAbort), true);
+  await abortRun;
+  assert.deepEqual(notifications.map((n) => n.data.code), ['run.stopped']);
+  assert.match(notifications[0].body, /aborted$/);
+
+  // Inspect fake-pi log to confirm: Turn 2 got Bash(npm:*) in approvedRules, /compact sent RPC compact, and sessionAbort did not inherit sessionA's rules.
+  const logged = (await readFile(logPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  const spawns = logged.filter((row) => row.event === 'spawn');
+  assert.deepEqual(spawns[0].approvedRules, []);
+  assert.deepEqual(spawns[1].approvedRules, ['Bash(npm:*)']);
+  assert.deepEqual(spawns[3].approvedRules, []);
+  const compactCmd = logged.find((row) => row.event === 'cmd' && row.cmd.type === 'compact');
+  assert.equal(compactCmd?.cmd.customInstructions, 'focus on tests');
 });

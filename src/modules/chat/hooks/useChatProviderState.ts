@@ -12,7 +12,7 @@ import {
 } from '@/modules/chat/utils/providerPermissionPolicy';
 import { api } from '@/shared/api';
 import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
-import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, PI_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
@@ -28,6 +28,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // valid Max/Ultra selection from being reset during catalog hydration.
   codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+  pi: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 
 const toProviderEffortOptions = (
@@ -77,7 +78,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   codex: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
   opencode: [...OPENCODE_PERMISSION_MODES],
   antigravity: [...ANTIGRAVITY_PERMISSION_MODES],
-  pi: ['default', 'plan'],
+  pi: [...PI_PERMISSION_MODES],
 };
 
 type UseChatProviderStateArgs = {

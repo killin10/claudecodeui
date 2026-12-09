@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { X } from 'lucide-react';
+import { Info, X } from 'lucide-react';
 
 import { StandaloneShell } from '@/modules/standalone-shell';
 import { IS_PLATFORM } from '@/shared/utils';
@@ -115,6 +115,20 @@ export default function ProviderLoginModal({
             <X className="h-6 w-6" />
           </button>
         </div>
+
+        {provider === 'pi' && (
+          <div
+            role="note"
+            className="flex items-center gap-2 border-b border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-900 dark:border-blue-800/60 dark:bg-blue-950/40 dark:text-blue-200"
+          >
+            <Info className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            <span>
+              {t('common:misc.piLoginHint', {
+                defaultValue: 'Run /login in the Pi terminal below to sign in to a provider, then exit with /quit or Ctrl+C when done.',
+              })}
+            </span>
+          </div>
+        )}
 
         <div className="flex-1 overflow-hidden">
           <StandaloneShell project={DEFAULT_PROJECT_FOR_EMPTY_SHELL} command={command} onComplete={handleComplete} minimal={true} />

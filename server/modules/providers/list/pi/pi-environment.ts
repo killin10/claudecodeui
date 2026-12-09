@@ -100,9 +100,11 @@ export async function preparePiAgent(options: { includeUserResources?: boolean }
           await symlink(target, path.join(directory, dirName));
         }
       }
-      const userMcp = path.join(source, 'mcp.json');
-      if (existsSync(userMcp)) {
-        await symlink(userMcp, path.join(directory, 'mcp.json'));
+      for (const fileName of ['mcp.json', 'mcp-auth.json']) {
+        const userMcpFile = path.join(source, fileName);
+        if (existsSync(userMcpFile)) {
+          await symlink(userMcpFile, path.join(directory, fileName));
+        }
       }
     }
     const defaultModelId = await readPiDefaultModel(source);
@@ -122,9 +124,60 @@ export function hasPiMcpConfig(projectPath: string, sourceDir = getPiAgentSource
   return existsSync(path.join(sourceDir, 'mcp.json')) || hasPiProjectMcpConfig(projectPath);
 }
 
-/** Reports whether the current workspace defines a project `.pi/mcp.json` file. Used by `list/pi/pi-runtime.ts`. */
-export function hasPiProjectMcpConfig(projectPath: string): boolean {
+function hasPiProjectMcpConfig(projectPath: string): boolean {
   return existsSync(path.join(projectPath, '.pi', 'mcp.json'));
+}
+
+/** Standard provider API-key / bearer-token environment variables recognized by Pi 1.8.0 (`docs/providers.md`). */
+const PI_PROVIDER_API_KEY_ENV_VARS = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_OAUTH_TOKEN',
+  'ANTHROPIC_AUTH_TOKEN',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'OPENROUTER_API_KEY',
+  'GROQ_API_KEY',
+  'XAI_API_KEY',
+  'MISTRAL_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'AZURE_OPENAI_API_KEY',
+  'CEREBRAS_API_KEY',
+  'FIREWORKS_API_KEY',
+  'TOGETHER_API_KEY',
+  'NVIDIA_API_KEY',
+  'AI_GATEWAY_API_KEY',
+  'ZAI_API_KEY',
+  'ZAI_CODING_CN_API_KEY',
+  'OPENCODE_API_KEY',
+  'RADIUS_API_KEY',
+  'TYPESAFE_API_KEY',
+  'HF_TOKEN',
+  'COPILOT_GITHUB_TOKEN',
+  'BASETEN_API_KEY',
+  'KIMI_API_KEY',
+  'META_API_KEY',
+  'MINIMAX_API_KEY',
+  'MINIMAX_CN_API_KEY',
+  'MOONSHOT_API_KEY',
+  'ANT_LING_API_KEY',
+  'QWEN_TOKEN_PLAN_TEAM_API_KEY',
+  'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY',
+  'XIAOMI_API_KEY',
+  'XIAOMI_TOKEN_PLAN_CN_API_KEY',
+  'XIAOMI_TOKEN_PLAN_AMS_API_KEY',
+  'XIAOMI_TOKEN_PLAN_SGP_API_KEY',
+  'CLOUDFLARE_API_KEY',
+  'GOOGLE_CLOUD_API_KEY',
+  'AWS_BEARER_TOKEN_BEDROCK',
+] as const;
+
+function hasPiEnvApiKey(env: NodeJS.ProcessEnv): boolean {
+  return PI_PROVIDER_API_KEY_ENV_VARS.some((name) => {
+    const value = env[name];
+    return typeof value === 'string' && value.trim().length > 0;
+  });
 }
 
 async function verifyPiOauthCredential(provider: string, authFilePath: string): Promise<boolean | null> {
@@ -163,14 +216,15 @@ async function verifyPiOauthCredential(provider: string, authFilePath: string): 
 }
 
 /**
- * Inspects Pi's local `auth.json` and `models.json` without exposing credentials
- * to report real readiness in Settings → Agents. For OAuth credentials, verifies
- * token readiness via `pi auth check --json --no-refresh` (cached 60s).
+ * Inspects Pi's local `auth.json`, `models.json`, and standard provider API-key
+ * environment variables without exposing credentials to report real readiness in
+ * Settings → Agents. For OAuth credentials, verifies token readiness via
+ * `pi auth check --json --no-refresh` (cached 60s).
  * Used by `list/pi/pi.provider.ts`.
  */
 export async function readPiAuthStatus(
   sourceDir = getPiAgentSourceDir(),
-  options: { verifyOauth?: boolean } = {},
+  options: { verifyOauth?: boolean; env?: NodeJS.ProcessEnv } = {},
 ): Promise<{
   authenticated: boolean;
   method: string | null;
@@ -223,6 +277,10 @@ export async function readPiAuthStatus(
     } catch {
       // Ignore malformed custom models file.
     }
+  }
+
+  if (hasPiEnvApiKey(options.env ?? process.env)) {
+    return { authenticated: true, method: 'api_key' };
   }
 
   return { authenticated: false, method: null };

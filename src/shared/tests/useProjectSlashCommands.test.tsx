@@ -157,8 +157,99 @@ test('OpenCode uses its native catalog and overrides compact without offering Cl
   const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
   const { result } = renderHook(() => useProjectSlashCommands(project, 'opencode'));
   await waitFor(() => assert.equal(result.current.isLoading, false));
-  assert.deepEqual(result.current.commands.map((command) => [command.name, command.type]),
-    [['/help', 'built-in'], ['/compact', 'native'], ['/review', 'skill']]);
+  assert.deepEqual(
+    result.current.commands.map((command) => [command.name, command.type, command.namespace]),
+    [['/help', 'built-in', undefined], ['/compact', 'native', 'builtin'], ['/review', 'skill', 'skill']],
+  );
+});
+
+test('Pi maps native skills to skill namespace and native commands to builtin namespace', async () => {
+  capabilities.mockResolvedValue({
+    pi: { supportsSideQuestions: true, supportsContextClearing: true, usesNativeSlashCommands: true },
+  });
+  listSkills.mockResolvedValue(jsonResponse({
+    success: true,
+    data: {
+      skills: [{ name: 'review', command: '/review', scope: 'user', description: 'Disk skill' }],
+      invocations: [
+        { name: '/compact', description: 'Compact context', kind: 'command' },
+        { name: '/skill:review', description: 'Review PR', kind: 'skill' },
+      ],
+    },
+  }));
+
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const { result } = renderHook(() => useProjectSlashCommands(project, 'pi'));
+  await waitFor(() => assert.equal(result.current.isLoading, false));
+
+  assert.deepEqual(
+    result.current.commands.map((command) => [command.name, command.type, command.namespace]),
+    [
+      ['/btw', 'built-in', 'builtin'],
+      ['/clear', 'built-in', 'builtin'],
+      ['/compact', 'native', 'builtin'],
+      ['/skill:review', 'skill', 'skill'],
+    ],
+  );
+  assert.equal(listCommands.mock.calls.length, 0);
+});
+
+test('Pi falls back to filesystem skills when native invocations probe returns empty', async () => {
+  capabilities.mockResolvedValue({
+    pi: { supportsSideQuestions: true, supportsContextClearing: true, usesNativeSlashCommands: true },
+  });
+  listSkills.mockResolvedValue(jsonResponse({
+    success: true,
+    data: {
+      skills: [{ name: 'review', command: '/review', scope: 'user', description: 'Review code' }],
+      invocations: [],
+    },
+  }));
+
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const { result } = renderHook(() => useProjectSlashCommands(project, 'pi'));
+  await waitFor(() => assert.equal(result.current.isLoading, false));
+
+  assert.deepEqual(
+    result.current.commands.map((command) => [command.name, command.type, command.namespace]),
+    [
+      ['/btw', 'built-in', 'builtin'],
+      ['/clear', 'built-in', 'builtin'],
+      ['/review', 'skill', 'skill'],
+    ],
+  );
+});
+
+test('Pi merges deduplicated filesystem skills when native invocations only contain non-skill commands', async () => {
+  capabilities.mockResolvedValue({
+    pi: { supportsSideQuestions: true, supportsContextClearing: true, usesNativeSlashCommands: true },
+  });
+  listSkills.mockResolvedValue(jsonResponse({
+    success: true,
+    data: {
+      skills: [
+        { name: 'compact', command: '/compact', scope: 'user', description: 'Duplicate name' },
+        { name: 'review', command: '/review', scope: 'project', description: 'Review code' },
+      ],
+      invocations: [
+        { name: '/compact', description: 'Compact Pi context', kind: 'command' },
+      ],
+    },
+  }));
+
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const { result } = renderHook(() => useProjectSlashCommands(project, 'pi'));
+  await waitFor(() => assert.equal(result.current.isLoading, false));
+
+  assert.deepEqual(
+    result.current.commands.map((command) => [command.name, command.type, command.namespace]),
+    [
+      ['/btw', 'built-in', 'builtin'],
+      ['/clear', 'built-in', 'builtin'],
+      ['/compact', 'native', 'builtin'],
+      ['/review', 'skill', 'skill'],
+    ],
+  );
 });
 
 for (const provider of ['claude', 'codex', 'opencode', 'cursor'] as const) {

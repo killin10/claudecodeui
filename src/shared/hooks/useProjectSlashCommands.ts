@@ -127,13 +127,32 @@ export function useProjectSlashCommands(
           ? ((await skillsResponse.json()) as ProviderSkillsResponse)
           : null;
         const nativeCommands: SlashCommand[] | undefined = skillsData?.data?.invocations?.map((entry) => ({
-          name: entry.name, description: entry.description, path: entry.path,
-          type: entry.kind === 'skill' ? 'skill' : 'native', namespace: provider,
+          name: entry.name,
+          description: entry.description,
+          path: entry.path,
+          type: entry.kind === 'skill' ? 'skill' : 'native',
+          namespace: entry.kind === 'skill' ? 'skill' : 'builtin',
         }));
         // CloudCLI owns /clear for providers that can rotate a session's context.
         const providerCommands = nativeCommands?.filter(command => command.name !== '/clear' || !providerCapabilities?.supportsContextClearing);
         const skillCommands = dedupeProviderSkills(skillsData?.data?.skills || [])
           .map(mapSkillToSlashCommand);
+        // Fall back to filesystem-discovered skills whenever a provider's native
+        // invocation probe returned nothing or omitted skill entries (for example
+        // when Pi's `get_commands` RPC probe times out while still exposing /compact).
+        const resolvedProviderCommands: SlashCommand[] = (() => {
+          if (!providerCommands || providerCommands.length === 0) {
+            return skillCommands;
+          }
+          if (providerCommands.some((command) => command.type === 'skill') || skillCommands.length === 0) {
+            return providerCommands;
+          }
+          const existingNames = new Set(providerCommands.map((command) => command.name));
+          return [
+            ...providerCommands,
+            ...skillCommands.filter((skill) => !existingNames.has(skill.name)),
+          ];
+        })();
         const appCommands: SlashCommand[] = providerCapabilities?.supportsSideQuestions ? [{
           name: '/btw', description: 'Ask a side question without interrupting the current task',
           namespace: 'builtin', type: 'built-in', metadata: { type: 'builtin', inputOnly: true },
@@ -148,7 +167,7 @@ export function useProjectSlashCommands(
             ...command,
             type: 'built-in',
           })),
-          ...(providerCommands ?? skillCommands),
+          ...resolvedProviderCommands,
           ...((usesNativeSlashCommands || providerCommands !== undefined ? [] : data.custom || []) as SlashCommand[]).map((command) => ({
             ...command,
             type: 'custom',

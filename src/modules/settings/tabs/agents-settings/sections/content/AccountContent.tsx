@@ -182,7 +182,8 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
             subtextClass={config.subtextClass}
           />
 
-          {authStatus.method !== 'api_key' && (
+          {/* Pi supports multiple providers simultaneously (mixing API keys and OAuth logins), so keep CLI login accessible even when an API key is already configured. */}
+          {(authStatus.method !== 'api_key' || agent === 'pi') && (
             <div className="border-t border-border/50 pt-4">
               <div className="flex items-center justify-between">
                 <div>

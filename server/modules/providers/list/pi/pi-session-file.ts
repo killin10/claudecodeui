@@ -100,15 +100,17 @@ export function extractPiActiveBranch(
 
 /**
  * Reads the latest assistant usage snapshot from a Pi JSONL transcript (tail or full content).
- * Used by `provider-token-usage.service.ts`.
+ * Stops at a trailing `compaction` boundary so pre-compaction context size is never reported as current.
+ * Used by `provider-token-usage.service.ts` and `list/pi/pi-sessions.provider.ts`.
  */
 export function findPiTokenUsageInText(content: string): PiTokenUsageSnapshot | null {
   const lines = content.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]?.trim();
-    if (!line || !line.includes('"usage"')) continue;
+    if (!line || (!line.includes('"usage"') && !line.includes('"compaction"'))) continue;
     try {
       const entry = JSON.parse(line) as PiSessionEntry;
+      if (entry.type === 'compaction') return null;
       if (entry.type !== 'message' || entry.message?.role !== 'assistant') continue;
       const usage = entry.message.usage as Record<string, unknown> | undefined;
       if (!usage || typeof usage !== 'object') continue;

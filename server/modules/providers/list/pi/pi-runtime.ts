@@ -15,7 +15,6 @@ import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/
 import { bindPiAssistantTurn, type PiAssistantTurnBinding } from './pi-assistant.provider.js';
 import {
   hasPiMcpConfig,
-  hasPiProjectMcpConfig,
   PI_CHAT_BASE_FLAGS,
   PI_ISOLATED_FLAGS,
   piSessionArgs,
@@ -35,10 +34,93 @@ const PLAN_MODE_SYSTEM_PROMPT = [
   'When your implementation plan is ready, call the `exit_plan_mode` tool with the complete Markdown plan so the user can approve and switch to execution.',
 ].join(' ');
 
+const MAX_SESSION_APPROVAL_ENTRIES = 500;
+const USER_MCP_TOOLS = [
+  'codemode',
+  'tool_search',
+  'mcp__*',
+  'list_mcp_resources',
+  'list_mcp_resource_templates',
+  'read_mcp_resource',
+] as const;
+
 const active = new Map<string, PiTurn>();
+const sessionApprovedRules = new Map<string, Set<string>>();
 
 const reportRunStopped = notifyRunStopped as (input: AnyRecord) => void;
 const reportRunFailed = notifyRunFailed as (input: AnyRecord) => void;
+
+function recordSessionApprovedRule(sessionId: string, rule: string): void {
+  const existing = sessionApprovedRules.get(sessionId);
+  if (existing) {
+    existing.add(rule);
+    sessionApprovedRules.delete(sessionId);
+    sessionApprovedRules.set(sessionId, existing);
+    return;
+  }
+  if (sessionApprovedRules.size >= MAX_SESSION_APPROVAL_ENTRIES) {
+    const oldestKey = sessionApprovedRules.keys().next().value;
+    if (oldestKey !== undefined) sessionApprovedRules.delete(oldestKey);
+  }
+  sessionApprovedRules.set(sessionId, new Set([rule]));
+}
+
+function listSessionApprovedRules(sessionId: string): string[] {
+  const existing = sessionApprovedRules.get(sessionId);
+  return existing ? Array.from(existing) : [];
+}
+
+/** Parses a `/compact [custom instructions]` user command for Pi's native RPC `compact` request. Used by `pi-runtime.ts` and Pi unit tests. */
+export function parsePiCompactCommand(text: string): { customInstructions?: string } | null {
+  const match = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!match) return null;
+  const instructions = match[1]?.trim();
+  return instructions ? { customInstructions: instructions } : {};
+}
+
+/**
+ * Builds the CLI arguments for launching a Pi RPC subprocess so ordinary coding chats load
+ * user MCP extensions (`builtin:mcp`, `builtin:codemode`, `builtin:tool-search`) and allow
+ * `codemode`, `deferred`, and `direct` MCP tools while isolated assistant runs stay strictly scoped.
+ * Used by `pi-runtime.ts` and Pi unit tests.
+ */
+export function buildPiRpcArgs(input: {
+  agentDir: string;
+  sessionArgs: string[];
+  extensionPath: string;
+  modelArgs: string[];
+  effortArgs: string[];
+  systemPromptArgs: string[];
+  isAssistant: boolean;
+  hasAssistantEndpoint: boolean;
+  hasUserMcpConfig: boolean;
+  unattended: boolean;
+  permissionMode: string | undefined;
+  bindingTools: string[];
+}): string[] {
+  const baseFlags = input.isAssistant ? PI_ISOLATED_FLAGS : PI_CHAT_BASE_FLAGS;
+  const enableMcp = input.hasAssistantEndpoint || (!input.isAssistant && input.hasUserMcpConfig);
+  const mcpArgs = !enableMcp
+    ? ['--no-mcp']
+    : input.isAssistant
+      ? ['-e', 'builtin:mcp']
+      : ['-e', 'builtin:mcp', '-e', 'builtin:codemode', '-e', 'builtin:tool-search'];
+  const interactiveTools = input.isAssistant || input.unattended
+    ? []
+    : ['ask_user_question', ...(input.permissionMode === 'plan' ? ['exit_plan_mode'] : [])];
+  const userMcpTools = !input.isAssistant && enableMcp ? [...USER_MCP_TOOLS] : [];
+  return [
+    ...baseFlags,
+    '--agent-dir', input.agentDir,
+    ...input.sessionArgs,
+    '-e', input.extensionPath,
+    ...input.modelArgs,
+    ...input.effortArgs,
+    ...input.systemPromptArgs,
+    ...mcpArgs,
+    '--tools', ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', ...interactiveTools, ...userMcpTools, ...input.bindingTools].join(','),
+  ];
+}
 
 function resolveExtensionPath(): string {
   const compiled = fileURLToPath(new URL('pi-extension.js', import.meta.url));
@@ -107,29 +189,25 @@ async function startRpc(
     ? ['--append-system-prompt', await writePiTempFile(agent.directory, 'system-prompt.md', appendedPrompts.join('\n\n'))]
     : [];
 
-  const baseFlags = binding.isAssistant ? PI_ISOLATED_FLAGS : PI_CHAT_BASE_FLAGS;
-  const enableMcp = Boolean(binding.endpoint) || (!binding.isAssistant && hasPiMcpConfig(options.projectPath));
-  const projectMcpArgs = !binding.isAssistant && hasPiProjectMcpConfig(options.projectPath)
-    ? ['--mcp-project-servers', 'allow']
-    : [];
-  const interactiveTools = binding.isAssistant || options.unattended === true
-    ? []
-    : ['ask_user_question', ...(options.permissionMode === 'plan' ? ['exit_plan_mode'] : [])];
-  const args = [
-    ...baseFlags,
-    '--agent-dir', agent.directory,
-    ...await piSessionArgs(turn.sessionId, native, {
-      storedJsonlPath,
-      projectPath: options.projectPath,
-      isAssistant: binding.isAssistant,
-    }),
-    '-e', resolveExtensionPath(),
-    ...formatPiModelArgs(options.model, agent.defaultArgs),
-    ...formatPiEffortArgs(options.effort),
-    ...systemPromptArgs,
-    ...(enableMcp ? ['-e', 'builtin:mcp', ...projectMcpArgs] : ['--no-mcp']),
-    '--tools', ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', ...interactiveTools, ...binding.tools].join(','),
-  ];
+  const sessionArgs = await piSessionArgs(turn.sessionId, native, {
+    storedJsonlPath,
+    projectPath: options.projectPath,
+    isAssistant: binding.isAssistant,
+  });
+  const args = buildPiRpcArgs({
+    agentDir: agent.directory,
+    sessionArgs,
+    extensionPath: resolveExtensionPath(),
+    modelArgs: formatPiModelArgs(options.model, agent.defaultArgs),
+    effortArgs: formatPiEffortArgs(options.effort),
+    systemPromptArgs,
+    isAssistant: binding.isAssistant,
+    hasAssistantEndpoint: Boolean(binding.endpoint),
+    hasUserMcpConfig: !binding.isAssistant && hasPiMcpConfig(options.projectPath),
+    unattended: options.unattended === true,
+    permissionMode: typeof options.permissionMode === 'string' ? options.permissionMode : undefined,
+    bindingTools: binding.tools,
+  });
   turn.cancelled.signal.throwIfAborted();
   const rpc = new PiRpc(
     args,
@@ -209,6 +287,27 @@ async function execute(
       !binding.isAssistant,
     );
     turn.cancelled.signal.throwIfAborted();
+
+    const compactCommand = !binding.isAssistant && prepared.images.length === 0 && prepared.files.length === 0
+      ? parsePiCompactCommand(binding.userPrompt)
+      : null;
+    if (compactCommand) {
+      await rpc.request(
+        'compact',
+        compactCommand.customInstructions ? { customInstructions: compactCommand.customInstructions } : {},
+        5 * 60_000,
+      );
+      if (!turn.cancelled.signal.aborted && !rpc.signal.aborted) {
+        try {
+          const stats = await rpc.request('get_session_stats', {}, 5_000);
+          turn.publishUsage(stats, sessionExtensionsDb.saveUsage);
+        } catch {
+          // Usage reporting is best-effort and must not fail a completed compaction.
+        }
+      }
+      return;
+    }
+
     turn.transcript.user(binding.request, prepared.images, prepared.files);
 
     const accepted = await rpc.request('prompt', {
@@ -240,7 +339,16 @@ async function execute(
 export const piRuntime: IProviderRuntime = {
   permissions: {
     listPending: (session) => active.get(session)?.permissions.list() ?? [],
-    resolve: (id, decision) => active.get(decision.sessionId ?? '')?.decide(id, decision),
+    resolve: (id, decision) => {
+      const sessionId = typeof decision.sessionId === 'string' ? decision.sessionId.trim() : '';
+      if (sessionId) {
+        active.get(sessionId)?.decide(id, decision);
+        return;
+      }
+      for (const turn of active.values()) {
+        if (turn.decide(id, decision)) return;
+      }
+    },
   },
   askSideQuestion: askPiSideQuestion,
   async steer(sessionId, command, options) {
@@ -298,12 +406,16 @@ export const piRuntime: IProviderRuntime = {
       throw new Error('This Pi session is already running.');
     }
     const persistedRules = await piApprovalStore.listRules(writer.userId);
-    const turnRules = new Set(persistedRules);
+    const mergedApprovedRules = Array.from(new Set([...persistedRules, ...listSessionApprovedRules(session)]));
+    const turnRules = new Set(mergedApprovedRules);
     const turn = new PiTurn(session, writer, {
       approvedRules: turnRules,
       unattended: options.unattended === true,
       onRememberRule: async (rule) => {
         await piApprovalStore.addRule(writer.userId, rule);
+      },
+      onRememberSessionRule: (rule) => {
+        recordSessionApprovedRule(session, rule);
       },
       onLiveUsage: sessionExtensionsDb.saveUsage,
       onPlanApproved: () => sessionsDb.setSessionPermissionMode(session, 'acceptEdits'),
@@ -311,15 +423,17 @@ export const piRuntime: IProviderRuntime = {
     turn.projectPath = options.projectPath;
     active.set(session, turn);
     let exitCode = 1;
+    let reportedStop = false;
     try {
       const sessionRow = sessionsDb.getSessionById(session);
       const model = options.model || await context.resolveResumeModel(session);
       const permissionMode = options.permissionMode ?? sessionRow?.permission_mode ?? 'default';
       const effort = options.effort ?? sessionRow?.effort ?? undefined;
-      await execute(turn, command, { ...options, model, permissionMode, effort }, persistedRules, context);
+      await execute(turn, command, { ...options, model, permissionMode, effort }, mergedApprovedRules, context);
       // This completes the submission; only the Personal Agent reporting tools change the task outcome.
       exitCode = 0;
       if (!turn.cancelled.signal.aborted) {
+        reportedStop = true;
         reportRunStopped({
           userId: writer.userId ?? null,
           provider: 'pi',
@@ -344,7 +458,17 @@ export const piRuntime: IProviderRuntime = {
     } finally {
       active.delete(session);
       turn.finish();
-      if (!turn.cancelled.signal.aborted) {
+      if (turn.cancelled.signal.aborted) {
+        if (!reportedStop) {
+          reportRunStopped({
+            userId: writer.userId ?? null,
+            provider: 'pi',
+            sessionId: session,
+            sessionName: options.sessionSummary,
+            stopReason: 'aborted',
+          });
+        }
+      } else {
         writer.send(createCompleteMessage({ provider: 'pi', sessionId: session, exitCode }));
       }
     }

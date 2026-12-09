@@ -84,7 +84,15 @@ const MENU_MIN_HEIGHT = 160;
 const getCommandKey = (command: CommandMenuCommand) =>
   `${command.name}::${command.namespace || command.type || 'other'}::${command.path || ''}`;
 
-const getNamespace = (command: CommandMenuCommand) => command.namespace || command.type || 'other';
+const getNamespace = (command: CommandMenuCommand) => {
+  if (command.namespace) {
+    return command.namespace;
+  }
+  if (command.type === 'built-in' || command.type === 'native') {
+    return 'builtin';
+  }
+  return command.type || 'other';
+};
 
 const getNamespaceIcon = (namespace: string) => namespaceIcons[namespace] || namespaceIcons.other;
 
@@ -147,7 +155,10 @@ export default function CommandMenu({
     if (!command.description) {
       return undefined;
     }
-    const isBuiltin = getNamespace(command) === 'builtin' || command.metadata?.type === 'builtin';
+    // Native provider commands carry their own descriptions from the provider runtime;
+    // do not overwrite them with Claude-oriented built-in locale strings.
+    const isBuiltin = command.type !== 'native'
+      && (getNamespace(command) === 'builtin' || command.metadata?.type === 'builtin');
     if (!isBuiltin) {
       return command.description;
     }

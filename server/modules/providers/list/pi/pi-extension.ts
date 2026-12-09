@@ -103,7 +103,32 @@ function readTurnBinding(): TurnBinding {
   return JSON.parse(inline) as TurnBinding;
 }
 
-/** Explicit Pi 1.7 extension: binds loopback MCP, mediates tool approvals, and exposes ExitPlanMode & AskUserQuestion. */
+function parseApprovalDecision(raw: unknown): { allow: boolean; message?: string } {
+  if (raw === true) return { allow: true };
+  if (raw == null || raw === false) return { allow: false };
+  if (typeof raw !== 'string') return { allow: false };
+  const trimmed = raw.trim();
+  if (!trimmed) return { allow: false };
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (typeof parsed === 'boolean') return { allow: parsed };
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      const allow = record.allow === true;
+      const message = typeof record.message === 'string' && record.message.trim()
+        ? record.message.trim()
+        : undefined;
+      return { allow, ...(message ? { message } : {}) };
+    }
+  } catch {
+    // Fall back to plain string interpretation for backward compatibility.
+  }
+  if (/^(true|yes|allow)$/i.test(trimmed)) return { allow: true };
+  if (/^(false|no|deny)$/i.test(trimmed)) return { allow: false };
+  return { allow: false, message: trimmed };
+}
+
+/** Explicit Pi 1.8 extension: binds loopback MCP, mediates tool approvals, and exposes ExitPlanMode & AskUserQuestion. */
 export default function cloudCliExtension(pi: ExtensionHost) {
   const binding = readTurnBinding();
   let currentMode = binding.mode;
@@ -130,17 +155,21 @@ export default function cloudCliExtension(pi: ExtensionHost) {
       },
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         const plan = typeof params.plan === 'string' ? params.plan : '';
-        const approved = await ctx.ui.confirm('CloudCLI exit plan mode', JSON.stringify({ plan }));
-        if (approved) {
+        const rawDecision = await ctx.ui.input('CloudCLI exit plan mode', JSON.stringify({ plan }));
+        const decision = parseApprovalDecision(rawDecision);
+        if (decision.allow) {
           currentMode = 'acceptEdits';
           return {
             content: [{ type: 'text', text: 'Plan approved by user. Plan Mode exited; proceed with implementation.' }],
             details: { approved: true },
           };
         }
+        const feedbackText = decision.message
+          ? `User requested revisions to the plan: ${decision.message}\nStay in Plan Mode and revise based on this feedback.`
+          : 'User requested revisions to the plan. Stay in Plan Mode and revise based on feedback.';
         return {
-          content: [{ type: 'text', text: 'User requested revisions to the plan. Stay in Plan Mode and revise based on feedback.' }],
-          details: { approved: false },
+          content: [{ type: 'text', text: feedbackText }],
+          details: { approved: false, ...(decision.message ? { feedback: decision.message } : {}) },
         };
       },
     });
@@ -189,7 +218,18 @@ export default function cloudCliExtension(pi: ExtensionHost) {
     });
   }
 
-  const readOnly = new Set(['read', 'find', 'grep', 'ls', 'exit_plan_mode', 'ask_user_question']);
+  const readOnly = new Set([
+    'read',
+    'find',
+    'grep',
+    'ls',
+    'exit_plan_mode',
+    'ask_user_question',
+    'tool_search',
+    'list_mcp_resources',
+    'list_mcp_resource_templates',
+    'read_mcp_resource',
+  ]);
   const fileEditTools = new Set(['edit', 'write']);
   const approvedRules = new Set(binding.approvedRules ?? []);
   // MCP connects asynchronously. Confirm the actual model-facing role before sending any user data.
@@ -224,8 +264,10 @@ export default function cloudCliExtension(pi: ExtensionHost) {
       if (fileEditTools.has(event.toolName)) return;
       if (event.toolName === 'bash' && !isHighRiskBash(event.input)) return;
     }
-    if (await ctx.ui.confirm('CloudCLI tool permission', JSON.stringify(event))) return;
-    return { block: true, reason: 'CloudCLI denied this tool call.' };
+    const rawDecision = await ctx.ui.input('CloudCLI tool permission', JSON.stringify(event));
+    const decision = parseApprovalDecision(rawDecision);
+    if (decision.allow) return;
+    return { block: true, reason: decision.message || 'CloudCLI denied this tool call.' };
   });
   pi.on('session_start', (_, ctx) => ctx.ui.notify(binding.ready, 'info'));
 }

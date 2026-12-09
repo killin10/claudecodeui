@@ -826,3 +826,31 @@ test('Antigravity labels stay manageable offline and never override native model
   await service.deleteCustomModel('antigravity', model.recordId!);
   assert.deepEqual(catalog.deleteFallbacks, ['neon']);
 });
+
+test('Pi native alias validation uses Pi provider name instead of hardcoded Antigravity', async () => {
+  const { service } = createTestService({ defaultModel: () => 'openai/gpt-5' });
+  await assert.rejects(
+    service.createCustomModel('pi', { id: 'unknown/model', model: 'Alias' }),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'INVALID_MODEL'
+      && error.message === 'Choose a model from the Pi catalog.',
+  );
+  await assert.rejects(
+    service.createCustomModel('pi', { id: 'openai/gpt-5', model: 'Alias', effort: { values: ['high'] } }),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'INVALID_MODEL'
+      && error.message === 'Only the display name can be changed for a Pi model.',
+  );
+  await assert.rejects(
+    service.createCustomModel('antigravity', { id: 'unknown', model: 'Alias' }),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'INVALID_MODEL'
+      && error.message === 'Choose a model from the Antigravity catalog.',
+  );
+  await assert.rejects(
+    service.createCustomModel('antigravity', { id: 'openai/gpt-5', model: 'Alias', effort: { values: ['high'] } }),
+    (error: unknown) => error instanceof AppError
+      && error.code === 'INVALID_MODEL'
+      && error.message === 'Only the display name can be changed for an Antigravity model.',
+  );
+});

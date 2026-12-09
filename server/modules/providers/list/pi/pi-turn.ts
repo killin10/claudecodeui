@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 
+import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifications/index.js';
 import { ManagedTranscript } from '@/modules/providers/shared/managed-transcript.js';
-import { TurnPermissionGate } from '@/modules/providers/shared/turn-permission-gate.js';
+import { TurnPermissionGate, type TurnPermissionOutcome } from '@/modules/providers/shared/turn-permission-gate.js';
 import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
 import type { AnyRecord, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeWriter } from '@/shared/types.js';
-import { createNormalizedMessage } from '@/shared/utils.js';
+import { createCompactionMessage, createNormalizedMessage, readCompactionDuration } from '@/shared/utils.js';
 
 import { buildPiPermissionRule, isPiToolCallApproved } from './pi-permissions.js';
 import type { PiRpc } from './pi-rpc.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from './pi-tools.adapter.js';
+
+const buildNotificationEvent = createNotificationEvent as (input: AnyRecord) => unknown;
+const sendUserNotification = notifyUserIfEnabled as (input: AnyRecord) => void;
 
 type PendingSteerEntry = {
   messageId?: string;
@@ -22,8 +26,19 @@ type PiTurnCallbacks = {
   approvedRules?: Set<string>;
   unattended?: boolean;
   onRememberRule?: (rule: string) => void | Promise<void>;
+  onRememberSessionRule?: (rule: string) => void;
   onLiveUsage?: (sessionId: string, used: number, total: number) => void;
   onPlanApproved?: () => void;
+};
+
+type LastMessageUsage = {
+  used: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  cacheTokens: number;
+  breakdown: { input: number; output: number };
 };
 
 /**
@@ -47,10 +62,14 @@ export class PiTurn {
   private readonly runningTools = new Map<string, string>();
   private readonly pendingSteers: PendingSteerEntry[] = [];
   private initialUserMessageSeen = false;
+  private lastMessageUsage: LastMessageUsage | null = null;
+  private compactedSinceLastMessage = false;
+  private activeCompaction: { id: string; startedAt: number; trigger: 'manual' | 'auto' } | null = null;
   private readonly closed = new AbortController();
   private readonly approvedRules: Set<string>;
   private readonly unattended: boolean;
   private readonly onRememberRule?: (rule: string) => void | Promise<void>;
+  private readonly onRememberSessionRule?: (rule: string) => void;
   private readonly onLiveUsage?: (sessionId: string, used: number, total: number) => void;
   private readonly onPlanApproved?: () => void;
 
@@ -75,6 +94,7 @@ export class PiTurn {
     this.approvedRules = callbacks.approvedRules ?? new Set();
     this.unattended = Boolean(callbacks.unattended);
     this.onRememberRule = callbacks.onRememberRule;
+    this.onRememberSessionRule = callbacks.onRememberSessionRule;
     this.onLiveUsage = callbacks.onLiveUsage;
     this.onPlanApproved = callbacks.onPlanApproved;
   }
@@ -97,6 +117,22 @@ export class PiTurn {
 
   finish() {
     this.closed.abort();
+    if (this.activeCompaction) {
+      const current = this.activeCompaction;
+      this.activeCompaction = null;
+      this.writer.send(createCompactionMessage({
+        id: current.id,
+        sessionId: this.sessionId,
+        provider: 'pi',
+        timestamp: new Date(current.startedAt).toISOString(),
+        compact: {
+          phase: 'failed',
+          trigger: current.trigger,
+          durationMs: readCompactionDuration(current.startedAt, Date.now()),
+          error: 'Compaction interrupted',
+        },
+      }));
+    }
     for (const [toolCallId, normalizedName] of this.runningTools) {
       this.transcript.upsertTool({
         toolCallId,
@@ -124,12 +160,15 @@ export class PiTurn {
     stats: AnyRecord,
     saveUsage?: (sessionId: string, used: number, total: number) => void,
   ): void {
-    const contextUsed = typeof stats.contextUsage?.tokens === 'number' ? stats.contextUsage.tokens : null;
-    const contextTotal = typeof stats.contextUsage?.contextWindow === 'number'
+    const contextUsed = typeof stats.contextUsage?.tokens === 'number' && Number.isFinite(stats.contextUsage.tokens)
+      ? stats.contextUsage.tokens
+      : null;
+    const contextTotal = typeof stats.contextUsage?.contextWindow === 'number' && stats.contextUsage.contextWindow > 0
       ? stats.contextUsage.contextWindow
       : this.contextWindow;
-    const totalTokens = typeof stats.tokens?.total === 'number' ? stats.tokens.total : 0;
-    const used = contextUsed ?? totalTokens;
+    // Never fall back to cumulative `stats.tokens.total`: immediately after compaction
+    // Pi sets `contextUsage.tokens = null` until a fresh post-compaction assistant turn runs.
+    const used = contextUsed ?? (this.compactedSinceLastMessage ? 0 : (this.lastMessageUsage?.used ?? 0));
     if (used <= 0 && contextTotal <= 0) return;
 
     if (contextTotal > 0) {
@@ -137,8 +176,7 @@ export class PiTurn {
     }
 
     const cost = typeof stats.cost === 'number' && Number.isFinite(stats.cost) ? stats.cost : undefined;
-    const inputTokens = typeof stats.tokens?.input === 'number' ? stats.tokens.input : undefined;
-    const outputTokens = typeof stats.tokens?.output === 'number' ? stats.tokens.output : undefined;
+    const perTurn = !this.compactedSinceLastMessage ? this.lastMessageUsage : null;
     this.writer.send(createNormalizedMessage({
       provider: 'pi',
       sessionId: this.sessionId,
@@ -148,8 +186,16 @@ export class PiTurn {
         used,
         total: contextTotal,
         ...(cost !== undefined ? { cost } : {}),
-        ...(inputTokens !== undefined ? { inputTokens } : {}),
-        ...(outputTokens !== undefined ? { outputTokens } : {}),
+        ...(perTurn
+          ? {
+            inputTokens: perTurn.inputTokens,
+            outputTokens: perTurn.outputTokens,
+            cacheReadTokens: perTurn.cacheReadTokens,
+            cacheCreationTokens: perTurn.cacheCreationTokens,
+            cacheTokens: perTurn.cacheTokens,
+            breakdown: perTurn.breakdown,
+          }
+          : {}),
       },
     }));
   }
@@ -165,6 +211,18 @@ export class PiTurn {
       ? usage.totalTokens
       : input + output + cacheRead + cacheWrite;
     if (totalTokens <= 0) return;
+    const cacheTokens = cacheRead + cacheWrite;
+    const breakdown = { input, output };
+    this.lastMessageUsage = {
+      used: totalTokens,
+      inputTokens: input,
+      outputTokens: output,
+      cacheReadTokens: cacheRead,
+      cacheCreationTokens: cacheWrite,
+      cacheTokens,
+      breakdown,
+    };
+    this.compactedSinceLastMessage = false;
     const cost = typeof usage.cost?.total === 'number' && Number.isFinite(usage.cost.total)
       ? usage.cost.total
       : undefined;
@@ -182,6 +240,10 @@ export class PiTurn {
         ...(cost !== undefined ? { cost } : {}),
         inputTokens: input,
         outputTokens: output,
+        cacheReadTokens: cacheRead,
+        cacheCreationTokens: cacheWrite,
+        cacheTokens,
+        breakdown,
       },
     }));
   }
@@ -247,27 +309,82 @@ export class PiTurn {
         });
         return;
       }
+      case 'compaction_start':
       case 'auto_compaction_start':
-        this.transcript.flush();
-        this.writer.send(createNormalizedMessage({
-          provider: 'pi',
-          sessionId: this.sessionId,
-          kind: 'status',
-          text: 'Compacting conversation context...',
-        }));
+        this.handleCompactionStart(event);
         return;
+      case 'compaction_end':
       case 'auto_compaction_end':
-        this.writer.send(createNormalizedMessage({
-          provider: 'pi',
-          sessionId: this.sessionId,
-          kind: 'status',
-          text: event.aborted ? 'Context compaction aborted.' : 'Conversation context compacted.',
-        }));
+        this.handleCompactionEnd(event);
         return;
       case 'agent_settled':
         if (event.aborted) this.error ??= 'Pi aborted the turn.';
         this.settled.abort();
     }
+  }
+
+  private handleCompactionStart(event: AnyRecord): void {
+    this.transcript.flush();
+    const startedAt = Date.now();
+    const trigger: 'manual' | 'auto' = event.reason === 'manual' ? 'manual' : 'auto';
+    const id = this.activeCompaction?.id ?? `pi-compaction:${randomUUID()}`;
+    this.activeCompaction = { id, startedAt, trigger };
+    this.writer.send(createCompactionMessage({
+      id,
+      sessionId: this.sessionId,
+      provider: 'pi',
+      timestamp: new Date(startedAt).toISOString(),
+      compact: { phase: 'running', trigger },
+    }));
+  }
+
+  private handleCompactionEnd(event: AnyRecord): void {
+    const endedAt = Date.now();
+    const active = this.activeCompaction;
+    this.activeCompaction = null;
+    const id = active?.id ?? `pi-compaction:${randomUUID()}`;
+    const timestamp = new Date(active?.startedAt ?? endedAt).toISOString();
+    const trigger: 'manual' | 'auto' = event.reason === 'manual'
+      ? 'manual'
+      : (typeof event.reason === 'string' ? 'auto' : (active?.trigger ?? 'auto'));
+    const durationMs = readCompactionDuration(active?.startedAt, endedAt);
+    const result = event.result && typeof event.result === 'object' ? (event.result as AnyRecord) : undefined;
+    const errorMessage = typeof event.errorMessage === 'string' && event.errorMessage.trim()
+      ? event.errorMessage.trim()
+      : undefined;
+    const failed = Boolean(event.aborted) || Boolean(errorMessage) || (event.type === 'compaction_end' && !result);
+    const phase: 'done' | 'failed' = failed ? 'failed' : 'done';
+    const error = failed ? (event.aborted ? 'Compaction aborted' : (errorMessage ?? 'Compaction failed')) : undefined;
+    const preTokens = typeof result?.tokensBefore === 'number' && Number.isFinite(result.tokensBefore)
+      ? result.tokensBefore
+      : undefined;
+    const postTokens = typeof result?.estimatedTokensAfter === 'number' && Number.isFinite(result.estimatedTokensAfter)
+      ? result.estimatedTokensAfter
+      : undefined;
+    const summary = typeof result?.summary === 'string' && result.summary.trim()
+      ? result.summary.trim()
+      : undefined;
+
+    if (phase === 'done') {
+      this.lastMessageUsage = null;
+      this.compactedSinceLastMessage = true;
+    }
+
+    this.writer.send(createCompactionMessage({
+      id,
+      sessionId: this.sessionId,
+      provider: 'pi',
+      timestamp,
+      summary,
+      compact: {
+        phase,
+        trigger,
+        ...(preTokens !== undefined ? { preTokens } : {}),
+        ...(postTokens !== undefined ? { postTokens } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(error ? { error } : {}),
+      },
+    }));
   }
 
   private startTool(event: AnyRecord) {
@@ -281,22 +398,68 @@ export class PiTurn {
     });
   }
 
+  private openPermissionPrompt(
+    request: { toolName: string; input: unknown; context?: Record<string, unknown> },
+    onSettled: (outcome: TurnPermissionOutcome) => void,
+  ): void {
+    const requestId = this.permissions.open(request, onSettled, this.cancelled.signal);
+    if (!this.permissions.has(requestId)) return;
+    try {
+      sendUserNotification({
+        userId: this.writer.userId ?? null,
+        event: buildNotificationEvent({
+          provider: 'pi',
+          sessionId: this.sessionId,
+          kind: 'action_required',
+          code: 'permission.required',
+          severity: 'warning',
+          requiresUserAction: true,
+          meta: { toolName: request.toolName },
+          dedupeKey: `pi:permission:${requestId}`,
+        }),
+      });
+    } catch {
+      // Best-effort notification delivery must never block or fail a permission prompt.
+    }
+  }
+
+  private sendApprovalResponse(event: AnyRecord, outcome: TurnPermissionOutcome): void {
+    if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return;
+    if (outcome.cancelled) {
+      this.rpc?.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
+      return;
+    }
+    if (event.method === 'input') {
+      const message = typeof outcome.message === 'string' && outcome.message.trim()
+        ? outcome.message.trim()
+        : undefined;
+      this.rpc?.send({
+        type: 'extension_ui_response',
+        id: event.id,
+        value: JSON.stringify({ allow: outcome.allow, ...(message ? { message } : {}) }),
+      });
+      return;
+    }
+    this.rpc?.send({ type: 'extension_ui_response', id: event.id, confirmed: outcome.allow });
+  }
+
   private ui(event: AnyRecord) {
     if (event.method === 'notify' && event.message === this.ready) this.installed = true;
     if (event.method === 'notify' && event.message === this.ready + ':tools') this.toolsReady = true;
-    if (event.method === 'confirm' && event.title === 'CloudCLI tool permission') {
-      const { toolName, input } = JSON.parse(event.message) as { toolName: string; input: unknown };
+    if ((event.method === 'input' || event.method === 'confirm') && event.title === 'CloudCLI tool permission') {
+      const rawPayload = event.method === 'input' ? event.placeholder : event.message;
+      const { toolName, input } = JSON.parse(String(rawPayload || '{}')) as { toolName: string; input: unknown };
       if (isPiToolCallApproved(this.approvedRules, toolName, input)) {
-        this.rpc?.send({ type: 'extension_ui_response', id: event.id, confirmed: true });
+        this.sendApprovalResponse(event, { allow: true, cancelled: false });
         return;
       }
       if (this.unattended) {
-        this.rpc?.send({ type: 'extension_ui_response', id: event.id, confirmed: false });
+        this.sendApprovalResponse(event, { allow: false, cancelled: false });
         return;
       }
       const normalized = normalizePiToolStart(toolName, input);
       const { rule, pattern } = buildPiPermissionRule(toolName, input);
-      this.permissions.open(
+      this.openPermissionPrompt(
         {
           toolName: normalized.toolName,
           input: normalized.toolInput,
@@ -313,27 +476,24 @@ export class PiTurn {
             this.approvedRules.add(rule);
             if (outcome.rememberEntry === 'always') {
               void Promise.resolve(this.onRememberRule?.(rule)).catch(() => {});
+            } else {
+              this.onRememberSessionRule?.(rule);
             }
           }
-          if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return;
-          this.rpc?.send({
-            type: 'extension_ui_response',
-            id: event.id,
-            ...(outcome.cancelled ? { cancelled: true } : { confirmed: outcome.allow }),
-          });
+          this.sendApprovalResponse(event, outcome);
         },
-        this.cancelled.signal,
       );
       return;
     }
 
-    if (event.method === 'confirm' && event.title === 'CloudCLI exit plan mode') {
+    if ((event.method === 'input' || event.method === 'confirm') && event.title === 'CloudCLI exit plan mode') {
       if (this.unattended) {
         this.rpc?.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
         return;
       }
-      const payload = JSON.parse(String(event.message || '{}')) as { plan?: string };
-      this.permissions.open(
+      const rawPayload = event.method === 'input' ? event.placeholder : event.message;
+      const payload = JSON.parse(String(rawPayload || '{}')) as { plan?: string };
+      this.openPermissionPrompt(
         {
           toolName: 'ExitPlanMode',
           input: { plan: typeof payload.plan === 'string' ? payload.plan : '' },
@@ -343,14 +503,8 @@ export class PiTurn {
           if (outcome.allow) {
             this.onPlanApproved?.();
           }
-          if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return;
-          this.rpc?.send({
-            type: 'extension_ui_response',
-            id: event.id,
-            ...(outcome.cancelled ? { cancelled: true } : { confirmed: outcome.allow }),
-          });
+          this.sendApprovalResponse(event, outcome);
         },
-        this.cancelled.signal,
       );
       return;
     }
@@ -361,7 +515,7 @@ export class PiTurn {
         return;
       }
       const payload = JSON.parse(String(event.placeholder || '{}')) as { questions?: unknown[] };
-      this.permissions.open(
+      this.openPermissionPrompt(
         {
           toolName: 'AskUserQuestion',
           input: { questions: Array.isArray(payload.questions) ? payload.questions : [] },
@@ -376,7 +530,6 @@ export class PiTurn {
           const answers = (outcome.updatedInput as { answers?: Record<string, string> } | undefined)?.answers ?? {};
           this.rpc?.send({ type: 'extension_ui_response', id: event.id, value: JSON.stringify(answers) });
         },
-        this.cancelled.signal,
       );
       return;
     }
@@ -401,7 +554,7 @@ export class PiTurn {
       : isSelect && Array.isArray(event.options)
         ? event.options.map((opt: unknown) => ({ label: String(opt) }))
         : [];
-    this.permissions.open(
+    this.openPermissionPrompt(
       {
         toolName: 'AskUserQuestion',
         input: {
@@ -433,13 +586,12 @@ export class PiTurn {
           this.rpc?.send({ type: 'extension_ui_response', id: event.id, value: picked });
         }
       },
-      this.cancelled.signal,
     );
   }
 
-  decide(id: string, decision: ProviderPermissionDecision) {
-    if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return;
-    this.permissions.resolve(id, decision);
+  decide(id: string, decision: ProviderPermissionDecision): boolean {
+    if (this.cancelled.signal.aborted || this.rpc?.signal.aborted) return false;
+    return this.permissions.resolve(id, decision);
   }
 
   async wait(processExit: AbortSignal) {

@@ -5,7 +5,9 @@ import { afterEach, test, vi } from 'vitest';
 
 import type { PermissionMode } from '@/shared/types';
 import { i18n } from '@/modules/i18n';
+import enSettings from '@/modules/i18n/locales/en/settings.json';
 import frChat from '@/modules/i18n/locales/fr/chat.json';
+import zhCNSettings from '@/modules/i18n/locales/zh-CN/settings.json';
 import ComposerPermissionMenu from '@/modules/chat/composer/ComposerPermissionMenu';
 import { PromptInputFooter, PromptInputTools } from '@/modules/chat/composer/PromptInput';
 
@@ -263,4 +265,49 @@ test('the menu ends by saying Tab in the message box switches modes', () => {
   fireEvent.click(getByRole('button'));
 
   assert.equal(getByRole('menu').lastElementChild?.textContent, 'Press Tab in the message box to switch modes');
+});
+
+test('Pi renders its own localized permission mode descriptions instead of Codex fallbacks', async () => {
+  const renderPiMenu = () => render(
+    <ComposerPermissionMenu
+      permissionMode="default"
+      permissionModes={[...MODES]}
+      onSelectPermissionMode={() => {}}
+      provider="pi"
+      providerLabel="Pi"
+    />,
+  );
+
+  const enView = renderPiMenu();
+  fireEvent.click(enView.getByRole('button'));
+  const enRows = enView.getAllByRole('menuitemradio');
+  assert.equal(enRows.length, MODES.length);
+  MODES.forEach((mode, index) => {
+    assert.ok(
+      enRows[index].textContent?.includes(enSettings.defaultChatMode.pi[mode]),
+      `Pi ${mode} row should use en settings:defaultChatMode.pi.${mode}`,
+    );
+  });
+  enView.unmount();
+
+  await act(async () => {
+    await i18n.changeLanguage('zh-CN');
+  });
+  try {
+    const zhView = renderPiMenu();
+    fireEvent.click(zhView.getByRole('button'));
+    const zhRows = zhView.getAllByRole('menuitemradio');
+    assert.equal(zhRows.length, MODES.length);
+    MODES.forEach((mode, index) => {
+      assert.ok(
+        zhRows[index].textContent?.includes(zhCNSettings.defaultChatMode.pi[mode]),
+        `Pi ${mode} row should use zh-CN settings:defaultChatMode.pi.${mode}`,
+      );
+    });
+    zhView.unmount();
+  } finally {
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  }
 });

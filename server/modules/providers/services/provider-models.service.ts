@@ -58,6 +58,15 @@ type ProviderModelsServiceDependencies = {
  * `app_config` key of one provider's "use only my models" flag. It is app-wide
  * like the custom rows it filters, which carry no user id either.
  */
+const PROVIDER_DISPLAY_NAMES: Record<LLMProvider, string> = {
+  claude: 'Claude',
+  cursor: 'Cursor',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+  pi: 'Pi',
+};
+
 const customModelsOnlyConfigKey = (provider: LLMProvider): string => (
   `provider_models_custom_only:${provider}`
 );
@@ -278,11 +287,13 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     const retainedNativeId = existing?.modelId === modelId;
     const policy = catalogPolicyFor(provider);
     if (policy.nativeAliasOnly) {
+      const providerLabel = PROVIDER_DISPLAY_NAMES[provider];
+      const article = /^[aeiou]/i.test(providerLabel) ? 'an' : 'a';
       if (input.effort != null || (existing && !retainedNativeId)) {
-        throw new AppError('Only the display name can be changed for an Antigravity model.', { code: 'INVALID_MODEL', statusCode: 400 });
+        throw new AppError(`Only the display name can be changed for ${article} ${providerLabel} model.`, { code: 'INVALID_MODEL', statusCode: 400 });
       }
       if (!retainedNativeId && !predefined.OPTIONS.some((option) => option.value === modelId && !option.presetFor)) {
-        throw new AppError('Choose a model from the Antigravity catalog.', { code: 'INVALID_MODEL', statusCode: 400 });
+        throw new AppError(`Choose a model from the ${providerLabel} catalog.`, { code: 'INVALID_MODEL', statusCode: 400 });
       }
     } else if (!retainedNativeId && predefined.OPTIONS.some((option) => option.value === modelId)) {
       throw new AppError(`A ${provider} model with this ID already exists.`, {

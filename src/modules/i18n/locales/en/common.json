@@ -388,6 +388,7 @@
     "unknownProvider": "Unknown",
     "browseFolders": "Browse folders",
     "closeLoginModal": "Close login modal",
+    "piLoginHint": "Run /login in the Pi terminal below to sign in to a provider, then exit with /quit or Ctrl+C when done.",
     "pluginLoadFailed": "Plugin failed to load: {{error}}"
   },
   "workflow": {

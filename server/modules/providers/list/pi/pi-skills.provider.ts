@@ -13,6 +13,22 @@ const INVOCATION_CACHE_TTL_MS = 60_000;
 const invocationCache = new Map<string, { expiresAt: number; commands: ProviderInvocation[] }>();
 const pendingInvocations = new Map<string, Promise<ProviderInvocation[]>>();
 
+/** Built-in TUI commands omitted by Pi's `get_commands` RPC that CloudCLI maps to native RPC commands. */
+const PI_BUILTIN_INVOCATIONS: readonly ProviderInvocation[] = [
+  {
+    name: '/compact',
+    description: 'Compact conversation context (optional custom instructions)',
+    kind: 'command',
+  },
+];
+
+/** Merges CloudCLI-supported built-in Pi slash commands (e.g. `/compact`) into discovered `get_commands` invocations. Used by `pi-skills.provider.ts` and Pi unit tests. */
+export function mergePiBuiltinInvocations(discovered: ProviderInvocation[]): ProviderInvocation[] {
+  const seen = new Set(discovered.map((item) => item.name.toLowerCase()));
+  const extras = PI_BUILTIN_INVOCATIONS.filter((item) => !seen.has(item.name.toLowerCase()));
+  return [...discovered, ...extras];
+}
+
 function getGlobalPiSkillsDir(): string {
   return path.join(getPiAgentSourceDir(), 'skills');
 }
@@ -39,9 +55,9 @@ async function probePiInvocations(cwd: string): Promise<ProviderInvocation[]> {
         kind: command.source === 'skill' ? 'skill' : 'command',
       });
     }
-    return results;
+    return mergePiBuiltinInvocations(results);
   } catch {
-    return [];
+    return mergePiBuiltinInvocations([]);
   } finally {
     await rpc.close();
     await agent.cleanup();

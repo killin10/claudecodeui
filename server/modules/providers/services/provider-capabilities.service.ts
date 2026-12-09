@@ -109,6 +109,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSteering: true,
     supportsContextClearing: true,
     usesNativeSlashCommands: true,
+    nativeEffortLevelsOnly: true,
     mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd'] },
   },
   antigravity: {
