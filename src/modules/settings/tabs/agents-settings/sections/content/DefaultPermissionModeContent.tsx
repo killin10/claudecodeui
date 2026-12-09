@@ -2,7 +2,7 @@ import { useId, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, Shield } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES } from '@/shared/constants';
+import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, PI_PERMISSION_MODES } from '@/shared/constants';
 import {
   isUserPreferenceSaving,
   readUserPreference,
@@ -10,12 +10,16 @@ import {
   subscribeToUserPreferences,
 } from '@/shared/userSettings';
 
-/** Rendered by AgentCategoryContentSection to set the account fallback mode for OpenCode and Antigravity. */
-export default function DefaultPermissionModeContent({ provider }: { provider: 'antigravity' | 'opencode' }) {
+/** Rendered by AgentCategoryContentSection to set the account fallback mode for OpenCode, Antigravity, and Pi. */
+export default function DefaultPermissionModeContent({ provider }: { provider: 'antigravity' | 'opencode' | 'pi' }) {
   const { t } = useTranslation('settings');
   const group = useId();
   const key = `${provider}DefaultMode` as const;
-  const modes = provider === 'opencode' ? OPENCODE_PERMISSION_MODES : ANTIGRAVITY_PERMISSION_MODES;
+  const modes = provider === 'opencode'
+    ? OPENCODE_PERMISSION_MODES
+    : provider === 'pi'
+      ? PI_PERMISSION_MODES
+      : ANTIGRAVITY_PERMISSION_MODES;
   // Keep the selected card in sync when account preferences finish loading.
   const mode = useSyncExternalStore(subscribeToUserPreferences, () => readUserPreference<string>(key, ''));
   const saving = useSyncExternalStore(subscribeToUserPreferences, () => isUserPreferenceSaving(key));

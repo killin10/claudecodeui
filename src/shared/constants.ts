@@ -132,7 +132,7 @@ export const FILE_STATUS_GROUPS: GitStatusGroupEntry[] = [
 //----------------- MCP SERVERS ------------
 
 /** Every provider that can host MCP servers, in the order the settings page lists them; what a provider accepts comes from the capabilities endpoint, not from here. */
-export const MCP_PROVIDERS: McpProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
+export const MCP_PROVIDERS: McpProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'pi'];
 
 /** Canonical display name for each LLM provider, shared across chat, MCP, settings, and model library UI. */
 export const PROVIDER_DISPLAY_NAMES: Record<LLMProvider, string> = {
@@ -217,6 +217,9 @@ export const OPENCODE_PERMISSION_MODES = ['default', 'acceptEdits', 'bypassPermi
 
 /** Antigravity chat modes used by the settings cards and composer before capability discovery. */
 export const ANTIGRAVITY_PERMISSION_MODES = ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'] as const;
+
+/** Pi chat modes used by the settings cards and composer before capability discovery. */
+export const PI_PERMISSION_MODES = ['default', 'acceptEdits', 'bypassPermissions', 'plan'] as const;
 
 /**
  * Per-provider preference key holding that provider's tool-permission

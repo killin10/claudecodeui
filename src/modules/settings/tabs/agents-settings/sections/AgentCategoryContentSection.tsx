@@ -95,6 +95,8 @@ export default function AgentCategoryContentSection({
 
       {selectedCategory === 'permissions' && selectedAgent === 'antigravity' && <DefaultPermissionModeContent provider="antigravity" />}
 
+      {selectedCategory === 'permissions' && selectedAgent === 'pi' && <DefaultPermissionModeContent provider="pi" />}
+
       {selectedCategory === 'skills' && (
         <ProviderSkills
           selectedProvider={selectedAgent}

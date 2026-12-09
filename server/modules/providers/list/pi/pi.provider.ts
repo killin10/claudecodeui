@@ -7,16 +7,14 @@ import {
   deletePiSessionData,
   PI_ISOLATED_FLAGS,
   preparePiAgent,
+  readPiAuthStatus,
 } from './pi-environment.js';
 import { piFork } from './pi-fork.provider.js';
+import { PiMcpProvider } from './pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, piModels } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
 import { piRuntime } from './pi-runtime.js';
 import { PiSkillsProvider } from './pi-skills.provider.js';
-
-async function unsupported(): Promise<never> {
-  throw new Error('CloudCLI does not manage global Pi MCP servers yet.');
-}
 
 /** Runs an ephemeral, tool-less Pi RPC turn to generate a headless draft (e.g. Git commit message). */
 async function generatePiDraft(input: { prompt: string; cwd: string; model: string; effort?: string | null }): Promise<string> {
@@ -70,7 +68,7 @@ async function generatePiDraft(input: { prompt: string; cwd: string; model: stri
   }
 }
 
-/** Official Pi Coding Agent RPC adapter for ordinary Chat, Git drafts, forks, side questions, skills, and scoped personal-agent runs. Used by `provider.registry.ts`. */
+/** Official Pi Coding Agent RPC adapter for ordinary Chat, Git drafts, forks, side questions, skills, MCP, and scoped personal-agent runs. Used by `provider.registry.ts`. */
 export const piProvider: IProvider = {
   id: 'pi',
   runtime: piRuntime,
@@ -81,13 +79,25 @@ export const piProvider: IProvider = {
     checkInstalled: () => probeCliVersion('pi'),
     async getStatus() {
       const { installed, version } = probeCliVersion('pi');
+      if (!installed) {
+        return {
+          provider: 'pi',
+          installed: false,
+          installedVersion: null,
+          authenticated: false,
+          email: null,
+          method: null,
+          error: 'pi is not installed.',
+        };
+      }
+      const { authenticated, method } = await readPiAuthStatus();
       return {
         provider: 'pi',
         installed,
         installedVersion: version,
-        authenticated: installed ? null : false,
+        authenticated,
         email: null,
-        method: null,
+        method,
       };
     },
   },
@@ -98,11 +108,5 @@ export const piProvider: IProvider = {
   },
   sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },
   skills: new PiSkillsProvider(),
-  mcp: {
-    supportsScope: () => false,
-    listServers: async () => ({ user: [], local: [], project: [] }),
-    listServersForScope: async () => [],
-    upsertServer: unsupported,
-    removeServer: unsupported,
-  },
+  mcp: new PiMcpProvider(),
 };

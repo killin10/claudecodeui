@@ -66,6 +66,15 @@ const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
     subtextClass: 'text-zinc-700 dark:text-zinc-300',
     buttonClass: 'bg-zinc-900 hover:bg-zinc-800 active:bg-zinc-950 dark:bg-zinc-700 dark:hover:bg-zinc-600',
   },
+  pi: {
+    name: PROVIDER_DISPLAY_NAMES.pi,
+    description: 'Pi Coding Agent CLI',
+    bgClass: 'bg-muted/50',
+    borderClass: 'border-border',
+    textClass: 'text-foreground',
+    subtextClass: 'text-muted-foreground',
+    buttonClass: 'bg-zinc-900 hover:bg-zinc-800 active:bg-zinc-950 dark:bg-zinc-700 dark:hover:bg-zinc-600',
+  },
 };
 
 type SubscriptionOverrideNoticeProps = {

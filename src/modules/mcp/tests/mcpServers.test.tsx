@@ -44,6 +44,7 @@ vi.mock('@/shared/api', async (importOriginal) => {
             { provider: 'codex', mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd', 'envVars', 'bearerTokenEnvVar', 'envHttpHeaders'] } },
             { provider: 'antigravity', mcp: { scopes: ['user'], transports: ['stdio', 'http'], fields: [] } },
             { provider: 'opencode', mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: [] } },
+            { provider: 'pi', mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd'] } },
           ],
         }),
         aggregatedMcpServers: async (...args: unknown[]) => {
@@ -86,6 +87,7 @@ const row = (overrides: Partial<AggregatedMcpServer>): AggregatedMcpServer => ({
     codex: { presence: 'present', differs: true },
     opencode: { presence: 'absent', differs: false },
     antigravity: { presence: 'absent', differs: false },
+    pi: { presence: 'absent', differs: false },
   },
   hasDrift: true,
   managed: false,
@@ -116,6 +118,7 @@ beforeEach(() => {
       codex: { presence: 'absent', differs: false },
       opencode: { presence: 'absent', differs: false },
       antigravity: { presence: 'unsupported', differs: false },
+      pi: { presence: 'absent', differs: false },
     } })],
     local: [row({ name: 'claude-only', scope: 'local', workspacePath: '/work/alpha', hasDrift: false, providers: {
       claude: { presence: 'present', differs: false },
@@ -123,6 +126,7 @@ beforeEach(() => {
       codex: { presence: 'unsupported', differs: false },
       opencode: { presence: 'unsupported', differs: false },
       antigravity: { presence: 'unsupported', differs: false },
+      pi: { presence: 'unsupported', differs: false },
     } })],
   };
   vi.spyOn(window, 'confirm').mockReturnValue(true);

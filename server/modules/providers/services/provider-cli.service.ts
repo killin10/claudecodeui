@@ -102,6 +102,10 @@ const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
     resolveUpdate: () => ({ command: 'opencode', args: ['upgrade'] }),
     npmPackage: 'opencode-ai',
   },
+  pi: {
+    resolveUpdate: () => ({ command: 'pi', args: ['update'] }),
+    npmPackage: '@earendil-works/pi-coding-agent',
+  },
 };
 
 /** Why the settings page offers no update: the CLI ships with CloudCLI, or the hosting platform manages the CLIs. */

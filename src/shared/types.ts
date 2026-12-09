@@ -1338,7 +1338,7 @@ export type CommitGraphRow = {
 //----------------- MCP SERVERS ------------
 
 /** The LLM provider whose MCP server configuration is being read or written; use it to key provider-specific MCP capabilities such as supported scopes and transports. */
-export type McpProvider = Exclude<LLMProvider, 'pi'>;
+export type McpProvider = LLMProvider;
 
 /** Where an MCP server definition is stored - the user's global provider config, Claude's project-local config, or a project workspace config - and therefore which config file a read or write targets. */
 export type McpScope = 'user' | 'local' | 'project';
@@ -1633,7 +1633,7 @@ export type AgentContext = {
 export type SettingsMainTab = 'account' | 'agents' | 'mcp' | 'appearance' | 'git' | 'api' | 'voice' | 'tasks' | 'browser' | 'notifications' | 'plugins' | 'about';
 
 /** A CLI with globally managed account, permission or skill settings. Pi uses run-scoped resources. */
-export type AgentProvider = Exclude<LLMProvider, 'pi'>;
+export type AgentProvider = LLMProvider;
 
 /** One category of per-agent configuration in the agents settings tab (account, permissions or skills); use it to key which panel the tab renders. MCP servers are cross-provider and have their own main tab. */
 export type AgentCategory = 'account' | 'permissions' | 'skills';

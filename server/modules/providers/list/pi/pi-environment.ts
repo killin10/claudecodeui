@@ -89,6 +89,10 @@ export async function preparePiAgent(options: { includeUserResources?: boolean }
           await symlink(target, path.join(directory, dirName));
         }
       }
+      const userMcp = path.join(source, 'mcp.json');
+      if (existsSync(userMcp)) {
+        await symlink(userMcp, path.join(directory, 'mcp.json'));
+      }
     }
     const defaultModelId = await readPiDefaultModel(source);
     const slash = defaultModelId ? defaultModelId.indexOf('/') : -1;
@@ -100,6 +104,66 @@ export async function preparePiAgent(options: { includeUserResources?: boolean }
     await cleanup();
     throw error;
   }
+}
+
+/** Reports whether user or workspace Pi MCP config files exist so ordinary chats only load MCP when configured. Used by `list/pi/pi-runtime.ts`. */
+export function hasPiMcpConfig(projectPath: string, sourceDir = getPiAgentSourceDir()): boolean {
+  return existsSync(path.join(sourceDir, 'mcp.json')) || existsSync(path.join(projectPath, '.pi', 'mcp.json'));
+}
+
+/**
+ * Inspects Pi's local `auth.json` and `models.json` without exposing credentials
+ * to report real readiness in Settings → Agents.
+ * Used by `list/pi/pi.provider.ts`.
+ */
+export async function readPiAuthStatus(sourceDir = getPiAgentSourceDir()): Promise<{
+  authenticated: boolean;
+  method: string | null;
+}> {
+  const defaultModel = await readPiDefaultModel(sourceDir);
+  const defaultProvider = defaultModel ? defaultModel.slice(0, defaultModel.indexOf('/')) : null;
+
+  const authPath = path.join(sourceDir, 'auth.json');
+  if (existsSync(authPath)) {
+    try {
+      const parsed = JSON.parse(await readFile(authPath, 'utf8')) as Record<string, unknown>;
+      const entries = Object.entries(parsed).filter(([, value]) => {
+        if (!value || typeof value !== 'object') return false;
+        const record = value as Record<string, unknown>;
+        return Boolean(record.key || record.access || record.refresh || record.token);
+      });
+      if (entries.length > 0) {
+        const preferred = defaultProvider ? entries.find(([key]) => key === defaultProvider) : undefined;
+        const chosen = (preferred ?? entries[0])[1] as Record<string, unknown>;
+        const method = typeof chosen.type === 'string' && chosen.type.trim() ? chosen.type.trim() : 'api_key';
+        return { authenticated: true, method };
+      }
+    } catch {
+      // Fall through to check models.json custom providers.
+    }
+  }
+
+  const modelsPath = path.join(sourceDir, 'models.json');
+  if (existsSync(modelsPath)) {
+    try {
+      const parsed = JSON.parse(await readFile(modelsPath, 'utf8')) as { providers?: Record<string, unknown> };
+      const providers = parsed.providers && typeof parsed.providers === 'object'
+        ? Object.values(parsed.providers)
+        : [];
+      const hasCustomKey = providers.some((entry) => {
+        if (!entry || typeof entry !== 'object') return false;
+        const record = entry as Record<string, unknown>;
+        return typeof record.apiKey === 'string' && record.apiKey.trim().length > 0;
+      });
+      if (hasCustomKey) {
+        return { authenticated: true, method: 'api_key' };
+      }
+    } catch {
+      // Ignore malformed custom models file.
+    }
+  }
+
+  return { authenticated: false, method: null };
 }
 
 /** Writes a `0o600` private file inside the turn's temporary agent directory so secrets never appear in process env. Used by `list/pi/pi-runtime.ts`. */

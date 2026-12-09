@@ -11,10 +11,12 @@ import {
   deletePiSessionData,
   isolateForkedPiSessionFile,
   piSessionArgs,
+  readPiAuthStatus,
   readPiDefaultModel,
   resolvePiSessionFile,
 } from '../list/pi/pi-environment.js';
 import { piFork } from '../list/pi/pi-fork.provider.js';
+import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
@@ -288,4 +290,61 @@ test('Pi effort args and forked session isolation enforce safe paths and whole-s
     /missing or ambiguous/,
   );
   assert.equal(await deletePiSessionData('fork-native-id'), true);
+});
+
+test('PiMcpProvider manages user and project mcp.json and readPiAuthStatus inspects auth.json safely', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-mcp-auth-'));
+  const agentDir = path.join(root, 'agent');
+  const workspaceDir = path.join(root, 'workspace');
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // Unauthenticated when neither auth.json nor models.json has credentials.
+  assert.deepEqual(await readPiAuthStatus(agentDir), { authenticated: false, method: null });
+
+  const mcp = new PiMcpProvider();
+  assert.equal(mcp.supportsScope('user'), true);
+  assert.equal(mcp.supportsScope('project'), true);
+  assert.equal(mcp.supportsScope('local'), false);
+
+  await mcp.upsertServer({
+    name: 'fs',
+    scope: 'user',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-filesystem', '.'],
+    cwd: workspaceDir,
+  });
+  await mcp.upsertServer({
+    name: 'docs',
+    scope: 'project',
+    workspacePath: workspaceDir,
+    transport: 'http',
+    url: 'https://example.com/mcp',
+    headers: { Authorization: 'Bearer ${DOCS_TOKEN}' },
+  });
+
+  const listed = await mcp.listServers({ workspacePath: workspaceDir });
+  assert.equal(listed.user.length, 1);
+  assert.equal(listed.user[0]?.name, 'fs');
+  assert.equal(listed.user[0]?.cwd, workspaceDir);
+  assert.equal(listed.project.length, 1);
+  assert.equal(listed.project[0]?.name, 'docs');
+  assert.equal(listed.project[0]?.url, 'https://example.com/mcp');
+
+  await mcp.removeServer({ name: 'docs', scope: 'project', workspacePath: workspaceDir });
+  assert.equal((await mcp.listServersForScope('project', { workspacePath: workspaceDir })).length, 0);
+
+  // Verify auth.json detection prefers defaultProvider method from settings.json.
+  await writeFile(path.join(agentDir, 'settings.json'), JSON.stringify({ defaultProvider: 'openai', defaultModel: 'gpt-5' }));
+  await writeFile(path.join(agentDir, 'auth.json'), JSON.stringify({
+    anthropic: { type: 'api_key', key: 'redacted-test' },
+    openai: { type: 'oauth', access: 'redacted-oauth' },
+  }));
+  assert.deepEqual(await readPiAuthStatus(agentDir), { authenticated: true, method: 'oauth' });
 });

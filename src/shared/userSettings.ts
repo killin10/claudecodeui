@@ -27,6 +27,7 @@ export type UserPreferences = {
   opencodePermissions: unknown;
   opencodeDefaultMode: string;
   antigravityDefaultMode: string;
+  piDefaultMode: string;
   codeEditorSettings: unknown;
   uiPreferences: unknown;
   selectedProvider: string;
@@ -66,6 +67,7 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   opencodePermissions: 'opencode-settings',
   opencodeDefaultMode: '',
   antigravityDefaultMode: '',
+  piDefaultMode: '',
   // Unused: the four code-editor settings never shared one key, so they are
   // read by readLegacyCodeEditorSettings instead.
   codeEditorSettings: '',

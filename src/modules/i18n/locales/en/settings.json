@@ -16,6 +16,12 @@
       "acceptEdits": "Automatically approve edit requests. Other requests still prompt you.",
       "bypassPermissions": "Automatically approve every request that OpenCode sends to CloudCLI. Native deny rules still apply.",
       "plan": "Start the chat with OpenCode’s plan agent."
+    },
+    "pi": {
+      "default": "Prompt for approval before Pi runs shell commands or edits files.",
+      "acceptEdits": "Automatically approve file edits. Shell commands still prompt you.",
+      "bypassPermissions": "Automatically approve all Pi tool calls without prompting.",
+      "plan": "Start in read-only planning mode to inspect and propose a plan before making changes."
     }
   },
   "opencodePermissions": {

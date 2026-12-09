@@ -16,6 +16,12 @@
       "acceptEdits": "自动批准文件编辑请求，其他审批请求仍会询问你。",
       "bypassPermissions": "自动批准 OpenCode 发给 CloudCLI 的所有审批请求。原生拒绝规则仍然生效。",
       "plan": "使用 OpenCode 的计划智能体开始会话。"
+    },
+    "pi": {
+      "default": "在 Pi 执行终端命令或修改文件前询问你审批。",
+      "acceptEdits": "自动批准文件编辑操作，终端命令仍会询问你。",
+      "bypassPermissions": "自动批准 Pi 的所有工具调用，不再逐次确认。",
+      "plan": "以只读计划模式启动，先分析代码并给出方案，不执行修改。"
     }
   },
   "opencodePermissions": {

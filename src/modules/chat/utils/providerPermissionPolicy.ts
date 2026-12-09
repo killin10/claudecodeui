@@ -47,7 +47,7 @@ export function readProviderConfiguredPermissionMode(provider: LLMProvider): str
   if (provider === 'codex') {
     return readUserPreference<{ permissionMode?: string } | null>('codexPermissions', null)?.permissionMode ?? '';
   }
-  if (provider === 'antigravity' || provider === 'opencode') {
+  if (provider === 'antigravity' || provider === 'opencode' || provider === 'pi') {
     return readUserPreference<string>(`${provider}DefaultMode`, '');
   }
   return '';
@@ -61,7 +61,7 @@ export function shouldTrackExplicitPermissionChoice(
   provider: LLMProvider,
   hasComposerSession: boolean,
 ): boolean {
-  return provider === 'codex' || provider === 'opencode' || (provider === 'antigravity' && !hasComposerSession);
+  return provider === 'codex' || provider === 'opencode' || ((provider === 'antigravity' || provider === 'pi') && !hasComposerSession);
 }
 
 /**

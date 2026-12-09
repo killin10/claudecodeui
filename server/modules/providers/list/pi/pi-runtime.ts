@@ -14,6 +14,7 @@ import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/
 
 import { bindPiAssistantTurn, type PiAssistantTurnBinding } from './pi-assistant.provider.js';
 import {
+  hasPiMcpConfig,
   PI_CHAT_BASE_FLAGS,
   PI_ISOLATED_FLAGS,
   piSessionArgs,
@@ -112,6 +113,7 @@ async function startRpc(
     : [];
 
   const baseFlags = binding.isAssistant ? PI_ISOLATED_FLAGS : PI_CHAT_BASE_FLAGS;
+  const enableMcp = Boolean(binding.endpoint) || (!binding.isAssistant && hasPiMcpConfig(options.projectPath));
   const args = [
     ...baseFlags,
     '--agent-dir', agent.directory,
@@ -120,7 +122,7 @@ async function startRpc(
     ...formatPiModelArgs(options.model, agent.defaultArgs),
     ...formatPiEffortArgs(options.effort),
     ...systemPromptArgs,
-    ...(binding.endpoint ? ['-e', 'builtin:mcp'] : ['--no-mcp']),
+    ...(enableMcp ? ['-e', 'builtin:mcp'] : ['--no-mcp']),
     '--tools', ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', ...binding.tools].join(','),
   ];
   turn.cancelled.signal.throwIfAborted();
@@ -139,15 +141,18 @@ async function verifyBinding(
   rpc: PiRpc,
   native: string | null,
   model: string | undefined,
+  requireStrictTools: boolean,
   context: ProviderRuntimeContext,
 ) {
   const state = await rpc.request('get_state');
   if (!turn.installed || typeof state.sessionId !== 'string' || !state.sessionId || (native && state.sessionId !== native)) {
     throw new Error('Pi session or permission extension did not initialize.');
   }
-  const check = await rpc.request('prompt', { message: '/cloudcli-check-tools' });
-  if (!turn.toolsReady || check.disposition !== 'handled') {
-    throw new Error('Pi did not load the tools for this submission.');
+  if (requireStrictTools) {
+    const check = await rpc.request('prompt', { message: '/cloudcli-check-tools' });
+    if (!turn.toolsReady || check.disposition !== 'handled') {
+      throw new Error('Pi did not load the tools for this submission.');
+    }
   }
   if (!state.model?.provider || !state.model.id) {
     throw new Error('Pi has no configured model.');
@@ -175,7 +180,7 @@ async function execute(
     const native = context.resolveProviderSessionId(turn.sessionId);
     const storedJsonlPath = native ? sessionsDb.getSessionById(turn.sessionId)?.jsonl_path : null;
     const rpc = await startRpc(turn, options, native, storedJsonlPath, agent, binding);
-    await verifyBinding(turn, rpc, native, options.model, context);
+    await verifyBinding(turn, rpc, native, options.model, binding.isAssistant, context);
     turn.cancelled.signal.throwIfAborted();
 
     const prepared = await preparePiUserInput(
