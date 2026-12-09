@@ -1,7 +1,9 @@
 import { Activity, AlertTriangle, CheckCircle2, CircleHelp, FileText } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import ReactMarkdown from 'react-markdown';
 import { Link, useLocation } from 'react-router-dom';
+import remarkGfm from 'remark-gfm';
 
 import {
   assistantEventHash,
@@ -108,7 +110,11 @@ export function AssistantTaskEventCard({
           </Link>
         )}
       </div>
-      <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground/95">{event.body}</p>
+      <div className="prose prose-sm max-w-none overflow-x-auto break-words leading-relaxed text-foreground/95 dark:prose-invert [&_p]:whitespace-pre-line">
+        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>
+          {event.body}
+        </ReactMarkdown>
+      </div>
       {event.artifacts.length > 0 && (
         <div className="space-y-1.5">
           {event.artifacts.map((artifact) => (

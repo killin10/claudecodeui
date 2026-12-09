@@ -127,7 +127,7 @@ describe('personal-agent UI', () => {
       task: 'task-1',
       title: 'Weekly Report',
       kind: 'delivery',
-      body: 'Draft is ready.',
+      body: '**主服务实测**：真实模型 `zai-coding-cn/glm-5.3`。',
       time: 1000,
       run: 'run-1',
       artifacts: [{ id: 'a1', title: 'Summary', path: '/tmp/summary.md' }],
@@ -144,6 +144,8 @@ describe('personal-agent UI', () => {
       </MemoryRouter>,
     );
 
+    assert.equal(getByText('主服务实测').tagName, 'STRONG');
+    assert.equal(getByText('zai-coding-cn/glm-5.3').tagName, 'CODE');
     fireEvent.click(getByText('Summary'));
     fireEvent.click(getByText('/tmp/report.md'));
     fireEvent.click(getByText('assistant:reply'));
