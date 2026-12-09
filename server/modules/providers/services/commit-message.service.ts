@@ -1,9 +1,10 @@
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
+import type { LLMProvider } from '@/shared/types.js';
 
 /** Used by Git to generate a draft without adding a turn to the user's conversation. */
 export async function generateProviderCommitMessage(
-  provider: 'codex' | 'opencode' | 'antigravity',
+  provider: LLMProvider,
   prompt: string,
   cwd: string,
   sessionId?: string,

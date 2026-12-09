@@ -1,57 +1,105 @@
 import { sessionMessagesDb } from '@/modules/database/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
+import type { AnyRecord } from '@/shared/types.js';
 import { probeCliVersion } from '@/shared/utils.js';
 
-import { preparePiAgent } from './pi-environment.js';
+import {
+  deletePiSessionData,
+  PI_ISOLATED_FLAGS,
+  preparePiAgent,
+} from './pi-environment.js';
+import { formatPiModelArgs, piModels } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
 import { piRuntime } from './pi-runtime.js';
 
-const defaultModel = { value: 'pi-default', label: 'Pi CLI default' };
+async function unsupported(): Promise<never> {
+  throw new Error('CloudCLI does not manage global Pi resources.');
+}
 
-async function getSupportedModels() {
-  const options = [defaultModel];
-  if (!probeCliVersion('pi').installed) return { DEFAULT: defaultModel.value, OPTIONS: options };
+/** Runs an ephemeral, tool-less Pi RPC turn to generate a headless draft (e.g. Git commit message). */
+async function generatePiDraft(input: { prompt: string; cwd: string; model: string; effort?: string | null }): Promise<string> {
   const agent = await preparePiAgent();
-  const rpc = new PiRpc(['--agent-dir', agent.directory, '--no-session', '--no-mcp', '--no-tools'],
-    agent.directory, process.env, () => {});
-  try {
-    const data = await rpc.request('get_available_models');
-    for (const model of data.models) {
-      if (typeof model.provider !== 'string' || typeof model.id !== 'string') throw new Error('Invalid Pi model catalog.');
-      const value = `${model.provider}/${model.id}`;
-      options.push({ value, label: value });
+  let text = '';
+  let failure: string | undefined;
+  const settled = new AbortController();
+
+  const onEvent = (event: AnyRecord) => {
+    if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') {
+      text += String(event.assistantMessageEvent.delta ?? '');
+    } else if (event.type === 'message_end' && event.message?.role === 'assistant') {
+      failure = event.message.stopReason === 'error'
+        ? (event.message.errorMessage || 'Pi draft request failed.')
+        : undefined;
+    } else if (event.type === 'agent_settled') {
+      if (event.aborted) failure ??= 'Pi aborted the draft request.';
+      settled.abort();
+    } else if (event.type === 'extension_ui_request' && ['select', 'confirm', 'input', 'editor'].includes(event.method)) {
+      rpc.send({ type: 'extension_ui_response', id: event.id, cancelled: true });
     }
-    return { DEFAULT: defaultModel.value, OPTIONS: options };
+  };
+
+  const args = [
+    ...PI_ISOLATED_FLAGS,
+    '--agent-dir', agent.directory,
+    '--no-session',
+    '--no-mcp',
+    '--no-tools',
+    ...formatPiModelArgs(input.model, agent.defaultArgs),
+    ...(input.effort ? ['--thinking', input.effort] : []),
+  ];
+  const rpc = new PiRpc(args, input.cwd, process.env, onEvent);
+  try {
+    const accepted = await rpc.request('prompt', { message: input.prompt });
+    if (accepted.disposition !== 'started') {
+      throw new Error(`Pi did not start draft generation (${accepted.disposition}).`);
+    }
+    const deadline = AbortSignal.timeout(120_000);
+    const signal = AbortSignal.any([settled.signal, rpc.signal, deadline]);
+    if (!signal.aborted) {
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+    }
+    deadline.throwIfAborted();
+    if (!settled.signal.aborted) rpc.signal.throwIfAborted();
+    if (failure) throw new Error(failure);
+    return text.trim();
   } finally {
     await rpc.close();
     await agent.cleanup();
   }
 }
 
-async function unsupported(): Promise<never> {
-  throw new Error('CloudCLI does not manage global Pi resources.');
-}
-
-/** Optional official RPC adapter for ordinary Chat and scoped personal-agent runs. */
+/** Official Pi Coding Agent RPC adapter for ordinary Chat, Git drafts, and scoped personal-agent runs. Used by `provider.registry.ts`. */
 export const piProvider: IProvider = {
   id: 'pi',
   runtime: piRuntime,
-  models: {
-    catalogPolicy: { usesNativeOptions: true, nativeAliasOnly: true },
-    getSupportedModels,
-    getCurrentActiveModel: async () => ({ model: defaultModel.value, isFallback: true }),
-  },
+  models: piModels,
+  generateDraft: generatePiDraft,
   auth: {
     checkInstalled: () => probeCliVersion('pi'),
     async getStatus() {
       const { installed, version } = probeCliVersion('pi');
-      return { provider: 'pi', installed, installedVersion: version, authenticated: installed ? null : false,
-        email: null, method: null };
+      return {
+        provider: 'pi',
+        installed,
+        installedVersion: version,
+        authenticated: installed ? null : false,
+        email: null,
+        method: null,
+      };
     },
   },
-  sessions: { normalizeMessage: () => [], fetchHistory: (session, options) => sessionMessagesDb.fetchHistory(session, options) },
+  sessions: {
+    normalizeMessage: () => [],
+    fetchHistory: (session, options) => sessionMessagesDb.fetchHistory(session, options),
+    deleteSessionData: deletePiSessionData,
+  },
   sessionSynchronizer: { synchronize: async () => 0, synchronizeFile: async () => null },
   skills: { listSkills: async () => [], addSkills: unsupported, removeSkill: unsupported },
-  mcp: { supportsScope: () => false, listServers: async () => ({ user: [], local: [], project: [] }),
-    listServersForScope: async () => [], upsertServer: unsupported, removeServer: unsupported },
+  mcp: {
+    supportsScope: () => false,
+    listServers: async () => ({ user: [], local: [], project: [] }),
+    listServersForScope: async () => [],
+    upsertServer: unsupported,
+    removeServer: unsupported,
+  },
 };

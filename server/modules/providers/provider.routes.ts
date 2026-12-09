@@ -23,7 +23,7 @@ import type {
   SaveMcpServerToProvidersInput,
   UpsertProviderMcpServerInput,
 } from '@/shared/index.js';
-import { AppError, asyncHandler, createApiSuccessResponse, isOwnerScopedProvider, SIDE_QUESTION_ID_PATTERN } from '@/shared/index.js';
+import { AppError, asyncHandler, createApiSuccessResponse, isOwnerScopedProvider, LLM_PROVIDERS, SIDE_QUESTION_ID_PATTERN } from '@/shared/index.js';
 
 const router = express.Router();
 
@@ -379,15 +379,8 @@ const parseProviderSkillCreatePayload = (payload: unknown): ProviderSkillCreateI
 
 const parseProvider = (value: unknown): LLMProvider => {
   const normalized = normalizeProviderParam(value);
-  if (
-    normalized === 'claude'
-    || normalized === 'codex'
-    || normalized === 'cursor'
-    || normalized === 'opencode'
-    || normalized === 'antigravity'
-    || normalized === 'pi'
-  ) {
-    return normalized;
+  if ((LLM_PROVIDERS as readonly string[]).includes(normalized)) {
+    return normalized as LLMProvider;
   }
 
   throw new AppError(`Unsupported provider "${normalized}".`, {

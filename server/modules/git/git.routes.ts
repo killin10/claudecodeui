@@ -1159,7 +1159,7 @@ ${diffContext.substring(0, 4000)}
 
 Generate the commit message:`;
 
-  if (provider === 'codex' || provider === 'opencode' || provider === 'antigravity') {
+  if (provider !== 'claude' && provider !== 'cursor') {
     const text = await dependencies.generateProviderCommitMessage(provider, prompt, projectPath, sessionId, model);
     const message = cleanCommitMessage(text);
     if (!message) throw new Error('The model returned an empty commit message.');

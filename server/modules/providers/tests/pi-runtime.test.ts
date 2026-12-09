@@ -1,14 +1,23 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { piSessionArgs } from '../list/pi/pi-environment.js';
+import type { NormalizedMessage } from '@/shared/types.js';
+
+import {
+  deletePiSessionData,
+  piSessionArgs,
+  readPiDefaultModel,
+} from '../list/pi/pi-environment.js';
+import { formatPiModelArgs, PI_DEFAULT_MODEL } from '../list/pi/pi-models.provider.js';
+import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
 
 test('Pi waits across low-level agent_end and retries, and propagates an unexpected process exit', async () => {
-  const turn = new PiTurn('app', { send() {} });
+  const turn = new PiTurn('app', { send() {} }, () => {});
   const child = new AbortController();
   const waiting = turn.wait(child.signal);
   turn.event({ type: 'agent_end' });
@@ -18,18 +27,24 @@ test('Pi waits across low-level agent_end and retries, and propagates an unexpec
   turn.event({ type: 'agent_settled', aborted: false });
   await waiting;
 
-  const next = new PiTurn('app', { send() {} });
+  const next = new PiTurn('app', { send() {} }, () => {});
   const interrupted = next.wait(child.signal);
   child.abort(new Error('unexpected exit'));
   await assert.rejects(interrupted, /unexpected exit/);
 });
 
 test('only the session owner can resolve a pending Pi approval, once and in the same session', () => {
-  const frames: unknown[] = [];
-  const turn = new PiTurn('app-a', { userId: 1, send: event => frames.push(event) });
-  turn.event({ type: 'extension_ui_request', method: 'confirm', id: 'rpc-1', title: 'CloudCLI tool permission',
-    message: JSON.stringify({ toolName: 'write', input: { path: 'test.txt' } }) });
+  const frames: NormalizedMessage[] = [];
+  const turn = new PiTurn('app-a', { userId: 1, send: (event) => frames.push(event as NormalizedMessage) }, () => {});
+  turn.event({
+    type: 'extension_ui_request',
+    method: 'confirm',
+    id: 'rpc-1',
+    title: 'CloudCLI tool permission',
+    message: JSON.stringify({ toolName: 'write', input: { path: 'test.txt', content: 'hi' } }),
+  });
   const [id] = turn.permissions.keys();
+  assert.equal(frames[0]?.toolName, 'Write');
   turn.decide(id, { allow: true, sessionId: 'app-b', userId: 1 });
   turn.decide(id, { allow: true, sessionId: 'app-a', userId: 2 });
   assert.ok(turn.permissions.has(id));
@@ -40,13 +55,71 @@ test('only the session owner can resolve a pending Pi approval, once and in the 
 });
 
 test('a settled Pi model failure does not become a successful Chat completion', async () => {
-  const turn = new PiTurn('app', { send() {} });
+  const turn = new PiTurn('app', { send() {} }, () => {});
   turn.event({ type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'model unavailable' } });
   turn.event({ type: 'agent_settled', aborted: false });
   await assert.rejects(turn.wait(new AbortController().signal), /model unavailable/);
 });
 
-test('two app sessions never resolve one another’s native file or silently open a prefix', async t => {
+test('Pi tools normalize onto CloudCLI ToolRenderer shapes and extract readable text instead of raw JSON', () => {
+  assert.deepEqual(normalizePiToolStart('bash', { command: 'ls -la', description: 'List' }), {
+    toolName: 'Bash',
+    toolInput: { command: 'ls -la', description: 'List' },
+  });
+  assert.deepEqual(normalizePiToolStart('read', { path: 'src/a.ts', offset: 1, limit: 20 }), {
+    toolName: 'Read',
+    toolInput: { file_path: 'src/a.ts', offset: 1, limit: 20 },
+  });
+  assert.deepEqual(normalizePiToolStart('edit', {
+    path: 'src/a.ts',
+    edits: [
+      { oldText: 'a', newText: 'b' },
+      { oldText: 'c', newText: 'd' },
+    ],
+  }), {
+    toolName: 'Edit',
+    toolInput: { file_path: 'src/a.ts', old_string: 'a\n---\nc', new_string: 'b\n---\nd' },
+  });
+  assert.deepEqual(normalizePiToolStart('grep', { pattern: 'foo', path: 'server/' }), {
+    toolName: 'Grep',
+    toolInput: { pattern: 'foo', path: 'server/' },
+  });
+  assert.deepEqual(normalizePiToolStart('find', { pattern: '*.ts', path: 'src/' }), {
+    toolName: 'Glob',
+    toolInput: { pattern: '*.ts', path: 'src/' },
+  });
+
+  const structured = { content: [{ type: 'text', text: 'src/a.ts:10: foo\nsrc/b.ts:2: foo\nsrc/a.ts:15: foo' }] };
+  assert.equal(extractPiToolOutput(structured), 'src/a.ts:10: foo\nsrc/b.ts:2: foo\nsrc/a.ts:15: foo');
+  const grepResult = buildPiToolResult('Grep', structured, false);
+  assert.deepEqual(grepResult.toolUseResult, { filenames: ['src/a.ts', 'src/b.ts'], numFiles: 2 });
+
+  const frames: NormalizedMessage[] = [];
+  const saved: NormalizedMessage[] = [];
+  const turn = new PiTurn('app', { send: (msg) => frames.push(msg as NormalizedMessage) }, (msg) => saved.push(msg));
+  turn.event({ type: 'tool_execution_start', toolCallId: 't1', toolName: 'bash', args: { command: 'echo hi' } });
+  turn.event({
+    type: 'tool_execution_update',
+    toolCallId: 't1',
+    toolName: 'bash',
+    partialResult: { content: [{ type: 'text', text: 'hi' }] },
+  });
+  turn.event({
+    type: 'tool_execution_end',
+    toolCallId: 't1',
+    toolName: 'bash',
+    isError: false,
+    result: { content: [{ type: 'text', text: 'hi\ndone' }] },
+  });
+
+  assert.equal(frames[0]?.toolName, 'Bash');
+  assert.equal(frames[1]?.toolProgress, 'hi');
+  assert.equal(frames[2]?.toolResult?.content, 'hi\ndone');
+  assert.equal(frames[2]?.status, 'completed');
+  assert.equal(saved.length, 3);
+});
+
+test('two app sessions never resolve one another’s native file, and deletePiSessionData cleans up empty buckets', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'pi-native-binding-'));
   const previous = process.env.DATABASE_PATH;
   process.env.DATABASE_PATH = path.join(root, 'isolated.db');
@@ -64,4 +137,24 @@ test('two app sessions never resolve one another’s native file or silently ope
   assert.deepEqual(await piSessionArgs('app-a', native), ['--session-dir', first, '--session', filename]);
   await assert.rejects(piSessionArgs('app-b', native), /missing or ambiguous/);
   await assert.rejects(piSessionArgs('app-a', native.slice(0, 8)), /missing or ambiguous/);
+
+  assert.equal(await deletePiSessionData('../bad'), false);
+  assert.equal(await deletePiSessionData(native), true);
+  assert.equal(existsSync(filename), false);
+  assert.equal(existsSync(first), false);
+  assert.equal(await deletePiSessionData(native), false);
+});
+
+test('Pi model helpers read configured defaultProvider/defaultModel and validate provider/model syntax', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'pi-settings-'));
+  t.after(async () => rm(dir, { recursive: true, force: true }));
+  assert.equal(await readPiDefaultModel(dir), null);
+  await writeFile(path.join(dir, 'settings.json'), JSON.stringify({
+    defaultProvider: 'zai-coding-cn',
+    defaultModel: 'glm-5.3',
+  }));
+  assert.equal(await readPiDefaultModel(dir), 'zai-coding-cn/glm-5.3');
+  assert.deepEqual(formatPiModelArgs(PI_DEFAULT_MODEL, ['--provider', 'a', '--model', 'b']), ['--provider', 'a', '--model', 'b']);
+  assert.deepEqual(formatPiModelArgs('openai/gpt-5', []), ['--provider', 'openai', '--model', 'gpt-5']);
+  assert.throws(() => formatPiModelArgs('invalid', []), /provider\/model/);
 });

@@ -1,4 +1,14 @@
 // Loaded inside Pi itself. Keep this file independent of CloudCLI's module loader.
+import { readFileSync, unlinkSync } from 'node:fs';
+
+type TurnBinding = {
+  ready: string;
+  mode: string;
+  tools: string[];
+  endpoint?: string;
+  token?: string;
+};
+
 type ExtensionHost = {
   registerMcpServer(name: string, config: object): void;
   getActiveTools(): string[];
@@ -13,13 +23,34 @@ type ExtensionHost = {
   }) => void): void;
 };
 
+function readTurnBinding(): TurnBinding {
+  const scopeFile = process.env.CLOUDCLI_PI_TURN_FILE;
+  delete process.env.CLOUDCLI_PI_TURN_FILE;
+  if (scopeFile) {
+    const raw = readFileSync(scopeFile, 'utf8');
+    try {
+      unlinkSync(scopeFile);
+    } catch {
+      // Agent temp directory cleanup also removes the file at turn end.
+    }
+    return JSON.parse(raw) as TurnBinding;
+  }
+  const inline = process.env.CLOUDCLI_PI_TURN;
+  delete process.env.CLOUDCLI_PI_TURN;
+  if (!inline) {
+    throw new Error('Missing CloudCLI Pi turn scope.');
+  }
+  return JSON.parse(inline) as TurnBinding;
+}
+
 /** Explicit Pi 1.7 extension: binds loopback MCP and mediates tools before execution. */
 export default function cloudCliExtension(pi: ExtensionHost) {
-  const binding = JSON.parse(process.env.CLOUDCLI_PI_TURN!);
-  delete process.env.CLOUDCLI_PI_TURN;
+  const binding = readTurnBinding();
   if (binding.endpoint) {
     pi.registerMcpServer('cloudcli_assistant', {
-      url: binding.endpoint, exposure: 'direct', headers: { Authorization: `Bearer ${binding.token}` },
+      url: binding.endpoint,
+      exposure: 'direct',
+      headers: { Authorization: `Bearer ${binding.token}` },
     });
   }
   const readOnly = new Set(['read', 'find', 'grep', 'ls']);
@@ -30,12 +61,12 @@ export default function cloudCliExtension(pi: ExtensionHost) {
       const expected = [...binding.tools].sort().join(',');
       const deadline = Date.now() + 10_000;
       do {
-        const active = pi.getActiveTools().filter(name => name.startsWith('mcp__')).sort();
+        const active = pi.getActiveTools().filter((name) => name.startsWith('mcp__')).sort();
         if (active.join(',') === expected) {
           ctx.ui.notify(binding.ready + ':tools', 'info');
           return;
         }
-        await new Promise(resolve => setTimeout(resolve, 50));
+        await new Promise((resolve) => setTimeout(resolve, 50));
       } while (Date.now() < deadline);
     },
   });

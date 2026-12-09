@@ -3,7 +3,7 @@ import { hasAgentSessionsTable } from '@/modules/database/repositories/assistant
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionExtensionsDb } from '@/modules/database/repositories/session-extensions.db.js';
 import { sessionMessagesDb } from '@/modules/database/repositories/session-messages.db.js';
-import { isAcpStoredProvider, isOwnerScopedProvider, normalizeProjectPath } from '@/shared/index.js';
+import { isManagedTranscriptProvider, isOwnerScopedProvider, normalizeProjectPath, OWNER_SCOPED_PROVIDERS } from '@/shared/index.js';
 import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
 
 type SessionRow = {
@@ -108,12 +108,13 @@ export function ownerVisibilityFilter(
   if (allowUnscoped && userId === undefined) return { clause: '', params: [] };
   const prefix = `${alias || 'sessions'}.`;
   const hasAgentSessions = hasAgentSessionsTable();
+  const ownerScopedSqlList = OWNER_SCOPED_PROVIDERS.map((provider) => `'${provider}'`).join(', ');
   if (userId === null || userId === undefined) {
     const assistantClause = hasAgentSessions
       ? ` AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
       : '';
     return {
-      clause: ` AND ${prefix}provider NOT IN ('antigravity', 'pi')${assistantClause}`,
+      clause: ` AND ${prefix}provider NOT IN (${ownerScopedSqlList})${assistantClause}`,
       params: [],
     };
   }
@@ -123,7 +124,7 @@ export function ownerVisibilityFilter(
       ? `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
       : `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id AND b.owner <> ?)`;
   return {
-    clause: ` AND (${prefix}provider NOT IN ('antigravity', 'pi') OR ${prefix}user_id = ?) ${assistantClause}`,
+    clause: ` AND (${prefix}provider NOT IN (${ownerScopedSqlList}) OR ${prefix}user_id = ?) ${assistantClause}`,
     params: !hasAgentSessions || excludeAssistantSessions ? [userId] : [userId, userId],
   };
 }
@@ -511,7 +512,7 @@ export const sessionsDb = {
         jsonlPath: session.jsonl_path,
         reason: 'context_cleared',
       });
-      if (isAcpStoredProvider(session.provider)) {
+      if (isManagedTranscriptProvider(session.provider)) {
         // Managed-transcript providers keep one paginated transcript across native conversations.
         sessionMessagesDb.recordContextCleared(sessionId, session.provider_session_id);
       } else {

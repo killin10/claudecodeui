@@ -28,6 +28,12 @@ export const LLM_PROVIDER_LABELS: Readonly<Record<(typeof LLM_PROVIDERS)[number]
   pi: 'Pi',
 };
 
+/** Providers whose sessions are strictly private to the creating user. */
+export const OWNER_SCOPED_PROVIDERS = ['antigravity', 'pi'] as const;
+
+/** Providers whose conversation transcript is persisted directly in CloudCLI's `session_messages` table. */
+export const MANAGED_TRANSCRIPT_PROVIDERS = ['antigravity', 'pi'] as const;
+
 /**
  * Returns true for providers whose sessions are strictly scoped to the creating
  * user across REST queries, WebSocket broadcasts, side questions, and search.
@@ -35,26 +41,26 @@ export const LLM_PROVIDER_LABELS: Readonly<Record<(typeof LLM_PROVIDERS)[number]
  * policy is defined in one place instead of scattering raw provider string checks.
  */
 export function isOwnerScopedProvider(provider: string | null | undefined): boolean {
-  return provider === 'antigravity' || provider === 'pi';
+  return typeof provider === 'string' && (OWNER_SCOPED_PROVIDERS as readonly string[]).includes(provider);
 }
 
 /**
- * Returns true for providers whose conversation transcript is persisted in the
- * local ACP SQLite store (`acp_chat_*` tables) rather than native JSONL/provider DBs.
- * Kept distinct from `isOwnerScopedProvider` because storage engine and ownership
- * policy are orthogonal traits.
+ * Returns true for providers whose conversation transcript is persisted directly
+ * in CloudCLI's managed SQLite message store (`session_messages`) rather than
+ * synced from external native transcript files.
+ * Used by Database and Providers to apply managed-transcript context clearing and watcher rules.
  */
-export function isAcpStoredProvider(provider: string | null | undefined): boolean {
-  return provider === 'antigravity';
+export function isManagedTranscriptProvider(provider: string | null | undefined): boolean {
+  return typeof provider === 'string' && (MANAGED_TRANSCRIPT_PROVIDERS as readonly string[]).includes(provider);
 }
 
 /**
  * Returns true for providers whose transcripts are synced from disk or a native
- * store by `sessions-watcher`. Watcher-less providers (ACP) persist turns
+ * store by `sessions-watcher`. Managed-transcript providers persist turns
  * directly and must explicitly touch and broadcast sidebar activity.
  */
 export function hasExternalTranscriptWatcher(provider: string | null | undefined): boolean {
-  return provider !== 'pi' && !isAcpStoredProvider(provider);
+  return !isManagedTranscriptProvider(provider);
 }
 
 // ---------------------------
