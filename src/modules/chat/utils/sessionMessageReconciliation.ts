@@ -93,8 +93,10 @@ function findServerEchoForLocalUser(
 }
 
 /**
- * Removes local optimistic user rows once a corresponding persisted turn is
- * available. Matches are one-to-one so repeated sends cannot claim one row.
+ * Removes local optimistic user rows (and synthetic Pi mid-turn steer echoes,
+ * whose live client UUID differs from the persisted `pi:<entryId>` id) once a
+ * corresponding persisted turn is available. Matches are one-to-one so repeated
+ * sends cannot claim one row.
  */
 export function removeOptimisticUserEchoes(
   serverMessages: NormalizedMessage[],
@@ -105,7 +107,9 @@ export function removeOptimisticUserEchoes(
 
   return realtimeMessages.filter((message) => {
     if (typeof message.id !== 'string' || !message.id.trim()) return false;
-    if (!message.id.startsWith('local_')) {
+    const isOptimisticOrPiSteer = message.id.startsWith('local_')
+      || (message.provider === 'pi' && Boolean(message.steerMessageId));
+    if (!isOptimisticOrPiSteer) {
       return true;
     }
 

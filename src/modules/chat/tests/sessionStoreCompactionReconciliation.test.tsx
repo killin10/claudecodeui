@@ -375,4 +375,136 @@ describe('useSessionStore compaction live-to-history reconciliation', () => {
     assert.equal(answers.length, 1);
     assert.equal(answers[0]?.id, 'pi:a2');
   });
+
+  it('reconciles Pi live steer user echoes against persisted pi:<entryId> rows without duplicating steer or subsequent thinking turns', async () => {
+    const { result } = await loadPiSessionStore();
+
+    // Live turn 2 with a mid-turn Pi steer (UUID id + steerMessageId).
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_user_turn2',
+        role: 'user',
+        content: 'Start the migration',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: '550e8400-e29b-41d4-a716-446655440000',
+        steerMessageId: '550e8400-e29b-41d4-a716-446655440000',
+        role: 'user',
+        content: 'Keep backwards compatibility',
+        timestamp: '2026-01-01T00:00:06.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-thinking-steer',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Checking compatibility constraints.',
+        timestamp: '2026-01-01T00:00:06.100Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-text-steer',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Migrated with full backwards compatibility.',
+        timestamp: '2026-01-01T00:00:06.200Z',
+      }));
+    });
+
+    const afterSteerHistory = [
+      ...BASE_HISTORY,
+      createRow({
+        id: 'pi:u2',
+        role: 'user',
+        content: 'Start the migration',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }),
+      createRow({
+        id: 'pi:u3',
+        role: 'user',
+        content: 'Keep backwards compatibility',
+        timestamp: '2026-01-01T00:00:06.050Z',
+      }),
+      createRow({
+        id: 'pi:a3:thinking:0',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Checking compatibility constraints.',
+        timestamp: '2026-01-01T00:00:07.000Z',
+      }),
+      createRow({
+        id: 'pi:a3:text:1',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Migrated with full backwards compatibility.',
+        timestamp: '2026-01-01T00:00:07.000Z',
+      }),
+    ];
+    mockServerHistory(afterSteerHistory);
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    assert.deepEqual(
+      result.current.getMessages('pi-session-1').map((message) => message.id),
+      ['u1', 'a1', 'pi:u2', 'pi:u3', 'pi:a3:thinking:0', 'pi:a3:text:1'],
+    );
+
+    // Subsequent reasoning turn after steer also reconciles with zero duplicates.
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_user_turn4',
+        role: 'user',
+        content: 'Run verification',
+        timestamp: '2026-01-01T00:00:10.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-thinking-turn4',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Verifying test output.',
+        timestamp: '2026-01-01T00:00:10.100Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-text-turn4',
+        kind: 'text',
+        role: 'assistant',
+        content: 'All checks passed.',
+        timestamp: '2026-01-01T00:00:10.200Z',
+      }));
+    });
+
+    mockServerHistory([
+      ...afterSteerHistory,
+      createRow({
+        id: 'pi:u4',
+        role: 'user',
+        content: 'Run verification',
+        timestamp: '2026-01-01T00:00:10.000Z',
+      }),
+      createRow({
+        id: 'pi:a4:thinking:0',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Verifying test output.',
+        timestamp: '2026-01-01T00:00:11.000Z',
+      }),
+      createRow({
+        id: 'pi:a4:text:1',
+        kind: 'text',
+        role: 'assistant',
+        content: 'All checks passed.',
+        timestamp: '2026-01-01T00:00:11.000Z',
+      }),
+    ]);
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    assert.deepEqual(
+      result.current.getMessages('pi-session-1').map((message) => message.id),
+      ['u1', 'a1', 'pi:u2', 'pi:u3', 'pi:a3:thinking:0', 'pi:a3:text:1', 'pi:u4', 'pi:a4:thinking:0', 'pi:a4:text:1'],
+    );
+  });
 });
