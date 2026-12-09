@@ -6,6 +6,7 @@ import path from 'node:path';
 import pty, { type IPty } from 'node-pty';
 import { WebSocket, type RawData } from 'ws';
 
+import { sessionsDb } from '@/modules/database/index.js';
 import { resolveCodexCommandLine } from '@/modules/providers/index.js';
 import { parseIncomingJsonObject, stripAnsiSequences } from '@/shared/utils.js';
 
@@ -268,6 +269,23 @@ function buildShellCommand(
       return otherProgram(`opencode --session "${resumeSessionId}"`);
     }
     return otherProgram(initialCommand || 'opencode');
+  }
+
+  if (provider === 'pi') {
+    if (resumeSessionId) {
+      const appSessionId = readString(message.sessionId);
+      let storedPath: string | null | undefined;
+      if (appSessionId) {
+        try {
+          storedPath = sessionsDb.getSessionById(appSessionId)?.jsonl_path;
+        } catch {
+          storedPath = null;
+        }
+      }
+      const target = storedPath && fs.existsSync(storedPath) ? storedPath : resumeSessionId;
+      return otherProgram(`pi --session ${quoteShellArgument(target)}`);
+    }
+    return otherProgram(initialCommand || 'pi');
   }
 
   // Launching with the flag is what unlocks "bypass permissions" in the CLI's
@@ -621,9 +639,6 @@ export function handleShellConnection(
           provider === 'plain-shell';
 
         if (nativeTerminal) throw new Error('This socket already opened an Antigravity terminal.');
-        if (provider === 'pi' && !isPlainShell) {
-          throw new Error('Open this Pi conversation in Chat. Native terminal resume is not supported.');
-        }
         if (provider === 'antigravity' && !readBoolean(data.isPlainShell)) {
           nativeTerminal = true;
           try {
@@ -881,8 +896,10 @@ export function handleShellConnection(
               : provider === 'codex'
                 ? 'Codex'
                 : provider === 'opencode'
-                    ? 'OpenCode'
-                  : 'Claude';
+                  ? 'OpenCode'
+                  : provider === 'pi'
+                    ? 'Pi'
+                    : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
             : `\x1b[36mStarting new ${providerName} session in: ${projectPath}\x1b[0m\r\n`;

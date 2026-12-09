@@ -14,6 +14,7 @@ import { appendFilesInputTag } from '@/shared/image-attachments.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 import { relocatePiAssistantThread } from '../list/pi/pi-assistant.provider.js';
+import { createPiCliLivenessReader } from '../list/pi/pi-cli-liveness.provider.js';
 import {
   deletePiSessionData,
   getPiNativeSessionDir,
@@ -708,7 +709,8 @@ test('PiSessionSynchronizer discovers native sessions, skips empty/superseded fi
   });
 
   const synchronizer = new PiSessionSynchronizer();
-  const count = await synchronizer.synchronize();
+  // Even when scan_state.last_scanned_at is already ahead (upgrade scenario), first sync discovers native Pi files.
+  const count = await synchronizer.synchronize(new Date(Date.now() + 60_000));
   assert.equal(count, 1);
 
   const row = sessionsDb.getSessionById('pi-sync-1');
@@ -725,4 +727,29 @@ test('PiSessionSynchronizer discovers native sessions, skips empty/superseded fi
   const search = await searchConversations('quantum_flux_capacitor', 20);
   assert.equal(search.totalMatches >= 1, true);
   assert.equal(search.results.some((proj) => proj.sessions.some((s) => s.sessionId === 'pi-sync-1' && s.provider === 'pi')), true);
+});
+
+test('Pi CLI liveness detects active external turns and ignores idle completed transcripts', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-liveness-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const busyFile = path.join(root, '2026-12-09T02-00-00-000Z_11111111-2222-3333-4444-555555555555.jsonl');
+  const idleFile = path.join(root, '2026-12-09T02-00-00-000Z_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl');
+  const now = Date.now();
+  const recentIso = new Date(now - 2_000).toISOString();
+
+  await writeFile(busyFile, [
+    JSON.stringify({ type: 'session', version: 3, id: '11111111-2222-3333-4444-555555555555', timestamp: recentIso, cwd: root }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: recentIso, message: { role: 'user', content: 'still running' } }),
+  ].join('\n') + '\n');
+  await writeFile(idleFile, [
+    JSON.stringify({ type: 'session', version: 3, id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', timestamp: recentIso, cwd: root }),
+    JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: recentIso, message: { role: 'user', content: 'done' } }),
+    JSON.stringify({ type: 'message', id: 'a1', parentId: 'u1', timestamp: recentIso, message: { role: 'assistant', content: [{ type: 'text', text: 'finished' }], stopReason: 'stop' } }),
+  ].join('\n') + '\n');
+
+  const reader = createPiCliLivenessReader(async () => [busyFile, idleFile], () => now);
+  const busy = await reader();
+  assert.equal(busy.length, 1);
+  assert.equal(busy[0]?.providerSessionId, '11111111-2222-3333-4444-555555555555');
 });

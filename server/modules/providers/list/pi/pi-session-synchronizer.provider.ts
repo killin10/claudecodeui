@@ -104,10 +104,16 @@ export class PiSessionSynchronizer implements IProviderSessionSynchronizer {
   private readonly provider = 'pi' as const;
 
   async synchronize(since?: Date): Promise<number> {
+    const nativeRoot = getPiNativeSessionsRootDir();
+    // On first upgrade from managed-transcript mode, scan_state.last_scanned_at is already
+    // populated from other providers; run one full scan when no native Pi rows exist yet.
+    const hasIndexedNative = sessionsDb.getAllSessions(null).some(
+      (row) => row.provider === 'pi' && Boolean(row.jsonl_path?.startsWith(nativeRoot)),
+    );
     const files = await findFilesRecursivelyCreatedAfter(
-      getPiNativeSessionsRootDir(),
+      nativeRoot,
       '.jsonl',
-      since ?? null,
+      hasIndexedNative ? (since ?? null) : null,
     );
 
     let processed = 0;

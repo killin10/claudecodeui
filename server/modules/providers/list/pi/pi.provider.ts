@@ -2,6 +2,7 @@ import type { IProvider } from '@/shared/interfaces.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { probeCliVersion } from '@/shared/utils.js';
 
+import { listBusyPiCliSessions } from './pi-cli-liveness.provider.js';
 import {
   deletePiSessionData,
   PI_ISOLATED_FLAGS,
@@ -110,6 +111,10 @@ export const piProvider: IProvider = {
     deleteSessionData: deletePiSessionData,
   },
   sessionSynchronizer: new PiSessionSynchronizer(),
+  externalCliLiveness: {
+    label: 'Pi',
+    listBusySessions: listBusyPiCliSessions,
+  },
   skills: new PiSkillsProvider(),
   mcp: new PiMcpProvider(),
 };

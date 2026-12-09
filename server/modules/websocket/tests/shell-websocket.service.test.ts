@@ -917,3 +917,19 @@ test('reattaching cancels the cleanup and replays what the pty printed meanwhile
   shell.tick(1);
   assert.equal(shell.pty.killed, true);
 });
+
+test('Pi Shell tab launches interactive pi for new sessions and resumes via --session when bound', () => {
+  if (os.platform() === 'win32') return;
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-shell-launch-'));
+  try {
+    const { calls, dependencies } = spawnRecorder('resumed-session-id');
+    launch(dependencies, { provider: 'pi' }, projectPath);
+    launch(dependencies, { provider: 'pi', hasSession: true }, projectPath);
+    assert.deepEqual(
+      calls.map((call) => call.command),
+      ['pi', "pi --session 'resumed-session-id'"],
+    );
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
