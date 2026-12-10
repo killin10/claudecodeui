@@ -36,7 +36,13 @@ export function agentRouter() {
   };
 
   router.get('/models', asyncHandler(async (req, res) =>
-    res.json(await listAssistantModels(owner(req), req.query.provider))));
+    res.json(
+      await listAssistantModels(
+        owner(req),
+        req.query.provider,
+        typeof req.query.workspacePath === 'string' ? req.query.workspacePath : undefined,
+      ),
+    )));
   router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0))));
   router.get('/workspace', (req, res) => res.json(agentWorkspace.status(owner(req))));
   router.post('/workspace/preview', asyncHandler(async (req, res) => {

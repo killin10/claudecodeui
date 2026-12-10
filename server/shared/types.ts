@@ -9,6 +9,7 @@ export type AcpTurnBinding = {
   mcpServers: McpServer[];
   promptPrefix: ContentBlock[];
   request: string;
+  trustedTools?: readonly string[];
 };
 
 //----------------- HTTP RESPONSE SHAPES ------------

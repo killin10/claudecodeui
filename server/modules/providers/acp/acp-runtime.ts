@@ -1,7 +1,12 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 
+import { getDatabasePath } from '@/modules/database/index.js';
 import { appendFilesInputTag, normalizeAttachmentDescriptors, readBase64ImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AcpTurnBinding, AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
@@ -36,8 +41,58 @@ type AcpRuntimeOptions = {
 
 const MAX_CACHED_ACP_COSTS = 500;
 const lastAcpSessionCostUsd = new Map<string, number>();
+let loadedCostStorePath: string | null = null;
+let pendingCostWrite: Promise<void> = Promise.resolve();
+
+function getAcpCostStorePath(): string {
+  return path.join(path.dirname(getDatabasePath()), 'acp-session-costs.json');
+}
+
+function ensureAcpCostStoreLoaded(): string {
+  const storePath = getAcpCostStorePath();
+  if (loadedCostStorePath === storePath) return storePath;
+  loadedCostStorePath = storePath;
+  lastAcpSessionCostUsd.clear();
+  if (!existsSync(storePath)) return storePath;
+  try {
+    const raw = JSON.parse(readFileSync(storePath, 'utf8')) as unknown;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [sessionId, cost] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) {
+          lastAcpSessionCostUsd.set(sessionId, cost);
+        }
+      }
+      while (lastAcpSessionCostUsd.size > MAX_CACHED_ACP_COSTS) {
+        const oldest = lastAcpSessionCostUsd.keys().next().value;
+        if (oldest === undefined) break;
+        lastAcpSessionCostUsd.delete(oldest);
+      }
+    }
+  } catch {
+    // Ignore corrupted cache file and start clean.
+  }
+  return storePath;
+}
+
+function persistAcpCostStore(storePath: string, snapshot: Record<string, number>): void {
+  pendingCostWrite = pendingCostWrite
+    .then(async () => {
+      await mkdir(path.dirname(storePath), { recursive: true, mode: 0o700 });
+      const tempPath = `${storePath}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(tempPath, JSON.stringify(snapshot), { flag: 'wx', mode: 0o600 });
+        await rename(tempPath, storePath);
+      } finally {
+        await rm(tempPath, { force: true }).catch(() => {});
+      }
+    })
+    .catch(() => {
+      // Best-effort cost cache persistence must never disrupt a live turn.
+    });
+}
 
 function recordAcpSessionCostUsd(sessionId: string, costUsd: number): void {
+  const storePath = ensureAcpCostStoreLoaded();
   if (lastAcpSessionCostUsd.has(sessionId)) {
     lastAcpSessionCostUsd.delete(sessionId);
   } else if (lastAcpSessionCostUsd.size >= MAX_CACHED_ACP_COSTS) {
@@ -45,10 +100,12 @@ function recordAcpSessionCostUsd(sessionId: string, costUsd: number): void {
     if (oldest !== undefined) lastAcpSessionCostUsd.delete(oldest);
   }
   lastAcpSessionCostUsd.set(sessionId, costUsd);
+  persistAcpCostStore(storePath, Object.fromEntries(lastAcpSessionCostUsd));
 }
 
 /** Returns the latest USD cost reported via ACP `usage_update` for `sessionId`, if any. Used by `provider-token-usage.service.ts`. */
 export function getAcpSessionCostUsd(sessionId: string): number | undefined {
+  ensureAcpCostStoreLoaded();
   return lastAcpSessionCostUsd.get(sessionId);
 }
 
@@ -68,6 +125,7 @@ function validateChatOptions(command: string, options: AnyRecord, writer: Provid
 /** Registry adapters supply only trusted launch settings and the transcript sink. No agent command comes from a frame. */
 export class AcpRuntime implements IProviderRuntime {
   private forking = new Set<string>();
+  private starting = new Map<string, { cancelled: boolean }>();
   private active = new Map<string, ActiveTurn>();
   private readonly provider: LLMProvider;
   private readonly launch: AcpRuntimeOptions['launch'];
@@ -93,7 +151,7 @@ export class AcpRuntime implements IProviderRuntime {
     this.mapPermissionMode = options.mapPermissionMode;
   }
 
-  isBusy(sessionId: string) { return this.active.has(sessionId) || this.forking.has(sessionId); }
+  isBusy(sessionId: string) { return this.active.has(sessionId) || this.starting.has(sessionId) || this.forking.has(sessionId); }
 
   readonly permissions = {
     listPending: (sessionId: string) => this.active.get(sessionId)?.approvals.list() ?? [],
@@ -126,8 +184,10 @@ export class AcpRuntime implements IProviderRuntime {
     const sessionId = options.sessionId;
     const base = { provider: this.provider, sessionId };
     if (this.forking.has(sessionId)) throw new Error('This ACP session is being forked.');
-    if (this.active.has(sessionId)) throw new Error('This ACP session already has a turn in progress.');
+    if (this.active.has(sessionId) || this.starting.has(sessionId)) throw new Error('This ACP session already has a turn in progress.');
     const transcript = new AcpTranscript(this.provider, sessionId, message => writer.send(message), this.save);
+    const startGate = { cancelled: false };
+    this.starting.set(sessionId, startGate);
     let turn: ActiveTurn | undefined;
     let exitCode = 0;
     try {
@@ -138,21 +198,25 @@ export class AcpRuntime implements IProviderRuntime {
         options.projectPath,
         writer,
         transcript,
+        startGate,
         options.permissionMode,
         options.unattended === true,
       );
+      if (!turn || startGate.cancelled || turn.cancelled) return;
       await this.beforeNativeAccess?.(sessionId);
+      if (turn.cancelled) return;
       await this.prompt(turn, sessionId, options, transcript, writer, context);
       if (turn.cancelled) return;
       transcript.flush();
     } catch (error) {
-      if (turn?.cancelled) return;
+      if (startGate.cancelled || turn?.cancelled) return;
       exitCode = 1;
       transcript.flush();
       const content = errorMessage(error);
       writer.send(createNormalizedMessage({ ...base, kind: 'error', content }));
       throw error;
     } finally {
+      this.starting.delete(sessionId);
       transcript.close();
       if (turn) {
         turn.approvals.cancel();
@@ -161,7 +225,7 @@ export class AcpRuntime implements IProviderRuntime {
         this.active.delete(sessionId);
       }
       // A client can start the next turn as soon as it sees complete.
-      if (!turn?.cancelled) writer.send(createCompleteMessage({ ...base, exitCode }));
+      if (!startGate.cancelled && !turn?.cancelled) writer.send(createCompleteMessage({ ...base, exitCode }));
     }
   }
 
@@ -208,11 +272,16 @@ export class AcpRuntime implements IProviderRuntime {
     cwd: string,
     writer: ProviderRuntimeWriter,
     transcript: AcpTranscript,
+    startGate: { cancelled: boolean },
     permissionMode?: string,
     unattended = false,
-  ) {
-    const approvals = new AcpPermissions(this.provider, sessionId, writer, { unattended });
+  ): Promise<ActiveTurn | undefined> {
     const binding = await this.bindTurn?.(cwd, sessionId);
+    if (startGate.cancelled) return undefined;
+    const approvals = new AcpPermissions(this.provider, sessionId, writer, {
+      unattended,
+      trustedAssistantTools: binding?.trustedTools,
+    });
     const { executable, args } = this.launch(permissionMode, Boolean(binding));
     const turn: ActiveTurn = {
       nativeId: null, cancelled: false, approvals,
@@ -255,11 +324,17 @@ export class AcpRuntime implements IProviderRuntime {
       }),
     };
     liveAcpClients.add(turn.client);
+    this.starting.delete(sessionId);
     this.active.set(sessionId, turn);
     return turn;
   }
 
   async abort(sessionId: string) {
+    const startGate = this.starting.get(sessionId);
+    if (startGate) {
+      startGate.cancelled = true;
+      return true;
+    }
     const turn = this.active.get(sessionId);
     if (!turn) return false;
     turn.cancelled = true;

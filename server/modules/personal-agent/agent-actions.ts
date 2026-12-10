@@ -1,3 +1,4 @@
+import { personalAgentDb } from '@/modules/database/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
@@ -11,6 +12,11 @@ function runWebCommand<T>(owner: number, operation: string, body: Record<string,
   return command(owner, 'web:' + bounded(body.requestId, 'requestId', 128), [operation, body], apply);
 }
 
+function resolveAssistantModelWorkspace(owner: number, explicitPath?: string): string | undefined {
+  const candidate = explicitPath?.trim() || personalAgentDb.getWorkspacePath(owner)?.trim();
+  return candidate || undefined;
+}
+
 /** Validates executor selection, persists settings idempotently, and syncs workspace markdown files. Used by `agent.routes.ts`. */
 export async function saveValidatedSettings(
   owner: number,
@@ -19,7 +25,7 @@ export async function saveValidatedSettings(
   const selection = parseExecution(body, agentService.settings(owner));
   await sessionControlService.validateModel(
     selection.provider,
-    undefined,
+    resolveAssistantModelWorkspace(owner),
     selection.model || undefined,
     selection.effort,
   );
@@ -45,10 +51,11 @@ export async function executeTaskCommand(
   }
   let validatedExecution: AgentExecution | undefined;
   if (['model', 'execution'].includes(String(body.action))) {
-    const selection = parseExecution(body, agentService.task(owner, taskId));
+    const task = agentService.task(owner, taskId);
+    const selection = parseExecution(body, task);
     const model = await sessionControlService.validateModel(
       selection.provider,
-      undefined,
+      resolveAssistantModelWorkspace(owner, task.cwd),
       selection.model || undefined,
       selection.effort,
     );
@@ -60,12 +67,12 @@ export async function executeTaskCommand(
 }
 
 /** Loads available models for the owner's chosen or default assistant executor. Used by `agent.routes.ts`. */
-export async function listAssistantModels(owner: number, requestedProvider: unknown) {
+export async function listAssistantModels(owner: number, requestedProvider: unknown, workspacePath?: string) {
   const { provider } = parseExecution(
     { provider: requestedProvider },
     agentService.settings(owner),
   );
-  return providerModelsService.getProviderModels(provider);
+  return providerModelsService.getProviderModels(provider, resolveAssistantModelWorkspace(owner, workspacePath));
 }
 
 /** Opens the owner's active assistant session together with its workspace session summary. Used by `agent.routes.ts`. */

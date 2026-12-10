@@ -637,7 +637,7 @@ export const personalAgentRunsDb = {
         `SELECT r.* FROM agent_runs r
          JOIN session_submissions s ON s.id = r.submission_id
          WHERE r.capability = ? AND s.user_id = r.owner AND s.session_id = r.session_id
-           AND r.state = 'active' AND s.state = 'running'`,
+           AND r.state = 'active' AND s.state IN ('running', 'waiting-for-input')`,
       )
       .get(capability) as AgentRunRow | undefined;
     return row ? { ...decodeRun(row), capability: row.capability ?? '' } : undefined;

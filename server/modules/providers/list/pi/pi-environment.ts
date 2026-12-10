@@ -80,17 +80,38 @@ export async function fingerprintPiConfigFiles(sourceDir = getPiAgentSourceDir()
  * and default model CLI arguments directly without cloning or symlinking user files.
  * Used by `list/pi/*`.
  */
+async function readPiDefaultThinkingLevel(sourceDir = getPiAgentSourceDir()): Promise<string | null> {
+  const settingsPath = path.join(sourceDir, 'settings.json');
+  if (!existsSync(settingsPath)) return null;
+  try {
+    const settings = JSON.parse(await readFile(settingsPath, 'utf8')) as Record<string, unknown>;
+    const level = typeof settings.defaultThinkingLevel === 'string' ? settings.defaultThinkingLevel.trim().toLowerCase() : '';
+    return level || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolvePiAgentConfig(sourceDir = getPiAgentSourceDir()): Promise<{
   agentDir: string;
   defaultModelId: string | null;
   defaultArgs: string[];
+  defaultThinkingLevel?: string;
 }> {
-  const defaultModelId = await readPiDefaultModel(sourceDir);
+  const [defaultModelId, defaultThinkingLevel] = await Promise.all([
+    readPiDefaultModel(sourceDir),
+    readPiDefaultThinkingLevel(sourceDir),
+  ]);
   const slash = defaultModelId ? defaultModelId.indexOf('/') : -1;
   const defaultArgs = defaultModelId && slash > 0
     ? ['--provider', defaultModelId.slice(0, slash), '--model', defaultModelId.slice(slash + 1)]
     : [];
-  return { agentDir: sourceDir, defaultModelId, defaultArgs };
+  return {
+    agentDir: sourceDir,
+    defaultModelId,
+    defaultArgs,
+    ...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
+  };
 }
 
 /**
@@ -415,22 +436,34 @@ export function piHistoryExists(providerSessionId: string): boolean {
     return false;
   }
   const suffix = `_${normalizedId}.jsonl`;
+  let encounteredUnexpectedError = false;
   for (const root of [getPiManagedSessionsRootDir(), getPiNativeSessionsRootDir()]) {
     if (!existsSync(root)) continue;
     try {
       const buckets = readdirSync(root, { withFileTypes: true });
       for (const bucket of buckets) {
         if (!bucket.isDirectory()) continue;
-        const files = readdirSync(path.join(root, bucket.name));
-        if (files.some((file) => file.endsWith(suffix))) {
-          return true;
+        try {
+          const files = readdirSync(path.join(root, bucket.name));
+          if (files.some((file) => file.endsWith(suffix))) {
+            return true;
+          }
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException | undefined)?.code;
+          if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+            encounteredUnexpectedError = true;
+          }
         }
       }
-    } catch {
-      // Ignore transient filesystem errors and continue checking remaining roots.
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        encounteredUnexpectedError = true;
+      }
     }
   }
-  return false;
+  // Never trigger destructive session rotation when an unexpected I/O or permission error prevented scanning.
+  return encounteredUnexpectedError;
 }
 
 /** Locates a Pi session JSONL file across native `~/.pi/agent/sessions` and CloudCLI's private buckets by native id. Used by `list/pi/*`. */

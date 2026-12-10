@@ -57,10 +57,20 @@ export function formatPiModelArgs(model: string | undefined, defaultArgs: string
 }
 
 /** Validates and converts a CloudCLI effort level into Pi CLI `--thinking` arguments. Used by `list/pi/*`. */
-export function formatPiEffortArgs(effort: string | null | undefined): string[] {
+export function formatPiEffortArgs(
+  effort: string | null | undefined,
+  defaultThinkingLevel?: string | null,
+): string[] {
   if (!effort || typeof effort !== 'string') return [];
   const normalized = effort.trim().toLowerCase();
   if (!normalized) return [];
+  if (normalized === 'default') {
+    const fallback = typeof defaultThinkingLevel === 'string' ? defaultThinkingLevel.trim().toLowerCase() : '';
+    if (fallback && (fallback === 'off' || (PI_EFFORT_LEVELS as readonly string[]).includes(fallback))) {
+      return ['--thinking', fallback];
+    }
+    return [];
+  }
   if (normalized === 'off' || (PI_EFFORT_LEVELS as readonly string[]).includes(normalized)) {
     return ['--thinking', normalized];
   }

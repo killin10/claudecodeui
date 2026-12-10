@@ -27,7 +27,16 @@ export class CodexAssistantHost {
 
   async threadOptions(resume: boolean) {
     const hooks = getAssistantProviderHooks();
-    const tools = !this.assistantContext.capability || resume ? [] : (await this.mcp('tools/list')).tools;
+    const strings = hooks.strings(this.assistantContext.owner);
+    let tools: AnyRecord[] = [];
+    if (this.assistantContext.capability) {
+      const listed = await this.mcp('tools/list');
+      tools = Array.isArray(listed.tools) ? (listed.tools as AnyRecord[]) : [];
+      const available = new Set(tools.map((tool) => tool?.name));
+      if (!hooks.requiredTools(this.assistantContext.task).every((name) => available.has(name))) {
+        throw new Error(strings.toolsOffline);
+      }
+    }
     return {
       developerInstructions: [hooks.instructions(this.assistantContext.task),
         this.assistantContext.task && this.assistantContext.capability ? await hooks.backgroundReportInstructions(this.session, this.assistantContext.capability) : '',

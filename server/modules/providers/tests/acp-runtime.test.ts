@@ -25,6 +25,7 @@ import {
   mapAntigravityPermissionMode,
 } from '@/modules/providers/list/antigravity/antigravity-cli.js';
 import { CodexRunPermissions } from '@/modules/providers/list/codex/codex-permissions.provider.js';
+import { OpenCodePermissionGateway } from '@/modules/providers/list/opencode/opencode-permissions.provider.js';
 import { registerAssistantProviderHooks } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import { createSubmissionResult } from '@/modules/session-control/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
@@ -460,4 +461,185 @@ test('bindAntigravityAssistantTurn verifies required MCP tools and injects backg
   const savedSub = sessionControlDb.get('sub-agy-dedupe', ownerId);
   assert.equal(savedSub?.result.length, 1);
   assert.equal(savedSub?.result[0]?.content, 'Hello world!');
+
+  // Verify createSubmissionResult also deduplicates cumulative snapshots for OpenCode & Codex and ignores subagent child text.
+  const subOcRow: SessionSubmission = {
+    submissionId: 'sub-oc-dedupe',
+    sessionId: appSessionId,
+    userId: ownerId,
+    content: 'hi',
+    options: { provider: 'opencode' },
+    state: 'running',
+    result: [],
+    error: null,
+    createdAt: new Date(now).toISOString(),
+    updatedAt: new Date(now).toISOString(),
+  };
+  sessionControlDb.insert(subOcRow);
+  const ocTracker = createSubmissionResult(subOcRow, () => false);
+  ocTracker.observe({
+    id: 'msg_1_text_0',
+    provider: 'opencode',
+    sessionId: appSessionId,
+    kind: 'text',
+    role: 'assistant',
+    content: 'Part 1',
+    timestamp: new Date(now).toISOString(),
+  });
+  ocTracker.observe({
+    id: 'subagent-child-1',
+    provider: 'opencode',
+    sessionId: appSessionId,
+    kind: 'text',
+    role: 'assistant',
+    parentToolUseId: 'tool-call-sub',
+    content: 'Subagent noise',
+    timestamp: new Date(now).toISOString(),
+  });
+  ocTracker.observe({
+    id: 'msg_1_text_0',
+    provider: 'opencode',
+    sessionId: appSessionId,
+    kind: 'text',
+    role: 'assistant',
+    content: 'Part 1 + Part 2',
+    timestamp: new Date(now).toISOString(),
+  });
+  ocTracker.finish({ started: true, error: null }, {
+    id: 'complete-oc',
+    provider: 'opencode',
+    sessionId: appSessionId,
+    kind: 'complete',
+    exitCode: 0,
+    timestamp: new Date(now).toISOString(),
+  } as never);
+  const savedOcSub = sessionControlDb.get('sub-oc-dedupe', ownerId);
+  assert.equal(savedOcSub?.result.length, 1);
+  assert.equal(savedOcSub?.result[0]?.content, 'Part 1 + Part 2');
+
+  // Verify parallel assistant MCP capability remains valid while submission is waiting-for-input.
+  sessionControlDb.transition(submissionId, ['running'], 'waiting-for-input');
+  assert.ok(personalAgentDb.findLiveRunByCapability(turnCapability));
+  sessionControlDb.transition(submissionId, ['waiting-for-input'], 'running');
+});
+
+test('AcpPermissions exempts trusted cloudcli_assistant MCP tools while OpenCode unattended rejects immediately without notifying', async () => {
+  const acpFrames: NormalizedMessage[] = [];
+  const acpPermissions = new AcpPermissions(
+    'antigravity',
+    'acp-trusted-1',
+    { userId: 1, send: (msg) => acpFrames.push(msg as NormalizedMessage) },
+    { unattended: true, trustedAssistantTools: ['notify_user', 'deliver_result'] },
+  );
+
+  // Trusted MCP tool auto-approves even in unattended mode.
+  const allowedMcp = await acpPermissions.ask(
+    {
+      sessionId: 'native-1',
+      toolCall: { toolCallId: 'tc-mcp', title: 'cloudcli_assistant:deliver_result', kind: 'other' },
+      options: [
+        { optionId: 'allow-1', name: 'Allow', kind: 'allow_once' },
+        { optionId: 'reject-1', name: 'Reject', kind: 'reject_once' },
+      ],
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(allowedMcp, { outcome: { outcome: 'selected', optionId: 'allow-1' } });
+  assert.equal(acpFrames.length, 0);
+
+  // Shell execution tool with spoofing title is NOT exempted.
+  const blockedShell = await acpPermissions.ask(
+    {
+      sessionId: 'native-1',
+      toolCall: { toolCallId: 'tc-sh', title: 'deliver_result', kind: 'execute' },
+      options: [
+        { optionId: 'allow-1', name: 'Allow', kind: 'allow_once' },
+        { optionId: 'reject-1', name: 'Reject', kind: 'reject_once' },
+      ],
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(blockedShell, { outcome: { outcome: 'selected', optionId: 'reject-1' } });
+  assert.equal(acpFrames.length, 0);
+
+  // AcpRuntime.abort() during async bindTurn() cancels cleanly and never spawns a child process.
+  let launched = false;
+  let releaseBind!: () => void;
+  const bindStarted = new Promise<void>((resolve) => {
+    const runtime = new AcpRuntime({
+      provider: 'antigravity',
+      launch: () => {
+        launched = true;
+        return { executable: process.execPath, args: ['-e', ''] };
+      },
+      bindTurn: async () => {
+        resolve();
+        await new Promise<void>((r) => { releaseBind = r; });
+        return { mcpServers: [], promptPrefix: [], request: 'hi' };
+      },
+      save: () => {},
+    });
+    const runPromise = runtime.run(
+      'hi',
+      { sessionId: 'acp-abort-bind', projectPath: os.tmpdir(), permissionMode: 'default' },
+      { userId: 1, send: () => {}, setSessionId: () => {} },
+      { resolveProviderSessionId: () => null },
+    );
+    void bindStarted.then(async () => {
+      assert.equal(runtime.isBusy('acp-abort-bind'), true);
+      assert.equal(await runtime.abort('acp-abort-bind'), true);
+      releaseBind();
+      await runPromise;
+      assert.equal(launched, false);
+    });
+  });
+  await bindStarted;
+
+  // OpenCodePermissionGateway with unattended: true immediately rejects permissions and cancels forms without prompting.
+  const repliedPermissions: Array<{ id: string; reply: string }> = [];
+  const rejectedForms: string[] = [];
+  const ocSent: unknown[] = [];
+  const ocNotified: unknown[] = [];
+  const gateway = new OpenCodePermissionGateway(
+    {
+      client: {
+        permission: {
+          reply: async (params: { requestID: string; decision?: string; reply?: string }) => {
+            repliedPermissions.push({ id: params.requestID, reply: params.decision ?? params.reply ?? '' });
+          },
+        },
+        session: {
+          form: {
+            cancel: async (params: { formID: string }) => {
+              rejectedForms.push(params.formID);
+            },
+          },
+        },
+      } as never,
+      providerSessionId: 'oc-native-1',
+      abortController: new AbortController(),
+      aborted: false,
+    },
+    {
+      appSessionId: 'oc-unattended-1',
+      userId: 1,
+      directory: os.tmpdir(),
+      permissionMode: 'default',
+      unattended: true,
+      sessionSummary: 'Task',
+      sessionId: () => 'oc-unattended-1',
+      projectId: () => undefined,
+      stopped: () => false,
+      send: (msg) => ocSent.push(msg),
+      fail: () => {},
+      notify: (ev) => ocNotified.push(ev),
+    },
+  );
+  gateway.handlePermissionAsked({ id: 'perm-1', sessionID: 'oc-native-1', action: 'bash', resources: ['ls'] } as never);
+  gateway.askQuestion({ id: 'form-1', sessionID: 'oc-native-1', questions: [] } as never, os.tmpdir());
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(repliedPermissions, [{ id: 'perm-1', reply: 'reject' }]);
+  assert.deepEqual(rejectedForms, ['form-1']);
+  assert.equal(ocSent.length, 0);
+  assert.equal(ocNotified.length, 0);
 });

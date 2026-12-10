@@ -45,9 +45,9 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
     if (truncated) {
       return;
     }
-    // Pi and Antigravity stream cumulative snapshots via ManagedTranscript under a stable row id.
+    // Providers that stream cumulative text snapshots under a stable row id replace the previous copy.
     const previous = messages.at(-1);
-    const replace = (event.provider === 'pi' || event.provider === 'antigravity') && previous && previous.id === event.id;
+    const replace = Boolean(event.id && previous && previous.id === event.id);
     const snapshot = { ...event, sessionId: row.sessionId };
     bytes += Buffer.byteLength(JSON.stringify(snapshot));
     if (replace) bytes -= Buffer.byteLength(JSON.stringify(previous));
@@ -82,7 +82,7 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
     if (!event || typeof event.kind !== 'string' || terminal) {
       return;
     }
-    if (recordResult && event.kind === 'text' && event.role === 'assistant') {
+    if (recordResult && event.kind === 'text' && event.role === 'assistant' && !event.parentToolUseId) {
       recordText(event);
     }
     if (event.kind === 'error') {

@@ -138,18 +138,19 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
       }));
   }
   if (name === 'create_task') {
+    const cwd = args.cwd ? await agentWorkspace.resolveDirectory(args.cwd, false) : '';
+    if (!liveRun(run.capability)) throw new Error('Assistant turn has ended.');
     const selection = parseExecution({ provider: args.provider, model: args.model, effort: args.effort }, run);
     if (args.provider !== undefined || args.model !== undefined || args.effort !== undefined) {
+      const modelWorkspace = cwd || personalAgentDb.getWorkspacePath(owner) || undefined;
       selection.model = await sessionControlService.validateModel(
         selection.provider,
-        undefined,
+        modelWorkspace,
         selection.model || undefined,
         selection.effort,
       );
       if (!liveRun(run.capability)) throw new Error('Assistant turn has ended.');
     }
-    const cwd = args.cwd ? await agentWorkspace.resolveDirectory(args.cwd, false) : '';
-    if (!liveRun(run.capability)) throw new Error('Assistant turn has ended.');
     return command(owner, run.id + ':create:' + bounded(args.title, 'title', 200), args, () =>
       agentService.create(
         owner,

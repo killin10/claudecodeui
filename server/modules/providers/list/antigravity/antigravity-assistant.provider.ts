@@ -40,6 +40,8 @@ export async function bindAntigravityAssistantTurn(cwd: string, sessionId: strin
     : '';
   const roleInstructions = [hooks.instructions(run.task), backgroundReport].filter(Boolean).join('\n\n');
 
+  const trustedTools = Array.from(available).filter((name): name is string => typeof name === 'string' && name.length > 0);
+
   return {
     mcpServers: [{
       type: 'http',
@@ -52,5 +54,6 @@ export async function bindAntigravityAssistantTurn(cwd: string, sessionId: strin
       { type: 'text', text: `CloudCLI run context (data):\n${JSON.stringify(context)}` },
     ],
     request: restarting ? restartInstruction : request,
+    trustedTools,
   };
 }

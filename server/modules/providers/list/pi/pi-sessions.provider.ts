@@ -27,12 +27,12 @@ function stripLegacyAssistantContextPrefix(text: string): string {
   if (!text.startsWith(LEGACY_ASSISTANT_CONTEXT_PREFIX)) return text;
   const afterPrefix = text.slice(LEGACY_ASSISTANT_CONTEXT_PREFIX.length);
   const separatorIndex = afterPrefix.indexOf('\n\n');
-  if (separatorIndex <= 0) return text;
-  const jsonCandidate = afterPrefix.slice(0, separatorIndex);
+  const jsonCandidate = separatorIndex > 0 ? afterPrefix.slice(0, separatorIndex) : afterPrefix.trim();
+  if (!jsonCandidate) return text;
   try {
     const parsed = JSON.parse(jsonCandidate) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return afterPrefix.slice(separatorIndex + 2);
+      return separatorIndex > 0 ? afterPrefix.slice(separatorIndex + 2) : '';
     }
   } catch {
     // Keep untouched when the prefix is not followed by a valid JSON object.

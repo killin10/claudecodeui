@@ -478,10 +478,12 @@ export function createProviderTokenUsageService(
         }
         if (piFilePath && dependencies.fileExists(piFilePath)) {
           const tail = await dependencies.readTextFileTail(piFilePath, TOKEN_USAGE_TAIL_BYTES);
-          const parsed = tail.isComplete
+          let parsed = tail.isComplete
             ? readPiTokenUsageFromCompleteText(tail.content)
-            : (findPiTokenUsageInText(tail.content)
-              ?? readPiTokenUsageFromCompleteText(await dependencies.readTextFile(piFilePath)));
+            : findPiTokenUsageInText(tail.content);
+          if (!tail.isComplete && (!parsed || (!parsed.compacted && parsed.cost === undefined && tail.content.includes('"cost"')))) {
+            parsed = readPiTokenUsageFromCompleteText(await dependencies.readTextFile(piFilePath)) ?? parsed;
+          }
           if (parsed) {
             const total = storedUsage?.total ?? await lookupPiModelContextWindow(parsed.model);
             if (parsed.compacted) {

@@ -219,7 +219,7 @@ export async function runAssistantChat(
   // The outer dispatcher already tracks queued and scheduled turns.
   if (existing) return run(writer, selection);
   const live = chatRunRegistry.getRun(sessionId);
-  const tracker = createSubmissionResult(row, () => false);
+  const tracker = createSubmissionResult(row, () => Boolean(live?.userCancelling));
   let observedUsage: AgentRunUsage | undefined;
   let runError: string | null = null;
   try {
@@ -236,7 +236,10 @@ export async function runAssistantChat(
             if (msg?.kind === 'status' && msg.text === 'token_budget' && msg.tokenBudget) {
               const extracted = extractRunUsage(msg.tokenBudget);
               if (extracted.tokensUsed != null || extracted.costUsd != null) {
-                observedUsage = extracted;
+                observedUsage = {
+                  tokensUsed: extracted.tokensUsed ?? observedUsage?.tokensUsed ?? null,
+                  costUsd: extracted.costUsd ?? observedUsage?.costUsd ?? null,
+                };
               }
             }
           },
@@ -251,9 +254,14 @@ export async function runAssistantChat(
     if (observedUsage) {
       personalAgentDb.recordRunUsage(runId, observedUsage.tokensUsed, observedUsage.costUsd);
     }
-    tracker.finish(
-      { started: true, error: runError },
-      chatRunRegistry.findCompleteEvent(live),
-    );
+    const completeEvent = chatRunRegistry.findCompleteEvent(live);
+    if (live?.userCancelling && !completeEvent) {
+      tracker.cancel();
+    } else {
+      tracker.finish(
+        { started: true, error: runError },
+        completeEvent,
+      );
+    }
   }
 }

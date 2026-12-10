@@ -291,7 +291,8 @@ class OpenCodeRun {
     });
     this.gateway = new OpenCodePermissionGateway(this.turn, {
       appSessionId: this.appSessionId, userId: writer.userId ?? null, directory: this.directory,
-      permissionMode: options.permissionMode, sessionSummary: options.sessionSummary,
+      permissionMode: options.permissionMode, unattended: options.unattended === true,
+      sessionSummary: options.sessionSummary,
       sessionId: this.sessionId, projectId: () => this.projectId, stopped: () => this.ended,
       send: this.send, fail: this.fail, notify: this.notify,
     });

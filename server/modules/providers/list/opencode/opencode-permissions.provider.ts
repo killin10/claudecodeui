@@ -232,6 +232,7 @@ export class OpenCodePermissionGateway {
     userId?: string | number | null;
     directory: string;
     permissionMode: unknown;
+    unattended?: boolean;
     sessionSummary: unknown;
     sessionId(): string;
     projectId(): string | undefined;
@@ -383,6 +384,10 @@ export class OpenCodePermissionGateway {
       void this.replyToPermission(request.id, automaticReply);
       return;
     }
+    if (this.context.unattended) {
+      void this.replyToPermission(request.id, 'reject');
+      return;
+    }
 
     this.askChat({
       requestId: request.id,
@@ -421,7 +426,7 @@ export class OpenCodePermissionGateway {
     }
     // Headless runs cannot supply user answers. Cancel the form explicitly.
     this.forms.set(request.id, request);
-    if (this.context.permissionMode === 'bypassPermissions') {
+    if (this.context.permissionMode === 'bypassPermissions' || this.context.unattended) {
       void this.replyToQuestion(request.id, { allow: false });
       return;
     }

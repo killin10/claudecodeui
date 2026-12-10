@@ -2582,6 +2582,25 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
   ];
   const assistantMessages = projectPiBranchToMessages(appSessionId, wrappedBranch, { isAssistant: true });
   assert.equal(assistantMessages[0]?.content, 'Hello assistant');
+  const legacyImageOnlyMessages = projectPiBranchToMessages(appSessionId, [
+    {
+      type: 'message',
+      id: 'u-legacy-img',
+      parentId: null,
+      timestamp: '2026-12-10T00:00:01.000Z',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'CloudCLI run context (data):\n{"interactive":true,"instructions":"secret"}' },
+          { type: 'image', data: 'AA==', mimeType: 'image/png' },
+        ],
+      },
+    },
+  ], { isAssistant: true });
+  assert.equal(legacyImageOnlyMessages[0]?.content, '');
+  assert.equal(Array.isArray(legacyImageOnlyMessages[0]?.images) ? legacyImageOnlyMessages[0].images.length : 0, 1);
+  assert.deepEqual(formatPiEffortArgs('default', 'medium'), ['--thinking', 'medium']);
+  assert.deepEqual(formatPiEffortArgs('default', null), []);
   const normalMessages = projectPiBranchToMessages('normal-sess', wrappedBranch, { isAssistant: false });
   assert.match(String(normalMessages[0]?.content), /^CloudCLI run context \(data\):/);
 
