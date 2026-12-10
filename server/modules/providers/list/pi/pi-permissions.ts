@@ -71,7 +71,8 @@ export function buildPiPermissionRule(toolName: string, rawInput: unknown): { ru
 }
 
 function normalizeCommandSpaces(command: string): string {
-  return command.trim().replace(/\s+/g, ' ');
+  // Collapse horizontal whitespace only; preserve \n/\r because shells treat newlines as command separators.
+  return command.trim().replace(/[ \t]+/g, ' ');
 }
 
 function matchesBashRule(rule: string, rawCommand: string): boolean {

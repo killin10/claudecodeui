@@ -384,10 +384,8 @@ function pruneRealtimeSupersededByServer(
     serverMessages,
     realtimeMessages,
     knownIds,
-    (serverId, message) => {
-      if (message.provider === 'pi' && message.steerMessageId) {
-        claimedSteerServerIds?.add(serverId);
-      }
+    (serverId) => {
+      claimedSteerServerIds?.add(serverId);
     },
   );
   // Only retire live compaction rows and optimistic `/compact` bubbles once a
@@ -888,6 +886,15 @@ export function useSessionStore() {
     let updated = [...slot.realtimeMessages];
     if (previous >= 0) updated[previous] = normalizedMessage;
     else {
+      if (normalizedMessage.kind === 'text' && normalizedMessage.role === 'user' && normalizedMessage.id.startsWith('local_')) {
+        // Any persisted user row already on screen before a brand-new turn starts
+        // belongs to a prior turn and must never claim a future steer from this turn.
+        for (const row of slot.serverMessages) {
+          if (row.kind === 'text' && row.role === 'user') {
+            slot._claimedSteerServerIds.add(row.id);
+          }
+        }
+      }
       if (normalizedMessage.provider === 'pi' && normalizedMessage.kind === 'text'
         && normalizedMessage.role === 'user' && Boolean(normalizedMessage.steerMessageId)) {
         // Mid-run reload / second-tab subscribe replays buffered steer echoes

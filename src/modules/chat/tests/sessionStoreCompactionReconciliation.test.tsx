@@ -651,4 +651,42 @@ describe('useSessionStore compaction live-to-history reconciliation', () => {
     assert.equal(merged.filter((m) => m.kind === 'thinking').length, 1);
     assert.equal(merged.filter((m) => m.content === 'Deployment is healthy.').length, 1);
   });
+
+  it('does not drop a brand-new live Pi steer matching an earlier completed turn prompt within the 10s skew window', async () => {
+    const priorCompletedTurn = [
+      createRow({
+        id: 'pi:u1',
+        role: 'user',
+        content: 'continue',
+        timestamp: '2026-01-01T00:00:00.100Z',
+      }),
+      createRow({
+        id: 'pi:a1',
+        role: 'assistant',
+        content: 'Step 1 done.',
+        timestamp: '2026-01-01T00:00:03.000Z',
+      }),
+    ];
+    const { result } = await loadPiSessionStore(priorCompletedTurn);
+
+    // 4 seconds later, user starts Turn 2 and sends a mid-turn steer with the same text "continue" (within 10s of pi:u1).
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_turn2',
+        role: 'user',
+        content: 'Start step 2',
+        timestamp: '2026-01-01T00:00:04.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-steer-continue-uuid',
+        steerMessageId: 'live-steer-continue-uuid',
+        role: 'user',
+        content: 'continue',
+        timestamp: '2026-01-01T00:00:08.000Z',
+      }));
+    });
+
+    const ids = result.current.getMessages('pi-session-1').map((message) => message.id);
+    assert.deepEqual(ids, ['pi:u1', 'pi:a1', 'local_turn2', 'live-steer-continue-uuid']);
+  });
 });

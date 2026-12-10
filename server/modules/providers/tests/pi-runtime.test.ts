@@ -2396,6 +2396,8 @@ test('Pi saved Bash permission rules match subcommand wildcards, exact commands,
   assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'npm   test  --run' }), true);
   assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'npm install' }), false);
   assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'npm test && rm -rf /' }), false);
+  assert.equal(isPiToolCallApproved(new Set(['Bash(echo rm -rf /)']), 'bash', { command: 'echo\nrm -rf /' }), false);
+  assert.equal(isPiToolCallApproved(new Set(['Bash(git status)']), 'bash', { command: 'git\nstatus' }), false);
   assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'git status' }), true);
   assert.equal(isPiToolCallApproved(new Set(['Bash(git status)']), 'bash', { command: 'git status --short' }), false);
   assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'git' }), true);
@@ -2446,8 +2448,12 @@ test('Pi saved Bash permission rules match subcommand wildcards, exact commands,
   assert.equal(await toolCallHandler?.({ toolName: 'bash', input: { command: 'git status' } }, denyUi), undefined);
   assert.equal(promptCount, 0);
 
-  // Compound command still prompts even though `npm test` prefix matches.
+  // Compound command and newline command separator still prompt even when rule prefix/tokens match.
   const compoundResult = await toolCallHandler?.({ toolName: 'bash', input: { command: 'npm test && echo pwned' } }, denyUi) as { block?: boolean };
   assert.equal(compoundResult?.block, true);
   assert.equal(promptCount, 1);
+
+  const newlineResult = await toolCallHandler?.({ toolName: 'bash', input: { command: 'git\nstatus' } }, denyUi) as { block?: boolean };
+  assert.equal(newlineResult?.block, true);
+  assert.equal(promptCount, 2);
 });
