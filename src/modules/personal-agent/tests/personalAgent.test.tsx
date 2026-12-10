@@ -16,7 +16,7 @@ import {
   formatAssistantTaskReplyPrefix,
   replaceAssistantTaskReplyPrefix,
 } from '@/modules/personal-agent/AssistantTaskEventCard';
-import { deriveAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
+import { deriveAssistantOverview, useAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
 import { useAssistantSession } from '@/modules/personal-agent/hooks/useAssistantSession';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import {
@@ -1009,5 +1009,50 @@ describe('personal-agent UI', () => {
     });
 
     await view.findByRole('option', { name: 'My Custom Codex' });
+  });
+
+  it('useAssistantOverview queues a trailing refresh when a WebSocket event arrives mid-flight', async () => {
+    let resolveFirstTasks!: (response: Response) => void;
+    let callCount = 0;
+    personalAgentApi.tasks.mockImplementation(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<Response>((resolve) => {
+          resolveFirstTasks = resolve;
+        });
+      }
+      return Promise.resolve(Response.json([]));
+    });
+    personalAgentApi.settings.mockResolvedValue(Response.json({ paused: false }));
+
+    const { result, unmount } = renderHook(() => useAssistantOverview());
+
+    // Initial mount request is in flight; trigger a WS task event before it settles.
+    assert.equal(callCount, 1);
+    act(() => {
+      for (const listener of wsListeners) {
+        listener({ kind: 'assistant_task_event' });
+      }
+    });
+
+    // Resolve the first response with an active running task; the queued trailing fetch must then load the completed empty list.
+    await act(async () => {
+      resolveFirstTasks(Response.json([
+        {
+          id: 'task-1',
+          title: 'Running check',
+          status: 'running',
+          updated: 1,
+        } satisfies Partial<AgentTask>,
+      ]));
+    });
+
+    await waitFor(() => {
+      assert.equal(callCount, 2);
+      assert.equal(result.current.visualState, 'idle');
+      assert.equal(result.current.activeCount, 0);
+    });
+
+    unmount();
   });
 });

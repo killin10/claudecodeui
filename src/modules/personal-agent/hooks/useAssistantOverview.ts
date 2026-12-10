@@ -85,6 +85,7 @@ type OverviewListener = (next: AssistantOverview) => void;
 let cachedOverview: AssistantOverview = EMPTY_OVERVIEW;
 const listeners = new Set<OverviewListener>();
 let inFlightRefresh: Promise<void> | null = null;
+let refreshQueued = false;
 let generation = 0;
 
 function publishOverview(next: AssistantOverview): void {
@@ -94,12 +95,15 @@ function publishOverview(next: AssistantOverview): void {
   }
 }
 
-async function fetchAssistantOverview(): Promise<void> {
+async function fetchAssistantOverview(options: { queueIfInFlight?: boolean } = {}): Promise<void> {
   const tasksApi = api.personalAgent?.tasks;
   const settingsApi = api.personalAgent?.settings;
   if (typeof tasksApi !== 'function') return;
 
   if (inFlightRefresh) {
+    if (options.queueIfInFlight) {
+      refreshQueued = true;
+    }
     return inFlightRefresh;
   }
 
@@ -122,6 +126,11 @@ async function fetchAssistantOverview(): Promise<void> {
     } finally {
       if (inFlightRefresh === request) {
         inFlightRefresh = null;
+        const shouldRefetch = refreshQueued && listeners.size > 0 && currentGeneration === generation;
+        refreshQueued = false;
+        if (shouldRefetch) {
+          void fetchAssistantOverview();
+        }
       }
     }
   })();
@@ -140,7 +149,7 @@ export function useAssistantOverview(): AssistantOverview {
   const ws = useOptionalWebSocket();
 
   const triggerRefresh = useCallback(() => {
-    void fetchAssistantOverview();
+    void fetchAssistantOverview({ queueIfInFlight: true });
   }, []);
 
   useEffect(() => {
@@ -152,6 +161,7 @@ export function useAssistantOverview(): AssistantOverview {
       if (listeners.size === 0) {
         generation += 1;
         inFlightRefresh = null;
+        refreshQueued = false;
         cachedOverview = EMPTY_OVERVIEW;
       }
     };
