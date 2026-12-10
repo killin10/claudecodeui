@@ -8,6 +8,7 @@ import { api, readApiJson } from '@/shared/api';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import type { ProviderModelsDefinition } from '@/shared/types';
 import { Button } from '@/shared/ui';
+import { getCliDefaultModelLabel, isCliDefaultSentinel } from '@/shared/utils';
 import { assistantProviders } from '@shared/personal-agent';
 import type { AgentExecution } from '@shared/personal-agent';
 
@@ -44,8 +45,6 @@ function ExecutionField({
     </div>
   );
 }
-
-const CLI_DEFAULT_SENTINELS = new Set(['acp-default', 'pi-default']);
 
 /** Used by AssistantSettings and TaskDetailView to pick an executor, model, effort level, and permission mode. */
 export function ExecutionSelect({
@@ -113,20 +112,22 @@ export function ExecutionSelect({
   const { provider, model: modelId, effort, permissionMode } = value;
   const selection = { provider, model: modelId, effort, permissionMode };
   const defaultOption = catalog?.OPTIONS.find((item) => item.value === catalog.DEFAULT);
-  const defaultIsSentinel = Boolean(catalog && CLI_DEFAULT_SENTINELS.has(catalog.DEFAULT));
+  const defaultIsSentinel = Boolean(catalog && isCliDefaultSentinel(catalog.DEFAULT));
   const selectableModels = catalog?.OPTIONS.filter((item) => {
     if (item.presetFor) return false;
     // Avoid duplicating CLI-default sentinels (`acp-default` / `pi-default`) already represented by `<option value="">`.
-    if (defaultIsSentinel && item.value === catalog.DEFAULT) return false;
+    if (isCliDefaultSentinel(item.value)) return false;
     return true;
   }) ?? [];
   const defaultLabel = catalog
     ? (catalog.DEFAULT
-      ? (defaultIsSentinel ? (defaultOption?.label || catalog.DEFAULT) : t('executorDefault', { model: catalog.DEFAULT }))
+      ? (defaultIsSentinel
+        ? (defaultOption?.label || getCliDefaultModelLabel(catalog.DEFAULT) || t('modelDefault'))
+        : t('executorDefault', { model: catalog.DEFAULT }))
       : t('modelDefault'))
     : (error ? t('noModels') : t('loadingModels'));
   const model = catalog?.OPTIONS.find((item) => item.value === (value.model || catalog.DEFAULT));
-  const selectedModelValue = defaultIsSentinel && value.model === catalog?.DEFAULT ? '' : value.model;
+  const selectedModelValue = isCliDefaultSentinel(value.model) ? '' : value.model;
   const efforts = model && !model.presetFor
     ? (model.effort?.values.filter((level) => level.value !== 'default') ?? [])
     : [];

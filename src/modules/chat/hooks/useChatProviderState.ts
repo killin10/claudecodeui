@@ -16,7 +16,7 @@ import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, PI_PERMISSION_
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
-import { getProviderModelStorageKey } from '@/shared/utils';
+import { getProviderModelStorageKey, isCliDefaultSentinel } from '@/shared/utils';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -350,6 +350,12 @@ export function useChatProviderState({
     model: string,
   ): NonNullable<ProviderModelOption['effort']>['values'] => {
     if (!getSupportsEffortForProvider(targetProvider)) {
+      return [];
+    }
+
+    // Antigravity's CLI-managed default (`acp-default`) has no reasoning effort options;
+    // avoid flashing fallback effort levels before the model catalog loads.
+    if (targetProvider === 'antigravity' && (!model || isCliDefaultSentinel(model))) {
       return [];
     }
 

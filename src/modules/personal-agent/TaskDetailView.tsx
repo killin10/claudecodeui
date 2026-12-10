@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 
 import { api, readApiJson } from '@/shared/api';
-import { copyTextToClipboard, createClientToken } from '@/shared/utils';
+import { copyTextToClipboard, createClientToken, isCliDefaultSentinel } from '@/shared/utils';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
 import {
   ASSISTANT_CONVERSATION_PATH,
@@ -370,7 +370,7 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
                 )}
               </summary>
               <div className="mt-2 space-x-1 break-words text-muted-foreground">
-                {run.model && run.model !== 'acp-default' && run.model !== 'pi-default' ? run.model : t('defaultModel')}
+                {run.model && !isCliDefaultSentinel(run.model) ? run.model : t('defaultModel')}
                 {run.effort && ' · ' + run.effort} · {t('chat:codex.modes.' + run.permissionMode)}{' '}
                 {run.session && (
                   <Link className="underline" to={'/session/' + run.session}>

@@ -9,14 +9,20 @@ import { useProviderAuthStatus } from '@/modules/provider-auth/hooks/useProvider
 // field survives the trip — and stays absent when the server omits it.
 
 const payloads: Record<string, unknown> = {};
+let customAuthStatusHandler: ((provider: string) => Promise<Response>) | null = null;
 
 vi.mock('@/shared/api', () => ({
   api: {
     providers: {
-      authStatus: async (provider: string) => new Response(
-        JSON.stringify({ success: true, data: payloads[provider] ?? {} }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+      authStatus: async (provider: string) => {
+        if (customAuthStatusHandler) {
+          return customAuthStatusHandler(provider);
+        }
+        return new Response(
+          JSON.stringify({ success: true, data: payloads[provider] ?? {} }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
     },
   },
 }));
@@ -104,5 +110,58 @@ describe('useProviderAuthStatus installed version', () => {
     expect(result.current.providerAuthStatus.claude.installedVersion).toBe('2.1.295');
     expect(result.current.providerAuthStatus.cursor.installedVersion).toBeNull();
     expect('installedVersion' in result.current.providerAuthStatus.cursor).toBe(true);
+  });
+});
+
+describe('useProviderAuthStatus stale-response race guard', () => {
+  it('ignores an earlier slower probe that resolves after a newer post-login auth check', async () => {
+    const resolvers: Array<(response: Response) => void> = [];
+    customAuthStatusHandler = () => new Promise<Response>((resolve) => {
+      resolvers.push(resolve);
+    });
+
+    try {
+      const { result } = renderHook(() => useProviderAuthStatus({ initialLoading: false }));
+
+      let firstPromise!: Promise<unknown>;
+      let secondPromise!: Promise<unknown>;
+      act(() => {
+        firstPromise = result.current.checkProviderAuthStatus('antigravity');
+        secondPromise = result.current.checkProviderAuthStatus('antigravity');
+      });
+
+      expect(resolvers.length).toBe(2);
+
+      // Newer post-login probe resolves first as authenticated.
+      await act(async () => {
+        resolvers[1](new Response(
+          JSON.stringify({
+            success: true,
+            data: { installed: true, authenticated: true, email: 'user@example.com', method: 'oauth' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ));
+        await secondPromise;
+      });
+      expect(result.current.providerAuthStatus.antigravity.authenticated).toBe(true);
+      expect(result.current.providerAuthStatus.antigravity.email).toBe('user@example.com');
+
+      // Earlier slower probe resolves later with stale unauthenticated status -> must NOT overwrite.
+      await act(async () => {
+        resolvers[0](new Response(
+          JSON.stringify({
+            success: true,
+            data: { installed: true, authenticated: false, email: null, error: 'Sign in required' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ));
+        await firstPromise;
+      });
+      expect(result.current.providerAuthStatus.antigravity.authenticated).toBe(true);
+      expect(result.current.providerAuthStatus.antigravity.email).toBe('user@example.com');
+      expect(result.current.providerAuthStatus.antigravity.error).toBeNull();
+    } finally {
+      customAuthStatusHandler = null;
+    }
   });
 });

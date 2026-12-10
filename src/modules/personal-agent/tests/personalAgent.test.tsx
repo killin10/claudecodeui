@@ -838,4 +838,137 @@ describe('personal-agent UI', () => {
     assert.equal(capturedExtension?.timelineEvents?.[0]?.provider, 'pi');
     assert.equal(capturedExtension?.timelineEvents?.[0]?.model, 'openai/gpt-5');
   });
+
+  it('AssistantPage suppresses CLI-default sentinel event.model values on timelineEvents', async () => {
+    const sentinelEvents: AgentTaskEvent[] = [
+      {
+        id: 43,
+        task: 'task-agy-1',
+        title: 'Antigravity Run',
+        run: 'run-2',
+        kind: 'delivery',
+        body: 'Done with default',
+        time: 1_700_000_000_001,
+        provider: 'antigravity',
+        model: 'acp-default',
+        artifacts: [],
+      },
+      {
+        id: 44,
+        task: 'task-pi-2',
+        title: 'Pi Run',
+        run: 'run-3',
+        kind: 'delivery',
+        body: 'Done with Pi default',
+        time: 1_700_000_000_002,
+        provider: 'pi',
+        model: 'pi-default',
+        artifacts: [],
+      },
+    ];
+    personalAgentApi.events.mockResolvedValue(new Response(JSON.stringify(sentinelEvents)));
+    personalAgentApi.tasks.mockResolvedValue(new Response(JSON.stringify([])));
+    personalAgentApi.settings.mockResolvedValue(new Response(JSON.stringify({ paused: false })));
+
+    let capturedExtension: ChatHostExtension | undefined;
+    function Inspector() {
+      const ext = useContext(ChatHostExtensionContext);
+      useEffect(() => {
+        capturedExtension = ext;
+      }, [ext]);
+      return null;
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/assistant']}>
+        <AssistantPage
+          sessionState={{
+            hasSession: true,
+            ready: true,
+            error: '',
+            execution: {
+              provider: 'antigravity',
+              model: 'acp-default',
+              effort: '',
+              permissionMode: 'default',
+              updateDefaults: () => {},
+            },
+            retry: () => {},
+          }}
+        >
+          <Inspector />
+        </AssistantPage>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      assert.equal(capturedExtension?.timelineEvents?.length, 2);
+    });
+    assert.equal(capturedExtension?.timelineEvents?.[0]?.model, undefined);
+    assert.equal(capturedExtension?.timelineEvents?.[1]?.model, undefined);
+  });
+
+  it('ExecutionSelect hides raw sentinel values while loading or when model catalog fails', async () => {
+    // 1. Loading state: catalog request stays pending; raw `acp-default` must not appear.
+    personalAgentApi.models.mockImplementation(() => new Promise<Response>(() => {}));
+    const loadingView = render(
+      <ExecutionSelect
+        value={{ provider: 'antigravity', model: 'acp-default', effort: '', permissionMode: 'default' }}
+        change={() => {}}
+      />,
+    );
+    const loadingSelect = loadingView.getByLabelText('model') as HTMLSelectElement;
+    assert.equal(loadingSelect.value, '');
+    assert.deepEqual(Array.from(loadingSelect.options).map((opt) => opt.value), ['']);
+    assert.equal(loadingSelect.options[0]?.textContent, 'loadingModels');
+    loadingView.unmount();
+
+    // 2. Failed catalog state: raw `pi-default` must not appear.
+    personalAgentApi.models.mockRejectedValue(new Error('Catalog failed'));
+    const failedView = render(
+      <ExecutionSelect
+        value={{ provider: 'pi', model: 'pi-default', effort: '', permissionMode: 'default' }}
+        change={() => {}}
+      />,
+    );
+    await failedView.findByText('Catalog failed');
+    const failedSelect = failedView.getByLabelText('model') as HTMLSelectElement;
+    assert.equal(failedSelect.value, '');
+    assert.deepEqual(Array.from(failedSelect.options).map((opt) => opt.value), ['']);
+    assert.equal(failedSelect.options[0]?.textContent, 'noModels');
+    failedView.unmount();
+  });
+
+  it('AssistantSettings treats CLI-default sentinel and empty model as equal for dirty state', async () => {
+    const initial = {
+      provider: 'antigravity' as const,
+      model: 'acp-default',
+      effort: '',
+      permissionMode: 'default',
+      instructions: '',
+      profile: '',
+      memory: '',
+    };
+    personalAgentApi.settings.mockResolvedValue(Response.json(initial));
+    personalAgentApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
+    personalAgentApi.models.mockImplementation(async () => Response.json({
+      DEFAULT: 'acp-default',
+      OPTIONS: [
+        { value: 'acp-default', label: 'Antigravity CLI default' },
+        { value: 'neon', label: 'Neon' },
+      ],
+    }));
+
+    const view = render(<AssistantSettings />);
+    await view.findByRole('option', { name: 'Neon' });
+    const saveButton = view.getByRole('button', { name: 'saveSettings' }) as HTMLButtonElement;
+    assert.equal(saveButton.disabled, true);
+
+    // Changing to a concrete model marks dirty; returning to default (`""`) clears dirty even though saved.model is `acp-default`.
+    fireEvent.change(view.getByLabelText('model'), { target: { value: 'neon' } });
+    assert.equal(saveButton.disabled, false);
+
+    fireEvent.change(view.getByLabelText('model'), { target: { value: '' } });
+    assert.equal(saveButton.disabled, true);
+  });
 });

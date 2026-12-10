@@ -16,20 +16,32 @@ afterEach(async () => {
   });
 });
 
-it('shows the localized Pi login hint banner in en and zh-CN and omits it for other providers', async () => {
-  const piEn = render(<ProviderLoginModal isOpen onClose={() => {}} provider="pi" />);
-  expect(screen.getByRole('heading').textContent).toBe('Pi CLI Login');
-  expect(screen.getByRole('status').textContent).toBe('pi');
-  expect(screen.getByRole('note').textContent).toContain(enCommon.misc.piLoginHint);
-  piEn.unmount();
+it('shows the localized Pi login hint banner, dialog ARIA attributes, and portals into document.body', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  try {
+    const piEn = render(<ProviderLoginModal isOpen onClose={() => {}} provider="pi" />, { container: host });
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.parentElement).toBe(document.body);
+    expect(host.children.length).toBe(0);
+    expect(screen.getByRole('heading').textContent).toBe('Pi CLI Login');
+    expect(screen.getByRole('status').textContent).toBe('pi');
+    expect(screen.getByRole('note').textContent).toContain(enCommon.misc.piLoginHint);
+    piEn.unmount();
 
-  await act(async () => {
-    await i18n.changeLanguage('zh-CN');
-  });
-  const piZh = render(<ProviderLoginModal isOpen onClose={() => {}} provider="pi" />);
-  expect(screen.getByRole('note').textContent).toContain(zhCNCommon.misc.piLoginHint);
-  piZh.unmount();
+    await act(async () => {
+      await i18n.changeLanguage('zh-CN');
+    });
+    const piZh = render(<ProviderLoginModal isOpen onClose={() => {}} provider="pi" />);
+    expect(screen.getByRole('heading').textContent).toBe('Pi CLI 登录');
+    expect(screen.getByRole('note').textContent).toContain(zhCNCommon.misc.piLoginHint);
+    piZh.unmount();
 
-  render(<ProviderLoginModal isOpen onClose={() => {}} provider="claude" />);
-  expect(screen.queryByRole('note')).toBeNull();
+    render(<ProviderLoginModal isOpen onClose={() => {}} provider="claude" />);
+    expect(screen.getByRole('heading').textContent).toBe('Claude CLI 登录');
+    expect(screen.queryByRole('note')).toBeNull();
+  } finally {
+    host.remove();
+  }
 });

@@ -49,4 +49,18 @@ describe('AccountContent for Pi', () => {
     );
     expect(screen.getByText('dev@example.com')).toBeTruthy();
   });
+
+  it('shows the localized CLI-not-installed message and hides the Login button when installed is false', () => {
+    render(
+      <AccountContent
+        agent="pi"
+        authStatus={makeStatus({ authenticated: false, installed: false, method: null, error: 'pi not found' })}
+        onLogin={() => {}}
+      />,
+    );
+
+    expect(screen.getByText('Pi CLI is not installed on the server.')).toBeTruthy();
+    expect(screen.getByText('Not installed')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /login/i })).toBeNull();
+  });
 });

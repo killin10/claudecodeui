@@ -1,6 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
-import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
+import { Trans, useTranslation } from 'react-i18next';
 import {
   Activity,
   BadgeCheck,
@@ -18,6 +17,9 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
+
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
+import { getCliDefaultModelLabel, isCliDefaultSentinel } from '@/shared/utils';
 
 import { Badge, Button, Dialog, DialogContent, DialogTitle, Input } from '@/shared/ui';
 import type {
@@ -190,7 +192,7 @@ function HelpContent({ data }: { data: HelpCommandData }) {
 
           {filteredCommands.length === 0 && (
             <div className="rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-10 text-center text-sm text-muted-foreground">
-              No commands match that filter.
+              {t('chat:misc.commandModal.noMatchingCommands', { defaultValue: 'No commands match that filter.' })}
             </div>
           )}
         </div>
@@ -200,23 +202,28 @@ function HelpContent({ data }: { data: HelpCommandData }) {
         <div className="rounded-2xl border border-border/70 bg-muted/20 p-4">
           <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
             <TerminalSquare className="h-4 w-4 text-primary" />
-            Syntax
+            {t('chat:misc.commandModal.syntax', { defaultValue: 'Syntax' })}
           </div>
           <div className="space-y-2 text-sm text-muted-foreground">
             <p><code className="text-foreground">/command arg1 arg2</code></p>
-            <p><code className="text-foreground">$ARGUMENTS</code> passes all args.</p>
-            <p><code className="text-foreground">$1</code>, <code className="text-foreground">$2</code> pass positional args.</p>
-            <p><code className="text-foreground">@file</code> includes file contents.</p>
+            <p><code className="text-foreground">$ARGUMENTS</code> {t('chat:misc.commandModal.syntaxAllArgs', { defaultValue: 'passes all args.' })}</p>
+            <p><code className="text-foreground">$1</code>, <code className="text-foreground">$2</code> {t('chat:misc.commandModal.syntaxPositionalArgs', { defaultValue: 'pass positional args.' })}</p>
+            <p><code className="text-foreground">@file</code> {t('chat:misc.commandModal.syntaxFileIncludes', { defaultValue: 'includes file contents.' })}</p>
           </div>
         </div>
 
         <div className="rounded-2xl border border-primary/25 bg-primary/10 p-4">
           <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-foreground">
             <Sparkles className="h-4 w-4 text-primary" />
-            Quick tip
+            {t('chat:misc.commandModal.quickTip', { defaultValue: 'Quick tip' })}
           </div>
           <p className="text-sm leading-5 text-muted-foreground">
-            Type <code className="text-foreground">/</code> in the composer to open the command palette, then use arrows and Enter to run a command.
+            <Trans
+              ns="chat"
+              i18nKey="misc.commandModal.quickTipBody"
+              defaults="Type <code>/</code> in the composer to open the command palette, then use arrows and Enter to run a command."
+              components={{ code: <code className="text-foreground" /> }}
+            />
           </p>
         </div>
       </aside>
@@ -247,11 +254,12 @@ function ModelsContent({
   const [pendingSessionModel, setPendingSessionModel] = useState<string | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [managingModels, setManagingModels] = useState(false);
+  const unknownLabel = t('chat:misc.commandModal.unknown', { defaultValue: 'Unknown' });
   const currentProvider = (data?.current?.provider || 'claude') as LLMProvider;
   const currentModel = activeProvider === currentProvider
     ? activeProviderModel
-    : pendingSessionModel ?? data?.current?.model ?? 'Unknown';
-  const providerLabel = data?.current?.providerLabel || getProviderLabel(currentProvider);
+    : pendingSessionModel ?? data?.current?.model ?? unknownLabel;
+  const providerLabel = data?.current?.providerLabel || getProviderLabel(currentProvider, unknownLabel);
   const liveDefinition = providerModelCatalog[currentProvider];
   const availableOptions = useMemo<ProviderModelOption[]>(() => {
     if (liveDefinition?.OPTIONS && liveDefinition.OPTIONS.length > 0) {
@@ -263,8 +271,19 @@ function ModelsContent({
     }
 
     const availableModels = Array.isArray(data?.availableModels) ? data.availableModels : [];
-    return availableModels.map((model) => ({ value: model, label: model }));
+    return availableModels.map((model) => ({ value: model, label: getCliDefaultModelLabel(model) ?? model }));
   }, [data, liveDefinition]);
+  const formatModelDisplay = (modelId: string) => (
+    availableOptions.find((option) => option.value === modelId)?.label
+    || getCliDefaultModelLabel(modelId)
+    || modelId
+  );
+  const currentModelDisplay = isCliDefaultSentinel(currentModel)
+    ? formatModelDisplay(currentModel)
+    : currentModel;
+  const pendingSessionModelDisplay = pendingSessionModel && isCliDefaultSentinel(pendingSessionModel)
+    ? formatModelDisplay(pendingSessionModel)
+    : pendingSessionModel;
   const filteredOptions = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     if (!normalized) {
@@ -285,14 +304,22 @@ function ModelsContent({
     setChangingModel(model);
     try {
       const result = await onSelectProviderModel(currentProvider, model);
+      const displayModel = isCliDefaultSentinel(result.model) ? formatModelDisplay(result.model) : result.model;
       if (result.scope === 'session') {
         setPendingSessionModel(result.model);
-        setSelectionNotice(`This session now uses ${result.model}.`);
+        setSelectionNotice(t('chat:misc.commandModal.sessionModelNotice', {
+          model: displayModel,
+          defaultValue: `This session now uses ${displayModel}.`,
+        }));
         return;
       }
 
       setPendingSessionModel(null);
-      setSelectionNotice(`Default ${providerLabel} model set to ${result.model}.`);
+      setSelectionNotice(t('chat:misc.commandModal.defaultModelNotice', {
+        provider: providerLabel,
+        model: displayModel,
+        defaultValue: `Default ${providerLabel} model set to ${displayModel}.`,
+      }));
     } catch (error) {
       const message = error instanceof Error ? error.message : t('chat:misc.modelChangeFailed');
       setSelectionNotice(message);
@@ -317,13 +344,21 @@ function ModelsContent({
       <div className="flex items-center justify-between gap-3 rounded-2xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
         <div className="min-w-0">
           <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-            Active model · {providerLabel}
+            {t('chat:misc.commandModal.activeModel', {
+              provider: providerLabel,
+              defaultValue: `Active model · ${providerLabel}`,
+            })}
           </p>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="break-all font-mono text-sm font-semibold text-foreground">{currentModel}</span>
-            {pendingSessionModel && pendingSessionModel !== currentModel && (
+            <span className={`break-all text-sm font-semibold text-foreground ${isCliDefaultSentinel(currentModel) ? '' : 'font-mono'}`}>
+              {currentModelDisplay}
+            </span>
+            {pendingSessionModelDisplay && pendingSessionModel !== currentModel && (
               <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-500 dark:text-emerald-400">
-                → {pendingSessionModel} next
+                {t('chat:misc.commandModal.nextModel', {
+                  model: pendingSessionModelDisplay,
+                  defaultValue: `→ ${pendingSessionModelDisplay} next`,
+                })}
               </span>
             )}
           </p>
@@ -336,12 +371,19 @@ function ModelsContent({
           className="h-9 shrink-0 rounded-xl bg-background px-3 text-xs"
         >
           <Plus className="h-3.5 w-3.5" />
-          Manage models
+          {t('chat:providerSelection.manageModels', { defaultValue: 'Manage models' })}
         </Button>
       </div>
 
       {showSearch && (
-        <SearchField value={query} onChange={setQuery} placeholder={`Search ${providerLabel} models...`} />
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          placeholder={t('chat:misc.commandModal.searchProviderModels', {
+            provider: providerLabel,
+            defaultValue: `Search ${providerLabel} models...`,
+          })}
+        />
       )}
 
       {filteredOptions.length > 0 ? (
@@ -357,7 +399,10 @@ function ModelsContent({
                   type="button"
                   onClick={() => handleSelectModel(option.value)}
                   disabled={Boolean(changingModel)}
-                  aria-label={`Select model ${option.value}`}
+                  aria-label={t('chat:misc.commandModal.selectModelAria', {
+                    model: option.value,
+                    defaultValue: `Select model ${option.value}`,
+                  })}
                   className={`settings-content-enter group flex min-h-16 flex-col rounded-2xl border p-3 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 ${
                     isCurrent
                       ? 'border-primary/45 bg-primary/10'
@@ -368,9 +413,15 @@ function ModelsContent({
                   style={{ animationDelay: `${Math.min(index * 14, 180)}ms` }}
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="break-words text-sm font-semibold text-foreground">{option.label || option.value}</span>
+                    <span className="break-words text-sm font-semibold text-foreground">
+                      {option.label || getCliDefaultModelLabel(option.value) || option.value}
+                    </span>
                     <span className="flex shrink-0 items-center gap-2">
-                      {option.isCustom && <Badge className="rounded-full px-2 py-0 text-[9px]">Custom</Badge>}
+                      {option.isCustom && (
+                        <Badge className="rounded-full px-2 py-0 text-[9px]">
+                          {t('chat:misc.commandModal.customBadge', { defaultValue: 'Custom' })}
+                        </Badge>
+                      )}
                       {isCurrent ? (
                         <BadgeCheck className="h-4 w-4 shrink-0 text-primary" />
                       ) : isChanging ? (
@@ -378,18 +429,20 @@ function ModelsContent({
                       ) : null}
                     </span>
                   </span>
-                  {option.label !== option.value && (
+                  {option.label !== option.value && !isCliDefaultSentinel(option.value) && (
                     <span className="mt-1 break-all font-mono text-[11px] text-muted-foreground">{option.value}</span>
                   )}
                   {option.description && (
                     <span className="mt-1 text-xs leading-5 text-muted-foreground">{option.description}</span>
                   )}
                   {isCurrent && (
-                    <span className="mt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Current selection</span>
+                    <span className="mt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">
+                      {t('chat:misc.commandModal.currentSelection', { defaultValue: 'Current selection' })}
+                    </span>
                   )}
                   {isPendingSelection && !isCurrent && (
                     <span className="mt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-500 dark:text-emerald-400">
-                      Session model
+                      {t('chat:misc.commandModal.sessionModel', { defaultValue: 'Session model' })}
                     </span>
                   )}
                 </button>
@@ -399,7 +452,7 @@ function ModelsContent({
         </div>
       ) : (
         <div className="rounded-2xl border border-dashed border-border bg-background/60 px-4 py-10 text-center text-sm text-muted-foreground">
-          No models match that search.
+          {t('chat:misc.commandModal.noMatchingModels', { defaultValue: 'No models match that search.' })}
         </div>
       )}
 
@@ -418,37 +471,58 @@ function ModelsContent({
 }
 
 function CostContent({ data }: { data: CostCommandData }) {
+  const { t } = useTranslation();
+  const unknownLabel = t('chat:misc.commandModal.unknown', { defaultValue: 'Unknown' });
+  const unavailableLabel = t('chat:misc.commandModal.unavailable', { defaultValue: 'Unavailable' });
   const used = Number(data.tokenUsage?.used ?? 0);
   const total = Number(data.tokenUsage?.total ?? 0);
-  const model = data.model || 'Unknown';
-  const provider = getProviderLabel(data.provider, data.provider || 'Unknown');
+  const model = data.model ? (getCliDefaultModelLabel(data.model) ?? data.model) : unknownLabel;
+  const provider = getProviderLabel(data.provider, data.provider || unknownLabel);
   const hasBreakdown =
     typeof data.tokenBreakdown?.input === 'number' ||
     typeof data.tokenBreakdown?.output === 'number';
   const usageRows = [
-    { label: 'Current context tokens', value: data.tokenUsage?.unsupported ? 'Unavailable' : data.tokenUsage?.contextUnavailable ? 'Awaiting next model request' : formatNumber(used), icon: Activity },
-    ...(data.tokenUsage?.cumulative ? [{ label: 'Session cumulative tokens', value: formatNumber(data.tokenUsage.cumulative.used), icon: Coins }] : []),
+    {
+      label: t('chat:misc.commandModal.currentContextTokens', { defaultValue: 'Current context tokens' }),
+      value: data.tokenUsage?.unsupported
+        ? unavailableLabel
+        : data.tokenUsage?.contextUnavailable
+          ? t('chat:misc.commandModal.awaitingNextRequest', { defaultValue: 'Awaiting next model request' })
+          : formatNumber(used),
+      icon: Activity,
+    },
+    ...(data.tokenUsage?.cumulative
+      ? [{
+        label: t('chat:misc.commandModal.sessionCumulativeTokens', { defaultValue: 'Session cumulative tokens' }),
+        value: formatNumber(data.tokenUsage.cumulative.used),
+        icon: Coins,
+      }]
+      : []),
     ...(hasBreakdown
       ? [
           {
-            label: 'Input tokens',
+            label: t('chat:misc.commandModal.inputTokens', { defaultValue: 'Input tokens' }),
             value: formatNumber(Number(data.tokenBreakdown?.input ?? 0)),
             icon: TerminalSquare,
           },
           {
-            label: 'Output tokens',
+            label: t('chat:misc.commandModal.outputTokens', { defaultValue: 'Output tokens' }),
             value: formatNumber(Number(data.tokenBreakdown?.output ?? 0)),
             icon: Coins,
           },
         ]
       : [
           {
-            label: 'Breakdown',
-            value: 'Unavailable',
+            label: t('chat:misc.commandModal.breakdown', { defaultValue: 'Breakdown' }),
+            value: unavailableLabel,
             icon: TerminalSquare,
           },
         ]),
-    { label: 'Context window', value: total > 0 ? formatNumber(total) : '—', icon: Gauge },
+    {
+      label: t('chat:misc.commandModal.contextWindow', { defaultValue: 'Context window' }),
+      value: total > 0 ? formatNumber(total) : '—',
+      icon: Gauge,
+    },
   ];
 
   return (
@@ -477,12 +551,18 @@ function CostContent({ data }: { data: CostCommandData }) {
       <div className="rounded-2xl border border-border/70 bg-muted/20 p-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Provider</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+              {t('chat:misc.commandModal.provider', { defaultValue: 'Provider' })}
+            </p>
             <p className="mt-1 text-sm font-semibold text-foreground">{provider}</p>
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Model</p>
-            <p className="mt-1 break-all font-mono text-sm text-foreground">{model}</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+              {t('chat:misc.commandModal.model', { defaultValue: 'Model' })}
+            </p>
+            <p className={`mt-1 break-all text-sm text-foreground ${isCliDefaultSentinel(data.model) ? '' : 'font-mono'}`}>
+              {model}
+            </p>
           </div>
         </div>
       </div>
@@ -493,16 +573,18 @@ function CostContent({ data }: { data: CostCommandData }) {
 }
 
 function StatusContent({ data }: { data: StatusCommandData }) {
+  const { t } = useTranslation();
+  const unknownLabel = t('chat:misc.commandModal.unknown', { defaultValue: 'Unknown' });
   const memoryRssMb = data.memoryUsage?.rssMb;
   const rows = [
-    { label: 'Package', value: data.packageName || 'claude-code-ui', icon: Package },
-    { label: 'Version', value: data.version || 'Unknown', icon: BadgeCheck, tone: 'success' as const },
-    { label: 'Uptime', value: data.uptime || 'Unknown', icon: Timer },
-    { label: 'Provider', value: getProviderLabel(data.provider, data.provider || 'Unknown'), icon: Server, tone: 'primary' as const },
-    { label: 'Model', value: data.model || 'Unknown', icon: Cpu },
-    { label: 'Node.js', value: data.nodeVersion || 'Unknown', icon: TerminalSquare },
-    { label: 'Platform', value: data.platform || 'Unknown', icon: Activity },
-    { label: 'Memory', value: typeof memoryRssMb === 'number' ? `${memoryRssMb} MB RSS` : 'Unknown', icon: Gauge },
+    { label: t('chat:misc.commandModal.package', { defaultValue: 'Package' }), value: data.packageName || 'claude-code-ui', icon: Package },
+    { label: t('chat:misc.commandModal.version', { defaultValue: 'Version' }), value: data.version || unknownLabel, icon: BadgeCheck, tone: 'success' as const },
+    { label: t('chat:misc.commandModal.uptime', { defaultValue: 'Uptime' }), value: data.uptime || unknownLabel, icon: Timer },
+    { label: t('chat:misc.commandModal.provider', { defaultValue: 'Provider' }), value: getProviderLabel(data.provider, data.provider || unknownLabel), icon: Server, tone: 'primary' as const },
+    { label: t('chat:misc.commandModal.model', { defaultValue: 'Model' }), value: data.model ? (getCliDefaultModelLabel(data.model) ?? data.model) : unknownLabel, icon: Cpu },
+    { label: 'Node.js', value: data.nodeVersion || unknownLabel, icon: TerminalSquare },
+    { label: t('chat:misc.commandModal.platform', { defaultValue: 'Platform' }), value: data.platform || unknownLabel, icon: Activity },
+    { label: t('chat:misc.commandModal.memory', { defaultValue: 'Memory' }), value: typeof memoryRssMb === 'number' ? `${memoryRssMb} MB RSS` : unknownLabel, icon: Gauge },
   ];
 
   return (
@@ -514,11 +596,24 @@ function StatusContent({ data }: { data: StatusCommandData }) {
             <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-500" />
           </span>
           <div>
-            <p className="text-sm font-semibold text-foreground">Runtime online</p>
-            <p className="text-xs text-muted-foreground">Process {data.pid ? `#${data.pid}` : 'status'} is responding.</p>
+            <p className="text-sm font-semibold text-foreground">
+              {t('chat:misc.commandModal.runtimeOnline', { defaultValue: 'Runtime online' })}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {data.pid
+                ? t('chat:misc.commandModal.processRespondingPid', {
+                  pid: data.pid,
+                  defaultValue: `Process #${data.pid} is responding.`,
+                })
+                : t('chat:misc.commandModal.processResponding', {
+                  defaultValue: 'Process status is responding.',
+                })}
+            </p>
           </div>
         </div>
-        <Badge className="rounded-full bg-emerald-500 text-white hover:bg-emerald-500">Healthy</Badge>
+        <Badge className="rounded-full bg-emerald-500 text-white hover:bg-emerald-500">
+          {t('chat:misc.commandModal.healthy', { defaultValue: 'Healthy' })}
+        </Badge>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

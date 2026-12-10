@@ -99,6 +99,8 @@ type UseChatComposerStateArgs = {
   supportsSideQuestions?: boolean;
   /** From the capability matrix: when true, slash commands are handled natively by the provider instead of intercepted by CloudCLI. */
   usesNativeSlashCommands?: boolean;
+  /** True when the chat is hosted inside Personal Agent, where Pi RPC compaction (`/compact`) is disabled. */
+  isAssistantHost?: boolean;
 };
 
 type MentionableFile = {
@@ -248,6 +250,9 @@ function isSoftKeyboardEnvironment(): boolean {
   return window.matchMedia('(pointer: coarse)').matches;
 }
 
+/** Slash commands unavailable when Pi runs inside the Personal Agent host (RPC compaction is disabled there). */
+const PI_ASSISTANT_EXCLUDED_COMMANDS = ['/compact'] as const;
+
 /** The composer's input state machine — text, drafts, sending, queueing and the keyboard handling around them; used by ChatInterface. */
 export function useChatComposerState({
   selectedProject,
@@ -269,6 +274,7 @@ export function useChatComposerState({
   isConnected = true,
   supportsSideQuestions = false,
   usesNativeSlashCommands = false,
+  isAssistantHost = false,
   sendByCtrlEnter,
   supportsSteering = false,
   onSessionProcessing,
@@ -704,6 +710,7 @@ export function useChatComposerState({
   } = useSlashCommands({
     selectedProject,
     provider,
+    excludeCommands: isAssistantHost && provider === 'pi' ? PI_ASSISTANT_EXCLUDED_COMMANDS : undefined,
     input,
     setInput,
     textareaRef,

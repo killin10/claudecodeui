@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 
 import type { ProviderModelOption } from '@/shared/types';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { getCliDefaultModelLabel } from '@/shared/utils';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
 import {
   ComposerMenuHeading,
@@ -68,7 +69,9 @@ function ComposerModelMenu({
     [model, modelOptions],
   );
   const canonicalModel = selectedModelOption?.presetFor ?? model;
-  const modelLabel = modelOptions.find(option => option.value === canonicalModel)?.label || model;
+  const modelLabel = modelOptions.find(option => option.value === canonicalModel)?.label
+    || getCliDefaultModelLabel(canonicalModel)
+    || model;
 
   const presetEffort = selectedModelOption?.presetFor ? selectedModelOption.effort?.default : undefined;
   const effortLabel = effort === DEFAULT_EFFORT_VALUE ? presetEffort ?? defaultEffortLabel : effort;
@@ -157,7 +160,7 @@ function ComposerModelMenu({
                   {modelOptions.filter(option => !option.presetFor).map((option) => (
                     <ComposerMenuItem
                       key={option.value}
-                      label={option.label || option.value}
+                      label={option.label || getCliDefaultModelLabel(option.value) || option.value}
                       isSelected={option.value === canonicalModel}
                       onSelect={() => {
                         onSelectModel(option.value);

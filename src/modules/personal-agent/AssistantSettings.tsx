@@ -8,7 +8,7 @@ import { api, readApiJson } from '@/shared/api';
 import { Button } from '@/shared/ui';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
-import { createClientToken } from '@/shared/utils';
+import { createClientToken, isCliDefaultSentinel } from '@/shared/utils';
 import type { AgentSettings } from '@shared/personal-agent';
 
 const TEXTAREA_STYLE =
@@ -94,7 +94,12 @@ export function AssistantSettings() {
       </p>
     );
 
-  const dirty = (Object.keys(saved) as (keyof AgentSettings)[]).some((key) => saved[key] !== draft[key]);
+  const normalizeSettingValue = <K extends keyof AgentSettings>(key: K, value: AgentSettings[K]) => (
+    key === 'model' && typeof value === 'string' && isCliDefaultSentinel(value) ? '' : value
+  );
+  const dirty = (Object.keys(saved) as (keyof AgentSettings)[]).some(
+    (key) => normalizeSettingValue(key, saved[key]) !== normalizeSettingValue(key, draft[key]),
+  );
   function edit(patch: Partial<AgentSettings>) {
     saveTokenRef.current = null;
     setDraft((previous) => previous && { ...previous, ...patch });

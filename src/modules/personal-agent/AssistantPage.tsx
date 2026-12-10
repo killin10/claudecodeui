@@ -7,6 +7,7 @@ import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, Sparkle
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
+import { isCliDefaultSentinel } from '@/shared/utils';
 import { AssistantAvatar } from '@/modules/personal-agent/AssistantAvatar';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
 import {
@@ -51,7 +52,7 @@ function AssistantChatHostBridge({
         timestamp: event.time,
         content: event.body,
         provider: event.provider ?? undefined,
-        model: event.model ?? undefined,
+        model: event.model && !isCliDefaultSentinel(event.model) ? event.model : undefined,
         hostEvent: {
           id: String(event.id),
           anchorId: assistantEventAnchorId(event.id),

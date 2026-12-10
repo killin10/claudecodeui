@@ -27,6 +27,7 @@ import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGr
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
+import { getCliDefaultModelLabel } from '@/shared/utils';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "claude", name: "Anthropic" },
@@ -122,15 +123,21 @@ export default function ProviderSelectionEmptyState({
     }
   }, []);
 
+  /** Providers permitted in this view — narrowed when a host execution pins one provider. */
+  const allowedProviders = useMemo(
+    () => (hostExecution ? PROVIDER_META.filter((meta) => meta.id === hostExecution.provider) : PROVIDER_META),
+    [hostExecution],
+  );
+
   /** One collapsible branch per provider, in the order the picker lists them. */
   const visibleProviderGroups = useMemo<ModelGroup[]>(
-    () => (hostExecution ? PROVIDER_META.filter((meta) => meta.id === hostExecution.provider) : PROVIDER_META).map((meta) => ({
+    () => allowedProviders.map((meta) => ({
       key: meta.id,
       provider: meta.id,
       name: meta.name,
       models: providerModelCatalog[meta.id]?.OPTIONS.filter(option => !option.presetFor) ?? [],
     })),
-    [hostExecution, providerModelCatalog],
+    [allowedProviders, providerModelCatalog],
   );
 
   /**
@@ -139,13 +146,13 @@ export default function ProviderSelectionEmptyState({
    * rather than promising built-in models there.
    */
   const customOnlyGroupNames = useMemo(
-    () => PROVIDER_META
+    () => allowedProviders
       .filter((meta) => {
         const catalog = providerModelCatalog[meta.id];
         return catalog?.CUSTOM_MODELS_ONLY === true && catalog.OPTIONS.some((option) => option.isCustom);
       })
       .map((meta) => meta.name),
-    [providerModelCatalog],
+    [allowedProviders, providerModelCatalog],
   );
 
   const nextTaskPrompt = t("tasks.nextTaskPrompt", {
@@ -159,7 +166,7 @@ export default function ProviderSelectionEmptyState({
     const found = config.OPTIONS.find(
       (o: { value: string; label: string }) => o.value === currentModel,
     );
-    return found?.label || currentModel;
+    return found?.label || getCliDefaultModelLabel(currentModel) || currentModel;
   }, [provider, currentModel, providerModelCatalog]);
 
   const handleModelSelect = useCallback(

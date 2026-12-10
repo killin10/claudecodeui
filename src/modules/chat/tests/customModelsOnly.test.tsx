@@ -4,6 +4,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
 import ProviderSelectionEmptyState from '@/modules/chat/transcript/ProviderSelectionEmptyState';
 import { resetUserPreferences } from '@/shared/userSettings';
@@ -387,4 +388,89 @@ test('the model picker says which providers list only your models', () => {
   renderPicker({ claude: CUSTOM_ONLY_CATALOG, codex });
   screen.getByText('Only your models are listed for Anthropic');
   assert.equal(isShown('Built-in and custom models in one list'), false);
+});
+
+test('empty state hides raw CLI-default sentinels before catalog loads and inside the picker list', () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  Element.prototype.scrollIntoView = () => undefined;
+
+  const loadingView = render(
+    <ProviderSelectionEmptyState
+      selectedSession={null}
+      currentSessionId={null}
+      provider="antigravity"
+      setProvider={() => {}}
+      textareaRef={{ current: null }}
+      providerModels={{ claude: 'default', codex: 'gpt-5.6-sol', cursor: 'auto', opencode: '', antigravity: 'acp-default', pi: 'pi-default' }}
+      setProviderModel={() => {}}
+      providerModelCatalog={{}}
+      providerModelActions={createActions(async () => {})}
+      providerModelsLoading
+      tasksEnabled={false}
+      isTaskMasterInstalled={null}
+      setInput={() => {}}
+    />,
+  );
+  screen.getByText('Antigravity CLI default');
+  assert.equal(isShown('acp-default'), false);
+  loadingView.unmount();
+
+  renderPicker({
+    antigravity: { OPTIONS: [{ value: 'acp-default', label: 'Antigravity CLI default' }], DEFAULT: 'acp-default' },
+    pi: { OPTIONS: [{ value: 'pi-default', label: 'Pi CLI default' }], DEFAULT: 'pi-default' },
+  });
+  screen.getByText('Antigravity CLI default');
+  screen.getByText('Pi CLI default');
+  assert.equal(isShown('acp-default'), false);
+  assert.equal(isShown('pi-default'), false);
+});
+
+test('hostExecution scopes customOnlyGroupNames subtitle to the restricted provider', () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  Element.prototype.scrollIntoView = () => undefined;
+
+  render(
+    <ChatHostExtensionContext.Provider
+      value={{
+        execution: {
+          provider: 'pi',
+          model: 'pi-default',
+          effort: '',
+          permissionMode: 'default',
+          updateDefaults: () => {},
+        },
+      }}
+    >
+      <ProviderSelectionEmptyState
+        selectedSession={null}
+        currentSessionId={null}
+        provider="pi"
+        setProvider={() => {}}
+        textareaRef={{ current: null }}
+        providerModels={{ claude: 'default', codex: 'gpt-5.6-sol', cursor: 'auto', opencode: '', antigravity: 'acp-default', pi: 'pi-default' }}
+        setProviderModel={() => {}}
+        providerModelCatalog={{
+          claude: CUSTOM_ONLY_CATALOG,
+          pi: { OPTIONS: [{ value: 'pi-default', label: 'Pi CLI default' }], DEFAULT: 'pi-default' },
+        }}
+        providerModelActions={createActions(async () => {})}
+        providerModelsLoading={false}
+        tasksEnabled={false}
+        isTaskMasterInstalled={null}
+        setInput={() => {}}
+      />
+    </ChatHostExtensionContext.Provider>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /Click to change model/ }));
+  screen.getByText('Built-in and custom models in one list');
+  assert.equal(isShown(/Only your models are listed for Anthropic/), false);
 });

@@ -1,3 +1,5 @@
+import { isCliDefaultSentinel } from '@/shared/utils';
+
 /**
  * Model families, in the spelling they are shown in. The provider reports a
  * full id (`claude-opus-5`, `claude-haiku-4-5-20251001`); the footer has room
@@ -22,7 +24,7 @@ const MODEL_FAMILY_LABELS: ReadonlyArray<readonly [token: string, label: string]
  */
 export const formatAnsweringModelLabel = (model: string | undefined): string | null => {
   const reportedModel = model?.trim();
-  if (!reportedModel) {
+  if (!reportedModel || isCliDefaultSentinel(reportedModel)) {
     return null;
   }
 

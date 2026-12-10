@@ -246,3 +246,28 @@ test('Pi model library omits redundant parenthetical value when label matches va
   assert.equal(options.includes('anthropic/claude-sonnet-4-5 (anthropic/claude-sonnet-4-5)'), false);
   assert.equal(options.includes('GPT 5 (openai/gpt-5)'), true);
 });
+
+test('ModelLibraryPanel excludes CLI-default sentinels from base-model select and hides sentinel monospace subtitles', () => {
+  const { actions } = createActions();
+  const sentinel = { value: 'acp-default', label: 'Antigravity CLI default' };
+  const concrete = { value: 'neon', label: 'Gemini Neon' };
+  render(
+    <ModelLibraryPanel
+      initialProvider="antigravity"
+      providerModelCatalog={{
+        antigravity: {
+          OPTIONS: [sentinel, concrete],
+          DEFAULT: 'acp-default',
+          NATIVE_MODEL_LIBRARY: { available: [sentinel, concrete], saved: [] },
+        },
+      }}
+      actions={actions}
+    />,
+  );
+
+  const selectValues = Array.from(screen.getByRole('combobox', { name: 'Model ID' }).querySelectorAll('option'))
+    .map((option) => (option as HTMLOptionElement).value);
+  assert.deepEqual(selectValues, ['', 'neon']);
+  screen.getByText('Antigravity CLI default');
+  assert.equal(screen.queryByText('acp-default'), null);
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { loadCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { api } from '@/shared/api';
@@ -26,6 +26,9 @@ type UseProjectSlashCommandsOptions = {
   // False while the consumer is not showing the list: the fetch is skipped
   // (and the previous list kept) until it becomes true again.
   enabled?: boolean;
+  // Command names (such as `['/compact']`) that the calling host surface does
+  // not support and wants hidden from the returned list.
+  excludeCommands?: readonly string[];
 };
 
 type UseProjectSlashCommandsResult = {
@@ -102,7 +105,7 @@ const mapSkillToSlashCommand = (skill: ProviderSkill): SlashCommand => ({
 export function useProjectSlashCommands(
   selectedProject: Project | null,
   provider: LLMProvider,
-  { enabled = true }: UseProjectSlashCommandsOptions = {},
+  { enabled = true, excludeCommands }: UseProjectSlashCommandsOptions = {},
 ): UseProjectSlashCommandsResult {
   // The fetched list, kept in state because it arrives asynchronously after
   // the project or provider changes and every consumer derives its view from it.
@@ -221,5 +224,15 @@ export function useProjectSlashCommands(
     };
   }, [enabled, selectedProject, provider]);
 
-  return { commands: catalog?.provider === provider ? catalog.commands : NO_COMMANDS, isLoading, error };
+  const excludeCommandsKey = excludeCommands?.length ? excludeCommands.join('\0') : '';
+  const commands = useMemo(() => {
+    const baseCommands = catalog?.provider === provider ? catalog.commands : NO_COMMANDS;
+    if (!excludeCommandsKey || baseCommands.length === 0) {
+      return baseCommands;
+    }
+    const excluded = new Set(excludeCommandsKey.split('\0'));
+    return baseCommands.filter((command) => !excluded.has(command.name));
+  }, [catalog, excludeCommandsKey, provider]);
+
+  return { commands, isLoading, error };
 }

@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { LLMProviderLogo } from '@/shared/ui';
 import type { LLMProvider, ProviderAuthStatus } from '@/shared/types';
 
@@ -24,14 +25,20 @@ export default function AgentConnectionCard({
   loginButtonClassName,
   onLogin,
 }: AgentConnectionCardProps) {
-  const { t } = useTranslation('auth');
-  const containerClassName = status.authenticated ? connectedClassName : 'border-border bg-card';
+  const { t } = useTranslation(['auth', 'settings']);
+  const isMissingCli = status.installed === false;
+  const containerClassName = !isMissingCli && status.authenticated ? connectedClassName : 'border-border bg-card';
 
   const statusText = status.loading
-    ? t('onboarding.checking')
-    : status.authenticated
-      ? status.email || t('onboarding.connected')
-      : status.error || t('onboarding.notConnected');
+    ? t('auth:onboarding.checking')
+    : isMissingCli
+      ? t('settings:agents.cli.notInstalled', {
+        agent: PROVIDER_DISPLAY_NAMES[provider] ?? title,
+        defaultValue: `${PROVIDER_DISPLAY_NAMES[provider] ?? title} CLI is not installed on the server.`,
+      })
+      : status.authenticated
+        ? status.email || t('auth:onboarding.connected')
+        : status.error || t('auth:onboarding.notConnected');
 
   return (
     <div className={`rounded-xl border px-3 py-2.5 transition-colors ${containerClassName}`}>
@@ -44,18 +51,19 @@ export default function AgentConnectionCard({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
               {title}
-              {status.authenticated && <Check className="h-3.5 w-3.5 flex-shrink-0 text-emerald-500" />}
+              {!isMissingCli && status.authenticated && <Check className="h-3.5 w-3.5 flex-shrink-0 text-emerald-500" />}
             </div>
             <div className="truncate text-xs text-muted-foreground" title={statusText}>{statusText}</div>
           </div>
         </div>
 
-        {!status.authenticated && !status.loading && (
+        {!isMissingCli && !status.authenticated && !status.loading && (
           <button
+            type="button"
             onClick={onLogin}
             className={`${loginButtonClassName} flex-shrink-0 rounded-lg px-4 py-1.5 text-sm font-medium text-white transition-colors`}
           >
-            {t('onboarding.login')}
+            {t('auth:onboarding.login')}
           </button>
         )}
       </div>

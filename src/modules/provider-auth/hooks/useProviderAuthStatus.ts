@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import type {
@@ -70,6 +70,9 @@ export function useProviderAuthStatus(
   const [providerAuthStatus, setProviderAuthStatus] = useState<ProviderAuthStatusMap>(() => (
     createInitialProviderAuthStatusMap(initialLoading)
   ));
+  // Per-provider sequence counter so a slower earlier auth probe (for example
+  // `agy usage`) cannot overwrite a newer post-login auth check result.
+  const requestSeqRef = useRef<Partial<Record<LLMProvider, number>>>({});
 
   const setProviderLoading = useCallback((provider: LLMProvider) => {
     setProviderAuthStatus((previous) => ({
@@ -90,7 +93,11 @@ export function useProviderAuthStatus(
   }, []);
 
   const checkProviderAuthStatus = useCallback(async (provider: LLMProvider): Promise<ProviderAuthStatus> => {
+    const requestSeq = (requestSeqRef.current[provider] ?? 0) + 1;
+    requestSeqRef.current[provider] = requestSeq;
     setProviderLoading(provider);
+
+    const isLatest = () => requestSeqRef.current[provider] === requestSeq;
 
     try {
       const response = await api.providers.authStatus(provider);
@@ -103,13 +110,17 @@ export function useProviderAuthStatus(
           loading: false,
           error: FALLBACK_STATUS_ERROR,
         };
-        setProviderStatus(provider, status);
+        if (isLatest()) {
+          setProviderStatus(provider, status);
+        }
         return status;
       }
 
       const payload = (await response.json()) as ProviderAuthStatusApiResponse;
       const status = toProviderAuthStatus(payload.data);
-      setProviderStatus(provider, status);
+      if (isLatest()) {
+        setProviderStatus(provider, status);
+      }
       return status;
     } catch (caughtError) {
       console.error(`Error checking ${provider} auth status:`, caughtError);
@@ -120,7 +131,9 @@ export function useProviderAuthStatus(
         loading: false,
         error: toErrorMessage(caughtError),
       };
-      setProviderStatus(provider, status);
+      if (isLatest()) {
+        setProviderStatus(provider, status);
+      }
       return status;
     }
   }, [setProviderLoading, setProviderStatus]);

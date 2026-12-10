@@ -16,6 +16,7 @@ import { usesNativeEffortLevelsOnly } from '@/modules/chat/utils/providerPermiss
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { Badge, Button, Input, LLMProviderLogo } from '@/shared/ui';
+import { isCliDefaultSentinel } from '@/shared/utils';
 import type {
   CustomProviderModelInput,
   LLMProvider,
@@ -339,7 +340,8 @@ export default function ModelLibraryPanel({
             >
               <option value="">{t('chat:providerSelection.chooseModel')}</option>
               {editing ? <option value={editing.value}>{editing.value}</option> :
-                nativeLibrary.available.filter((item) => !customModels.some((saved) => saved.value === item.value))
+                nativeLibrary.available
+                  .filter((item) => !isCliDefaultSentinel(item.value) && !customModels.some((saved) => saved.value === item.value))
                   .map((item) => (
                     <option key={item.value} value={item.value}>
                       {item.label !== item.value ? `${item.label} (${item.value})` : item.value}
@@ -363,8 +365,14 @@ export default function ModelLibraryPanel({
           {nativeEffort && (
             <p className="mt-4 text-xs text-muted-foreground">
               {nativeLibrary
-                ? `Reasoning levels follow the ${PROVIDER_DISPLAY_NAMES[selectedProvider]} model catalog.`
-                : `Reasoning levels follow this project's ${PROVIDER_DISPLAY_NAMES[selectedProvider]} configuration.`}
+                ? t('chat:modelLibrary.nativeEffortCatalog', {
+                  provider: PROVIDER_DISPLAY_NAMES[selectedProvider],
+                  defaultValue: `Reasoning levels follow the ${PROVIDER_DISPLAY_NAMES[selectedProvider]} model catalog.`,
+                })
+                : t('chat:modelLibrary.nativeEffortProjectConfig', {
+                  provider: PROVIDER_DISPLAY_NAMES[selectedProvider],
+                  defaultValue: `Reasoning levels follow this project's ${PROVIDER_DISPLAY_NAMES[selectedProvider]} configuration.`,
+                })}
             </p>
           )}
           {!nativeEffort && providerEffortLevels.length > 0 && (
@@ -467,7 +475,9 @@ export default function ModelLibraryPanel({
                             <p className="truncate text-sm font-semibold text-foreground">{option.label}</p>
                             <Badge className="rounded-full px-2 py-0 text-[9px]">Custom</Badge>
                           </div>
-                          <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">{option.value}</p>
+                          {!isCliDefaultSentinel(option.value) && (
+                            <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">{option.value}</p>
+                          )}
                           {option.effort && option.effort.values.length > 0 && (
                             <p className="mt-0.5 text-[11px] text-muted-foreground">
                               {t('chat:modelLibrary.effortSummary', {
@@ -544,7 +554,9 @@ export default function ModelLibraryPanel({
                     <LockKeyhole className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-medium text-foreground">{option.label}</p>
-                      <p className="truncate font-mono text-[10px] text-muted-foreground">{option.value}</p>
+                      {!isCliDefaultSentinel(option.value) && (
+                        <p className="truncate font-mono text-[10px] text-muted-foreground">{option.value}</p>
+                      )}
                     </div>
                   </div>
                 ))}

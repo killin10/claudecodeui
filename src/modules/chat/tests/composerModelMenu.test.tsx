@@ -51,4 +51,37 @@ describe('ComposerModelMenu', () => {
     fireEvent.click(screen.getByRole('button', { name: /select model and reasoning effort/i }));
     expect(screen.queryByRole('menuitem', { name: 'Manage models' })).toBeNull();
   });
+
+  it('shows friendly default labels instead of raw CLI sentinels while models are loading', () => {
+    const { rerender } = render(
+      <ComposerModelMenu
+        effort="default"
+        effortOptions={[]}
+        onSelectEffort={vi.fn()}
+        model="acp-default"
+        modelOptions={[]}
+        onSelectModel={vi.fn()}
+        modelsLoading
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: /select model and reasoning effort/i });
+    expect(trigger.textContent).toBe('Antigravity CLI default');
+    expect(trigger.textContent).not.toContain('acp-default');
+
+    rerender(
+      <ComposerModelMenu
+        effort="default"
+        effortOptions={[]}
+        onSelectEffort={vi.fn()}
+        model="pi-default"
+        modelOptions={[]}
+        onSelectModel={vi.fn()}
+        modelsLoading
+      />,
+    );
+
+    expect(trigger.textContent).toBe('Pi CLI default');
+    expect(trigger.textContent).not.toContain('pi-default');
+  });
 });

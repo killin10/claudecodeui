@@ -136,6 +136,7 @@ function formatAuthMethod(
 export default function AccountContent({ agent, authStatus, onLogin, projects = [] }: AccountContentProps) {
   const { t } = useTranslation('settings');
   const config = agentConfig[agent];
+  const isMissingCli = authStatus?.installed === false;
 
   return (
     <div className="space-y-6">
@@ -161,6 +162,11 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
               <div className={`text-sm ${config.subtextClass}`}>
                 {authStatus.loading ? (
                   t('agents.authStatus.checkingAuth')
+                ) : isMissingCli ? (
+                  t('agents.cli.notInstalled', {
+                    agent: config.name,
+                    defaultValue: `${config.name} CLI is not installed on the server.`,
+                  })
                 ) : authStatus.authenticated ? (
                   agent === 'opencode' ? (
                     authStatus.email || authStatus.method
@@ -180,6 +186,10 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
               {authStatus.loading ? (
                 <Badge variant="secondary" className="bg-muted">
                   {t('agents.authStatus.checking')}
+                </Badge>
+              ) : isMissingCli ? (
+                <Badge variant="secondary" className="bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                  {t('agents.authStatus.notInstalled', { defaultValue: 'Not installed' })}
                 </Badge>
               ) : authStatus.authenticated ? (
                 <Badge variant="secondary" className="bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300">
@@ -206,7 +216,7 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
           />
 
           {/* Pi supports multiple providers simultaneously (mixing API keys and OAuth logins), so keep CLI login accessible even when an API key is already configured. */}
-          {(authStatus.method !== 'api_key' || agent === 'pi') && (
+          {!isMissingCli && (authStatus.method !== 'api_key' || agent === 'pi') && (
             <div className="border-t border-border/50 pt-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -220,6 +230,7 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
                   </div>
                 </div>
                 <Button
+                  type="button"
                   onClick={onLogin}
                   className={`${config.buttonClass} text-white`}
                   size="sm"
@@ -231,7 +242,7 @@ export default function AccountContent({ agent, authStatus, onLogin, projects = 
             </div>
           )}
 
-          {authStatus.error && (
+          {!isMissingCli && authStatus.error && (
             <div className="border-t border-border/50 pt-4">
               <div className="text-sm text-red-600 dark:text-red-400">
                 {t('agents.error', { error: authStatus.error })}

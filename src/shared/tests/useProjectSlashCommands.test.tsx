@@ -301,3 +301,39 @@ for (const provider of ['claude', 'codex', 'opencode', 'cursor'] as const) {
     if (supported) assert.equal(commands[0].metadata?.inputOnly, true);
   });
 }
+
+test('excludeCommands filters out unsupported commands without dropping the rest of the catalog', async () => {
+  capabilities.mockResolvedValue({
+    pi: { supportsSideQuestions: true, supportsContextClearing: true, usesNativeSlashCommands: true },
+  });
+  listSkills.mockResolvedValue(jsonResponse({
+    success: true,
+    data: {
+      invocations: [
+        { name: '/compact', description: 'Compact Pi context', kind: 'command' },
+        { name: '/skill:review', description: 'Review PR', kind: 'skill' },
+      ],
+    },
+  }));
+
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const { result, rerender } = renderHook(
+    ({ excludeCommands }: { excludeCommands?: readonly string[] }) =>
+      useProjectSlashCommands(project, 'pi', { excludeCommands }),
+    { initialProps: { excludeCommands: ['/compact'] as readonly string[] | undefined } },
+  );
+  await waitFor(() => assert.equal(result.current.isLoading, false));
+
+  assert.deepEqual(
+    result.current.commands.map((command) => command.name),
+    ['/btw', '/clear', '/skill:review'],
+  );
+
+  // Removing the exclusion restores /compact immediately without a second fetch.
+  rerender({ excludeCommands: undefined });
+  assert.deepEqual(
+    result.current.commands.map((command) => command.name),
+    ['/btw', '/clear', '/compact', '/skill:review'],
+  );
+  assert.equal(listSkills.mock.calls.length, 1);
+});

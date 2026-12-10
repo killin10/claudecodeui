@@ -1,7 +1,10 @@
+import { useId } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Info, X } from 'lucide-react';
 
 import { StandaloneShell } from '@/modules/standalone-shell';
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { IS_PLATFORM } from '@/shared/utils';
 import type { LLMProvider } from '@/shared/types';
 
@@ -67,17 +70,7 @@ const getProviderCommand = ({
   return 'claude --dangerously-skip-permissions /login';
 };
 
-const getProviderTitle = (provider: LLMProvider) => {
-  if (provider === 'antigravity') return 'Antigravity CLI Login';
-  if (provider === 'claude') return 'Claude CLI Login';
-  if (provider === 'cursor') return 'Cursor CLI Login';
-  if (provider === 'codex') return 'Codex CLI Login';
-  if (provider === 'opencode') return 'OpenCode CLI Login';
-  if (provider === 'pi') return 'Pi CLI Login';
-  return 'Claude CLI Login';
-};
-
-/** Used by the onboarding and settings modules to run a provider's CLI login command in an embedded shell. */
+/** Used by the onboarding, settings, and personal-agent modules to run a provider's CLI login command in an embedded shell. */
 export default function ProviderLoginModal({
   isOpen,
   onClose,
@@ -87,26 +80,34 @@ export default function ProviderLoginModal({
   isAuthenticated = false,
 }: ProviderLoginModalProps) {
   const { t } = useTranslation();
+  const titleId = useId();
   if (!isOpen) {
     return null;
   }
 
   const command = getProviderCommand({ provider, customCommand, isAuthenticated });
-  const title = getProviderTitle(provider);
+  const providerName = PROVIDER_DISPLAY_NAMES[provider] ?? PROVIDER_DISPLAY_NAMES.claude;
+  const title = t('common:misc.providerLoginTitle', {
+    provider: providerName,
+    defaultValue: `${providerName} CLI Login`,
+  });
 
   const handleComplete = (exitCode: number) => {
     onComplete?.(exitCode);
     // Keep the modal open so users can read terminal output before closing.
   };
 
-  return (
+  const modalContent = (
     <div
       data-escape-layer
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-black bg-opacity-50 max-md:items-stretch max-md:justify-stretch"
     >
       <div className="flex h-3/4 w-full max-w-4xl flex-col rounded-lg bg-white shadow-xl dark:bg-gray-800 max-md:m-0 max-md:h-full max-md:max-w-none max-md:rounded-none md:m-4 md:h-3/4 md:max-w-4xl md:rounded-lg">
         <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-white">{title}</h3>
+          <h3 id={titleId} className="text-lg font-semibold text-gray-900 dark:text-white">{title}</h3>
           <button
             type="button"
             onClick={onClose}
@@ -137,4 +138,6 @@ export default function ProviderLoginModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

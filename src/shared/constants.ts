@@ -58,7 +58,7 @@ type SettingsMainTabMeta = {
  */
 export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
   { id: 'account', label: 'Account', keywords: 'account password login', icon: User },
-  { id: 'agents', label: 'Agents', keywords: 'agents subagents claude code pi codex', icon: Bot },
+  { id: 'agents', label: 'Agents', keywords: 'agents subagents claude code pi codex antigravity opencode', icon: Bot },
   { id: 'mcp', label: 'MCP Servers', keywords: 'mcp servers tools model context protocol', icon: Server },
   { id: 'appearance', label: 'Appearance', keywords: 'appearance theme dark light language', icon: Palette },
   { id: 'git', label: 'Git', keywords: 'git github commits', icon: GitBranch },
@@ -79,6 +79,26 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
  * menu renders it as the first choice and the provider state treats it as "no explicit effort".
  */
 export const DEFAULT_EFFORT_VALUE = 'default';
+
+// ---------------------------
+
+//----------------- CLI DEFAULT MODEL SENTINELS ------------
+
+/**
+ * Canonical human-readable fallback labels for internal CLI-default model sentinels,
+ * used when a provider's model catalog has not loaded yet or failed to load.
+ */
+export const CLI_DEFAULT_SENTINEL_LABELS: Readonly<Record<string, string>> = {
+  'acp-default': 'Antigravity CLI default',
+  'pi-default': 'Pi CLI default',
+};
+
+/**
+ * Internal sentinel model IDs representing a provider's CLI-managed default
+ * (`acp-default` for Antigravity and `pi-default` for Pi). Never render these raw
+ * values to users; check via `isCliDefaultSentinel` and show friendly labels instead.
+ */
+export const CLI_DEFAULT_SENTINELS: ReadonlySet<string> = new Set(Object.keys(CLI_DEFAULT_SENTINEL_LABELS));
 
 // ---------------------------
 

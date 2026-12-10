@@ -12,6 +12,7 @@ const COMMAND_QUERY_DEBOUNCE_MS = 150;
 type UseSlashCommandsOptions = {
   selectedProject: Project | null;
   provider: LLMProvider;
+  excludeCommands?: readonly string[];
   input: string;
   setInput: Dispatch<SetStateAction<string>>;
   textareaRef: RefObject<HTMLTextAreaElement>;
@@ -78,12 +79,13 @@ const filterSlashCommands = (
 export function useSlashCommands({
   selectedProject,
   provider,
+  excludeCommands,
   input,
   setInput,
   textareaRef,
   onExecuteCommand,
 }: UseSlashCommandsOptions) {
-  const { commands: projectCommands } = useProjectSlashCommands(selectedProject, provider);
+  const { commands: projectCommands } = useProjectSlashCommands(selectedProject, provider, { excludeCommands });
   const [filteredCommands, setFilteredCommands] = useState<SlashCommand[]>([]);
   const [showCommandMenu, setShowCommandMenu] = useState(false);
   const [commandQuery, setCommandQuery] = useState('');

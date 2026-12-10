@@ -339,6 +339,7 @@ function ChatInterface({
     isConnected,
     sendByCtrlEnter,
     supportsSteering,
+    isAssistantHost: Boolean(hostExecution),
     onSessionProcessing,
     onSessionEstablished: handleSessionEstablished,
     onFileOpen,
@@ -505,12 +506,14 @@ function ChatInterface({
     if (hostExecution) {
       const saved = await hostExecution.updateDefaults({ model });
       if (saved === false) {
-        throw new Error('Could not save assistant model selection.');
+        throw new Error(t('misc.assistantModelSaveFailed', {
+          defaultValue: 'Could not save assistant model selection.',
+        }));
       }
       return { scope: 'session' as const, model };
     }
     return selectProviderModel(targetProvider, model);
-  }, [hostExecution, selectProviderModel]);
+  }, [hostExecution, selectProviderModel, t]);
 
   const handleSelectComposerEffort = useCallback(async (effort: string) => {
     if (hostExecution) return hostExecution.updateDefaults({ effort: effort === DEFAULT_EFFORT_VALUE ? '' : effort });

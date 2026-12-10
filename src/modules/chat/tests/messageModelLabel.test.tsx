@@ -38,6 +38,11 @@ describe('the label a reported model is shortened to', () => {
     expect(formatAnsweringModelLabel(undefined)).toBeNull();
     expect(formatAnsweringModelLabel('   ')).toBeNull();
   });
+
+  it('suppresses internal CLI-default sentinels', () => {
+    expect(formatAnsweringModelLabel('acp-default')).toBeNull();
+    expect(formatAnsweringModelLabel('pi-default')).toBeNull();
+  });
 });
 
 const normalized = (overrides: Partial<NormalizedMessage>): NormalizedMessage => ({

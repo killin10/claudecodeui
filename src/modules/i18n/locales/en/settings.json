@@ -517,6 +517,7 @@
       "checking": "Checking...",
       "connected": "Connected",
       "notConnected": "Not connected",
+      "notInstalled": "Not installed",
       "disconnected": "Disconnected",
       "checkingAuth": "Checking authentication status...",
       "loggedInAs": "Logged in as {{email}}",

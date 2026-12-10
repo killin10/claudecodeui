@@ -523,6 +523,7 @@
       "checking": "检查中...",
       "connected": "已连接",
       "notConnected": "未连接",
+      "notInstalled": "未安装",
       "disconnected": "已断开",
       "checkingAuth": "正在检查认证状态...",
       "loggedInAs": "登录为 {{email}}",

@@ -2,7 +2,7 @@ import { clsx, type ClassValue } from 'clsx';
 import type { i18n as I18n } from 'i18next';
 import { twMerge } from 'tailwind-merge';
 
-import { PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
+import { CLI_DEFAULT_SENTINEL_LABELS, CLI_DEFAULT_SENTINELS, PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
 import type { LLMProvider, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
 
 //----------------- DEPLOYMENT MODE ------------
@@ -269,6 +269,31 @@ export const getPageTitle = (
 
 /** Canonical localStorage key for a provider's last-selected model, shared by chat and git-panel. */
 export const getProviderModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
+
+// ---------------------------
+
+//----------------- CLI DEFAULT MODEL SENTINELS ------------
+
+/**
+ * Reports whether `model` is an internal CLI-default sentinel (`acp-default` or `pi-default`).
+ * Use before rendering model labels, filtering pickers, or comparing saved execution defaults
+ * so raw sentinel identifiers never leak into user-facing UI.
+ */
+export const isCliDefaultSentinel = (model: string | null | undefined): boolean => (
+  typeof model === 'string' && CLI_DEFAULT_SENTINELS.has(model.trim())
+);
+
+/**
+ * Returns the friendly fallback label for a CLI-default sentinel (`acp-default` →
+ * `Antigravity CLI default`, `pi-default` → `Pi CLI default`), or `undefined` when
+ * `model` is not a known sentinel.
+ */
+export const getCliDefaultModelLabel = (model: string | null | undefined): string | undefined => {
+  if (typeof model !== 'string') {
+    return undefined;
+  }
+  return CLI_DEFAULT_SENTINEL_LABELS[model.trim()];
+};
 
 // ---------------------------
 
