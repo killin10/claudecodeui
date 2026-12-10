@@ -287,23 +287,25 @@ test('Antigravity rotates native IDs while paging one durable transcript across 
   });
 });
 
-test('Antigravity fetchHistory attaches cached ACP USD cost and clears it on context clear and permanent delete', async () => {
+test('Antigravity fetchHistory attaches persisted and legacy ACP USD cost and clears it on context clear and permanent delete', async () => {
   await withIsolatedSessions(async (directory) => {
     const clearId = 'agy-cost-clear';
     const deleteId = 'agy-cost-delete';
-    await writeFile(
-      path.join(directory, 'acp-session-costs.json'),
-      JSON.stringify({ [clearId]: 0.42, [deleteId]: 1.25 }),
-      'utf8',
-    );
+    const legacyId = 'agy-cost-legacy';
+    const legacyPath = path.join(directory, 'acp-session-costs.json');
+    const legacyContent = JSON.stringify({ [legacyId]: 0.88 });
+    await writeFile(legacyPath, legacyContent, 'utf8');
+
     sessionsDb.createAppSession(clearId, 'antigravity', PROJECT_PATH);
     sessionsDb.assignProviderSessionId(clearId, 'native-clear');
     sessionExtensionsDb.saveUsage(clearId, 512, 4096);
+    assert.equal(sessionExtensionsDb.saveCostUsd(clearId, 0.42), true);
 
     const beforeClear = await sessionsService.fetchHistory(clearId);
     assert.deepEqual(beforeClear.tokenUsage, { used: 512, total: 4096, cost: 0.42 });
 
     assert.equal((await sessionsService.clearSessionContext(clearId)).cleared, true);
+    assert.equal(sessionExtensionsDb.readCostUsd(clearId), undefined);
     assert.equal(getAcpSessionCostUsd(clearId), undefined);
     const afterClear = await sessionsService.fetchHistory(clearId);
     assert.equal(afterClear.tokenUsage, null);
@@ -311,19 +313,21 @@ test('Antigravity fetchHistory attaches cached ACP USD cost and clears it on con
     sessionsDb.createAppSession(deleteId, 'antigravity', PROJECT_PATH);
     sessionsDb.assignProviderSessionId(deleteId, 'native-delete');
     sessionExtensionsDb.saveUsage(deleteId, 100, 1000);
+    assert.equal(sessionExtensionsDb.saveCostUsd(deleteId, 1.25), true);
     assert.equal(getAcpSessionCostUsd(deleteId), 1.25);
 
     await sessionsService.deleteOrArchiveSessionById(deleteId, { force: true, deletedFromDisk: false });
+    assert.equal(sessionExtensionsDb.readCostUsd(deleteId), undefined);
     assert.equal(getAcpSessionCostUsd(deleteId), undefined);
 
-    // Wait for async atomic persistence of `acp-session-costs.json` to flush before verifying disk state and teardown.
-    const costStorePath = path.join(directory, 'acp-session-costs.json');
-    let persisted: Record<string, number> = { [clearId]: 0.42, [deleteId]: 1.25 };
-    for (let i = 0; i < 50; i++) {
-      persisted = JSON.parse(await readFile(costStorePath, 'utf8')) as Record<string, number>;
-      if (!(clearId in persisted) && !(deleteId in persisted)) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    assert.deepEqual(persisted, {});
+    // Read-only legacy fallback still serves pre-migration entries and clears cleanly without mutating the file.
+    sessionsDb.createAppSession(legacyId, 'antigravity', PROJECT_PATH);
+    sessionsDb.assignProviderSessionId(legacyId, 'native-legacy');
+    sessionExtensionsDb.saveUsage(legacyId, 200, 2000);
+    const legacyHistory = await sessionsService.fetchHistory(legacyId);
+    assert.deepEqual(legacyHistory.tokenUsage, { used: 200, total: 2000, cost: 0.88 });
+    await sessionsService.deleteOrArchiveSessionById(legacyId, { force: true, deletedFromDisk: false });
+    assert.equal(getAcpSessionCostUsd(legacyId), undefined);
+    assert.equal(await readFile(legacyPath, 'utf8'), legacyContent);
   });
 });

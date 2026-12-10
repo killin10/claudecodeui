@@ -1,12 +1,10 @@
-import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 
-import { getDatabasePath } from '@/modules/database/index.js';
+import { getDatabasePath, sessionExtensionsDb } from '@/modules/database/index.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import { appendFilesInputTag, normalizeAttachmentDescriptors, readBase64ImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
@@ -52,84 +50,72 @@ function notifyBestEffort(deliver: () => void): void {
   }
 }
 
-const MAX_CACHED_ACP_COSTS = 500;
-const lastAcpSessionCostUsd = new Map<string, number>();
-let loadedCostStorePath: string | null = null;
-let pendingCostWrite: Promise<void> = Promise.resolve();
+const MAX_FALLBACK_ACP_COSTS = 500;
+const fallbackAcpSessionCostUsd = new Map<string, number>();
+const legacyAcpSessionCostUsd = new Map<string, number>();
+let loadedCostScopePath: string | null = null;
 
 function getAcpCostStorePath(): string {
   return path.join(path.dirname(getDatabasePath()), 'acp-session-costs.json');
 }
 
-function ensureAcpCostStoreLoaded(): string {
+function ensureAcpCostScopeLoaded(): void {
   const storePath = getAcpCostStorePath();
-  if (loadedCostStorePath === storePath) return storePath;
-  loadedCostStorePath = storePath;
-  lastAcpSessionCostUsd.clear();
-  if (!existsSync(storePath)) return storePath;
+  if (loadedCostScopePath === storePath) return;
+  loadedCostScopePath = storePath;
+  fallbackAcpSessionCostUsd.clear();
+  legacyAcpSessionCostUsd.clear();
+  if (!existsSync(storePath)) return;
   try {
     const raw = JSON.parse(readFileSync(storePath, 'utf8')) as unknown;
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       for (const [sessionId, cost] of Object.entries(raw as Record<string, unknown>)) {
         if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) {
-          lastAcpSessionCostUsd.set(sessionId, cost);
+          legacyAcpSessionCostUsd.set(sessionId, cost);
         }
-      }
-      while (lastAcpSessionCostUsd.size > MAX_CACHED_ACP_COSTS) {
-        const oldest = lastAcpSessionCostUsd.keys().next().value;
-        if (oldest === undefined) break;
-        lastAcpSessionCostUsd.delete(oldest);
       }
     }
   } catch {
-    // Ignore corrupted cache file and start clean.
+    // Ignore corrupted legacy sidecar file.
   }
-  return storePath;
-}
-
-function persistAcpCostStore(storePath: string, snapshot: Record<string, number>): void {
-  pendingCostWrite = pendingCostWrite
-    .then(async () => {
-      await mkdir(path.dirname(storePath), { recursive: true, mode: 0o700 });
-      const tempPath = `${storePath}.${randomUUID()}.tmp`;
-      try {
-        await writeFile(tempPath, JSON.stringify(snapshot), { flag: 'wx', mode: 0o600 });
-        await rename(tempPath, storePath);
-      } finally {
-        await rm(tempPath, { force: true }).catch(() => {});
-      }
-    })
-    .catch(() => {
-      // Best-effort cost cache persistence must never disrupt a live turn.
-    });
 }
 
 function recordAcpSessionCostUsd(sessionId: string, costUsd: number): void {
-  const storePath = ensureAcpCostStoreLoaded();
-  if (lastAcpSessionCostUsd.has(sessionId)) {
-    lastAcpSessionCostUsd.delete(sessionId);
-  } else if (lastAcpSessionCostUsd.size >= MAX_CACHED_ACP_COSTS) {
-    const oldest = lastAcpSessionCostUsd.keys().next().value;
-    if (oldest !== undefined) lastAcpSessionCostUsd.delete(oldest);
+  ensureAcpCostScopeLoaded();
+  legacyAcpSessionCostUsd.delete(sessionId);
+  if (sessionExtensionsDb.saveCostUsd(sessionId, costUsd)) {
+    fallbackAcpSessionCostUsd.delete(sessionId);
+    return;
   }
-  lastAcpSessionCostUsd.set(sessionId, costUsd);
-  persistAcpCostStore(storePath, Object.fromEntries(lastAcpSessionCostUsd));
+  // Isolated unit tests without a backing `sessions` row fall back to bounded in-memory state.
+  if (fallbackAcpSessionCostUsd.has(sessionId)) {
+    fallbackAcpSessionCostUsd.delete(sessionId);
+  } else if (fallbackAcpSessionCostUsd.size >= MAX_FALLBACK_ACP_COSTS) {
+    const oldest = fallbackAcpSessionCostUsd.keys().next().value;
+    if (oldest !== undefined) fallbackAcpSessionCostUsd.delete(oldest);
+  }
+  fallbackAcpSessionCostUsd.set(sessionId, costUsd);
 }
 
 /** Returns the latest USD cost reported via ACP `usage_update` for `sessionId`, if any. Used by `provider-token-usage.service.ts` and `antigravity.provider.ts`. */
 export function getAcpSessionCostUsd(sessionId: string): number | undefined {
-  ensureAcpCostStoreLoaded();
-  return lastAcpSessionCostUsd.get(sessionId);
+  const persisted = sessionExtensionsDb.readCostUsd(sessionId);
+  if (persisted !== undefined) return persisted;
+  ensureAcpCostScopeLoaded();
+  const fallback = fallbackAcpSessionCostUsd.get(sessionId);
+  if (fallback !== undefined) return fallback;
+  return legacyAcpSessionCostUsd.get(sessionId);
 }
 
 /**
- * Removes any cached USD cost for `sessionId` and persists the updated cost store
- * when an entry was present. Used by `sessions.service.ts` on context clear and permanent delete.
+ * Removes any persisted or cached USD cost for `sessionId`.
+ * Used by `sessions.service.ts` on context clear and permanent delete.
  */
 export function clearAcpSessionCostUsd(sessionId: string): void {
-  const storePath = ensureAcpCostStoreLoaded();
-  if (!lastAcpSessionCostUsd.delete(sessionId)) return;
-  persistAcpCostStore(storePath, Object.fromEntries(lastAcpSessionCostUsd));
+  sessionExtensionsDb.clearCostUsd(sessionId);
+  ensureAcpCostScopeLoaded();
+  fallbackAcpSessionCostUsd.delete(sessionId);
+  legacyAcpSessionCostUsd.delete(sessionId);
 }
 
 const liveAcpClients = new Set<AcpClient>();

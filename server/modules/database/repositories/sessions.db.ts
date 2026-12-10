@@ -1,3 +1,5 @@
+import type { Database } from 'better-sqlite3';
+
 import { getConnection } from '@/modules/database/connection.js';
 import { hasAgentSessionsTable } from '@/modules/database/repositories/assistant-session.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
@@ -35,18 +37,83 @@ type RecentSessionsPage = {
   total: number;
 };
 
-// The caller's transaction replaces a duplicate row; preserve pin ordering,
-// collapse per-user duplicates, and keep session extension metadata after the canonical target exists.
+function tableExists(db: Database, tableName: string): boolean {
+  return Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(tableName),
+  );
+}
+
+// Reassigns session-owned records before deleting a duplicate watcher row so
+// PRAGMA foreign_keys = ON never cascade-deletes history/submissions/schedules,
+// nulls agent bindings/runs, or trips idempotency_receipts_delete_session.
+function reparentSessionDependents(db: Database, sourceId: string, targetId: string): void {
+  if (tableExists(db, 'session_messages')) {
+    db.prepare(
+      `UPDATE OR IGNORE session_messages
+       SET session_id = ?,
+           payload = CASE WHEN json_valid(payload) THEN json_set(payload, '$.sessionId', ?) ELSE payload END
+       WHERE session_id = ?`,
+    ).run(targetId, targetId, sourceId);
+  }
+  for (const table of [
+    'session_submissions',
+    'schedules',
+    'schedule_runs',
+    'scheduled_messages',
+    'agent_sessions',
+    'agent_runs',
+    'superseded_provider_sessions',
+  ]) {
+    if (tableExists(db, table)) {
+      db.prepare(`UPDATE ${table} SET session_id = ? WHERE session_id = ?`).run(targetId, sourceId);
+    }
+  }
+  if (tableExists(db, 'idempotency_receipts')) {
+    db.prepare(
+      `UPDATE idempotency_receipts
+       SET session_id = ?,
+           response = CASE
+             WHEN json_valid(response) AND json_type(response, '$.sessionId') = 'text'
+             THEN json_set(response, '$.sessionId', ?)
+             ELSE response
+           END
+       WHERE session_id = ?`,
+    ).run(targetId, targetId, sourceId);
+  }
+}
+
+// The caller's transaction replaces a duplicate row while the canonical target already exists;
+// reparent all dependent rows before deletion, preserve pin ordering (collapsing per-user duplicates),
+// and keep session extension metadata on the canonical target.
 function preservePinsOnReplacement(sourceId: string, targetId: string, replace: () => void): void {
+  if (sourceId === targetId) {
+    replace();
+    return;
+  }
   const db = getConnection();
-  const pins = sourceId === targetId ? [] : db.prepare(
-    'SELECT pin_id, user_id FROM session_pins WHERE session_id = ?'
-  ).all(sourceId) as Array<{ pin_id: number; user_id: number }>;
-  const extension = sourceId === targetId ? undefined : sessionExtensionsDb.captureForReplacement(sourceId);
+  const sourceExists = Boolean(db.prepare('SELECT 1 FROM sessions WHERE session_id = ?').get(sourceId));
+  if (!sourceExists) {
+    replace();
+    return;
+  }
+  const hasPins = tableExists(db, 'session_pins');
+  const hasExtensions = tableExists(db, 'session_extensions');
+  const pins = hasPins
+    ? (db.prepare('SELECT pin_id, user_id FROM session_pins WHERE session_id = ?').all(sourceId) as Array<{ pin_id: number; user_id: number }>)
+    : [];
+  const extension = hasExtensions ? sessionExtensionsDb.captureForReplacement(sourceId) : undefined;
+  const targetExists = Boolean(db.prepare('SELECT 1 FROM sessions WHERE session_id = ?').get(targetId));
+  if (targetExists) {
+    reparentSessionDependents(db, sourceId, targetId);
+  }
   replace();
-  const restore = db.prepare('INSERT OR IGNORE INTO session_pins (pin_id, user_id, session_id) VALUES (?, ?, ?)');
-  for (const pin of pins) restore.run(pin.pin_id, pin.user_id, targetId);
-  sessionExtensionsDb.restoreAfterReplacement(targetId, extension);
+  if (hasPins && pins.length > 0) {
+    const restore = db.prepare('INSERT OR IGNORE INTO session_pins (pin_id, user_id, session_id) VALUES (?, ?, ?)');
+    for (const pin of pins) restore.run(pin.pin_id, pin.user_id, targetId);
+  }
+  if (hasExtensions) {
+    sessionExtensionsDb.restoreAfterReplacement(targetId, extension);
+  }
 }
 
 const SESSION_ROW_COLUMNS =
@@ -355,12 +422,10 @@ export const sessionsDb = {
       return input.sessionId;
     }
 
-    // The watcher may already have created a row for the new transcript. Its
-    // id is the provider-native one, which is what this row claims, so replace
-    // it rather than leaving two sidebar entries for one conversation.
-    db.transaction(() => preservePinsOnReplacement(input.providerSessionId, input.sessionId, () => {
-      db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
-        .run(input.providerSessionId, input.sessionId);
+    // The watcher may already have created a row for the new transcript. Insert
+    // the canonical row first so dependent records can be reparented before the
+    // duplicate watcher row is removed under PRAGMA foreign_keys = ON.
+    db.transaction(() => {
       db.prepare(
         `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, model, effort, permission_mode, forked_from_session_id, isArchived, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
@@ -377,7 +442,11 @@ export const sessionsDb = {
         input.forkedFromSessionId,
       );
       sessionExtensionsDb.copyContextState(input.forkedFromSessionId, input.sessionId);
-    }))();
+      preservePinsOnReplacement(input.providerSessionId, input.sessionId, () => {
+        db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
+          .run(input.providerSessionId, input.sessionId);
+      });
+    })();
 
     return input.sessionId;
   },

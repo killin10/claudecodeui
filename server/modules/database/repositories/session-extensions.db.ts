@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS session_extensions (
 `;
 
 const CLAUDE_WINDOW_KEY_PREFIX = 'claude-window:';
+const ACP_COST_USD_META_KEY = '__acp_cost_usd';
 
 type SessionExtensionRow = {
   session_id: string;
@@ -48,6 +49,7 @@ function parseWindowMap(raw: string | null | undefined): Record<string, number> 
     const entries: Record<string, number> = {};
     let count = 0;
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (key === ACP_COST_USD_META_KEY) continue;
       if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
         entries[key] = value;
         count += 1;
@@ -59,9 +61,22 @@ function parseWindowMap(raw: string | null | undefined): Record<string, number> 
   }
 }
 
+function parseCostUsdFromMeta(raw: string | null | undefined): number | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const value = (parsed as Record<string, unknown>)[ACP_COST_USD_META_KEY];
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function sanitizeWindowMap(windows: Record<string, number>): Record<string, number> {
   const sanitized: Record<string, number> = {};
   for (const [key, value] of Object.entries(windows)) {
+    if (key === ACP_COST_USD_META_KEY) continue;
     if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
       sanitized[key] = value;
     }
@@ -179,7 +194,11 @@ function migrateLegacyAppConfigWindows(db: Database): void {
     const existing = db
       .prepare('SELECT context_window_meta FROM session_extensions WHERE session_id = ?')
       .get(sessionId) as { context_window_meta: string | null } | undefined;
-    const merged = { ...entry.meta, ...(parseWindowMap(existing?.context_window_meta) ?? {}) };
+    const existingCost = parseCostUsdFromMeta(existing?.context_window_meta);
+    const merged: Record<string, number> = { ...entry.meta, ...(parseWindowMap(existing?.context_window_meta) ?? {}) };
+    if (existingCost !== undefined) {
+      merged[ACP_COST_USD_META_KEY] = existingCost;
+    }
     db.prepare(
       `INSERT INTO session_extensions (session_id, context_window, context_window_meta)
        VALUES (?, ?, ?)
@@ -339,12 +358,15 @@ export const sessionExtensionsDb = {
           ? options.latestWindow
           : null;
       db.transaction(() => {
-        let next = sanitized;
-        if (options.merge) {
-          const existing = db
-            .prepare('SELECT context_window_meta FROM session_extensions WHERE session_id = ?')
-            .get(sessionId) as { context_window_meta: string | null } | undefined;
-          next = { ...(parseWindowMap(existing?.context_window_meta) ?? {}), ...sanitized };
+        const existing = db
+          .prepare('SELECT context_window_meta FROM session_extensions WHERE session_id = ?')
+          .get(sessionId) as { context_window_meta: string | null } | undefined;
+        const existingCost = parseCostUsdFromMeta(existing?.context_window_meta);
+        const next: Record<string, number> = options.merge
+          ? { ...(parseWindowMap(existing?.context_window_meta) ?? {}), ...sanitized }
+          : { ...sanitized };
+        if (existingCost !== undefined) {
+          next[ACP_COST_USD_META_KEY] = existingCost;
         }
         db.prepare(
           `INSERT INTO session_extensions (session_id, context_window, context_window_meta)
@@ -358,6 +380,77 @@ export const sessionExtensionsDb = {
       return true;
     } catch {
       return false;
+    }
+  },
+
+  /** Returns the persisted ACP USD cost for a session, if any. Used by `acp-runtime.ts`. */
+  readCostUsd(sessionId: string): number | undefined {
+    try {
+      const db = getConnection();
+      const resolvedId = resolveSessionIdOnDb(db, sessionId);
+      if (!resolvedId) return undefined;
+      const row = db
+        .prepare('SELECT context_window_meta FROM session_extensions WHERE session_id = ?')
+        .get(resolvedId) as { context_window_meta: string | null } | undefined;
+      return parseCostUsdFromMeta(row?.context_window_meta);
+    } catch {
+      return undefined;
+    }
+  },
+
+  /** Persists the latest ACP USD cost inside `context_window_meta` when the session exists in `sessions`. Used by `acp-runtime.ts`. */
+  saveCostUsd(sessionId: string, costUsd: number): boolean {
+    if (!Number.isFinite(costUsd) || costUsd < 0) return false;
+    try {
+      const db = getConnection();
+      const resolvedId = resolveSessionIdOnDb(db, sessionId);
+      if (!resolvedId) return false;
+      db.transaction(() => {
+        const existing = db
+          .prepare('SELECT context_window_meta FROM session_extensions WHERE session_id = ?')
+          .get(resolvedId) as { context_window_meta: string | null } | undefined;
+        const next: Record<string, number> = {
+          ...(parseWindowMap(existing?.context_window_meta) ?? {}),
+          [ACP_COST_USD_META_KEY]: costUsd,
+        };
+        db.prepare(
+          `INSERT INTO session_extensions (session_id, context_window_meta)
+           VALUES (?, ?)
+           ON CONFLICT(session_id) DO UPDATE SET
+             context_window_meta = excluded.context_window_meta,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+        ).run(resolvedId, JSON.stringify(next));
+      })();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  /** Removes any persisted ACP USD cost from `context_window_meta` without disturbing window entries. Used by `acp-runtime.ts`. */
+  clearCostUsd(sessionId: string): void {
+    try {
+      const db = getConnection();
+      const resolvedId = resolveSessionIdOnDb(db, sessionId);
+      if (!resolvedId) return;
+      db.transaction(() => {
+        const existing = db
+          .prepare('SELECT context_window_meta FROM session_extensions WHERE session_id = ?')
+          .get(resolvedId) as { context_window_meta: string | null } | undefined;
+        if (!existing?.context_window_meta || parseCostUsdFromMeta(existing.context_window_meta) === undefined) {
+          return;
+        }
+        const remainingWindows = parseWindowMap(existing.context_window_meta);
+        db.prepare(
+          `UPDATE session_extensions
+           SET context_window_meta = ?,
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE session_id = ?`,
+        ).run(remainingWindows ? JSON.stringify(remainingWindows) : null, resolvedId);
+        pruneIfEmpty(db, resolvedId);
+      })();
+    } catch {
+      // Ignore when database is unavailable in isolated unit tests.
     }
   },
 

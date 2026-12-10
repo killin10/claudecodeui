@@ -8,7 +8,7 @@ import { personalAgentWorkspaceDb } from './personal-agent-workspace.db.js';
 
 const AGENT_TASKS_TABLE_COLUMNS_SQL = `
   id TEXT PRIMARY KEY,
-  owner INTEGER NOT NULL REFERENCES users(id),
+  owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   requirement TEXT NOT NULL,
   criteria TEXT NOT NULL,
@@ -28,7 +28,7 @@ const AGENT_TASKS_TABLE_COLUMNS_SQL = `
 
 const AGENT_TRIGGERS_TABLE_COLUMNS_SQL = `
   id TEXT PRIMARY KEY,
-  owner INTEGER NOT NULL REFERENCES users(id),
+  owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   task_id TEXT REFERENCES agent_tasks(id) ON DELETE CASCADE,
   kind TEXT NOT NULL DEFAULT 'cron' CHECK (kind IN ('cron', 'once', 'deadline', 'file_watch', 'heartbeat')),
   cron TEXT,
@@ -45,8 +45,8 @@ const AGENT_TRIGGERS_TABLE_COLUMNS_SQL = `
 
 const AGENT_INTERACTIONS_TABLE_COLUMNS_SQL = `
   id TEXT PRIMARY KEY,
-  owner INTEGER NOT NULL REFERENCES users(id),
-  task_id TEXT NOT NULL REFERENCES agent_tasks(id),
+  owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE,
   run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
   timeline_entry_id INTEGER REFERENCES agent_timeline_entries(id) ON DELETE SET NULL,
   kind TEXT NOT NULL DEFAULT 'question' CHECK (kind IN ('question', 'action_approval', 'verify_action')),
@@ -64,8 +64,8 @@ const AGENT_INTERACTIONS_TABLE_COLUMNS_SQL = `
 
 const AGENT_SESSIONS_TABLE_COLUMNS_SQL = `
   id TEXT PRIMARY KEY,
-  owner INTEGER NOT NULL REFERENCES users(id),
-  task_id TEXT REFERENCES agent_tasks(id),
+  owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  task_id TEXT REFERENCES agent_tasks(id) ON DELETE CASCADE,
   generation INTEGER NOT NULL DEFAULT 1,
   is_current INTEGER NOT NULL DEFAULT 1,
   provider TEXT NOT NULL DEFAULT 'opencode',
@@ -83,12 +83,12 @@ const AGENT_SESSIONS_TABLE_COLUMNS_SQL = `
 const AGENT_RUNS_TABLE_COLUMNS_SQL = `
   id TEXT PRIMARY KEY,
   seq INTEGER NOT NULL DEFAULT 0,
-  owner INTEGER NOT NULL REFERENCES users(id),
-  task_id TEXT REFERENCES agent_tasks(id),
+  owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  task_id TEXT REFERENCES agent_tasks(id) ON DELETE CASCADE,
   kind TEXT NOT NULL DEFAULT 'task' CHECK (kind IN ('main', 'task', 'heartbeat')),
   priority INTEGER NOT NULL DEFAULT 50,
   revision INTEGER NOT NULL,
-  agent_session_id TEXT NOT NULL REFERENCES agent_sessions(id),
+  agent_session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
   trigger_id TEXT REFERENCES agent_triggers(id) ON DELETE SET NULL,
   state TEXT NOT NULL DEFAULT 'queued',
   session_id TEXT REFERENCES sessions(session_id) ON DELETE SET NULL,
@@ -113,12 +113,12 @@ const AGENT_RUNS_TABLE_COLUMNS_SQL = `
 
 const AGENT_TIMELINE_ENTRIES_TABLE_COLUMNS_SQL = `
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  owner INTEGER NOT NULL REFERENCES users(id),
-  stream_task_id TEXT REFERENCES agent_tasks(id),
+  owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  stream_task_id TEXT REFERENCES agent_tasks(id) ON DELETE CASCADE,
   entry_kind TEXT NOT NULL DEFAULT 'message' CHECK (entry_kind IN ('message', 'task_event')),
   role TEXT NOT NULL,
   body TEXT NOT NULL,
-  subject_task_id TEXT REFERENCES agent_tasks(id),
+  subject_task_id TEXT REFERENCES agent_tasks(id) ON DELETE SET NULL,
   run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
   report_key TEXT,
   interaction_id TEXT REFERENCES agent_interactions(id) ON DELETE SET NULL,
@@ -131,7 +131,7 @@ const AGENT_TIMELINE_ENTRIES_TABLE_COLUMNS_SQL = `
 
 const AGENT_ARTIFACTS_TABLE_COLUMNS_SQL = `
   id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES agent_tasks(id),
+  task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE,
   run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
   report_key TEXT,
   timeline_entry_id INTEGER REFERENCES agent_timeline_entries(id) ON DELETE SET NULL,
@@ -144,7 +144,7 @@ const AGENT_ARTIFACTS_TABLE_COLUMNS_SQL = `
 
 const AGENT_OUTPUT_FILES_TABLE_COLUMNS_SQL = `
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  task_id TEXT NOT NULL REFERENCES agent_tasks(id),
+  task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE,
   run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
   report_key TEXT,
   timeline_entry_id INTEGER REFERENCES agent_timeline_entries(id) ON DELETE SET NULL,
@@ -160,7 +160,7 @@ const AGENT_OUTPUT_FILES_TABLE_COLUMNS_SQL = `
  */
 const PERSONAL_AGENT_SCHEMA = `
 CREATE TABLE IF NOT EXISTS agent_assistants (
-  owner INTEGER PRIMARY KEY REFERENCES users(id),
+  owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   directory TEXT NOT NULL DEFAULT '',
   target TEXT NOT NULL DEFAULT '',
   renames TEXT NOT NULL DEFAULT '{}',

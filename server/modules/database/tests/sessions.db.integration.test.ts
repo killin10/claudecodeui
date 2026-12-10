@@ -9,7 +9,16 @@ import { initializeDatabase } from '@/modules/database/init-db.js';
 import { hasAgentSessionsTable } from '@/modules/database/repositories/assistant-session.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
-import { sessionMessagesDb, userDb } from '@/modules/database/index.js';
+import {
+  idempotencyReceiptsDb,
+  scheduledMessagesDb,
+  schedulesDb,
+  sessionControlDb,
+  sessionExtensionsDb,
+  sessionMessagesDb,
+  sessionPinsDb,
+  userDb,
+} from '@/modules/database/index.js';
 import { createNormalizedMessage } from '@/shared/index.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
@@ -426,5 +435,192 @@ test('session lookups use julianday sorting, hide assistant bindings, and parame
     const history = await sessionMessagesDb.fetchHistory('visible-session');
     assert.equal(history.messages[0]?.provider, 'antigravity');
     assert.equal(history.messages[1]?.provider, 'opencode');
+  });
+});
+
+test('replacing a duplicate watcher session preserves dependent rows under PRAGMA foreign_keys = ON', async () => {
+  await withIsolatedDatabase(async () => {
+    const db = getConnection();
+    assert.equal(db.pragma('foreign_keys', { simple: true }), 1);
+
+    const project = '/workspace/replacement-safety';
+    const owner = Number(userDb.createUser('replace-owner', 'hash').id);
+    const nowIso = '2026-12-10T10:00:00.000Z';
+
+    // 1. Replacement via assignProviderSessionId (target already exists).
+    const appId = sessionsDb.createAppSession('app-canonical', 'opencode', project, 'Canonical');
+    const watcherId = sessionsDb.createSession('native-dup', 'opencode', project, 'Watcher Dup', nowIso, nowIso, '/tmp/dup.jsonl');
+
+    sessionPinsDb.setPinned(owner, watcherId, true);
+    sessionExtensionsDb.saveUsage(watcherId, 123, 4096);
+    sessionExtensionsDb.saveCostUsd(watcherId, 0.77);
+    sessionMessagesDb.save(createNormalizedMessage({
+      id: 'dup-msg-1',
+      sessionId: watcherId,
+      provider: 'opencode',
+      kind: 'text',
+      role: 'user',
+      content: 'hello from watcher row',
+    }));
+    sessionControlDb.insert({
+      submissionId: 'sub-dup-1',
+      sessionId: watcherId,
+      userId: owner,
+      content: 'queued prompt',
+      options: { provider: 'opencode' },
+      state: 'queued',
+      result: [],
+      error: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    schedulesDb.save({
+      scheduleId: 'sched-dup-1',
+      sessionId: watcherId,
+      userId: owner,
+      name: 'Hourly check',
+      message: 'check status',
+      cron: '0 * * * *',
+      runAt: null,
+      timezone: 'UTC',
+      misfirePolicy: 'skip',
+      model: null,
+      permissionMode: null,
+      enabled: true,
+      deleted: false,
+      revision: 1,
+      nextRunAt: '2026-12-10T11:00:00.000Z',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    schedulesDb.addRun({
+      runId: 'srun-dup-1',
+      scheduleId: 'sched-dup-1',
+      sessionId: watcherId,
+      scheduledFor: nowIso,
+      source: 'scheduled',
+      state: 'queued',
+      reason: null,
+      submissionId: 'sub-dup-1',
+      snapshot: {
+        sessionId: watcherId,
+        name: 'Hourly check',
+        message: 'check status',
+        cron: '0 * * * *',
+        runAt: null,
+        timezone: 'UTC',
+        misfirePolicy: 'skip',
+        model: null,
+        permissionMode: null,
+      },
+      createdAt: nowIso,
+    }, 'occ-1');
+    const scheduledMsg = scheduledMessagesDb.create({
+      userId: owner,
+      sessionId: watcherId,
+      content: 'later msg',
+      options: {},
+      scheduledFor: new Date('2026-12-11T00:00:00.000Z'),
+    });
+    db.prepare(
+      `INSERT INTO agent_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
+       VALUES ('task-rep-1', ?, 'T', 'R', 'C', 0, 'm1', 1, 'running', '', 100, ?, 'opencode', 'default', '')`,
+    ).run(owner, project);
+    db.prepare(
+      `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id)
+       VALUES ('asess-rep-1', ?, 'task-rep-1', 1, 1, 'opencode', 'm1', 'default', '', '/tmp/asess-rep-1', ?, ?)`,
+    ).run(owner, project, watcherId);
+    db.prepare(
+      `INSERT INTO agent_runs (id, seq, owner, task_id, kind, priority, revision, agent_session_id, state, session_id, submission_id, provider, model, permission_mode, effort, input)
+       VALUES ('arun-rep-1', 1, ?, 'task-rep-1', 'task', 50, 1, 'asess-rep-1', 'active', ?, 'sub-dup-1', 'opencode', 'm1', 'default', '', '{}')`,
+    ).run(owner, watcherId);
+    idempotencyReceiptsDb.save(owner, 'create', 'tok-rep-1', 'fp-1', { sessionId: watcherId, ok: true }, watcherId);
+
+    sessionsDb.assignProviderSessionId(appId, watcherId);
+
+    assert.equal(sessionsDb.getSessionById(watcherId), null);
+    assert.equal(sessionsDb.getSessionById(appId)?.provider_session_id, watcherId);
+
+    // Messages, submissions, schedules, schedule_runs, scheduled_messages, agent_sessions, agent_runs, extensions, pins, receipts all survived and moved to appId.
+    const movedHistory = await sessionMessagesDb.fetchHistory(appId);
+    assert.equal(movedHistory.total, 1);
+    assert.equal(movedHistory.messages[0]?.sessionId, appId);
+    assert.equal(movedHistory.messages[0]?.content, 'hello from watcher row');
+
+    assert.equal(sessionControlDb.get('sub-dup-1', owner)?.sessionId, appId);
+    assert.equal(schedulesDb.get('sched-dup-1')?.sessionId, appId);
+    const movedScheduleRun = schedulesDb.run('srun-dup-1');
+    assert.equal(movedScheduleRun?.sessionId, appId);
+    assert.equal(movedScheduleRun?.submissionId, 'sub-dup-1');
+    assert.deepEqual(
+      scheduledMessagesDb.listForSession(owner, appId).map((row) => row.id),
+      [scheduledMsg.id],
+    );
+    assert.equal(
+      (db.prepare('SELECT session_id FROM agent_sessions WHERE id = ?').get('asess-rep-1') as { session_id: string | null }).session_id,
+      appId,
+    );
+    const movedAgentRun = db.prepare('SELECT session_id, submission_id FROM agent_runs WHERE id = ?').get('arun-rep-1') as {
+      session_id: string | null;
+      submission_id: string | null;
+    };
+    assert.equal(movedAgentRun.session_id, appId);
+    assert.equal(movedAgentRun.submission_id, 'sub-dup-1');
+    assert.deepEqual(sessionExtensionsDb.readUsage(appId), { used: 123, total: 4096 });
+    assert.equal(sessionExtensionsDb.readCostUsd(appId), 0.77);
+    assert.equal(sessionPinsDb.list(owner).some((pin) => pin.session_id === appId), true);
+
+    const movedReceipt = idempotencyReceiptsDb.get(owner, 'create', 'tok-rep-1');
+    assert.ok(movedReceipt);
+    assert.deepEqual(JSON.parse(movedReceipt.response), { sessionId: appId, ok: true });
+
+    // 2. Replacement via createForkedSession (target did not exist prior to call).
+    const forkSource = sessionsDb.createSession('fork-parent', 'codex', project, 'Parent');
+    const watcherFork = sessionsDb.createSession('native-fork-dup', 'codex', project, 'Watcher Fork');
+    sessionPinsDb.setPinned(owner, watcherFork, true);
+    sessionMessagesDb.save(createNormalizedMessage({
+      id: 'fork-dup-msg',
+      sessionId: watcherFork,
+      provider: 'codex',
+      kind: 'text',
+      role: 'assistant',
+      content: 'preserved on fork replacement',
+    }));
+    sessionControlDb.insert({
+      submissionId: 'sub-fork-dup',
+      sessionId: watcherFork,
+      userId: owner,
+      content: 'fork submission',
+      options: { provider: 'codex' },
+      state: 'queued',
+      result: [],
+      error: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    sessionsDb.createForkedSession({
+      sessionId: 'app-fork-canonical',
+      provider: 'codex',
+      projectPath: project,
+      customName: 'Forked',
+      providerSessionId: watcherFork,
+      jsonlPath: '/tmp/fork.jsonl',
+      forkedFromSessionId: forkSource,
+      model: 'gpt-5.4',
+      effort: 'high',
+    });
+
+    assert.equal(sessionsDb.getSessionById(watcherFork), null);
+    assert.equal((await sessionMessagesDb.fetchHistory('app-fork-canonical')).total, 1);
+    assert.equal(sessionControlDb.get('sub-fork-dup', owner)?.sessionId, 'app-fork-canonical');
+    assert.equal(sessionPinsDb.list(owner).some((pin) => pin.session_id === 'app-fork-canonical'), true);
+
+    // 3. Fresh DB Personal Agent DDL cascades cleanly on task and user deletion under PRAGMA foreign_keys = ON.
+    db.prepare('DELETE FROM agent_tasks WHERE id = ?').run('task-rep-1');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM agent_sessions WHERE task_id = ?').pluck().get('task-rep-1'), 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM agent_runs WHERE task_id = ?').pluck().get('task-rep-1'), 0);
+    db.prepare('DELETE FROM users WHERE id = ?').run(owner);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM users WHERE id = ?').pluck().get(owner), 0);
   });
 });

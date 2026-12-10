@@ -14,6 +14,7 @@ import {
   notificationPreferencesDb,
   personalAgentDb,
   sessionControlDb,
+  sessionExtensionsDb,
   sessionsDb,
   userDb,
 } from '@/modules/database/index.js';
@@ -22,7 +23,7 @@ import {
   unregisterDesktopNotificationClient,
 } from '@/modules/notifications/index.js';
 import { AcpPermissions } from '@/modules/providers/acp/acp-permissions.js';
-import { AcpRuntime, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
+import { AcpRuntime, clearAcpSessionCostUsd, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
 import { bindAntigravityAssistantTurn } from '@/modules/providers/list/antigravity/antigravity-assistant.provider.js';
 import {
@@ -817,4 +818,75 @@ test('ACP emits desktop notifications for interactive permissions, completion, a
   await racingAbort;
   assert.ok(payloads.some((p) => p.data.code === 'run.failed'));
   assert.equal(payloads.filter((p) => p.data.code === 'run.stopped').length, 0);
+});
+
+test('ACP session USD cost persists in session_extensions, survives restart, coexists with window meta, clears on context clear, and cascades on delete', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'acp-cost-sqlite-'));
+  const prevDb = process.env.DATABASE_PATH;
+  const dbPath = path.join(root, 'auth.db');
+  process.env.DATABASE_PATH = dbPath;
+  closeConnection();
+  await initializeDatabase();
+  t.after(() => {
+    closeConnection();
+    if (prevDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = prevDb;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const ownerId = Number(userDb.createUser('acp-cost-user', 'hash').id);
+  const f = fixture(t, 'usage-cost');
+  const sessionId = 'acp-cost-persisted';
+  sessionsDb.createAppSession(sessionId, 'antigravity', f.cwd);
+  sessionsDb.assignOwner(sessionId, ownerId);
+
+  let nativeId: string | null = null;
+  await f.runtime.run(
+    'Measure cost',
+    { projectPath: f.cwd, sessionId },
+    {
+      userId: ownerId,
+      setSessionId: (id: string) => {
+        nativeId = id;
+        sessionsDb.assignProviderSessionId(sessionId, id);
+      },
+      send: (frame: unknown) => {
+        const row = frame as NormalizedMessage;
+        if (row.kind === 'permission_request' && row.requestId) {
+          f.runtime.permissions.resolve(row.requestId, { sessionId, userId: ownerId, allow: false });
+        }
+      },
+    },
+    { resolveProviderSessionId: () => nativeId },
+  );
+
+  // Cost persisted synchronously into session_extensions without creating acp-session-costs.json.
+  assert.equal(sessionExtensionsDb.readCostUsd(sessionId), 0.42);
+  assert.equal(getAcpSessionCostUsd(sessionId), 0.42);
+  assert.equal(existsSync(path.join(root, 'acp-session-costs.json')), false);
+
+  // Reserved `__acp_cost_usd` key stays invisible to window maps and is preserved across setContextWindowMeta.
+  assert.equal(sessionExtensionsDb.getContextWindowMeta(sessionId), undefined);
+  assert.equal(sessionExtensionsDb.setContextWindowMeta(sessionId, { 'model-a': 128_000 }), true);
+  assert.deepEqual(sessionExtensionsDb.getContextWindowMeta(sessionId), { 'model-a': 128_000 });
+  assert.equal(sessionExtensionsDb.readCostUsd(sessionId), 0.42);
+
+  // Simulate process restart: close and reopen SQLite connection on the same file.
+  closeConnection();
+  await initializeDatabase();
+  assert.equal(getAcpSessionCostUsd(sessionId), 0.42);
+  assert.deepEqual(sessionExtensionsDb.getContextWindowMeta(sessionId), { 'model-a': 128_000 });
+
+  // Clearing context clears persisted cost as well as window metadata.
+  assert.equal(sessionsDb.clearProviderSessionContext(sessionId), true);
+  assert.equal(sessionExtensionsDb.readCostUsd(sessionId), undefined);
+  assert.equal(getAcpSessionCostUsd(sessionId), undefined);
+
+  // Deleting the session cascades deletion of its session_extensions row and cost.
+  assert.equal(sessionExtensionsDb.saveCostUsd(sessionId, 1.37), true);
+  assert.equal(getAcpSessionCostUsd(sessionId), 1.37);
+  getConnection().prepare('DELETE FROM sessions WHERE session_id = ?').run(sessionId);
+  assert.equal(sessionExtensionsDb.readCostUsd(sessionId), undefined);
+  assert.equal(getAcpSessionCostUsd(sessionId), undefined);
+  clearAcpSessionCostUsd(sessionId);
 });

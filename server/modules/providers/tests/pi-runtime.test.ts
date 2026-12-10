@@ -17,6 +17,7 @@ import {
   sessionExtensionsDb,
   sessionsDb,
   userDb,
+  userPreferencesDb,
 } from '@/modules/database/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
 import {
@@ -2765,4 +2766,58 @@ exit 0
   assert.equal(oauthStatus.authenticated, false);
   assert.equal(oauthStatus.method, 'oauth');
   assert.match(oauthStatus.error ?? '', /OAuth.*pi auth login/i);
+});
+
+test('piApprovalStore persists in SQLite user_preferences, handles concurrent addRule, migrates legacy JSON once, and cascades on user delete', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-approvals-sqlite-'));
+  const prevDb = process.env.DATABASE_PATH;
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  closeConnection();
+  await initializeDatabase();
+  t.after(async () => {
+    closeConnection();
+    if (prevDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = prevDb;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const userA = Number(userDb.createUser('pi-approval-user-a', 'hash').id);
+  const userB = Number(userDb.createUser('pi-approval-user-b', 'hash').id);
+
+  // 1. Concurrent addRule calls in SQLite mode never lose updates and do not create pi-approvals.json.
+  const concurrentRules = ['Bash(git:*)', 'Bash(npm:*)', 'Edit', 'Write', 'Bash(cargo:*)'];
+  await Promise.all(concurrentRules.map((rule) => piApprovalStore.addRule(userA, rule)));
+  assert.deepEqual(await piApprovalStore.listRules(userA), [...concurrentRules].sort());
+  assert.deepEqual(userPreferencesDb.getPreference(userA, 'pi_bash_approvals'), {
+    found: true,
+    value: [...concurrentRules].sort(),
+  });
+  assert.equal(existsSync(path.join(root, 'pi-approvals.json')), false);
+
+  // 2. Concurrent addRule calls in explicit filePath mode also serialize without lost updates.
+  const customFile = path.join(root, 'custom-approvals.json');
+  await Promise.all(concurrentRules.map((rule) => piApprovalStore.addRule(userA, rule, customFile)));
+  assert.deepEqual(await piApprovalStore.listRules(userA, customFile), [...concurrentRules].sort());
+
+  // 3. One-time lazy migration from legacy pi-approvals.json into user_preferences.
+  const legacyPath = path.join(root, 'pi-approvals.json');
+  await writeFile(
+    legacyPath,
+    JSON.stringify({ users: { [String(userB)]: ['Bash(ls)', 'Edit'] } }, null, 2),
+    'utf8',
+  );
+  assert.deepEqual(await piApprovalStore.listRules(userB), ['Bash(ls)', 'Edit']);
+  assert.deepEqual(userPreferencesDb.getPreference(userB, 'pi_bash_approvals'), {
+    found: true,
+    value: ['Bash(ls)', 'Edit'],
+  });
+
+  // Removing all migrated rules persists `[]` so stale legacy JSON cannot resurrect them.
+  assert.deepEqual(await piApprovalStore.removeRule(userB, 'Bash(ls)'), ['Edit']);
+  assert.deepEqual(await piApprovalStore.removeRule(userB, 'Edit'), []);
+  assert.deepEqual(await piApprovalStore.listRules(userB), []);
+
+  // 4. ON DELETE CASCADE removes user_preferences approvals when the user is deleted.
+  getConnection().prepare('DELETE FROM users WHERE id = ?').run(userA);
+  assert.deepEqual(userPreferencesDb.getPreference(userA, 'pi_bash_approvals'), { found: false });
 });
