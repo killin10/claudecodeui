@@ -101,6 +101,7 @@ async function submit(run: AgentRun) {
       effort: run.effort,
       permissionMode: run.permissionMode,
       allowAssistant: true,
+      ...(run.task ? { unattended: true } : {}),
     });
     personalAgentDb.setRunSubmission(run.id, ack.submissionId);
   });

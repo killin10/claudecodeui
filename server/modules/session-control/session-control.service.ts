@@ -246,7 +246,19 @@ export const sessionControlService = {
    * `recordResult: false` (schedules) keeps only the submission's state and
    * error; the reply stays in the session transcript instead of a second copy.
    */
-  enqueue(userId: number, id: string, content: string, overrides: { model?: string | null; effort?: string; permissionMode?: string | null; recordResult?: boolean; allowAssistant?: boolean } = {}): SubmissionAcknowledgement {
+  enqueue(
+    userId: number,
+    id: string,
+    content: string,
+    overrides: {
+      model?: string | null;
+      effort?: string;
+      permissionMode?: string | null;
+      recordResult?: boolean;
+      allowAssistant?: boolean;
+      unattended?: boolean;
+    } = {},
+  ): SubmissionAcknowledgement {
     const row = visibleSession(id, userId, { allowAssistant: overrides.allowAssistant });
     if (row.isArchived) invalid('Restore the archived session before sending.', 'SESSION_ARCHIVED', 409);
     if (chatRunRegistry.isMutationReserved(id)) invalid('Session is being modified.', 'SESSION_BUSY', 409);
@@ -257,7 +269,13 @@ export const sessionControlService = {
     if (!mode) invalid('Unsupported permission mode.');
     const submission: SessionSubmission = {
       submissionId: randomUUID(), sessionId: id, userId, content,
-      options: { ...(model ? { model } : {}), ...(effort ? { effort } : {}), permissionMode: mode, ...(overrides.recordResult === false ? { recordResult: false } : {}) },
+      options: {
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        permissionMode: mode,
+        ...(overrides.recordResult === false ? { recordResult: false } : {}),
+        ...(overrides.unattended ? { unattended: true } : {}),
+      },
       state: 'queued', result: [], error: null, createdAt: now, updatedAt: now,
     };
     sessionControlDb.insert(submission);

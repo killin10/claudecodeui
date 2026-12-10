@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import { openOpenCodeDbReadonly } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
@@ -431,7 +432,10 @@ export function createProviderTokenUsageService(
       const providerSessionId = session.provider_session_id || sessionId;
 
       if (isManagedTranscriptProvider(session.provider)) {
-        return sessionExtensionsDb.readUsage(sessionId) ?? { used: 0, contextUnavailable: true };
+        const stored = sessionExtensionsDb.readUsage(sessionId);
+        if (!stored) return { used: 0, contextUnavailable: true };
+        const cost = getAcpSessionCostUsd(sessionId);
+        return cost !== undefined ? { ...stored, cost } : stored;
       }
 
       if (session.provider === 'cursor') {

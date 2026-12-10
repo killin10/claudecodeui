@@ -45,9 +45,9 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
     if (truncated) {
       return;
     }
-    // Pi streams cumulative snapshots under a stable row id, as its history reader does.
+    // Pi and Antigravity stream cumulative snapshots via ManagedTranscript under a stable row id.
     const previous = messages.at(-1);
-    const replace = event.provider === 'pi' && previous && previous.id === event.id;
+    const replace = (event.provider === 'pi' || event.provider === 'antigravity') && previous && previous.id === event.id;
     const snapshot = { ...event, sessionId: row.sessionId };
     bytes += Buffer.byteLength(JSON.stringify(snapshot));
     if (replace) bytes -= Buffer.byteLength(JSON.stringify(previous));

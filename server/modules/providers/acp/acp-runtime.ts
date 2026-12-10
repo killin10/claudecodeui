@@ -24,7 +24,7 @@ type ActiveTurn = {
 type AcpRuntimeOptions = {
   provider: LLMProvider;
   launch: (permissionMode?: string, bound?: boolean) => { executable: string; args: string[] };
-  bindTurn?: (cwd: string, sessionId: string) => AcpTurnBinding | undefined;
+  bindTurn?: (cwd: string, sessionId: string) => AcpTurnBinding | undefined | Promise<AcpTurnBinding | undefined>;
   save: (message: NormalizedMessage) => void;
   saveUsage?: (sessionId: string, used: number, total: number) => void;
   askSideQuestion?: IProviderRuntime['askSideQuestion'];
@@ -33,6 +33,24 @@ type AcpRuntimeOptions = {
   effortConfigId?: string;
   mapPermissionMode?: (mode: string) => string;
 };
+
+const MAX_CACHED_ACP_COSTS = 500;
+const lastAcpSessionCostUsd = new Map<string, number>();
+
+function recordAcpSessionCostUsd(sessionId: string, costUsd: number): void {
+  if (lastAcpSessionCostUsd.has(sessionId)) {
+    lastAcpSessionCostUsd.delete(sessionId);
+  } else if (lastAcpSessionCostUsd.size >= MAX_CACHED_ACP_COSTS) {
+    const oldest = lastAcpSessionCostUsd.keys().next().value;
+    if (oldest !== undefined) lastAcpSessionCostUsd.delete(oldest);
+  }
+  lastAcpSessionCostUsd.set(sessionId, costUsd);
+}
+
+/** Returns the latest USD cost reported via ACP `usage_update` for `sessionId`, if any. Used by `provider-token-usage.service.ts`. */
+export function getAcpSessionCostUsd(sessionId: string): number | undefined {
+  return lastAcpSessionCostUsd.get(sessionId);
+}
 
 const liveAcpClients = new Set<AcpClient>();
 process.once('exit', () => {
@@ -114,7 +132,15 @@ export class AcpRuntime implements IProviderRuntime {
     let exitCode = 0;
     try {
       validateChatOptions(command, options, writer);
-      turn = this.start(sessionId, command, options.projectPath, writer, transcript, options.permissionMode);
+      turn = await this.start(
+        sessionId,
+        command,
+        options.projectPath,
+        writer,
+        transcript,
+        options.permissionMode,
+        options.unattended === true,
+      );
       await this.beforeNativeAccess?.(sessionId);
       await this.prompt(turn, sessionId, options, transcript, writer, context);
       if (turn.cancelled) return;
@@ -176,9 +202,17 @@ export class AcpRuntime implements IProviderRuntime {
     if (stopReason !== 'end_turn' && !turn.cancelled) throw new Error(`ACP turn stopped: ${stopReason}`);
   }
 
-  private start(sessionId: string, command: string, cwd: string, writer: ProviderRuntimeWriter, transcript: AcpTranscript, permissionMode?: string) {
-    const approvals = new AcpPermissions(this.provider, sessionId, writer);
-    const binding = this.bindTurn?.(cwd, sessionId);
+  private async start(
+    sessionId: string,
+    command: string,
+    cwd: string,
+    writer: ProviderRuntimeWriter,
+    transcript: AcpTranscript,
+    permissionMode?: string,
+    unattended = false,
+  ) {
+    const approvals = new AcpPermissions(this.provider, sessionId, writer, { unattended });
+    const binding = await this.bindTurn?.(cwd, sessionId);
     const { executable, args } = this.launch(permissionMode, Boolean(binding));
     const turn: ActiveTurn = {
       nativeId: null, cancelled: false, approvals,
@@ -187,11 +221,26 @@ export class AcpRuntime implements IProviderRuntime {
         update: ({ sessionId: native, update }) => {
           if (turn.cancelled || native !== turn.nativeId) return;
           if (update.sessionUpdate === 'usage_update') {
-            const { used, size } = update;
+            const { used, size, cost } = update;
             if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(size) || size <= 0) return;
+            const costUsd = cost && typeof cost === 'object'
+              && typeof cost.amount === 'number'
+              && Number.isFinite(cost.amount)
+              && cost.amount >= 0
+              && (!cost.currency || cost.currency.toUpperCase() === 'USD')
+              ? cost.amount
+              : undefined;
+            if (costUsd !== undefined) {
+              recordAcpSessionCostUsd(sessionId, costUsd);
+            }
             this.saveUsage?.(sessionId, used, size);
-            writer.send(createNormalizedMessage({ provider: this.provider, sessionId, kind: 'status',
-              text: 'token_budget', tokenBudget: { used, total: size } }));
+            writer.send(createNormalizedMessage({
+              provider: this.provider,
+              sessionId,
+              kind: 'status',
+              text: 'token_budget',
+              tokenBudget: { used, total: size, ...(costUsd !== undefined ? { cost: costUsd } : {}) },
+            }));
             return;
           }
           transcript.update(update);

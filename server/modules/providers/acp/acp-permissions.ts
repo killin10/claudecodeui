@@ -8,8 +8,16 @@ import { createNormalizedMessage } from '@/shared/utils.js';
 /** The runtime's turn-scoped approval broker. Only one-shot choices are exposed by ordinary Chat. */
 export class AcpPermissions {
   private pending = new Map<string, { message: NormalizedMessage; settle(allow?: boolean): void }>();
+  private readonly unattended: boolean;
 
-  constructor(private provider: LLMProvider, private sessionId: string, private writer: ProviderRuntimeWriter) {}
+  constructor(
+    private provider: LLMProvider,
+    private sessionId: string,
+    private writer: ProviderRuntimeWriter,
+    options: { unattended?: boolean } = {},
+  ) {
+    this.unattended = Boolean(options.unattended);
+  }
 
   list() { return Array.from(this.pending.values(), entry => entry.message); }
 
@@ -24,6 +32,12 @@ export class AcpPermissions {
   }
 
   ask(request: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
+    if (this.unattended) {
+      const reject = request.options.find(item => item.kind === 'reject_once');
+      return Promise.resolve({
+        outcome: reject ? { outcome: 'selected', optionId: reject.optionId } : { outcome: 'cancelled' },
+      });
+    }
     const requestId = randomUUID();
     const base = { provider: this.provider, sessionId: this.sessionId, requestId };
     const message = createNormalizedMessage({ ...base, kind: 'permission_request',

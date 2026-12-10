@@ -1,19 +1,34 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import {
+  closeConnection,
+  getConnection,
+  initializeDatabase,
+  personalAgentDb,
+  sessionControlDb,
+  sessionsDb,
+  userDb,
+} from '@/modules/database/index.js';
+import { AcpPermissions } from '@/modules/providers/acp/acp-permissions.js';
 import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
+import { bindAntigravityAssistantTurn } from '@/modules/providers/list/antigravity/antigravity-assistant.provider.js';
 import {
   ANTIGRAVITY_DEFAULT_MODEL_ID,
   ANTIGRAVITY_EFFORT_CONFIG_ID,
   antigravityApprovalArgs,
   mapAntigravityPermissionMode,
 } from '@/modules/providers/list/antigravity/antigravity-cli.js';
-import type { NormalizedMessage } from '@/shared/types.js';
+import { CodexRunPermissions } from '@/modules/providers/list/codex/codex-permissions.provider.js';
+import { registerAssistantProviderHooks } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+import { createSubmissionResult } from '@/modules/session-control/index.js';
+import { dispatchIdentity } from '@/shared/index.js';
+import type { NormalizedMessage, SessionSubmission } from '@/shared/types.js';
 
 function fixture(t: TestContext, mode = '', previousId: string | null = null) {
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'acp-fixture-'));
@@ -244,4 +259,205 @@ test('AcpTranscript coalesces rapid streaming chunks and persists synchronously 
   transcript.close();
   assert.equal(sent.length, sentAfterFirstThought);
   assert.equal(saved.at(-1)?.content, 'p1p2');
+});
+
+test('unattended ACP and Codex permissions auto-decline immediately without emitting permission_request frames', async () => {
+  const acpFrames: NormalizedMessage[] = [];
+  const acpPermissions = new AcpPermissions(
+    'antigravity',
+    'acp-unattended-1',
+    { userId: 1, send: (msg) => acpFrames.push(msg as NormalizedMessage) },
+    { unattended: true },
+  );
+  const acpDecision = await acpPermissions.ask(
+    {
+      sessionId: 'native-1',
+      toolCall: { toolCallId: 'tc-1', title: 'Run shell', kind: 'execute' },
+      options: [
+        { optionId: 'allow-1', name: 'Allow', kind: 'allow_once' },
+        { optionId: 'reject-1', name: 'Reject', kind: 'reject_once' },
+      ],
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(acpDecision, { outcome: { outcome: 'selected', optionId: 'reject-1' } });
+  assert.equal(acpFrames.length, 0);
+  assert.equal(acpPermissions.list().length, 0);
+
+  const codexReplies: Array<{ id: string | number; response: unknown }> = [];
+  const codexFrames: NormalizedMessage[] = [];
+  const codexPermissions = new CodexRunPermissions(
+    {
+      respond: (id: string | number, response: unknown) => codexReplies.push({ id, response }),
+      rejectRequest: () => {},
+    } as never,
+    { userId: 1, send: (msg) => codexFrames.push(msg as NormalizedMessage) },
+    () => 'codex-unattended-1',
+    'bypassPermissions',
+    true,
+  );
+  // Even in bypassPermissions, interactive user questions must auto-decline in unattended mode.
+  codexPermissions.handle('req-q', 'item/tool/requestUserInput', {
+    threadId: 'thr-1',
+    questions: [{ id: 'q1', question: 'Confirm?' }],
+  });
+  assert.deepEqual(codexReplies, [{ id: 'req-q', response: { answers: { q1: { answers: [] } } } }]);
+  assert.equal(codexFrames.length, 0);
+
+  // In default mode, command execution auto-declines instead of hanging.
+  codexPermissions.setPermissionMode('default');
+  codexPermissions.handle('req-cmd', 'item/commandExecution/requestApproval', {
+    threadId: 'thr-1',
+    command: 'ls',
+  });
+  assert.deepEqual(codexReplies.at(-1), { id: 'req-cmd', response: { decision: 'decline' } });
+  assert.equal(codexFrames.length, 0);
+});
+
+test('bindAntigravityAssistantTurn verifies required MCP tools and injects background report helper with persistent reportToken', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'agy-assistant-preflight-'));
+  const prevDb = process.env.DATABASE_PATH;
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  closeConnection();
+  await initializeDatabase();
+  t.after(() => {
+    registerAssistantProviderHooks(null);
+    closeConnection();
+    if (prevDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = prevDb;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const db = getConnection();
+  const ownerId = Number(userDb.createUser('agy-pa-owner', 'hash').id);
+  const workspaceDir = path.join(root, 'assistant-workspaces', 'owner');
+  mkdirSync(workspaceDir, { recursive: true });
+  const appSessionId = sessionsDb.createSession('agy-pa-session-1', 'antigravity', workspaceDir, 'AGY Task');
+  personalAgentDb.ensureWorkspace(ownerId, workspaceDir);
+  const taskId = 'task-agy-1';
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO agent_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
+     VALUES (?, ?, 'T', 'Req', 'Crit', 0, 'acp-default', 1, 'running', '', ?, ?, 'antigravity', 'auto', '')`,
+  ).run(taskId, ownerId, now, workspaceDir);
+  const agentSessionId = 'agent-sess-agy-1';
+  const reportToken = 'c'.repeat(64);
+  const turnCapability = 'd'.repeat(64);
+  db.prepare(
+    `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
+     VALUES (?, ?, ?, 1, 1, 'antigravity', 'acp-default', 'auto', '', ?, ?, ?, ?)`,
+  ).run(agentSessionId, ownerId, taskId, workspaceDir, workspaceDir, appSessionId, reportToken);
+  const submissionId = 'sub-agy-pa-1';
+  sessionControlDb.insert({
+    submissionId,
+    sessionId: appSessionId,
+    userId: ownerId,
+    content: 'Run check',
+    options: { provider: 'antigravity', unattended: true },
+    state: 'running',
+    result: [],
+    error: null,
+    createdAt: new Date(now).toISOString(),
+    updatedAt: new Date(now).toISOString(),
+  });
+  db.prepare(
+    `INSERT INTO agent_runs (id, seq, owner, task_id, kind, priority, revision, agent_session_id, state, session_id, submission_id, provider, model, permission_mode, effort, input, capability, reporting_mode)
+     VALUES ('run-agy-pa-1', 1, ?, ?, 'task', 50, 1, ?, 'active', ?, ?, 'antigravity', 'acp-default', 'auto', '', ?, ?, 'tools')`,
+  ).run(
+    ownerId,
+    taskId,
+    agentSessionId,
+    appSessionId,
+    submissionId,
+    JSON.stringify({ instructions: 'Be helpful', request: 'Run check', task: { id: taskId } }),
+    turnCapability,
+  );
+
+  // Missing required tool fails before spawning agy.
+  registerAssistantProviderHooks({
+    handleMcp: async () => ({ status: 200, payload: { result: { tools: [{ name: 'notify_user' }] } } }),
+    requiredTools: () => ['notify_user', 'ask_user', 'deliver_result'],
+    instructions: () => 'AGY_ROLE',
+  });
+  await assert.rejects(
+    () => dispatchIdentity.run(submissionId, () => bindAntigravityAssistantTurn(workspaceDir, appSessionId)),
+    /could not connect this assistant turn/i,
+  );
+
+  // Complete tool list passes and injects background report instructions with persistent reportToken.
+  const reportCalls: Array<{ session: string; token: string }> = [];
+  registerAssistantProviderHooks({
+    handleMcp: async (token) => {
+      if (token !== turnCapability) return { status: 401 };
+      return {
+        status: 200,
+        payload: {
+          result: {
+            tools: [{ name: 'notify_user' }, { name: 'ask_user' }, { name: 'deliver_result' }],
+          },
+        },
+      };
+    },
+    requiredTools: () => ['notify_user', 'ask_user', 'deliver_result'],
+    instructions: () => 'AGY_ROLE',
+    backgroundReportInstructions: async (session, token) => {
+      reportCalls.push({ session, token });
+      return `REPORT_SCRIPT(${token.slice(0, 6)})`;
+    },
+  });
+
+  const binding = await dispatchIdentity.run(submissionId, () =>
+    bindAntigravityAssistantTurn(workspaceDir, appSessionId),
+  );
+  assert.ok(binding);
+  assert.deepEqual(reportCalls, [{ session: appSessionId, token: reportToken }]);
+  assert.equal(binding.request, 'Run check');
+  assert.equal(binding.promptPrefix[0]?.type, 'text');
+  assert.match((binding.promptPrefix[0] as { text: string }).text, /AGY_ROLE/);
+  assert.match((binding.promptPrefix[0] as { text: string }).text, /REPORT_SCRIPT\(cccccc\)/);
+
+  // Also verify createSubmissionResult replaces cumulative Antigravity text snapshots under the same id.
+  const subRow: SessionSubmission = {
+    submissionId: 'sub-agy-dedupe',
+    sessionId: appSessionId,
+    userId: ownerId,
+    content: 'hi',
+    options: { provider: 'antigravity' },
+    state: 'running',
+    result: [],
+    error: null,
+    createdAt: new Date(now).toISOString(),
+    updatedAt: new Date(now).toISOString(),
+  };
+  sessionControlDb.insert(subRow);
+  const tracker = createSubmissionResult(subRow, () => false);
+  tracker.observe({
+    id: 'agy-msg-1',
+    provider: 'antigravity',
+    sessionId: appSessionId,
+    kind: 'text',
+    role: 'assistant',
+    content: 'Hello',
+    timestamp: new Date(now).toISOString(),
+  });
+  tracker.observe({
+    id: 'agy-msg-1',
+    provider: 'antigravity',
+    sessionId: appSessionId,
+    kind: 'text',
+    role: 'assistant',
+    content: 'Hello world!',
+    timestamp: new Date(now).toISOString(),
+  });
+  tracker.finish({ started: true, error: null }, {
+    id: 'complete-1',
+    provider: 'antigravity',
+    sessionId: appSessionId,
+    kind: 'complete',
+    exitCode: 0,
+    timestamp: new Date(now).toISOString(),
+  } as never);
+  const savedSub = sessionControlDb.get('sub-agy-dedupe', ownerId);
+  assert.equal(savedSub?.result.length, 1);
+  assert.equal(savedSub?.result[0]?.content, 'Hello world!');
 });

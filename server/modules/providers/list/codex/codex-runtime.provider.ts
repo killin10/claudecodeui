@@ -78,7 +78,13 @@ class CodexRun {
       if (this.stopped) {
         return;
       }
-      this.permissions = new CodexRunPermissions(this.connection, this.output, () => this.sessionId, this.options.permissionMode ?? 'default');
+      this.permissions = new CodexRunPermissions(
+        this.connection,
+        this.output,
+        () => this.sessionId,
+        this.options.permissionMode ?? 'default',
+        this.options.unattended === true,
+      );
       this.connection.onClose(error => {
         if (!this.stopped) {
           this.fail(error);
@@ -473,7 +479,13 @@ class CodexRun {
   }
 
   private offerPlan(): void {
-    if (this.turnOptions?.collaborationMode.mode !== 'plan' || !this.events.proposedPlan || this.awaitingPlan) {
+    if (
+      this.turnOptions?.collaborationMode.mode !== 'plan'
+      || !this.events.proposedPlan
+      || this.awaitingPlan
+      || this.options.unattended === true
+      || Boolean(this.assistant)
+    ) {
       return;
     }
     this.awaitingPlan = true;

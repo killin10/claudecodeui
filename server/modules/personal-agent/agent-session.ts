@@ -129,6 +129,7 @@ export function resumeAssistantRun(session: string, instruction: string) {
     effort: run.effort,
     permissionMode: run.permissionMode,
     allowAssistant: true,
+    ...(run.task ? { unattended: true } : {}),
   });
   // Interactive main sessions supply input as native context, so include the instruction there too.
   personalAgentDb.updateRunForRestart(run.id, next.submissionId, randomBytes(32).toString('hex'), instruction);

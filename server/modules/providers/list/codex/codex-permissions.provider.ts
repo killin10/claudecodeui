@@ -58,7 +58,13 @@ export const codexPermissions = {
 };
 /** Owns native requests for one run and retracts prompts on cancellation or native resolution. */
 export class CodexRunPermissions {
-  constructor(private readonly connection: CodexRpcConnection, private readonly writer: ProviderRuntimeWriter, private readonly sessionId: () => string, private mode: string) {
+  constructor(
+    private readonly connection: CodexRpcConnection,
+    private readonly writer: ProviderRuntimeWriter,
+    private readonly sessionId: () => string,
+    private mode: string,
+    private readonly unattended = false,
+  ) {
   }
 
   setPermissionMode(mode: string): void {
@@ -80,6 +86,10 @@ export class CodexRunPermissions {
     }
     if (!question && (this.mode === 'bypassPermissions' || (edit && this.mode === 'acceptEdits'))) {
       this.connection.respond(nativeId, approvalReply(method, params, { allow: true }));
+      return;
+    }
+    if (this.unattended) {
+      this.connection.respond(nativeId, approvalReply(method, params, { allow: false }));
       return;
     }
     const requestId = `codex:${randomUUID()}`;
