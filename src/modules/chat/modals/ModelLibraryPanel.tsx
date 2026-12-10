@@ -13,10 +13,10 @@ import {
 } from 'lucide-react';
 
 import { usesNativeEffortLevelsOnly } from '@/modules/chat/utils/providerPermissionPolicy';
-import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
+import { ALL_PROVIDERS, PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import { Badge, Button, Input, LLMProviderLogo } from '@/shared/ui';
-import { isCliDefaultSentinel } from '@/shared/utils';
+import { isCliDefaultOption } from '@/shared/utils';
 import type {
   CustomProviderModelInput,
   LLMProvider,
@@ -25,9 +25,10 @@ import type {
   ProviderModelsDefinition,
 } from '@/shared/types';
 
-const PROVIDERS: Array<{ id: LLMProvider; label: string }> = (
-  ['claude', 'codex', 'cursor', 'opencode', 'antigravity', 'pi'] as const
-).map((id) => ({ id, label: PROVIDER_DISPLAY_NAMES[id] }));
+const PROVIDERS: Array<{ id: LLMProvider; label: string }> = ALL_PROVIDERS.map((id) => ({
+  id,
+  label: PROVIDER_DISPLAY_NAMES[id],
+}));
 
 type ModelLibraryPanelProps = {
   initialProvider: LLMProvider;
@@ -341,7 +342,7 @@ export default function ModelLibraryPanel({
               <option value="">{t('chat:providerSelection.chooseModel')}</option>
               {editing ? <option value={editing.value}>{editing.value}</option> :
                 nativeLibrary.available
-                  .filter((item) => !isCliDefaultSentinel(item.value) && !customModels.some((saved) => saved.value === item.value))
+                  .filter((item) => !isCliDefaultOption(item) && !customModels.some((saved) => saved.value === item.value))
                   .map((item) => (
                     <option key={item.value} value={item.value}>
                       {item.label !== item.value ? `${item.label} (${item.value})` : item.value}
@@ -475,7 +476,7 @@ export default function ModelLibraryPanel({
                             <p className="truncate text-sm font-semibold text-foreground">{option.label}</p>
                             <Badge className="rounded-full px-2 py-0 text-[9px]">Custom</Badge>
                           </div>
-                          {!isCliDefaultSentinel(option.value) && (
+                          {!isCliDefaultOption(option) && (
                             <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">{option.value}</p>
                           )}
                           {option.effort && option.effort.values.length > 0 && (
@@ -554,7 +555,7 @@ export default function ModelLibraryPanel({
                     <LockKeyhole className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-medium text-foreground">{option.label}</p>
-                      {!isCliDefaultSentinel(option.value) && (
+                      {!isCliDefaultOption(option) && (
                         <p className="truncate font-mono text-[10px] text-muted-foreground">{option.value}</p>
                       )}
                     </div>

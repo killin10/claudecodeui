@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 
+import { ALL_PROVIDERS } from '@/shared/constants';
 import type { AgentCategory, AgentContextByProvider, AgentProvider, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, ProviderAuthStatus } from '@/shared/types';
 import AgentCategoryContentSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryContentSection';
 import AgentCategoryTabsSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryTabsSection';
@@ -33,9 +34,7 @@ export default function AgentsSettingsTab({
 }: AgentsSettingsTabProps) {
   const [selectedAgent, setSelectedAgent] = useState<AgentProvider>('claude');
   const [selectedCategory, setSelectedCategory] = useState<AgentCategory>('account');
-  const visibleAgents = useMemo<AgentProvider[]>(() => {
-    return ['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'pi'];
-  }, []);
+  const visibleAgents = useMemo<AgentProvider[]>(() => [...ALL_PROVIDERS], []);
 
   const agentContextById = useMemo<AgentContextByProvider>(() => ({
     antigravity: { authStatus: providerAuthStatus.antigravity, onLogin: () => onProviderLogin('antigravity') },

@@ -19,8 +19,7 @@ import {
 } from 'lucide-react';
 
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
-import { getCliDefaultModelLabel, isCliDefaultSentinel } from '@/shared/utils';
-
+import { formatModelDisplayLabel, isCliDefaultOption, isCliDefaultSentinel } from '@/shared/utils';
 import { Badge, Button, Dialog, DialogContent, DialogTitle, Input } from '@/shared/ui';
 import type {
   LLMProvider,
@@ -271,18 +270,19 @@ function ModelsContent({
     }
 
     const availableModels = Array.isArray(data?.availableModels) ? data.availableModels : [];
-    return availableModels.map((model) => ({ value: model, label: getCliDefaultModelLabel(model) ?? model }));
+    return availableModels.map((model) => ({ value: model, label: formatModelDisplayLabel(model) }));
   }, [data, liveDefinition]);
-  const formatModelDisplay = (modelId: string) => (
-    availableOptions.find((option) => option.value === modelId)?.label
-    || getCliDefaultModelLabel(modelId)
-    || modelId
-  );
-  const currentModelDisplay = isCliDefaultSentinel(currentModel)
-    ? formatModelDisplay(currentModel)
+  const isModelCliDefault = (modelId: string | null | undefined) => {
+    if (!modelId) return false;
+    const matched = availableOptions.find((option) => option.value === modelId);
+    return matched ? isCliDefaultOption(matched) : isCliDefaultSentinel(modelId);
+  };
+  const currentIsCliDefault = isModelCliDefault(currentModel);
+  const currentModelDisplay = currentIsCliDefault
+    ? formatModelDisplayLabel(currentModel, availableOptions)
     : currentModel;
-  const pendingSessionModelDisplay = pendingSessionModel && isCliDefaultSentinel(pendingSessionModel)
-    ? formatModelDisplay(pendingSessionModel)
+  const pendingSessionModelDisplay = pendingSessionModel && isModelCliDefault(pendingSessionModel)
+    ? formatModelDisplayLabel(pendingSessionModel, availableOptions)
     : pendingSessionModel;
   const filteredOptions = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -304,7 +304,9 @@ function ModelsContent({
     setChangingModel(model);
     try {
       const result = await onSelectProviderModel(currentProvider, model);
-      const displayModel = isCliDefaultSentinel(result.model) ? formatModelDisplay(result.model) : result.model;
+      const displayModel = isModelCliDefault(result.model)
+        ? formatModelDisplayLabel(result.model, availableOptions)
+        : result.model;
       if (result.scope === 'session') {
         setPendingSessionModel(result.model);
         setSelectionNotice(t('chat:misc.commandModal.sessionModelNotice', {
@@ -350,7 +352,7 @@ function ModelsContent({
             })}
           </p>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className={`break-all text-sm font-semibold text-foreground ${isCliDefaultSentinel(currentModel) ? '' : 'font-mono'}`}>
+            <span className={`break-all text-sm font-semibold text-foreground ${currentIsCliDefault ? '' : 'font-mono'}`}>
               {currentModelDisplay}
             </span>
             {pendingSessionModelDisplay && pendingSessionModel !== currentModel && (
@@ -393,8 +395,9 @@ function ModelsContent({
               const isCurrent = option.value === currentModel;
               const isPendingSelection = option.value === pendingSessionModel;
               const isChanging = option.value === changingModel;
-              const displayLabel = option.label || getCliDefaultModelLabel(option.value) || option.value;
-              const ariaModel = isCliDefaultSentinel(option.value) ? displayLabel : option.value;
+              const optionIsCliDefault = isCliDefaultOption(option);
+              const displayLabel = option.label || formatModelDisplayLabel(option.value);
+              const ariaModel = optionIsCliDefault ? displayLabel : option.value;
               return (
                 <button
                   key={option.value}
@@ -431,7 +434,7 @@ function ModelsContent({
                       ) : null}
                     </span>
                   </span>
-                  {option.label !== option.value && !isCliDefaultSentinel(option.value) && (
+                  {option.label !== option.value && !optionIsCliDefault && (
                     <span className="mt-1 break-all font-mono text-[11px] text-muted-foreground">{option.value}</span>
                   )}
                   {option.description && (
@@ -478,7 +481,7 @@ function CostContent({ data }: { data: CostCommandData }) {
   const unavailableLabel = t('chat:misc.commandModal.unavailable', { defaultValue: 'Unavailable' });
   const used = Number(data.tokenUsage?.used ?? 0);
   const total = Number(data.tokenUsage?.total ?? 0);
-  const model = data.model ? (getCliDefaultModelLabel(data.model) ?? data.model) : unknownLabel;
+  const model = data.model ? formatModelDisplayLabel(data.model) : unknownLabel;
   const provider = getProviderLabel(data.provider, data.provider || unknownLabel);
   const hasBreakdown =
     typeof data.tokenBreakdown?.input === 'number' ||
@@ -583,7 +586,7 @@ function StatusContent({ data }: { data: StatusCommandData }) {
     { label: t('chat:misc.commandModal.version', { defaultValue: 'Version' }), value: data.version || unknownLabel, icon: BadgeCheck, tone: 'success' as const },
     { label: t('chat:misc.commandModal.uptime', { defaultValue: 'Uptime' }), value: data.uptime || unknownLabel, icon: Timer },
     { label: t('chat:misc.commandModal.provider', { defaultValue: 'Provider' }), value: getProviderLabel(data.provider, data.provider || unknownLabel), icon: Server, tone: 'primary' as const },
-    { label: t('chat:misc.commandModal.model', { defaultValue: 'Model' }), value: data.model ? (getCliDefaultModelLabel(data.model) ?? data.model) : unknownLabel, icon: Cpu },
+    { label: t('chat:misc.commandModal.model', { defaultValue: 'Model' }), value: data.model ? formatModelDisplayLabel(data.model) : unknownLabel, icon: Cpu },
     { label: 'Node.js', value: data.nodeVersion || unknownLabel, icon: TerminalSquare },
     { label: t('chat:misc.commandModal.platform', { defaultValue: 'Platform' }), value: data.platform || unknownLabel, icon: Activity },
     { label: t('chat:misc.commandModal.memory', { defaultValue: 'Memory' }), value: typeof memoryRssMb === 'number' ? `${memoryRssMb} MB RSS` : unknownLabel, icon: Gauge },

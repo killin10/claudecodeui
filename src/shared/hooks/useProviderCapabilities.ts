@@ -1,7 +1,17 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '@/shared/api';
-import type { LLMProvider, ProviderCapabilities, ProviderCapabilitiesMap } from '@/shared/types';
+import type { LLMProvider, ProviderCapabilities, ProviderCapabilitiesMap, ProviderCatalogPolicy } from '@/shared/types';
+
+/**
+ * Fallback catalog-policy flags used only before `GET /api/providers/capabilities`
+ * hydrates or when an older server omits `catalogPolicy`.
+ */
+const FALLBACK_CATALOG_POLICY: Partial<Record<LLMProvider, ProviderCatalogPolicy>> = {
+  opencode: { usesNativeOptions: true, projectScopedCatalog: true },
+  antigravity: { usesNativeOptions: true, nativeAliasOnly: true, allowsCliDefault: true },
+  pi: { usesNativeOptions: true, nativeAliasOnly: true, allowsCliDefault: true },
+};
 
 type CapabilitiesApiResponse = {
   success?: boolean;
@@ -153,4 +163,40 @@ export function useSessionForkingProviders(): Set<LLMProvider> {
   }, []);
 
   return providers;
+}
+
+/**
+ * Reports whether a provider exposes dynamic native model options whose effort/variant
+ * IDs are open-ended and must wait for catalog load before reconciling saved values.
+ */
+export function usesNativeOptions(
+  provider: LLMProvider,
+  capabilities: ProviderCapabilitiesMap | null,
+): boolean {
+  return capabilities?.[provider]?.catalogPolicy?.usesNativeOptions
+    ?? Boolean(FALLBACK_CATALOG_POLICY[provider]?.usesNativeOptions);
+}
+
+/**
+ * Reports whether a provider's custom models are display aliases for native catalog
+ * entries, so deleting a custom alias leaves the underlying native model intact.
+ */
+export function usesNativeAliasOnly(
+  provider: LLMProvider,
+  capabilities: ProviderCapabilitiesMap | null,
+): boolean {
+  return capabilities?.[provider]?.catalogPolicy?.nativeAliasOnly
+    ?? Boolean(FALLBACK_CATALOG_POLICY[provider]?.nativeAliasOnly);
+}
+
+/**
+ * Reports whether a provider's model catalog is scoped to the active project
+ * directory and should be invalidated when switching workspaces.
+ */
+export function isProjectScopedCatalog(
+  provider: LLMProvider,
+  capabilities: ProviderCapabilitiesMap | null,
+): boolean {
+  return capabilities?.[provider]?.catalogPolicy?.projectScopedCatalog
+    ?? Boolean(FALLBACK_CATALOG_POLICY[provider]?.projectScopedCatalog);
 }

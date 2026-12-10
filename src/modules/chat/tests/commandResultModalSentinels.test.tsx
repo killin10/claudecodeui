@@ -108,4 +108,39 @@ describe('CommandResultModal CLI-default sentinel handling', () => {
     const modelButton = screen.getByRole('button', { name: 'Select model Antigravity CLI default' });
     expect(modelButton.getAttribute('aria-label')).not.toContain('acp-default');
   });
+
+  it('respects declarative isCliDefault flag on non-legacy option values in ModelsContent', () => {
+    render(
+      <CommandResultModal
+        payload={{
+          kind: 'models',
+          data: {
+            current: { provider: 'antigravity', model: 'cli-managed-default' },
+            availableOptions: [
+              { value: 'cli-managed-default', label: 'Managed CLI default', isCliDefault: true },
+            ],
+          },
+        }}
+        onClose={vi.fn()}
+        providerModelCatalog={{
+          antigravity: {
+            DEFAULT: 'cli-managed-default',
+            OPTIONS: [
+              { value: 'cli-managed-default', label: 'Managed CLI default', isCliDefault: true },
+            ],
+          },
+        }}
+        providerModelActions={noopActions}
+        activeProvider="antigravity"
+        activeProviderModel="cli-managed-default"
+        savesPickOnSession={() => true}
+        onSelectProviderModel={async (_provider, model) => ({ scope: 'session', model })}
+      />,
+    );
+
+    expect(screen.getAllByText('Managed CLI default').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText('cli-managed-default')).toBeNull();
+    const modelButton = screen.getByRole('button', { name: 'Select model Managed CLI default' });
+    expect(modelButton.getAttribute('aria-label')).not.toContain('cli-managed-default');
+  });
 });

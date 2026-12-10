@@ -1,14 +1,13 @@
 import { useCallback, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
+import { ALL_PROVIDERS } from '@/shared/constants';
 import type {
   LLMProvider,
   ProviderAuthStatus,
   ProviderAuthStatusMap,
   ProviderAuthSubscriptionOverride,
 } from '@/shared/types';
-
-const CLI_PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'pi'];
 
 const createInitialProviderAuthStatusMap = (loading = true): ProviderAuthStatusMap => ({
   antigravity: { authenticated: null, email: null, method: null, error: null, loading },
@@ -138,7 +137,7 @@ export function useProviderAuthStatus(
     }
   }, [setProviderLoading, setProviderStatus]);
 
-  const refreshProviderAuthStatuses = useCallback(async (providers: LLMProvider[] = CLI_PROVIDERS) => {
+  const refreshProviderAuthStatuses = useCallback(async (providers: readonly LLMProvider[] = ALL_PROVIDERS) => {
     await Promise.all(providers.map((provider) => checkProviderAuthStatus(provider)));
   }, [checkProviderAuthStatus]);
 

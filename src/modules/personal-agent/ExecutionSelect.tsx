@@ -8,7 +8,7 @@ import { api, readApiJson } from '@/shared/api';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import type { ProviderModelsDefinition } from '@/shared/types';
 import { Button } from '@/shared/ui';
-import { getCliDefaultModelLabel, isCliDefaultSentinel } from '@/shared/utils';
+import { formatModelDisplayLabel, isCliDefaultOption, isCliDefaultSentinel } from '@/shared/utils';
 import { assistantProviders } from '@shared/personal-agent';
 import type { AgentExecution } from '@shared/personal-agent';
 
@@ -112,22 +112,30 @@ export function ExecutionSelect({
   const { provider, model: modelId, effort, permissionMode } = value;
   const selection = { provider, model: modelId, effort, permissionMode };
   const defaultOption = catalog?.OPTIONS.find((item) => item.value === catalog.DEFAULT);
-  const defaultIsSentinel = Boolean(catalog && isCliDefaultSentinel(catalog.DEFAULT));
+  const defaultIsSentinel = Boolean(
+    catalog && (isCliDefaultOption(defaultOption) || isCliDefaultSentinel(catalog.DEFAULT)),
+  );
   const selectableModels = catalog?.OPTIONS.filter((item) => {
     if (item.presetFor) return false;
-    // Avoid duplicating CLI-default sentinels (`acp-default` / `pi-default`) already represented by `<option value="">`.
-    if (isCliDefaultSentinel(item.value)) return false;
+    // Avoid duplicating CLI-default options already represented by `<option value="">`.
+    if (isCliDefaultOption(item)) return false;
     return true;
   }) ?? [];
+  const formattedDefault = catalog?.DEFAULT
+    ? formatModelDisplayLabel(catalog.DEFAULT, catalog.OPTIONS)
+    : '';
   const defaultLabel = catalog
     ? (catalog.DEFAULT
       ? (defaultIsSentinel
-        ? (defaultOption?.label || getCliDefaultModelLabel(catalog.DEFAULT) || t('modelDefault'))
+        ? (formattedDefault !== catalog.DEFAULT ? formattedDefault : t('modelDefault'))
         : t('executorDefault', { model: catalog.DEFAULT }))
       : t('modelDefault'))
     : (error ? t('noModels') : t('loadingModels'));
   const model = catalog?.OPTIONS.find((item) => item.value === (value.model || catalog.DEFAULT));
-  const selectedModelValue = isCliDefaultSentinel(value.model) ? '' : value.model;
+  const selectedModelOption = catalog?.OPTIONS.find((item) => item.value === value.model);
+  const selectedModelValue = isCliDefaultOption(selectedModelOption) || isCliDefaultSentinel(value.model)
+    ? ''
+    : value.model;
   const efforts = model && !model.presetFor
     ? (model.effort?.values.filter((level) => level.value !== 'default') ?? [])
     : [];

@@ -11,7 +11,7 @@ import type {
   Schedule,
   ScheduleTargetSession,
 } from '@/shared/types';
-import { cn, createClientToken, isCliDefaultSentinel } from '@/shared/utils';
+import { cn, createClientToken, isCliDefaultOption, isCliDefaultSentinel } from '@/shared/utils';
 import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Input, Pill, PillBar } from '@/shared/ui';
 import { ScheduleCronHelper } from '@/modules/schedules/ScheduleCronHelper';
 import { SchedulePreview } from '@/modules/schedules/SchedulePreview';
@@ -181,16 +181,20 @@ export function ScheduleForm({
     (value) => !providerAllowedModes || providerAllowedModes.has(value) || value === task?.permissionMode || value === permissionMode,
   );
   const rawModelOptions = modelCatalog && modelCatalog.provider === provider ? modelCatalog.options : null;
+  const isModelCliDefault = (value: string) => (
+    isCliDefaultOption(rawModelOptions?.find((option) => option.value === value))
+    || isCliDefaultSentinel(value)
+  );
   const modelOptions = rawModelOptions
-    ? rawModelOptions.filter((option) => !option.presetFor && !isCliDefaultSentinel(option.value))
+    ? rawModelOptions.filter((option) => !option.presetFor && !isCliDefaultOption(option))
     : null;
   // A saved or typed model outside the catalog stays selectable, so an edit never silently drops it.
   const rawCustomModelValue = model || task?.model || '';
-  const customModelValue = isCliDefaultSentinel(rawCustomModelValue) ? '' : rawCustomModelValue;
+  const customModelValue = isModelCliDefault(rawCustomModelValue) ? '' : rawCustomModelValue;
   const modelChoices = modelOptions && customModelValue && !modelOptions.some((option) => option.value === customModelValue)
     ? [{ value: customModelValue, label: customModelValue }, ...modelOptions]
     : modelOptions;
-  const selectedModelValue = isCliDefaultSentinel(model) ? '' : model;
+  const selectedModelValue = isModelCliDefault(model) ? '' : model;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -214,7 +218,7 @@ export function ScheduleForm({
         runAt: mode === 'once' ? runAtIso : null,
         timezone,
         misfirePolicy: mode === 'cron' ? misfirePolicy : 'skip',
-        model: trimmedModel && !isCliDefaultSentinel(trimmedModel) ? trimmedModel : null,
+        model: trimmedModel && !isModelCliDefault(trimmedModel) ? trimmedModel : null,
         permissionMode: permissionMode || null,
       };
       if (task) {

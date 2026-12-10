@@ -155,10 +155,20 @@ export const FILE_STATUS_GROUPS: GitStatusGroupEntry[] = [
 
 // ---------------------------
 
+//----------------- LLM PROVIDERS ------------
+
+/**
+ * Canonical list of all supported LLM providers in default display order.
+ * Shared by chat provider state, auth probes, settings tabs, model library, MCP, and provider storage.
+ */
+export const ALL_PROVIDERS: readonly LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'pi'];
+
+// ---------------------------
+
 //----------------- MCP SERVERS ------------
 
 /** Every provider that can host MCP servers, in the order the settings page lists them; what a provider accepts comes from the capabilities endpoint, not from here. */
-export const MCP_PROVIDERS: McpProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'pi'];
+export const MCP_PROVIDERS: McpProvider[] = [...ALL_PROVIDERS];
 
 /** Canonical display name for each LLM provider, shared across chat, MCP, settings, and model library UI. */
 export const PROVIDER_DISPLAY_NAMES: Record<LLMProvider, string> = {

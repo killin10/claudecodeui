@@ -10,13 +10,17 @@ import {
   resolveEffectivePermissionMode,
   shouldTrackExplicitPermissionChoice,
   supportsLastPermissionModeFallback,
-  usesNativeEffortLevelsOnly,
 } from '@/modules/chat/utils/providerPermissionPolicy';
 import { api } from '@/shared/api';
 import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
-import { ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, PI_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { ALL_PROVIDERS, ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, PI_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
-import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
+import {
+  isProjectScopedCatalog,
+  useProviderCapabilities,
+  usesNativeAliasOnly,
+  usesNativeOptions,
+} from '@/shared/hooks/useProviderCapabilities';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { getProviderModelStorageKey, isCliDefaultSentinel } from '@/shared/utils';
 
@@ -49,8 +53,6 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   antigravity: 'acp-default',
   pi: 'pi-default',
 };
-
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'pi'];
 
 type ComposerSession = { provider: LLMProvider; sessionId: string };
 type SeededSession = ComposerSession & { newSessionTrigger: number | undefined; projectPath: string | null };
@@ -203,14 +205,14 @@ export function useChatProviderState({
   // must restore the model that provider was last used with, and the catalogue
   // that validates them arrives asynchronously per provider.
   const [providerModels, setProviderModels] = useState<Record<LLMProvider, string>>(() => {
-    return PROVIDERS.reduce<Record<LLMProvider, string>>((acc, targetProvider) => {
+    return ALL_PROVIDERS.reduce<Record<LLMProvider, string>>((acc, targetProvider) => {
       acc[targetProvider] = localStorage.getItem(providerModelStorageKey(targetProvider))
         || FALLBACK_DEFAULT_MODEL[targetProvider];
       return acc;
     }, {} as Record<LLMProvider, string>);
   });
   const [providerEfforts, setProviderEfforts] = useState<Partial<Record<LLMProvider, string>>>(() => {
-    return PROVIDERS.reduce<Partial<Record<LLMProvider, string>>>((acc, targetProvider) => {
+    return ALL_PROVIDERS.reduce<Partial<Record<LLMProvider, string>>>((acc, targetProvider) => {
       acc[targetProvider] = localStorage.getItem(`${targetProvider}-effort`) || DEFAULT_EFFORT_VALUE;
       return acc;
     }, {});
@@ -221,6 +223,7 @@ export function useChatProviderState({
    * from the shared module cache once resolved.
    */
   const providerCapabilities = useProviderCapabilities();
+  const providerCapabilitiesRef = useRef(providerCapabilities);
 
   const [providerModelCatalog, setProviderModelCatalog] = useState<
     Partial<Record<LLMProvider, ProviderModelsDefinition>>
@@ -268,13 +271,22 @@ export function useChatProviderState({
     const requestId = providerModelsRequestIdRef.current + 1;
     providerModelsRequestIdRef.current = requestId;
     setProviderModelsLoading(true);
-    setProviderModelCatalog(({ opencode: _previousProject, ...others }) => others);
+    setProviderModelCatalog((previous) => {
+      const capabilities = providerCapabilitiesRef.current;
+      const next = { ...previous };
+      for (const targetProvider of ALL_PROVIDERS) {
+        if (isProjectScopedCatalog(targetProvider, capabilities)) {
+          delete next[targetProvider];
+        }
+      }
+      return next;
+    });
 
     try {
       // Each provider lands in the catalog as soon as it answers, so a slow
       // one (OpenCode shells out to its CLI) cannot hold back the others.
       await Promise.all(
-        PROVIDERS.map(async (p) => {
+        ALL_PROVIDERS.map(async (p) => {
           try {
             const response = await api.providers.models(p, workspacePath);
             const body = (await response.json()) as ProviderModelsApiResponse;
@@ -392,7 +404,7 @@ export function useChatProviderState({
   ): string => {
     // Native variant IDs are open-ended. Wait for the project catalog before
     // validating a saved value instead of discarding it against a static list.
-    if (['opencode', 'antigravity', 'pi'].includes(targetProvider) && !providerModelCatalog[targetProvider]) {
+    if (usesNativeOptions(targetProvider, providerCapabilities) && !providerModelCatalog[targetProvider]) {
       return currentEffort || DEFAULT_EFFORT_VALUE;
     }
     const allowedValues = getAllowedEffortValues(targetProvider, model);
@@ -409,14 +421,14 @@ export function useChatProviderState({
     }
 
     return DEFAULT_EFFORT_VALUE;
-  }, [getAllowedEffortValues, providerModelCatalog]);
+  }, [getAllowedEffortValues, providerCapabilities, providerModelCatalog]);
 
   // One reconciliation pass over every provider, mirroring the effort effect
   // below. This was four copy-pasted eleven-line effects, one per provider.
   useEffect(() => {
     const reconciledModels: Partial<Record<LLMProvider, string>> = {};
 
-    for (const targetProvider of PROVIDERS) {
+    for (const targetProvider of ALL_PROVIDERS) {
       const catalog = providerModelCatalog[targetProvider];
       if (!catalog) {
         continue;
@@ -443,7 +455,7 @@ export function useChatProviderState({
     const nextEfforts: Partial<Record<LLMProvider, string>> = {};
     let hasUpdates = false;
 
-    for (const targetProvider of PROVIDERS) {
+    for (const targetProvider of ALL_PROVIDERS) {
       const currentEffort = providerEfforts[targetProvider] ?? DEFAULT_EFFORT_VALUE;
       const nextEffort = reconcileStoredEffort(targetProvider, providerModels[targetProvider], currentEffort);
       if (nextEffort === currentEffort) {
@@ -571,6 +583,7 @@ export function useChatProviderState({
   const composerSessionRef = useRef(composerSession);
   // Callbacks run after commit; written then, never from a render React discards.
   useLayoutEffect(() => {
+    providerCapabilitiesRef.current = providerCapabilities;
     sessionSelectionRef.current = sessionSelection;
     newChatRef.current = { newSessionTrigger, projectPath: selectedProjectPath, sessionId: selectedSessionId };
     composerSessionRef.current = composerSession;
@@ -1269,7 +1282,7 @@ export function useChatProviderState({
     if (!applyProviderCatalog(targetProvider, result.models, requestId)) return;
 
     // Removing a native-alias display name leaves the underlying native model and session intact.
-    if (usesNativeEffortLevelsOnly(targetProvider, providerCapabilities)) return;
+    if (usesNativeAliasOnly(targetProvider, providerCapabilities)) return;
 
     if (providerModels[targetProvider] === existing.value) {
       setStoredProviderModel(targetProvider, result.models.DEFAULT);

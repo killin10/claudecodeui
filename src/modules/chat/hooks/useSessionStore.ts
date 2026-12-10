@@ -442,6 +442,29 @@ function pruneRealtimeSupersededByServer(
   });
 }
 
+/**
+ * Providers whose live streaming snapshots share stable IDs with in-progress
+ * server history rows, so `computeMerged` overlays the matching server row with
+ * the live snapshot. Codex is intentionally excluded here so persisted server
+ * history rows stay authoritative during merge.
+ */
+const LIVE_HISTORY_OVERLAY_PROVIDERS: ReadonlySet<LLMProvider> = new Set([
+  'opencode',
+  'antigravity',
+  'pi',
+]);
+
+/**
+ * Providers that publish evolving realtime snapshots with stable item IDs, so
+ * `appendRealtime` replaces an existing realtime row in place instead of
+ * appending duplicate streaming entries. Includes Codex in addition to
+ * `LIVE_HISTORY_OVERLAY_PROVIDERS`.
+ */
+const REALTIME_SNAPSHOT_PROVIDERS: ReadonlySet<LLMProvider> = new Set([
+  ...LIVE_HISTORY_OVERLAY_PROVIDERS,
+  'codex',
+]);
+
 function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
   if (realtime.length === 0) {
     return dedupeAdjacentAssistantEchoes(server);
@@ -450,7 +473,11 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
     return dedupeAdjacentAssistantEchoes(realtime);
   }
 
-  const liveSnapshots = new Map(realtime.filter((message) => ['opencode', 'antigravity', 'pi'].includes(message.provider)).map((message) => [message.id, message]));
+  const liveSnapshots = new Map(
+    realtime
+      .filter((message) => LIVE_HISTORY_OVERLAY_PROVIDERS.has(message.provider))
+      .map((message) => [message.id, message]),
+  );
   server = server.map((message) => liveSnapshots.get(message.id) ?? message);
   const serverIds = new Set(server.map((message) => message.id));
   const extra = realtime.filter((message) => !serverIds.has(message.id));
@@ -879,8 +906,8 @@ export function useSessionStore() {
       msg.sessionId === sessionId
         ? msg
         : { ...msg, sessionId };
-    // OpenCode and Codex publish evolving snapshots with stable item ids.
-    const previous = ['opencode', 'codex', 'antigravity', 'pi'].includes(normalizedMessage.provider)
+    // Providers that publish evolving snapshots with stable item ids update in place.
+    const previous = REALTIME_SNAPSHOT_PROVIDERS.has(normalizedMessage.provider)
       ? slot.realtimeMessages.findIndex((message) => message.id === normalizedMessage.id)
       : -1;
     let updated = [...slot.realtimeMessages];

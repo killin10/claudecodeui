@@ -28,7 +28,7 @@ import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGr
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
-import { getCliDefaultModelLabel } from '@/shared/utils';
+import { formatModelDisplayLabel } from '@/shared/utils';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "claude", name: "Anthropic" },
@@ -166,10 +166,7 @@ export default function ProviderSelectionEmptyState({
 
   const currentModelLabel = useMemo(() => {
     const config = getModelConfig(provider, providerModelCatalog);
-    const found = config.OPTIONS.find(
-      (o: { value: string; label: string }) => o.value === currentModel,
-    );
-    return found?.label || getCliDefaultModelLabel(currentModel) || currentModel;
+    return formatModelDisplayLabel(currentModel, config.OPTIONS);
   }, [provider, currentModel, providerModelCatalog]);
 
   const handleModelSelect = useCallback(

@@ -16,6 +16,8 @@ export type ProviderModelOption = {
   description?: string;
   recordId?: number;
   isCustom?: boolean;
+  /** True when this option represents a provider's CLI-managed default (e.g., `acp-default`, `pi-default`). */
+  isCliDefault?: boolean;
   /** Native project configuration owns these levels; custom-label edits must not overwrite them. */
   effortReadOnly?: boolean;
   effort?: {
@@ -302,6 +304,21 @@ export type QueueItemStatus = 'completed' | 'in_progress' | 'pending' | 'cancell
 
 //----------------- CHAT MESSAGES AND PERMISSIONS ------------
 
+/**
+ * Declarative catalog-behavior flags served on `ProviderCapabilities` so frontend
+ * state and pickers do not branch on hardcoded provider ids.
+ */
+export type ProviderCatalogPolicy = {
+  /** Provider catalog merges dynamic native options with open-ended variant/effort IDs. */
+  usesNativeOptions?: boolean;
+  /** Custom models are display aliases of native catalog entries rather than standalone IDs. */
+  nativeAliasOnly?: boolean;
+  /** Provider exposes a CLI-managed default sentinel option in its catalog. */
+  allowsCliDefault?: boolean;
+  /** Model catalog depends on the active project directory and invalidates on workspace changes. */
+  projectScopedCatalog?: boolean;
+};
+
 /** The backend-owned description of what one provider integration supports, as served by the capabilities endpoint; the chat composer reads the turn-related flags and the MCP settings page reads `mcp`, so neither branches on the provider id. Optional members may be missing from an older server. */
 export type ProviderCapabilities = {
   provider: LLMProvider;
@@ -322,6 +339,7 @@ export type ProviderCapabilities = {
   supportsContextClearing?: boolean;
   usesNativeSlashCommands?: boolean;
   nativeEffortLevelsOnly?: boolean;
+  catalogPolicy?: ProviderCatalogPolicy;
 };
 
 /** Provider capability matrix indexed by provider id, shared across capability hooks and MCP settings. */

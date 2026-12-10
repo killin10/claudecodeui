@@ -295,6 +295,30 @@ export const getCliDefaultModelLabel = (model: string | null | undefined): strin
   return CLI_DEFAULT_SENTINEL_LABELS[model.trim()];
 };
 
+/**
+ * Reports whether a model catalog option represents a provider's CLI-managed default,
+ * preferring the declarative `isCliDefault` flag and falling back to legacy sentinel
+ * IDs (`acp-default`, `pi-default`).
+ */
+export const isCliDefaultOption = (
+  option: { value: string; isCliDefault?: boolean } | null | undefined,
+): boolean => Boolean(option?.isCliDefault) || isCliDefaultSentinel(option?.value);
+
+/**
+ * Resolves a user-facing label for a model ID: matching catalog option label first,
+ * then canonical CLI-default sentinel label, then the raw model ID (or `''` when absent).
+ */
+export const formatModelDisplayLabel = (
+  model: string | null | undefined,
+  options?: readonly { value: string; label?: string; isCliDefault?: boolean }[],
+): string => {
+  if (!model) {
+    return '';
+  }
+  const matched = options?.find((option) => option.value === model);
+  return matched?.label || getCliDefaultModelLabel(model) || model;
+};
+
 // ---------------------------
 
 //----------------- SLASH COMMANDS ------------
