@@ -255,11 +255,11 @@ function ModelsContent({
   const liveDefinition = providerModelCatalog[currentProvider];
   const availableOptions = useMemo<ProviderModelOption[]>(() => {
     if (liveDefinition?.OPTIONS && liveDefinition.OPTIONS.length > 0) {
-      return liveDefinition.OPTIONS;
+      return liveDefinition.OPTIONS.filter((option) => !option.presetFor);
     }
 
     if (Array.isArray(data?.availableOptions) && data.availableOptions.length > 0) {
-      return data.availableOptions;
+      return data.availableOptions.filter((option) => !option.presetFor);
     }
 
     const availableModels = Array.isArray(data?.availableModels) ? data.availableModels : [];

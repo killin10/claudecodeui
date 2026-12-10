@@ -39,6 +39,7 @@ describe('useProviderAuthStatus subscription override', () => {
 
     expect(result.current.providerAuthStatus.claude).toEqual({
       authenticated: true,
+      installed: true,
       email: 'API Key Auth',
       method: 'api_key',
       error: null,
@@ -63,6 +64,7 @@ describe('useProviderAuthStatus subscription override', () => {
 
     expect(result.current.providerAuthStatus.claude).toEqual({
       authenticated: true,
+      installed: true,
       email: 'someone@example.com',
       method: 'credentials_file',
       error: null,

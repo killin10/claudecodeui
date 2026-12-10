@@ -711,8 +711,10 @@ export const api = {
 
   // Personal assistant workspace, settings, tasks, events, and embedded session binding.
   personalAgent: {
-    models: (provider: string, options: ApiRequestOptions = {}) =>
-      get(`/api/personal-agent/models${query({ provider })}`, options),
+    models: (provider: string, options: ApiRequestOptions & { workspacePath?: string } = {}) => {
+      const { workspacePath, ...requestOptions } = options;
+      return get(`/api/personal-agent/models${query({ provider, ...(workspacePath ? { workspacePath } : {}) })}`, requestOptions);
+    },
     events: (after = 0, options: ApiRequestOptions = {}) =>
       get(`/api/personal-agent/events${query({ after })}`, options),
     workspace: (options: ApiRequestOptions = {}) =>

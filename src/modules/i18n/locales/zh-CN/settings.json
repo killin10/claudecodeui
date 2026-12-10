@@ -545,6 +545,9 @@
       "opencode": {
         "description": "OpenCode CLI 助手"
       },
+      "antigravity": {
+        "description": "Google Antigravity CLI 助手"
+      },
       "pi": {
         "description": "Pi 编程助手 CLI"
       }

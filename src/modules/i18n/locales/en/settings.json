@@ -539,6 +539,9 @@
       "opencode": {
         "description": "OpenCode CLI assistant"
       },
+      "antigravity": {
+        "description": "Google Antigravity CLI assistant"
+      },
       "pi": {
         "description": "Pi Coding Agent CLI"
       }

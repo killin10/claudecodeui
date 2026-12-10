@@ -166,7 +166,7 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
       </div>
       {manage && (
         <section className="space-y-3 rounded-xl border bg-card p-4 text-sm">
-          <ExecutionSelect value={draft ?? task} change={setDraft} />
+          <ExecutionSelect value={draft ?? task} change={setDraft} workspacePath={cwd ?? task.cwd} />
           <label className="grid gap-1 text-sm">
             {t('workDirectory')}
             <input

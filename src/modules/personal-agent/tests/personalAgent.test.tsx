@@ -658,30 +658,33 @@ describe('personal-agent UI', () => {
     assert.ok(getAllByRole('link').some((link) => link.getAttribute('href') === '/assistant/settings'));
   });
 
-  it('ExecutionSelect filters Antigravity presetFor options and surfaces provider auth readiness with login modal', async () => {
-    personalAgentApi.models.mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          DEFAULT: 'acp-default',
-          OPTIONS: [
-            { value: 'acp-default', label: 'Antigravity CLI default' },
-            { value: 'neon', label: 'Neon', effort: { values: [{ value: 'low' }, { value: 'high' }] } },
-            { value: 'neon-low', label: 'Neon (low)', presetFor: 'neon', effort: { default: 'low', values: [{ value: 'low' }, { value: 'high' }] } },
-            { value: 'neon-high', label: 'Neon (high)', presetFor: 'neon', effort: { default: 'high', values: [{ value: 'low' }, { value: 'high' }] } },
-          ],
-        }),
+  it('ExecutionSelect deduplicates Antigravity sentinel defaults, filters presets, handles installed=false/authenticated=null, and forwards workspacePath', async () => {
+    personalAgentApi.models.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            DEFAULT: 'acp-default',
+            OPTIONS: [
+              { value: 'acp-default', label: 'Antigravity CLI default' },
+              { value: 'neon', label: 'Neon', effort: { values: [{ value: 'low' }, { value: 'high' }] } },
+              { value: 'neon-low', label: 'Neon (low)', presetFor: 'neon', effort: { default: 'low', values: [{ value: 'low' }, { value: 'high' }] } },
+              { value: 'neon-high', label: 'Neon (high)', presetFor: 'neon', effort: { default: 'high', values: [{ value: 'low' }, { value: 'high' }] } },
+            ],
+          }),
+        ),
       ),
     );
+    // 1. Installed but not signed in -> shows warning + Login button + deduplicated options.
     providerAuthStatusApi.mockImplementation(() =>
       Promise.resolve(
         new Response(
           JSON.stringify({
             data: {
               authenticated: false,
-              installed: false,
+              installed: true,
               email: null,
               method: null,
-              error: 'agy is not installed.',
+              error: 'Sign in required.',
             },
           }),
         ),
@@ -689,26 +692,82 @@ describe('personal-agent UI', () => {
     );
 
     const onChange = vi.fn();
-    const { findByText, getByLabelText, getByTestId, queryByTestId } = render(
+    const view = render(
       <ExecutionSelect
         value={{ provider: 'antigravity', model: 'neon', effort: 'high', permissionMode: 'default' }}
         change={onChange}
+        workspacePath="/tmp/task-cwd"
       />,
     );
 
-    await findByText('agy is not installed.');
-    const modelSelect = getByLabelText('model') as HTMLSelectElement;
+    await view.findByText('Sign in required.');
+    expect(personalAgentApi.models).toHaveBeenCalledWith('antigravity', { workspacePath: '/tmp/task-cwd' });
+    const modelSelect = view.getByLabelText('model') as HTMLSelectElement;
     const modelValues = Array.from(modelSelect.options).map((opt) => opt.value);
-    assert.deepEqual(modelValues, ['', 'acp-default', 'neon']);
+    assert.deepEqual(modelValues, ['', 'neon']);
+    assert.equal(modelSelect.options[0]?.textContent, 'Antigravity CLI default');
 
-    const effortSelect = getByLabelText('effort') as HTMLSelectElement;
+    const effortSelect = view.getByLabelText('effort') as HTMLSelectElement;
     assert.equal(effortSelect.disabled, false);
 
-    fireEvent.click(await findByText('settings:agents.login.button'));
-    assert.equal(getByTestId('provider-login-modal').textContent?.includes('login:antigravity'), true);
+    fireEvent.click(await view.findByText('settings:agents.login.button'));
+    assert.equal(view.getByTestId('provider-login-modal').textContent?.includes('login:antigravity'), true);
 
-    fireEvent.click(await findByText('close-login'));
-    assert.equal(queryByTestId('provider-login-modal'), null);
+    fireEvent.click(await view.findByText('close-login'));
+    assert.equal(view.queryByTestId('provider-login-modal'), null);
+    view.unmount();
+
+    // 2. CLI not installed (even when authenticated is true) -> shows warning WITHOUT Login button.
+    providerAuthStatusApi.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              authenticated: true,
+              installed: false,
+              email: null,
+              method: 'api_key',
+              error: 'opencode CLI is not installed.',
+            },
+          }),
+        ),
+      ),
+    );
+    const missingCli = render(
+      <ExecutionSelect
+        value={{ provider: 'opencode', model: '', effort: '', permissionMode: 'default' }}
+        change={onChange}
+      />,
+    );
+    await missingCli.findByText('opencode CLI is not installed.');
+    assert.equal(missingCli.queryByText('settings:agents.login.button'), null);
+    missingCli.unmount();
+
+    // 3. Antigravity authenticated === null with verification error -> surfaces warning + Login CTA.
+    providerAuthStatusApi.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              authenticated: null,
+              installed: true,
+              email: null,
+              method: null,
+              error: 'Could not verify the Antigravity account with agy usage.',
+            },
+          }),
+        ),
+      ),
+    );
+    const indeterminate = render(
+      <ExecutionSelect
+        value={{ provider: 'antigravity', model: '', effort: '', permissionMode: 'default' }}
+        change={onChange}
+      />,
+    );
+    await indeterminate.findByText('Could not verify the Antigravity account with agy usage.');
+    await indeterminate.findByText('settings:agents.login.button');
+    indeterminate.unmount();
   });
 
   it('AssistantPage attaches event.provider onto timelineEvents for provider-specific task card avatars', async () => {

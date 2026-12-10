@@ -320,7 +320,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                   ? t('messageTypes.error')
                   : message.type === 'tool'
                     ? t('messageTypes.tool')
-                    : message.hostEvent && !provider ? (message.hostEvent.authorLabel ?? '')
+                    : message.hostEvent?.authorLabel ? message.hostEvent.authorLabel
                     : t(`messageTypes.${provider || 'claude'}`, {
                       defaultValue: PROVIDER_DISPLAY_NAMES[(provider || 'claude') as LLMProvider] ?? provider,
                     })}

@@ -21,6 +21,7 @@ const createInitialProviderAuthStatusMap = (loading = true): ProviderAuthStatusM
 
 type ProviderAuthStatusPayload = {
   authenticated?: boolean | null;
+  installed?: boolean;
   email?: string | null;
   method?: string | null;
   error?: string | null;
@@ -45,6 +46,7 @@ const toProviderAuthStatus = (
   fallbackError: string | null = null,
 ): ProviderAuthStatus => ({
   authenticated: payload.authenticated === null ? null : Boolean(payload.authenticated),
+  ...(typeof payload.installed === 'boolean' ? { installed: payload.installed } : {}),
   email: payload.email ?? null,
   method: payload.method ?? null,
   error: payload.error ?? fallbackError,

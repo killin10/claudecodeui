@@ -89,7 +89,19 @@
     "needsInput": "{{agent}} 需要你的输入",
     "dismiss": "拒绝",
     "alwaysAllow": "始终允许",
+    "allowForSession": "本会话允许",
     "alwaysAllowCovers": "“始终允许”适用于"
+  },
+  "opencodeForm": {
+    "additionalValuesLabel": "{{field}}：附加值",
+    "additionalValuesPlaceholder": "附加值，每行一项",
+    "selectionsRange": "选择数量：{{min}}–{{max}}",
+    "choose": "请选择…",
+    "continue": "继续",
+    "true": "是",
+    "false": "否",
+    "dismiss": "取消",
+    "submit": "提交"
   },
   "permissions": {
     "grant": "授予 {{tool}} 权限",

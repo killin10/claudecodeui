@@ -1558,6 +1558,8 @@ export type ProviderAuthSubscriptionOverride = {
 export type ProviderAuthStatus = {
   /** Null when authentication is checked by the agent only on starting a turn. */
   authenticated: boolean | null;
+  /** False when the provider CLI binary is not installed on the server PATH. */
+  installed?: boolean;
   email: string | null;
   method: string | null;
   error: string | null;

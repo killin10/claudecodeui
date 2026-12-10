@@ -45,15 +45,19 @@ function ExecutionField({
   );
 }
 
+const CLI_DEFAULT_SENTINELS = new Set(['acp-default', 'pi-default']);
+
 /** Used by AssistantSettings and TaskDetailView to pick an executor, model, effort level, and permission mode. */
 export function ExecutionSelect({
   value,
   change,
   compact = true,
+  workspacePath,
 }: {
   compact?: boolean;
   value: AgentExecution;
   change: (value: AgentExecution) => void;
+  workspacePath?: string;
 }) {
   const { t } = useTranslation('assistant');
   const id = useId();
@@ -64,29 +68,34 @@ export function ExecutionSelect({
   const [loginOpen, setLoginOpen] = useState(false);
   // Incremented after closing the login modal so the executor model catalog re-fetches immediately.
   const [catalogRevision, setCatalogRevision] = useState(0);
-  // Tracks loaded model catalog and errors tagged by provider so switching providers never flashes stale options.
+  // Tracks loaded model catalog and errors tagged by provider+workspace so switching never flashes stale options.
   const [catalogState, setCatalogState] = useState<{
-    provider: AgentExecution['provider'];
+    key: string;
     catalog?: ProviderModelsDefinition;
     error: string;
   } | null>(null);
   // Tracks which executor's auth status has already been checked so untouched defaults do not warn prematurely.
   const [checkedAuthProvider, setCheckedAuthProvider] = useState<AgentExecution['provider'] | null>(null);
+  const trimmedWorkspace = workspacePath?.trim() || undefined;
+  const catalogKey = `${value.provider}:${trimmedWorkspace ?? ''}`;
 
   useEffect(() => {
     let active = true;
-    void api.personalAgent.models(value.provider)
+    void api.personalAgent.models(
+      value.provider,
+      trimmedWorkspace ? { workspacePath: trimmedWorkspace } : undefined,
+    )
       .then((response) => readApiJson<ProviderModelsDefinition>(response))
       .then((result) => {
-        if (active) setCatalogState({ provider: value.provider, catalog: result, error: '' });
+        if (active) setCatalogState({ key: catalogKey, catalog: result, error: '' });
       })
       .catch((err) => {
-        if (active) setCatalogState({ provider: value.provider, error: err.message });
+        if (active) setCatalogState({ key: catalogKey, error: err.message });
       });
     return () => {
       active = false;
     };
-  }, [value.provider, catalogRevision]);
+  }, [value.provider, trimmedWorkspace, catalogKey, catalogRevision]);
 
   useEffect(() => {
     if (typeof api.providers?.authStatus !== 'function') return;
@@ -99,64 +108,56 @@ export function ExecutionSelect({
     };
   }, [value.provider, checkProviderAuthStatus]);
 
-  const catalog = catalogState?.provider === value.provider ? catalogState.catalog : undefined;
-  const error = catalogState?.provider === value.provider ? catalogState.error : '';
+  const catalog = catalogState?.key === catalogKey ? catalogState.catalog : undefined;
+  const error = catalogState?.key === catalogKey ? catalogState.error : '';
   const { provider, model: modelId, effort, permissionMode } = value;
   const selection = { provider, model: modelId, effort, permissionMode };
-  const selectableModels = catalog?.OPTIONS.filter((item) => !item.presetFor) ?? [];
+  const defaultOption = catalog?.OPTIONS.find((item) => item.value === catalog.DEFAULT);
+  const defaultIsSentinel = Boolean(catalog && CLI_DEFAULT_SENTINELS.has(catalog.DEFAULT));
+  const selectableModels = catalog?.OPTIONS.filter((item) => {
+    if (item.presetFor) return false;
+    // Avoid duplicating CLI-default sentinels (`acp-default` / `pi-default`) already represented by `<option value="">`.
+    if (defaultIsSentinel && item.value === catalog.DEFAULT) return false;
+    return true;
+  }) ?? [];
+  const defaultLabel = catalog
+    ? (catalog.DEFAULT
+      ? (defaultIsSentinel ? (defaultOption?.label || catalog.DEFAULT) : t('executorDefault', { model: catalog.DEFAULT }))
+      : t('modelDefault'))
+    : (error ? t('noModels') : t('loadingModels'));
   const model = catalog?.OPTIONS.find((item) => item.value === (value.model || catalog.DEFAULT));
   const efforts = model && !model.presetFor
     ? (model.effort?.values.filter((level) => level.value !== 'default') ?? [])
     : [];
   const authStatus = checkedAuthProvider === value.provider ? providerAuthStatus[value.provider] : undefined;
-  const needsAuthSetup = Boolean(authStatus && !authStatus.loading && authStatus.authenticated === false);
+  const isMissingCli = authStatus?.installed === false;
+  const isUnverifiedAuth = authStatus?.authenticated === null && Boolean(authStatus.error);
+  const needsAuthSetup = Boolean(
+    authStatus && !authStatus.loading && (isMissingCli || authStatus.authenticated === false || isUnverifiedAuth),
+  );
   return (
     <div className={compact ? 'grid gap-3 text-sm sm:grid-cols-2' : 'divide-y divide-border'}>
       <ExecutionField id={id + 'provider'} label={t('executor')} compact={compact}>
-        <div className="space-y-2">
-          <select
-            id={id + 'provider'}
-            className={FIELD_STYLE}
-            value={value.provider}
-            onChange={(event) => {
-              const nextProvider = event.target.value as AgentExecution['provider'];
-              change({
-                provider: nextProvider,
-                permissionMode: capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
-                model: '',
-                effort: '',
-              });
-            }}
-          >
-            {Object.entries(assistantProviders).map(([providerId, label]) => (
-              <option key={providerId} value={providerId}>
-                {label}
-              </option>
-            ))}
-          </select>
-          {needsAuthSetup && (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
-            >
-              <span className="flex min-w-0 items-center gap-1.5">
-                <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {authStatus?.error || t('settings:agents.authStatus.notConnected')}
-                </span>
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 shrink-0 px-2.5 text-xs"
-                onClick={() => setLoginOpen(true)}
-              >
-                {t('settings:agents.login.button')}
-              </Button>
-            </div>
-          )}
-        </div>
+        <select
+          id={id + 'provider'}
+          className={FIELD_STYLE}
+          value={value.provider}
+          onChange={(event) => {
+            const nextProvider = event.target.value as AgentExecution['provider'];
+            change({
+              provider: nextProvider,
+              permissionMode: capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
+              model: '',
+              effort: '',
+            });
+          }}
+        >
+          {Object.entries(assistantProviders).map(([providerId, label]) => (
+            <option key={providerId} value={providerId}>
+              {label}
+            </option>
+          ))}
+        </select>
       </ExecutionField>
       <ExecutionField id={id + 'model'} label={t('model')} compact={compact}>
         <select
@@ -166,9 +167,7 @@ export function ExecutionSelect({
           value={value.model}
           onChange={(event) => change({ ...selection, model: event.target.value, effort: '' })}
         >
-          <option value="">
-            {catalog ? t('executorDefault', { model: catalog.DEFAULT }) : error ? t('noModels') : t('loadingModels')}
-          </option>
+          <option value="">{defaultLabel}</option>
           {value.model && !selectableModels.some((item) => item.value === value.model) && (
             <option value={value.model}>{model?.label || value.model}</option>
           )}
@@ -211,8 +210,40 @@ export function ExecutionSelect({
           ))}
         </select>
       </ExecutionField>
+      {needsAuthSetup && (
+        <div
+          role="status"
+          className={compact
+            ? 'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 sm:col-span-2'
+            : 'px-4 py-3'}
+        >
+          <div
+            className={compact
+              ? 'flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2'
+              : 'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200'}
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
+              <span className="break-words">
+                {authStatus?.error || t('settings:agents.authStatus.notConnected')}
+              </span>
+            </span>
+            {!isMissingCli && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 px-2.5 text-xs"
+                onClick={() => setLoginOpen(true)}
+              >
+                {t('settings:agents.login.button')}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       {error && (
-        <span className="block p-3 text-sm text-destructive" role="alert">
+        <span className={compact ? 'block text-sm text-destructive sm:col-span-2' : 'block p-3 text-sm text-destructive'} role="alert">
           {error}
         </span>
       )}

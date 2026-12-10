@@ -96,7 +96,19 @@
     "needsInput": "{{agent}} needs your input",
     "dismiss": "Dismiss",
     "alwaysAllow": "Always allow",
+    "allowForSession": "Allow for this session",
     "alwaysAllowCovers": "Always allow covers"
+  },
+  "opencodeForm": {
+    "additionalValuesLabel": "{{field}}: additional values",
+    "additionalValuesPlaceholder": "Additional values, one per line",
+    "selectionsRange": "Selections: {{min}}–{{max}}",
+    "choose": "Choose…",
+    "continue": "Continue",
+    "true": "true",
+    "false": "false",
+    "dismiss": "Dismiss",
+    "submit": "Submit"
   },
   "mcpElicitation": {
     "asks": "{{server}} asks for your input",
