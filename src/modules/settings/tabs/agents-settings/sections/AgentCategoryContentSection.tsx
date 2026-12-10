@@ -3,7 +3,7 @@ import { ProviderSkills } from '@/modules/skills';
 import DefaultPermissionModeContent from '@/modules/settings/tabs/agents-settings/sections/content/DefaultPermissionModeContent';
 import AccountContent from '@/modules/settings/tabs/agents-settings/sections/content/AccountContent';
 import PermissionsContent from '@/modules/settings/tabs/agents-settings/sections/content/PermissionsContent';
-import { OpenCodePermissionsContent } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodePermissionsContent';
+import { OpenCodePermissionsEditor } from '@/shared/ui';
 import PiPermissionsContent from '@/modules/settings/tabs/agents-settings/sections/content/PiPermissionsContent';
 
 type AgentCategoryContentSectionProps = {
@@ -90,7 +90,7 @@ export default function AgentCategoryContentSection({
       {selectedCategory === 'permissions' && selectedAgent === 'opencode' && (
         <div className="space-y-6">
           <DefaultPermissionModeContent provider="opencode" />
-          <OpenCodePermissionsContent projects={projects} />
+          <OpenCodePermissionsEditor projects={projects} />
         </div>
       )}
 

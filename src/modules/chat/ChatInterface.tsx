@@ -1,10 +1,8 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
-import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
-import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
@@ -27,7 +25,7 @@ import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHan
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { useEscapeToAbortSession } from '@/modules/chat/hooks/useEscapeToAbortSession';
-import { mergeHostTimelineEvents } from '@/modules/chat/utils/hostTimelineMerge';
+import { useChatHostExecution, useChatHostIntegration } from '@/modules/chat/hooks/useChatHostIntegration';
 import {
   useProcessingSessions,
   useSessionProtectionActions,
@@ -85,9 +83,7 @@ function ChatInterface({
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
   const { t } = useTranslation('chat');
-  const hostExtension = useContext(ChatHostExtensionContext);
-  const workspaceHost = useWorkspaceHost();
-  const hostExecution = hostExtension?.execution ?? workspaceHost.execution;
+  const hostExecution = useChatHostExecution();
   const processingSessions = useProcessingSessions();
   const {
     markSessionProcessing: onSessionProcessing,
@@ -513,58 +509,18 @@ function ChatInterface({
       defaultValue: PROVIDER_DISPLAY_NAMES[provider as LLMProvider] ?? provider,
     });
 
-  const quoteIntoComposer = useCallback((transform: (current: string) => string) => {
-    setInput(transform);
-    textareaRef.current?.focus();
-  }, [setInput, textareaRef]);
-  const pendingComposerTransform = hostExtension?.pendingComposerTransform;
-  const onComposerTransformApplied = hostExtension?.onComposerTransformApplied;
-  useEffect(() => {
-    if (!pendingComposerTransform) return;
-    quoteIntoComposer(pendingComposerTransform.apply);
-    onComposerTransformApplied?.(pendingComposerTransform.id);
-  }, [onComposerTransformApplied, pendingComposerTransform, quoteIntoComposer]);
-  const hostRenderTimelineEvent = hostExtension?.renderTimelineEvent;
-  const renderHostTimelineEvent = useCallback((message: ChatMessage) => (
-    hostRenderTimelineEvent ? hostRenderTimelineEvent(message, { onFileOpen, quoteIntoComposer }) : null
-  ), [hostRenderTimelineEvent, onFileOpen, quoteIntoComposer]);
-  const hostTimelineEvents = hostExtension?.timelineEvents;
-  const activeTimelineAnchorId = hostExtension?.activeTimelineAnchorId ?? null;
-  const hasHiddenEarlierMessages = Boolean(hasMoreMessages && !allMessagesLoaded)
-    || (chatMessages?.length ?? 0) > (visibleMessages?.length ?? 0);
-  const { timeline, needsOlderHistoryForAnchor } = useMemo(
-    () => mergeHostTimelineEvents({
-      visibleMessages: visibleMessages ?? [],
-      hostTimelineEvents,
-      hasHiddenEarlierMessages,
-      targetAnchorId: activeTimelineAnchorId,
-    }),
-    [activeTimelineAnchorId, hasHiddenEarlierMessages, hostTimelineEvents, visibleMessages],
-  );
-  // Tracks which deep-linked host event anchor has already triggered loading older history.
-  const expandedAnchorRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!activeTimelineAnchorId) {
-      expandedAnchorRef.current = null;
-      return;
-    }
-    if (
-      !needsOlderHistoryForAnchor
-      || isLoadingAllMessages
-      || isLoadingSessionMessages
-      || expandedAnchorRef.current === activeTimelineAnchorId
-    ) {
-      return;
-    }
-    expandedAnchorRef.current = activeTimelineAnchorId;
-    loadAllMessages();
-  }, [
-    activeTimelineAnchorId,
+  const { timeline, renderHostEvent } = useChatHostIntegration({
+    visibleMessages,
+    chatMessages,
+    hasMoreMessages,
+    allMessagesLoaded,
     isLoadingAllMessages,
     isLoadingSessionMessages,
     loadAllMessages,
-    needsOlderHistoryForAnchor,
-  ]);
+    setInput,
+    textareaRef,
+    onFileOpen,
+  });
 
   if (!selectedProject) {
     return (
@@ -643,7 +599,7 @@ function ChatInterface({
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsMessageForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
-              renderHostEvent={hostRenderTimelineEvent ? renderHostTimelineEvent : undefined}
+              renderHostEvent={renderHostEvent}
             />
           </TranscriptSessionContext.Provider>
         </MarkdownWorkspaceContext.Provider>

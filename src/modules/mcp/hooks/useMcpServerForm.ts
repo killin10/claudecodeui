@@ -1,4 +1,5 @@
-import { type FormEvent, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { MCP_PROVIDER_NAMES, MCP_PROVIDERS } from '@/shared/constants';

@@ -47,7 +47,7 @@ const createLoadingState = (
   error: null,
 });
 
-/** Used by `OpenCodePermissionsContent` in the settings module to load native sources and save user rules with conflict detection. */
+/** Used by `OpenCodePermissionsEditor` (shared UI rendered by the chat and settings modules) to load native sources and save user rules with conflict detection. */
 export function useOpenCodePermissions(workspacePath: string) {
   // Cohesive workspace-scoped state ensures switching projects clears unsaved rules and errors immediately,
   // and post-save reload failures cannot leave a stale `editable.revision` in `'ready'`.

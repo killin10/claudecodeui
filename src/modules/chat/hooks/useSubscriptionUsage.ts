@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import { useAuth } from '@/modules/auth';
 import { api, readApiJson } from '@/shared/api';
+import { getActiveAuthUserKey, subscribeToAuthUserKey } from '@/shared/authToken';
 import { SUBSCRIPTION_PROVIDERS } from '@/shared/constants';
 import type { SubscriptionUsage, SubscriptionUsageProvider } from '@/shared/types';
 
@@ -24,8 +24,8 @@ async function load(provider: SubscriptionUsageProvider, refresh: boolean) {
  * restore the last snapshot immediately on reopen.
  */
 export function useSubscriptionUsage() {
-  const { user } = useAuth();
-  const userKey = user?.id != null ? String(user.id) : null;
+  // Active account key published via shared auth state so caches isolate accounts without importing the auth module.
+  const userKey = useSyncExternalStore(subscribeToAuthUserKey, getActiveAuthUserKey);
   // Last known quota snapshot for the active account so reopening the modal renders immediately.
   const [values, setValues] = useState<Snapshot>(() => readCachedSnapshot(userKey));
   // Per-provider fetch failure flags so one broken provider never hides the others.

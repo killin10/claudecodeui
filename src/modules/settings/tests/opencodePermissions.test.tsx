@@ -1,8 +1,8 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 
-import { OpenCodePermissionsContent } from '@/modules/settings';
-import { useOpenCodePermissions } from '@/modules/settings/hooks/useOpenCodePermissions';
+import { useOpenCodePermissions } from '@/shared/hooks/useOpenCodePermissions';
+import { OpenCodePermissionsEditor } from '@/shared/ui';
 import DefaultPermissionModeContent from '@/modules/settings/tabs/agents-settings/sections/content/DefaultPermissionModeContent';
 import AgentCategoryContentSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryContentSection';
 import type { OpenCodePermissionSettings } from '@/shared/types';
@@ -90,7 +90,7 @@ test('failed permission save restores the confirmed mode and permits retry', asy
 });
 
 test('rule edits save typed native rules and revision; a conflict keeps the draft', async () => {
-  render(<OpenCodePermissionsContent projects={[]} />);
+  render(<OpenCodePermissionsEditor projects={[]} />);
   await screen.findByText(settings.editable.path);
   fireEvent.change(screen.getByLabelText('Resource 1'), { target: { value: 'git status *' } });
   fireEvent.change(screen.getByLabelText('Effect 1'), { target: { value: 'allow' } });
@@ -104,7 +104,7 @@ test('rule edits save typed native rules and revision; a conflict keeps the draf
 });
 
 test('source directory selection reloads project rules and load errors stay visible', async () => {
-  render(<OpenCodePermissionsContent projects={[{ name: 'p1', displayName: 'Project', fullPath: '/project' }]} />);
+  render(<OpenCodePermissionsEditor projects={[{ name: 'p1', displayName: 'Project', fullPath: '/project' }]} />);
   await screen.findByText(settings.editable.path);
   mocks.load.mockRejectedValueOnce(new Error('OpenCode unavailable'));
   fireEvent.change(screen.getByLabelText('Inspect rules for'), { target: { value: '/project' } });
@@ -115,7 +115,7 @@ test('source directory selection reloads project rules and load errors stay visi
 
 
 test('saved approval edits and revocation preserve user-rule drafts, and failed changes keep the approval', async () => {
-  render(<OpenCodePermissionsContent projects={[]} />);
+  render(<OpenCodePermissionsEditor projects={[]} />);
   await screen.findByText(settings.editable.path);
   fireEvent.change(screen.getByLabelText('Resource 1'), { target: { value: 'unsaved draft' } });
   fireEvent.change(screen.getByLabelText('Resource saved_1'), { target: { value: 'git status' } });
@@ -141,7 +141,7 @@ test('post-save reload failure invalidates the stale revision and blocks resubmi
     .mockRejectedValueOnce(new Error('Reload timed out'))
     .mockResolvedValueOnce(success(updatedSettings));
 
-  render(<OpenCodePermissionsContent projects={[]} />);
+  render(<OpenCodePermissionsEditor projects={[]} />);
   await screen.findByText(settings.editable.path);
   fireEvent.change(screen.getByLabelText('Resource 1'), { target: { value: 'git status *' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save user rules' }));

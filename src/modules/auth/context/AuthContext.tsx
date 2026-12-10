@@ -4,7 +4,14 @@ import type { ReactNode } from 'react';
 
 import { IS_PLATFORM } from '@/shared/utils';
 import { api, readApiErrorMessage } from '@/shared/api';
-import { AUTH_SESSION_EXPIRED_EVENT, AUTH_TOKEN_REFRESHED_EVENT, getAuthTokenRefreshDelay, isValidRefreshedToken, storeAuthToken } from '@/shared/authToken';
+import {
+  AUTH_SESSION_EXPIRED_EVENT,
+  AUTH_TOKEN_REFRESHED_EVENT,
+  getAuthTokenRefreshDelay,
+  isValidRefreshedToken,
+  setActiveAuthUserKey,
+  storeAuthToken,
+} from '@/shared/authToken';
 import { hydrateChatDrafts, resetChatDrafts } from '@/shared/chatDrafts';
 import { hydrateUserPreferences, resetUserPreferences } from '@/shared/userSettings';
 /** The signed-in account held by AuthContext - a required `username` plus an optional id and any additional fields the auth API returns - and should be read through `useAuth()` rather than re-derived from raw auth responses. */
@@ -72,6 +79,10 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 const readStoredToken = (): string | null => localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
 
+const getAuthUserKey = (account: AuthUser | null): string | null => (
+  account ? String(account.id ?? account.username) : null
+);
+
 const persistToken = (token: string) => {
   storeAuthToken(token);
 };
@@ -103,6 +114,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setUser(null);
     setToken(null);
     clearStoredToken();
+    setActiveAuthUserKey(null);
     // Otherwise the next person to sign in on this device would start out
     // looking at the previous user's theme, language, permissions and drafts.
     resetUserPreferences();
@@ -112,7 +124,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // Preferences live in auth.db, so they can only be fetched once there is a
   // user to fetch them for. Until this resolves, every reader falls back to the
   // localStorage mirror of the last known server state.
-  const userKey = user ? String(user.id ?? user.username) : null;
+  const userKey = getAuthUserKey(user);
   useEffect(() => {
     if (!userKey) {
       return;
@@ -229,6 +241,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         return;
       }
 
+      setActiveAuthUserKey(getAuthUserKey(userPayload.user));
       setUser(userPayload.user);
       await checkOnboardingStatus();
     } catch (caughtError) {
@@ -241,7 +254,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   useEffect(() => {
     if (IS_PLATFORM) {
-      setUser({ username: 'platform-user' });
+      const platformUser = { username: 'platform-user' };
+      setActiveAuthUserKey(getAuthUserKey(platformUser));
+      setUser(platformUser);
       setNeedsSetup(false);
       void checkOnboardingStatus().finally(() => {
         setIsLoading(false);
@@ -294,6 +309,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const publishSession = useCallback(async (nextUser: AuthUser, nextToken: string) => {
     persistToken(nextToken);
     await checkOnboardingStatus();
+    setActiveAuthUserKey(getAuthUserKey(nextUser));
     setUser(nextUser);
     setToken(nextToken);
     setNeedsSetup(false);

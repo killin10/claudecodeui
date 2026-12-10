@@ -4,12 +4,10 @@ import { fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import SubscriptionUsagePanel from '@/modules/chat/modals/SubscriptionUsagePanel';
+import { setActiveAuthUserKey } from '@/shared/authToken';
 import type { SubscriptionUsage } from '@/shared/types';
 
 const subscriptionUsage = vi.hoisted(() => vi.fn());
-
-const auth = vi.hoisted(() => ({ user: { id: 0 } }));
-vi.mock('@/modules/auth', () => ({ useAuth: () => auth }));
 
 vi.mock('@/shared/api', () => ({
   api: { providers: { subscriptionUsage: subscriptionUsage } },
@@ -65,15 +63,18 @@ function deferredResponse() {
 
 describe('SubscriptionUsagePanel', () => {
   let nextUserId = 1;
+  let currentUserKey = '';
 
   beforeEach(() => {
     vi.spyOn(Date, 'now').mockReturnValue(NOW);
-    auth.user = { id: nextUserId++ };
+    currentUserKey = String(nextUserId++);
+    setActiveAuthUserKey(currentUserKey);
     subscriptionUsage.mockReset();
     subscriptionUsage.mockImplementation(async provider => jsonResponse({ success: true, data: subscriptions.find(entry => entry.provider === provider) }));
   });
 
   afterEach(() => {
+    setActiveAuthUserKey(null);
     vi.restoreAllMocks();
   });
 
@@ -117,12 +118,18 @@ describe('SubscriptionUsagePanel', () => {
     await first.findByText('chat:subscriptionUsage.loadFailed');
     assert.equal((first.getByRole('button') as HTMLButtonElement).disabled, false);
     first.unmount();
-    // Simulate AuthContext returning a fresh user object with the same account id.
-    auth.user = { id: auth.user.id };
+    // Re-publishing the same account key (as when AuthContext refreshes user state) keeps the cached snapshot.
+    setActiveAuthUserKey(currentUserKey);
     subscriptionUsage.mockImplementation(() => new Promise(() => {}));
     const reopened = render(<SubscriptionUsagePanel />);
     reopened.getByText('Google AI Pro');
     reopened.getByText('92%');
+    reopened.unmount();
+
+    // Switching to another account invalidates the previous user's cached snapshot.
+    setActiveAuthUserKey(String(nextUserId++));
+    const otherUser = render(<SubscriptionUsagePanel />);
+    assert.equal(otherUser.queryByText('Google AI Pro'), null);
   });
 
   it('reports a failed request instead of loading forever', async () => {

@@ -1,4 +1,5 @@
-import { clsx, type ClassValue } from 'clsx';
+import { clsx } from 'clsx';
+import type { ClassValue } from 'clsx';
 import type { i18n as I18n } from 'i18next';
 import { twMerge } from 'tailwind-merge';
 

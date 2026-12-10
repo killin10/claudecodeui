@@ -1,7 +1,9 @@
 import { memo, useCallback } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
+
 import { SchedulesPage } from '@/modules/schedules';
-import { AssistantPage, type useAssistantSession } from '@/modules/personal-agent';
+import { AssistantPage } from '@/modules/personal-agent';
+import type { useAssistantSession } from '@/modules/personal-agent';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import { useWorkspaceRouteMode } from '@/modules/project-workspace/hooks/useWorkspaceRouteMode';

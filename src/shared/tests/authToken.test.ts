@@ -5,10 +5,14 @@ import { test } from 'vitest';
 import {
   AUTH_SESSION_EXPIRED_EVENT,
   AUTH_TOKEN_REFRESHED_EVENT,
+  expireAuthSession,
+  getActiveAuthUserKey,
   getAuthTokenRefreshDelay,
   getStoredAuthToken,
   isAuthTokenExpired,
+  setActiveAuthUserKey,
   storeAuthToken,
+  subscribeToAuthUserKey,
   TOKEN_EXPIRY_SKEW_MS,
 } from '@/shared/authToken';
 
@@ -131,4 +135,28 @@ test('getAuthTokenRefreshDelay: an unreadable token schedules nothing', () => {
   // null means "no refresh timer", which is distinct from 0 ("refresh now").
   assert.equal(getAuthTokenRefreshDelay('not-a-jwt'), null);
   assert.equal(getAuthTokenRefreshDelay(null), null);
+});
+
+test('activeAuthUserKey: notifies subscribers on change, ignores duplicate values, and clears on session expiry', () => {
+  setActiveAuthUserKey(null);
+  let notifications = 0;
+  const unsubscribe = subscribeToAuthUserKey(() => {
+    notifications += 1;
+  });
+
+  setActiveAuthUserKey('user-1');
+  assert.equal(getActiveAuthUserKey(), 'user-1');
+  assert.equal(notifications, 1);
+
+  setActiveAuthUserKey('user-1');
+  assert.equal(notifications, 1);
+
+  expireAuthSession();
+  assert.equal(getActiveAuthUserKey(), null);
+  assert.equal(notifications, 2);
+
+  unsubscribe();
+  setActiveAuthUserKey('user-2');
+  assert.equal(notifications, 2);
+  setActiveAuthUserKey(null);
 });

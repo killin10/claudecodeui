@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { OpenCodePermissionsContent } from '@/modules/settings';
-import { Button, Dialog, DialogContent, DialogTitle } from '@/shared/ui';
+import { Button, Dialog, DialogContent, DialogTitle, OpenCodePermissionsEditor } from '@/shared/ui';
 import type { ToolResult } from '@/shared/types';
 
 /** MessageComponent offers the native permission editor only for a structured OpenCode denial. */
@@ -23,7 +22,7 @@ export function OpenCodePermissionRecovery({ result, workspacePath }: { result: 
         <DialogTitle>{t('permissions.reviewNative', 'Review OpenCode permissions')}</DialogTitle>
         <p className="break-all text-sm">{workspacePath}</p>
         <p className="text-sm text-muted-foreground">{t('permissions.reviewNativeHint', 'Review the matching rules before changing access. User rules apply across projects; agent and session rules can still deny access. Saving does not retry the failed tool.')}</p>
-        {open && <OpenCodePermissionsContent projects={[]} fixedWorkspacePath={workspacePath} />}
+        {open && <OpenCodePermissionsEditor projects={[]} fixedWorkspacePath={workspacePath} />}
         <Button variant="outline" onClick={() => setOpen(false)}>{t('permissions.closeNative', 'Close')}</Button>
       </DialogContent>
     </Dialog>

@@ -1,10 +1,15 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useOpenCodePermissions } from '@/modules/settings/hooks/useOpenCodePermissions';
-import { OpenCodeSavedApproval } from '@/modules/settings/tabs/agents-settings/sections/content/OpenCodeSavedApproval';
-import type { AgentSettingsProject, OpenCodePermissionRule, OpenCodePermissionSettings } from '@/shared/types';
-import { Button, Input } from '@/shared/ui';
+import { useOpenCodePermissions } from '@/shared/hooks/useOpenCodePermissions';
+import type {
+  AgentSettingsProject,
+  OpenCodePermissionRule,
+  OpenCodePermissionSettings,
+  OpenCodeSavedPermission,
+} from '@/shared/types';
+import { Button } from '@/shared/ui/Button';
+import { Input } from '@/shared/ui/Input';
 
 function RuleList({ rules }: { rules: OpenCodePermissionRule[] }) {
   return <ul className="space-y-1 text-xs">
@@ -86,8 +91,33 @@ function RuleSources({ settings }: { settings: OpenCodePermissionSettings }) {
   </>;
 }
 
-/** Used by `AgentCategoryContentSection` (settings) and `OpenCodePermissionRecovery` (chat) to edit native OpenCode permission rules and saved approvals. */
-export function OpenCodePermissionsContent({ projects, fixedWorkspacePath }: { projects: AgentSettingsProject[]; fixedWorkspacePath?: string }) {
+function SavedApproval({ approval, busy, onChange }: {
+  approval: OpenCodeSavedPermission;
+  busy: boolean;
+  onChange(approval: OpenCodeSavedPermission, rule: Pick<OpenCodeSavedPermission, 'action' | 'resource'> | null): Promise<void>;
+}) {
+  const { t } = useTranslation('settings');
+  // Preserve the edited rule on native validation or transport failures.
+  const [draft, setDraft] = useState({ action: approval.action, resource: approval.resource });
+  return <div className="space-y-2 rounded border p-3">
+    <p className="break-all font-mono text-xs">{approval.action} · {approval.resource} → allow</p>
+    <Input aria-label={`${t('opencodePermissions.action')} ${approval.id}`} disabled={busy}
+      value={draft.action} onChange={(event) => setDraft({ ...draft, action: event.target.value })} />
+    <Input aria-label={`${t('opencodePermissions.resource')} ${approval.id}`} disabled={busy}
+      value={draft.resource} onChange={(event) => setDraft({ ...draft, resource: event.target.value })} />
+    <div className="flex gap-2">
+      <Button disabled={busy || !draft.action.trim() || !draft.resource.trim()} onClick={() => void onChange(approval, draft)}>
+        {t('opencodePermissions.updateSaved', 'Update approval')}
+      </Button>
+      <Button variant="outline" disabled={busy} onClick={() => void onChange(approval, null)}>
+        {t('opencodePermissions.revoke', 'Revoke approval')}
+      </Button>
+    </div>
+  </div>;
+}
+
+/** Used by the chat (`OpenCodePermissionRecovery`) and settings (`AgentCategoryContentSection`) modules to edit native OpenCode permission rules and saved approvals. */
+export function OpenCodePermissionsEditor({ projects, fixedWorkspacePath }: { projects: AgentSettingsProject[]; fixedWorkspacePath?: string }) {
   const { t } = useTranslation('settings');
   // User-selected directory when rendered in global Settings; overridden whenever `fixedWorkspacePath` is supplied.
   const [selectedWorkspacePath, setSelectedWorkspacePath] = useState('');
@@ -114,7 +144,7 @@ export function OpenCodePermissionsContent({ projects, fixedWorkspacePath }: { p
       <RuleSources settings={settings} />
       <section className="space-y-2">
         <h4 className="text-sm font-medium">{t('opencodePermissions.saved')}</h4>
-        {settings.saved.map((approval) => <OpenCodeSavedApproval
+        {settings.saved.map((approval) => <SavedApproval
           key={`${approval.id}:${approval.action}:${approval.resource}`} approval={approval} busy={busy} onChange={changeSaved}
         />)}
         {!settings.saved.length && <p className="text-sm text-muted-foreground">{t('opencodePermissions.noSaved')}</p>}

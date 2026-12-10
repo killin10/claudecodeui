@@ -41,6 +41,7 @@ function readCollapsed(): string[] {
   }
 }
 
+/** Rendered by `ProviderSelectionEmptyState` in the chat module to display collapsible provider model groups. */
 export default function ModelGroupList({
   groups,
   provider,

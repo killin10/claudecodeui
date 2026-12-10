@@ -39,6 +39,7 @@ type LazyMessageRowProps = {
   children: ReactNode;
 };
 
+/** Rendered by `ChatMessagesPane` in the chat module to mount transcript rows only while near the viewport. */
 export default function LazyMessageRow({
   lazyRows,
   timestamp,

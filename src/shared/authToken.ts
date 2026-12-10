@@ -10,6 +10,38 @@
 export const AUTH_TOKEN_REFRESHED_EVENT = 'auth-token-refreshed';
 export const AUTH_SESSION_EXPIRED_EVENT = 'auth-session-expired';
 
+// Active authenticated account identifier published by AuthContext so shared
+// and feature-module caches can scope or invalidate per-account data without
+// importing `@/modules/auth`.
+let activeAuthUserKey: string | null = null;
+const authUserListeners = new Set<() => void>();
+
+const notifyAuthUserListeners = (): void => {
+  for (const listener of authUserListeners) {
+    listener();
+  }
+};
+
+/** Reads the currently authenticated account key, or `null` when signed out. */
+export const getActiveAuthUserKey = (): string | null => activeAuthUserKey;
+
+/** Publishes the active account key (or `null` on sign-out) and notifies subscribers when it changes. */
+export const setActiveAuthUserKey = (userKey: string | null): void => {
+  if (activeAuthUserKey === userKey) {
+    return;
+  }
+  activeAuthUserKey = userKey;
+  notifyAuthUserListeners();
+};
+
+/** Subscribes to active account key changes (login, logout, account switch); returns an unsubscribe function. */
+export const subscribeToAuthUserKey = (listener: () => void): () => void => {
+  authUserListeners.add(listener);
+  return () => {
+    authUserListeners.delete(listener);
+  };
+};
+
 // Only accept a refreshed token that has this app's issued JWT shape
 // (three base64url segments). An attacker-injected/malformed header value
 // must never overwrite the stored auth token.
@@ -73,6 +105,7 @@ export const getAuthTokenRefreshDelay = (token: unknown): number | null => {
 
 export const expireAuthSession = (): void => {
   localStorage.removeItem('auth-token');
+  setActiveAuthUserKey(null);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(AUTH_SESSION_EXPIRED_EVENT));
   }
