@@ -13,10 +13,13 @@ import { createCommandsRouter } from '../commands.routes.js';
  * session wins, otherwise the client's requested model, otherwise the catalog
  * default.
  */
-function createModelsService(sessionModels: Record<string, string> = {}) {
+function createModelsService(
+  sessionModels: Record<string, string> = {},
+  customOptions?: Array<Record<string, unknown>>,
+) {
   return {
     getProviderModels: async (_provider: string, directory?: string) => ({
-      OPTIONS: [{ value: directory ? `${directory}/model` : 'default', label: 'Default' }],
+      OPTIONS: customOptions ?? [{ value: directory ? `${directory}/model` : 'default', label: 'Default' }],
       DEFAULT: directory ? `${directory}/model` : 'default',
     }),
     getCurrentActiveModel: async () => ({ model: 'default' }),
@@ -42,6 +45,7 @@ async function executeCommand(
   commandName: string,
   context: Record<string, unknown>,
   sessionModels: Record<string, string> = {},
+  customOptions?: Array<Record<string, unknown>>,
 ): Promise<Record<string, unknown>> {
   const router = createCommandsRouter({
     fileSystem: {
@@ -50,7 +54,7 @@ async function executeCommand(
     } as unknown as typeof import('node:fs/promises'),
     homeDirectory: () => '/home/test',
     appRoot: '/app',
-    models: createModelsService(sessionModels) as never,
+    models: createModelsService(sessionModels, customOptions) as never,
     runtime: {
       uptime: () => 0,
       memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }),
@@ -122,4 +126,20 @@ test('cost and status commands report the same resolved model as /models', async
 
   assert.equal((cost.data as { model: string }).model, 'haiku');
   assert.equal((status.data as { model: string }).model, 'haiku');
+});
+
+test('models command preserves presetFor on availableOptions when present', async () => {
+  const result = await executeCommand(
+    '/models',
+    { provider: 'antigravity' },
+    {},
+    [
+      { value: 'neon', label: 'Neon', description: 'Family' },
+      { value: 'neon-low', label: 'Neon (Low)', presetFor: 'neon' },
+    ],
+  );
+  const data = result.data as { availableOptions: Array<{ value: string; presetFor?: string }> };
+  assert.equal(data.availableOptions[0]?.presetFor, undefined);
+  assert.equal('presetFor' in data.availableOptions[0], false);
+  assert.equal(data.availableOptions[1]?.presetFor, 'neon');
 });

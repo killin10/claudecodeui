@@ -45,6 +45,7 @@ import cloudCliExtension from '../list/pi/pi-extension.js';
 import { askPiSideQuestion, piFork, resolvePiEditAnchor, rewindPiSession } from '../list/pi/pi-fork.provider.js';
 import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL, piModels } from '../list/pi/pi-models.provider.js';
+import { piProvider } from '../list/pi/pi.provider.js';
 import { buildPiPermissionRule, isHighRiskPiBashCommand, isPiToolCallApproved, piApprovalStore } from '../list/pi/pi-permissions.js';
 import { buildPiRpcArgs, parsePiCompactCommand, piRuntime } from '../list/pi/pi-runtime.js';
 import {
@@ -2691,4 +2692,77 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
   assert.equal(await toolCallHandler?.({ toolName: 'mcp__github__list_issues', input: {} }, denyUi), undefined);
   assert.equal(await toolCallHandler?.({ toolName: 'codemode', input: {} }, denyUi), undefined);
   assert.equal(autoPrompts, 0);
+});
+
+test('Pi effort reset on resumed sessions, multi-provider OAuth cache, and unauthenticated error message', async (t) => {
+  // 1. Resuming a Pi session with effort === 'default' and no defaultThinkingLevel resets to 'medium'.
+  assert.deepEqual(formatPiEffortArgs('default', null, { isResuming: true }), ['--thinking', 'medium']);
+  assert.deepEqual(formatPiEffortArgs('default', 'low', { isResuming: true }), ['--thinking', 'low']);
+  assert.deepEqual(formatPiEffortArgs('default', null, { isResuming: false }), []);
+  assert.deepEqual(formatPiEffortArgs(undefined, null, { isResuming: true }), []);
+
+  // 2. Per-provider OAuth cache avoids thrashing across multiple OAuth entries in auth.json,
+  //    and piProvider.auth.getStatus() populates a clear error when installed but unauthenticated.
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-oauth-cache-'));
+  const binDir = path.join(root, 'bin');
+  const agentDir = path.join(root, 'pi-agent');
+  const callsFile = path.join(root, 'auth-checks.log');
+  await mkdir(binDir, { recursive: true });
+  await mkdir(agentDir, { recursive: true });
+
+  const fakePi = path.join(binDir, 'pi');
+  await writeFile(
+    fakePi,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "pi 1.8.0"
+  exit 0
+fi
+if [ "$1" = "auth" ] && [ "$2" = "check" ]; then
+  echo "$4" >> "${callsFile}"
+  echo '{"status":"not_ready"}'
+  exit 0
+fi
+exit 0
+`,
+    'utf8',
+  );
+  await chmod(fakePi, 0o755);
+
+  const prevAgent = process.env.PI_CODING_AGENT_DIR;
+  const prevPath = process.env.PATH;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.PATH = `${binDir}${path.delimiter}${prevPath || ''}`;
+  t.after(async () => {
+    if (prevAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prevAgent;
+    process.env.PATH = prevPath;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // 2a. Missing credentials when installed -> authenticated: false with clear error message.
+  const missingStatus = await piProvider.auth.getStatus();
+  assert.equal(missingStatus.installed, true);
+  assert.equal(missingStatus.authenticated, false);
+  assert.match(missingStatus.error ?? '', /pi auth login|API key/i);
+
+  // 2b. Two unready OAuth entries: first call probes each once, second call hits per-provider cache for both.
+  await writeFile(path.join(agentDir, 'auth.json'), JSON.stringify({
+    openai: { type: 'oauth', access: 'expired-1' },
+    google: { type: 'oauth', access: 'expired-2' },
+  }));
+  const firstCheck = await readPiAuthStatus(agentDir, { env: {} });
+  assert.deepEqual(firstCheck, { authenticated: false, method: 'oauth' });
+  const secondCheck = await readPiAuthStatus(agentDir, { env: {} });
+  assert.deepEqual(secondCheck, { authenticated: false, method: 'oauth' });
+
+  const recordedChecks = (await readFile(callsFile, 'utf8')).trim().split('\n').filter(Boolean);
+  assert.deepEqual(recordedChecks, ['openai', 'google']);
+
+  // 2c. piProvider.auth.getStatus() with unready OAuth reports clear OAuth error message.
+  const oauthStatus = await piProvider.auth.getStatus();
+  assert.equal(oauthStatus.installed, true);
+  assert.equal(oauthStatus.authenticated, false);
+  assert.equal(oauthStatus.method, 'oauth');
+  assert.match(oauthStatus.error ?? '', /OAuth.*pi auth login/i);
 });

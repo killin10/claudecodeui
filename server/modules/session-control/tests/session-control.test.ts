@@ -709,3 +709,38 @@ test('queued() uses session_submissions_queue without temp sort and history prun
   assert.equal(sessionControlDb.get(oldSettled.submissionId, userId), null);
   assert.ok(sessionControlDb.get(newSettled.submissionId, userId));
 });
+
+test('submission results ignore Pi compaction summary rows', async (t) => {
+  const { create, userId } = await fixture(t);
+  const session = await create();
+  const dispatcher = createSubmissionDispatcher(fakeRuntime({
+    run: async (provider, _content, options, writer) => {
+      const sessionId = String(options.sessionId);
+      writer.send(createNormalizedMessage({
+        provider,
+        sessionId,
+        id: 'compact-1:summary',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Internal compaction summary',
+        isCompactSummary: true,
+      }));
+      writer.send(createNormalizedMessage({
+        provider,
+        sessionId,
+        id: 'assistant-1',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Real assistant reply',
+      }));
+      writer.send(createCompleteMessage({ provider, sessionId, exitCode: 0 }));
+    },
+  }));
+
+  const receipt = await sessionControlService.send(userId, session.sessionId, { message: 'hello' });
+  await dispatcher.poll();
+  await eventually(() => sessionControlDb.get(receipt.submissionId, userId)?.state === 'succeeded');
+  const settled = sessionControlService.submission(userId, session.sessionId, receipt.submissionId);
+  assert.equal(settled.result.length, 1);
+  assert.equal(settled.result[0]?.content, 'Real assistant reply');
+});

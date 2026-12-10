@@ -82,7 +82,7 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
     if (!event || typeof event.kind !== 'string' || terminal) {
       return;
     }
-    if (recordResult && event.kind === 'text' && event.role === 'assistant' && !event.parentToolUseId) {
+    if (recordResult && event.kind === 'text' && event.role === 'assistant' && !event.parentToolUseId && !event.isCompactSummary) {
       recordText(event);
     }
     if (event.kind === 'error') {

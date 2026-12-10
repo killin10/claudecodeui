@@ -11,7 +11,7 @@ import { getDatabasePath } from '@/modules/database/index.js';
 const execFileAsync = promisify(execFile);
 
 const AUTH_CHECK_CACHE_TTL_MS = 60_000;
-let cachedOauthCheck: { key: string; expiresAt: number; ready: boolean } | null = null;
+const cachedOauthChecks = new Map<string, { key: string; expiresAt: number; ready: boolean }>();
 
 /** CLI flags that fully isolate ephemeral Pi RPC runs (catalog probe, headless draft, side questions). Used by `list/pi/*`. */
 export const PI_ISOLATED_FLAGS = [
@@ -192,9 +192,10 @@ function hasPiEnvApiKey(env: NodeJS.ProcessEnv): boolean {
 async function verifyPiOauthCredential(provider: string, authFilePath: string): Promise<boolean | null> {
   try {
     const info = await stat(authFilePath);
-    const cacheKey = `${provider}:${info.size}:${info.mtimeMs}`;
-    if (cachedOauthCheck && cachedOauthCheck.key === cacheKey && cachedOauthCheck.expiresAt > Date.now()) {
-      return cachedOauthCheck.ready;
+    const cacheKey = `${authFilePath}:${info.size}:${info.mtimeMs}`;
+    const cached = cachedOauthChecks.get(provider);
+    if (cached && cached.key === cacheKey && cached.expiresAt > Date.now()) {
+      return cached.ready;
     }
     const { stdout } = await execFileAsync(
       'pi',
@@ -203,7 +204,7 @@ async function verifyPiOauthCredential(provider: string, authFilePath: string): 
     );
     const parsed = JSON.parse(stdout) as { status?: unknown };
     const ready = parsed.status === 'ready';
-    cachedOauthCheck = { key: cacheKey, expiresAt: Date.now() + AUTH_CHECK_CACHE_TTL_MS, ready };
+    cachedOauthChecks.set(provider, { key: cacheKey, expiresAt: Date.now() + AUTH_CHECK_CACHE_TTL_MS, ready });
     return ready;
   } catch (error) {
     // `pi auth check` exits 1/2 with JSON on stdout for `not_ready`/`invalid`.

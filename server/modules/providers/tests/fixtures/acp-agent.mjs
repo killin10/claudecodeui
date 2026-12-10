@@ -23,7 +23,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'initialize':
       send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true },
         mcpCapabilities: { http: mode !== 'assistant-no-http' }, sessionCapabilities: mode === 'assistant-resume' ? { resume: {} } : {},
-        loadSession: mode === 'load' || mode === 'assistant-load' } } });
+        loadSession: mode === 'load' || mode === 'assistant-load' || mode.startsWith('load-effort') } } });
       break;
     case 'session/new':
       send({ id, result: { sessionId, configOptions: [{ id: 'model', name: 'Model', type: 'select',
@@ -33,10 +33,73 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'session/load':
       if (params.sessionId !== sessionId) throw new Error('Incorrect resume id');
       chunk('old history');
-      send({ id, result: {} });
+      if (mode === 'load-effort') {
+        send({
+          id,
+          result: {
+            configOptions: [
+              { id: 'model', name: 'Model', type: 'select', currentValue: 'fixture-default', options: [{ value: 'fixture-default', name: 'Default' }] },
+              {
+                id: 'thought_level',
+                name: 'Thought level',
+                type: 'select',
+                currentValue: 'high',
+                options: [
+                  { value: 'low', name: 'Low' },
+                  { value: 'medium', name: 'Medium' },
+                  { value: 'high', name: 'High' },
+                ],
+              },
+            ],
+          },
+        });
+      } else if (mode === 'load-effort-binary') {
+        send({
+          id,
+          result: {
+            configOptions: [
+              { id: 'model', name: 'Model', type: 'select', currentValue: 'neon-low', options: [{ value: 'neon-low', name: 'Neon (Low)' }] },
+              {
+                id: 'thought_level',
+                name: 'Thought level',
+                type: 'select',
+                currentValue: 'high',
+                options: [
+                  { value: 'low', name: 'Low' },
+                  { value: 'high', name: 'High' },
+                ],
+              },
+            ],
+          },
+        });
+      } else {
+        send({ id, result: {} });
+      }
+      break;
+    case 'session/set_config_option':
+      appendFileSync('config-updates', `${params.configId}=${params.value}\n`);
+      send({
+        id,
+        result: {
+          configOptions: [
+            { id: 'model', name: 'Model', type: 'select', currentValue: 'fixture-default', options: [{ value: 'fixture-default', name: 'Default' }] },
+            {
+              id: params.configId,
+              name: 'Thought level',
+              type: 'select',
+              currentValue: params.value,
+              options: [
+                { value: 'low', name: 'Low' },
+                { value: 'medium', name: 'Medium' },
+                { value: 'high', name: 'High' },
+              ],
+            },
+          ],
+        },
+      });
       break;
     case 'session/set_model':
-      if (params.modelId !== 'model-high') throw new Error('Incorrect model');
+      if (!['model-high', 'neon-low'].includes(params.modelId)) throw new Error('Incorrect model');
       send({ id, result: {} });
       break;
     case 'session/set_mode':
@@ -56,7 +119,12 @@ for await (const line of createInterface({ input: process.stdin })) {
           || Buffer.from(image.data, 'base64').toString() !== 'image fixture') throw new Error('Invalid attachment blocks');
       }
       promptId = id;
-      update({ sessionUpdate: 'usage_update', used: 321, size: 2048 });
+      update({
+        sessionUpdate: 'usage_update',
+        used: 321,
+        size: 2048,
+        ...(mode === 'usage-cost' ? { cost: { amount: 0.42, currency: 'USD' } } : {}),
+      });
       chunk('Hello');
       chunk(' world');
       update({ sessionUpdate: 'tool_call', toolCallId: 'edit', title: 'Edit note', kind: 'edit', status: 'pending' });

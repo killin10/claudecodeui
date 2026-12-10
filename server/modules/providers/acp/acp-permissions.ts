@@ -2,8 +2,12 @@ import { randomUUID } from 'node:crypto';
 
 import type { RequestPermissionRequest, RequestPermissionResponse } from '@agentclientprotocol/sdk';
 
-import type { LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeWriter } from '@/shared/types.js';
+import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifications/index.js';
+import type { AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
+
+const buildNotificationEvent = createNotificationEvent as (input: AnyRecord) => unknown;
+const sendUserNotification = notifyUserIfEnabled as (input: AnyRecord) => void;
 
 const NON_MCP_TOOL_KINDS = new Set(['execute', 'edit', 'delete', 'move', 'write']);
 const ASSISTANT_MCP_PREFIX = /^(?:mcp[_-]+)?cloudcli_assistant[.:/_-]+/i;
@@ -64,8 +68,9 @@ export class AcpPermissions {
     }
     const requestId = randomUUID();
     const base = { provider: this.provider, sessionId: this.sessionId, requestId };
+    const toolName = `ACP: ${request.toolCall.title ?? request.toolCall.kind ?? 'Tool'}`;
     const message = createNormalizedMessage({ ...base, kind: 'permission_request',
-      toolName: `ACP: ${request.toolCall.title ?? request.toolCall.kind ?? 'Tool'}`, input: request.toolCall.rawInput ?? request.toolCall,
+      toolName, input: request.toolCall.rawInput ?? request.toolCall,
       context: { approvalPersistence: 'none', waitForResolution: true,
         allowOnceAvailable: request.options.some(option => option.kind === 'allow_once') } });
     return new Promise(resolve => {
@@ -82,6 +87,23 @@ export class AcpPermissions {
       if (signal.aborted) return cancel();
       signal.addEventListener('abort', cancel, { once: true });
       this.writer.send(message);
+      try {
+        sendUserNotification({
+          userId: this.writer.userId ?? null,
+          event: buildNotificationEvent({
+            provider: this.provider,
+            sessionId: this.sessionId,
+            kind: 'action_required',
+            code: 'permission.required',
+            severity: 'warning',
+            requiresUserAction: true,
+            meta: { toolName },
+            dedupeKey: `${this.provider}:permission:${requestId}`,
+          }),
+        });
+      } catch {
+        // Best-effort notification delivery must never block or fail a permission prompt.
+      }
     });
   }
 }

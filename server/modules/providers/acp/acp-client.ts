@@ -15,7 +15,60 @@ type AcpConfigureOptions = {
   mapMode?: (mode: string) => string;
   effort?: string;
   effortConfigId?: string;
+  defaultEffort?: string;
 };
+
+type SelectConfigOption = Extract<SessionConfigOption, { type: 'select' }>;
+
+function flattenSelectOptionValues(option: SelectConfigOption): Array<{ value: string; meta?: Record<string, unknown> | null }> {
+  const entries: Array<{ value: string; meta?: Record<string, unknown> | null }> = [];
+  for (const item of option.options) {
+    if ('options' in item && Array.isArray(item.options)) {
+      for (const nested of item.options) {
+        if (typeof nested.value === 'string') {
+          entries.push({ value: nested.value, meta: nested._meta });
+        }
+      }
+    } else if ('value' in item && typeof item.value === 'string') {
+      entries.push({ value: item.value, meta: item._meta });
+    }
+  }
+  return entries;
+}
+
+function resolveDefaultEffortValue(effortOption: SelectConfigOption, explicitDefault?: string): string | undefined {
+  const choices = flattenSelectOptionValues(effortOption);
+  const supported = new Set(choices.map((entry) => entry.value));
+  const isSupported = (value: string | undefined): value is string =>
+    Boolean(value && (supported.size === 0 || supported.has(value)));
+
+  const normalizedExplicit = explicitDefault?.trim();
+  if (normalizedExplicit && normalizedExplicit !== 'default' && isSupported(normalizedExplicit)) {
+    return normalizedExplicit;
+  }
+
+  const metaDefault = typeof effortOption._meta?.defaultValue === 'string'
+    ? effortOption._meta.defaultValue.trim()
+    : typeof effortOption._meta?.default === 'string'
+      ? effortOption._meta.default.trim()
+      : undefined;
+  if (isSupported(metaDefault)) {
+    return metaDefault;
+  }
+
+  const markedChoice = choices.find((entry) => entry.meta?.isDefault === true || entry.meta?.default === true);
+  if (markedChoice) {
+    return markedChoice.value;
+  }
+
+  if (supported.has('default')) {
+    return 'default';
+  }
+  if (supported.has('medium')) {
+    return 'medium';
+  }
+  return undefined;
+}
 
 /** The provider runtime owns one stdio connection per turn; no command is read from chat options. */
 export class AcpClient {
@@ -24,10 +77,18 @@ export class AcpClient {
   private readonly exited: Promise<void>;
   private disposed = false;
   private openedModel?: string;
+  private openedConfigOptions?: SessionConfigOption[];
 
   private readModel(options?: SessionConfigOption[] | null) {
     const model = options?.find(option => option.id === 'model' && option.type === 'select');
     return model && 'currentValue' in model && typeof model.currentValue === 'string' ? model.currentValue : undefined;
+  }
+
+  private readSelectOption(configId: string): SelectConfigOption | undefined {
+    const match = this.openedConfigOptions?.find(
+      (option): option is SelectConfigOption => option.id === configId && option.type === 'select',
+    );
+    return match;
   }
 
   constructor(executable: string, args: string[], private readonly cwd: string, callbacks: {
@@ -73,6 +134,7 @@ export class AcpClient {
     const params: NewSessionRequest = { cwd: this.cwd, mcpServers };
     if (nativeId === null) {
       const { sessionId, configOptions } = await this.newSession(mcpServers);
+      this.openedConfigOptions = configOptions ?? undefined;
       this.openedModel = this.readModel(configOptions);
       if (typeof sessionId !== 'string' || !sessionId.trim()) throw new Error('ACP session/new returned no session id.');
       return sessionId;
@@ -81,9 +143,11 @@ export class AcpClient {
     const target = { ...params, sessionId: nativeId };
     if (capabilities?.sessionCapabilities?.resume) {
       const result = await this.connection.agent.request('session/resume', target, deadline);
+      this.openedConfigOptions = result.configOptions ?? undefined;
       this.openedModel = this.readModel(result.configOptions);
     } else if (capabilities?.loadSession === true) {
       const result = await this.connection.agent.request('session/load', target, deadline);
+      this.openedConfigOptions = result.configOptions ?? undefined;
       this.openedModel = this.readModel(result.configOptions);
     } else {
       throw new Error('This ACP agent cannot reopen the existing session.');
@@ -107,13 +171,31 @@ export class AcpClient {
       await this.connection.agent.request('session/set_model', { sessionId, modelId: options.model }, this.deadline(30_000));
       appliedModel = options.model;
     }
-    if (options.effort && options.effort !== 'default' && options.effortConfigId) {
-      const { configOptions } = await this.connection.agent.request('session/set_config_option',
-        { sessionId, configId: options.effortConfigId, value: options.effort }, this.deadline(30_000));
-      appliedModel = this.readModel(configOptions) ?? appliedModel;
-      const applied = configOptions.find(option => option.id === options.effortConfigId);
-      if (!applied || !('currentValue' in applied) || applied.currentValue !== options.effort) {
-        throw new Error(`ACP agent did not apply ${options.effortConfigId} "${options.effort}".`);
+    if (options.effort && options.effortConfigId) {
+      let targetEffort: string | undefined;
+      if (options.effort === 'default') {
+        const effortOption = this.readSelectOption(options.effortConfigId);
+        const currentEffort = effortOption && typeof effortOption.currentValue === 'string'
+          ? effortOption.currentValue
+          : undefined;
+        const resetTarget = effortOption
+          ? resolveDefaultEffortValue(effortOption, options.defaultEffort)
+          : undefined;
+        if (currentEffort !== undefined && resetTarget !== undefined && currentEffort !== resetTarget) {
+          targetEffort = resetTarget;
+        }
+      } else {
+        targetEffort = options.effort;
+      }
+      if (targetEffort) {
+        const { configOptions } = await this.connection.agent.request('session/set_config_option',
+          { sessionId, configId: options.effortConfigId, value: targetEffort }, this.deadline(30_000));
+        this.openedConfigOptions = configOptions;
+        appliedModel = this.readModel(configOptions) ?? appliedModel;
+        const applied = configOptions.find(option => option.id === options.effortConfigId);
+        if (!applied || !('currentValue' in applied) || applied.currentValue !== targetEffort) {
+          throw new Error(`ACP agent did not apply ${options.effortConfigId} "${targetEffort}".`);
+        }
       }
     }
     if (options.mode) {

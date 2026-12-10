@@ -5,17 +5,24 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import type { WebSocket } from 'ws';
+
 import {
   closeConnection,
   getConnection,
   initializeDatabase,
+  notificationPreferencesDb,
   personalAgentDb,
   sessionControlDb,
   sessionsDb,
   userDb,
 } from '@/modules/database/index.js';
+import {
+  registerDesktopNotificationClient,
+  unregisterDesktopNotificationClient,
+} from '@/modules/notifications/index.js';
 import { AcpPermissions } from '@/modules/providers/acp/acp-permissions.js';
-import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
+import { AcpRuntime, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
 import { bindAntigravityAssistantTurn } from '@/modules/providers/list/antigravity/antigravity-assistant.provider.js';
 import {
@@ -31,7 +38,12 @@ import { createSubmissionResult } from '@/modules/session-control/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
 import type { NormalizedMessage, SessionSubmission } from '@/shared/types.js';
 
-function fixture(t: TestContext, mode = '', previousId: string | null = null) {
+function fixture(
+  t: TestContext,
+  mode = '',
+  previousId: string | null = null,
+  extraRuntimeOptions: Partial<ConstructorParameters<typeof AcpRuntime>[0]> = {},
+) {
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'acp-fixture-'));
   const script = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
   const launch = (permissionMode?: string) => ({ executable: process.execPath, args: [script, mode, ...antigravityApprovalArgs(permissionMode)] });
@@ -51,6 +63,7 @@ function fixture(t: TestContext, mode = '', previousId: string | null = null) {
       mcpServers: [{ type: 'http', name: 'assistant', url: 'http://127.0.0.1', headers: [{ name: 'Authorization', value: 'Bearer fixture-turn' }] }],
       promptPrefix: [{ type: 'text', text: 'role instructions\nfresh context' }], request: 'Original user request',
     } : undefined,
+    ...extraRuntimeOptions,
   });
   const sessionId = 'app-id';
   const options = { projectPath: cwd, sessionId };
@@ -646,4 +659,151 @@ test('AcpPermissions exempts trusted cloudcli_assistant MCP tools while OpenCode
   assert.deepEqual(rejectedForms, ['form-1']);
   assert.equal(ocSent.length, 0);
   assert.equal(ocNotified.length, 0);
+});
+
+test('ACP resets native reasoning effort when effort reverts to default without sending unsupported literal default', async (t) => {
+  // 1. Resumed session at `high` with `[low, medium, high]` resets to `medium` when `effort: 'default'`.
+  const f1 = fixture(t, 'load-effort', 'native-fixture-id');
+  const done1 = f1.run({ effort: 'default' });
+  f1.runtime.permissions.resolve(await f1.permission, { sessionId: f1.sessionId, userId: 1, allow: false });
+  await done1;
+  assert.deepEqual(f1.requests(), ['initialize', 'session/load', 'session/set_config_option', 'session/prompt']);
+  assert.equal(readFileSync(path.join(f1.cwd, 'config-updates'), 'utf8').trim(), 'thought_level=medium');
+
+  // 2. Resumed session at `high` with `[low, high]` and model default `low` resets to `low`.
+  const f2 = fixture(t, 'load-effort-binary', 'native-fixture-id', {
+    resolveDefaultEffort: () => 'low',
+  });
+  const done2 = f2.run({ model: 'neon-low', effort: 'default' });
+  f2.runtime.permissions.resolve(await f2.permission, { sessionId: f2.sessionId, userId: 1, allow: false });
+  await done2;
+  assert.deepEqual(f2.requests(), ['initialize', 'session/load', 'session/set_model', 'session/set_config_option', 'session/prompt']);
+  assert.equal(readFileSync(path.join(f2.cwd, 'config-updates'), 'utf8').trim(), 'thought_level=low');
+
+  // 3. Resumed session at `high` with `[low, high]` and NO known safe default does NOT send literal `'default'`.
+  const f3 = fixture(t, 'load-effort-binary', 'native-fixture-id');
+  const done3 = f3.run({ effort: 'default' });
+  f3.runtime.permissions.resolve(await f3.permission, { sessionId: f3.sessionId, userId: 1, allow: false });
+  await done3;
+  assert.deepEqual(f3.requests(), ['initialize', 'session/load', 'session/prompt']);
+  assert.equal(existsSync(path.join(f3.cwd, 'config-updates')), false);
+});
+
+test('ACP emits desktop notifications for interactive permissions, completion, abort, and failure, but suppresses unattended/trusted prompts', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'acp-notifications-'));
+  const prevDb = process.env.DATABASE_PATH;
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  closeConnection();
+  await initializeDatabase();
+
+  const payloads: Array<{ body: string; data: { code: string; provider: string; sessionId: string | null } }> = [];
+  const fakeSocket = {
+    OPEN: 1,
+    readyState: 1,
+    send: (msg: string) => {
+      payloads.push(JSON.parse(msg).payload);
+    },
+    close: () => {},
+  } as unknown as WebSocket;
+
+  const ownerId = Number(userDb.createUser('acp-notify-user', 'hash').id);
+  notificationPreferencesDb.updatePreferences(ownerId, {
+    channels: { desktop: true },
+    events: { actionRequired: true, stop: true, error: true },
+  });
+  registerDesktopNotificationClient({ userId: ownerId, deviceId: 'acp-test-device', ws: fakeSocket });
+
+  t.after(() => {
+    unregisterDesktopNotificationClient(fakeSocket);
+    closeConnection();
+    if (prevDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = prevDb;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  // 1. Trusted MCP tool and unattended auto-reject emit NO permission.required notification.
+  const unattendedPermissions = new AcpPermissions(
+    'antigravity',
+    'acp-notify-unattended',
+    { userId: ownerId, send: () => {} },
+    { unattended: true, trustedAssistantTools: ['deliver_result'] },
+  );
+  await unattendedPermissions.ask(
+    {
+      sessionId: 'native-1',
+      toolCall: { toolCallId: 'tc-1', title: 'cloudcli_assistant:deliver_result', kind: 'other' },
+      options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+    },
+    new AbortController().signal,
+  );
+  await unattendedPermissions.ask(
+    {
+      sessionId: 'native-1',
+      toolCall: { toolCallId: 'tc-2', title: 'Run shell', kind: 'execute' },
+      options: [{ optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
+    },
+    new AbortController().signal,
+  );
+  assert.equal(payloads.length, 0);
+
+  // 2. Interactive permission + normal completion emit permission.required and run.stopped (completed), and record USD cost.
+  const f1 = fixture(t, 'usage-cost');
+  let native1: string | null = null;
+  const run1 = f1.runtime.run(
+    'Test edit',
+    { projectPath: f1.cwd, sessionId: 'acp-notify-complete' },
+    {
+      userId: ownerId,
+      setSessionId: (id: string) => { native1 = id; },
+      send: (frame: unknown) => {
+        const row = frame as NormalizedMessage;
+        if (row.kind === 'permission_request' && row.requestId) {
+          f1.runtime.permissions.resolve(row.requestId, { sessionId: 'acp-notify-complete', userId: ownerId, allow: false });
+        }
+      },
+    },
+    { resolveProviderSessionId: () => native1 },
+  );
+  await run1;
+  assert.equal(getAcpSessionCostUsd('acp-notify-complete'), 0.42);
+  assert.deepEqual(payloads.map((p) => p.data.code), ['permission.required', 'run.stopped']);
+  assert.match(payloads[1].body, /completed$/);
+
+  // 3. Abort emits run.stopped (aborted) rather than run.failed.
+  payloads.length = 0;
+  const f2 = fixture(t);
+  let native2: string | null = null;
+  let abortReady!: () => void;
+  const waitAbort = new Promise<void>((resolve) => { abortReady = resolve; });
+  const run2 = f2.runtime.run(
+    'Test abort',
+    { projectPath: f2.cwd, sessionId: 'acp-notify-abort' },
+    {
+      userId: ownerId,
+      setSessionId: (id: string) => { native2 = id; },
+      send: (frame: unknown) => {
+        if ((frame as NormalizedMessage).kind === 'permission_request') abortReady();
+      },
+    },
+    { resolveProviderSessionId: () => native2 },
+  );
+  await waitAbort;
+  assert.equal(await f2.runtime.abort('acp-notify-abort'), true);
+  await run2;
+  assert.deepEqual(payloads.map((p) => p.data.code), ['permission.required', 'run.stopped']);
+  assert.match(payloads[1].body, /aborted$/);
+
+  // 4. Unexpected peer exit emits run.failed.
+  payloads.length = 0;
+  const f3 = fixture(t, 'exit');
+  let native3: string | null = null;
+  await assert.rejects(
+    f3.runtime.run(
+      'Test failure',
+      { projectPath: f3.cwd, sessionId: 'acp-notify-fail' },
+      { userId: ownerId, setSessionId: (id: string) => { native3 = id; }, send: () => {} },
+      { resolveProviderSessionId: () => native3 },
+    ),
+  );
+  assert.ok(payloads.some((p) => p.data.code === 'run.failed'));
 });

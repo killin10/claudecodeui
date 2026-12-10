@@ -16,11 +16,17 @@ export const providerAuthService = {
 
   /**
    * Returns whether a provider runtime appears installed.
-   * Falls back to true if status lookup itself fails so callers preserve the
-   * original runtime error instead of replacing it with a status-check failure.
+   * Uses the fast CLI installation probe (`checkInstalled`) when available to avoid
+   * triggering network-backed authentication checks, and falls back to true if lookup
+   * itself fails so callers preserve the original runtime error.
    */
   async isProviderInstalled(providerName: LLMProvider): Promise<boolean> {
     try {
+      const provider = providerRegistry.resolveProvider(providerName);
+      if (typeof provider.auth.checkInstalled === 'function') {
+        const result = await provider.auth.checkInstalled();
+        return result.installed;
+      }
       const status = await this.getProviderAuthStatus(providerName);
       return status.installed;
     } catch {

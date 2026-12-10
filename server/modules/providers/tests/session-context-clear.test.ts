@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -7,6 +7,7 @@ import test from 'node:test';
 import Database from 'better-sqlite3';
 
 import { closeConnection, initializeDatabase, sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
+import { getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
@@ -283,5 +284,46 @@ test('Antigravity rotates native IDs while paging one durable transcript across 
     assert.deepEqual(page.messages.map(m => m.content), ['Context cleared', 'two']);
     assert.equal(page.hasMore, true);
     assert.equal(page.tokenUsage, null);
+  });
+});
+
+test('Antigravity fetchHistory attaches cached ACP USD cost and clears it on context clear and permanent delete', async () => {
+  await withIsolatedSessions(async (directory) => {
+    const clearId = 'agy-cost-clear';
+    const deleteId = 'agy-cost-delete';
+    await writeFile(
+      path.join(directory, 'acp-session-costs.json'),
+      JSON.stringify({ [clearId]: 0.42, [deleteId]: 1.25 }),
+      'utf8',
+    );
+    sessionsDb.createAppSession(clearId, 'antigravity', PROJECT_PATH);
+    sessionsDb.assignProviderSessionId(clearId, 'native-clear');
+    sessionExtensionsDb.saveUsage(clearId, 512, 4096);
+
+    const beforeClear = await sessionsService.fetchHistory(clearId);
+    assert.deepEqual(beforeClear.tokenUsage, { used: 512, total: 4096, cost: 0.42 });
+
+    assert.equal((await sessionsService.clearSessionContext(clearId)).cleared, true);
+    assert.equal(getAcpSessionCostUsd(clearId), undefined);
+    const afterClear = await sessionsService.fetchHistory(clearId);
+    assert.equal(afterClear.tokenUsage, null);
+
+    sessionsDb.createAppSession(deleteId, 'antigravity', PROJECT_PATH);
+    sessionsDb.assignProviderSessionId(deleteId, 'native-delete');
+    sessionExtensionsDb.saveUsage(deleteId, 100, 1000);
+    assert.equal(getAcpSessionCostUsd(deleteId), 1.25);
+
+    await sessionsService.deleteOrArchiveSessionById(deleteId, { force: true, deletedFromDisk: false });
+    assert.equal(getAcpSessionCostUsd(deleteId), undefined);
+
+    // Wait for async atomic persistence of `acp-session-costs.json` to flush before verifying disk state and teardown.
+    const costStorePath = path.join(directory, 'acp-session-costs.json');
+    let persisted: Record<string, number> = { [clearId]: 0.42, [deleteId]: 1.25 };
+    for (let i = 0; i < 50; i++) {
+      persisted = JSON.parse(await readFile(costStorePath, 'utf8')) as Record<string, number>;
+      if (!(clearId in persisted) && !(deleteId in persisted)) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(persisted, {});
   });
 });

@@ -85,6 +85,7 @@ const executeModelsCommand = async (args, context, modelsService) => {
     description: option.description,
     recordId: option.recordId,
     isCustom: option.isCustom,
+    ...(option.presetFor !== undefined ? { presetFor: option.presetFor } : {}),
   }));
 
   return {

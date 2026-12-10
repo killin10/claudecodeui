@@ -3,9 +3,9 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { sessionExtensionsDb, sessionMessagesDb } from '@/modules/database/index.js';
-import { AcpRuntime } from '@/modules/providers/acp/acp-runtime.js';
+import { AcpRuntime, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import type { IProvider } from '@/shared/interfaces.js';
-import type { ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
+import type { ProviderAuthStatus, ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
 
 import {
@@ -57,7 +57,7 @@ async function generateAntigravityDraft(model: string, prompt: string, effort?: 
   );
 }
 
-const defaultModel = { value: ANTIGRAVITY_DEFAULT_MODEL_ID, label: 'Antigravity CLI default' };
+const defaultModel: ProviderModelOption = { value: ANTIGRAVITY_DEFAULT_MODEL_ID, label: 'Antigravity CLI default' };
 
 /** Builds the model picker from agy's installed catalog while keeping concrete IDs valid for saved selections. */
 export function parseAntigravityModels(stdout: string): ProviderModelOption[] {
@@ -88,20 +88,54 @@ export function parseAntigravityModels(stdout: string): ProviderModelOption[] {
   return options;
 }
 
-async function getSupportedModels() {
-  let options: ProviderModelOption[] = [defaultModel];
+const MODELS_CACHE_TTL_MS = 60_000;
+type CachedAntigravityModels = {
+  executable: string;
+  expiresAt: number;
+  options: ProviderModelOption[];
+};
+let cachedModels: CachedAntigravityModels | null = null;
+const pendingModels = new Map<string, Promise<ProviderModelOption[]>>();
+let pendingAuthStatus: Promise<ProviderAuthStatus> | null = null;
+
+async function getSupportedModels(): Promise<{ DEFAULT: string; OPTIONS: ProviderModelOption[] }> {
   const executable = findAgy();
-  if (executable) {
-    try {
-      const lookup = run(executable, ['models'], { timeout: 15_000, windowsHide: true });
-      lookup.child.stdin?.end();
-      const { stdout } = await lookup;
-      options = parseAntigravityModels(stdout);
-    } catch {
-      // Offline or signed-out installations can still use the native default.
-    }
+  if (!executable) {
+    return { DEFAULT: defaultModel.value, OPTIONS: [defaultModel] };
   }
-  return { DEFAULT: defaultModel.value, OPTIONS: options };
+  if (cachedModels && cachedModels.executable === executable && cachedModels.expiresAt > Date.now()) {
+    return { DEFAULT: defaultModel.value, OPTIONS: [...cachedModels.options] };
+  }
+  let pending = pendingModels.get(executable);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const lookup = run(executable, ['models'], { timeout: 15_000, windowsHide: true });
+        lookup.child.stdin?.end();
+        const { stdout } = await lookup;
+        const options = parseAntigravityModels(stdout);
+        if (options.length > 1) {
+          cachedModels = {
+            executable,
+            expiresAt: Date.now() + MODELS_CACHE_TTL_MS,
+            options,
+          };
+          return options;
+        }
+        return cachedModels && cachedModels.executable === executable ? cachedModels.options : options;
+      } catch {
+        // Offline or signed-out installations fall back to the last good catalog or native default.
+        return cachedModels && cachedModels.executable === executable ? cachedModels.options : [defaultModel];
+      }
+    })().finally(() => {
+      if (pendingModels.get(executable) === pending) {
+        pendingModels.delete(executable);
+      }
+    });
+    pendingModels.set(executable, pending);
+  }
+  const options = await pending;
+  return { DEFAULT: defaultModel.value, OPTIONS: [...options] };
 }
 
 function checkInstalled() {
@@ -228,6 +262,11 @@ const runtime = new AcpRuntime({
   beforeNativeAccess: finishAntigravityTerminalHistory,
   defaultModelId: ANTIGRAVITY_DEFAULT_MODEL_ID,
   effortConfigId: ANTIGRAVITY_EFFORT_CONFIG_ID,
+  resolveDefaultEffort: async (model) => {
+    if (!model || model === ANTIGRAVITY_DEFAULT_MODEL_ID) return undefined;
+    const catalog = await getSupportedModels();
+    return catalog.OPTIONS.find((option) => option.value === model)?.effort?.default;
+  },
   mapPermissionMode: mapAntigravityPermissionMode,
 });
 
@@ -253,18 +292,25 @@ export const antigravityProvider: IProvider = {
   },
   auth: {
     checkInstalled,
-    async getStatus() {
-      const { installed, version } = checkInstalled();
-      const base = { provider: 'antigravity' as const, installed, installedVersion: version, email: null, method: null };
-      if (!installed) return { ...base, authenticated: false, error: 'agy is not installed.' };
-      try {
-        const quota = await fetchAntigravityPlanUsage();
-        if (quota.status === 'ok') return { ...base, authenticated: true };
-      } catch (error) {
-        if (error instanceof AppError && error.code === 'AGY_SIGN_IN_REQUIRED') return { ...base, authenticated: false };
-        // A failed network lookup does not establish whether the account is signed in.
-      }
-      return { ...base, authenticated: null, error: 'Could not verify the Antigravity account with agy usage.' };
+    getStatus() {
+      if (pendingAuthStatus) return pendingAuthStatus;
+      const pending = (async (): Promise<ProviderAuthStatus> => {
+        const { installed, version } = checkInstalled();
+        const base = { provider: 'antigravity' as const, installed, installedVersion: version, email: null, method: null };
+        if (!installed) return { ...base, authenticated: false, error: 'agy is not installed.' };
+        try {
+          const quota = await fetchAntigravityPlanUsage();
+          if (quota.status === 'ok') return { ...base, authenticated: true };
+        } catch (error) {
+          if (error instanceof AppError && error.code === 'AGY_SIGN_IN_REQUIRED') return { ...base, authenticated: false };
+          // A failed network lookup does not establish whether the account is signed in.
+        }
+        return { ...base, authenticated: null, error: 'Could not verify the Antigravity account with agy usage.' };
+      })().finally(() => {
+        if (pendingAuthStatus === pending) pendingAuthStatus = null;
+      });
+      pendingAuthStatus = pending;
+      return pending;
     },
   },
   models: {
@@ -288,7 +334,14 @@ export const antigravityProvider: IProvider = {
           console.warn('[Antigravity] Terminal history is pending for', id, errorMessage(error));
         }
       }
-      return sessionMessagesDb.fetchHistory(id, options);
+      const history = await sessionMessagesDb.fetchHistory(id, options);
+      if (history.tokenUsage && typeof history.tokenUsage === 'object') {
+        const cost = getAcpSessionCostUsd(id);
+        if (cost !== undefined && !('cost' in history.tokenUsage)) {
+          return { ...history, tokenUsage: { ...history.tokenUsage, cost } };
+        }
+      }
+      return history;
     },
     deleteSessionData: deleteNativeSession,
   },

@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 
 import { getDatabasePath } from '@/modules/database/index.js';
+import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import { appendFilesInputTag, normalizeAttachmentDescriptors, readBase64ImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AcpTurnBinding, AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
@@ -36,8 +37,20 @@ type AcpRuntimeOptions = {
   beforeNativeAccess?: (id: string) => void | Promise<void>;
   defaultModelId?: string;
   effortConfigId?: string;
+  resolveDefaultEffort?: (model?: string) => string | undefined | Promise<string | undefined>;
   mapPermissionMode?: (mode: string) => string;
 };
+
+const reportRunStopped = notifyRunStopped as (input: AnyRecord) => void;
+const reportRunFailed = notifyRunFailed as (input: AnyRecord) => void;
+
+function notifyBestEffort(deliver: () => void): void {
+  try {
+    deliver();
+  } catch {
+    // Best-effort notification delivery must never disrupt turn completion or cleanup.
+  }
+}
 
 const MAX_CACHED_ACP_COSTS = 500;
 const lastAcpSessionCostUsd = new Map<string, number>();
@@ -103,10 +116,20 @@ function recordAcpSessionCostUsd(sessionId: string, costUsd: number): void {
   persistAcpCostStore(storePath, Object.fromEntries(lastAcpSessionCostUsd));
 }
 
-/** Returns the latest USD cost reported via ACP `usage_update` for `sessionId`, if any. Used by `provider-token-usage.service.ts`. */
+/** Returns the latest USD cost reported via ACP `usage_update` for `sessionId`, if any. Used by `provider-token-usage.service.ts` and `antigravity.provider.ts`. */
 export function getAcpSessionCostUsd(sessionId: string): number | undefined {
   ensureAcpCostStoreLoaded();
   return lastAcpSessionCostUsd.get(sessionId);
+}
+
+/**
+ * Removes any cached USD cost for `sessionId` and persists the updated cost store
+ * when an entry was present. Used by `sessions.service.ts` on context clear and permanent delete.
+ */
+export function clearAcpSessionCostUsd(sessionId: string): void {
+  const storePath = ensureAcpCostStoreLoaded();
+  if (!lastAcpSessionCostUsd.delete(sessionId)) return;
+  persistAcpCostStore(storePath, Object.fromEntries(lastAcpSessionCostUsd));
 }
 
 const liveAcpClients = new Set<AcpClient>();
@@ -136,6 +159,7 @@ export class AcpRuntime implements IProviderRuntime {
   private readonly beforeNativeAccess?: (id: string) => void | Promise<void>;
   private readonly defaultModelId?: string;
   private readonly effortConfigId?: string;
+  private readonly resolveDefaultEffort?: AcpRuntimeOptions['resolveDefaultEffort'];
   private readonly mapPermissionMode?: (mode: string) => string;
 
   constructor(options: AcpRuntimeOptions) {
@@ -148,6 +172,7 @@ export class AcpRuntime implements IProviderRuntime {
     this.beforeNativeAccess = options.beforeNativeAccess;
     this.defaultModelId = options.defaultModelId;
     this.effortConfigId = options.effortConfigId;
+    this.resolveDefaultEffort = options.resolveDefaultEffort;
     this.mapPermissionMode = options.mapPermissionMode;
   }
 
@@ -190,6 +215,7 @@ export class AcpRuntime implements IProviderRuntime {
     this.starting.set(sessionId, startGate);
     let turn: ActiveTurn | undefined;
     let exitCode = 0;
+    let reportedStop = false;
     try {
       validateChatOptions(command, options, writer);
       turn = await this.start(
@@ -208,12 +234,31 @@ export class AcpRuntime implements IProviderRuntime {
       await this.prompt(turn, sessionId, options, transcript, writer, context);
       if (turn.cancelled) return;
       transcript.flush();
+      reportedStop = true;
+      notifyBestEffort(() => {
+        reportRunStopped({
+          userId: writer.userId ?? null,
+          provider: this.provider,
+          sessionId,
+          sessionName: options.sessionSummary,
+          stopReason: 'completed',
+        });
+      });
     } catch (error) {
       if (startGate.cancelled || turn?.cancelled) return;
       exitCode = 1;
       transcript.flush();
       const content = errorMessage(error);
       writer.send(createNormalizedMessage({ ...base, kind: 'error', content }));
+      notifyBestEffort(() => {
+        reportRunFailed({
+          userId: writer.userId ?? null,
+          provider: this.provider,
+          sessionId,
+          sessionName: options.sessionSummary,
+          error: content,
+        });
+      });
       throw error;
     } finally {
       this.starting.delete(sessionId);
@@ -224,8 +269,23 @@ export class AcpRuntime implements IProviderRuntime {
         liveAcpClients.delete(turn.client);
         this.active.delete(sessionId);
       }
-      // A client can start the next turn as soon as it sees complete.
-      if (!startGate.cancelled && !turn?.cancelled) writer.send(createCompleteMessage({ ...base, exitCode }));
+      const aborted = startGate.cancelled || Boolean(turn?.cancelled);
+      if (aborted) {
+        if (!reportedStop) {
+          notifyBestEffort(() => {
+            reportRunStopped({
+              userId: writer.userId ?? null,
+              provider: this.provider,
+              sessionId,
+              sessionName: options.sessionSummary,
+              stopReason: 'aborted',
+            });
+          });
+        }
+      } else {
+        // A client can start the next turn as soon as it sees complete.
+        writer.send(createCompleteMessage({ ...base, exitCode }));
+      }
     }
   }
 
@@ -247,6 +307,10 @@ export class AcpRuntime implements IProviderRuntime {
     writer: ProviderRuntimeWriter, context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId'>) {
     const { nativeId, acceptsImages } = await this.openSession(turn, sessionId, writer, context);
     if (turn.cancelled) return;
+    const defaultEffort = options.effort === 'default' && this.effortConfigId
+      ? await this.resolveDefaultEffort?.(options.model)
+      : undefined;
+    if (turn.cancelled) return;
     transcript.model = await turn.client.configure(nativeId, {
       model: options.model,
       defaultModelId: this.defaultModelId,
@@ -254,6 +318,7 @@ export class AcpRuntime implements IProviderRuntime {
       mapMode: this.mapPermissionMode,
       effort: options.effort,
       effortConfigId: this.effortConfigId,
+      defaultEffort,
     });
     if (turn.cancelled) return;
     const { request, promptPrefix } = turn.input;

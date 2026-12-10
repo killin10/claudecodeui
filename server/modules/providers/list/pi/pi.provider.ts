@@ -99,6 +99,13 @@ export const piProvider: IProvider = {
         authenticated,
         email: null,
         method,
+        ...(!authenticated
+          ? {
+            error: method === 'oauth'
+              ? 'Pi OAuth credentials are not ready. Run pi auth login again.'
+              : 'Pi credentials are not configured. Run pi auth login or set a provider API key.',
+          }
+          : {}),
       };
     },
   },

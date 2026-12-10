@@ -229,7 +229,7 @@ async function startRpc(
     sessionName: initialSessionName,
     extensionPath: resolveExtensionPath(),
     modelArgs: formatPiModelArgs(options.model, agent.defaultArgs),
-    effortArgs: formatPiEffortArgs(options.effort, agent.defaultThinkingLevel),
+    effortArgs: formatPiEffortArgs(options.effort, agent.defaultThinkingLevel, { isResuming: Boolean(native) }),
     systemPromptArgs,
     isAssistant: binding.isAssistant,
     hasAssistantEndpoint: Boolean(binding.endpoint),

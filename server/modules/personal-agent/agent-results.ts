@@ -21,7 +21,7 @@ import {
 function assistantParts(events: NormalizedMessage[]) {
   const parts = new Map<string, string>();
   for (const item of events) {
-    if (item.kind === 'text' && item.role === 'assistant' && !item.parentToolUseId)
+    if (item.kind === 'text' && item.role === 'assistant' && !item.parentToolUseId && !item.isCompactSummary)
       parts.set(item.id, item.content ?? '');
   }
   return [...parts.values()];

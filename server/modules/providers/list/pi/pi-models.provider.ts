@@ -60,6 +60,7 @@ export function formatPiModelArgs(model: string | undefined, defaultArgs: string
 export function formatPiEffortArgs(
   effort: string | null | undefined,
   defaultThinkingLevel?: string | null,
+  options?: { isResuming?: boolean },
 ): string[] {
   if (!effort || typeof effort !== 'string') return [];
   const normalized = effort.trim().toLowerCase();
@@ -68,6 +69,10 @@ export function formatPiEffortArgs(
     const fallback = typeof defaultThinkingLevel === 'string' ? defaultThinkingLevel.trim().toLowerCase() : '';
     if (fallback && (fallback === 'off' || (PI_EFFORT_LEVELS as readonly string[]).includes(fallback))) {
       return ['--thinking', fallback];
+    }
+    // Resuming an existing Pi session retains its prior JSONL thinking_level_change unless reset explicitly.
+    if (options?.isResuming) {
+      return ['--thinking', 'medium'];
     }
     return [];
   }

@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { clearAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { appendPiSessionName } from '@/modules/providers/list/pi/pi-session-file.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -21,6 +22,7 @@ import {
   AppError,
   createNormalizedMessage,
   hasExternalTranscriptWatcher,
+  isManagedTranscriptProvider,
   isOwnerScopedProvider,
   sliceTailPage,
 } from '@/shared/index.js';
@@ -781,6 +783,9 @@ export const sessionsService = {
 
     const cleared = sessionsDb.clearProviderSessionContext(sessionId);
     if (cleared) {
+      if (isManagedTranscriptProvider(provider)) {
+        clearAcpSessionCostUsd(sessionId);
+      }
       // The cached transcript is the one the session just left.
       sessionHistoryCache.invalidate(sessionId);
       await broadcastSessionUpserted(sessionId);
@@ -1016,6 +1021,9 @@ export const sessionsService = {
       });
     }
 
+    if (isManagedTranscriptProvider(session.provider)) {
+      clearAcpSessionCostUsd(sessionId);
+    }
     sessionHistoryCache.invalidate(sessionId);
     broadcastSessionRemoved(sessionId, session.project_path, removedOwnerId);
 
