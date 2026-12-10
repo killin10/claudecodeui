@@ -26,6 +26,7 @@ import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHan
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { useEscapeToAbortSession } from '@/modules/chat/hooks/useEscapeToAbortSession';
+import { mergeHostTimelineEvents } from '@/modules/chat/utils/hostTimelineMerge';
 import {
   useProcessingSessions,
   useSessionProtectionActions,
@@ -543,20 +544,42 @@ function ChatInterface({
     hostRenderTimelineEvent ? hostRenderTimelineEvent(message, { onFileOpen, quoteIntoComposer }) : null
   ), [hostRenderTimelineEvent, onFileOpen, quoteIntoComposer]);
   const hostTimelineEvents = hostExtension?.timelineEvents;
-  const timeline = useMemo(() => {
-    if (!hostTimelineEvents?.length) return visibleMessages;
-    const rows: ChatMessage[] = [];
-    let index = 0;
-    for (const message of visibleMessages) {
-      const messageTime = new Date(message.timestamp).getTime();
-      while (index < hostTimelineEvents.length && new Date(hostTimelineEvents[index].timestamp).getTime() <= messageTime) {
-        rows.push(hostTimelineEvents[index++]);
-      }
-      rows.push(message);
+  const activeTimelineAnchorId = hostExtension?.activeTimelineAnchorId ?? null;
+  const hasHiddenEarlierMessages = (hasMoreMessages && !allMessagesLoaded)
+    || chatMessages.length > visibleMessages.length;
+  const { timeline, needsOlderHistoryForAnchor } = useMemo(
+    () => mergeHostTimelineEvents({
+      visibleMessages,
+      hostTimelineEvents,
+      hasHiddenEarlierMessages,
+      targetAnchorId: activeTimelineAnchorId,
+    }),
+    [activeTimelineAnchorId, hasHiddenEarlierMessages, hostTimelineEvents, visibleMessages],
+  );
+  // Tracks which deep-linked host event anchor has already triggered loading older history.
+  const expandedAnchorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeTimelineAnchorId) {
+      expandedAnchorRef.current = null;
+      return;
     }
-    while (index < hostTimelineEvents.length) rows.push(hostTimelineEvents[index++]);
-    return rows;
-  }, [hostTimelineEvents, visibleMessages]);
+    if (
+      !needsOlderHistoryForAnchor
+      || isLoadingAllMessages
+      || isLoadingSessionMessages
+      || expandedAnchorRef.current === activeTimelineAnchorId
+    ) {
+      return;
+    }
+    expandedAnchorRef.current = activeTimelineAnchorId;
+    loadAllMessages();
+  }, [
+    activeTimelineAnchorId,
+    isLoadingAllMessages,
+    isLoadingSessionMessages,
+    loadAllMessages,
+    needsOlderHistoryForAnchor,
+  ]);
 
   if (!selectedProject) {
     return (

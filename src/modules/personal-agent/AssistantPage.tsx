@@ -96,15 +96,26 @@ function AssistantChatHostBridge({
     () => (execution ? { ...execution, displayTitle: execution.displayTitle ?? t('assistant:title') } : undefined),
     [execution, t],
   );
+  const activeTimelineAnchorId = pendingComposerTransform?.id
+    ? assistantEventAnchorId(pendingComposerTransform.id)
+    : ((hash || window.location.hash || '').replace(/^#/, '').trim() || null);
   const extension = useMemo<ChatHostExtension>(
     () => ({
       execution: effectiveExecution,
       timelineEvents,
+      activeTimelineAnchorId,
       renderTimelineEvent,
       pendingComposerTransform,
       onComposerTransformApplied,
     }),
-    [effectiveExecution, onComposerTransformApplied, pendingComposerTransform, renderTimelineEvent, timelineEvents],
+    [
+      activeTimelineAnchorId,
+      effectiveExecution,
+      onComposerTransformApplied,
+      pendingComposerTransform,
+      renderTimelineEvent,
+      timelineEvents,
+    ],
   );
   return <ChatHostExtensionContext.Provider value={extension}>{children}</ChatHostExtensionContext.Provider>;
 }

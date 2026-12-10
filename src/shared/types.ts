@@ -428,6 +428,8 @@ type ChatHostComposerTransform = {
 export type ChatHostExtension = {
   execution?: ChatExecutionOverride;
   timelineEvents?: ChatMessage[];
+  /** Optional anchor id from the host route (e.g. `assistant-event-42`) that requires loading older history if currently clipped. */
+  activeTimelineAnchorId?: string | null;
   renderTimelineEvent?: (
     message: ChatMessage,
     helpers: {
