@@ -62,7 +62,7 @@ export function useAssistantSession(
   const pendingDefaultsTokenRef = useRef<{ key: string; token: string } | null>(null);
 
   const updateDefaults = useCallback<ChatExecutionOverride['updateDefaults']>(async (patch) => {
-    if (savingDefaults.current) return;
+    if (savingDefaults.current) return false;
     savingDefaults.current = true;
     setBinding((previous) => markNotReady(previous));
     const patchKey = JSON.stringify({
@@ -84,6 +84,7 @@ export function useAssistantSession(
       );
       pendingDefaultsTokenRef.current = null;
       retry();
+      return true;
     } catch (cause) {
       setBinding((previous) =>
         markNotReady(
@@ -91,6 +92,7 @@ export function useAssistantSession(
           controller.signal.aborted ? t('messages.networkError') : (cause as Error).message,
         ),
       );
+      return false;
     } finally {
       window.clearTimeout(timeout);
       savingDefaults.current = false;

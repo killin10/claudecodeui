@@ -166,7 +166,7 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
       </div>
       {manage && (
         <section className="space-y-3 rounded-xl border bg-card p-4 text-sm">
-          <ExecutionSelect value={draft ?? task} change={setDraft} workspacePath={cwd ?? task.cwd} />
+          <ExecutionSelect value={draft ?? task} change={setDraft} workspacePath={task.cwd} />
           <label className="grid gap-1 text-sm">
             {t('workDirectory')}
             <input
@@ -370,7 +370,7 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
                 )}
               </summary>
               <div className="mt-2 space-x-1 break-words text-muted-foreground">
-                {run.model || t('defaultModel')}
+                {run.model && run.model !== 'acp-default' && run.model !== 'pi-default' ? run.model : t('defaultModel')}
                 {run.effort && ' · ' + run.effort} · {t('chat:codex.modes.' + run.permissionMode)}{' '}
                 {run.session && (
                   <Link className="underline" to={'/session/' + run.session}>

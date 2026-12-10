@@ -555,6 +555,7 @@
     "connectionStatus": "连接状态",
     "cli": {
       "title": "CLI 版本",
+      "notInstalled": "服务器未安装 {{agent}} CLI。",
       "checking": "正在检查版本…",
       "installed": "已安装：v{{version}}",
       "installedUnknown": "已安装（版本未知）",

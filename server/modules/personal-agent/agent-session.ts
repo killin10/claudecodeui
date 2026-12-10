@@ -51,11 +51,12 @@ export async function ensureRuntimeSession(owner: number, id: string) {
 /** Resolve an owner's default model through the selected executor's own catalog. */
 async function defaultExecution(owner: number): Promise<AgentExecution> {
   const { provider, model, effort, permissionMode } = agentService.settings(owner);
+  const workspacePath = personalAgentDb.getWorkspacePath(owner)?.trim() || undefined;
   return {
     provider,
     permissionMode,
     effort,
-    model: model || (await providerModelsService.getProviderModels(provider)).DEFAULT,
+    model: model || (await providerModelsService.getProviderModels(provider, workspacePath)).DEFAULT,
   };
 }
 

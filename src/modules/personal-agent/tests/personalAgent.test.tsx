@@ -717,7 +717,21 @@ describe('personal-agent UI', () => {
     assert.equal(view.queryByTestId('provider-login-modal'), null);
     view.unmount();
 
-    // 2. CLI not installed (even when authenticated is true) -> shows warning WITHOUT Login button.
+    // 2. Saved sentinel value (`acp-default`) still deduplicates without rendering a duplicate default option.
+    const savedSentinel = render(
+      <ExecutionSelect
+        value={{ provider: 'antigravity', model: 'acp-default', effort: '', permissionMode: 'default' }}
+        change={onChange}
+      />,
+    );
+    await waitFor(() => {
+      const select = savedSentinel.getByLabelText('model') as HTMLSelectElement;
+      assert.deepEqual(Array.from(select.options).map((opt) => opt.value), ['', 'neon']);
+      assert.equal(select.value, '');
+    });
+    savedSentinel.unmount();
+
+    // 3. CLI not installed (even when authenticated is true and error is null) -> shows dedicated CLI-not-installed message WITHOUT Login button.
     providerAuthStatusApi.mockImplementation(() =>
       Promise.resolve(
         new Response(
@@ -727,7 +741,7 @@ describe('personal-agent UI', () => {
               installed: false,
               email: null,
               method: 'api_key',
-              error: 'opencode CLI is not installed.',
+              error: null,
             },
           }),
         ),
@@ -739,7 +753,7 @@ describe('personal-agent UI', () => {
         change={onChange}
       />,
     );
-    await missingCli.findByText('opencode CLI is not installed.');
+    await missingCli.findByText('settings:agents.cli.notInstalled');
     assert.equal(missingCli.queryByText('settings:agents.login.button'), null);
     missingCli.unmount();
 

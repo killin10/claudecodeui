@@ -253,6 +253,7 @@ class OpenCodeRun {
   private error: string | null = null;
   private rootIdle = false;
   private foregroundStarted = false;
+  private isAssistant = false;
   private completeSent = false;
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined;
   private reconciliationTimer: ReturnType<typeof setInterval> | undefined;
@@ -292,6 +293,7 @@ class OpenCodeRun {
     this.gateway = new OpenCodePermissionGateway(this.turn, {
       appSessionId: this.appSessionId, userId: writer.userId ?? null, directory: this.directory,
       permissionMode: options.permissionMode, unattended: options.unattended === true,
+      isAssistant: () => this.isAssistant,
       sessionSummary: options.sessionSummary,
       sessionId: this.sessionId, projectId: () => this.projectId, stopped: () => this.ended,
       send: this.send, fail: this.fail, notify: this.notify,
@@ -333,7 +335,7 @@ class OpenCodeRun {
   }
 
   private async steer(command: string, options: AnyRecord): Promise<boolean> {
-    if (!this.foregroundStarted || this.rootIdle || this.error || this.ended || this.turn.aborted || this.completeSent || !this.turn.client || !this.turn.providerSessionId) {
+    if (this.isAssistant || !this.foregroundStarted || this.rootIdle || this.error || this.ended || this.turn.aborted || this.completeSent || !this.turn.client || !this.turn.providerSessionId) {
       return false;
     }
     return this.steering.send(command, options);
@@ -440,6 +442,7 @@ class OpenCodeRun {
   private async startHost(): Promise<OpencodeClient> {
     this.turn.abortController.signal.throwIfAborted();
     const assistant = resolveActiveAssistantContext(this.directory, this.appSessionId);
+    this.isAssistant = Boolean(assistant);
     const config = assistant ? assistantHostConfig(assistant) : undefined;
     let started: Awaited<ReturnType<typeof startOpenCodeServer>>;
     try {

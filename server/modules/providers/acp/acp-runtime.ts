@@ -161,7 +161,7 @@ export class AcpRuntime implements IProviderRuntime {
   };
 
   async fork(sessionId: string, nativeId: string, cwd: string) {
-    if (this.active.has(sessionId) || this.forking.has(sessionId)) throw new Error('Wait for the current operation before forking this session.');
+    if (this.isBusy(sessionId)) throw new Error('Wait for the current operation before forking this session.');
     const { executable, args } = this.launch();
     const client = new AcpClient(executable, args, cwd, {
       update: () => {},

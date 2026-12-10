@@ -549,6 +549,7 @@
     "connectionStatus": "Connection Status",
     "cli": {
       "title": "CLI version",
+      "notInstalled": "{{agent}} CLI is not installed on the server.",
       "checking": "Checking version…",
       "installed": "Installed: v{{version}}",
       "installedUnknown": "Installed (version unknown)",

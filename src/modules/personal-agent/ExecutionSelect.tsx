@@ -126,6 +126,7 @@ export function ExecutionSelect({
       : t('modelDefault'))
     : (error ? t('noModels') : t('loadingModels'));
   const model = catalog?.OPTIONS.find((item) => item.value === (value.model || catalog.DEFAULT));
+  const selectedModelValue = defaultIsSentinel && value.model === catalog?.DEFAULT ? '' : value.model;
   const efforts = model && !model.presetFor
     ? (model.effort?.values.filter((level) => level.value !== 'default') ?? [])
     : [];
@@ -135,6 +136,12 @@ export function ExecutionSelect({
   const needsAuthSetup = Boolean(
     authStatus && !authStatus.loading && (isMissingCli || authStatus.authenticated === false || isUnverifiedAuth),
   );
+  const readinessMessage = isMissingCli
+    ? t('settings:agents.cli.notInstalled', {
+      agent: assistantProviders[value.provider],
+      defaultValue: '{{agent}} CLI is not installed on the server.',
+    })
+    : (authStatus?.error || t('settings:agents.authStatus.notConnected'));
   return (
     <div className={compact ? 'grid gap-3 text-sm sm:grid-cols-2' : 'divide-y divide-border'}>
       <ExecutionField id={id + 'provider'} label={t('executor')} compact={compact}>
@@ -164,12 +171,12 @@ export function ExecutionSelect({
           id={id + 'model'}
           className={FIELD_STYLE}
           disabled={!catalog}
-          value={value.model}
+          value={selectedModelValue}
           onChange={(event) => change({ ...selection, model: event.target.value, effort: '' })}
         >
           <option value="">{defaultLabel}</option>
-          {value.model && !selectableModels.some((item) => item.value === value.model) && (
-            <option value={value.model}>{model?.label || value.model}</option>
+          {selectedModelValue && !selectableModels.some((item) => item.value === selectedModelValue) && (
+            <option value={selectedModelValue}>{model?.label || selectedModelValue}</option>
           )}
           {selectableModels.map((item) => (
             <option key={item.value} value={item.value}>
@@ -225,7 +232,7 @@ export function ExecutionSelect({
             <span className="flex min-w-0 items-center gap-1.5">
               <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
               <span className="break-words">
-                {authStatus?.error || t('settings:agents.authStatus.notConnected')}
+                {readinessMessage}
               </span>
             </span>
             {!isMissingCli && (

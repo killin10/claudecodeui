@@ -320,10 +320,10 @@ export default function ProviderSelectionEmptyState({
             {
               {
                 antigravity: t("providerSelection.readyPrompt.antigravity", {
-                  model: providerModels.antigravity,
+                  model: currentModelLabel,
                   defaultValue: "Ready with Antigravity",
                 }),
-                pi: t("providerSelection.readyPrompt.pi", { defaultValue: "Pi · {{model}}", model: providerModels.pi }),
+                pi: t("providerSelection.readyPrompt.pi", { defaultValue: "Pi · {{model}}", model: currentModelLabel }),
                 claude: t("providerSelection.readyPrompt.claude", {
                   model: providerModels.claude,
                 }),

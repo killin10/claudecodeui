@@ -415,7 +415,9 @@ export type ChatExecutionOverride = {
   initialTitle?: string;
   /** Localized display title substituted when a session still carries `initialTitle`. */
   displayTitle?: string;
-  updateDefaults: (patch: Partial<Pick<ChatExecutionOverride, 'model' | 'effort' | 'permissionMode'>>) => void;
+  updateDefaults: (
+    patch: Partial<Pick<ChatExecutionOverride, 'model' | 'effort' | 'permissionMode'>>,
+  ) => void | Promise<boolean | void>;
 };
 
 /** Optional pending composer text transform requested by an embedding host (e.g. deep-linked reply). */

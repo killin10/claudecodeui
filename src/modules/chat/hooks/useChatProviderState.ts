@@ -474,8 +474,7 @@ export function useChatProviderState({
   const supportsMessageEditing = Boolean(providerCapabilities?.[effectiveProvider]?.supportsMessageEditing);
   const supportsMessageForking = Boolean(providerCapabilities?.[effectiveProvider]?.supportsMessageForking ?? providerCapabilities?.[effectiveProvider]?.supportsSessionForking);
   const supportsSideQuestions = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSideQuestions);
-  const supportsSteering = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSteering)
-    && (!assistant || effectiveProvider === 'opencode');
+  const supportsSteering = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSteering) && !assistant;
   const supportsContextClearing = Boolean(providerCapabilities?.[effectiveProvider]?.supportsContextClearing);
   const usesNativeSlashCommands = Boolean(providerCapabilities?.[effectiveProvider]?.usesNativeSlashCommands);
 

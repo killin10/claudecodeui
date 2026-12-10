@@ -503,7 +503,10 @@ function ChatInterface({
 
   const handleSelectModalModel = useCallback(async (targetProvider: LLMProvider, model: string) => {
     if (hostExecution) {
-      await hostExecution.updateDefaults({ model });
+      const saved = await hostExecution.updateDefaults({ model });
+      if (saved === false) {
+        throw new Error('Could not save assistant model selection.');
+      }
       return { scope: 'session' as const, model };
     }
     return selectProviderModel(targetProvider, model);

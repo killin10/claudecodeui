@@ -481,7 +481,7 @@ export function createProviderTokenUsageService(
           let parsed = tail.isComplete
             ? readPiTokenUsageFromCompleteText(tail.content)
             : findPiTokenUsageInText(tail.content);
-          if (!tail.isComplete && (!parsed || (!parsed.compacted && parsed.cost === undefined && tail.content.includes('"cost"')))) {
+          if (!tail.isComplete && (!parsed || (parsed.cost === undefined && tail.content.includes('"cost"')))) {
             parsed = readPiTokenUsageFromCompleteText(await dependencies.readTextFile(piFilePath)) ?? parsed;
           }
           if (parsed) {

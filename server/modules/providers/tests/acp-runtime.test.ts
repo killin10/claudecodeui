@@ -565,37 +565,36 @@ test('AcpPermissions exempts trusted cloudcli_assistant MCP tools while OpenCode
   // AcpRuntime.abort() during async bindTurn() cancels cleanly and never spawns a child process.
   let launched = false;
   let releaseBind!: () => void;
-  const bindStarted = new Promise<void>((resolve) => {
-    const runtime = new AcpRuntime({
-      provider: 'antigravity',
-      launch: () => {
-        launched = true;
-        return { executable: process.execPath, args: ['-e', ''] };
-      },
-      bindTurn: async () => {
-        resolve();
-        await new Promise<void>((r) => { releaseBind = r; });
-        return { mcpServers: [], promptPrefix: [], request: 'hi' };
-      },
-      save: () => {},
-    });
-    const runPromise = runtime.run(
-      'hi',
-      { sessionId: 'acp-abort-bind', projectPath: os.tmpdir(), permissionMode: 'default' },
-      { userId: 1, send: () => {}, setSessionId: () => {} },
-      { resolveProviderSessionId: () => null },
-    );
-    void bindStarted.then(async () => {
-      assert.equal(runtime.isBusy('acp-abort-bind'), true);
-      assert.equal(await runtime.abort('acp-abort-bind'), true);
-      releaseBind();
-      await runPromise;
-      assert.equal(launched, false);
-    });
+  let notifyBindStarted!: () => void;
+  const bindStarted = new Promise<void>((resolve) => { notifyBindStarted = resolve; });
+  const runtime = new AcpRuntime({
+    provider: 'antigravity',
+    launch: () => {
+      launched = true;
+      return { executable: process.execPath, args: ['-e', ''] };
+    },
+    bindTurn: async () => {
+      notifyBindStarted();
+      await new Promise<void>((r) => { releaseBind = r; });
+      return { mcpServers: [], promptPrefix: [], request: 'hi' };
+    },
+    save: () => {},
   });
+  const runPromise = runtime.run(
+    'hi',
+    { sessionId: 'acp-abort-bind', projectPath: os.tmpdir(), permissionMode: 'default' },
+    { userId: 1, send: () => {}, setSessionId: () => {} },
+    { resolveProviderSessionId: () => null },
+  );
   await bindStarted;
+  assert.equal(runtime.isBusy('acp-abort-bind'), true);
+  assert.equal(await runtime.abort('acp-abort-bind'), true);
+  releaseBind();
+  await runPromise;
+  assert.equal(launched, false);
 
-  // OpenCodePermissionGateway with unattended: true immediately rejects permissions and cancels forms without prompting.
+  // OpenCodePermissionGateway with unattended: true immediately rejects ordinary permissions,
+  // auto-allows internal assistant_* MCP tools, and cancels forms without prompting.
   const repliedPermissions: Array<{ id: string; reply: string }> = [];
   const rejectedForms: string[] = [];
   const ocSent: unknown[] = [];
@@ -626,6 +625,7 @@ test('AcpPermissions exempts trusted cloudcli_assistant MCP tools while OpenCode
       directory: os.tmpdir(),
       permissionMode: 'default',
       unattended: true,
+      isAssistant: () => true,
       sessionSummary: 'Task',
       sessionId: () => 'oc-unattended-1',
       projectId: () => undefined,
@@ -636,9 +636,13 @@ test('AcpPermissions exempts trusted cloudcli_assistant MCP tools while OpenCode
     },
   );
   gateway.handlePermissionAsked({ id: 'perm-1', sessionID: 'oc-native-1', action: 'bash', resources: ['ls'] } as never);
+  gateway.handlePermissionAsked({ id: 'perm-mcp', sessionID: 'oc-native-1', action: 'assistant_deliver_result', resources: [] } as never);
   gateway.askQuestion({ id: 'form-1', sessionID: 'oc-native-1', questions: [] } as never, os.tmpdir());
   await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.deepEqual(repliedPermissions, [{ id: 'perm-1', reply: 'reject' }]);
+  assert.deepEqual(repliedPermissions, [
+    { id: 'perm-1', reply: 'reject' },
+    { id: 'perm-mcp', reply: 'once' },
+  ]);
   assert.deepEqual(rejectedForms, ['form-1']);
   assert.equal(ocSent.length, 0);
   assert.equal(ocNotified.length, 0);
