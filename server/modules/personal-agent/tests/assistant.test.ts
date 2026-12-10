@@ -31,6 +31,51 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test('archive pages include only earlier main turns, never the native session, another owner or task internals', async () => {
+  const { archivedMainTurns } = await import('../agent-events.js');
+  const { personalAgentDb } = await import('@/modules/database/index.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('archive','unused')").run().lastInsertRowid);
+  const bind = (model: string, provider: 'opencode' | 'pi') => {
+    const binding = agentService.ensureAgentSession(owner, '', { ...execution(model), provider });
+    const session = 'archive-' + model;
+    sessionsDb.createAppSession(session, provider, root);
+    personalAgentDb.attachRuntimeSession(binding, session);
+    return { binding, session };
+  };
+  const turn = (binding: string, body: string) => {
+    const revision = personalAgentDb.insertMessage(owner, '', 'user', body);
+    db.prepare("INSERT INTO agent_runs(id,owner,kind,revision,agent_session_id,model,input) VALUES(?,?,'main',?,?,'fixture','{}')")
+      .run('archive-run-' + revision, owner, revision, binding);
+    personalAgentDb.insertMessage(owner, '', 'assistant', 'reply-' + revision);
+    return revision;
+  };
+  const old = bind('old', 'opencode');
+  const first = turn(old.binding, '**synthetic feedback**');
+  const second = turn(old.binding, '提交');
+  const task = agentService.create(owner, execution('fixture'), { title: 'fixture', requirement: 'private task input', criteria: 'fixture result', requiresApproval: false });
+  personalAgentDb.insertMessage(owner, task.id, 'assistant', 'private task reply');
+  const taskBinding = personalAgentDb.findLatestAgentSession(owner, task.id)!;
+  sessionsDb.createAppSession('archive-task-session', 'opencode', root);
+  personalAgentDb.attachRuntimeSession(taskBinding.id, 'archive-task-session');
+  personalAgentDb.insertMessage(1, '', 'user', 'foreign');
+  const current = bind('new', 'pi');
+  const newest = () => archivedMainTurns(owner, current.session, Number.MAX_SAFE_INTEGER, 2);
+  assert.deepEqual(newest().turns.map(row => row.body), ['提交', 'reply-' + second]);
+  turn(current.binding, '提交'); // identical text is not a deduplication key
+  const page = newest();
+  assert.deepEqual(page.turns.map(row => row.id), [second, second + 1]);
+  const previous = archivedMainTurns(owner, current.session, page.before!, 2);
+  assert.deepEqual(previous.turns.map(row => row.body), ['**synthetic feedback**', 'reply-' + first]);
+  assert.equal(previous.before, null);
+  // A result can settle after the new native session has already accepted a turn.
+  personalAgentDb.insertMessage(owner, '', 'assistant', 'late old result', '', 'archive-run-' + second);
+  assert.equal(newest().turns.at(-1)?.body, 'late old result');
+  assert.throws(() => archivedMainTurns(1, current.session, 9999, 2), AssistantError);
+  assert.throws(() => archivedMainTurns(owner, 'unknown', 9999, 2), AssistantError);
+  assert.throws(() => archivedMainTurns(owner, 'archive-task-session', 9999, 2), AssistantError);
+});
+
 test('system messages use the owner’s current language and fall back for unknown preferences', (t) => {
   t.after(() => userPreferencesDb.savePreferences(1, { userLanguage: undefined }));
   userPreferencesDb.savePreferences(1, { userLanguage: 'zh-TW' });

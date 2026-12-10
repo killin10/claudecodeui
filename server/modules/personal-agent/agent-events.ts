@@ -1,7 +1,8 @@
 import { personalAgentDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import type { AgentRun, AgentTaskEvent } from '@/shared/index.js';
+import type { AgentRun, AgentTaskEvent, ArchivedMainPage } from '@/shared/index.js';
 
+import { AssistantError } from './agent-i18n.js';
 import { assistantArtifactPath } from './agent-paths.js';
 import { afterCommit } from './agent.service.js';
 
@@ -53,6 +54,15 @@ export function taskEvents(owner: number, after: number): AgentTaskEvent[] {
     artifacts: ['question', 'delivery'].includes(row.kind) ? (artifactsByEntry.get(row.id) ?? []) : [],
     files: filesByEntry.get(row.id) ?? [],
   }));
+}
+
+/** Used by the assistant archive route. The mounted native session determines which generations are history. */
+export function archivedMainTurns(owner: number, session: string, before: number, limit: number): ArchivedMainPage {
+  const binding = personalAgentDb.findMainAgentSessionByRuntimeId(session, owner);
+  if (!binding) throw new AssistantError('denied', 404);
+  const rows = personalAgentDb.listArchivedMainTurns(owner, binding.generation, before, limit + 1);
+  const turns = rows.slice(0, limit).reverse();
+  return { turns, before: rows.length > limit ? turns[0].id : null };
 }
 
 /** Both new and resumed main threads receive recent task messages and outstanding questions. Used by `agent-session.ts` and `agent-worker.ts`. */

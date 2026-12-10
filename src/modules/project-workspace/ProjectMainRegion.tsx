@@ -122,6 +122,7 @@ function ProjectMainRegion({
     <AssistantPage
       mobileMenu={isMobile && <MobileMenuButton onMenuClick={handleOpenSidebar} />}
       sessionState={{
+        sessionId: assistant.id,
         hasSession,
         ready: assistant.ready,
         error: assistant.error,

@@ -1,6 +1,7 @@
 import type { ChatMessage } from '@/shared/types';
 
 function readTimestampMs(value: unknown): number | null {
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.getTime();
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim()) {
     const ms = new Date(value).getTime();

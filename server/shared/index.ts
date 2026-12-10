@@ -30,6 +30,8 @@ export type {
   AgentStatus,
   AgentTask,
   AgentTaskEvent,
+  ArchivedMainTurn,
+  ArchivedMainPage,
   AgentTriggerKind,
   AgentTriggerSummary,
   AssistantHostStrings,

@@ -447,6 +447,10 @@ type ChatHostComposerTransform = {
 /** Generic host-extension contract allowing outer feature modules to extend Chat without reverse imports. */
 export type ChatHostExtension = {
   execution?: ChatExecutionOverride;
+  /** Localized reply author; does not replace provider or model metadata. */
+  assistantAuthorLabel?: string;
+  /** Optional host-owned pagination/retry control for read-only transcript rows. */
+  historyControl?: ReactNode;
   timelineEvents?: ChatMessage[];
   /** Optional anchor id from the host route (e.g. `assistant-event-42`) that requires loading older history if currently clipped. */
   activeTimelineAnchorId?: string | null;

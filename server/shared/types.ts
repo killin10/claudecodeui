@@ -268,6 +268,7 @@ export type GatewayEventKind =
   | 'session_submission_changed'
   | 'assistant_task_event'
   | 'assistant_task_deleted'
+  | 'assistant_main_turn_settled'
   | 'assistant_settings_changed';
 
 /**

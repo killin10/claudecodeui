@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
 import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { useSessionHistoryPolling } from '@/modules/chat/hooks/useSessionHistoryPolling';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
@@ -209,6 +210,9 @@ export function useChatSessionState({
   sessionStore,
 }: UseChatSessionStateArgs) {
   const { t } = useTranslation('chat');
+  // A brand-new native session may already have a host transcript. Prepending older pages
+  // must not follow the bottom; only a changed tail participates in auto-scroll.
+  const hostTailId = useContext(ChatHostExtensionContext)?.timelineEvents?.at(-1)?.hostEvent?.id;
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(selectedSession?.id || null);
   const [isLoadingSessionMessages, setIsLoadingSessionMessages] = useState(false);
   const [isLoadingMoreMessages, setIsLoadingMoreMessages] = useState(false);
@@ -1071,7 +1075,7 @@ export function useChatSessionState({
 
   useEffect(() => {
     if (!isActive) return;
-    if (!scrollContainerRef.current || chatMessages.length === 0) return;
+    if (!scrollContainerRef.current || (!hostTailId && chatMessages.length === 0)) return;
     if (isLoadingMoreRef.current || isLoadingMoreMessages || pendingScrollRestoreRef.current) return;
     if (searchScrollActiveRef.current) return;
 
@@ -1083,7 +1087,7 @@ export function useChatSessionState({
       }, 50);
       return () => clearTimeout(timer);
     }
-  }, [chatMessages.length, isActive, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
+  }, [chatMessages.length, hostTailId, isActive, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;

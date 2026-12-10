@@ -1,6 +1,7 @@
 import { getConnection } from '@/modules/database/connection.js';
 import type {
   AgentArtifact,
+  ArchivedMainTurn,
   AgentDetail,
   AgentExecution,
   AgentMessage,
@@ -610,14 +611,38 @@ export const personalAgentTasksDb = {
     ).reverse();
   },
 
-  insertMessage(owner: number, taskId: string, role: string, body: string, card = ''): number {
+  // Legacy main rows have no run_id. Each interactive run's revision is its user
+  // entry ID: the first native turn is an exclusive boundary, even for identical text.
+  listArchivedMainTurns(owner: number, generation: number, before: number, limit: number): ArchivedMainTurn[] {
+    return getConnection().prepare(`
+      WITH boundary AS (
+        SELECT MIN(r.revision) AS firstNative FROM agent_sessions s
+        JOIN agent_runs r ON r.agent_session_id = s.id AND r.owner = s.owner
+        WHERE s.owner = @owner AND s.task_id IS NULL AND s.generation >= @generation
+          AND r.kind = 'main' AND r.task_id IS NULL
+      )
+      SELECT m.id, m.role, m.body, ROUND((julianday(m.created_at) - 2440587.5) * 86400000) AS time
+      FROM agent_timeline_entries m
+      LEFT JOIN agent_runs r ON r.id = m.run_id AND r.owner = m.owner
+      LEFT JOIN agent_sessions s ON s.id = r.agent_session_id AND s.owner = m.owner
+      WHERE m.owner = @owner AND m.stream_task_id IS NULL AND m.subject_task_id IS NULL
+        AND m.entry_kind = 'message' AND m.role IN ('user','assistant') AND m.body <> '' AND m.id < @before
+        AND (
+          (m.run_id IS NULL AND m.id < COALESCE((SELECT firstNative FROM boundary), @before))
+          OR (r.kind = 'main' AND r.task_id IS NULL AND s.task_id IS NULL AND s.generation < @generation)
+        )
+      ORDER BY m.id DESC LIMIT @limit
+    `).all({ owner, generation, before, limit }) as ArchivedMainTurn[];
+  },
+
+  insertMessage(owner: number, taskId: string, role: string, body: string, card = '', runId: string | null = null): number {
     return Number(
       getConnection()
         .prepare(
-          `INSERT INTO agent_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id)
-           VALUES (?, ?, 'message', ?, ?, ?)`,
+          `INSERT INTO agent_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, run_id)
+           VALUES (?, ?, 'message', ?, ?, ?, ?)`,
         )
-        .run(owner, toNullableId(taskId), role, body, toNullableId(card)).lastInsertRowid,
+        .run(owner, toNullableId(taskId), role, body, toNullableId(card), runId).lastInsertRowid,
     );
   },
 

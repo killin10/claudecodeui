@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef } from 'react';
+import { memo, useCallback, useContext, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
 
@@ -15,6 +15,7 @@ import StreamingMarkdown from '@/modules/chat/transcript/StreamingMarkdown';
 import MessageCopyControl from '@/modules/chat/transcript/MessageCopyControl';
 import MessageModelLabel from '@/modules/chat/transcript/MessageModelLabel';
 import MessageSpeakControl from '@/modules/chat/transcript/MessageSpeakControl';
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { MemoryCitations } from '@/modules/chat/transcript/MemoryCitations';
 import { OpenCodePermissionRecovery } from '@/modules/chat/modals/OpenCodePermissionRecovery';
@@ -68,6 +69,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  */
 const MessageComponent = memo(({ children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
+  const hostAuthor = useContext(ChatHostExtensionContext)?.assistantAuthorLabel;
   // A side question never groups with its neighbours: it is drawn as its own
   // tinted aside regardless of what came before or after it.
   const isGrouped = Boolean(prevMessage) && !message.sideQuestion && !prevMessage?.sideQuestion && prevMessage?.type === message.type &&
@@ -320,8 +322,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                   ? t('messageTypes.error')
                   : message.type === 'tool'
                     ? t('messageTypes.tool')
-                    : message.hostEvent?.authorLabel ? message.hostEvent.authorLabel
-                    : t(`messageTypes.${provider || 'claude'}`, {
+                    : message.hostEvent?.authorLabel ?? hostAuthor ?? t(`messageTypes.${provider || 'claude'}`, {
                       defaultValue: PROVIDER_DISPLAY_NAMES[(provider || 'claude') as LLMProvider] ?? provider,
                     })}
               </div>

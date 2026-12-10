@@ -142,8 +142,8 @@ export const personalAgentRunsDb = {
 
   findMainAgentSessionByRuntimeId(sessionId: string, owner: number) {
     return getConnection()
-      .prepare('SELECT id, provider, model FROM agent_sessions WHERE session_id = ? AND owner = ? AND task_id IS NULL')
-      .get(sessionId, owner) as (AgentExecution & { id: string }) | undefined;
+      .prepare('SELECT id, provider, model, generation FROM agent_sessions WHERE session_id = ? AND owner = ? AND task_id IS NULL')
+      .get(sessionId, owner) as (Pick<AgentExecution, 'provider' | 'model'> & { id: string; generation: number }) | undefined;
   },
 
   listLegacyAgentSessions(owner: number) {

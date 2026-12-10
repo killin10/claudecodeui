@@ -715,6 +715,8 @@ export const api = {
       const { workspacePath, ...requestOptions } = options;
       return get(`/api/personal-agent/models${query({ provider, ...(workspacePath ? { workspacePath } : {}) })}`, requestOptions);
     },
+    archive: (session: string, before?: number, options: ApiRequestOptions = {}) =>
+      get(`/api/personal-agent/sessions/${encodeURIComponent(session)}/archive${query({ before })}`, options),
     events: (after = 0, options: ApiRequestOptions = {}) =>
       get(`/api/personal-agent/events${query({ after })}`, options),
     workspace: (options: ApiRequestOptions = {}) =>

@@ -17,6 +17,7 @@ import {
   replaceAssistantTaskReplyPrefix,
 } from '@/modules/personal-agent/AssistantTaskEventCard';
 import { deriveAssistantOverview, useAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
+import { useArchivedMainTurns } from '@/modules/personal-agent/hooks/useArchivedMainTurns';
 import { useAssistantSession } from '@/modules/personal-agent/hooks/useAssistantSession';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import {
@@ -37,6 +38,7 @@ const personalAgentApi = vi.hoisted(() => ({
   models: vi.fn(),
   openSession: vi.fn(),
   events: vi.fn(),
+  archive: vi.fn(),
 }));
 
 const wsListeners = vi.hoisted(() => new Set<(event: { kind?: string }) => void>());
@@ -133,6 +135,7 @@ describe('personal-agent UI', () => {
     personalAgentApi.models.mockReset();
     personalAgentApi.openSession.mockReset();
     personalAgentApi.events.mockReset();
+    personalAgentApi.archive.mockImplementation(async () => Response.json({ turns: [], before: null }));
     providerAuthStatusApi.mockReset();
     providerAuthStatusApi.mockImplementation(() =>
       Promise.resolve(
@@ -371,6 +374,27 @@ describe('personal-agent UI', () => {
     expect(personalAgentApi.saveSettings).not.toHaveBeenCalled();
   });
 
+  it('keeps paged archive turns exactly once across retry and a late previous-session settlement', async () => {
+    const page = (ids: number[], before: number | null) => Response.json({
+      turns: ids.map(id => ({ id, time: id, role: 'assistant', body: 'same reply' })), before,
+    });
+    personalAgentApi.archive
+      .mockResolvedValueOnce(page([3, 4], 3))
+      .mockResolvedValueOnce(Response.json({ error: 'temporarily unavailable' }, { status: 503 }))
+      .mockResolvedValueOnce(page([1, 2], null))
+      .mockResolvedValueOnce(page([4, 5], 4));
+    const { result } = renderHook(() => useArchivedMainTurns('mounted-pi'));
+    await waitFor(() => expect(result.current.archive.before).toBe(3));
+    act(() => result.current.loadOlder());
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    act(() => result.current.loadOlder());
+    await waitFor(() => expect(result.current.archive.turns.map(turn => turn.id)).toEqual([1, 2, 3, 4]));
+    act(() => wsListeners.forEach(listener => listener({ kind: 'assistant_main_turn_settled' })));
+    await waitFor(() => expect(result.current.archive.turns.map(turn => turn.id)).toEqual([1, 2, 3, 4, 5]));
+    expect(result.current.archive.before).toBeNull();
+    expect(personalAgentApi.archive.mock.calls.map(call => call[1])).toEqual([undefined, 3, 3, undefined]);
+  });
+
   it('useAssistantSession preserves initialTitle in execution override', async () => {
     personalAgentApi.openSession.mockResolvedValue(
       new Response(
@@ -421,6 +445,7 @@ describe('personal-agent UI', () => {
       <MemoryRouter initialEntries={['/assistant#assistant-reply-77']}>
         <AssistantPage
           sessionState={{
+            sessionId: 'fixture-session',
             hasSession: true,
             ready: true,
             error: '',
@@ -503,6 +528,7 @@ describe('personal-agent UI', () => {
       <MemoryRouter initialEntries={[{ pathname: '/assistant', state: { assistantOutputPath: '/tmp/report.md' } }]}>
         <AssistantPage
           sessionState={{
+            sessionId: 'fixture-session',
             hasSession: true,
             ready: true,
             error: '',
@@ -823,6 +849,7 @@ describe('personal-agent UI', () => {
       <MemoryRouter initialEntries={['/assistant']}>
         <AssistantPage
           sessionState={{
+            sessionId: 'fixture-session',
             hasSession: true,
             ready: true,
             error: '',
@@ -892,6 +919,7 @@ describe('personal-agent UI', () => {
       <MemoryRouter initialEntries={['/assistant']}>
         <AssistantPage
           sessionState={{
+            sessionId: 'fixture-session',
             hasSession: true,
             ready: true,
             error: '',

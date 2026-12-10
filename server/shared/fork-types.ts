@@ -203,6 +203,8 @@ export type {
   AgentStatus,
   AgentTask,
   AgentTaskEvent,
+  ArchivedMainTurn,
+  ArchivedMainPage,
   AgentTriggerKind,
   AgentTriggerSummary,
 } from '../../shared/personal-agent.js';

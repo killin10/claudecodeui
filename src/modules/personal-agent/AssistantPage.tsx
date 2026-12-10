@@ -16,6 +16,7 @@ import {
 } from '@/modules/personal-agent/AssistantTaskEventCard';
 import { AssistantTasksView } from '@/modules/personal-agent/AssistantTasksView';
 import { useAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
+import { useArchivedMainTurns } from '@/modules/personal-agent/hooks/useArchivedMainTurns';
 import { useTaskEvents } from '@/modules/personal-agent/hooks/useTaskEvents';
 import {
   ASSISTANT_CONVERSATION_PATH,
@@ -27,6 +28,7 @@ import {
 import type { AgentTaskEvent } from '@shared/personal-agent';
 
 type AssistantSessionShellState = {
+  sessionId: string;
   hasSession: boolean;
   ready: boolean;
   error: string;
@@ -35,9 +37,11 @@ type AssistantSessionShellState = {
 };
 
 function AssistantChatHostBridge({
+  sessionId,
   execution,
   children,
 }: {
+  sessionId: string;
   execution?: ChatExecutionOverride;
   children: ReactNode;
 }) {
@@ -45,23 +49,39 @@ function AssistantChatHostBridge({
   const { hash } = useLocation();
   const navigate = useNavigate();
   const events = useTaskEvents(Boolean(execution));
-  const timelineEvents = useMemo<ChatMessage[]>(
-    () =>
-      events.map((event) => ({
-        type: 'assistant',
-        timestamp: event.time,
-        content: event.body,
-        provider: event.provider ?? undefined,
-        model: event.model && !isCliDefaultSentinel(event.model) ? event.model : undefined,
-        hostEvent: {
-          id: String(event.id),
-          anchorId: assistantEventAnchorId(event.id),
-          authorLabel: t('assistant:title'),
-          data: event,
-        },
-      })),
-    [events, t],
-  );
+  const { archive, failed, loading, loadOlder } = useArchivedMainTurns(sessionId);
+  const timelineEvents = useMemo<ChatMessage[]>(() => {
+    const { before } = archive;
+    const replyTo = parseAssistantReplyEventId(hash);
+    // Keep older cards with their surrounding turns, except for a directly linked card.
+    const visibleEvents = before === null ? events : events.filter(event =>
+      event.id >= before || hash === assistantEventHash(event.id) || replyTo === event.id,
+    );
+    const rows: ChatMessage[] = visibleEvents.map((event) => ({
+      type: 'assistant',
+      timestamp: event.time,
+      content: event.body,
+      provider: event.provider ?? undefined,
+      model: event.model && !isCliDefaultSentinel(event.model) ? event.model : undefined,
+      hostEvent: {
+        id: String(event.id),
+        anchorId: assistantEventAnchorId(event.id),
+        authorLabel: t('assistant:title'),
+        data: event,
+      },
+    }));
+    for (const turn of archive.turns) {
+      rows.push({
+        type: turn.role,
+        timestamp: turn.time,
+        content: turn.body,
+        hostEvent: { id: String(turn.id), anchorId: `assistant-message-${turn.id}`, data: null },
+      });
+    }
+    // Both feeds use the same durable entry ids (also ordered for migrated rows
+    // whose original wall-clock timestamps were not retained).
+    return rows.sort((a, b) => Number(a.hostEvent!.id) - Number(b.hostEvent!.id));
+  }, [archive, events, hash, t]);
   const pendingComposerTransform = useMemo(() => {
     const replyEventId = parseAssistantReplyEventId(hash || window.location.hash);
     if (replyEventId === null) return null;
@@ -104,6 +124,15 @@ function AssistantChatHostBridge({
   const extension = useMemo<ChatHostExtension>(
     () => ({
       execution: effectiveExecution,
+      assistantAuthorLabel: t('assistant:title'),
+      historyControl: (failed || archive.before !== null) && (
+        <div className="py-2 text-center text-sm">
+          {failed && <span role="alert" className="mr-2">{t('common:messages.networkError')}</span>}
+          <button type="button" className="text-primary underline" disabled={loading} onClick={loadOlder}>
+            {t(failed ? 'common:buttons.retry' : 'chat:session.messages.loadEarlier')}
+          </button>
+        </div>
+      ),
       timelineEvents,
       activeTimelineAnchorId,
       renderTimelineEvent,
@@ -112,6 +141,11 @@ function AssistantChatHostBridge({
     }),
     [
       activeTimelineAnchorId,
+      archive.before,
+      failed,
+      loading,
+      loadOlder,
+      t,
       effectiveExecution,
       onComposerTransformApplied,
       pendingComposerTransform,
@@ -279,7 +313,7 @@ export function AssistantPage({
               </div>
             )}
             {sessionState.hasSession && (
-              <AssistantChatHostBridge execution={sessionState.execution}>
+              <AssistantChatHostBridge key={sessionState.sessionId} sessionId={sessionState.sessionId} execution={sessionState.execution}>
                 <div className={ready ? 'h-full' : 'hidden'}>{children}</div>
               </AssistantChatHostBridge>
             )}

@@ -8,7 +8,7 @@ import {
   openAssistantSessionWithDetails,
   saveValidatedSettings,
 } from './agent-actions.js';
-import { taskEvents } from './agent-events.js';
+import { archivedMainTurns, taskEvents } from './agent-events.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { agentService } from './agent.service.js';
@@ -44,6 +44,9 @@ export function agentRouter() {
       ),
     )));
   router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0))));
+  router.get('/sessions/:session/archive', (req, res) => res.json(
+    archivedMainTurns(owner(req), req.params.session, positive(req.query.before, Number.MAX_SAFE_INTEGER), 50),
+  ));
   router.get('/workspace', (req, res) => res.json(agentWorkspace.status(owner(req))));
   router.post('/workspace/preview', asyncHandler(async (req, res) => {
     const body = plainBody(req);

@@ -95,6 +95,14 @@ export type AgentDetail = {
   })[];
 };
 
+/** Read-only main-conversation text from an earlier executor generation, never native transcript input. */
+export type ArchivedMainTurn = {
+  id: number; role: 'user' | 'assistant'; body: string; time: number;
+};
+
+/** Ascending turns; before is the exclusive cursor for the next older page, or null at the beginning. */
+export type ArchivedMainPage = { turns: ArchivedMainTurn[]; before: number | null };
+
 /** Durable messages from background work shown in the assistant conversation. */
 export type AgentTaskEvent = {
   id: number; task: string; title: string; run: string; kind: AgentTaskEventKind; body: string; time: number;

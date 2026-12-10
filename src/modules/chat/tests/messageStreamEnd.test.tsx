@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { render } from '@testing-library/react';
 import { test } from 'vitest';
 
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import MessageComponent from '@/modules/chat/transcript/MessageComponent';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import type { ChatMessage, DiffLine } from '@/shared/types';
@@ -57,6 +58,22 @@ test('a reply keeps its DOM when it stops streaming', () => {
     blocksAfter.map(() => true),
     'the finished reply must reuse the nodes it was streaming into',
   );
+});
+
+test('Pi keeps its executor identity outside the assistant and uses the host author throughout a turn', () => {
+  const row = (host: boolean, streaming: boolean) => (
+    <ChatHostExtensionContext.Provider value={host ? { assistantAuthorLabel: '我的助理' } : undefined}>
+      <UiPreferencesProvider>
+        <MessageComponent message={assistantMessage(streaming)} prevMessage={null} createDiff={createDiff} provider="pi" />
+      </UiPreferencesProvider>
+    </ChatHostExtensionContext.Provider>
+  );
+  const view = render(row(false, false));
+  assert.ok(view.getByText(/^(Pi|messageTypes.pi)$/));
+  for (const streaming of [true, false]) {
+    view.rerender(row(true, streaming));
+    assert.ok(view.getByText('我的助理'));
+  }
 });
 
 test('the finished reply still shows its whole content', () => {

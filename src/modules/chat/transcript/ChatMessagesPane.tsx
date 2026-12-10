@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useContext, useMemo, useState } from 'react';
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 
 import type { BackgroundTaskSummary,
@@ -9,6 +9,7 @@ import type { BackgroundTaskSummary,
   LLMProvider,
   ProviderModelActions,
   ProviderModelsDefinition } from '@/shared/types';
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
@@ -153,6 +154,7 @@ function ChatMessagesPane({
   selectedProject,
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
+  const historyControl = useContext(ChatHostExtensionContext)?.historyControl;
   const lazyRows = useLazyRowObserver(scrollContainerRef);
   const groupedVisibleMessages = useMemo(
     () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
@@ -258,6 +260,7 @@ function ChatMessagesPane({
         </div>
       )}
       <div className="mx-auto w-full chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4">
+      {!hasMoreMessages && chatMessages.length <= visibleMessageCount && historyControl}
       {onRetryHistory && !isLoadingSessionMessages && chatMessages.length === 0 && visibleMessages.length === 0 ? (
         <div className="mt-8 text-center">
           <button type="button" className="underline" onClick={onRetryHistory}>{t('session.loading.retryHistory')}</button>
