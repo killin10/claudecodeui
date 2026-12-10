@@ -545,11 +545,11 @@ function ChatInterface({
   ), [hostRenderTimelineEvent, onFileOpen, quoteIntoComposer]);
   const hostTimelineEvents = hostExtension?.timelineEvents;
   const activeTimelineAnchorId = hostExtension?.activeTimelineAnchorId ?? null;
-  const hasHiddenEarlierMessages = (hasMoreMessages && !allMessagesLoaded)
-    || chatMessages.length > visibleMessages.length;
+  const hasHiddenEarlierMessages = Boolean(hasMoreMessages && !allMessagesLoaded)
+    || (chatMessages?.length ?? 0) > (visibleMessages?.length ?? 0);
   const { timeline, needsOlderHistoryForAnchor } = useMemo(
     () => mergeHostTimelineEvents({
-      visibleMessages,
+      visibleMessages: visibleMessages ?? [],
       hostTimelineEvents,
       hasHiddenEarlierMessages,
       targetAnchorId: activeTimelineAnchorId,
