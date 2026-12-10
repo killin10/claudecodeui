@@ -16,6 +16,7 @@ import { createCompleteMessage, createNormalizedMessage } from '@/shared/index.j
 import { sessionControlService } from '../session-control.service.js';
 import { createSubmissionDispatcher } from '../session-submissions.service.js';
 import { createSessionControlRouter } from '../session-control.routes.js';
+import { subscribeSubmissionTerminal, transitionSubmission } from '../submission-result.js';
 
 async function fixture(t: test.TestContext) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'session-control-'));
@@ -793,4 +794,47 @@ test('validateModel allows empty/null CLI defaults for allowsCliDefault provider
     () => sessionControlService.validateModel('claude', workspace, ''),
     (error: unknown) => (error as { code?: string }).code === 'INVALID_MODEL',
   );
+});
+
+test('subscribeSubmissionTerminal notifies only on terminal state changes and supports clean unsubscribe', async (t) => {
+  const { create, userId } = await fixture(t);
+  const session = await create();
+  const observed: string[] = [];
+  const unsubscribe = subscribeSubmissionTerminal((submissionId) => {
+    observed.push(submissionId);
+  });
+  const unsubscribeThrowing = subscribeSubmissionTerminal(() => {
+    throw new Error('subscriber failure must be isolated');
+  });
+  t.after(() => {
+    unsubscribe();
+    unsubscribeThrowing();
+  });
+
+  const subSucceeded = { ...sessionControlService.enqueue(userId, session.sessionId, 'ok'), userId };
+  const subFailed = { ...sessionControlService.enqueue(userId, session.sessionId, 'fail'), userId };
+  const subCancelled = { ...sessionControlService.enqueue(userId, session.sessionId, 'cancel'), userId };
+
+  // Non-terminal transitions must not fire.
+  assert.equal(transitionSubmission(subSucceeded, ['queued'], 'running'), true);
+  assert.equal(transitionSubmission(subSucceeded, ['running'], 'waiting-for-input'), true);
+  assert.equal(transitionSubmission(subSucceeded, ['waiting-for-input'], 'running'), true);
+  assert.deepEqual(observed, []);
+
+  // Terminal transitions fire once each; duplicate no-op transitions do not fire again.
+  assert.equal(transitionSubmission(subSucceeded, ['running'], 'succeeded'), true);
+  assert.equal(transitionSubmission(subSucceeded, ['running'], 'succeeded'), false);
+  assert.equal(transitionSubmission(subFailed, ['queued'], 'failed', null, 'boom'), true);
+  assert.equal(transitionSubmission(subCancelled, ['queued'], 'cancelled'), true);
+  assert.deepEqual(observed, [
+    subSucceeded.submissionId,
+    subFailed.submissionId,
+    subCancelled.submissionId,
+  ]);
+
+  // After unsubscribe, subsequent terminal transitions are ignored.
+  unsubscribe();
+  const subAfter = { ...sessionControlService.enqueue(userId, session.sessionId, 'after'), userId };
+  assert.equal(transitionSubmission(subAfter, ['queued'], 'succeeded'), true);
+  assert.equal(observed.length, 3);
 });

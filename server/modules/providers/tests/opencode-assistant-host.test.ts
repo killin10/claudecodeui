@@ -11,11 +11,12 @@ test('OpenCode main host accepts additional MCP tools and rejects a missing requ
   const { registerAssistantProviderHooks } = await import('@/modules/providers/index.js');
   t.after(async () => { registerAssistantProviderHooks(null); closeConnection(); await rm(root, { recursive: true, force: true }); });
   await initializeDatabase();
+  const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
   registerAssistantProviderHooks({
+    getMcpEndpointUrl: () => url,
     requiredTools: () => ['create_task', 'list_tasks', 'get_task', 'reply_to_task', 'read_artifact'],
   });
   const { prepareAssistantHost } = await import('../list/opencode/assistant-host.provider.js');
-  const url = 'http://127.0.0.1:' + (process.env.SERVER_PORT || '3001') + '/api/personal-agent-mcp';
   const client = {
     session: { instructions: { entry: { put: async () => {} } } },
     config: { get: async () => [{ type: 'document', info: { mcp: { servers: { assistant: { type: 'remote', url } } } } }] },
@@ -51,6 +52,7 @@ test('OpenCode main host uses the registered in-process MCP handler without HTTP
     throw new Error('fetch should not be called when in-process handler is registered');
   });
   registerAssistantProviderHooks({
+    getMcpEndpointUrl: () => url,
     handleMcp: async () => ({
       status: 200,
       payload: {
@@ -158,6 +160,7 @@ test('OpenCode task host keys background report instructions by appSessionId whe
   } as unknown as Parameters<typeof prepareAssistantHost>[0];
   const recordedSessions: string[] = [];
   registerAssistantProviderHooks({
+    getMcpEndpointUrl: () => url,
     handleMcp: async () => ({
       status: 200,
       payload: {
@@ -299,6 +302,7 @@ test('OpenCode main host splits assistant.context into instruction entries, remo
     config: { get: async () => [{ type: 'document', info: { mcp: { servers: { assistant: { type: 'remote', url } } } } }] },
   } as unknown as Parameters<typeof prepareAssistantHost>[0];
   registerAssistantProviderHooks({
+    getMcpEndpointUrl: () => url,
     handleMcp: async () => ({
       status: 200,
       payload: {

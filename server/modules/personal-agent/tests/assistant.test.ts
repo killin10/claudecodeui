@@ -961,3 +961,172 @@ test('scheduler enforces priority order, global pause, daily run limit, and per-
   agentService.saveSettings(owner, { dailyRunLimit: 1 });
   assert.equal(personalAgentDb.listEligibleRuns().filter((r) => r.owner === owner && r.state === 'queued').length, 0);
 });
+
+test('Personal Agent RuntimeRunInterceptor routes bound sessions through runAssistantChat and leaves ordinary sessions alone', async (t) => {
+  const { providerModelsService, resolveActiveAssistantContext } = await import('@/modules/providers/index.js');
+  const { createCompleteMessage } = await import('@/shared/index.js');
+  const { runAssistantChat } = await import('../agent-session.js');
+  const { createAssistantRuntimeInterceptor } = await import('../assistant-runtime-interceptor.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('ioc-owner','unused')").run().lastInsertRowid);
+  agentService.saveSettings(owner, { provider: 'codex', model: 'ioc-model', permissionMode: 'plan' });
+  const agentSessionId = agentService.ensureAgentSession(owner, '', {
+    provider: 'codex',
+    model: 'ioc-model',
+    effort: '',
+    permissionMode: 'plan',
+  });
+  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id = ?').get(agentSessionId) as { directory: string };
+  const boundSessionId = 'ioc-bound-session';
+  sessionsDb.createAppSession(boundSessionId, 'codex', directory);
+  db.prepare('UPDATE agent_sessions SET session_id = ? WHERE id = ?').run(boundSessionId, agentSessionId);
+
+  const ordinarySessionId = 'ioc-ordinary-session';
+  sessionsDb.createAppSession(ordinarySessionId, 'codex', '/tmp/ordinary-project');
+
+  t.mock.method(providerModelsService, 'getProviderModels', async () => ({
+    DEFAULT: 'ioc-model',
+    OPTIONS: [{ value: 'ioc-model', label: 'IoC Model' }],
+  }));
+
+  const seenRuns: Array<{ sessionId: string; cwd?: unknown; model?: unknown; permissionMode?: unknown; activeContext: boolean }> = [];
+  const fakeProvider = {
+    id: 'codex',
+    runtime: {
+      run: async (_command: string, options: Record<string, unknown>, writer: { send(data: unknown): void }) => {
+        const sid = String(options.sessionId ?? '');
+        const cwd = String(options.cwd ?? options.projectPath ?? '');
+        const active = resolveActiveAssistantContext(cwd, sid);
+        seenRuns.push({
+          sessionId: sid,
+          cwd: options.cwd,
+          model: options.model,
+          permissionMode: options.permissionMode,
+          activeContext: Boolean(active),
+        });
+        writer.send(createCompleteMessage({ provider: 'codex', sessionId: sid, exitCode: 0 }));
+      },
+      abort: async () => true,
+    },
+  } as unknown as Parameters<ReturnType<typeof createAssistantRuntimeInterceptor>>[0];
+  const fakeCreateRuntimeContext = () => ({
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async () => undefined,
+    getProviderModels: async () => ({ DEFAULT: 'ioc-model', OPTIONS: [] }),
+    normalizeMessage: () => [],
+    isProviderInstalled: async () => true,
+  });
+
+  const interceptor = createAssistantRuntimeInterceptor(runAssistantChat);
+
+  // Bound assistant session is intercepted by Personal Agent and given active assistant context.
+  const boundPromise = interceptor(
+    fakeProvider,
+    'hello assistant',
+    { sessionId: boundSessionId, projectPath: '/wrong/path' },
+    { userId: owner, send() {} },
+    fakeCreateRuntimeContext,
+  );
+  assert.ok(boundPromise, 'bound assistant session should be intercepted');
+  await boundPromise;
+  assert.equal(seenRuns.length, 1);
+  assert.equal(seenRuns[0]?.sessionId, boundSessionId);
+  assert.equal(seenRuns[0]?.cwd, directory);
+  assert.equal(seenRuns[0]?.model, 'ioc-model');
+  assert.equal(seenRuns[0]?.permissionMode, 'plan');
+  assert.equal(seenRuns[0]?.activeContext, true);
+
+  // Ordinary session returns null so providerRuntimeService dispatches directly.
+  const ordinaryPromise = interceptor(
+    fakeProvider,
+    'hello ordinary',
+    { sessionId: ordinarySessionId, projectPath: '/tmp/ordinary-project' },
+    { userId: owner, send() {} },
+    fakeCreateRuntimeContext,
+  );
+  assert.equal(ordinaryPromise, null);
+});
+
+test('agentWorker wakes immediately on subscribeSubmissionTerminal instead of waiting for the 750ms poll interval', async (t) => {
+  const { personalAgentDb, sessionControlDb } = await import('@/modules/database/index.js');
+  const { providerTokenUsageService, sessionsService } = await import('@/modules/providers/index.js');
+  const { createSubmissionResult } = await import('@/modules/session-control/index.js');
+  const { createCompleteMessage } = await import('@/shared/index.js');
+  const { agentWorker } = await import('../agent-worker.js');
+
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('wake-owner','unused')").run().lastInsertRowid);
+  const task = agentService.create(owner, execution('wake-model'), {
+    title: 'Fast wakeup',
+    requirement: 'Finish quickly',
+    criteria: 'Done',
+    requiresApproval: false,
+  });
+  const activeRun = db
+    .prepare(`SELECT id, agent_session_id AS agentSessionId FROM agent_runs WHERE task_id = ?`)
+    .get(task.id) as { id: string; agentSessionId: string };
+  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id = ?').get(activeRun.agentSessionId) as { directory: string };
+  const appSessionId = 'wake-session-1';
+  sessionsDb.createAppSession(appSessionId, 'opencode', directory);
+  db.prepare('UPDATE agent_sessions SET session_id = ? WHERE id = ?').run(appSessionId, activeRun.agentSessionId);
+
+  const submissionId = 'wake-sub-1';
+  const nowIso = new Date().toISOString();
+  const submissionRow = {
+    submissionId,
+    sessionId: appSessionId,
+    userId: owner,
+    content: 'run task',
+    options: {},
+    state: 'running' as const,
+    result: [],
+    error: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  sessionControlDb.insert(submissionRow);
+  db.prepare(`UPDATE agent_runs SET state = 'active', session_id = ?, submission_id = ? WHERE id = ?`)
+    .run(appSessionId, submissionId, activeRun.id);
+
+  const origListEligibleRuns = personalAgentDb.listEligibleRuns.bind(personalAgentDb);
+  t.mock.method(personalAgentDb, 'listEligibleRuns', (now?: Date) =>
+    origListEligibleRuns(now).filter((row) => row.owner === owner),
+  );
+  t.mock.method(personalAgentDb, 'hasActiveToolReportingTaskForProvider', () => false);
+  t.mock.method(sessionsService, 'listRunningSessions', async () => []);
+  t.mock.method(providerTokenUsageService, 'getSessionTokenUsage', async () => null);
+  t.after(async () => {
+    await agentWorker.close();
+  });
+
+  agentWorker.start();
+  // Allow the initial 10ms tick to inspect the running submission and arm the 750ms fallback timer.
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(personalAgentDb.getTask(owner, task.id)?.status, 'queued');
+
+  const startedAt = Date.now();
+  const tracker = createSubmissionResult(submissionRow, () => false);
+  tracker.observe(createNormalizedMessage({
+    id: 'wake-reply-1',
+    provider: 'opencode',
+    sessionId: appSessionId,
+    kind: 'text',
+    role: 'assistant',
+    content: JSON.stringify({ outcome: 'completed', summary: 'Finished fast' }),
+  }));
+  tracker.observe(createCompleteMessage({ provider: 'opencode', sessionId: appSessionId, exitCode: 0 }));
+
+  // Worker must settle well before the 750ms poll interval.
+  let settled = false;
+  for (let i = 0; i < 40; i++) {
+    const runState = (db.prepare('SELECT state FROM agent_runs WHERE id = ?').get(activeRun.id) as { state: string }).state;
+    if (runState === 'succeeded') {
+      settled = true;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(settled, true, 'agentWorker should settle the run upon terminal submission event');
+  assert.ok(elapsedMs < 350, `Expected immediate event-driven wakeup (<350ms), took ${elapsedMs}ms`);
+});

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { getConnection } from '@/modules/database/connection.js';
-import { hasAgentSessionsTable } from '@/modules/database/repositories/assistant-session.db.js';
+import { projectAssistantExclusionClause } from '@/modules/database/repositories/session-visibility.js';
 import type { CreateProjectPathResult, ProjectRepositoryRow } from '@/shared/types.js';
 import { normalizeProjectPath } from '@/shared/utils.js';
 
@@ -89,13 +89,10 @@ export const projectsDb = {
 
     getProjectPaths(): ProjectRepositoryRow[] {
         const db = getConnection();
-        const assistantExclusion = hasAgentSessionsTable()
-            ? ' AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.directory=projects.project_path)'
-            : '';
         return db.prepare(`
             SELECT project_id, project_path, custom_project_name, isStarred, isArchived
             FROM projects
-            WHERE isArchived = 0${assistantExclusion}
+            WHERE isArchived = 0${projectAssistantExclusionClause()}
         `).all() as ProjectRepositoryRow[];
     },
 
@@ -105,13 +102,10 @@ export const projectsDb = {
      */
     getArchivedProjectPaths(): ProjectRepositoryRow[] {
         const db = getConnection();
-        const assistantExclusion = hasAgentSessionsTable()
-            ? ' AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.directory=projects.project_path)'
-            : '';
         return db.prepare(`
             SELECT project_id, project_path, custom_project_name, isStarred, isArchived
             FROM projects
-            WHERE isArchived = 1${assistantExclusion}
+            WHERE isArchived = 1${projectAssistantExclusionClause()}
         `).all() as ProjectRepositoryRow[];
     },
 

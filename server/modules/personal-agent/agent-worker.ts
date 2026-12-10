@@ -8,7 +8,7 @@ import {
   providerTokenUsageService,
   sessionsService,
 } from '@/modules/providers/index.js';
-import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
+import { sessionControlService, submissionDispatcher, subscribeSubmissionTerminal } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { assistantProviders, type AgentRun } from '@/shared/index.js';
 
@@ -33,6 +33,10 @@ import { registerAgentWorkerWaker } from './agent-wake.js';
 
 const busy = new Set<string>();
 const inFlightRuns = new Set<Promise<void>>();
+// Maps active submissionId -> runId so terminal transitions wake the worker immediately.
+const watchedSubmissions = new Map<string, string>();
+// Tracks runs whose submission hit a terminal state while `processRun` was still in-flight.
+const terminalWokenRuns = new Set<string>();
 const MAX_CONCURRENT_RUNS = 8;
 const ACTIVE_POLL_MS = 750;
 const IDLE_SWEEP_MS = 60_000;
@@ -41,6 +45,7 @@ const COMMAND_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 let lastPruneAt = 0;
 let running = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let unsubscribeSubmissionTerminal: (() => void) | undefined;
 let nextScheduledAt = Number.POSITIVE_INFINITY;
 
 function eligible() {
@@ -94,6 +99,7 @@ async function submit(run: AgentRun) {
   if (!running) return;
   personalAgentDb.setRunSession(run.id, run.session);
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.
+  let submittedId: string | undefined;
   runCommittedTransaction(() => {
     if (run.task && agentService.task(run.owner, run.task).status === 'stopping') return;
     sessionsDb.setSessionPermissionMode(run.session, run.permissionMode);
@@ -105,7 +111,11 @@ async function submit(run: AgentRun) {
       ...(run.task ? { unattended: true } : {}),
     });
     personalAgentDb.setRunSubmission(run.id, ack.submissionId);
+    submittedId = ack.submissionId;
   });
+  if (submittedId && running) {
+    watchedSubmissions.set(submittedId, run.id);
+  }
 }
 
 async function quiescent({ session, provider }: AgentRun, stop: boolean) {
@@ -130,9 +140,11 @@ async function processRun(run: AgentRun) {
   }
   const row = sessionControlService.submission(run.owner, run.session, run.submission);
   if (['queued', 'running', 'waiting-for-input'].includes(row.state)) {
+    if (running) watchedSubmissions.set(run.submission, run.id);
     if (stop) await submissionDispatcher.cancel(run.owner, run.session, run.submission);
     return;
   }
+  watchedSubmissions.delete(run.submission);
   if (!(await quiescent(run, stop))) return;
   const usage = run.session
     ? extractRunUsage(await providerTokenUsageService.getSessionTokenUsage(run.session).catch(() => null))
@@ -242,7 +254,8 @@ function tick() {
       .finally(() => {
         busy.delete(run.id);
         inFlightRuns.delete(work);
-        if (running) scheduleNext(ACTIVE_POLL_MS);
+        const wokeWhileBusy = terminalWokenRuns.delete(run.id);
+        if (running) scheduleNext(wokeWhileBusy ? 0 : ACTIVE_POLL_MS, wokeWhileBusy);
       });
     inFlightRuns.add(work);
   }
@@ -261,11 +274,27 @@ export const agentWorker = {
       console.error('[Assistant] Could not prune old command receipts', error);
     }
     registerAgentWorkerWaker(() => scheduleNext(10));
+    unsubscribeSubmissionTerminal?.();
+    unsubscribeSubmissionTerminal = subscribeSubmissionTerminal((submissionId) => {
+      if (!running) return;
+      const runId = watchedSubmissions.get(submissionId);
+      if (!runId) return;
+      watchedSubmissions.delete(submissionId);
+      if (busy.has(runId)) {
+        terminalWokenRuns.add(runId);
+        return;
+      }
+      scheduleNext(0);
+    });
     scheduleNext(10, true);
   },
   stopScheduling(): void {
     running = false;
     registerAgentWorkerWaker(null);
+    unsubscribeSubmissionTerminal?.();
+    unsubscribeSubmissionTerminal = undefined;
+    watchedSubmissions.clear();
+    terminalWokenRuns.clear();
     if (timer) {
       clearTimeout(timer);
       timer = undefined;

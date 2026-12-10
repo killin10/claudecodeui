@@ -2,7 +2,7 @@ export { sessionSynchronizerService } from './services/session-synchronizer.serv
 export { providerSkillsService } from './services/skills.service.js';
 export { providerMcpService } from './services/mcp.service.js';
 export { providerCapabilitiesService } from './services/provider-capabilities.service.js';
-export { providerRuntimeService } from './services/provider-runtime.service.js';
+export { providerRuntimeService, registerRuntimeRunInterceptor } from './services/provider-runtime.service.js';
 
 // providerModelsService: used by Commands to list models and resolve the active session model.
 export { providerModelsService } from './services/provider-models.service.js';
@@ -47,10 +47,8 @@ export {
 // openAntigravityTerminal: used by the WebSocket Shell tab for native Antigravity PTY handoff.
 export { openAntigravityTerminal } from './list/antigravity/antigravity.provider.js';
 
-// Assistant MCP bridge exports: used by the server composition root and Personal Agent
-// so Providers invokes personal-agent hooks, shares the MCP path, and enforces session authorization.
+// Assistant MCP bridge exports: thin provider-side hook/context registry consumed by Personal Agent and tests.
 export {
-  ASSISTANT_MCP_ENDPOINT_PATH,
   getAssistantMcpEndpointUrl,
   registerAssistantProviderHooks,
   resolveActiveAssistantContext,

@@ -3,10 +3,25 @@ import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { NormalizedMessage, SessionSubmission } from '@/shared/index.js';
 
 const ACTIVE: SessionSubmission['state'][] = ['running', 'waiting-for-input'];
+const TERMINAL_SUBMISSION_STATES = new Set<SessionSubmission['state']>(['succeeded', 'failed', 'cancelled']);
+const terminalSubmissionListeners = new Set<(submissionId: string) => void>();
+
+/**
+ * Subscribes to terminal submission transitions (`succeeded`, `failed`, `cancelled`)
+ * so background workers wake immediately instead of waiting on a poll interval.
+ * Returns an unsubscribe callback. Consumed by Personal Agent (`agent-worker.ts`) via `@/modules/session-control/index.js`.
+ */
+export function subscribeSubmissionTerminal(listener: (submissionId: string) => void): () => void {
+  terminalSubmissionListeners.add(listener);
+  return () => {
+    terminalSubmissionListeners.delete(listener);
+  };
+}
 
 /**
  * Moves a submission between states and, when the row actually changed, tells
  * open sockets which session's submission moved so schedules refresh without polling.
+ * Terminal transitions also notify in-process subscribers immediately.
  * Used by the submission result tracker and the submission dispatcher.
  */
 export function transitionSubmission(
@@ -25,6 +40,15 @@ export function transitionSubmission(
       state,
       timestamp: new Date().toISOString(),
     }), row.userId);
+    if (TERMINAL_SUBMISSION_STATES.has(state)) {
+      for (const listener of [...terminalSubmissionListeners]) {
+        try {
+          listener(row.submissionId);
+        } catch (listenerError) {
+          console.error('[SessionControl] Submission terminal listener failed', listenerError);
+        }
+      }
+    }
   }
   return changed;
 }

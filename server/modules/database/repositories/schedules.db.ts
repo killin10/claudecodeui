@@ -219,6 +219,22 @@ export const schedulesDb = {
         .all(userId, after, limit) as TaskRow[]
     ).map(task);
   },
+  /** Lists non-deleted schedules attached to a session so archive/delete flows can broadcast `schedules_changed`. */
+  listForSession(
+    sessionId: string,
+    options: { enabledOnly?: boolean } = {},
+  ): Array<{ scheduleId: string; userId: number; sessionId: string }> {
+    const db = getConnection();
+    const hasTable = Boolean(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schedules'").get(),
+    );
+    if (!hasTable) return [];
+    const enabledClause = options.enabledOnly ? ' AND enabled = 1' : '';
+    const rows = db
+      .prepare(`SELECT id, user_id, session_id FROM schedules WHERE session_id = ? AND deleted = 0${enabledClause}`)
+      .all(sessionId) as Array<{ id: string; user_id: number; session_id: string }>;
+    return rows.map((row) => ({ scheduleId: row.id, userId: row.user_id, sessionId: row.session_id }));
+  },
   save(value: Schedule) {
     getConnection()
       .prepare(

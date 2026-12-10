@@ -22,6 +22,7 @@ import {
   registerDesktopNotificationClient,
   unregisterDesktopNotificationClient,
 } from '@/modules/notifications/index.js';
+import { registerPersonalAgentRuntime } from '@/modules/personal-agent/index.js';
 import { AcpPermissions } from '@/modules/providers/acp/acp-permissions.js';
 import { AcpRuntime, clearAcpSessionCostUsd, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
@@ -389,11 +390,13 @@ test('bindAntigravityAssistantTurn verifies required MCP tools and injects backg
   );
 
   // Missing required tool fails before spawning agy.
+  registerPersonalAgentRuntime();
   registerAssistantProviderHooks({
     handleMcp: async () => ({ status: 200, payload: { result: { tools: [{ name: 'notify_user' }] } } }),
     requiredTools: () => ['notify_user', 'ask_user', 'deliver_result'],
     instructions: () => 'AGY_ROLE',
-  });
+    strings: undefined,
+  }, { merge: true });
   await assert.rejects(
     () => dispatchIdentity.run(submissionId, () => bindAntigravityAssistantTurn(workspaceDir, appSessionId)),
     /could not connect this assistant turn/i,
@@ -419,7 +422,7 @@ test('bindAntigravityAssistantTurn verifies required MCP tools and injects backg
       reportCalls.push({ session, token });
       return `REPORT_SCRIPT(${token.slice(0, 6)})`;
     },
-  });
+  }, { merge: true });
 
   const binding = await dispatchIdentity.run(submissionId, () =>
     bindAntigravityAssistantTurn(workspaceDir, appSessionId),

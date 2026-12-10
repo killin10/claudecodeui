@@ -7,7 +7,7 @@ import {
   sessionsDb,
 } from '@/modules/database/index.js';
 import { peekReceipt, runWithReceipt, sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
-import { broadcastToConnectedClients, chatRunRegistry } from '@/modules/websocket/index.js';
+import { broadcastSchedulesChanged, chatRunRegistry } from '@/modules/websocket/index.js';
 import {
   AppError,
   cursor,
@@ -33,12 +33,7 @@ import {
  * the owning transaction commits, never inside it.
  */
 function announce(userId: number, task: Pick<Schedule, 'scheduleId' | 'sessionId'>): void {
-  broadcastToConnectedClients(JSON.stringify({
-    kind: 'schedules_changed',
-    scheduleId: task.scheduleId,
-    sessionId: task.sessionId,
-    timestamp: new Date().toISOString(),
-  }), userId);
+  broadcastSchedulesChanged(userId, task);
 }
 
 function owned(userId: number, id: string, includeDeleted = false): Schedule {

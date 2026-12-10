@@ -6,6 +6,10 @@ import test from 'node:test';
 
 import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import {
+  createProviderRuntimeService,
+  registerRuntimeRunInterceptor,
+} from '@/modules/providers/services/provider-runtime.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -431,4 +435,56 @@ test('an unreadable registry never fails the running-sessions poll', { concurren
       },
     );
   });
+});
+
+test('registerRuntimeRunInterceptor decouples run interception from provider-runtime.service.ts', { concurrency: false }, async (t) => {
+  const nativeCalls: Array<{ command: string; options: Record<string, unknown> }> = [];
+  const fakeProvider = {
+    id: 'codex',
+    runtime: {
+      run: async (command: string, options: Record<string, unknown>) => {
+        nativeCalls.push({ command, options });
+        return 'native-result';
+      },
+      abort: async () => true,
+    },
+    sessions: {
+      normalizeMessage: () => [],
+    },
+    auth: {
+      getStatus: async () => ({ installed: true }),
+    },
+  } as unknown as IProvider;
+
+  const runtime = createProviderRuntimeService({
+    listProviders: () => [fakeProvider],
+    resolveProvider: () => fakeProvider,
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async () => undefined,
+    getProviderModels: async () => ({ DEFAULT: 'm1', OPTIONS: [] }),
+  });
+
+  // Returning null falls through to the provider runtime; returning a Promise short-circuits it.
+  const unregister = registerRuntimeRunInterceptor((provider, command, options) => {
+    if (options.interceptTag === 'block') {
+      return Promise.resolve(`intercepted:${provider.id}:${command}`);
+    }
+    return null;
+  });
+  t.after(unregister);
+
+  const intercepted = await runtime.run('codex', 'hello', { interceptTag: 'block' }, { send() {} });
+  assert.equal(intercepted, 'intercepted:codex:hello');
+  assert.equal(nativeCalls.length, 0);
+
+  const passthrough = await runtime.run('codex', 'world', { interceptTag: 'pass' }, { send() {} });
+  assert.equal(passthrough, 'native-result');
+  assert.equal(nativeCalls.length, 1);
+  assert.equal(nativeCalls[0]?.command, 'world');
+
+  // Unregistering restores direct dispatch even for previously intercepted options.
+  unregister();
+  const afterUnregister = await runtime.run('codex', 'again', { interceptTag: 'block' }, { send() {} });
+  assert.equal(afterUnregister, 'native-result');
+  assert.equal(nativeCalls.length, 2);
 });

@@ -13,6 +13,7 @@ import { taskContext, referencedEvent } from './agent-events.js';
 import { extractRunUsage, type AgentRunUsage } from './agent-run-usage.js';
 import { wakeAgentWorker } from './agent-wake.js';
 import { agentService, runCommittedTransaction, serializeAgentRunInput } from './agent.service.js';
+import { ensurePersonalAgentRuntimeDefaults } from './assistant-runtime-interceptor.js';
 
 function initialSessionTitle(owner: number, agentSessionId: string): string | undefined {
   const receipt = sessionControlDb.receipt(owner, 'create', 'assistant.' + agentSessionId);
@@ -266,3 +267,6 @@ export async function runAssistantChat(
     }
   }
 }
+
+// Automatically wire Personal Agent's runtime interceptor and active-context hooks when loaded.
+ensurePersonalAgentRuntimeDefaults(runAssistantChat);

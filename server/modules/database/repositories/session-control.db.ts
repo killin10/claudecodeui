@@ -4,7 +4,8 @@ import { getConnection } from '@/modules/database/connection.js';
 import type { SessionSubmission } from '@/shared/index.js';
 
 import { idempotencyReceiptsDb } from './idempotency-receipts.db.js';
-import { normalizeSessionRows, ownerVisibilityFilter, sessionsDb } from './sessions.db.js';
+import { ownerVisibilityFilter } from './session-visibility.js';
+import { normalizeSessionRows, sessionsDb } from './sessions.db.js';
 
 /** Schema consumed by database initialization for durable session submissions. */
 const SESSION_CONTROL_TABLES_SQL = `

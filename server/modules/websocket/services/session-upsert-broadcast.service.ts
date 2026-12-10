@@ -175,3 +175,23 @@ export function broadcastSessionRemoved(sessionId: string, projectPath: string |
 export function broadcastSidebarInvalidated(): void {
   broadcastToConnectedClients([JSON.stringify({ kind: 'sidebar_invalidated' })]);
 }
+
+/**
+ * Announces that one user's schedule changed (or was disabled/deleted by a session mutation)
+ * so connected UI clients refresh schedule views immediately without polling.
+ * Consumed by Schedules (`schedules.service.ts`) and Providers (`sessions.service.ts`).
+ */
+export function broadcastSchedulesChanged(
+  userId: number,
+  schedule: { scheduleId: string; sessionId: string },
+): void {
+  broadcastToConnectedClients(
+    JSON.stringify({
+      kind: 'schedules_changed',
+      scheduleId: schedule.scheduleId,
+      sessionId: schedule.sessionId,
+      timestamp: new Date().toISOString(),
+    }),
+    userId,
+  );
+}

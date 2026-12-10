@@ -1,6 +1,6 @@
 import { errorMessage } from '@/shared/utils.js';
+import type { RuntimeRunInterceptor } from '@/shared/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
-import { runThroughAssistantIfBound } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -41,6 +41,20 @@ const defaultDependencies: ProviderRuntimeServiceDependencies = {
     providerModelsService.resolveResumeModel(provider, sessionId, requestedModel),
   getProviderModels: (provider, workspacePath) => providerModelsService.getProviderModels(provider, workspacePath),
 };
+
+const runtimeRunInterceptors = new Set<RuntimeRunInterceptor>();
+
+/**
+ * Registers a generic interceptor invoked before dispatching to a provider's runtime.
+ * Returning a Promise short-circuits the default run; returning `null` falls through.
+ * Returns an unsubscribe callback. Consumed by Personal Agent bootstrap and runtime tests.
+ */
+export function registerRuntimeRunInterceptor(interceptor: RuntimeRunInterceptor): () => void {
+  runtimeRunInterceptors.add(interceptor);
+  return () => {
+    runtimeRunInterceptors.delete(interceptor);
+  };
+}
 
 /**
  * Creates the application-facing provider runtime dispatcher.
@@ -84,10 +98,11 @@ export function createProviderRuntimeService(
     writer: ProviderRuntimeWriter,
   ): Promise<unknown> => {
     const provider = dependencies.resolveProvider(providerName);
-    return (
-      runThroughAssistantIfBound(provider, command, options, writer, createRuntimeContext)
-      ?? provider.runtime.run(command, options, writer, createRuntimeContext(provider, options))
-    );
+    for (const interceptor of runtimeRunInterceptors) {
+      const intercepted = interceptor(provider, command, options, writer, createRuntimeContext);
+      if (intercepted !== null) return intercepted;
+    }
+    return provider.runtime.run(command, options, writer, createRuntimeContext(provider, options));
   };
 
   return {

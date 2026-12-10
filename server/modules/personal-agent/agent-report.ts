@@ -3,7 +3,8 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { getDatabasePath } from '@/modules/database/index.js';
-import { ASSISTANT_MCP_ENDPOINT_PATH } from '@/modules/providers/index.js';
+
+import { ASSISTANT_MCP_ENDPOINT_PATH } from './assistant-runtime-interceptor.js';
 
 const STATIC_REPORT_SCRIPT = `'use strict';
 const fs = require('node:fs');

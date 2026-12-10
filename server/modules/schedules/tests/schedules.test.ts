@@ -486,3 +486,45 @@ test('replaying schedule.create after session deletion returns 410 and schedules
     (error: unknown) => error instanceof AppError && error.statusCode === 410 && error.code === 'RESOURCE_DELETED',
   );
 });
+
+test('archiving or deleting a session with schedules broadcasts schedules_changed only to schedule owners', async (t) => {
+  const { user, id, create } = await fixture(t);
+  const bob = Number(userDb.createUser('bob-archive-watch', 'hash').id);
+  const ownerFrames: Array<Record<string, unknown>> = [];
+  const bobFrames: Array<Record<string, unknown>> = [];
+  const ownerSocket = { readyState: 1, userId: user, send: (data: string) => ownerFrames.push(JSON.parse(data)) };
+  const bobSocket = { readyState: 1, userId: bob, send: (data: string) => bobFrames.push(JSON.parse(data)) };
+  connectedClients.add(ownerSocket as never);
+  connectedClients.add(bobSocket as never);
+  t.after(() => { connectedClients.clear(); });
+
+  const activeSchedule = await create({ name: 'Active on session A', enabled: true });
+  const pausedSchedule = await create({ name: 'Paused on session A', enabled: false });
+  ownerFrames.length = 0;
+  bobFrames.length = 0;
+
+  // Archiving disables active schedules and broadcasts schedules_changed for active ones only.
+  await sessionsService.deleteOrArchiveSessionById(id);
+  assert.equal(schedulesDb.get(activeSchedule.scheduleId)?.enabled, false);
+  const archiveScheduleFrames = ownerFrames.filter((frame) => frame.kind === 'schedules_changed');
+  assert.equal(archiveScheduleFrames.length, 1);
+  assert.equal(archiveScheduleFrames[0]?.scheduleId, activeSchedule.scheduleId);
+  assert.equal(archiveScheduleFrames[0]?.sessionId, id);
+  assert.equal(bobFrames.some((frame) => frame.kind === 'schedules_changed'), false);
+
+  // Re-archiving an already archived session emits no duplicate schedules_changed.
+  ownerFrames.length = 0;
+  await sessionsService.deleteOrArchiveSessionById(id);
+  assert.equal(ownerFrames.some((frame) => frame.kind === 'schedules_changed'), false);
+
+  // Permanently deleting a session broadcasts schedules_changed for every non-deleted schedule on that session.
+  ownerFrames.length = 0;
+  bobFrames.length = 0;
+  await sessionsService.deleteOrArchiveSessionById(id, { force: true });
+  const deleteScheduleIds = ownerFrames
+    .filter((frame) => frame.kind === 'schedules_changed')
+    .map((frame) => frame.scheduleId)
+    .sort();
+  assert.deepEqual(deleteScheduleIds, [activeSchedule.scheduleId, pausedSchedule.scheduleId].sort());
+  assert.equal(bobFrames.some((frame) => frame.kind === 'schedules_changed'), false);
+});

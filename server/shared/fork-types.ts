@@ -2,12 +2,16 @@ import type { Dirent } from 'node:fs';
 
 import type { ContentBlock, McpServer } from '@agentclientprotocol/sdk';
 
+import type { IProvider } from './interfaces.js';
 import type {
+  AnyRecord,
   LLMProvider,
   McpScope,
   McpTransport,
   NormalizedMessage,
   ProviderMcpServer,
+  ProviderRuntimeContext,
+  ProviderRuntimeWriter,
 } from './types.js';
 
 //----------------- ACP TURN CONTEXT ------------
@@ -385,4 +389,83 @@ export type ProviderTokenUsageLookupArgs = {
   readDirectory: (directoryPath: string) => Promise<Dirent[]>;
   readTextFile: (filePath: string) => Promise<string>;
   readTextFileTail: (filePath: string, maxBytes: number) => Promise<ProviderTokenUsageFileTail>;
+};
+
+// ---------------------------
+//----------------- PROVIDER RUNTIME INTERCEPTOR & ASSISTANT HOOKS ------------
+/**
+ * Generic interception seam invoked by `providerRuntimeService.run` before
+ * dispatching to a provider's native runtime. Returning a Promise short-circuits
+ * the default runtime execution; returning `null` lets dispatch continue normally.
+ *
+ * Used by Providers (`provider-runtime.service.ts`) and Personal Agent
+ * (`assistant-runtime-interceptor.ts`) so Providers stays decoupled from
+ * Personal Agent domain logic.
+ */
+export type RuntimeRunInterceptor = (
+  provider: IProvider,
+  command: string,
+  options: AnyRecord,
+  writer: ProviderRuntimeWriter,
+  createRuntimeContext: (provider: IProvider, options: AnyRecord) => ProviderRuntimeContext,
+) => Promise<unknown> | null;
+
+/**
+ * Active assistant run metadata resolved for a dispatched provider turn.
+ *
+ * Used by Providers assistant adapters (`assistant-mcp-bridge.service.ts`,
+ * `assistant-turn-preflight.ts`, Codex/OpenCode/Pi/Antigravity hosts) and
+ * Personal Agent (`assistant-runtime-interceptor.ts`).
+ */
+export type ActiveAssistantRunContext = {
+  owner: number;
+  task: string;
+  capability: string;
+  reportToken: string;
+  context: string | null;
+};
+
+/**
+ * Localized error and status strings surfaced by provider-side assistant hosts.
+ *
+ * Used by Providers (`assistant-mcp-bridge.service.ts`) and Personal Agent (`agent-i18n.ts`).
+ */
+export type AssistantHostStrings = {
+  taskServer: string;
+  toolsOffline: string;
+  taskToolsDenied: string;
+  toolFailed: string;
+  unknownTool: string;
+};
+
+/**
+ * In-process JSON-RPC handler for assistant MCP tool calls, avoiding loopback HTTP
+ * when the provider host and Personal Agent run in the same Node process.
+ *
+ * Used by Providers (`assistant-mcp-bridge.service.ts`) and Personal Agent (`agent-mcp.ts`).
+ */
+export type AssistantMcpJsonRpcHandler = (
+  bearerToken: string,
+  request: { id?: unknown; method: string; params?: AnyRecord },
+) => Promise<{ status: number; payload?: { error?: unknown; result?: AnyRecord } }>;
+
+/**
+ * Provider-side hook contract registered by Personal Agent so provider adapters
+ * can resolve active assistant context, verify MCP tools, and fetch instructions
+ * without importing Personal Agent or querying Personal Agent tables directly.
+ *
+ * Used by Providers (`assistant-mcp-bridge.service.ts`) and Personal Agent (`index.ts`).
+ */
+export type AssistantProviderHooks = {
+  handleMcp?: AssistantMcpJsonRpcHandler;
+  getMcpEndpointUrl?: () => string;
+  resolveActiveContext?: (
+    directory: string,
+    session: string | null,
+    turnScoped?: boolean,
+  ) => ActiveAssistantRunContext | null;
+  instructions?: (task: string) => string;
+  backgroundReportInstructions?: (session: string, token: string) => Promise<string>;
+  strings?: (owner?: number) => AssistantHostStrings;
+  requiredTools?: (task: string) => readonly string[];
 };

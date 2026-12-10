@@ -7,6 +7,11 @@ import test from 'node:test';
 import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { hasAgentSessionsTable } from '@/modules/database/repositories/assistant-session.db.js';
+import {
+  canAccessIndexedSession,
+  ownerVisibilityFilter,
+  projectAssistantExclusionClause,
+} from '@/modules/database/repositories/session-visibility.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 import {
@@ -622,5 +627,81 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
     assert.equal(db.prepare('SELECT count(*) AS n FROM agent_runs WHERE task_id = ?').pluck().get('task-rep-1'), 0);
     db.prepare('DELETE FROM users WHERE id = ?').run(owner);
     assert.equal(db.prepare('SELECT count(*) AS n FROM users WHERE id = ?').pluck().get(owner), 0);
+  });
+});
+
+test('session-visibility helpers preserve owner-scoped and assistant-hidden filtering across sessions and projects', async () => {
+  await withIsolatedDatabase(() => {
+    const db = getConnection();
+    const alice = Number(userDb.createUser('vis-alice', 'hash').id);
+    const bob = Number(userDb.createUser('vis-bob', 'hash').id);
+    const sharedProject = '/workspace/vis-shared';
+    const assistantDirActive = '/workspace/vis-assistant-active';
+    const assistantDirArchived = '/workspace/vis-assistant-archived';
+
+    projectsDb.createProjectPath(sharedProject);
+    projectsDb.createProjectPath(assistantDirActive);
+    projectsDb.createProjectPath(assistantDirArchived);
+    projectsDb.updateProjectIsArchived(assistantDirArchived, true);
+
+    sessionsDb.createSession('vis-shared-claude', 'claude', sharedProject, 'Shared Claude');
+    sessionsDb.createAppSession('vis-alice-agy', 'antigravity', sharedProject, 'Alice AGY');
+    sessionsDb.assignOwner('vis-alice-agy', alice);
+    sessionsDb.createAppSession('vis-alice-assistant', 'codex', sharedProject, 'Alice Assistant');
+    db.prepare(
+      `INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id)
+       VALUES ('as-vis-1', ?, NULL, 'm1', ?, 'vis-alice-assistant')`,
+    ).run(alice, assistantDirActive);
+    db.prepare(
+      `INSERT INTO agent_sessions(id, owner, task_id, generation, is_current, model, directory, session_id)
+       VALUES ('as-vis-2', ?, NULL, 2, 0, 'm1', ?, NULL)`,
+    ).run(alice, assistantDirArchived);
+
+    // Owner-scoped and assistant visibility filters fail closed for null/omitted userId.
+    assert.deepEqual(
+      sessionsDb.getAllSessions().map((r) => r.session_id),
+      ['vis-shared-claude'],
+    );
+    assert.deepEqual(
+      sessionsDb.getAllSessions(null).map((r) => r.session_id),
+      ['vis-shared-claude'],
+    );
+    assert.deepEqual(
+      sessionsDb.getAllSessions(bob).map((r) => r.session_id),
+      ['vis-shared-claude'],
+    );
+    assert.deepEqual(
+      sessionsDb.getAllSessions(alice).map((r) => r.session_id).sort(),
+      ['vis-alice-agy', 'vis-alice-assistant', 'vis-shared-claude'],
+    );
+    // Sidebar / project queries exclude assistant-bound sessions even for their owner.
+    assert.deepEqual(
+      sessionsDb.getSessionsByProjectPath(sharedProject, alice).map((r) => r.session_id).sort(),
+      ['vis-alice-agy', 'vis-shared-claude'],
+    );
+    assert.deepEqual(
+      ownerVisibilityFilter(undefined, { allowUnscoped: true }),
+      { clause: '', params: [] },
+    );
+
+    // Per-session authorization helper enforces owner-scoped and assistant ownership.
+    assert.equal(canAccessIndexedSession('vis-shared-claude', null), true);
+    assert.equal(canAccessIndexedSession('vis-alice-agy', alice), true);
+    assert.equal(canAccessIndexedSession('vis-alice-agy', bob), false);
+    assert.equal(canAccessIndexedSession('vis-alice-agy', null), false);
+    assert.equal(canAccessIndexedSession('vis-alice-assistant', alice), true);
+    assert.equal(canAccessIndexedSession('vis-alice-assistant', bob), false);
+    assert.equal(canAccessIndexedSession('vis-alice-assistant', 'not-a-number'), false);
+
+    // Project assistant exclusion hides both active and archived assistant workspace directories.
+    assert.match(projectAssistantExclusionClause(), /NOT EXISTS \(SELECT 1 FROM agent_sessions/);
+    assert.deepEqual(
+      projectsDb.getProjectPaths().map((p) => p.project_path),
+      [sharedProject],
+    );
+    assert.deepEqual(
+      projectsDb.getArchivedProjectPaths().map((p) => p.project_path),
+      [],
+    );
   });
 });

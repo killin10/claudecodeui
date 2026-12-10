@@ -2,8 +2,13 @@ import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
-import { broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { projectsDb, schedulesDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
+import {
+  broadcastSchedulesChanged,
+  broadcastSessionRemoved,
+  broadcastSessionUpserted,
+  chatRunRegistry,
+} from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -974,8 +979,14 @@ export const sessionsService = {
     const removedOwnerId = isOwnerScopedProvider(session.provider) ? session.user_id : undefined;
 
     if (!options.force) {
+      const affectedSchedules = session.isArchived
+        ? []
+        : schedulesDb.listForSession(sessionId, { enabledOnly: true });
       sessionsDb.updateSessionIsArchived(sessionId, true);
       broadcastSessionRemoved(sessionId, session.project_path, removedOwnerId);
+      for (const schedule of affectedSchedules) {
+        broadcastSchedulesChanged(schedule.userId, schedule);
+      }
       return {
         sessionId,
         action: 'archived',
@@ -1006,6 +1017,7 @@ export const sessionsService = {
     // OpenCode scans read and index rows synchronously. Any scan during the
     // native request finishes before this cleanup; later scans see no native
     // row. Keep cleanup after the awaited deletion and without an async gap.
+    const affectedSchedules = schedulesDb.listForSession(sessionId);
     sessionsDb.clearSupersededProviderSessions(sessionId);
     const deleted = sessionsDb.deleteSessionById(sessionId);
     if (!deleted) {
@@ -1018,6 +1030,9 @@ export const sessionsService = {
     providerAdapter.sessions.onSessionDeleted?.(sessionId);
     sessionHistoryCache.invalidate(sessionId);
     broadcastSessionRemoved(sessionId, session.project_path, removedOwnerId);
+    for (const schedule of affectedSchedules) {
+      broadcastSchedulesChanged(schedule.userId, schedule);
+    }
 
     return {
       sessionId,

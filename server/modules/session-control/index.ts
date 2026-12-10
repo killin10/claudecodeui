@@ -15,4 +15,5 @@ export { createSubmissionDispatcher } from './session-submissions.service.js';
 
 // Server lifecycle snapshots owned sessions and enqueues restart continuations.
 export { registerAssistantRestartResumer, resumeSessionsAfterRestart, stopSessionsForRestart } from './session-restart.service.js';
-export { createSubmissionResult } from './submission-result.js';
+// Personal Agent uses `createSubmissionResult` for interactive runs and `subscribeSubmissionTerminal` for event-driven worker wakeups.
+export { createSubmissionResult, subscribeSubmissionTerminal } from './submission-result.js';

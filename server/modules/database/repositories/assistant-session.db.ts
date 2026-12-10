@@ -8,7 +8,7 @@ const agentSessionsTableExists = new WeakMap<object, boolean>();
 
 /**
  * Checks whether the optional Personal Agent `agent_sessions` table has been initialized.
- * Consumed by `sessions.db.ts` and `projects.db.ts` to gate optional assistant-session SQL predicates.
+ * Consumed by `session-visibility.ts` and `assistant-session.db.ts` to gate optional assistant-session SQL predicates.
  */
 export function hasAgentSessionsTable(): boolean {
   const db = getConnection();
@@ -54,7 +54,7 @@ export function assistantSession(session: string | null | undefined): boolean {
 
 /**
  * Pure persistence lookup for an active assistant run matching `(directory, session, submissionId)`.
- * Consumed by Providers (`assistant-mcp-bridge.service.ts`) via `@/modules/database/index.js`.
+ * Consumed by Personal Agent (`assistant-runtime-interceptor.ts`) via `@/modules/database/index.js`.
  */
 export function findActiveAssistantContext(
   directory: string,

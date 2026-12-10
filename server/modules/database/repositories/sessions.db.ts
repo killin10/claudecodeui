@@ -1,11 +1,11 @@
 import type { Database } from 'better-sqlite3';
 
 import { getConnection } from '@/modules/database/connection.js';
-import { hasAgentSessionsTable } from '@/modules/database/repositories/assistant-session.db.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionExtensionsDb } from '@/modules/database/repositories/session-extensions.db.js';
 import { sessionMessagesDb } from '@/modules/database/repositories/session-messages.db.js';
-import { isManagedTranscriptProvider, isOwnerScopedProvider, normalizeProjectPath, OWNER_SCOPED_PROVIDERS } from '@/shared/index.js';
+import { canAccessIndexedSession, ownerVisibilityFilter } from '@/modules/database/repositories/session-visibility.js';
+import { isManagedTranscriptProvider, isOwnerScopedProvider, normalizeProjectPath } from '@/shared/index.js';
 import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
 
 type SessionRow = {
@@ -161,41 +161,6 @@ function normalizeProjectPathForProvider(provider: string, projectPath: string):
   return normalizeProjectPath(projectPath);
 }
 
-/**
- * Shared SQL visibility predicate for owner-scoped providers (`antigravity`) and
- * Personal Agent sessions. Fail-closed when `userId` is null or omitted unless
- * `allowUnscoped` is explicitly requested by an internal administrative check.
- * Used by `sessionsDb` and `sessionControlDb`.
- */
-export function ownerVisibilityFilter(
-  userId: number | null | undefined,
-  options: { alias?: string; excludeAssistantSessions?: boolean; allowUnscoped?: boolean } = {},
-): { clause: string; params: number[] } {
-  const { alias = '', excludeAssistantSessions = false, allowUnscoped = false } = options;
-  if (allowUnscoped && userId === undefined) return { clause: '', params: [] };
-  const prefix = `${alias || 'sessions'}.`;
-  const hasAgentSessions = hasAgentSessionsTable();
-  const ownerScopedSqlList = OWNER_SCOPED_PROVIDERS.map((provider) => `'${provider}'`).join(', ');
-  if (userId === null || userId === undefined) {
-    const assistantClause = hasAgentSessions
-      ? ` AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
-      : '';
-    return {
-      clause: ` AND ${prefix}provider NOT IN (${ownerScopedSqlList})${assistantClause}`,
-      params: [],
-    };
-  }
-  const assistantClause = !hasAgentSessions
-    ? ''
-    : excludeAssistantSessions
-      ? `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
-      : `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id AND b.owner <> ?)`;
-  return {
-    clause: ` AND (${prefix}provider NOT IN (${ownerScopedSqlList}) OR ${prefix}user_id = ?) ${assistantClause}`,
-    params: !hasAgentSessions || excludeAssistantSessions ? [userId] : [userId, userId],
-  };
-}
-
 export const sessionsDb = {
   /**
    * Authorizes access to any indexed session: ordinary workspaces are shared,
@@ -204,29 +169,7 @@ export const sessionsDb = {
    * Used by providers, projects, schedules, session-control, and websocket modules.
    */
   canAccessSession(session: string, owner: unknown): boolean {
-    const query = hasAgentSessionsTable()
-      ? `SELECT s.provider, s.user_id, b.owner AS assistant_owner
-         FROM sessions s LEFT JOIN agent_sessions b ON b.session_id = s.session_id
-         WHERE s.session_id = ? OR s.provider_session_id = ?
-         ORDER BY (s.session_id = ?) DESC LIMIT 1`
-      : `SELECT s.provider, s.user_id, NULL AS assistant_owner
-         FROM sessions s
-         WHERE s.session_id = ? OR s.provider_session_id = ?
-         ORDER BY (s.session_id = ?) DESC LIMIT 1`;
-    const row = getConnection()
-      .prepare(query)
-      .get(session, session, session) as
-      | { provider: string; user_id: number | null; assistant_owner: number | null }
-      | undefined;
-    if (!row) return true;
-    const ownerScoped = isOwnerScopedProvider(row.provider);
-    if (!ownerScoped && row.assistant_owner == null) return true;
-    const ownerId =
-      typeof owner === 'number' || (typeof owner === 'string' && owner.trim() !== '') ? Number(owner) : NaN;
-    if (!Number.isSafeInteger(ownerId)) return false;
-    if (ownerScoped && row.user_id !== ownerId) return false;
-    if (row.assistant_owner != null && row.assistant_owner !== ownerId) return false;
-    return true;
+    return canAccessIndexedSession(session, owner);
   },
 
   /** Session-control reads the saved mode; NULL means inherit user preferences. */

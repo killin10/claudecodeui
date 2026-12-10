@@ -24,6 +24,7 @@ import {
   registerDesktopNotificationClient,
   unregisterDesktopNotificationClient,
 } from '@/modules/notifications/index.js';
+import { registerPersonalAgentRuntime } from '@/modules/personal-agent/index.js';
 import { appendFilesInputTag } from '@/shared/image-attachments.js';
 import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.js';
 import { createCompactionMessage } from '@/shared/utils.js';
@@ -2534,6 +2535,7 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
   );
 
   const capturedReportArgs: Array<{ session: string; token: string }> = [];
+  registerPersonalAgentRuntime();
   registerAssistantProviderHooks({
     handleMcp: async (token, req) => {
       if (token !== turnCapability) return { status: 401 };
@@ -2555,7 +2557,7 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
       capturedReportArgs.push({ session, token });
       return `REPORT_HELPER(${token.slice(0, 6)})`;
     },
-  });
+  }, { merge: true });
 
   const binding = await dispatchIdentity.run(submissionId, () =>
     bindPiAssistantTurn(workspaceDir, appSessionId, 'ignored'),

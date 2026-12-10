@@ -4,6 +4,7 @@ import {
   agentMcpRouter,
   agentRouter,
   agentWorker,
+  ASSISTANT_MCP_ENDPOINT_PATH,
   registerPersonalAgentRuntime,
 } from '@/modules/personal-agent/index.js';
 import {
@@ -30,7 +31,7 @@ export function mountForkPublicRoutes(app: Express, parsePublicBody: RequestHand
   // Session automation authenticates a per-user UI API key, independently of the legacy API_KEY gate.
   app.use('/api/session-control/v1/schedules', createSchedulesRouter());
   registerPersonalAgentRuntime();
-  app.use('/api/personal-agent-mcp', parsePublicBody, agentMcpRouter());
+  app.use(ASSISTANT_MCP_ENDPOINT_PATH, parsePublicBody, agentMcpRouter());
   app.use('/api/session-control/v1', createSessionControlRouter(submissionDispatcher));
 }
 

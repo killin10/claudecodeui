@@ -19,6 +19,7 @@ export type { SessionForkAncestor } from './types.js';
 // eslint-disable-next-line boundaries/no-unknown
 export { assistantProviders, dispatchIdentity } from './fork-utils.js';
 export type {
+  ActiveAssistantRunContext,
   AgentArtifact,
   AgentDetail,
   AgentExecution,
@@ -31,7 +32,11 @@ export type {
   AgentTaskEvent,
   AgentTriggerKind,
   AgentTriggerSummary,
+  AssistantHostStrings,
+  AssistantMcpJsonRpcHandler,
+  AssistantProviderHooks,
   PersonalAgentWorkspaceRow,
+  RuntimeRunInterceptor,
   SaveMcpServerToProvidersInput,
   Schedule,
   ScheduleDefinition,
