@@ -136,5 +136,11 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
-  "eventProgress": "Update"
+  "eventProgress": "Update",
+  "mainDefaults": "Исполнитель основного диалога",
+  "mainDefaultsHint": "Используется для следующего хода в основном диалоге с ассистентом.",
+  "taskDefaults": "Исполнитель задач по умолчанию",
+  "taskDefaultsHint": "Используется для новых фоновых задач и проверок по расписанию. Существующие задачи сохраняют свои настройки.",
+  "taskExecutorSeparate": "Использовать отдельный исполнитель для задач",
+  "taskExecutorInheritHint": "Новые задачи наследуют исполнитель основного диалога ({{executor}} · {{model}})."
 }

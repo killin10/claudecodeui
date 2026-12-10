@@ -136,5 +136,11 @@
   "eventQuestion": "等你回覆",
   "eventDelivery": "已交付",
   "eventIssue": "異常提醒",
-  "eventProgress": "進度同步"
+  "eventProgress": "進度同步",
+  "mainDefaults": "主對話預設執行",
+  "mainDefaultsHint": "用於「我的助理」主對話的下一輪。",
+  "taskDefaults": "任務預設執行",
+  "taskDefaultsHint": "用於新建的背景任務與定時檢查；既有任務維持各自設定。",
+  "taskExecutorSeparate": "為任務獨立設定執行器",
+  "taskExecutorInheritHint": "新建任務將沿用主對話執行器（{{executor}} · {{model}}）。"
 }

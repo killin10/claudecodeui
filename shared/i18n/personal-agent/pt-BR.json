@@ -136,5 +136,11 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
-  "eventProgress": "Update"
+  "eventProgress": "Update",
+  "mainDefaults": "Executor da conversa principal",
+  "mainDefaultsHint": "Usado para o próximo turno na conversa principal do assistente.",
+  "taskDefaults": "Executor padrão de tarefas",
+  "taskDefaultsHint": "Usado para novas tarefas em segundo plano e verificações agendadas. Tarefas existentes mantêm suas configurações.",
+  "taskExecutorSeparate": "Usar um executor separado para tarefas",
+  "taskExecutorInheritHint": "Novas tarefas herdam o executor principal ({{executor}} · {{model}})."
 }

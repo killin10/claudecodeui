@@ -136,5 +136,11 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
-  "eventProgress": "Update"
+  "eventProgress": "Update",
+  "mainDefaults": "Standard-Executor für Hauptunterhaltung",
+  "mainDefaultsHint": "Wird für den nächsten Zug in der Hauptunterhaltung verwendet.",
+  "taskDefaults": "Standard-Executor für Aufgaben",
+  "taskDefaultsHint": "Wird für neu erstellte Hintergrundaufgaben und geplante Prüfungen verwendet. Bestehende Aufgaben behalten ihre Einstellungen.",
+  "taskExecutorSeparate": "Separaten Executor für Aufgaben verwenden",
+  "taskExecutorInheritHint": "Neue Aufgaben übernehmen den Executor der Hauptunterhaltung ({{executor}} · {{model}})."
 }

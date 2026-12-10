@@ -136,5 +136,11 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
-  "eventProgress": "Update"
+  "eventProgress": "Update",
+  "mainDefaults": "Výchozí exekutor hlavní konverzace",
+  "mainDefaultsHint": "Použije se pro další krok v hlavní konverzaci s asistentem.",
+  "taskDefaults": "Výchozí exekutor úloh",
+  "taskDefaultsHint": "Použije se pro nově vytvořené úlohy na pozadí a plánované kontroly. Stávající úlohy si zachovají vlastní nastavení.",
+  "taskExecutorSeparate": "Použít samostatný exekutor pro úlohy",
+  "taskExecutorInheritHint": "Nové úlohy zdědí exekutor hlavní konverzace ({{executor}} · {{model}})."
 }

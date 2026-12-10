@@ -83,6 +83,7 @@ const defaults: AgentSettings = {
   permissionMode: 'default',
   effort: '',
   model: '',
+  taskExecution: null,
   instructions: '',
   profile: '',
   memory: '',
@@ -170,6 +171,20 @@ export function parseExecution(input: Record<string, unknown>, previous: AgentEx
   };
 }
 
+/** Parses optional task-level execution defaults (`null` resets to inheriting main conversation defaults, `undefined` preserves previous). Used by `agent.service.ts` and `agent-actions.ts`. */
+export function parseOptionalTaskExecution(
+  input: unknown,
+  previous: AgentExecution | null,
+  mainSelection: AgentExecution,
+): AgentExecution | null {
+  if (input === undefined) return previous ?? null;
+  if (input === null) return null;
+  if (typeof input !== 'object' || Array.isArray(input)) {
+    throw new AssistantError('invalidField', 400, { name: 'taskExecution', max: 1 });
+  }
+  return parseExecution(input as Record<string, unknown>, previous ?? mainSelection);
+}
+
 /** Web commands and MCP calls share durable replay semantics within separate namespaces. */
 export function command<T>(owner: number, key: string, args: unknown, apply: () => T): T {
   const fingerprint = createHash('sha256').update(JSON.stringify(args)).digest('hex');
@@ -192,8 +207,13 @@ const PRIORITY_CRON = 50;
 
 function settings(owner: number): AgentSettings {
   const raw = personalAgentDb.getSettingsJson(owner);
+  const parsed = raw ? (JSON.parse(raw) as Partial<AgentSettings>) : undefined;
   const governance = personalAgentDb.getGovernance(owner);
-  return { ...defaults, ...(raw && JSON.parse(raw)), ...governance };
+  const taskExecution =
+    parsed?.taskExecution && typeof parsed.taskExecution === 'object' && !Array.isArray(parsed.taskExecution)
+      ? parsed.taskExecution
+      : null;
+  return { ...defaults, ...parsed, taskExecution, ...governance };
 }
 
 function parseGovernance(
@@ -574,11 +594,22 @@ export const agentService = {
       return fresh;
     });
   },
-  saveSettings(owner: number, input: Record<string, unknown>, parsedExecution?: AgentExecution) {
+  saveSettings(
+    owner: number,
+    input: Record<string, unknown>,
+    parsedExecution?: AgentExecution,
+    parsedTaskExecution?: AgentExecution | null,
+  ) {
     const previous = settings(owner);
     const governance = parseGovernance(input, previous);
+    const mainExecution = parsedExecution ?? parseExecution(input, previous);
+    const taskExecution =
+      parsedTaskExecution !== undefined
+        ? parsedTaskExecution
+        : parseOptionalTaskExecution(input.taskExecution, previous.taskExecution ?? null, mainExecution);
     const persisted = {
-      ...(parsedExecution ?? parseExecution(input, previous)),
+      ...mainExecution,
+      taskExecution,
       instructions: bounded(input.instructions ?? previous.instructions, 'instructions', 8000, true),
       profile: bounded(input.profile ?? previous.profile, 'profile', 8000, true),
       memory: bounded(input.memory ?? previous.memory, 'memory', 16000, true),

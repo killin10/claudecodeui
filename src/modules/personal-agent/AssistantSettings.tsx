@@ -1,6 +1,6 @@
-import { FolderOpen, BookOpen, Brain, ContactRound, Save, SlidersHorizontal, UserRound } from 'lucide-react';
+import { BookOpen, Brain, ContactRound, FolderOpen, ListTodo, Save, SlidersHorizontal, UserRound } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -9,7 +9,8 @@ import { Button } from '@/shared/ui';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import { createClientToken, isCliDefaultSentinel } from '@/shared/utils';
-import type { AgentSettings } from '@shared/personal-agent';
+import { assistantProviders } from '@shared/personal-agent';
+import type { AgentExecution, AgentSettings } from '@shared/personal-agent';
 
 const TEXTAREA_STYLE =
   'block w-full min-w-0 resize-y rounded-lg border border-input bg-background p-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60';
@@ -19,6 +20,24 @@ const PERSONAL_FIELDS = [
   { key: 'profile', icon: ContactRound },
   { key: 'memory', icon: Brain },
 ] as const;
+
+function normalizeExecutionModel(model: string): string {
+  return isCliDefaultSentinel(model) ? '' : model;
+}
+
+function executionsEqual(
+  left: AgentExecution | null | undefined,
+  right: AgentExecution | null | undefined,
+): boolean {
+  if (!left && !right) return true;
+  if (!left || !right) return false;
+  return (
+    left.provider === right.provider
+    && normalizeExecutionModel(left.model) === normalizeExecutionModel(right.model)
+    && left.effort === right.effort
+    && left.permissionMode === right.permissionMode
+  );
+}
 
 function PreferenceSection({
   title,
@@ -33,25 +52,27 @@ function PreferenceSection({
   accent: string;
   children: ReactNode;
 }) {
+  const headingId = useId();
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card">
+    <section aria-labelledby={headingId} className="overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex items-center gap-3 border-b border-border bg-muted/30 px-4 py-3 sm:px-5">
         <span className={'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ' + accent}>
           <Icon size={18} aria-hidden="true" />
         </span>
         <div className="min-w-0">
-          <h3 className="text-base font-semibold normal-case text-foreground">{title}</h3>
+          <h3 id={headingId} className="text-base font-semibold normal-case text-foreground">{title}</h3>
           {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
         </div>
       </div>
       {children}
-    </div>
+    </section>
   );
 }
 
 /** Rendered by AssistantPage on `/assistant/settings` to edit execution defaults, personalization, and workspace directory. */
 export function AssistantSettings() {
   const { t } = useTranslation('assistant');
+  const taskToggleId = useId();
   // Compare edits with the last server-confirmed settings, including server normalization.
   const [saved, setSaved] = useState<AgentSettings>();
   // Controlled form draft edited locally before saving back to the server.
@@ -64,6 +85,8 @@ export function AssistantSettings() {
   const [justSaved, setJustSaved] = useState(false);
   // Retains one idempotency token across retries of the same unsaved draft; rotated on edit or after success.
   const saveTokenRef = useRef<string | null>(null);
+  // Preserves unsaved task-executor edits if the user toggles inheritance off and back on before saving.
+  const lastTaskExecutionRef = useRef<AgentExecution | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -71,6 +94,7 @@ export function AssistantSettings() {
       .then((response) => readApiJson<AgentSettings>(response))
       .then((result) => {
         if (active) {
+          lastTaskExecutionRef.current = result.taskExecution ?? null;
           setSaved(result);
           setDraft(result);
         }
@@ -94,31 +118,65 @@ export function AssistantSettings() {
       </p>
     );
 
-  const normalizeSettingValue = <K extends keyof AgentSettings>(key: K, value: AgentSettings[K]) => (
-    key === 'model' && typeof value === 'string' && isCliDefaultSentinel(value) ? '' : value
-  );
-  const dirty = (Object.keys(saved) as (keyof AgentSettings)[]).some(
-    (key) => normalizeSettingValue(key, saved[key]) !== normalizeSettingValue(key, draft[key]),
-  );
+  const dirty =
+    !executionsEqual(saved, draft)
+    || !executionsEqual(saved.taskExecution ?? null, draft.taskExecution ?? null)
+    || saved.instructions !== draft.instructions
+    || saved.profile !== draft.profile
+    || saved.memory !== draft.memory
+    || saved.paused !== draft.paused
+    || saved.dailyRunLimit !== draft.dailyRunLimit
+    || saved.maxConcurrentRuns !== draft.maxConcurrentRuns;
+
   function edit(patch: Partial<AgentSettings>) {
     saveTokenRef.current = null;
     setDraft((previous) => previous && { ...previous, ...patch });
     setError('');
     setJustSaved(false);
   }
+
+  const hasSeparateTaskExecutor = Boolean(draft.taskExecution);
+  const mainModelSummary = draft.model && !isCliDefaultSentinel(draft.model)
+    ? draft.model
+    : t('defaultModel');
+
+  function toggleSeparateTaskExecutor(enabled: boolean) {
+    if (!draft) return;
+    if (!enabled) {
+      if (draft.taskExecution) {
+        lastTaskExecutionRef.current = draft.taskExecution;
+      }
+      edit({ taskExecution: null });
+      return;
+    }
+    const seed: AgentExecution = lastTaskExecutionRef.current ?? {
+      provider: draft.provider,
+      model: draft.model,
+      effort: draft.effort,
+      permissionMode: draft.permissionMode,
+    };
+    lastTaskExecutionRef.current = seed;
+    edit({ taskExecution: seed });
+  }
+
   async function submit() {
-    if (!dirty || saving) return;
+    if (!dirty || saving || !draft) return;
     setSaving(true);
     setError('');
     saveTokenRef.current ??= createClientToken();
     try {
+      const payload: Record<string, unknown> = {
+        ...draft,
+        requestId: saveTokenRef.current,
+      };
+      if (draft.taskExecution !== undefined || saved?.taskExecution !== undefined) {
+        payload.taskExecution = draft.taskExecution ?? null;
+      }
       const result = await readApiJson<AgentSettings>(
-        await api.personalAgent.saveSettings({
-          ...draft,
-          requestId: saveTokenRef.current,
-        }),
+        await api.personalAgent.saveSettings(payload),
       );
       saveTokenRef.current = null;
+      lastTaskExecutionRef.current = result.taskExecution ?? null;
       setSaved(result);
       setDraft(result);
       setJustSaved(true);
@@ -138,12 +196,52 @@ export function AssistantSettings() {
       >
         <fieldset disabled={saving} className="min-w-0 space-y-5">
           <PreferenceSection
-            title={t('defaults')}
-            description={t('defaultsHint')}
+            title={t('mainDefaults')}
+            description={t('mainDefaultsHint')}
             icon={SlidersHorizontal}
             accent="bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
           >
             <ExecutionSelect value={draft} change={edit} compact={false} />
+          </PreferenceSection>
+          <PreferenceSection
+            title={t('taskDefaults')}
+            description={t('taskDefaultsHint')}
+            icon={ListTodo}
+            accent="bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300"
+          >
+            <div className="divide-y divide-border">
+              <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+                <label htmlFor={taskToggleId} className="cursor-pointer text-sm font-medium text-foreground">
+                  {t('taskExecutorSeparate')}
+                </label>
+                <input
+                  id={taskToggleId}
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={hasSeparateTaskExecutor}
+                  checked={hasSeparateTaskExecutor}
+                  onChange={(event) => toggleSeparateTaskExecutor(event.target.checked)}
+                  className="h-4 w-4 cursor-pointer rounded border-input accent-primary"
+                />
+              </div>
+              {draft.taskExecution ? (
+                <ExecutionSelect
+                  value={draft.taskExecution}
+                  change={(next) => {
+                    lastTaskExecutionRef.current = next;
+                    edit({ taskExecution: next });
+                  }}
+                  compact={false}
+                />
+              ) : (
+                <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">
+                  {t('taskExecutorInheritHint', {
+                    executor: assistantProviders[draft.provider],
+                    model: mainModelSummary,
+                  })}
+                </p>
+              )}
+            </div>
           </PreferenceSection>
           <PreferenceSection
             title={t('personalization')}

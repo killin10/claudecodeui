@@ -136,5 +136,11 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
-  "eventProgress": "Update"
+  "eventProgress": "Update",
+  "mainDefaults": "Eksekutor percakapan utama",
+  "mainDefaultsHint": "Digunakan untuk giliran berikutnya dalam percakapan asisten utama.",
+  "taskDefaults": "Eksekutor default tugas",
+  "taskDefaultsHint": "Digunakan untuk tugas latar belakang baru dan pemeriksaan terjadwal. Tugas yang ada mempertahankan pengaturannya.",
+  "taskExecutorSeparate": "Gunakan eksekutor terpisah untuk tugas",
+  "taskExecutorInheritHint": "Tugas baru mewarisi eksekutor percakapan utama ({{executor}} · {{model}})."
 }

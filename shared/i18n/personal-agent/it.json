@@ -136,5 +136,11 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
-  "eventProgress": "Update"
+  "eventProgress": "Update",
+  "mainDefaults": "Esecutore conversazione principale",
+  "mainDefaultsHint": "Usato per il turno successivo della conversazione principale.",
+  "taskDefaults": "Esecutore predefinito attività",
+  "taskDefaultsHint": "Usato per le nuove attività in background e i controlli pianificati. Le attività esistenti mantengono le proprie impostazioni.",
+  "taskExecutorSeparate": "Usa un esecutore separato per le attività",
+  "taskExecutorInheritHint": "Le nuove attività ereditano l’esecutore principale ({{executor}} · {{model}})."
 }

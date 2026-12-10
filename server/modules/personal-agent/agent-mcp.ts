@@ -39,7 +39,7 @@ const tools = [
       provider: {
         type: 'string',
         enum: Object.keys(assistantProviders),
-        description: 'Optional executor explicitly requested by the user. Otherwise inherit the main turn.',
+        description: 'Optional executor explicitly requested by the user. Otherwise use the configured task default executor (or inherit the main turn).',
       },
       model: { type: 'string', description: 'Optional cloud model explicitly requested for this task.' },
       effort: {
@@ -140,8 +140,15 @@ async function invoke(run: AgentRun & { capability: string }, name: string, args
   if (name === 'create_task') {
     const cwd = args.cwd ? await agentWorkspace.resolveDirectory(args.cwd, false) : '';
     if (!liveRun(run.capability)) throw new Error('Assistant turn has ended.');
-    const selection = parseExecution({ provider: args.provider, model: args.model, effort: args.effort }, run);
-    if (args.provider !== undefined || args.model !== undefined || args.effort !== undefined) {
+    const configuredTaskDefault = agentService.settings(owner).taskExecution ?? null;
+    const baseExecution = configuredTaskDefault ?? run;
+    const selection = parseExecution({ provider: args.provider, model: args.model, effort: args.effort }, baseExecution);
+    if (
+      configuredTaskDefault !== null
+      || args.provider !== undefined
+      || args.model !== undefined
+      || args.effort !== undefined
+    ) {
       const modelWorkspace = cwd || personalAgentDb.getWorkspacePath(owner) || undefined;
       selection.model = await sessionControlService.validateModel(
         selection.provider,

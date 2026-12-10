@@ -18,6 +18,8 @@ export type AgentTriggerSummary = {
 
 /** Local assistant state returned to the authenticated workspace. */
 export type AgentSettings = AgentExecution & {
+  /** Optional dedicated execution defaults for newly created tasks. `null` inherits the main conversation executor. */
+  taskExecution?: AgentExecution | null;
   instructions: string;
   profile: string;
   memory: string;

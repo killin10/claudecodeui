@@ -6,7 +6,7 @@ import type { AgentExecution } from '@/shared/index.js';
 
 import { agentWorkspace } from './agent-workspace.js';
 import { openAssistantSession } from './agent-session.js';
-import { agentService, bounded, command, parseExecution } from './agent.service.js';
+import { agentService, bounded, command, parseExecution, parseOptionalTaskExecution } from './agent.service.js';
 
 function runWebCommand<T>(owner: number, operation: string, body: Record<string, unknown>, apply: () => T): T {
   return command(owner, 'web:' + bounded(body.requestId, 'requestId', 128), [operation, body], apply);
@@ -22,15 +22,26 @@ export async function saveValidatedSettings(
   owner: number,
   body: Record<string, unknown>,
 ) {
-  const selection = parseExecution(body, agentService.settings(owner));
+  const previous = agentService.settings(owner);
+  const selection = parseExecution(body, previous);
+  const workspacePath = resolveAssistantModelWorkspace(owner);
   await sessionControlService.validateModel(
     selection.provider,
-    resolveAssistantModelWorkspace(owner),
+    workspacePath,
     selection.model || undefined,
     selection.effort,
   );
+  const taskExecution = parseOptionalTaskExecution(body.taskExecution, previous.taskExecution ?? null, selection);
+  if (body.taskExecution !== undefined && taskExecution !== null) {
+    await sessionControlService.validateModel(
+      taskExecution.provider,
+      workspacePath,
+      taskExecution.model || undefined,
+      taskExecution.effort,
+    );
+  }
   const saved = runWebCommand(owner, 'settings.save', body, () =>
-    agentService.saveSettings(owner, body, selection),
+    agentService.saveSettings(owner, body, selection, taskExecution),
   );
   void agentWorkspace.syncSettings(owner).catch((error) => {
     console.warn('[Assistant] Could not sync settings markdown files:', error);

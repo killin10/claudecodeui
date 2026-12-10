@@ -1055,4 +1055,87 @@ describe('personal-agent UI', () => {
 
     unmount();
   });
+
+  it('AssistantSettings supports enabling, saving, and resetting a separate task default executor', async () => {
+    const initial = {
+      provider: 'opencode' as const,
+      model: 'openai/gpt-5',
+      effort: '',
+      permissionMode: 'default',
+      taskExecution: null,
+      instructions: '',
+      profile: '',
+      memory: '',
+    };
+    personalAgentApi.settings.mockResolvedValue(Response.json(initial));
+    personalAgentApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
+    personalAgentApi.models.mockImplementation(async (provider?: string) => {
+      if (provider === 'codex') {
+        return Response.json({
+          DEFAULT: 'gpt-5.6-sol',
+          OPTIONS: [{ value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' }],
+        });
+      }
+      return Response.json({
+        DEFAULT: 'openai/gpt-5',
+        OPTIONS: [{ value: 'openai/gpt-5', label: 'GPT-5' }],
+      });
+    });
+
+    const savedWithTask = {
+      ...initial,
+      taskExecution: {
+        provider: 'codex' as const,
+        model: 'gpt-5.6-sol',
+        effort: '',
+        permissionMode: 'bypassPermissions',
+      },
+    };
+    personalAgentApi.saveSettings
+      .mockResolvedValueOnce(Response.json(savedWithTask))
+      .mockResolvedValueOnce(Response.json(initial));
+
+    const view = render(<AssistantSettings />);
+    const toggle = (await view.findByRole('switch', { name: 'taskExecutorSeparate' })) as HTMLInputElement;
+    assert.equal(toggle.checked, false);
+    assert.ok(view.getByText('taskExecutorInheritHint'));
+    assert.equal(view.getAllByLabelText('executor').length, 1);
+
+    // Enable separate task executor and switch it to Codex / gpt-5.6-sol without changing main executor.
+    fireEvent.click(toggle);
+    assert.equal(toggle.checked, true);
+    const executorSelects = view.getAllByLabelText('executor');
+    assert.equal(executorSelects.length, 2);
+    fireEvent.change(executorSelects[1], { target: { value: 'codex' } });
+
+    await waitFor(() => {
+      const modelSelects = view.getAllByLabelText('model') as HTMLSelectElement[];
+      expect(Array.from(modelSelects[1].options).map((o) => o.value)).toContain('gpt-5.6-sol');
+    });
+    fireEvent.change(view.getAllByLabelText('model')[1], { target: { value: 'gpt-5.6-sol' } });
+
+    fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
+    await waitFor(() => assert.equal(personalAgentApi.saveSettings.mock.calls.length, 1));
+    expect(personalAgentApi.saveSettings.mock.calls[0][0]).toMatchObject({
+      provider: 'opencode',
+      model: 'openai/gpt-5',
+      taskExecution: {
+        provider: 'codex',
+        model: 'gpt-5.6-sol',
+        effort: '',
+        permissionMode: 'bypassPermissions',
+      },
+    });
+
+    // Disable separate task executor -> sends `taskExecution: null` to inherit main conversation defaults again.
+    fireEvent.click(toggle);
+    assert.equal(toggle.checked, false);
+    fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
+    await waitFor(() => assert.equal(personalAgentApi.saveSettings.mock.calls.length, 2));
+    expect(personalAgentApi.saveSettings.mock.calls[1][0]).toMatchObject({
+      provider: 'opencode',
+      model: 'openai/gpt-5',
+      taskExecution: null,
+    });
+  });
 });

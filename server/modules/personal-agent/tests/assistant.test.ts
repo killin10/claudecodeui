@@ -1130,3 +1130,169 @@ test('agentWorker wakes immediately on subscribeSubmissionTerminal instead of wa
   assert.equal(settled, true, 'agentWorker should settle the run upon terminal submission event');
   assert.ok(elapsedMs < 350, `Expected immediate event-driven wakeup (<350ms), took ${elapsedMs}ms`);
 });
+
+test('separate task default execution persists, survives partial main updates, validates, and governs create_task', async (t) => {
+  const { personalAgentDb, sessionControlDb } = await import('@/modules/database/index.js');
+  const { sessionControlService } = await import('@/modules/session-control/index.js');
+  const { saveValidatedSettings } = await import('../agent-actions.js');
+  const { handleAssistantMcpJsonRpc } = await import('../agent-mcp.js');
+
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('task-exec-owner','unused')").run().lastInsertRowid);
+
+  // 1. Default settings inherit main conversation execution (`taskExecution: null`).
+  assert.equal(agentService.settings(owner).taskExecution, null);
+
+  // 2. Saving a separate task default validates both main and task execution, and partial main updates preserve taskExecution.
+  const validatedCalls: Array<{ provider: string; model?: string | null; effort?: string }> = [];
+  t.mock.method(
+    sessionControlService,
+    'validateModel',
+    async (provider: string, _cwd: string | undefined, model?: string | null, effort?: string) => {
+      validatedCalls.push({ provider, model, effort });
+      if (model === 'invalid-model') {
+        throw new Error('Model is not in the provider catalog.');
+      }
+      if (!model) {
+        return provider === 'pi' ? 'pi-default' : provider === 'codex' ? 'gpt-5.6-sol' : 'opencode-default';
+      }
+      return model;
+    },
+  );
+
+  const saved = await saveValidatedSettings(owner, {
+    requestId: 'req-task-exec-1',
+    provider: 'opencode',
+    model: 'opencode-main',
+    effort: '',
+    permissionMode: 'default',
+    taskExecution: {
+      provider: 'pi',
+      model: 'anthropic/claude-sonnet-4',
+      effort: 'high',
+      permissionMode: 'bypassPermissions',
+    },
+  });
+  assert.deepEqual(saved.taskExecution, {
+    provider: 'pi',
+    model: 'anthropic/claude-sonnet-4',
+    effort: 'high',
+    permissionMode: 'bypassPermissions',
+  });
+  assert.deepEqual(
+    validatedCalls.map((item) => [item.provider, item.model, item.effort]),
+    [
+      ['opencode', 'opencode-main', ''],
+      ['pi', 'anthropic/claude-sonnet-4', 'high'],
+    ],
+  );
+
+  // Partial update from main chat composer (no `taskExecution` key) must preserve the configured task default.
+  const afterMainUpdate = await saveValidatedSettings(owner, {
+    requestId: 'req-task-exec-2',
+    model: 'opencode-main-2',
+  });
+  assert.equal(afterMainUpdate.model, 'opencode-main-2');
+  assert.deepEqual(afterMainUpdate.taskExecution, saved.taskExecution);
+
+  // Invalid taskExecution model is rejected without mutating stored settings.
+  await assert.rejects(
+    saveValidatedSettings(owner, {
+      requestId: 'req-task-exec-bad',
+      taskExecution: {
+        provider: 'pi',
+        model: 'invalid-model',
+        effort: '',
+        permissionMode: 'default',
+      },
+    }),
+    /not in the provider catalog/i,
+  );
+  assert.deepEqual(agentService.settings(owner).taskExecution, saved.taskExecution);
+
+  // 3. `create_task` uses configured `taskExecution` by default, allows explicit per-task override, and falls back to main run once cleared.
+  const mainExecution = execution('opencode-main-2');
+  const mainAgentSessionId = agentService.ensureAgentSession(owner, '', mainExecution);
+  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id = ?').get(mainAgentSessionId) as { directory: string };
+  const appSessionId = 'task-exec-main-session';
+  sessionsDb.createAppSession(appSessionId, 'opencode', directory);
+  db.prepare('UPDATE agent_sessions SET session_id = ? WHERE id = ?').run(appSessionId, mainAgentSessionId);
+  const submissionId = 'task-exec-sub-1';
+  const nowIso = new Date().toISOString();
+  sessionControlDb.insert({
+    submissionId,
+    sessionId: appSessionId,
+    userId: owner,
+    content: 'create tasks',
+    options: {},
+    state: 'running',
+    result: [],
+    error: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+  const capability = 'c'.repeat(64);
+  personalAgentDb.insertRun({
+    id: 'task-exec-main-run',
+    owner,
+    task: '',
+    revision: 1,
+    model: mainExecution.model,
+    input: JSON.stringify({ instructions: '', profile: '', memory: '', request: 'create tasks' }),
+    agentSessionId: mainAgentSessionId,
+    provider: mainExecution.provider,
+    effort: mainExecution.effort,
+    permissionMode: mainExecution.permissionMode,
+    triggerId: null,
+    scheduledFor: null,
+    priority: 100,
+  });
+  db.prepare(`UPDATE agent_runs SET state = 'active', session_id = ?, submission_id = ?, capability = ? WHERE id = ?`)
+    .run(appSessionId, submissionId, capability, 'task-exec-main-run');
+
+  const callCreateTask = async (args: Record<string, unknown>) => {
+    const response = await handleAssistantMcpJsonRpc(capability, {
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'create_task',
+        arguments: {
+          requirement: 'Do background work',
+          criteria: 'Deliver summary',
+          requiresApproval: false,
+          ...args,
+        },
+      },
+    });
+    assert.equal(response.status, 200);
+    const result = response.payload?.result as { isError?: boolean; content: Array<{ text: string }> };
+    assert.notEqual(result.isError, true, result.content?.[0]?.text);
+    return JSON.parse(result.content[0].text) as { id: string };
+  };
+
+  // 3a. No explicit override -> uses configured `taskExecution` (Pi).
+  const defaultTaskRes = await callCreateTask({ title: 'Uses task default' });
+  const defaultTask = agentService.task(owner, defaultTaskRes.id);
+  assert.equal(defaultTask.provider, 'pi');
+  assert.equal(defaultTask.model, 'anthropic/claude-sonnet-4');
+  assert.equal(defaultTask.effort, 'high');
+  assert.equal(defaultTask.permissionMode, 'bypassPermissions');
+
+  // 3b. Explicit per-task override -> overrides `taskExecution` (Codex).
+  const overrideTaskRes = await callCreateTask({ title: 'Explicit override', provider: 'codex', model: 'gpt-5.6-sol' });
+  const overrideTask = agentService.task(owner, overrideTaskRes.id);
+  assert.equal(overrideTask.provider, 'codex');
+  assert.equal(overrideTask.model, 'gpt-5.6-sol');
+
+  // 3c. Clearing `taskExecution: null` -> new tasks inherit the main turn again (OpenCode).
+  const cleared = await saveValidatedSettings(owner, {
+    requestId: 'req-task-exec-clear',
+    taskExecution: null,
+  });
+  assert.equal(cleared.taskExecution, null);
+
+  const inheritedTaskRes = await callCreateTask({ title: 'Inherits main turn' });
+  const inheritedTask = agentService.task(owner, inheritedTaskRes.id);
+  assert.equal(inheritedTask.provider, 'opencode');
+  assert.equal(inheritedTask.model, 'opencode-main-2');
+});

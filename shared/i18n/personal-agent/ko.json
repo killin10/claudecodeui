@@ -136,5 +136,11 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
-  "eventProgress": "Update"
+  "eventProgress": "Update",
+  "mainDefaults": "기본 대화 실행기",
+  "mainDefaultsHint": "메인 어시스턴트 대화의 다음 턴에 사용됩니다.",
+  "taskDefaults": "작업 기본 실행기",
+  "taskDefaultsHint": "새로 생성되는 백그라운드 작업 및 예약 확인에 사용됩니다. 기존 작업은 현재 설정을 유지합니다.",
+  "taskExecutorSeparate": "작업에 별도 실행기 사용",
+  "taskExecutorInheritHint": "새 작업은 기본 대화 실행기를 그대로 사용합니다({{executor}} · {{model}})."
 }

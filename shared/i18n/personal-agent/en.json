@@ -136,5 +136,11 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
-  "eventProgress": "Update"
+  "eventProgress": "Update",
+  "mainDefaults": "Main conversation executor",
+  "mainDefaultsHint": "Used for the next turn in your main assistant conversation.",
+  "taskDefaults": "Task default executor",
+  "taskDefaultsHint": "Used for newly created background tasks and scheduled checks. Existing tasks keep their own settings.",
+  "taskExecutorSeparate": "Use a separate executor for tasks",
+  "taskExecutorInheritHint": "New tasks inherit the main conversation executor ({{executor}} · {{model}})."
 }
