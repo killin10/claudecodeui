@@ -1232,12 +1232,16 @@ export function useProjectsState({
     });
 
     const currentAssistantSession = assistantSelectionRef.current?.session;
-    if (currentAssistantSession?.id === sessionIdToRename && currentAssistantSession.summary !== trimmed) {
-      setAssistantTitleOverride({
-        sessionId: sessionIdToRename,
-        baseSummary: currentAssistantSession.summary,
-        summary: trimmed,
-      });
+    if (currentAssistantSession?.id === sessionIdToRename) {
+      setAssistantTitleOverride(
+        currentAssistantSession.summary === trimmed
+          ? null
+          : {
+            sessionId: sessionIdToRename,
+            baseSummary: currentAssistantSession.summary,
+            summary: trimmed,
+          },
+      );
     }
 
     setSelectedSession((previousSession) => {

@@ -20,6 +20,7 @@ import {
   PI_ASSISTANT_EXCLUDED_COMMANDS,
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
 } from '@/shared/constants';
+import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { readUserPreference } from '@/shared/userSettings';
 import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
@@ -692,6 +693,12 @@ export function useChatComposerState({
     );
   }, [executeCommand]);
 
+  const workspaceHost = useWorkspaceHost();
+  const excludedSlashCommands = workspaceHost.mode === 'assistant'
+    ? workspaceHost.excludedSlashCommands
+    : (workspaceHost.excludedSlashCommands
+      ?? (isAssistantHost && provider === 'pi' ? PI_ASSISTANT_EXCLUDED_COMMANDS : undefined));
+
   const {
     slashCommands,
     slashCommandsCount,
@@ -708,7 +715,7 @@ export function useChatComposerState({
   } = useSlashCommands({
     selectedProject,
     provider,
-    excludeCommands: isAssistantHost && provider === 'pi' ? PI_ASSISTANT_EXCLUDED_COMMANDS : undefined,
+    excludeCommands: excludedSlashCommands,
     input,
     setInput,
     textareaRef,

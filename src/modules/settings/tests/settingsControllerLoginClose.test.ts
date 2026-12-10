@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 
 const checkProviderAuthStatus = vi.fn();
 const refreshProviderAuthStatuses = vi.fn();
+const invalidateProviderModelCatalog = vi.fn();
 
 vi.mock('@/shared/api', () => {
   const ok = async () => new Response('{}', {
@@ -45,6 +46,10 @@ vi.mock('@/modules/provider-auth', () => ({
   }),
 }));
 
+vi.mock('@/shared/hooks/useProviderModelCatalog', () => ({
+  invalidateProviderModelCatalog: (...args: unknown[]) => invalidateProviderModelCatalog(...args),
+}));
+
 beforeEach(() => {
   vi.resetModules();
   localStorage.clear();
@@ -52,13 +57,14 @@ beforeEach(() => {
   checkProviderAuthStatus.mockResolvedValue({ authenticated: true, method: 'oauth' });
   refreshProviderAuthStatuses.mockReset();
   refreshProviderAuthStatuses.mockResolvedValue(undefined);
+  invalidateProviderModelCatalog.mockReset();
 });
 
 afterEach(() => {
   vi.resetModules();
 });
 
-test('closing the ProviderLoginModal refreshes auth status for the active login provider', async () => {
+test('closing the ProviderLoginModal refreshes auth status and invalidates the model catalog for the active login provider', async () => {
   const { useSettingsController } = await import('@/modules/settings/hooks/useSettingsController');
   const { result } = renderHook(() => useSettingsController({ isOpen: true, initialTab: 'agents' }));
 
@@ -74,4 +80,22 @@ test('closing the ProviderLoginModal refreshes auth status for the active login 
 
   assert.equal(result.current.showLoginModal, false);
   assert.deepEqual(checkProviderAuthStatus.mock.calls, [['pi']]);
+  assert.deepEqual(invalidateProviderModelCatalog.mock.calls, [['pi']]);
+});
+
+test('completing the ProviderLoginModal refreshes auth status and invalidates the model catalog for the active login provider', async () => {
+  const { useSettingsController } = await import('@/modules/settings/hooks/useSettingsController');
+  const { result } = renderHook(() => useSettingsController({ isOpen: true, initialTab: 'agents' }));
+
+  act(() => {
+    result.current.openLoginForProvider('antigravity');
+  });
+
+  await act(async () => {
+    result.current.handleLoginComplete(0);
+    await Promise.resolve();
+  });
+
+  assert.deepEqual(checkProviderAuthStatus.mock.calls, [['antigravity']]);
+  assert.deepEqual(invalidateProviderModelCatalog.mock.calls, [['antigravity']]);
 });

@@ -2,14 +2,15 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { api } from '@/shared/api';
 import { getActiveAuthUserKey, subscribeToAuthUserKey } from '@/shared/authToken';
-import type { LLMProvider, ProviderModelsDefinition } from '@/shared/types';
+import { isProjectScopedCatalog } from '@/shared/hooks/useProviderCapabilities';
+import type { LLMProvider, ProviderCapabilitiesMap, ProviderModelsDefinition } from '@/shared/types';
 
 type ProviderModelCatalogScope = 'providers' | 'personal-agent';
 
 type ProviderModelCatalogInvalidationEvent = {
   provider?: LLMProvider;
   source?: unknown;
-  reason: 'invalidation' | 'account-switch';
+  reason: 'invalidation' | 'account-switch' | 'sign-out';
 };
 
 type ProviderModelCatalogInvalidationListener = (event: ProviderModelCatalogInvalidationEvent) => void;
@@ -18,6 +19,11 @@ type ProviderModelCatalogEntryState = {
   catalog: ProviderModelsDefinition | null;
   loading: boolean;
   error: string | null;
+};
+
+type AuthCatalogState = {
+  userKey: string | null;
+  signedOut: boolean;
 };
 
 type ProviderModelsEnvelope = {
@@ -37,17 +43,40 @@ type PersonalAgentModelsPayload = ProviderModelsDefinition & {
   message?: unknown;
 };
 
-// Shared module-level cache keyed by `${scope}:${provider}:${workspacePath || ''}` so
+// Shared module-level cache keyed by `${scope}:${provider}:${scopedWorkspace}` so
 // Chat, ScheduleForm, and ExecutionSelect share loaded catalogs and stay in sync on mutations.
 const catalogCache = new Map<string, ProviderModelsDefinition>();
 // Deduplicates concurrent identical fetches across mounted modules until the request settles.
 const inFlightRequests = new Map<string, Promise<ProviderModelsDefinition | null>>();
-// Subscribers notified whenever a provider's catalog is invalidated or the active account changes.
+// Subscribers notified whenever a provider's catalog is invalidated, signed out, or the active account changes.
 const invalidationListeners = new Set<ProviderModelCatalogInvalidationListener>();
 // Monotonic epochs prevent in-flight fetches started before an invalidation or account switch
 // from populating the cache with stale data after they settle.
 let globalCacheEpoch = 0;
 const providerCacheEpochs = new Map<LLMProvider, number>();
+// Tracks the last observed auth user key and explicit sign-out state atomically so `useSyncExternalStore`
+// sees `{ userKey: null, signedOut: true }` on the exact render triggered by logout without firing `/models`.
+let lastAuthUserKey: string | null = getActiveAuthUserKey();
+let authCatalogState: AuthCatalogState = {
+  userKey: lastAuthUserKey,
+  signedOut: false,
+};
+const authCatalogListeners = new Set<() => void>();
+
+const getAuthCatalogState = (): AuthCatalogState => authCatalogState;
+
+const subscribeToAuthCatalogState = (listener: () => void): () => void => {
+  authCatalogListeners.add(listener);
+  return () => {
+    authCatalogListeners.delete(listener);
+  };
+};
+
+const notifyAuthCatalogListeners = (): void => {
+  for (const listener of authCatalogListeners) {
+    listener();
+  }
+};
 
 const normalizeWorkspacePath = (workspacePath?: string | null): string => (
   workspacePath?.trim() || ''
@@ -57,7 +86,13 @@ const buildCatalogCacheKey = (
   scope: ProviderModelCatalogScope,
   provider: LLMProvider,
   workspacePath?: string | null,
-): string => `${scope}:${provider}:${normalizeWorkspacePath(workspacePath)}`;
+  capabilities?: ProviderCapabilitiesMap | null,
+): string => {
+  const scopedWorkspace = isProjectScopedCatalog(provider, capabilities)
+    ? normalizeWorkspacePath(workspacePath)
+    : '';
+  return `${scope}:${provider}:${scopedWorkspace}`;
+};
 
 const matchesProviderKey = (cacheKey: string, provider: LLMProvider): boolean => (
   cacheKey.startsWith(`providers:${provider}:`) || cacheKey.startsWith(`personal-agent:${provider}:`)
@@ -91,8 +126,17 @@ const clearProviderCatalogEntries = (provider: LLMProvider): void => {
 };
 
 subscribeToAuthUserKey(() => {
+  const previousKey = lastAuthUserKey;
+  const nextKey = getActiveAuthUserKey();
+  lastAuthUserKey = nextKey;
+  const didSignOut = (previousKey !== null && nextKey === null) || nextKey === null;
+  authCatalogState = {
+    userKey: nextKey,
+    signedOut: didSignOut,
+  };
   clearAllCatalogEntries();
-  notifyInvalidationListeners({ reason: 'account-switch' });
+  notifyInvalidationListeners({ reason: didSignOut ? 'sign-out' : 'account-switch' });
+  notifyAuthCatalogListeners();
 });
 
 const extractErrorMessage = (body: unknown, response: Response): string => {
@@ -123,9 +167,10 @@ export function fetchSharedProviderModels(
   scope: ProviderModelCatalogScope,
   provider: LLMProvider,
   workspacePath?: string | null,
+  capabilities?: ProviderCapabilitiesMap | null,
 ): Promise<ProviderModelsDefinition | null> {
   const normalizedWorkspace = normalizeWorkspacePath(workspacePath);
-  const cacheKey = buildCatalogCacheKey(scope, provider, normalizedWorkspace);
+  const cacheKey = buildCatalogCacheKey(scope, provider, normalizedWorkspace, capabilities);
 
   const cached = catalogCache.get(cacheKey);
   if (cached) {
@@ -248,8 +293,12 @@ export function useProviderModelCatalogEntry(
   provider: LLMProvider | null | undefined,
   workspacePath?: string | null,
 ): ProviderModelCatalogEntryState {
-  // Active account key published via shared auth state so switching accounts drops prior catalogs immediately.
-  const userKey = useSyncExternalStore(subscribeToAuthUserKey, getActiveAuthUserKey);
+  // Active account key and sign-out state published atomically so logout clears local state
+  // on the same render without triggering unauthenticated `/models` fetches.
+  const { userKey, signedOut } = useSyncExternalStore(
+    subscribeToAuthCatalogState,
+    getAuthCatalogState,
+  );
   const normalizedWorkspace = normalizeWorkspacePath(workspacePath);
   const cacheKey = provider ? buildCatalogCacheKey(scope, provider, normalizedWorkspace) : null;
 
@@ -261,7 +310,7 @@ export function useProviderModelCatalogEntry(
     loading: boolean;
     error: string | null;
   } | null>(() => {
-    if (!cacheKey) {
+    if (!cacheKey || signedOut) {
       return null;
     }
     const cached = catalogCache.get(cacheKey);
@@ -273,23 +322,24 @@ export function useProviderModelCatalogEntry(
   // Incremented when a matching invalidation event arrives so the fetch effect re-runs cleanly.
   const [invalidationVersion, setInvalidationVersion] = useState(0);
 
-  useEffect(() => {
-    if (!provider) {
-      return undefined;
+  useEffect(() => subscribeToProviderModelCatalogInvalidation((event) => {
+    if (event.reason === 'sign-out') {
+      setEntryState(null);
+      return;
     }
-    return subscribeToProviderModelCatalogInvalidation((event) => {
-      if (event.provider && event.provider !== provider) {
-        return;
-      }
-      if (event.reason === 'account-switch') {
-        setEntryState(null);
-      }
+    if (event.reason === 'account-switch') {
+      setEntryState(null);
       setInvalidationVersion((version) => version + 1);
-    });
-  }, [provider]);
+      return;
+    }
+    if (!provider || (event.provider && event.provider !== provider)) {
+      return;
+    }
+    setInvalidationVersion((version) => version + 1);
+  }), [provider]);
 
   useEffect(() => {
-    if (!provider || !cacheKey || catalogCache.get(cacheKey)) {
+    if (!provider || !cacheKey || signedOut || catalogCache.get(cacheKey)) {
       return undefined;
     }
 
@@ -321,9 +371,9 @@ export function useProviderModelCatalogEntry(
     return () => {
       cancelled = true;
     };
-  }, [cacheKey, invalidationVersion, normalizedWorkspace, provider, scope, userKey]);
+  }, [cacheKey, invalidationVersion, normalizedWorkspace, provider, scope, signedOut, userKey]);
 
-  if (!cacheKey) {
+  if (!cacheKey || signedOut) {
     return { catalog: null, loading: false, error: null };
   }
 
@@ -345,5 +395,11 @@ export function useProviderModelCatalogEntry(
 
 /** Clears the shared provider model catalog cache and in-flight map for deterministic test isolation. */
 export function resetProviderModelCatalogCacheForTests(): void {
+  lastAuthUserKey = getActiveAuthUserKey();
+  authCatalogState = {
+    userKey: lastAuthUserKey,
+    signedOut: false,
+  };
   clearAllCatalogEntries();
+  notifyAuthCatalogListeners();
 }

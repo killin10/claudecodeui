@@ -27,7 +27,7 @@
   },
   "piPermissions": {
     "title": "Saved Always-Allow Rules",
-    "description": "Tool rules persisted when you choose \"Always allow\" in Pi chats (stored in ~/.cloudcli/pi-approvals.json).",
+    "description": "Rules saved in your CloudCLI account for Pi's default permission mode.",
     "placeholder": "e.g., Bash(npm test:*), Edit, Write",
     "add": "Add",
     "loading": "Loading saved rules...",

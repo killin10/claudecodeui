@@ -1,8 +1,11 @@
+import { createElement } from 'react';
+import type { ReactNode } from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
+import { WorkspaceHostContext } from '@/shared/context/WorkspaceHostContext';
 import type { Project } from '@/shared/types';
 
 const listSkills = vi.fn();
@@ -93,5 +96,45 @@ describe('Personal Agent Pi slash commands', () => {
       '/compact',
       '/skill:review',
     ]);
+  });
+
+  it('uses WorkspaceHostContext.excludedSlashCommands as the single source of truth in assistant mode', async () => {
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(
+      WorkspaceHostContext.Provider,
+      {
+        value: {
+          mode: 'assistant',
+          excludedSlashCommands: ['/skill:review'],
+        },
+      },
+      children,
+    );
+    const { result } = renderHook(
+      () =>
+        useChatComposerState({
+          selectedProject: project,
+          selectedSession: null,
+          currentSessionId: null,
+          provider: 'pi',
+          permissionMode: 'default',
+          cyclePermissionMode: vi.fn(),
+          resolvePermissionModeForProvider: () => 'default',
+          currentProviderModel: 'pi-default',
+          currentProviderEffort: 'default',
+          isLoading: false,
+          canAbortSession: false,
+          tokenBudget: null,
+          sendMessage: vi.fn(),
+          scrollToBottom: vi.fn(),
+          addMessage: vi.fn(),
+          setIsUserScrolledUp: vi.fn(),
+          setPendingPermissionRequests: vi.fn(),
+          usesNativeSlashCommands: true,
+          isAssistantHost: true,
+        }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.slashCommandsCount).toBe(3));
+    expect(result.current.filteredCommands.map((cmd) => cmd.name)).toEqual(['/btw', '/clear', '/compact']);
   });
 });

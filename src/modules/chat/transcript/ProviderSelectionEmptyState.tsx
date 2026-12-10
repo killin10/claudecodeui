@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { ChevronDown, Plus } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -22,8 +22,7 @@ import {
   Button,
   LLMProviderLogo,
 } from "@/shared/ui";
-import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
-import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
+import { useChatHostExecution } from '@/modules/chat/hooks/useChatHostIntegration';
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
@@ -104,9 +103,7 @@ export default function ProviderSelectionEmptyState({
   setInput,
 }: ProviderSelectionEmptyStateProps) {
   const { t } = useTranslation("chat");
-  const chatHostExecution = useContext(ChatHostExtensionContext)?.execution;
-  const workspaceHostExecution = useWorkspaceHost().execution;
-  const hostExecution = chatHostExecution ?? workspaceHostExecution;
+  const hostExecution = useChatHostExecution();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [modelLibraryOpen, setModelLibraryOpen] = useState(false);
 

@@ -172,3 +172,52 @@ test('renaming a session other than the selected one leaves the selection untouc
   assert.equal(result.current.selectedSession, selectedBefore);
   assert.equal(result.current.projects[0].sessions?.[1].summary, 'Other renamed');
 });
+
+test('renaming an assistant session A -> B -> A clears assistantTitleOverride back to A', async () => {
+  renameSessionResponse.mockResolvedValue({ ok: true, json: async () => ({}) });
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [buildProject()] });
+
+  const assistantSelection = {
+    project: {
+      projectId: 'assistant-project',
+      path: '/assistant',
+      fullPath: '/assistant',
+      displayName: 'Assistant',
+      isStarred: false,
+      sessions: [],
+    },
+    session: {
+      id: 'assistant-session-1',
+      summary: 'Title A',
+      __provider: 'pi' as const,
+    },
+  };
+
+  const { useProjectsState } = await import('@/modules/project-workspace/hooks/useProjectsState');
+  const { result } = renderHook(() =>
+    useProjectsState({
+      sessionId: 'assistant-session-1',
+      assistantSelection,
+      navigate: vi.fn(),
+      subscribe: () => () => {},
+      isMobile: false,
+      isSessionProcessing: () => false,
+    }),
+  );
+
+  await waitFor(() => {
+    assert.equal(result.current.selectedSession?.summary, 'Title A');
+  });
+
+  await act(async () => {
+    assert.equal(await result.current.renameSession('assistant-session-1', 'Title B'), true);
+  });
+  assert.equal(result.current.selectedSession?.summary, 'Title B');
+
+  // Renaming back to the original title while assistantSelection still holds 'Title A'
+  // must clear the local override instead of leaving 'Title B' stuck in the header.
+  await act(async () => {
+    assert.equal(await result.current.renameSession('assistant-session-1', 'Title A'), true);
+  });
+  assert.equal(result.current.selectedSession?.summary, 'Title A');
+});

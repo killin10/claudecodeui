@@ -2,7 +2,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
-import { resetProviderModelCatalogCacheForTests } from '@/shared/hooks/useProviderModelCatalog';
+import { setActiveAuthUserKey } from '@/shared/authToken';
+import {
+  invalidateProviderModelCatalog,
+  resetProviderModelCatalogCacheForTests,
+} from '@/shared/hooks/useProviderModelCatalog';
 import type { LLMProvider, Project, ProviderCapabilitiesMap, ProviderModelsDefinition } from '@/shared/types';
 import { resetUserPreferences, writeUserPreference } from '@/shared/userSettings';
 
@@ -62,6 +66,7 @@ const makeCapabilities = (
 beforeEach(() => {
   localStorage.clear();
   resetUserPreferences();
+  setActiveAuthUserKey(null);
   resetProviderModelCatalogCacheForTests();
   mockCapabilities = null;
   mockModels.mockReset();
@@ -69,6 +74,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setActiveAuthUserKey(null);
+  resetProviderModelCatalogCacheForTests();
   resetUserPreferences();
   localStorage.clear();
 });
@@ -217,5 +224,99 @@ describe('useChatProviderState declarative catalogPolicy', () => {
     await waitFor(() => expect(result.current.providerModelCatalog.claude).toBeUndefined());
     // OpenCode declared projectScopedCatalog: false, so its previous catalog remains populated during reload.
     expect(result.current.providerModelCatalog.opencode?.DEFAULT).toBe('opencode-default');
+  });
+
+  it('clears providerModelCatalog on sign-out without firing /models fetches', async () => {
+    setActiveAuthUserKey('user-a');
+    mockModels.mockImplementation(async (provider) => jsonResponse({
+      success: true,
+      data: {
+        models: {
+          DEFAULT: `${provider}-default`,
+          OPTIONS: [{ value: `${provider}-default`, label: provider }],
+        },
+      },
+    }));
+
+    const { result } = renderHook(() =>
+      useChatProviderState({ selectedSession: null, selectedProject: null }),
+    );
+    await waitFor(() => expect(result.current.providerModelsLoading).toBe(false));
+    expect(result.current.providerModelCatalog.claude?.DEFAULT).toBe('claude-default');
+    const callsBeforeSignOut = mockModels.mock.calls.length;
+
+    act(() => {
+      setActiveAuthUserKey(null);
+    });
+
+    await waitFor(() => {
+      expect(result.current.providerModelCatalog).toEqual({});
+      expect(result.current.providerModelsLoading).toBe(false);
+    });
+    expect(mockModels.mock.calls.length).toBe(callsBeforeSignOut);
+  });
+
+  it('keeps the newest response when single-provider invalidations overlap out of order', async () => {
+    let piRefreshCount = 0;
+    let resolveFirstInvalidation!: (response: Response) => void;
+    let resolveSecondInvalidation!: (response: Response) => void;
+
+    mockModels.mockImplementation(async (provider) => {
+      if (provider !== 'pi') {
+        return jsonResponse({
+          success: true,
+          data: { models: { DEFAULT: `${provider}-default`, OPTIONS: [{ value: `${provider}-default`, label: provider }] } },
+        });
+      }
+      piRefreshCount += 1;
+      if (piRefreshCount === 1) {
+        return jsonResponse({
+          success: true,
+          data: { models: { DEFAULT: 'pi-v1', OPTIONS: [{ value: 'pi-v1', label: 'Pi v1' }] } },
+        });
+      }
+      if (piRefreshCount === 2) {
+        return new Promise<Response>((resolve) => {
+          resolveFirstInvalidation = resolve;
+        });
+      }
+      return new Promise<Response>((resolve) => {
+        resolveSecondInvalidation = resolve;
+      });
+    });
+
+    const { result } = renderHook(() =>
+      useChatProviderState({ selectedSession: null, selectedProject: null }),
+    );
+    await waitFor(() => expect(result.current.providerModelCatalog.pi?.DEFAULT).toBe('pi-v1'));
+
+    // Trigger two overlapping invalidations for `pi`.
+    act(() => {
+      invalidateProviderModelCatalog('pi');
+    });
+    await waitFor(() => expect(piRefreshCount).toBe(2));
+
+    act(() => {
+      invalidateProviderModelCatalog('pi');
+    });
+    await waitFor(() => expect(piRefreshCount).toBe(3));
+
+    // Newer invalidation resolves first.
+    await act(async () => {
+      resolveSecondInvalidation(jsonResponse({
+        success: true,
+        data: { models: { DEFAULT: 'pi-v3-newest', OPTIONS: [{ value: 'pi-v3-newest', label: 'Pi v3' }] } },
+      }));
+    });
+    await waitFor(() => expect(result.current.providerModelCatalog.pi?.DEFAULT).toBe('pi-v3-newest'));
+
+    // Older slower invalidation resolves later and must NOT overwrite the newer catalog.
+    await act(async () => {
+      resolveFirstInvalidation(jsonResponse({
+        success: true,
+        data: { models: { DEFAULT: 'pi-v2-stale', OPTIONS: [{ value: 'pi-v2-stale', label: 'Pi v2' }] } },
+      }));
+    });
+    expect(result.current.providerModelCatalog.pi?.DEFAULT).toBe('pi-v3-newest');
   });
 });

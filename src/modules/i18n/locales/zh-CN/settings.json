@@ -27,7 +27,7 @@
   },
   "piPermissions": {
     "title": "已保存的始终允许规则",
-    "description": "在 Pi 对话中选择“始终允许”后持久化的工具授权规则（存储在 ~/.cloudcli/pi-approvals.json）。",
+    "description": "保存在你的 CloudCLI 账号中，在 Pi 默认权限模式下自动放行对应命令。",
     "placeholder": "例如：Bash(npm test:*)、Edit、Write",
     "add": "添加",
     "loading": "正在加载已保存规则...",

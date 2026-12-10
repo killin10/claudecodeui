@@ -195,7 +195,7 @@ export function usesNativeAliasOnly(
  */
 export function isProjectScopedCatalog(
   provider: LLMProvider,
-  capabilities: ProviderCapabilitiesMap | null,
+  capabilities: ProviderCapabilitiesMap | null = cachedCapabilities,
 ): boolean {
   return capabilities?.[provider]?.catalogPolicy?.projectScopedCatalog
     ?? Boolean(FALLBACK_CATALOG_POLICY[provider]?.projectScopedCatalog);

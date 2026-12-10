@@ -1,8 +1,7 @@
 import i18n from 'i18next';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
-import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
+import { useChatHostExecution } from '@/modules/chat/hooks/useChatHostIntegration';
 import { useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
 import {
   isPermissionModeExplicit,
@@ -167,9 +166,7 @@ export function useChatProviderState({
   newSessionTrigger,
   currentSessionId = null,
 }: UseChatProviderStateArgs) {
-  const chatHostExecution = useContext(ChatHostExtensionContext)?.execution;
-  const workspaceHostExecution = useWorkspaceHost().execution;
-  const assistant = chatHostExecution ?? workspaceHostExecution;
+  const assistant = useChatHostExecution();
   const isAssistantHost = Boolean(assistant);
   // Bumped when selectPermissionMode or its rollback updates localStorage so resolvedPermissionMode re-evaluates.
   const [, setPermissionModeRevision] = useState(0);
@@ -229,6 +226,9 @@ export function useChatProviderState({
   const [providerModelsLoading, setProviderModelsLoading] = useState(true);
 
   const providerModelsRequestIdRef = useRef(0);
+  // Monotonic per-provider sequence numbers so overlapping single-provider invalidations
+  // and full refreshes never let an older, slower response overwrite a newer catalog.
+  const singleProviderRefreshSeqRef = useRef(new Map<LLMProvider, number>());
   // Identifies this hook instance so self-emitted catalog invalidations do not trigger redundant refetches.
   const catalogSubscriberIdRef = useRef<symbol>(Symbol('chat-provider-state'));
   const sessionSelectionLoadRequestIdRef = useRef(0);
@@ -266,10 +266,20 @@ export function useChatProviderState({
     localStorage.setItem(`${targetProvider}-effort`, effort);
   }, []);
 
+  const bumpProviderRefreshSeq = useCallback((targetProvider: LLMProvider): number => {
+    const nextSeq = (singleProviderRefreshSeqRef.current.get(targetProvider) ?? 0) + 1;
+    singleProviderRefreshSeqRef.current.set(targetProvider, nextSeq);
+    return nextSeq;
+  }, []);
+
   const workspacePath = selectedProject?.fullPath || selectedProject?.path;
   const loadProviderModels = useCallback(async () => {
     const requestId = providerModelsRequestIdRef.current + 1;
     providerModelsRequestIdRef.current = requestId;
+    const providerSeqs = new Map<LLMProvider, number>();
+    for (const targetProvider of ALL_PROVIDERS) {
+      providerSeqs.set(targetProvider, bumpProviderRefreshSeq(targetProvider));
+    }
     setProviderModelsLoading(true);
     setProviderModelCatalog((previous) => {
       const capabilities = providerCapabilitiesRef.current;
@@ -287,9 +297,19 @@ export function useChatProviderState({
       // one (OpenCode shells out to its CLI) cannot hold back the others.
       await Promise.all(
         ALL_PROVIDERS.map(async (p) => {
+          const providerSeq = providerSeqs.get(p);
           try {
-            const models = await fetchSharedProviderModels('providers', p, workspacePath);
-            if (!models || providerModelsRequestIdRef.current !== requestId) {
+            const models = await fetchSharedProviderModels(
+              'providers',
+              p,
+              workspacePath,
+              providerCapabilitiesRef.current,
+            );
+            if (
+              !models
+              || providerModelsRequestIdRef.current !== requestId
+              || singleProviderRefreshSeqRef.current.get(p) !== providerSeq
+            ) {
               return;
             }
 
@@ -304,7 +324,7 @@ export function useChatProviderState({
         setProviderModelsLoading(false);
       }
     }
-  }, [workspacePath]);
+  }, [bumpProviderRefreshSeq, workspacePath]);
 
   // Global model mutations can finish after navigation. Refresh the current
   // project then, instead of applying the old project's response.
@@ -319,6 +339,15 @@ export function useChatProviderState({
     if (event.source === catalogSubscriberIdRef.current) {
       return;
     }
+    if (event.reason === 'sign-out') {
+      providerModelsRequestIdRef.current += 1;
+      for (const targetProvider of ALL_PROVIDERS) {
+        bumpProviderRefreshSeq(targetProvider);
+      }
+      setProviderModelCatalog({});
+      setProviderModelsLoading(false);
+      return;
+    }
     if (event.reason === 'account-switch') {
       setProviderModelCatalog({});
       void refreshProviderModelsRef.current();
@@ -327,9 +356,19 @@ export function useChatProviderState({
     if (event.provider) {
       const targetProvider = event.provider;
       const requestId = providerModelsRequestIdRef.current;
-      void fetchSharedProviderModels('providers', targetProvider, workspacePath)
+      const seq = bumpProviderRefreshSeq(targetProvider);
+      void fetchSharedProviderModels(
+        'providers',
+        targetProvider,
+        workspacePath,
+        providerCapabilitiesRef.current,
+      )
         .then((models) => {
-          if (!models || providerModelsRequestIdRef.current !== requestId) {
+          if (
+            !models
+            || providerModelsRequestIdRef.current !== requestId
+            || singleProviderRefreshSeqRef.current.get(targetProvider) !== seq
+          ) {
             return;
           }
           setProviderModelCatalog((previous) => ({ ...previous, [targetProvider]: models }));
@@ -340,7 +379,7 @@ export function useChatProviderState({
       return;
     }
     void refreshProviderModelsRef.current();
-  }), [workspacePath]);
+  }), [bumpProviderRefreshSeq, workspacePath]);
 
   const getPermissionModesForProvider = useCallback((targetProvider: LLMProvider): PermissionMode[] => {
     const capabilityModes = providerCapabilities?.[targetProvider]?.permissionModes;
@@ -1218,6 +1257,7 @@ export function useChatProviderState({
     requestId: number,
   ) => {
     setSessionSelectionRevision((revision) => revision + 1);
+    bumpProviderRefreshSeq(targetProvider);
     invalidateProviderModelCatalog(targetProvider, { source: catalogSubscriberIdRef.current });
     if (providerModelsRequestIdRef.current !== requestId) {
       void refreshProviderModelsRef.current();
@@ -1228,7 +1268,7 @@ export function useChatProviderState({
       [targetProvider]: models,
     }));
     return true;
-  }, []);
+  }, [bumpProviderRefreshSeq]);
 
   const readModelMutationResponse = useCallback(async (
     response: Response,

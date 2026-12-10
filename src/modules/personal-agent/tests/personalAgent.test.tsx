@@ -71,14 +71,18 @@ vi.mock('@/modules/provider-auth', async () => {
   };
 });
 
-vi.mock('@/shared/hooks/useProviderCapabilities', () => ({
-  useProviderCapabilities: () => ({
-    codex: { provider: 'codex', permissionModes: ['default', 'bypassPermissions'], defaultPermissionMode: 'bypassPermissions' },
-    opencode: { provider: 'opencode', permissionModes: ['default', 'plan'], defaultPermissionMode: 'plan' },
-    antigravity: { provider: 'antigravity', permissionModes: ['default', 'plan'], defaultPermissionMode: 'default' },
-    pi: { provider: 'pi', permissionModes: ['default', 'plan'], defaultPermissionMode: 'default' },
-  }),
-}));
+vi.mock('@/shared/hooks/useProviderCapabilities', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    useProviderCapabilities: () => ({
+      codex: { provider: 'codex', permissionModes: ['default', 'bypassPermissions'], defaultPermissionMode: 'bypassPermissions' },
+      opencode: { provider: 'opencode', permissionModes: ['default', 'plan'], defaultPermissionMode: 'plan' },
+      antigravity: { provider: 'antigravity', permissionModes: ['default', 'plan'], defaultPermissionMode: 'default' },
+      pi: { provider: 'pi', permissionModes: ['default', 'plan'], defaultPermissionMode: 'default' },
+    }),
+  };
+});
 
 const wsSubscribe = vi.hoisted(() => (listener: (event: { kind?: string }) => void) => {
   wsListeners.add(listener);

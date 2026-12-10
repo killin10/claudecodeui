@@ -174,4 +174,74 @@ describe('useProviderModelCatalog', () => {
     });
     expect(personalAgentModelsMock).toHaveBeenCalledTimes(2);
   });
+
+  it('clears local state on sign-out without firing unauthenticated /models fetches, then reloads on next sign-in', async () => {
+    setActiveAuthUserKey('user-a');
+    let currentAccount: string | null = 'user-a';
+
+    personalAgentModelsMock.mockImplementation(async () => jsonResponse(
+      currentAccount === 'user-a'
+        ? makeCatalog('user-a-model', 'User A Model')
+        : makeCatalog('user-b-model', 'User B Model'),
+    ));
+
+    const { result } = renderHook(() => useProviderModelCatalogEntry('personal-agent', 'claude'));
+    await waitFor(() => {
+      expect(result.current.catalog?.DEFAULT).toBe('user-a-model');
+    });
+    expect(personalAgentModelsMock).toHaveBeenCalledTimes(1);
+
+    currentAccount = null;
+    act(() => {
+      setActiveAuthUserKey(null);
+    });
+
+    await waitFor(() => {
+      expect(result.current.catalog).toBeNull();
+      expect(result.current.loading).toBe(false);
+      expect(result.current.error).toBeNull();
+    });
+    expect(personalAgentModelsMock).toHaveBeenCalledTimes(1);
+
+    // Signing into a new account resumes fetching fresh models.
+    currentAccount = 'user-b';
+    act(() => {
+      setActiveAuthUserKey('user-b');
+    });
+
+    await waitFor(() => {
+      expect(result.current.catalog?.DEFAULT).toBe('user-b-model');
+    });
+    expect(personalAgentModelsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares cache across workspacePath for non-project-scoped providers while scoping opencode by workspacePath', async () => {
+    providerModelsMock.mockImplementation(async (provider: string, workspacePath?: string) => jsonResponse({
+      success: true,
+      data: {
+        models: makeCatalog(
+          `${provider}:${workspacePath ?? 'none'}`,
+          `${provider} @ ${workspacePath ?? 'none'}`,
+        ),
+      },
+    }));
+
+    // Non-project-scoped providers (`claude`, `pi`, etc.) share a single cache entry across workspaces.
+    const claudeRepoA = await fetchSharedProviderModels('providers', 'claude', '/repo-a');
+    const claudeRepoB = await fetchSharedProviderModels('providers', 'claude', '/repo-b');
+    const claudeNoWorkspace = await fetchSharedProviderModels('providers', 'claude');
+
+    expect(claudeRepoA?.DEFAULT).toBe('claude:/repo-a');
+    expect(claudeRepoB?.DEFAULT).toBe('claude:/repo-a');
+    expect(claudeNoWorkspace?.DEFAULT).toBe('claude:/repo-a');
+    expect(providerModelsMock).toHaveBeenCalledTimes(1);
+
+    // Project-scoped `opencode` keeps separate cached entries per workspacePath.
+    const opencodeRepoA = await fetchSharedProviderModels('providers', 'opencode', '/repo-a');
+    const opencodeRepoB = await fetchSharedProviderModels('providers', 'opencode', '/repo-b');
+
+    expect(opencodeRepoA?.DEFAULT).toBe('opencode:/repo-a');
+    expect(opencodeRepoB?.DEFAULT).toBe('opencode:/repo-b');
+    expect(providerModelsMock).toHaveBeenCalledTimes(3);
+  });
 });

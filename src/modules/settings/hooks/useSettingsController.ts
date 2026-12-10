@@ -7,6 +7,7 @@ import {
   readCodeEditorSettings,
   writeCodeEditorSettings,
 } from '@/shared/codeEditorSettings';
+import { invalidateProviderModelCatalog } from '@/shared/hooks/useProviderModelCatalog';
 import {
   readUserPreference,
   writeUserPreferences,
@@ -211,9 +212,11 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   const handleLoginClose = useCallback(() => {
     setShowLoginModal(false);
     // Interactive CLI logins (such as Pi's `/login`) can complete without the
-    // terminal process exiting on its own, so closing the modal refreshes status.
+    // terminal process exiting on its own, so closing the modal refreshes status
+    // and evicts any cached model catalog for that provider.
     if (loginProvider) {
       void checkProviderAuthStatus(loginProvider);
+      invalidateProviderModelCatalog(loginProvider);
     }
   }, [checkProviderAuthStatus, loginProvider]);
 
@@ -222,6 +225,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
       return;
     }
 
+    invalidateProviderModelCatalog(loginProvider);
     void (async () => {
       const authStatus = await checkProviderAuthStatus(loginProvider);
 

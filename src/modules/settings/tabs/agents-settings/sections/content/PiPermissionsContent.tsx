@@ -17,7 +17,7 @@ function readRules(payload: PiPermissionsResponse): string[] {
 
 /**
  * Rendered by AgentCategoryContentSection under Pi → Permissions so users can
- * inspect, add, and revoke fine-grained "Always allow" rules saved in `~/.cloudcli/pi-approvals.json`.
+ * inspect, add, and revoke fine-grained "Always allow" rules saved in the user's CloudCLI account.
  */
 export default function PiPermissionsContent() {
   const { t } = useTranslation('settings');

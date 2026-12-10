@@ -21,8 +21,9 @@ type UseChatHostIntegrationParams = {
 
 /**
  * Resolves the active host execution override from `ChatHostExtensionContext`
- * or `WorkspaceHostContext`. Used by `ChatInterface` to detect when it is
- * embedded inside an assistant host.
+ * or `WorkspaceHostContext`. Used by `ChatInterface`, `useChatProviderState`,
+ * and `ProviderSelectionEmptyState` to detect when chat is embedded inside an
+ * assistant host.
  */
 export function useChatHostExecution(): ChatExecutionOverride | undefined {
   const hostExtension = useContext(ChatHostExtensionContext);

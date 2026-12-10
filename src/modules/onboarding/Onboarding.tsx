@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { LLMProvider } from '@/shared/types';
 import { api, readApiErrorMessage } from '@/shared/api';
+import { invalidateProviderModelCatalog } from '@/shared/hooks/useProviderModelCatalog';
 import { ProviderLoginModal, useProviderAuthStatus } from '@/modules/provider-auth';
 import AgentConnectionsStep from '@/modules/onboarding/AgentConnectionsStep';
 import GitConfigurationStep from '@/modules/onboarding/GitConfigurationStep';
@@ -72,9 +73,10 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
       && previousProvider !== null
       && activeLoginProvider === null;
 
-    // Refresh statuses after the login modal is closed.
+    // Refresh statuses and evict cached models after the login modal is closed.
     if (didCloseModal) {
       void refreshProviderAuthStatuses();
+      invalidateProviderModelCatalog(previousProvider);
     }
   }, [activeLoginProvider, refreshProviderAuthStatuses]);
 
@@ -85,6 +87,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
   const handleLoginComplete = (exitCode: number) => {
     if (exitCode === 0 && activeLoginProvider) {
       void checkProviderAuthStatus(activeLoginProvider);
+      invalidateProviderModelCatalog(activeLoginProvider);
     }
   };
 
