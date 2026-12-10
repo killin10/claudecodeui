@@ -1,5 +1,6 @@
 import fsSync from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
@@ -1955,6 +1956,9 @@ async function attachCodexSubagentTranscripts(
 
 /** The provider registry uses this reader for session history and message edits. */
 export class CodexSessionsProvider implements IProviderSessions {
+  readonly usesTranscriptFileCache = true;
+
+  watchRootDir = (): string => path.join(os.homedir(), '.codex', 'sessions');
   /**
    * Resolves the last turn to keep when the turn `anchorId` names is replaced.
    *

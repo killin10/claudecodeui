@@ -143,3 +143,18 @@ test('models command preserves presetFor on availableOptions when present', asyn
   assert.equal('presetFor' in data.availableOptions[0], false);
   assert.equal(data.availableOptions[1]?.presetFor, 'neon');
 });
+
+test('models command preserves isCliDefault on availableOptions only when true', async () => {
+  const result = await executeCommand(
+    '/models',
+    { provider: 'pi' },
+    {},
+    [
+      { value: 'pi-default', label: 'Pi CLI default', isCliDefault: true },
+      { value: 'openai/gpt-5', label: 'GPT-5' },
+    ],
+  );
+  const data = result.data as { availableOptions: Array<{ value: string; isCliDefault?: boolean }> };
+  assert.equal(data.availableOptions[0]?.isCliDefault, true);
+  assert.equal('isCliDefault' in data.availableOptions[1], false);
+});

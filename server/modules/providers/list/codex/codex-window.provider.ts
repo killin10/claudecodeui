@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import type { Dirent } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,8 +8,12 @@ import { promisify } from 'node:util';
 import TOML from '@iarna/toml';
 
 import { sessionExtensionsDb } from '@/modules/database/index.js';
-import type { AnyRecord } from '@/shared/types.js';
-import { readObjectRecord } from '@/shared/utils.js';
+import type {
+  AnyRecord,
+  ProviderTokenUsageLookupArgs,
+  ProviderTokenUsageResult,
+} from '@/shared/types.js';
+import { AppError, readCodexContextUsage, readObjectRecord } from '@/shared/utils.js';
 
 import { resolveCodexCli } from './codex-cli.js';
 
@@ -98,4 +103,116 @@ export function historicalCodexWindow(
     ? sessionExtensionsDb.getContextWindowMeta(thread, { provider: 'codex', appSessionId })?.[snapshotField(model, info)]
     : undefined;
   return saved && saved > 0 ? saved : codexContextWindow(model, cwd);
+}
+
+async function findCodexSessionFile(
+  directoryPath: string,
+  providerSessionId: string,
+  readDirectory: (directoryPath: string) => Promise<Dirent[]>,
+): Promise<string | null> {
+  let entries: Dirent[];
+  try {
+    entries = await readDirectory(directoryPath);
+  } catch {
+    // Codex session folders are date-partitioned and can disappear while a
+    // cleanup is running. An unreadable branch is simply not a match.
+    return null;
+  }
+
+  for (const entry of entries) {
+    const entryPath = path.join(directoryPath, entry.name);
+    if (entry.isDirectory()) {
+      const nestedMatch = await findCodexSessionFile(entryPath, providerSessionId, readDirectory);
+      if (nestedMatch) {
+        return nestedMatch;
+      }
+      continue;
+    }
+
+    if (entry.name.includes(providerSessionId) && entry.name.endsWith('.jsonl')) {
+      return entryPath;
+    }
+  }
+
+  return null;
+}
+
+/** Newest `token_count` snapshot in the given JSONL text, or null when it has none. */
+async function findCodexTokenUsage(
+  fileContent: string,
+  thread: string,
+  complete: boolean,
+  appSessionId?: string | null,
+): Promise<ProviderTokenUsageResult | null> {
+  const lines = fileContent.trim().split('\n');
+
+  let info: AnyRecord | undefined;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    try {
+      const entry = JSON.parse(lines[index]) as AnyRecord;
+      if (!info && entry.type === 'event_msg' && entry.payload?.type === 'token_count') {
+        info = entry.payload.info ?? undefined;
+      }
+      if (info && entry.type === 'turn_context') {
+        return readCodexContextUsage(
+          info,
+          await historicalCodexWindow(thread, entry.payload.model, entry.payload.cwd, info, appSessionId),
+        );
+      }
+      if (info && entry.type === 'event_msg' && entry.payload?.type === 'task_started') break;
+    } catch { /* Skip partial JSONL rows. */ }
+  }
+  if (info && complete) return readCodexContextUsage(info);
+  return null;
+}
+
+function emptyCodexTokenUsage(): ProviderTokenUsageResult {
+  return {
+    contextUnavailable: true,
+    used: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    breakdown: { input: 0, output: 0 },
+  };
+}
+
+/**
+ * Resolves the latest Codex `token_count` snapshot for a session from its
+ * rollout JSONL file (tail-first, falling back to full read).
+ * Used by `list/codex/codex.provider.ts` (`usage.getSessionTokenUsage`).
+ */
+export async function getCodexSessionTokenUsage(
+  args: ProviderTokenUsageLookupArgs,
+): Promise<ProviderTokenUsageResult> {
+  const { session, providerSessionId } = args;
+  const indexedFilePath = session.jsonl_path && args.fileExists(session.jsonl_path)
+    ? session.jsonl_path
+    : null;
+  const sessionFilePath = indexedFilePath ?? await findCodexSessionFile(
+    path.join(args.getHomeDirectory(), '.codex', 'sessions'),
+    providerSessionId,
+    args.readDirectory,
+  );
+
+  if (!sessionFilePath) {
+    throw new AppError(`Codex session file for "${session.session_id}" was not found.`, {
+      code: 'CODEX_SESSION_FILE_NOT_FOUND',
+      statusCode: 404,
+    });
+  }
+
+  const tail = await args.readTextFileTail(sessionFilePath, args.tailBytes);
+  const tailUsage = await findCodexTokenUsage(tail.content, providerSessionId, tail.isComplete, session.session_id);
+  if (tailUsage || tail.isComplete) {
+    return tailUsage ?? emptyCodexTokenUsage();
+  }
+
+  // A tail this large with no token_count row is pathological, but the
+  // whole file is still authoritative when it happens.
+  return await findCodexTokenUsage(
+    await args.readTextFile(sessionFilePath),
+    providerSessionId,
+    true,
+    session.session_id,
+  ) ?? emptyCodexTokenUsage();
 }

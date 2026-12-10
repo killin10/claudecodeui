@@ -4,7 +4,16 @@ import path from 'node:path';
 
 import { assistantSession, sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
-import type { AnyRecord, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
+import type {
+  AnyRecord,
+  FetchHistoryOptions,
+  FetchHistoryResult,
+  NormalizedMessage,
+  ProviderSearchableMessage,
+  ProviderSessionRecord,
+  ProviderTokenUsageLookupArgs,
+  ProviderTokenUsageResult,
+} from '@/shared/types.js';
 import { createCompactionMessage, createNormalizedMessage, sliceTailPage } from '@/shared/utils.js';
 
 import { resolvePiSessionFile } from './pi-environment.js';
@@ -12,8 +21,11 @@ import { lookupPiModelContextWindow } from './pi-models.provider.js';
 import {
   extractPiActiveBranch,
   findPiTokenUsageInBranch,
+  findPiTokenUsageInText,
   parsePiSessionContent,
+  parsePiSessionFile,
   type PiSessionEntry,
+  type PiTokenUsageSnapshot,
 } from './pi-session-file.js';
 import { buildPiToolResult, normalizePiToolStart } from './pi-tools.adapter.js';
 
@@ -434,4 +446,123 @@ export async function fetchPiSessionHistory(
     limit,
     ...(tokenUsage ? { tokenUsage } : {}),
   };
+}
+
+function readPiTokenUsageFromCompleteText(content: string): PiTokenUsageSnapshot | null {
+  try {
+    const parsed = parsePiSessionContent(content);
+    return findPiTokenUsageInBranch(extractPiActiveBranch(parsed.entries, parsed.leafId));
+  } catch {
+    return findPiTokenUsageInText(content);
+  }
+}
+
+/**
+ * Resolves the latest context-window usage snapshot for one Pi session from its
+ * native JSONL file (tail-first, falling back to full read or stored usage).
+ * Used by `list/pi/pi.provider.ts` (`usage.getSessionTokenUsage`).
+ */
+export async function getPiSessionTokenUsage(
+  args: ProviderTokenUsageLookupArgs,
+): Promise<ProviderTokenUsageResult> {
+  const { session } = args;
+  const storedUsage = sessionExtensionsDb.readUsage(session.session_id);
+  let piFilePath = session.jsonl_path && args.fileExists(session.jsonl_path)
+    ? session.jsonl_path
+    : null;
+  if (!piFilePath && session.provider_session_id) {
+    piFilePath = await resolvePiSessionFile(
+      session.session_id,
+      session.provider_session_id,
+      session.jsonl_path,
+      session.project_path,
+    ).catch(() => null);
+  }
+  if (piFilePath && args.fileExists(piFilePath)) {
+    const tail = await args.readTextFileTail(piFilePath, args.tailBytes);
+    let parsed = tail.isComplete
+      ? readPiTokenUsageFromCompleteText(tail.content)
+      : findPiTokenUsageInText(tail.content);
+    if (!tail.isComplete && (!parsed || (parsed.cost === undefined && tail.content.includes('"cost"')))) {
+      parsed = readPiTokenUsageFromCompleteText(await args.readTextFile(piFilePath)) ?? parsed;
+    }
+    if (parsed) {
+      const total = storedUsage?.total ?? await lookupPiModelContextWindow(parsed.model);
+      if (parsed.compacted) {
+        return {
+          used: 0,
+          ...(total ? { total } : {}),
+          ...(parsed.cost !== undefined ? { cost: parsed.cost } : {}),
+        };
+      }
+      return {
+        used: parsed.used,
+        ...(total ? { total } : {}),
+        ...(parsed.cost !== undefined ? { cost: parsed.cost } : {}),
+        inputTokens: parsed.inputTokens,
+        outputTokens: parsed.outputTokens,
+        cacheReadTokens: parsed.cacheReadTokens,
+        cacheCreationTokens: parsed.cacheCreationTokens,
+        cacheTokens: parsed.cacheTokens,
+        breakdown: parsed.breakdown,
+      };
+    }
+  }
+  return storedUsage ?? { used: 0, contextUnavailable: true };
+}
+
+/**
+ * Yields user-visible searchable messages from a Pi session's active JSONL branch.
+ * Used by `list/pi/pi.provider.ts` (`sessions.searchMessages`).
+ */
+export async function* searchPiSessionMessages(
+  session: ProviderSessionRecord,
+  context: { isAborted: () => boolean },
+): AsyncGenerator<ProviderSearchableMessage> {
+  if (!session.jsonl_path || context.isAborted()) return;
+  const seenMessageFingerprints = new Set<string>();
+  try {
+    const parsed = await parsePiSessionFile(session.jsonl_path);
+    const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
+
+    for (const entry of branch) {
+      if (context.isAborted()) break;
+      if (entry.type !== 'message' || !entry.message || typeof entry.message !== 'object') {
+        continue;
+      }
+      const msg = entry.message as AnyRecord;
+      const role = msg.role === 'user' || msg.role === 'assistant' ? msg.role : null;
+      if (!role) continue;
+
+      let text = '';
+      if (typeof msg.content === 'string') {
+        text = msg.content;
+      } else if (Array.isArray(msg.content)) {
+        text = msg.content
+          .map((block: unknown) => {
+            if (!block || typeof block !== 'object') return '';
+            const rec = block as AnyRecord;
+            if (rec.type === 'text' && typeof rec.text === 'string') return rec.text;
+            if (rec.type === 'thinking' && typeof rec.thinking === 'string') return rec.thinking;
+            return '';
+          })
+          .filter(Boolean)
+          .join('\n');
+      }
+
+      if (!text.trim()) continue;
+      const fingerprint = `${role}:${text.trim().toLowerCase()}`;
+      if (seenMessageFingerprints.has(fingerprint)) continue;
+      seenMessageFingerprints.add(fingerprint);
+
+      yield {
+        id: entry.id,
+        role,
+        text,
+        timestamp: entry.timestamp ? String(entry.timestamp) : null,
+      };
+    }
+  } catch {
+    // Skip unreadable/malformed Pi transcripts without aborting global search.
+  }
 }

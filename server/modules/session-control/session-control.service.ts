@@ -52,11 +52,39 @@ function visibleSession(id: string, userId: number, options: { allowAssistant?: 
   return row;
 }
 
+const LEGACY_CLI_DEFAULT_SENTINELS = new Set(['acp-default', 'pi-default']);
+
 async function validatedModel(provider: LLMProvider, projectPath: string | undefined, requested?: string | null, effort?: string) {
+  const capabilities = providerCapabilitiesService.getProviderCapabilities(provider);
   const catalog = await providerModelsService.getProviderModels(provider, projectPath);
-  const model = requested ?? catalog.DEFAULT;
+  const allowsCliDefault = Boolean(capabilities.catalogPolicy?.allowsCliDefault);
+  const trimmedRequested = typeof requested === 'string' ? requested.trim() : requested;
+  const cliDefaultOption = catalog.OPTIONS.find((entry) => entry.isCliDefault);
+
+  if (allowsCliDefault && (trimmedRequested === '' || trimmedRequested === null)) {
+    if (cliDefaultOption) {
+      if (effort && effort !== 'default' && !cliDefaultOption.effort?.values.some((level) => level.value === effort)) {
+        invalid(`Model ${cliDefaultOption.value} does not support effort ${effort}.`, 'INVALID_EFFORT');
+      }
+      return cliDefaultOption.value;
+    }
+    if (effort && effort !== 'default' && !capabilities.effortLevels.includes(effort)) {
+      invalid(`Model default does not support effort ${effort}.`, 'INVALID_EFFORT');
+    }
+    return '';
+  }
+
+  const model = trimmedRequested ?? catalog.DEFAULT;
   const option = catalog.OPTIONS.find((entry) => entry.value === model);
-  if (!option) return invalid('Model is not in the provider catalog.', 'INVALID_MODEL');
+  if (!option) {
+    if (allowsCliDefault && LEGACY_CLI_DEFAULT_SENTINELS.has(model)) {
+      if (effort && effort !== 'default' && !capabilities.effortLevels.includes(effort)) {
+        invalid(`Model ${model} does not support effort ${effort}.`, 'INVALID_EFFORT');
+      }
+      return model;
+    }
+    return invalid('Model is not in the provider catalog.', 'INVALID_MODEL');
+  }
   if (effort && effort !== 'default' && !option.effort?.values.some((level) => level.value === effort)) {
     invalid(`Model ${model} does not support effort ${effort}.`, 'INVALID_EFFORT');
   }

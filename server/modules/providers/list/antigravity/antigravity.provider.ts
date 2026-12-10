@@ -3,7 +3,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { sessionExtensionsDb, sessionMessagesDb } from '@/modules/database/index.js';
-import { AcpRuntime, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
+import { AcpRuntime, clearAcpSessionCostUsd, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { ProviderAuthStatus, ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
@@ -11,6 +11,7 @@ import { AppError, errorMessage, probeCliVersion, SIDE_CONVERSATION_BOUNDARY_PRO
 import {
   ANTIGRAVITY_DEFAULT_MODEL_ID,
   ANTIGRAVITY_EFFORT_CONFIG_ID,
+  ANTIGRAVITY_MODEL_CATALOG_POLICY,
   deleteNativeSession,
   findAgy,
   launch,
@@ -57,7 +58,11 @@ async function generateAntigravityDraft(model: string, prompt: string, effort?: 
   );
 }
 
-const defaultModel: ProviderModelOption = { value: ANTIGRAVITY_DEFAULT_MODEL_ID, label: 'Antigravity CLI default' };
+const defaultModel: ProviderModelOption = {
+  value: ANTIGRAVITY_DEFAULT_MODEL_ID,
+  label: 'Antigravity CLI default',
+  isCliDefault: true,
+};
 
 /** Builds the model picker from agy's installed catalog while keeping concrete IDs valid for saved selections. */
 export function parseAntigravityModels(stdout: string): ProviderModelOption[] {
@@ -314,17 +319,29 @@ export const antigravityProvider: IProvider = {
     },
   },
   models: {
-    catalogPolicy: {
-      usesNativeOptions: true,
-      nativeAliasOnly: true,
-    },
+    catalogPolicy: ANTIGRAVITY_MODEL_CATALOG_POLICY,
     getSupportedModels,
     getCurrentActiveModel: async () => ({ model: ANTIGRAVITY_DEFAULT_MODEL_ID, isFallback: true }),
   },
+  usage: {
+    async getSessionTokenUsage({ session }) {
+      const stored = sessionExtensionsDb.readUsage(session.session_id);
+      if (!stored) return { used: 0, contextUnavailable: true };
+      const cost = getAcpSessionCostUsd(session.session_id);
+      return cost !== undefined ? { ...stored, cost } : stored;
+    },
+  },
   sessions: {
     normalizeMessage: () => [],
+    searchUsesTranscriptFile: false,
     prepareSessionAccess: finishAntigravityTerminalHistory,
     isTerminalAttached: antigravityTerminalOpen,
+    onContextCleared: clearAcpSessionCostUsd,
+    onSessionDeleted: clearAcpSessionCostUsd,
+    searchMessages(session, { userId, isAborted }) {
+      if (userId == null) return Promise.resolve([]);
+      return sessionMessagesDb.searchMessages(session.session_id, userId, isAborted);
+    },
     async fetchHistory(id, options) {
       if (!antigravityTerminalOpen(id)) {
         try {

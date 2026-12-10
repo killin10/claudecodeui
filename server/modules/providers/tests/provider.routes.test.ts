@@ -723,3 +723,79 @@ test('Antigravity search streams only the signed-in owner’s titles and convers
     assert.doesNotMatch(stream, /other|archived|tool payload/);
   }, 1);
 });
+
+test('GET /api/providers/capabilities exposes declarative catalogPolicy flags', async () => {
+  await withProviderServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/providers/capabilities`);
+    assert.equal(response.status, 200);
+    const payload = await response.json() as {
+      success: true;
+      data: {
+        providers: Array<{
+          provider: string;
+          catalogPolicy?: {
+            usesNativeOptions?: boolean;
+            nativeAliasOnly?: boolean;
+            allowsCliDefault?: boolean;
+            projectScopedCatalog?: boolean;
+          };
+        }>;
+      };
+    };
+    const byProvider = new Map(payload.data.providers.map((entry) => [entry.provider, entry]));
+    assert.deepEqual(byProvider.get('antigravity')?.catalogPolicy, {
+      usesNativeOptions: true,
+      nativeAliasOnly: true,
+      allowsCliDefault: true,
+    });
+    assert.deepEqual(byProvider.get('pi')?.catalogPolicy, {
+      usesNativeOptions: true,
+      nativeAliasOnly: true,
+      allowsCliDefault: true,
+    });
+    assert.deepEqual(byProvider.get('opencode')?.catalogPolicy, {
+      usesNativeOptions: true,
+      projectScopedCatalog: true,
+    });
+    assert.equal(byProvider.get('claude')?.catalogPolicy, undefined);
+  });
+});
+
+test('/api/providers/pi/settings-permissions GET/POST/DELETE works via providerExtensionRoutes', async () => {
+  await withProviderServer(async (baseUrl) => {
+    const owner = userDb.createUser('pi-perms-owner', 'unused').id;
+    assert.equal(owner, 1);
+
+    const initial = await fetch(`${baseUrl}/api/providers/pi/settings-permissions`);
+    assert.equal(initial.status, 200);
+    assert.deepEqual((await initial.json() as { data: { rules: string[] } }).data.rules, []);
+
+    const invalidAdd = await fetch(`${baseUrl}/api/providers/pi/settings-permissions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rule: '   ' }),
+    });
+    assert.equal(invalidAdd.status, 400);
+    assert.equal((await invalidAdd.json() as { error: { code: string } }).error.code, 'INVALID_RULE');
+
+    const added = await fetch(`${baseUrl}/api/providers/pi/settings-permissions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rule: 'Bash(npm test:*)' }),
+    });
+    assert.equal(added.status, 200);
+    assert.deepEqual((await added.json() as { data: { rules: string[] } }).data.rules, ['Bash(npm test:*)']);
+
+    const listed = await fetch(`${baseUrl}/api/providers/pi/settings-permissions`);
+    assert.equal(listed.status, 200);
+    assert.deepEqual((await listed.json() as { data: { rules: string[] } }).data.rules, ['Bash(npm test:*)']);
+
+    const removed = await fetch(`${baseUrl}/api/providers/pi/settings-permissions`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rule: 'Bash(npm test:*)' }),
+    });
+    assert.equal(removed.status, 200);
+    assert.deepEqual((await removed.json() as { data: { rules: string[] } }).data.rules, []);
+  }, 1);
+});

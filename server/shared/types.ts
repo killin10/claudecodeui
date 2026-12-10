@@ -1,3 +1,4 @@
+import type { Dirent } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import type { Readable } from 'node:stream';
 
@@ -93,6 +94,8 @@ export type ProviderModelOption = {
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */
   isCustom?: boolean;
+  /** True for synthetic sentinel options that delegate to the provider CLI's configured default model. */
+  isCliDefault?: boolean;
   /** Native project configuration owns these levels; model-library edits must leave them alone. */
   effortReadOnly?: boolean;
   effort?: {
@@ -2052,5 +2055,174 @@ export type PersonalAgentWorkspaceRow = {
   saved: number;
   renames: string;
   identity: string;
+};
+// ---------------------------
+
+//----------------- PROVIDER CAPABILITIES & POLYMORPHIC HOOKS ------------
+/**
+ * Declarative model-catalog policy flags exposed via `GET /api/providers/capabilities`.
+ *
+ * Consumed by Providers capabilities service, Session Control model validation,
+ * and frontend pickers so clients and services never branch on provider ids.
+ */
+export type ProviderCatalogPolicyCapabilities = {
+  /** Merge saved custom rows with native options, retaining native effort variants. */
+  usesNativeOptions?: boolean;
+  /** Restrict custom rows to aliases of native catalog models and expose `NATIVE_MODEL_LIBRARY`. */
+  nativeAliasOnly?: boolean;
+  /** Allow empty/null model selections that delegate to the provider CLI's configured default. */
+  allowsCliDefault?: boolean;
+  /** Model catalog and active defaults vary per workspace directory (`workspacePath`). */
+  projectScopedCatalog?: boolean;
+};
+
+/**
+ * Static, backend-owned description of what one provider integration supports.
+ *
+ * The frontend renders its composer UI (permission mode picker, image upload,
+ * abort button, ...) purely from this shape, keeping client code free of
+ * per-provider conditionals. Used by `provider-capabilities.service.ts` and
+ * cross-module capability checks.
+ */
+export type ProviderCapabilities = {
+  provider: LLMProvider;
+  /** Permission modes the provider runtime understands, in cycle order. */
+  permissionModes: string[];
+  defaultPermissionMode: string;
+  /** Whether image attachments can be included in a chat.send. */
+  supportsImages: boolean;
+  /** Whether general file attachments can be included in a chat.send. */
+  supportsFiles: boolean;
+  /** Whether an in-flight run can be cancelled via chat.abort. */
+  supportsAbort: boolean;
+  /** Whether interactive tool permission prompts can reach the UI. */
+  supportsPermissionRequests: boolean;
+  /** Whether the token-usage endpoint has data for this provider. */
+  supportsTokenUsage: boolean;
+  /** Whether the provider runtime can accept model-level reasoning effort. */
+  supportsEffort: boolean;
+  /**
+   * Reasoning-effort levels the runtime can pass on, weakest first, and so the
+   * levels a custom model-library entry may declare. Empty exactly when
+   * `supportsEffort` is false.
+   */
+  effortLevels: string[];
+  /**
+   * Whether an already-sent message can be replaced, which requires the
+   * provider to re-run a conversation truncated at a chosen point.
+   */
+  supportsMessageEditing: boolean;
+  /** Whether a session's transcript can be branched into an independent one. */
+  supportsSessionForking: boolean;
+  /** An explicit false limits branching to the entire conversation. */
+  supportsMessageForking?: boolean;
+  /** Whether the provider can answer a question on the side without touching the main turn. */
+  supportsSideQuestions: boolean;
+  /** Whether a message can be sent into a running turn (`chat.steer`). */
+  supportsSteering: boolean;
+  /** What the provider's MCP config format can hold. */
+  mcp: ProviderMcpCapabilities;
+  /** Whether a session's context can be cleared while keeping earlier history readable. */
+  supportsContextClearing: boolean;
+  /**
+   * True when the provider owns its slash-command catalog natively and CloudCLI
+   * should forward slash commands directly instead of loading Claude-style commands.
+   */
+  usesNativeSlashCommands?: boolean;
+  /**
+   * True when model reasoning-effort presets come strictly from the provider's
+   * native model catalog and cannot be customized per custom model entry.
+   */
+  nativeEffortLevelsOnly?: boolean;
+  /** Declarative model catalog policy flags derived from the provider's `models.catalogPolicy`. */
+  catalogPolicy?: ProviderCatalogPolicyCapabilities;
+};
+
+/**
+ * Minimal session metadata row passed from Providers services into optional
+ * `IProviderSessions` and `IProvider.usage` polymorphic hooks.
+ */
+export type ProviderSessionRecord = {
+  session_id: string;
+  provider: string;
+  provider_session_id: string | null;
+  project_path: string | null;
+  jsonl_path: string | null;
+  custom_name: string | null;
+};
+
+/**
+ * One user-visible searchable message returned by `IProviderSessions.searchMessages`.
+ *
+ * Used by `session-conversations-search.service.ts` and provider search adapters
+ * to match query terms and construct highlighted snippets without importing
+ * provider-specific transcript parsers into the service layer.
+ */
+export type ProviderSearchableMessage = {
+  id?: string | null;
+  role: string;
+  text: string;
+  timestamp: string | null;
+};
+
+/**
+ * Trailing chunk of a transcript file returned by `readTextFileTail`.
+ *
+ * Shared between `provider-token-usage.service.ts` and provider usage adapters
+ * so large transcripts can be parsed in O(1) while falling back to a full read
+ * only when the tail contains no usage snapshot.
+ */
+export type ProviderTokenUsageFileTail = {
+  content: string;
+  /** True when `content` is the whole file, not just its trailing bytes. */
+  isComplete: boolean;
+};
+
+/**
+ * Normalized context-window and cumulative token-usage snapshot returned by
+ * `providerTokenUsageService` and optional `IProvider.usage.getSessionTokenUsage` hooks.
+ */
+export type ProviderTokenUsageResult = {
+  used: number;
+  total?: number;
+  cost?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+  cacheTokens?: number;
+  breakdown?: {
+    input: number;
+    output: number;
+  };
+  cumulative?: {
+    used: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    breakdown?: {
+      input: number;
+      output: number;
+    };
+  };
+  contextUnavailable?: boolean;
+  unsupported?: boolean;
+  message?: string;
+};
+
+/**
+ * Injected session metadata and filesystem/environment helpers passed to
+ * `IProvider.usage.getSessionTokenUsage` so unit tests can exercise provider
+ * usage calculators with isolated fakes.
+ */
+export type ProviderTokenUsageLookupArgs = {
+  session: ProviderSessionRecord;
+  providerSessionId: string;
+  tailBytes: number;
+  getHomeDirectory: () => string;
+  getOpenCodeDatabasePath: () => string;
+  fileExists: (filePath: string) => boolean;
+  readDirectory: (directoryPath: string) => Promise<Dirent[]>;
+  readTextFile: (filePath: string) => Promise<string>;
+  readTextFileTail: (filePath: string, maxBytes: number) => Promise<ProviderTokenUsageFileTail>;
 };
 // ---------------------------

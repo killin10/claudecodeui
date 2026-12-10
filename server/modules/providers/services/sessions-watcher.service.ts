@@ -4,35 +4,31 @@ import { promises as fsPromises } from 'node:fs';
 
 import chokidar, { type FSWatcher } from 'chokidar';
 
-import { getPiNativeSessionsRootDir } from '@/modules/providers/list/pi/pi-environment.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
 
 type WatcherEventType = 'add' | 'change';
 
-const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> = [
-  {
-    provider: 'claude',
-    rootPath: path.join(os.homedir(), '.claude', 'projects'),
-  },
-  {
-    provider: 'cursor',
-    rootPath: path.join(os.homedir(), '.cursor', 'projects'),
-  },
-  {
-    provider: 'codex',
-    rootPath: path.join(os.homedir(), '.codex', 'sessions'),
-  },
-  {
-    provider: 'opencode',
-    rootPath: path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode'),
-  },
-  {
-    provider: 'pi',
-    rootPath: getPiNativeSessionsRootDir(),
-  },
-];
+/** Fallback watch roots for upstream providers that do not declare `sessions.watchRootDir`. */
+const FALLBACK_WATCH_ROOTS: Partial<Record<LLMProvider, () => string>> = {
+  claude: () => path.join(os.homedir(), '.claude', 'projects'),
+  cursor: () => path.join(os.homedir(), '.cursor', 'projects'),
+};
+
+function resolveProviderWatchPaths(): Array<{ provider: LLMProvider; rootPath: string }> {
+  const paths: Array<{ provider: LLMProvider; rootPath: string }> = [];
+  for (const provider of providerRegistry.listProviders()) {
+    const rootPath = provider.sessions.watchRootDir
+      ? provider.sessions.watchRootDir()
+      : FALLBACK_WATCH_ROOTS[provider.id]?.() ?? null;
+    if (rootPath) {
+      paths.push({ provider: provider.id, rootPath });
+    }
+  }
+  return paths;
+}
 
 /**
  * What the watcher never descends into or reports. These used to be glob
@@ -111,11 +107,8 @@ let watcherRescheduleAfterRefresh = false;
  * Filters watcher events to provider-specific session artifact file types.
  */
 function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
-  if (provider === 'opencode') {
-    return /^opencode\.db(?:-wal)?$/.test(path.basename(filePath));
-  }
-
-  return filePath.endsWith('.jsonl');
+  const matcher = providerRegistry.resolveProvider(provider).sessions.isWatchTargetFile;
+  return matcher ? matcher(filePath) : filePath.endsWith('.jsonl');
 }
 
 function clearPendingWatcherFlushTimer(): void {
@@ -248,7 +241,7 @@ export async function initializeSessionsWatcher(): Promise<void> {
     failures: initialSync.failures,
   });
 
-  for (const { provider, rootPath } of PROVIDER_WATCH_PATHS) {
+  for (const { provider, rootPath } of resolveProviderWatchPaths()) {
     try {
       await fsPromises.mkdir(rootPath, { recursive: true });
 

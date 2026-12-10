@@ -744,3 +744,53 @@ test('submission results ignore Pi compaction summary rows', async (t) => {
   assert.equal(settled.result.length, 1);
   assert.equal(settled.result[0]?.content, 'Real assistant reply');
 });
+
+test('validateModel allows empty/null CLI defaults for allowsCliDefault providers while preserving legacy sentinels', async (t) => {
+  const { root: workspace } = await fixture(t);
+
+  // Stub providerModelsService.getProviderModels so no external CLI binary is required.
+  t.mock.method(providerModelsService, 'getProviderModels', async (provider: string) => {
+    if (provider === 'pi') {
+      return {
+        DEFAULT: 'pi-default',
+        OPTIONS: [
+          { value: 'pi-default', label: 'Pi CLI default', isCliDefault: true, effort: { values: [{ value: 'high' }] } },
+          { value: 'openai/gpt-5', label: 'GPT-5', effort: { values: [{ value: 'high' }] } },
+        ],
+      };
+    }
+    if (provider === 'antigravity') {
+      // Simulate CUSTOM_MODELS_ONLY hiding the acp-default option from OPTIONS.
+      return {
+        DEFAULT: 'neon',
+        OPTIONS: [
+          { value: 'neon', label: 'Neon', isCustom: true, effort: { values: [{ value: 'high' }] } },
+        ],
+      };
+    }
+    return {
+      DEFAULT: 'sonnet',
+      OPTIONS: [{ value: 'sonnet', label: 'Sonnet' }],
+    };
+  });
+
+  // Pi: empty string and null resolve cleanly to the CLI-default option and validate effort.
+  assert.equal(await sessionControlService.validateModel('pi', workspace, '', 'high'), 'pi-default');
+  assert.equal(await sessionControlService.validateModel('pi', workspace, null, 'high'), 'pi-default');
+  assert.equal(await sessionControlService.validateModel('pi', workspace, 'pi-default', 'high'), 'pi-default');
+  await assert.rejects(
+    () => sessionControlService.validateModel('pi', workspace, '', 'unsupported'),
+    (error: unknown) => (error as { code?: string }).code === 'INVALID_EFFORT',
+  );
+
+  // Antigravity: even when custom-models-only hides acp-default, empty/null and legacy acp-default remain valid.
+  assert.equal(await sessionControlService.validateModel('antigravity', workspace, ''), '');
+  assert.equal(await sessionControlService.validateModel('antigravity', workspace, null), '');
+  assert.equal(await sessionControlService.validateModel('antigravity', workspace, 'acp-default'), 'acp-default');
+
+  // Claude (allowsCliDefault not set): empty string is still rejected.
+  await assert.rejects(
+    () => sessionControlService.validateModel('claude', workspace, ''),
+    (error: unknown) => (error as { code?: string }).code === 'INVALID_MODEL',
+  );
+});

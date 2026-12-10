@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
@@ -441,7 +443,21 @@ const openOpenCodeDatabaseForLiveEvent = (): Database.Database | null => {
 
 /** Used by the OpenCode provider to render V2 messages consistently in live chat and history. */
 export class OpenCodeSessionsProvider implements IProviderSessions {
+  readonly searchUsesTranscriptFile = false;
+  readonly searchMessages?: IProviderSessions['searchMessages'];
   private readonly branches = new OpenCodeForkProvider();
+
+  constructor(searchMessages?: IProviderSessions['searchMessages']) {
+    this.searchMessages = searchMessages;
+  }
+
+  watchRootDir = (): string => path.join(
+    process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'),
+    'opencode',
+  );
+
+  isWatchTargetFile = (filePath: string): boolean =>
+    /^opencode\.db(?:-wal)?$/.test(path.basename(filePath));
 
   resolveEditAnchor(sessionId: string, anchorId: string) {
     return this.branches.resolveEditAnchor(sessionId, anchorId);

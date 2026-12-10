@@ -2,7 +2,6 @@ import express, { type Request, type Response } from 'express';
 
 import { providerExtensionRoutes } from '@/modules/providers/provider-extensions.routes.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
-import { piApprovalStore } from '@/modules/providers/list/pi/pi-permissions.js';
 import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { providerCliService } from '@/modules/providers/services/provider-cli.service.js';
@@ -1010,44 +1009,6 @@ router.get(
   asyncHandler(async (_req: Request, res: Response) => {
     const sources = await claudeSettingsPermissionsService.listRuleSources();
     res.json(createApiSuccessResponse({ sources }));
-  }),
-);
-
-router.get(
-  '/pi/settings-permissions',
-  asyncHandler(async (req: Request, res: Response) => {
-    const userId = readAuthenticatedUserId(req);
-    const rules = await piApprovalStore.listRules(userId);
-    res.json(createApiSuccessResponse({ rules }));
-  }),
-);
-
-router.post(
-  '/pi/settings-permissions',
-  asyncHandler(async (req: Request, res: Response) => {
-    const userId = readAuthenticatedUserId(req);
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const rule = typeof body.rule === 'string' ? body.rule.trim() : '';
-    if (!rule) {
-      throw new AppError('Permission rule is required.', { code: 'INVALID_RULE', statusCode: 400 });
-    }
-    const rules = await piApprovalStore.addRule(userId, rule);
-    res.json(createApiSuccessResponse({ rules }));
-  }),
-);
-
-router.delete(
-  '/pi/settings-permissions',
-  asyncHandler(async (req: Request, res: Response) => {
-    const userId = readAuthenticatedUserId(req);
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const rawRule = typeof body.rule === 'string' ? body.rule : (typeof req.query.rule === 'string' ? req.query.rule : '');
-    const rule = rawRule.trim();
-    if (!rule) {
-      throw new AppError('Permission rule is required.', { code: 'INVALID_RULE', statusCode: 400 });
-    }
-    const rules = await piApprovalStore.removeRule(userId, rule);
-    res.json(createApiSuccessResponse({ rules }));
   }),
 );
 

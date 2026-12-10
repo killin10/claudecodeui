@@ -8,12 +8,20 @@ import { promisify } from 'node:util';
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 
 import { AcpClient } from '@/modules/providers/acp/acp-client.js';
+import type { ProviderModelCatalogPolicy } from '@/shared/interfaces.js';
 import { AppError } from '@/shared/utils.js';
 
 const run = promisify(execFile);
 
 /** Sentinel model id that leaves Antigravity CLI on its configured default model. */
 export const ANTIGRAVITY_DEFAULT_MODEL_ID = 'acp-default';
+
+/** Model catalog policy shared by `antigravity.provider.ts` and `provider-capabilities.service.ts`. */
+export const ANTIGRAVITY_MODEL_CATALOG_POLICY: ProviderModelCatalogPolicy = {
+  usesNativeOptions: true,
+  nativeAliasOnly: true,
+  allowsCliDefault: true,
+};
 
 /** ACP config option id used by Antigravity for reasoning effort selection. */
 export const ANTIGRAVITY_EFFORT_CONFIG_ID = 'thought_level';

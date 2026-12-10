@@ -14,11 +14,15 @@ import type {
   ProviderCurrentActiveModel,
   ProviderModelsDefinition,
   ProviderMcpServer,
+  ProviderSearchableMessage,
+  ProviderSessionRecord,
   ProviderSkillCreateInput,
   ProviderSkillRemoveInput,
   ProviderRuntimeContext,
   ProviderRuntimePermissionGateway,
   ProviderRuntimeWriter,
+  ProviderTokenUsageLookupArgs,
+  ProviderTokenUsageResult,
   SideQuestionOutcome,
   SideQuestionRequest,
   SideQuestionSink,
@@ -117,6 +121,25 @@ export interface IProvider {
     readonly label: string;
     listBusySessions(): Promise<Array<{ providerSessionId: string; startedAt: number }>>;
   };
+  /**
+   * Optional provider-owned token-usage lookup. Consumed by
+   * `providerTokenUsageService`; providers that omit it fall back to the
+   * service's built-in handlers (preserving upstream Claude/Cursor behavior).
+   */
+  readonly usage?: {
+    getSessionTokenUsage?(args: ProviderTokenUsageLookupArgs): Promise<ProviderTokenUsageResult>;
+  };
+  /**
+   * Optional Personal Agent lifecycle hooks for workspace relocation, native
+   * history checks, background host management, and provider-owned automations.
+   * Consumed by `assistant-directory.service.ts`.
+   */
+  readonly assistant?: {
+    isNativeHistoryAvailable?(providerSessionId: string): boolean;
+    relocateThread?(input: { thread: string; directory: string }): Promise<boolean>;
+    maintainBackgroundHost?(active: boolean, force?: boolean): void | Promise<void>;
+    cancelAutomations?(providerSessionId: string): Promise<void>;
+  };
 }
 
 // ---------------------------
@@ -162,6 +185,10 @@ export type ProviderModelCatalogPolicy = {
   readonly usesNativeOptions?: boolean;
   /** Restrict custom rows to aliases of native catalog models and expose `NATIVE_MODEL_LIBRARY`. */
   readonly nativeAliasOnly?: boolean;
+  /** Allow empty/null model selections that delegate to the provider CLI's configured default. */
+  readonly allowsCliDefault?: boolean;
+  /** Model catalog and active defaults vary per workspace directory (`workspacePath`). */
+  readonly projectScopedCatalog?: boolean;
   /** When deleting a custom row, resolve fallback per session directory and preserve native IDs. */
   readonly directoryScopedFallback?: boolean;
   /** Enrich recorded session selection with provider-native effort when absent. */
@@ -346,6 +373,52 @@ export interface IProviderSessions {
     runId: string,
     agentId: string,
   ): Promise<WorkflowAgentActivity | null>;
+
+  /**
+   * True when `fetchHistory` parses a per-session transcript file at
+   * `session.jsonl_path` and can safely use the stat-validated history cache.
+   */
+  readonly usesTranscriptFileCache?: boolean;
+
+  /**
+   * Whether conversation search should pre-filter sessions via ripgrep over
+   * `jsonl_path` files. Defaults to `true` when omitted; database-backed and
+   * managed-transcript providers set `false`.
+   */
+  readonly searchUsesTranscriptFile?: boolean;
+
+  /**
+   * Returns the root directory watched for external session artifact updates,
+   * or `null` when this provider has no external transcript watcher.
+   */
+  watchRootDir?: () => string | null;
+
+  /**
+   * Filters filesystem watcher events to provider-specific session artifact
+   * files. Defaults to `filePath.endsWith('.jsonl')` when omitted.
+   */
+  isWatchTargetFile?: (filePath: string) => boolean;
+
+  /**
+   * Optional hook invoked when a session is renamed in CloudCLI so providers
+   * with native title metadata (such as Pi JSONL `session_info`) stay in sync.
+   */
+  renameSession?(session: ProviderSessionRecord, customName: string): Promise<void> | void;
+
+  /**
+   * Optional provider-owned conversation search iterator returning user-visible
+   * messages for `session`. Consumed by `session-conversations-search.service.ts`.
+   */
+  searchMessages?(
+    session: ProviderSessionRecord,
+    context: { userId?: number; isAborted: () => boolean },
+  ): AsyncIterable<ProviderSearchableMessage> | Promise<ProviderSearchableMessage[]>;
+
+  /** Optional cleanup hook invoked after a session's context is cleared. */
+  onContextCleared?(sessionId: string): void;
+
+  /** Optional cleanup hook invoked after a session is permanently deleted. */
+  onSessionDeleted?(sessionId: string): void;
 }
 
 // ---------------------------

@@ -4,6 +4,10 @@ import {
   getAssistantProviderHooks,
   resolveActiveAssistantContext,
 } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+import {
+  buildAssistantRoleInstructions,
+  verifyAssistantMcpTools,
+} from '@/modules/providers/services/assistant-turn-preflight.js';
 import type { AnyRecord } from '@/shared/types.js';
 
 /** Adds assistant instructions and task tools to a native Codex thread and forwards its dynamic tools to the live submission's MCP endpoint. */
@@ -26,21 +30,22 @@ export class CodexAssistantHost {
   }
 
   async threadOptions(resume: boolean) {
-    const hooks = getAssistantProviderHooks();
-    const strings = hooks.strings(this.assistantContext.owner);
     let tools: AnyRecord[] = [];
     if (this.assistantContext.capability) {
-      const listed = await this.mcp('tools/list');
-      tools = Array.isArray(listed.tools) ? (listed.tools as AnyRecord[]) : [];
-      const available = new Set(tools.map((tool) => tool?.name));
-      if (!hooks.requiredTools(this.assistantContext.task).every((name) => available.has(name))) {
-        throw new Error(strings.toolsOffline);
-      }
+      ({ tools } = await verifyAssistantMcpTools({
+        capability: this.assistantContext.capability,
+        owner: this.assistantContext.owner,
+        task: this.assistantContext.task,
+        timeoutMs: 10_000,
+      }));
     }
     return {
-      developerInstructions: [hooks.instructions(this.assistantContext.task),
-        this.assistantContext.task && this.assistantContext.capability ? await hooks.backgroundReportInstructions(this.session, this.assistantContext.capability) : '',
-      ].filter(Boolean).join(' '),
+      developerInstructions: await buildAssistantRoleInstructions({
+        task: this.assistantContext.task,
+        sessionId: this.session,
+        reportToken: this.assistantContext.capability,
+        separator: ' ',
+      }),
       ...(!resume && {
         dynamicTools: tools.map((tool: AnyRecord) => ({
           type: 'function',
@@ -74,7 +79,7 @@ export class CodexAssistantHost {
   }
 }
 
-/** Relocates a native Codex assistant thread to a new workspace directory. Used by `assistant-directory.service.ts`. */
+/** Relocates a native Codex assistant thread to a new workspace directory. Used by `list/codex/codex.provider.ts`. */
 export async function relocateCodexAssistantThread(thread: string, directory: string): Promise<boolean> {
   const connection = await codexAppServer.connect();
   try {

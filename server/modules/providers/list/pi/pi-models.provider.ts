@@ -28,6 +28,7 @@ const PI_EFFORT_OPTIONS = PI_EFFORT_LEVELS.map((value) => ({ value }));
 const DEFAULT_MODEL_OPTION: ProviderModelOption = {
   value: PI_DEFAULT_MODEL,
   label: 'Pi CLI default',
+  isCliDefault: true,
   effort: { values: PI_EFFORT_OPTIONS },
 };
 
@@ -218,7 +219,7 @@ async function readPiSessionNativeSelection(sessionId: string): Promise<{ model:
  * Used by `list/pi/pi.provider.ts`.
  */
 export const piModels: IProviderModels = {
-  catalogPolicy: { usesNativeOptions: true, nativeAliasOnly: true },
+  catalogPolicy: { usesNativeOptions: true, nativeAliasOnly: true, allowsCliDefault: true },
 
   async getSupportedModels() {
     const result = await loadCachedPiCatalog();

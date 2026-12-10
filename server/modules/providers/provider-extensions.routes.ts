@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+import { piApprovalStore } from '@/modules/providers/list/pi/pi-permissions.js';
 import {
   opencodeSettingsPermissionsService,
   parseOpenCodePermissionsSaveInput,
@@ -10,6 +11,14 @@ import { sessionsService } from '@/modules/providers/services/sessions.service.j
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/index.js';
 
 const router = express.Router();
+
+const readAuthenticatedUserId = (req: Request): number => {
+  const userId = Number((req as Request & { user?: { id?: unknown } }).user?.id);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    throw new AppError('Authentication is required.', { code: 'UNAUTHORIZED', statusCode: 401 });
+  }
+  return userId;
+};
 
 const readOptionalQueryString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -79,6 +88,44 @@ router.put(
   asyncHandler(async (req: Request, res: Response) => {
     const input = parseOpenCodeSavedApprovalChangeInput(req.body);
     res.json(createApiSuccessResponse(await opencodeSettingsPermissionsService.changeSaved(input)));
+  }),
+);
+
+router.get(
+  '/pi/settings-permissions',
+  asyncHandler(async (req: Request, res: Response) => {
+    const userId = readAuthenticatedUserId(req);
+    const rules = await piApprovalStore.listRules(userId);
+    res.json(createApiSuccessResponse({ rules }));
+  }),
+);
+
+router.post(
+  '/pi/settings-permissions',
+  asyncHandler(async (req: Request, res: Response) => {
+    const userId = readAuthenticatedUserId(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rule = typeof body.rule === 'string' ? body.rule.trim() : '';
+    if (!rule) {
+      throw new AppError('Permission rule is required.', { code: 'INVALID_RULE', statusCode: 400 });
+    }
+    const rules = await piApprovalStore.addRule(userId, rule);
+    res.json(createApiSuccessResponse({ rules }));
+  }),
+);
+
+router.delete(
+  '/pi/settings-permissions',
+  asyncHandler(async (req: Request, res: Response) => {
+    const userId = readAuthenticatedUserId(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawRule = typeof body.rule === 'string' ? body.rule : (typeof req.query.rule === 'string' ? req.query.rule : '');
+    const rule = rawRule.trim();
+    if (!rule) {
+      throw new AppError('Permission rule is required.', { code: 'INVALID_RULE', statusCode: 400 });
+    }
+    const rules = await piApprovalStore.removeRule(userId, rule);
+    res.json(createApiSuccessResponse({ rules }));
   }),
 );
 

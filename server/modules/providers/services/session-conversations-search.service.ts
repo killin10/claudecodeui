@@ -5,14 +5,15 @@ import readline from 'node:readline';
 import { spawn } from 'cross-spawn';
 import { rgPath } from '@vscode/ripgrep';
 
-import { isManagedTranscriptProvider, LLM_PROVIDER_LABELS } from '@/shared/index.js';
+import { LLM_PROVIDER_LABELS } from '@/shared/index.js';
+import type { IProviderSessions } from '@/shared/interfaces.js';
+import type { LLMProvider } from '@/shared/types.js';
 import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js';
-import { projectsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
-import { readOpenCodeSearchMessages } from '@/modules/providers/list/opencode/opencode-search.provider.js';
-import { extractPiActiveBranch, parsePiSessionFile } from '@/modules/providers/list/pi/pi-session-file.js';
+import { projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 
 type AnyRecord = Record<string, any>;
-type SearchableProvider = 'claude' | 'codex' | 'opencode' | 'antigravity' | 'pi';
+type SearchableProvider = LLMProvider;
 
 type SearchSnippetHighlight = {
   start: number;
@@ -98,7 +99,15 @@ type ProjectBucket = {
   sessions: SearchableSessionRow[];
 };
 
-const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'opencode', 'antigravity', 'pi']);
+function resolveSearchableSessionsAdapter(provider: string): IProviderSessions | null {
+  const resolved = providerRegistry.listProviders().find((entry) => entry.id === provider);
+  if (!resolved) return null;
+  if (resolved.id === 'claude' || resolved.id === 'codex' || resolved.sessions.searchMessages) {
+    return resolved.sessions;
+  }
+  return null;
+}
+
 const MAX_MATCHES_PER_SESSION = 2;
 const RIPGREP_FILE_CHUNK_SIZE = 40;
 const RIPGREP_CHUNK_CONCURRENCY = 6;
@@ -533,16 +542,17 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
   const projectArchiveStateByPath = new Map<string, boolean>();
 
   for (const row of rows) {
-    const provider = row.provider as SearchableProvider;
-    if (!SUPPORTED_PROVIDERS.has(provider)) {
+    const providerSessions = resolveSearchableSessionsAdapter(row.provider);
+    if (!providerSessions) {
       continue;
     }
+    const provider = row.provider as SearchableProvider;
 
     const rawJsonlPath = typeof row.jsonl_path === 'string' ? row.jsonl_path.trim() : '';
     const absoluteJsonlPath = rawJsonlPath ? path.resolve(rawJsonlPath) : '';
-    if (provider === 'opencode') {
-      if (!row.provider_session_id) continue;
-    } else if (!isManagedTranscriptProvider(provider) && (!absoluteJsonlPath || !fsSync.existsSync(absoluteJsonlPath))) continue;
+    if (providerSessions.searchUsesTranscriptFile !== false && (!absoluteJsonlPath || !fsSync.existsSync(absoluteJsonlPath))) {
+      continue;
+    }
 
     /**
      * Active session rows can still belong to an archived project because
@@ -1127,133 +1137,68 @@ async function parseCodexSessionMatches(
   };
 }
 
-async function parseDatabaseSessionMatches(
+async function parseProviderSearchMessages(
   session: SearchableSessionRow,
+  providerSessions: IProviderSessions,
   runtime: SearchRuntime,
 ): Promise<SessionConversationResult | null> {
-  const matches: SessionConversationMatch[] = [];
-  const managed = isManagedTranscriptProvider(session.provider);
-  if (managed && runtime.userId == null) {
-    return null;
-  }
-  const messages = managed
-    ? sessionMessagesDb.searchMessages(session.session_id, runtime.userId as number, runtime.isAborted)
-    : readOpenCodeSearchMessages(session.provider_session_id!, runtime.isAborted);
-  for await (const message of messages) {
-    if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) break;
-    if (!runtime.matchesQuery(message.text)) continue;
-    addSessionMatch(runtime, matches, {
-      role: message.role,
-      ...runtime.buildSnippet(message.text),
-      timestamp: message.timestamp,
-      messageUuid: message.id,
-      provider: session.provider,
-    });
-    if (matches.length >= MAX_MATCHES_PER_SESSION) break;
-  }
-  return matches.length ? {
-    sessionId: session.session_id,
-    provider: session.provider,
-    sessionSummary: toSummaryText(session.custom_name, null, `${LLM_PROVIDER_LABELS[session.provider]} Session`),
-    matches,
-  } : null;
-}
-
-async function parsePiSessionMatches(
-  session: SearchableSessionRow,
-  runtime: SearchRuntime,
-): Promise<SessionConversationResult | null> {
-  if (!session.jsonl_path) {
+  if (!providerSessions.searchMessages) {
     return null;
   }
 
   const matches: SessionConversationMatch[] = [];
-  const seenMessageFingerprints = new Set<string>();
   let latestUserMessageText: string | null = null;
+  const usesTranscriptFile = providerSessions.searchUsesTranscriptFile !== false;
 
   try {
-    const parsed = await parsePiSessionFile(session.jsonl_path);
-    const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
-
-    for (const entry of branch) {
-      if (runtime.totalMatches >= runtime.limit || matches.length >= MAX_MATCHES_PER_SESSION || runtime.isAborted()) {
-        break;
+    const messages = await providerSessions.searchMessages(session, {
+      userId: runtime.userId,
+      isAborted: runtime.isAborted,
+    });
+    for await (const message of messages) {
+      if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) break;
+      if (message.role === 'user') {
+        latestUserMessageText = message.text;
       }
-      if (entry.type !== 'message' || !entry.message || typeof entry.message !== 'object') {
-        continue;
-      }
-      const msg = entry.message as AnyRecord;
-      const role = msg.role === 'user' || msg.role === 'assistant' ? msg.role : null;
-      if (!role) continue;
-
-      let text = '';
-      if (typeof msg.content === 'string') {
-        text = msg.content;
-      } else if (Array.isArray(msg.content)) {
-        text = msg.content
-          .map((block: unknown) => {
-            if (!block || typeof block !== 'object') return '';
-            const rec = block as AnyRecord;
-            if (rec.type === 'text' && typeof rec.text === 'string') return rec.text;
-            if (rec.type === 'thinking' && typeof rec.thinking === 'string') return rec.thinking;
-            return '';
-          })
-          .filter(Boolean)
-          .join('\n');
-      }
-
-      if (!text.trim()) continue;
-      if (role === 'user') {
-        latestUserMessageText = text;
-      }
-
-      const fingerprint = `${role}:${text.trim().toLowerCase()}`;
-      if (seenMessageFingerprints.has(fingerprint)) continue;
-      seenMessageFingerprints.add(fingerprint);
-
-      if (!runtime.matchesQuery(text)) continue;
-
-      const { snippet, highlights } = runtime.buildSnippet(text);
+      if (!runtime.matchesQuery(message.text)) continue;
       addSessionMatch(runtime, matches, {
-        role,
-        snippet,
-        highlights,
-        timestamp: entry.timestamp ? String(entry.timestamp) : null,
-        messageUuid: entry.id,
-        provider: 'pi',
+        role: message.role,
+        ...runtime.buildSnippet(message.text),
+        timestamp: message.timestamp,
+        messageUuid: message.id ?? null,
+        provider: session.provider,
       });
+      if (matches.length >= MAX_MATCHES_PER_SESSION) break;
     }
   } catch {
     return null;
   }
 
-  if (matches.length === 0) {
-    return null;
-  }
-
-  return {
+  return matches.length ? {
     sessionId: session.session_id,
-    provider: 'pi',
-    sessionSummary: toSummaryText(session.custom_name, latestUserMessageText, 'Pi Session'),
+    provider: session.provider,
+    sessionSummary: toSummaryText(
+      session.custom_name,
+      usesTranscriptFile ? latestUserMessageText : null,
+      `${LLM_PROVIDER_LABELS[session.provider]} Session`,
+    ),
     matches,
-  };
+  } : null;
 }
 
 async function parseSessionMatches(
   session: SearchableSessionRow,
   runtime: SearchRuntime,
 ): Promise<SessionConversationResult | null> {
+  const providerSessions = providerRegistry.resolveProvider(session.provider).sessions;
+  if (providerSessions.searchMessages) {
+    return parseProviderSearchMessages(session, providerSessions, runtime);
+  }
   if (session.provider === 'claude') {
     return parseClaudeSessionMatches(session, runtime);
   }
   if (session.provider === 'codex') {
     return parseCodexSessionMatches(session, runtime);
-  }
-  if (session.provider === 'pi') {
-    return parsePiSessionMatches(session, runtime);
-  }
-  if (session.provider === 'opencode' || isManagedTranscriptProvider(session.provider)) {
-    return parseDatabaseSessionMatches(session, runtime);
   }
   return null;
 }
@@ -1301,7 +1246,7 @@ export async function searchConversations(
   const searchablePathEntries: SearchablePathEntry[] = [];
 
   for (const session of searchableSessions) {
-    if (session.provider === 'opencode' || isManagedTranscriptProvider(session.provider)) continue;
+    if (providerRegistry.resolveProvider(session.provider).sessions.searchUsesTranscriptFile === false) continue;
     const normalizedPath = normalizeComparablePath(session.jsonl_path);
     if (!normalizedPath) {
       continue;
@@ -1331,7 +1276,9 @@ export async function searchConversations(
 
   const matchedSessionKeys = new Set<string>();
   for (const session of searchableSessions) {
-    if (session.provider === 'opencode' || isManagedTranscriptProvider(session.provider)) matchedSessionKeys.add(getSessionKey(session));
+    if (providerRegistry.resolveProvider(session.provider).sessions.searchUsesTranscriptFile === false) {
+      matchedSessionKeys.add(getSessionKey(session));
+    }
   }
   for (const fileKey of matchedFileKeys) {
     const sessions = sessionsByPathKey.get(fileKey);

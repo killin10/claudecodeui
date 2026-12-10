@@ -4,8 +4,6 @@ import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
-import { clearAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
-import { appendPiSessionName } from '@/modules/providers/list/pi/pi-session-file.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -22,7 +20,6 @@ import {
   AppError,
   createNormalizedMessage,
   hasExternalTranscriptWatcher,
-  isManagedTranscriptProvider,
   isOwnerScopedProvider,
   sliceTailPage,
 } from '@/shared/index.js';
@@ -216,7 +213,7 @@ async function readClearedContextSegment(
   // path — it would fall back to the session's current transcript and read
   // the wrong conversation. The path is missing only for a session cleared
   // before the indexer saw its file, and only until the indexer does.
-  const readsTranscriptFile = provider === 'claude' || provider === 'codex' || provider === 'pi';
+  const readsTranscriptFile = providerSessions.usesTranscriptFileCache ?? (provider === 'claude');
   const full = readsTranscriptFile && !segment.jsonlPath
     ? null
     : await sessionHistoryCache.getFullHistory({
@@ -270,12 +267,11 @@ async function readCurrentContextHistory(
   const providerSessionId = session.provider_session_id;
   const projectPath = session.project_path ?? '';
 
-  // Claude and Codex history readers parse `jsonl_path` itself, so a page
-  // can be sliced from the stat-validated full-transcript cache instead of
-  // re-parsing the whole file per request. Cursor and OpenCode read their
-  // messages from elsewhere (store.db / shared SQLite), so that file's stat
-  // says nothing about their history — they stay on the direct path.
-  const transcriptPath = provider === 'claude' || provider === 'codex' || provider === 'pi'
+  // Providers that parse `jsonl_path` directly can slice pages from the
+  // stat-validated full-transcript cache instead of re-parsing per request.
+  // Cursor, OpenCode, and managed-transcript providers stay on the direct path.
+  const usesTranscriptFileCache = providerSessions.usesTranscriptFileCache ?? (provider === 'claude');
+  const transcriptPath = usesTranscriptFileCache
     ? session.jsonl_path
     : null;
   const fullHistory = await sessionHistoryCache.getFullHistory({
@@ -771,10 +767,10 @@ export const sessionsService = {
     // through. Index what was written since the session began, so the path is
     // on the row before the row lets go of it. Best effort: the indexer also
     // records the path when it meets the file later.
-    const readsTranscriptFile = provider === 'claude' || provider === 'codex' || provider === 'pi';
+    const readsTranscriptFile = providerAdapter.sessions.usesTranscriptFileCache ?? (provider === 'claude');
     if (readsTranscriptFile && session.provider_session_id && !session.jsonl_path) {
       try {
-        await providerRegistry.resolveProvider(provider).sessionSynchronizer
+        await providerAdapter.sessionSynchronizer
           .synchronize(new Date(session.created_at));
       } catch (error) {
         console.warn(`[Sessions] Could not index session ${sessionId} before clearing its context:`, error);
@@ -783,9 +779,7 @@ export const sessionsService = {
 
     const cleared = sessionsDb.clearProviderSessionContext(sessionId);
     if (cleared) {
-      if (isManagedTranscriptProvider(provider)) {
-        clearAcpSessionCostUsd(sessionId);
-      }
+      providerAdapter.sessions.onContextCleared?.(sessionId);
       // The cached transcript is the one the session just left.
       sessionHistoryCache.invalidate(sessionId);
       await broadcastSessionUpserted(sessionId);
@@ -1021,9 +1015,7 @@ export const sessionsService = {
       });
     }
 
-    if (isManagedTranscriptProvider(session.provider)) {
-      clearAcpSessionCostUsd(sessionId);
-    }
+    providerAdapter.sessions.onSessionDeleted?.(sessionId);
     sessionHistoryCache.invalidate(sessionId);
     broadcastSessionRemoved(sessionId, session.project_path, removedOwnerId);
 
@@ -1064,8 +1056,9 @@ export const sessionsService = {
     }
 
     sessionsDb.updateSessionCustomName(sessionId, summary);
-    if (session.provider === 'pi' && session.jsonl_path) {
-      void appendPiSessionName(session.jsonl_path, summary).catch(() => {});
+    const providerSessions = providerRegistry.resolveProvider(session.provider as LLMProvider).sessions;
+    if (providerSessions.renameSession) {
+      void Promise.resolve(providerSessions.renameSession(session, summary)).catch(() => {});
     }
     void broadcastSessionUpserted(sessionId, true).catch(error => console.error('[Sidebar] Failed to announce renamed session', error));
     return { sessionId, summary };

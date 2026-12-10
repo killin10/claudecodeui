@@ -2,10 +2,13 @@ import type { IProvider } from '@/shared/interfaces.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { probeCliVersion } from '@/shared/utils.js';
 
+import { relocatePiAssistantThread } from './pi-assistant.provider.js';
 import { listBusyPiCliSessions } from './pi-cli-liveness.provider.js';
 import {
   deletePiSessionData,
+  getPiNativeSessionsRootDir,
   PI_ISOLATED_FLAGS,
+  piHistoryExists,
   readPiAuthStatus,
   resolvePiAgentConfig,
 } from './pi-environment.js';
@@ -14,8 +17,13 @@ import { PiMcpProvider } from './pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, piModels } from './pi-models.provider.js';
 import { PiRpc } from './pi-rpc.js';
 import { piRuntime } from './pi-runtime.js';
+import { appendPiSessionName } from './pi-session-file.js';
 import { PiSessionSynchronizer } from './pi-session-synchronizer.provider.js';
-import { fetchPiSessionHistory } from './pi-sessions.provider.js';
+import {
+  fetchPiSessionHistory,
+  getPiSessionTokenUsage,
+  searchPiSessionMessages,
+} from './pi-sessions.provider.js';
 import { PiSkillsProvider } from './pi-skills.provider.js';
 
 /** Runs an ephemeral, tool-less Pi RPC turn to generate a headless draft (e.g. Git commit message). */
@@ -109,12 +117,27 @@ export const piProvider: IProvider = {
       };
     },
   },
+  usage: {
+    getSessionTokenUsage: getPiSessionTokenUsage,
+  },
+  assistant: {
+    isNativeHistoryAvailable: piHistoryExists,
+    relocateThread: ({ thread, directory }) => relocatePiAssistantThread(thread, directory),
+  },
   sessions: {
+    usesTranscriptFileCache: true,
+    watchRootDir: getPiNativeSessionsRootDir,
     normalizeMessage: () => [],
     fetchHistory: fetchPiSessionHistory,
     resolveEditAnchor: resolvePiEditAnchor,
     rewindSession: rewindPiSession,
     deleteSessionData: deletePiSessionData,
+    async renameSession(session, customName) {
+      if (session.jsonl_path) {
+        await appendPiSessionName(session.jsonl_path, customName);
+      }
+    },
+    searchMessages: searchPiSessionMessages,
   },
   sessionSynchronizer: new PiSessionSynchronizer(),
   externalCliLiveness: {

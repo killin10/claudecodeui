@@ -15,6 +15,8 @@ test('model families advertise only native levels and keep the IDs of saved pres
     'orchestrator\tOrchestrator (Neon)', 'a-low\tA Low Latency',
   ].join('\n'));
   const byId = new Map(rows.map(row => [row.value, row]));
+  assert.equal(byId.get('acp-default')?.isCliDefault, true);
+  assert.equal(byId.get('neon')?.isCliDefault, undefined);
   assert.deepEqual(byId.get('neon')?.effort?.values, [{ value: 'low' }, { value: 'high' }]);
   assert.deepEqual(byId.get('carbon')?.effort?.values, [{ value: 'low' }]);
   assert.equal(byId.get('neon-low')?.presetFor, 'neon');

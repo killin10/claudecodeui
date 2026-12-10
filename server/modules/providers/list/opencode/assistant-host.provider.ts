@@ -4,10 +4,13 @@ import { isInstructionEntryValueTooLargeError } from '@opencode/client';
 import type { OpenCodeClient } from '@opencode/client';
 
 import {
-  callAssistantMcp,
   getAssistantMcpEndpointUrl,
   getAssistantProviderHooks,
 } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+import {
+  buildAssistantRoleInstructions,
+  verifyAssistantMcpTools,
+} from '@/modules/providers/services/assistant-turn-preflight.js';
 import { readObjectRecord } from '@/shared/utils.js';
 
 import { parseOpenCodeJsonc } from './opencode-config.js';
@@ -155,15 +158,18 @@ export async function prepareAssistantHost(
   signal: AbortSignal,
   appSessionId?: string | null,
 ): Promise<boolean> {
-  const hooks = getAssistantProviderHooks();
-  const strings = hooks.strings(assistant.owner);
+  const strings = getAssistantProviderHooks().strings(assistant.owner);
   // Key report credentials by CloudCLI's app session id (matching Codex) so task deletion cleans them up reliably.
   const reportSessionId = appSessionId || sessionID;
-  const background = assistant.task && assistant.capability ? await hooks.backgroundReportInstructions(reportSessionId, assistant.capability) : '';
   await client.session.instructions.entry.put({
     sessionID,
     key: 'cloudcli-assistant',
-    value: [hooks.instructions(assistant.task), background].filter(Boolean).join(' '),
+    value: await buildAssistantRoleInstructions({
+      task: assistant.task,
+      sessionId: reportSessionId,
+      reportToken: assistant.capability,
+      separator: ' ',
+    }),
   }, { signal });
   const contextInjected = await syncAssistantContextEntries(client, sessionID, assistant.context, signal);
   if (!assistant.capability) return contextInjected;
@@ -180,22 +186,17 @@ export async function prepareAssistantHost(
   const url = getAssistantMcpEndpointUrl();
   if (server?.type !== 'remote' || server.url !== url)
     throw new Error(strings.taskServer);
-  const result = await callAssistantMcp(assistant.capability, 'tools/list', {}, {
+  await verifyAssistantMcpTools({
+    capability: assistant.capability,
     owner: assistant.owner,
+    task: assistant.task,
     signal,
     timeoutMs: 5_000,
   });
-  const tools = result.tools;
-  // Probe the capabilities required by the registered assistant role.
-  const required = hooks.requiredTools(assistant.task);
-  const available = new Set(Array.isArray(tools) ? tools.map(tool => readObjectRecord(tool)?.name) : []);
-  if (!required.every(name => available.has(name))) {
-    throw new Error(strings.toolsOffline);
-  }
   return contextInjected;
 }
 
-/** Relocates a native OpenCode assistant session to a new workspace directory. Used by `assistant-directory.service.ts`. */
+/** Relocates a native OpenCode assistant session to a new workspace directory. Used by `list/opencode/opencode.provider.ts`. */
 export async function relocateOpenCodeAssistantThread(thread: string, directory: string): Promise<boolean> {
   const signal = AbortSignal.timeout(15_000);
   const { server, client } = await acquireSharedOpenCodeServer(signal);

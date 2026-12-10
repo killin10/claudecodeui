@@ -3,31 +3,16 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
-import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
-import { openOpenCodeDbReadonly } from '@/modules/providers/list/opencode/opencode-db.provider.js';
-import { readOpenCodeHistoryUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
-import { resolvePiSessionFile } from '@/modules/providers/list/pi/pi-environment.js';
-import { lookupPiModelContextWindow } from '@/modules/providers/list/pi/pi-models.provider.js';
-import {
-  extractPiActiveBranch,
-  findPiTokenUsageInBranch,
-  findPiTokenUsageInText,
-  parsePiSessionContent,
-  type PiTokenUsageSnapshot,
-} from '@/modules/providers/list/pi/pi-session-file.js';
 import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
-import { isManagedTranscriptProvider } from '@/shared/index.js';
-import type { AnyRecord } from '@/shared/types.js';
-import { AppError, getOpenCodeDatabasePath, readCodexContextUsage } from '@/shared/utils.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import type {
+  AnyRecord,
+  ProviderTokenUsageFileTail,
+  ProviderTokenUsageResult,
+} from '@/shared/types.js';
+import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
-
-type FileTail = {
-  content: string;
-  /** True when `content` is the whole file, not just its trailing bytes. */
-  isComplete: boolean;
-};
 
 type ProviderTokenUsageServiceDependencies = {
   getSessionById: (sessionId: string) => SessionRow | null | undefined;
@@ -36,30 +21,12 @@ type ProviderTokenUsageServiceDependencies = {
   fileExists: (filePath: string) => boolean;
   readDirectory: (directoryPath: string) => Promise<Dirent[]>;
   readTextFile: (filePath: string) => Promise<string>;
-  readTextFileTail: (filePath: string, maxBytes: number) => Promise<FileTail>;
+  readTextFileTail: (filePath: string, maxBytes: number) => Promise<ProviderTokenUsageFileTail>;
   getClaudeContextWindow: () => string | undefined;
   getReportedClaudeContextWindow: (providerSessionId: string, appSessionId?: string | null) => number | undefined;
   isProviderSessionSuperseded: (providerSessionId: string, provider: string) => boolean;
   /** Whether the session has earlier parts its context was cleared off. */
   hasClearedContext: (sessionId: string) => boolean;
-};
-
-type TokenUsageResult = {
-  used: number;
-  total?: number;
-  cost?: number;
-  inputTokens?: number;
-  outputTokens?: number;
-  cacheReadTokens?: number;
-  cacheCreationTokens?: number;
-  cacheTokens?: number;
-  breakdown?: {
-    input: number;
-    output: number;
-  };
-  contextUnavailable?: boolean;
-  unsupported?: boolean;
-  message?: string;
 };
 
 /**
@@ -180,77 +147,6 @@ function readUsageNumber(value: unknown): number {
   return Number.isFinite(parsedValue) ? parsedValue : 0;
 }
 
-async function findCodexSessionFile(
-  directoryPath: string,
-  providerSessionId: string,
-  dependencies: ProviderTokenUsageServiceDependencies,
-): Promise<string | null> {
-  let entries: Dirent[];
-  try {
-    entries = await dependencies.readDirectory(directoryPath);
-  } catch {
-    // Codex session folders are date-partitioned and can disappear while a
-    // cleanup is running. An unreadable branch is simply not a match.
-    return null;
-  }
-
-  for (const entry of entries) {
-    const entryPath = path.join(directoryPath, entry.name);
-    if (entry.isDirectory()) {
-      const nestedMatch = await findCodexSessionFile(entryPath, providerSessionId, dependencies);
-      if (nestedMatch) {
-        return nestedMatch;
-      }
-      continue;
-    }
-
-    if (entry.name.includes(providerSessionId) && entry.name.endsWith('.jsonl')) {
-      return entryPath;
-    }
-  }
-
-  return null;
-}
-
-/** Newest `token_count` snapshot in the given JSONL text, or null when it has none. */
-async function findCodexTokenUsage(
-  fileContent: string,
-  thread: string,
-  complete: boolean,
-  appSessionId?: string | null,
-): Promise<TokenUsageResult | null> {
-  const lines = fileContent.trim().split('\n');
-
-  let info: AnyRecord | undefined;
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    try {
-      const entry = JSON.parse(lines[index]) as AnyRecord;
-      if (!info && entry.type === 'event_msg' && entry.payload?.type === 'token_count') {
-        info = entry.payload.info ?? undefined;
-      }
-      if (info && entry.type === 'turn_context') {
-        return readCodexContextUsage(
-          info,
-          await historicalCodexWindow(thread, entry.payload.model, entry.payload.cwd, info, appSessionId),
-        );
-      }
-      if (info && entry.type === 'event_msg' && entry.payload?.type === 'task_started') break;
-    } catch { /* Skip partial JSONL rows. */ }
-  }
-  if (info && complete) return readCodexContextUsage(info);
-  return null;
-}
-
-function emptyCodexTokenUsage(): TokenUsageResult {
-  return {
-    contextUnavailable: true,
-    used: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-    breakdown: { input: 0, output: 0 },
-  };
-}
-
 /**
  * Latest context-window usage from a Claude transcript's already-parsed rows.
  *
@@ -271,7 +167,7 @@ export function summarizeClaudeTokenUsage(
   entries: AnyRecord[],
   configuredContextWindow: string | undefined = process.env.CONTEXT_WINDOW,
   reportedContextWindow?: number,
-): TokenUsageResult {
+): ProviderTokenUsageResult {
   let inputTokens = 0;
   let outputTokens = 0;
   let cacheReadTokens = 0;
@@ -353,35 +249,6 @@ function claudeEntriesHaveUsage(entries: AnyRecord[]): boolean {
   return entries.some((entry) => entry?.type === 'assistant' && entry.message?.usage);
 }
 
-function readPiTokenUsageFromCompleteText(content: string): PiTokenUsageSnapshot | null {
-  try {
-    const parsed = parsePiSessionContent(content);
-    return findPiTokenUsageInBranch(extractPiActiveBranch(parsed.entries, parsed.leafId));
-  } catch {
-    return findPiTokenUsageInText(content);
-  }
-}
-
-async function readOpenCodeTokenUsage(
-  databasePath: string,
-  providerSessionId: string,
-  appSessionId?: string | null,
-): Promise<TokenUsageResult> {
-  const database = openOpenCodeDbReadonly(databasePath);
-  if (!database) {
-    throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
-  }
-  try {
-    const usage = await readOpenCodeHistoryUsage(database, providerSessionId, appSessionId);
-    if (!usage) {
-      throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
-    }
-    return usage;
-  } finally {
-    database.close();
-  }
-}
-
 /**
  * Creates the provider token-usage service used by the provider routes. The
  * provider test suite supplies isolated filesystem and session dependencies so
@@ -397,7 +264,7 @@ export function createProviderTokenUsageService(
      * Resolves all provider-specific storage details from one app-facing
      * session id, then returns the latest usage snapshot for that provider.
      */
-    async getSessionTokenUsage(sessionId: string): Promise<TokenUsageResult> {
+    async getSessionTokenUsage(sessionId: string): Promise<ProviderTokenUsageResult> {
       const session = dependencies.getSessionById(sessionId);
       if (!session) {
         throw new AppError(`Session "${sessionId}" was not found.`, {
@@ -430,12 +297,19 @@ export function createProviderTokenUsageService(
       }
 
       const providerSessionId = session.provider_session_id || sessionId;
-
-      if (isManagedTranscriptProvider(session.provider)) {
-        const stored = sessionExtensionsDb.readUsage(sessionId);
-        if (!stored) return { used: 0, contextUnavailable: true };
-        const cost = getAcpSessionCostUsd(sessionId);
-        return cost !== undefined ? { ...stored, cost } : stored;
+      const customUsage = providerRegistry.resolveProvider(session.provider).usage?.getSessionTokenUsage;
+      if (customUsage) {
+        return customUsage({
+          session,
+          providerSessionId,
+          tailBytes: TOKEN_USAGE_TAIL_BYTES,
+          getHomeDirectory: dependencies.getHomeDirectory,
+          getOpenCodeDatabasePath: dependencies.getOpenCodeDatabasePath,
+          fileExists: dependencies.fileExists,
+          readDirectory: dependencies.readDirectory,
+          readTextFile: dependencies.readTextFile,
+          readTextFileTail: dependencies.readTextFileTail,
+        });
       }
 
       if (session.provider === 'cursor') {
@@ -449,97 +323,6 @@ export function createProviderTokenUsageService(
           unsupported: true,
           message: 'Token usage tracking not available for Cursor sessions',
         };
-      }
-
-      if (session.provider === 'opencode') {
-        const databasePath = dependencies.getOpenCodeDatabasePath();
-        if (!dependencies.fileExists(databasePath)) {
-          throw new AppError('OpenCode database was not found.', {
-            code: 'OPENCODE_DATABASE_NOT_FOUND',
-            statusCode: 404,
-          });
-        }
-
-        return readOpenCodeTokenUsage(databasePath, providerSessionId, session.session_id);
-      }
-
-      if (session.provider === 'pi') {
-        const storedUsage = sessionExtensionsDb.readUsage(sessionId);
-        let piFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
-          ? session.jsonl_path
-          : null;
-        if (!piFilePath && session.provider_session_id) {
-          piFilePath = await resolvePiSessionFile(
-            session.session_id,
-            session.provider_session_id,
-            session.jsonl_path,
-            session.project_path,
-          ).catch(() => null);
-        }
-        if (piFilePath && dependencies.fileExists(piFilePath)) {
-          const tail = await dependencies.readTextFileTail(piFilePath, TOKEN_USAGE_TAIL_BYTES);
-          let parsed = tail.isComplete
-            ? readPiTokenUsageFromCompleteText(tail.content)
-            : findPiTokenUsageInText(tail.content);
-          if (!tail.isComplete && (!parsed || (parsed.cost === undefined && tail.content.includes('"cost"')))) {
-            parsed = readPiTokenUsageFromCompleteText(await dependencies.readTextFile(piFilePath)) ?? parsed;
-          }
-          if (parsed) {
-            const total = storedUsage?.total ?? await lookupPiModelContextWindow(parsed.model);
-            if (parsed.compacted) {
-              return {
-                used: 0,
-                ...(total ? { total } : {}),
-                ...(parsed.cost !== undefined ? { cost: parsed.cost } : {}),
-              };
-            }
-            return {
-              used: parsed.used,
-              ...(total ? { total } : {}),
-              ...(parsed.cost !== undefined ? { cost: parsed.cost } : {}),
-              inputTokens: parsed.inputTokens,
-              outputTokens: parsed.outputTokens,
-              cacheReadTokens: parsed.cacheReadTokens,
-              cacheCreationTokens: parsed.cacheCreationTokens,
-              cacheTokens: parsed.cacheTokens,
-              breakdown: parsed.breakdown,
-            };
-          }
-        }
-        return storedUsage ?? { used: 0, contextUnavailable: true };
-      }
-
-      if (session.provider === 'codex') {
-        const indexedFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
-          ? session.jsonl_path
-          : null;
-        const sessionFilePath = indexedFilePath ?? await findCodexSessionFile(
-          path.join(dependencies.getHomeDirectory(), '.codex', 'sessions'),
-          providerSessionId,
-          dependencies,
-        );
-
-        if (!sessionFilePath) {
-          throw new AppError(`Codex session file for "${sessionId}" was not found.`, {
-            code: 'CODEX_SESSION_FILE_NOT_FOUND',
-            statusCode: 404,
-          });
-        }
-
-        const tail = await dependencies.readTextFileTail(sessionFilePath, TOKEN_USAGE_TAIL_BYTES);
-        const tailUsage = await findCodexTokenUsage(tail.content, providerSessionId, tail.isComplete, session.session_id);
-        if (tailUsage || tail.isComplete) {
-          return tailUsage ?? emptyCodexTokenUsage();
-        }
-
-        // A tail this large with no token_count row is pathological, but the
-        // whole file is still authoritative when it happens.
-        return await findCodexTokenUsage(
-          await dependencies.readTextFile(sessionFilePath),
-          providerSessionId,
-          true,
-          session.session_id,
-        ) ?? emptyCodexTokenUsage();
       }
 
       let sessionFilePath = session.jsonl_path;

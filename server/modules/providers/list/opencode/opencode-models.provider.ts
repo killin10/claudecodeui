@@ -102,6 +102,7 @@ export class OpenCodeProviderModels implements IProviderModels {
     usesNativeOptions: true,
     directoryScopedFallback: true,
     readNativeEffort: true,
+    projectScopedCatalog: true,
   } as const;
   // Successful catalogs are bounded and isolated by project; failed refreshes propagate.
   private readonly catalogs = new Map<string, { value: ProviderModelsDefinition; windows: Record<string, number>; expiresAt: number }>();

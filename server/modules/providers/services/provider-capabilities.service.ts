@@ -1,87 +1,25 @@
-import { PI_EFFORT_LEVELS } from '@/modules/providers/list/pi/pi-models.provider.js';
-import type { LLMProvider, ProviderMcpCapabilities } from '@/shared/types.js';
+import { ANTIGRAVITY_MODEL_CATALOG_POLICY } from '@/modules/providers/list/antigravity/antigravity-cli.js';
+import { openCodeModels } from '@/modules/providers/list/opencode/opencode-models.provider.js';
+import { PI_EFFORT_LEVELS, piModels } from '@/modules/providers/list/pi/pi-models.provider.js';
+import type { ProviderModelCatalogPolicy } from '@/shared/interfaces.js';
+import type {
+  LLMProvider,
+  ProviderCapabilities,
+  ProviderCatalogPolicyCapabilities,
+} from '@/shared/types.js';
 
-/**
- * Static, backend-owned description of what one provider integration supports.
- *
- * The frontend renders its composer UI (permission mode picker, image upload,
- * abort button, ...) purely from this shape, which is what keeps the frontend
- * free of per-provider conditionals. New provider features should be exposed
- * here instead of branching on the provider id in React components.
- */
-type ProviderCapabilities = {
-  provider: LLMProvider;
-  /** Permission modes the provider runtime understands, in cycle order. */
-  permissionModes: string[];
-  defaultPermissionMode: string;
-  /** Whether image attachments can be included in a chat.send. */
-  supportsImages: boolean;
-  /** Whether general file attachments can be included in a chat.send. */
-  supportsFiles: boolean;
-  /** Whether an in-flight run can be cancelled via chat.abort. */
-  supportsAbort: boolean;
-  /** Whether interactive tool permission prompts can reach the UI. */
-  supportsPermissionRequests: boolean;
-  /** Whether the token-usage endpoint has data for this provider. */
-  supportsTokenUsage: boolean;
-  /** Whether the provider runtime can accept model-level reasoning effort. */
-  supportsEffort: boolean;
-  /**
-   * Reasoning-effort levels the runtime can pass on, weakest first, and so the
-   * levels a custom model-library entry may declare. Empty exactly when
-   * `supportsEffort` is false. Covers every level a predefined model declares
-   * (a providers test enforces this) and, unlike the model catalog, does not
-   * depend on which upstream providers this machine has connected.
-   */
-  effortLevels: string[];
-  /**
-   * Whether an already-sent message can be replaced, which requires the
-   * provider to re-run a conversation truncated at a chosen point.
-   */
-  supportsMessageEditing: boolean;
-  /**
-   * Whether a session's transcript can be branched into an independent one.
-   */
-  supportsSessionForking: boolean;
-  /** An explicit false limits branching to the entire conversation. */
-  supportsMessageForking?: boolean;
-  /**
-   * Whether the provider can answer a question on the side without touching
-   * the session's main turn. False only for Cursor, which has no headless
-   * way to do that.
-   */
-  supportsSideQuestions: boolean;
-  /**
-   * Whether a message can be sent into a running turn (`chat.steer`), which the
-   * model reads at its next tool-call boundary without the turn stopping.
-   * Requires a runtime that keeps its CLI's input open during a turn.
-   */
-  supportsSteering: boolean;
-  /**
-   * What the provider's MCP config format can hold. The MCP adapters validate
-   * scope and transport against this, and the settings UI builds its form from
-   * it, so it is the one place the per-provider MCP matrix lives.
-   */
-  mcp: ProviderMcpCapabilities;
-  /**
-   * Whether a session's context can be cleared: the next message starts a new
-   * provider session while the earlier conversation stays readable as history.
-   * Requires a history reader that can read a transcript the session row no
-   * longer points at, and an indexer that leaves such a transcript alone.
-   */
-  supportsContextClearing: boolean;
-  /**
-   * True when the provider owns its slash-command catalog natively and CloudCLI
-   * should forward slash commands directly instead of loading/intercepting
-   * Claude-style filesystem commands.
-   */
-  usesNativeSlashCommands?: boolean;
-  /**
-   * True when model reasoning-effort presets come strictly from the provider's
-   * native model catalog and cannot be customized per custom model entry.
-   */
-  nativeEffortLevelsOnly?: boolean;
-};
+function pickPublicCatalogPolicy(
+  policy: ProviderModelCatalogPolicy | undefined,
+): ProviderCatalogPolicyCapabilities | undefined {
+  if (!policy) return undefined;
+  const projected: ProviderCatalogPolicyCapabilities = {
+    ...(policy.usesNativeOptions !== undefined ? { usesNativeOptions: policy.usesNativeOptions } : {}),
+    ...(policy.nativeAliasOnly !== undefined ? { nativeAliasOnly: policy.nativeAliasOnly } : {}),
+    ...(policy.allowsCliDefault !== undefined ? { allowsCliDefault: policy.allowsCliDefault } : {}),
+    ...(policy.projectScopedCatalog !== undefined ? { projectScopedCatalog: policy.projectScopedCatalog } : {}),
+  };
+  return Object.keys(projected).length > 0 ? projected : undefined;
+}
 
 /**
  * The capability matrix mirrors what each runtime actually implements today:
@@ -110,6 +48,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsContextClearing: true,
     usesNativeSlashCommands: true,
     nativeEffortLevelsOnly: true,
+    catalogPolicy: pickPublicCatalogPolicy(piModels.catalogPolicy),
     mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd'] },
   },
   antigravity: {
@@ -131,6 +70,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsContextClearing: true,
     usesNativeSlashCommands: true,
     nativeEffortLevelsOnly: true,
+    catalogPolicy: pickPublicCatalogPolicy(ANTIGRAVITY_MODEL_CATALOG_POLICY),
     mcp: { scopes: ['user'], transports: ['stdio', 'http'], fields: [] },
   },
   claude: {
@@ -224,6 +164,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSteering: true,
     mcp: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: [] },
     supportsContextClearing: true,
+    catalogPolicy: pickPublicCatalogPolicy(openCodeModels.catalogPolicy),
   },
 };
 
