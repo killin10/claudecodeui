@@ -9,6 +9,7 @@ import { ChatHostExtensionContext } from '@/modules/chat';
 import { AssistantPage } from '@/modules/personal-agent/AssistantPage';
 import { AssistantHeaderChip, AssistantSidebarCard } from '@/modules/personal-agent/AssistantSidebarCard';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
+import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
 import { TaskDetailView } from '@/modules/personal-agent/TaskDetailView';
 import {
   AssistantTaskEventCard,
@@ -36,8 +37,13 @@ const personalAgentApi = vi.hoisted(() => ({
 
 const wsListeners = vi.hoisted(() => new Set<(event: { kind?: string }) => void>());
 
+const providerAuthStatusApi = vi.hoisted(() => vi.fn());
+
 vi.mock('@/shared/api', () => ({
-  api: { personalAgent: personalAgentApi },
+  api: {
+    personalAgent: personalAgentApi,
+    providers: { authStatus: providerAuthStatusApi },
+  },
   readApiJson: async (response: Response) => {
     const data = await response.json();
     if (!response.ok) {
@@ -46,6 +52,20 @@ vi.mock('@/shared/api', () => ({
     return data;
   },
 }));
+
+vi.mock('@/modules/provider-auth', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('@/modules/provider-auth');
+  return {
+    ...actual,
+    ProviderLoginModal: ({ isOpen, provider, onClose }: { isOpen: boolean; provider?: string; onClose: () => void }) =>
+      isOpen ? (
+        <div data-testid="provider-login-modal">
+          <span>login:{provider}</span>
+          <button type="button" onClick={onClose}>close-login</button>
+        </div>
+      ) : null,
+  };
+});
 
 vi.mock('@/shared/hooks/useProviderCapabilities', () => ({
   useProviderCapabilities: () => ({
@@ -104,6 +124,12 @@ describe('personal-agent UI', () => {
     personalAgentApi.models.mockReset();
     personalAgentApi.openSession.mockReset();
     personalAgentApi.events.mockReset();
+    providerAuthStatusApi.mockReset();
+    providerAuthStatusApi.mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ data: { authenticated: true, installed: true, email: 'u@example.com', method: 'oauth' } })),
+      ),
+    );
     openFileInEditorSpy.mockReset();
     wsListeners.clear();
   });
@@ -630,5 +656,113 @@ describe('personal-agent UI', () => {
     await findByText('pausedSubtitle');
     assert.ok(getAllByRole('link').some((link) => link.getAttribute('href') === '/assistant'));
     assert.ok(getAllByRole('link').some((link) => link.getAttribute('href') === '/assistant/settings'));
+  });
+
+  it('ExecutionSelect filters Antigravity presetFor options and surfaces provider auth readiness with login modal', async () => {
+    personalAgentApi.models.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          DEFAULT: 'acp-default',
+          OPTIONS: [
+            { value: 'acp-default', label: 'Antigravity CLI default' },
+            { value: 'neon', label: 'Neon', effort: { values: [{ value: 'low' }, { value: 'high' }] } },
+            { value: 'neon-low', label: 'Neon (low)', presetFor: 'neon', effort: { default: 'low', values: [{ value: 'low' }, { value: 'high' }] } },
+            { value: 'neon-high', label: 'Neon (high)', presetFor: 'neon', effort: { default: 'high', values: [{ value: 'low' }, { value: 'high' }] } },
+          ],
+        }),
+      ),
+    );
+    providerAuthStatusApi.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              authenticated: false,
+              installed: false,
+              email: null,
+              method: null,
+              error: 'agy is not installed.',
+            },
+          }),
+        ),
+      ),
+    );
+
+    const onChange = vi.fn();
+    const { findByText, getByLabelText, getByTestId, queryByTestId } = render(
+      <ExecutionSelect
+        value={{ provider: 'antigravity', model: 'neon', effort: 'high', permissionMode: 'default' }}
+        change={onChange}
+      />,
+    );
+
+    await findByText('agy is not installed.');
+    const modelSelect = getByLabelText('model') as HTMLSelectElement;
+    const modelValues = Array.from(modelSelect.options).map((opt) => opt.value);
+    assert.deepEqual(modelValues, ['', 'acp-default', 'neon']);
+
+    const effortSelect = getByLabelText('effort') as HTMLSelectElement;
+    assert.equal(effortSelect.disabled, false);
+
+    fireEvent.click(await findByText('settings:agents.login.button'));
+    assert.equal(getByTestId('provider-login-modal').textContent?.includes('login:antigravity'), true);
+
+    fireEvent.click(await findByText('close-login'));
+    assert.equal(queryByTestId('provider-login-modal'), null);
+  });
+
+  it('AssistantPage attaches event.provider onto timelineEvents for provider-specific task card avatars', async () => {
+    const taskEvent: AgentTaskEvent = {
+      id: 42,
+      task: 'task-pi-1',
+      title: 'Daily Pi Digest',
+      run: 'run-1',
+      kind: 'delivery',
+      body: 'Done',
+      time: 1_700_000_000_000,
+      provider: 'pi',
+      model: 'openai/gpt-5',
+      artifacts: [],
+    };
+    personalAgentApi.events.mockResolvedValue(new Response(JSON.stringify([taskEvent])));
+    personalAgentApi.tasks.mockResolvedValue(new Response(JSON.stringify([])));
+    personalAgentApi.settings.mockResolvedValue(new Response(JSON.stringify({ paused: false })));
+
+    let capturedExtension: ChatHostExtension | undefined;
+    function Inspector() {
+      const ext = useContext(ChatHostExtensionContext);
+      useEffect(() => {
+        capturedExtension = ext;
+      }, [ext]);
+      return null;
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/assistant']}>
+        <AssistantPage
+          sessionState={{
+            hasSession: true,
+            ready: true,
+            error: '',
+            execution: {
+              provider: 'pi',
+              model: 'pi-default',
+              effort: '',
+              permissionMode: 'default',
+              updateDefaults: () => {},
+            },
+            retry: () => {},
+          }}
+        >
+          <Inspector />
+        </AssistantPage>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      assert.equal(capturedExtension?.timelineEvents?.length, 1);
+    });
+    assert.equal(capturedExtension?.timelineEvents?.[0]?.provider, 'pi');
+    assert.equal(capturedExtension?.timelineEvents?.[0]?.model, 'openai/gpt-5');
   });
 });

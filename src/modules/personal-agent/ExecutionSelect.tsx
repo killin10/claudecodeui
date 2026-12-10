@@ -1,10 +1,13 @@
+import { AlertTriangle } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ProviderLoginModal, useProviderAuthStatus } from '@/modules/provider-auth';
 import { api, readApiJson } from '@/shared/api';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import type { ProviderModelsDefinition } from '@/shared/types';
+import { Button } from '@/shared/ui';
 import { assistantProviders } from '@shared/personal-agent';
 import type { AgentExecution } from '@shared/personal-agent';
 
@@ -56,12 +59,19 @@ export function ExecutionSelect({
   const id = useId();
   const capabilities = useProviderCapabilities();
   const modes = capabilities?.[value.provider]?.permissionModes ?? [];
+  const { providerAuthStatus, checkProviderAuthStatus } = useProviderAuthStatus({ initialLoading: false });
+  // Tracks whether the provider login/setup modal is open for the currently selected executor.
+  const [loginOpen, setLoginOpen] = useState(false);
+  // Incremented after closing the login modal so the executor model catalog re-fetches immediately.
+  const [catalogRevision, setCatalogRevision] = useState(0);
   // Tracks loaded model catalog and errors tagged by provider so switching providers never flashes stale options.
   const [catalogState, setCatalogState] = useState<{
     provider: AgentExecution['provider'];
     catalog?: ProviderModelsDefinition;
     error: string;
   } | null>(null);
+  // Tracks which executor's auth status has already been checked so untouched defaults do not warn prematurely.
+  const [checkedAuthProvider, setCheckedAuthProvider] = useState<AgentExecution['provider'] | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -76,37 +86,77 @@ export function ExecutionSelect({
     return () => {
       active = false;
     };
-  }, [value.provider]);
+  }, [value.provider, catalogRevision]);
+
+  useEffect(() => {
+    if (typeof api.providers?.authStatus !== 'function') return;
+    let active = true;
+    void checkProviderAuthStatus(value.provider).then(() => {
+      if (active) setCheckedAuthProvider(value.provider);
+    });
+    return () => {
+      active = false;
+    };
+  }, [value.provider, checkProviderAuthStatus]);
 
   const catalog = catalogState?.provider === value.provider ? catalogState.catalog : undefined;
   const error = catalogState?.provider === value.provider ? catalogState.error : '';
   const { provider, model: modelId, effort, permissionMode } = value;
   const selection = { provider, model: modelId, effort, permissionMode };
+  const selectableModels = catalog?.OPTIONS.filter((item) => !item.presetFor) ?? [];
   const model = catalog?.OPTIONS.find((item) => item.value === (value.model || catalog.DEFAULT));
-  const efforts = model?.effort?.values.filter((level) => level.value !== 'default') ?? [];
+  const efforts = model && !model.presetFor
+    ? (model.effort?.values.filter((level) => level.value !== 'default') ?? [])
+    : [];
+  const authStatus = checkedAuthProvider === value.provider ? providerAuthStatus[value.provider] : undefined;
+  const needsAuthSetup = Boolean(authStatus && !authStatus.loading && authStatus.authenticated === false);
   return (
     <div className={compact ? 'grid gap-3 text-sm sm:grid-cols-2' : 'divide-y divide-border'}>
       <ExecutionField id={id + 'provider'} label={t('executor')} compact={compact}>
-        <select
-          id={id + 'provider'}
-          className={FIELD_STYLE}
-          value={value.provider}
-          onChange={(event) => {
-            const nextProvider = event.target.value as AgentExecution['provider'];
-            change({
-              provider: nextProvider,
-              permissionMode: capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
-              model: '',
-              effort: '',
-            });
-          }}
-        >
-          {Object.entries(assistantProviders).map(([providerId, label]) => (
-            <option key={providerId} value={providerId}>
-              {label}
-            </option>
-          ))}
-        </select>
+        <div className="space-y-2">
+          <select
+            id={id + 'provider'}
+            className={FIELD_STYLE}
+            value={value.provider}
+            onChange={(event) => {
+              const nextProvider = event.target.value as AgentExecution['provider'];
+              change({
+                provider: nextProvider,
+                permissionMode: capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
+                model: '',
+                effort: '',
+              });
+            }}
+          >
+            {Object.entries(assistantProviders).map(([providerId, label]) => (
+              <option key={providerId} value={providerId}>
+                {label}
+              </option>
+            ))}
+          </select>
+          {needsAuthSetup && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {authStatus?.error || t('settings:agents.authStatus.notConnected')}
+                </span>
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 px-2.5 text-xs"
+                onClick={() => setLoginOpen(true)}
+              >
+                {t('settings:agents.login.button')}
+              </Button>
+            </div>
+          )}
+        </div>
       </ExecutionField>
       <ExecutionField id={id + 'model'} label={t('model')} compact={compact}>
         <select
@@ -119,10 +169,10 @@ export function ExecutionSelect({
           <option value="">
             {catalog ? t('executorDefault', { model: catalog.DEFAULT }) : error ? t('noModels') : t('loadingModels')}
           </option>
-          {value.model && !catalog?.OPTIONS.some((item) => item.value === value.model) && (
-            <option>{value.model}</option>
+          {value.model && !selectableModels.some((item) => item.value === value.model) && (
+            <option value={value.model}>{model?.label || value.model}</option>
           )}
-          {catalog?.OPTIONS.map((item) => (
+          {selectableModels.map((item) => (
             <option key={item.value} value={item.value}>
               {item.label || item.value}
             </option>
@@ -165,6 +215,20 @@ export function ExecutionSelect({
         <span className="block p-3 text-sm text-destructive" role="alert">
           {error}
         </span>
+      )}
+      {loginOpen && (
+        <ProviderLoginModal
+          isOpen={loginOpen}
+          onClose={() => {
+            setLoginOpen(false);
+            if (typeof api.providers?.authStatus === 'function') {
+              void checkProviderAuthStatus(value.provider);
+            }
+            setCatalogRevision((rev) => rev + 1);
+          }}
+          provider={value.provider}
+          isAuthenticated={Boolean(authStatus?.authenticated)}
+        />
       )}
     </div>
   );

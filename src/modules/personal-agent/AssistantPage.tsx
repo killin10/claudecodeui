@@ -50,6 +50,7 @@ function AssistantChatHostBridge({
         type: 'assistant',
         timestamp: event.time,
         content: event.body,
+        provider: event.provider ?? undefined,
         model: event.model ?? undefined,
         hostEvent: {
           id: String(event.id),

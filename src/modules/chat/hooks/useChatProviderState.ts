@@ -28,6 +28,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // valid Max/Ultra selection from being reset during catalog hydration.
   codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+  antigravity: ['low', 'medium', 'high', 'xhigh', 'max'],
   pi: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 
@@ -473,7 +474,8 @@ export function useChatProviderState({
   const supportsMessageEditing = Boolean(providerCapabilities?.[effectiveProvider]?.supportsMessageEditing);
   const supportsMessageForking = Boolean(providerCapabilities?.[effectiveProvider]?.supportsMessageForking ?? providerCapabilities?.[effectiveProvider]?.supportsSessionForking);
   const supportsSideQuestions = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSideQuestions);
-  const supportsSteering = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSteering);
+  const supportsSteering = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSteering)
+    && (!assistant || effectiveProvider === 'opencode');
   const supportsContextClearing = Boolean(providerCapabilities?.[effectiveProvider]?.supportsContextClearing);
   const usesNativeSlashCommands = Boolean(providerCapabilities?.[effectiveProvider]?.usesNativeSlashCommands);
 
@@ -693,7 +695,7 @@ export function useChatProviderState({
     subscribeToUserPreferences,
     () => readProviderConfiguredPermissionMode(provider),
   );
-  const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, selectedSessionId ?? undefined);
+  const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, assistant ? undefined : (selectedSessionId ?? undefined));
   const hasExplicitScopeChoice = explicitPermissionChoice.scope === permissionScope && explicitPermissionChoice.mode !== null;
   const scopedExplicitChoiceMode = hasExplicitScopeChoice ? explicitPermissionChoice.mode ?? undefined : undefined;
   const resolvedPermissionMode = resolveEffectivePermissionMode({
