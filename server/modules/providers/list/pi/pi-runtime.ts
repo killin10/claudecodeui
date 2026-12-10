@@ -10,7 +10,7 @@ import {
 } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AnyRecord, ProviderRuntimeContext } from '@/shared/types.js';
-import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
+import { createCompleteMessage, createNormalizedMessage, errorMessage, notifyBestEffort } from '@/shared/utils.js';
 
 import { bindPiAssistantTurn, type PiAssistantTurnBinding } from './pi-assistant.provider.js';
 import {
@@ -507,24 +507,28 @@ export const piRuntime: IProviderRuntime = {
       exitCode = 0;
       if (!turn.cancelled.signal.aborted) {
         reportedStop = true;
-        reportRunStopped({
-          userId: writer.userId ?? null,
-          provider: 'pi',
-          sessionId: session,
-          sessionName: options.sessionSummary,
-          stopReason: 'completed',
+        notifyBestEffort(() => {
+          reportRunStopped({
+            userId: writer.userId ?? null,
+            provider: 'pi',
+            sessionId: session,
+            sessionName: options.sessionSummary,
+            stopReason: 'completed',
+          });
         });
       }
     } catch (error) {
       if (!turn.cancelled.signal.aborted) {
         const failure = errorMessage(error);
         writer.send(createNormalizedMessage({ provider: 'pi', sessionId: session, kind: 'error', content: failure }));
-        reportRunFailed({
-          userId: writer.userId ?? null,
-          provider: 'pi',
-          sessionId: session,
-          sessionName: options.sessionSummary,
-          error: failure,
+        notifyBestEffort(() => {
+          reportRunFailed({
+            userId: writer.userId ?? null,
+            provider: 'pi',
+            sessionId: session,
+            sessionName: options.sessionSummary,
+            error: failure,
+          });
         });
         throw error;
       }
@@ -533,12 +537,14 @@ export const piRuntime: IProviderRuntime = {
       turn.finish();
       if (turn.cancelled.signal.aborted) {
         if (!reportedStop) {
-          reportRunStopped({
-            userId: writer.userId ?? null,
-            provider: 'pi',
-            sessionId: session,
-            sessionName: options.sessionSummary,
-            stopReason: 'aborted',
+          notifyBestEffort(() => {
+            reportRunStopped({
+              userId: writer.userId ?? null,
+              provider: 'pi',
+              sessionId: session,
+              sessionName: options.sessionSummary,
+              stopReason: 'aborted',
+            });
           });
         }
       } else {

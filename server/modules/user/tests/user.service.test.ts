@@ -102,6 +102,28 @@ test('savePreferences rejects an over-long preference key', () => {
   assert.throws(() => service.savePreferences(3, { ['k'.repeat(201)]: 1 }), /1-200/);
 });
 
+test('savePreferences rejects reserved internal preference keys with HTTP 400', () => {
+  const saved: Array<Record<string, unknown>> = [];
+  const service = createUserService(createDependencies({
+    preferences: {
+      getPreferences: () => ({}),
+      savePreferences: (_id, updates) => saved.push(updates),
+    },
+  }));
+
+  const isInvalidKeyError = (error: unknown): boolean => {
+    const appError = error as { code?: string; statusCode?: number; message?: string };
+    assert.equal(appError.code, 'INVALID_PREFERENCE_KEY');
+    assert.equal(appError.statusCode, 400);
+    assert.match(appError.message ?? '', /reserved/i);
+    return true;
+  };
+
+  assert.throws(() => service.savePreferences(3, { pi_bash_approvals: ['Bash(ls)'] }), isInvalidKeyError);
+  assert.throws(() => service.savePreferences(3, { theme: 'dark', pi_bash_approvals: undefined }), isInvalidKeyError);
+  assert.deepEqual(saved, []);
+});
+
 test('saveDraft stores the text and queued message under the given scope', () => {
   const saved: unknown[][] = [];
   const service = createUserService(createDependencies({

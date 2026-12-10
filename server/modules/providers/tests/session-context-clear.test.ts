@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -287,13 +288,18 @@ test('Antigravity rotates native IDs while paging one durable transcript across 
   });
 });
 
-test('Antigravity fetchHistory attaches persisted and legacy ACP USD cost and clears it on context clear and permanent delete', async () => {
+test('Antigravity fetchHistory migrates legacy ACP USD cost once, clears it on context clear/delete, and never resurrects across reload', async () => {
   await withIsolatedSessions(async (directory) => {
     const clearId = 'agy-cost-clear';
     const deleteId = 'agy-cost-delete';
     const legacyId = 'agy-cost-legacy';
+    const orphanId = 'agy-cost-orphan';
     const legacyPath = path.join(directory, 'acp-session-costs.json');
-    const legacyContent = JSON.stringify({ [legacyId]: 0.88 });
+    const legacyContent = JSON.stringify({
+      [clearId]: 9.99,
+      [legacyId]: 0.88,
+      [orphanId]: 0.33,
+    });
     await writeFile(legacyPath, legacyContent, 'utf8');
 
     sessionsDb.createAppSession(clearId, 'antigravity', PROJECT_PATH);
@@ -301,8 +307,18 @@ test('Antigravity fetchHistory attaches persisted and legacy ACP USD cost and cl
     sessionExtensionsDb.saveUsage(clearId, 512, 4096);
     assert.equal(sessionExtensionsDb.saveCostUsd(clearId, 0.42), true);
 
+    sessionsDb.createAppSession(legacyId, 'antigravity', PROJECT_PATH);
+    sessionsDb.assignProviderSessionId(legacyId, 'native-legacy');
+    sessionExtensionsDb.saveUsage(legacyId, 200, 2000);
+
+    // First load migrates legacy entries into SQLite without overwriting existing SQLite costs,
+    // keeps non-DB orphan entries in memory for the current process, and removes the legacy file.
     const beforeClear = await sessionsService.fetchHistory(clearId);
     assert.deepEqual(beforeClear.tokenUsage, { used: 512, total: 4096, cost: 0.42 });
+    assert.equal(sessionExtensionsDb.readCostUsd(clearId), 0.42);
+    assert.equal(sessionExtensionsDb.readCostUsd(legacyId), 0.88);
+    assert.equal(getAcpSessionCostUsd(orphanId), 0.33);
+    assert.equal(existsSync(legacyPath), false, 'migrated legacy acp-session-costs.json should be removed');
 
     assert.equal((await sessionsService.clearSessionContext(clearId)).cleared, true);
     assert.equal(sessionExtensionsDb.readCostUsd(clearId), undefined);
@@ -320,14 +336,27 @@ test('Antigravity fetchHistory attaches persisted and legacy ACP USD cost and cl
     assert.equal(sessionExtensionsDb.readCostUsd(deleteId), undefined);
     assert.equal(getAcpSessionCostUsd(deleteId), undefined);
 
-    // Read-only legacy fallback still serves pre-migration entries and clears cleanly without mutating the file.
-    sessionsDb.createAppSession(legacyId, 'antigravity', PROJECT_PATH);
-    sessionsDb.assignProviderSessionId(legacyId, 'native-legacy');
-    sessionExtensionsDb.saveUsage(legacyId, 200, 2000);
+    // Migrated legacy entry serves via SQLite, clears cleanly on `/clear`, and never resurrects on cache reload.
     const legacyHistory = await sessionsService.fetchHistory(legacyId);
     assert.deepEqual(legacyHistory.tokenUsage, { used: 200, total: 2000, cost: 0.88 });
+    assert.equal((await sessionsService.clearSessionContext(legacyId)).cleared, true);
+    assert.equal(sessionExtensionsDb.readCostUsd(legacyId), undefined);
+    assert.equal(getAcpSessionCostUsd(legacyId), undefined);
+
+    // Force acp-runtime's per-scope cache to reload against the same DB directory (simulating restart).
+    const originalDbPath = process.env.DATABASE_PATH;
+    const probeDir = await mkdtemp(path.join(os.tmpdir(), 'acp-cost-reload-probe-'));
+    try {
+      process.env.DATABASE_PATH = path.join(probeDir, 'probe.db');
+      assert.equal(getAcpSessionCostUsd('probe-session'), undefined);
+    } finally {
+      process.env.DATABASE_PATH = originalDbPath;
+      await rm(probeDir, { recursive: true, force: true });
+    }
+    assert.equal(getAcpSessionCostUsd(legacyId), undefined, 'cleared migrated cost must not resurrect after cache reload');
+    assert.equal(getAcpSessionCostUsd(orphanId), undefined, 'removed legacy file must not resurrect orphan entries');
+
     await sessionsService.deleteOrArchiveSessionById(legacyId, { force: true, deletedFromDisk: false });
     assert.equal(getAcpSessionCostUsd(legacyId), undefined);
-    assert.equal(await readFile(legacyPath, 'utf8'), legacyContent);
   });
 });

@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
+import {
+  closeConnection,
+  getConnection,
+  initializeDatabase,
+  personalAgentDb,
+  sessionsDb,
+  userDb,
+} from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import {
+  registerAssistantProviderHooks,
+  resolveActiveAssistantContext,
+} from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import { createProviderRuntimeService } from '@/modules/providers/services/provider-runtime.service.js';
 import type { IProvider, IProviderRuntime } from '@/shared/interfaces.js';
 import type { LLMProvider } from '@/shared/types.js';
@@ -137,4 +152,79 @@ test('routes permission decisions through provider-owned runtime capabilities', 
   assert.deepEqual(service.getPendingApprovalsForSession('session-1'), [
     { requestId: 'request-1', sessionId: 'session-1' },
   ]);
+});
+
+test('fails closed on Personal Agent sessions and workspaces when Personal Agent runtime hooks are unregistered', { concurrency: false }, async (t) => {
+  const prevDb = process.env.DATABASE_PATH;
+  const root = await mkdtemp(path.join(os.tmpdir(), 'provider-runtime-fail-closed-'));
+  const ordinaryDir = path.join(root, 'ordinary-project');
+  const assistantWorkspaceDir = path.join(root, 'assistant-workspaces', 'owner');
+  await mkdir(ordinaryDir, { recursive: true });
+  await mkdir(assistantWorkspaceDir, { recursive: true });
+
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  await initializeDatabase();
+  registerAssistantProviderHooks(null);
+
+  t.after(async () => {
+    registerAssistantProviderHooks(null);
+    closeConnection();
+    if (prevDb === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = prevDb;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const ownerId = Number(userDb.createUser('fail-closed-owner', 'hash').id);
+  const assistantSessionId = sessionsDb.createSession('pa-session-locked', 'claude', assistantWorkspaceDir, 'Assistant');
+  personalAgentDb.ensureWorkspace(ownerId, assistantWorkspaceDir);
+  getConnection()
+    .prepare(
+      `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
+       VALUES ('agent-sess-locked', ?, NULL, 1, 1, 'claude', '', 'default', '', ?, ?, ?, '')`,
+    )
+    .run(ownerId, assistantWorkspaceDir, assistantWorkspaceDir, assistantSessionId);
+
+  const rawRuns: string[] = [];
+  const runtime = createRuntime({
+    async run(command) {
+      rawRuns.push(command);
+      return 'raw-complete';
+    },
+  });
+  const service = createService([createProvider('claude', runtime)]);
+  const writer = { send() {} };
+
+  const isLockedError = (error: unknown): boolean => {
+    const appError = error as { code?: string; statusCode?: number };
+    assert.equal(appError.code, 'ASSISTANT_SESSION_LOCKED');
+    assert.equal(appError.statusCode, 403);
+    return true;
+  };
+
+  // Unregistered runtime interceptor must fail closed for assistant workspace or assistant session.
+  await assert.rejects(
+    service.run('claude', 'blocked-by-workspace', { projectPath: assistantWorkspaceDir }, writer),
+    isLockedError,
+  );
+  await assert.rejects(
+    service.run('claude', 'blocked-by-session', { sessionId: assistantSessionId, projectPath: ordinaryDir }, writer),
+    isLockedError,
+  );
+  assert.deepEqual(rawRuns, [], 'raw provider.runtime.run must never execute for an unregistered assistant target');
+
+  // Unregistered resolveActiveAssistantContext must also fail closed for assistant workspace or session.
+  assert.throws(() => resolveActiveAssistantContext(assistantWorkspaceDir, null), isLockedError);
+  assert.throws(() => resolveActiveAssistantContext(ordinaryDir, assistantSessionId), isLockedError);
+
+  // Ordinary sessions and workspaces continue working seamlessly.
+  assert.equal(resolveActiveAssistantContext(ordinaryDir, 'ordinary-session'), null);
+  assert.equal(
+    await service.run('claude', 'allowed-ordinary', { sessionId: 'ordinary-session', projectPath: ordinaryDir }, writer),
+    'raw-complete',
+  );
+  assert.deepEqual(rawRuns, ['allowed-ordinary']);
 });

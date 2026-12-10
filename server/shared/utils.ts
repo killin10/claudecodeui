@@ -1819,3 +1819,20 @@ export async function generateDisplayName(
   return projectPath;
 }
 
+// ---------------------------
+//----------------- BEST-EFFORT NOTIFICATION HELPERS ------------
+/**
+ * Invokes a synchronous notification callback inside a guarded block so a
+ * notification failure can never disrupt turn completion, error reporting, or
+ * abort cleanup.
+ *
+ * Used by ACP (`acp-runtime.ts`) and Pi (`pi-runtime.ts`) provider runtimes.
+ */
+export function notifyBestEffort(deliver: () => void): void {
+  try {
+    deliver();
+  } catch {
+    // Best-effort notification delivery must never disrupt turn completion or cleanup.
+  }
+}
+

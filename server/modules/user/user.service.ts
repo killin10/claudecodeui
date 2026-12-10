@@ -1,3 +1,4 @@
+import { INTERNAL_USER_PREFERENCE_KEYS } from '@/modules/database/index.js';
 import type { QueuedChatMessage } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
@@ -100,6 +101,12 @@ const readPreferenceUpdates = (body: unknown): Record<string, unknown> => {
   for (const key of Object.keys(updates)) {
     if (!key || key.length > MAX_KEY_LENGTH) {
       throw new AppError('Preference keys must be 1-200 characters', {
+        code: 'INVALID_PREFERENCE_KEY',
+        statusCode: 400,
+      });
+    }
+    if (INTERNAL_USER_PREFERENCE_KEYS.has(key)) {
+      throw new AppError(`Preference key "${key}" is reserved for internal use`, {
         code: 'INVALID_PREFERENCE_KEY',
         statusCode: 400,
       });

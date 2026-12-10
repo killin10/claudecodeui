@@ -1,3 +1,5 @@
+import { assistantSession, assistantWorkspace } from '@/modules/database/index.js';
+import { AppError } from '@/shared/index.js';
 import type {
   ActiveAssistantRunContext,
   AnyRecord,
@@ -86,8 +88,34 @@ export async function callAssistantMcp(
 }
 
 /**
+ * Checks whether a session ID or workspace directory belongs to Personal Agent,
+ * degrading safely when SQLite is not initialized in isolated unit tests.
+ * Consumed by `assistant-mcp-bridge.service.ts` and `provider-runtime.service.ts`.
+ */
+export function isPersonalAgentTarget(input: {
+  sessionId?: unknown;
+  projectPath?: unknown;
+  cwd?: unknown;
+}): boolean {
+  const projectPath = typeof input.projectPath === 'string' ? input.projectPath : null;
+  const cwd = typeof input.cwd === 'string' ? input.cwd : null;
+  if (assistantWorkspace(projectPath) || assistantWorkspace(cwd)) {
+    return true;
+  }
+  const sessionId = typeof input.sessionId === 'string' ? input.sessionId : null;
+  if (!sessionId) return false;
+  try {
+    return assistantSession(sessionId);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Delegates active assistant run authorization and lookup to the registered hook.
- * Returns `null` when no assistant context hook is registered or the turn is ordinary.
+ * Fails closed with HTTP 403 `ASSISTANT_SESSION_LOCKED` if no hook is registered
+ * and `(directory, session)` belongs to a Personal Agent session or workspace.
+ * Returns `null` when the turn is ordinary.
  * Consumed by `assistant-turn-preflight.ts`, Codex/OpenCode adapters, and Personal Agent tests.
  */
 export function resolveActiveAssistantContext(
@@ -95,7 +123,16 @@ export function resolveActiveAssistantContext(
   session: string | null,
   turnScoped = false,
 ): ActiveAssistantRunContext | null {
-  return registeredHooks.resolveActiveContext?.(directory, session, turnScoped) ?? null;
+  if (registeredHooks.resolveActiveContext) {
+    return registeredHooks.resolveActiveContext(directory, session, turnScoped);
+  }
+  if (isPersonalAgentTarget({ cwd: directory, sessionId: session })) {
+    throw new AppError('Open this conversation from Assistant.', {
+      statusCode: 403,
+      code: 'ASSISTANT_SESSION_LOCKED',
+    });
+  }
+  return null;
 }
 
 /**

@@ -1,8 +1,9 @@
-import { errorMessage } from '@/shared/utils.js';
-import type { RuntimeRunInterceptor } from '@/shared/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { isPersonalAgentTarget } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { AppError } from '@/shared/index.js';
+import type { RuntimeRunInterceptor } from '@/shared/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type {
   AnyRecord,
@@ -15,6 +16,7 @@ import type {
   SideQuestionRequest,
   SideQuestionSink,
 } from '@/shared/types.js';
+import { errorMessage } from '@/shared/utils.js';
 
 type ProviderRuntimeServiceDependencies = {
   listProviders(): IProvider[];
@@ -101,6 +103,16 @@ export function createProviderRuntimeService(
     for (const interceptor of runtimeRunInterceptors) {
       const intercepted = interceptor(provider, command, options, writer, createRuntimeContext);
       if (intercepted !== null) return intercepted;
+    }
+    if (isPersonalAgentTarget({
+      sessionId: options.sessionId,
+      projectPath: options.projectPath,
+      cwd: options.cwd,
+    })) {
+      return Promise.reject(new AppError('Open this conversation from Assistant.', {
+        statusCode: 403,
+        code: 'ASSISTANT_SESSION_LOCKED',
+      }));
     }
     return provider.runtime.run(command, options, writer, createRuntimeContext(provider, options));
   };

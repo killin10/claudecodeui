@@ -1,5 +1,15 @@
 import { getConnection } from '@/modules/database/connection.js';
 
+/**
+ * Preference keys reserved for internal backend stores (such as Pi bash approvals)
+ * persisted in `user_preferences` via `getPreference`/`updatePreference` that must
+ * never be exposed to or overwritten by generic `/api/user/preferences`.
+ * Consumed by `user-preferences.db.ts` and `user.service.ts` via `@/modules/database/index.js`.
+ */
+export const INTERNAL_USER_PREFERENCE_KEYS: ReadonlySet<string> = new Set([
+  'pi_bash_approvals',
+]);
+
 type PreferenceRow = {
   preference_key: string;
   preference_value: string;
@@ -97,6 +107,9 @@ export const userPreferencesDb = {
 
     const preferences: Record<string, unknown> = {};
     for (const row of rows) {
+      if (INTERNAL_USER_PREFERENCE_KEYS.has(row.preference_key)) {
+        continue;
+      }
       const decoded = decodePreference(row);
       if (decoded) {
         preferences[decoded[0]] = decoded[1];
@@ -128,6 +141,9 @@ export const userPreferencesDb = {
 
     db.transaction(() => {
       for (const [key, value] of Object.entries(updates)) {
+        if (INTERNAL_USER_PREFERENCE_KEYS.has(key)) {
+          continue;
+        }
         if (value === undefined) {
           remove.run(userId, key);
           continue;

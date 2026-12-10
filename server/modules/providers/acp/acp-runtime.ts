@@ -1,15 +1,15 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 
-import { getDatabasePath, sessionExtensionsDb } from '@/modules/database/index.js';
+import { getConnection, getDatabasePath, sessionExtensionsDb } from '@/modules/database/index.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import { appendFilesInputTag, normalizeAttachmentDescriptors, readBase64ImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AcpTurnBinding, AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
-import { createCompleteMessage, createNormalizedMessage, errorMessage } from '@/shared/utils.js';
+import { createCompleteMessage, createNormalizedMessage, errorMessage, notifyBestEffort } from '@/shared/utils.js';
 
 import { AcpClient } from './acp-client.js';
 import { AcpPermissions } from './acp-permissions.js';
@@ -42,14 +42,6 @@ type AcpRuntimeOptions = {
 const reportRunStopped = notifyRunStopped as (input: AnyRecord) => void;
 const reportRunFailed = notifyRunFailed as (input: AnyRecord) => void;
 
-function notifyBestEffort(deliver: () => void): void {
-  try {
-    deliver();
-  } catch {
-    // Best-effort notification delivery must never disrupt turn completion or cleanup.
-  }
-}
-
 const MAX_FALLBACK_ACP_COSTS = 500;
 const fallbackAcpSessionCostUsd = new Map<string, number>();
 const legacyAcpSessionCostUsd = new Map<string, number>();
@@ -57,6 +49,18 @@ let loadedCostScopePath: string | null = null;
 
 function getAcpCostStorePath(): string {
   return path.join(path.dirname(getDatabasePath()), 'acp-session-costs.json');
+}
+
+function isSessionExtensionsReady(): boolean {
+  try {
+    return Boolean(
+      getConnection()
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_extensions'")
+        .get(),
+    );
+  } catch {
+    return false;
+  }
 }
 
 function ensureAcpCostScopeLoaded(): void {
@@ -68,11 +72,23 @@ function ensureAcpCostScopeLoaded(): void {
   if (!existsSync(storePath)) return;
   try {
     const raw = JSON.parse(readFileSync(storePath, 'utf8')) as unknown;
+    const dbReady = isSessionExtensionsReady();
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       for (const [sessionId, cost] of Object.entries(raw as Record<string, unknown>)) {
-        if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) {
-          legacyAcpSessionCostUsd.set(sessionId, cost);
+        if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) continue;
+        if (dbReady) {
+          // Never overwrite a cost already persisted in SQLite for this session.
+          if (sessionExtensionsDb.readCostUsd(sessionId) !== undefined) continue;
+          if (sessionExtensionsDb.saveCostUsd(sessionId, cost)) continue;
         }
+        legacyAcpSessionCostUsd.set(sessionId, cost);
+      }
+    }
+    if (dbReady) {
+      try {
+        rmSync(storePath, { force: true });
+      } catch {
+        // Best-effort removal of migrated legacy sidecar file.
       }
     }
   } catch {
@@ -99,9 +115,9 @@ function recordAcpSessionCostUsd(sessionId: string, costUsd: number): void {
 
 /** Returns the latest USD cost reported via ACP `usage_update` for `sessionId`, if any. Used by `provider-token-usage.service.ts` and `antigravity.provider.ts`. */
 export function getAcpSessionCostUsd(sessionId: string): number | undefined {
+  ensureAcpCostScopeLoaded();
   const persisted = sessionExtensionsDb.readCostUsd(sessionId);
   if (persisted !== undefined) return persisted;
-  ensureAcpCostScopeLoaded();
   const fallback = fallbackAcpSessionCostUsd.get(sessionId);
   if (fallback !== undefined) return fallback;
   return legacyAcpSessionCostUsd.get(sessionId);
@@ -112,8 +128,8 @@ export function getAcpSessionCostUsd(sessionId: string): number | undefined {
  * Used by `sessions.service.ts` on context clear and permanent delete.
  */
 export function clearAcpSessionCostUsd(sessionId: string): void {
-  sessionExtensionsDb.clearCostUsd(sessionId);
   ensureAcpCostScopeLoaded();
+  sessionExtensionsDb.clearCostUsd(sessionId);
   fallbackAcpSessionCostUsd.delete(sessionId);
   legacyAcpSessionCostUsd.delete(sessionId);
 }

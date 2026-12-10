@@ -211,7 +211,7 @@ async function writeApprovalsFile(filePath: string, data: StoredApprovalsFile): 
  * (key `'pi_bash_approvals'`) with one-time lazy migration from legacy
  * `~/.cloudcli/pi-approvals.json`. Explicit `filePath` overrides remain
  * file-backed with serialized writes for isolated unit tests.
- * Used by `list/pi/pi-runtime.ts`, `provider.routes.ts`, and Pi tests.
+ * Used by `list/pi/pi-runtime.ts`, `provider-extensions.routes.ts`, and Pi tests.
  */
 export const piApprovalStore = {
   async listRules(userId: string | number | null | undefined, filePath?: string): Promise<string[]> {

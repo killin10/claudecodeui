@@ -93,6 +93,39 @@ test('one unreadable preference value does not cost the user the others', async 
   });
 });
 
+test('internal pi_bash_approvals key is hidden from getPreferences and ignored by savePreferences', async () => {
+  await withDatabase(() => {
+    userPreferencesDb.savePreferences(USER_ID, { theme: 'dark' });
+    userPreferencesDb.updatePreference(USER_ID, 'pi_bash_approvals', () => ({
+      write: true,
+      value: ['Bash(git:*)', 'Edit'],
+      result: ['Bash(git:*)', 'Edit'],
+    }));
+
+    // Internal callers can still read and update `pi_bash_approvals` directly.
+    assert.deepEqual(userPreferencesDb.getPreference(USER_ID, 'pi_bash_approvals'), {
+      found: true,
+      value: ['Bash(git:*)', 'Edit'],
+    });
+    // Generic preference reads never leak reserved internal keys.
+    assert.deepEqual(userPreferencesDb.getPreferences(USER_ID), { theme: 'dark' });
+
+    // Generic preference writes ignore reserved keys (both overwrite and deletion attempts).
+    userPreferencesDb.savePreferences(USER_ID, {
+      theme: 'light',
+      pi_bash_approvals: ['Bash(rm:*)'],
+    });
+    userPreferencesDb.savePreferences(USER_ID, {
+      pi_bash_approvals: undefined,
+    });
+    assert.deepEqual(userPreferencesDb.getPreferences(USER_ID), { theme: 'light' });
+    assert.deepEqual(userPreferencesDb.getPreference(USER_ID, 'pi_bash_approvals'), {
+      found: true,
+      value: ['Bash(git:*)', 'Edit'],
+    });
+  });
+});
+
 test('drafts round-trip text and queued message per scope', async () => {
   await withDatabase(() => {
     sessionDraftsDb.saveDraft(USER_ID, 'session-a', { text: 'half typed', queuedMessage: null });
