@@ -7,6 +7,7 @@ import '@/modules/i18n';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
 import ProviderSelectionEmptyState from '@/modules/chat/transcript/ProviderSelectionEmptyState';
+import { resetProviderModelCatalogCacheForTests } from '@/shared/hooks/useProviderModelCatalog';
 import { resetUserPreferences } from '@/shared/userSettings';
 import type {
   LLMProvider,
@@ -108,6 +109,7 @@ const createActions = (setCustomModelsOnly: ProviderModelActions['setCustomModel
 beforeEach(() => {
   localStorage.clear();
   resetUserPreferences();
+  resetProviderModelCatalogCacheForTests();
   toggleRequests.length = 0;
   toggleFailures.length = 0;
 });

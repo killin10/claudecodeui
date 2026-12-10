@@ -4,9 +4,12 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderLoginModal, useProviderAuthStatus } from '@/modules/provider-auth';
-import { api, readApiJson } from '@/shared/api';
+import { api } from '@/shared/api';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
-import type { ProviderModelsDefinition } from '@/shared/types';
+import {
+  invalidateProviderModelCatalog,
+  useProviderModelCatalogEntry,
+} from '@/shared/hooks/useProviderModelCatalog';
 import { Button } from '@/shared/ui';
 import { formatModelDisplayLabel, isCliDefaultOption, isCliDefaultSentinel } from '@/shared/utils';
 import { assistantProviders } from '@shared/personal-agent';
@@ -65,36 +68,10 @@ export function ExecutionSelect({
   const { providerAuthStatus, checkProviderAuthStatus } = useProviderAuthStatus({ initialLoading: false });
   // Tracks whether the provider login/setup modal is open for the currently selected executor.
   const [loginOpen, setLoginOpen] = useState(false);
-  // Incremented after closing the login modal so the executor model catalog re-fetches immediately.
-  const [catalogRevision, setCatalogRevision] = useState(0);
-  // Tracks loaded model catalog and errors tagged by provider+workspace so switching never flashes stale options.
-  const [catalogState, setCatalogState] = useState<{
-    key: string;
-    catalog?: ProviderModelsDefinition;
-    error: string;
-  } | null>(null);
   // Tracks which executor's auth status has already been checked so untouched defaults do not warn prematurely.
   const [checkedAuthProvider, setCheckedAuthProvider] = useState<AgentExecution['provider'] | null>(null);
   const trimmedWorkspace = workspacePath?.trim() || undefined;
-  const catalogKey = `${value.provider}:${trimmedWorkspace ?? ''}`;
-
-  useEffect(() => {
-    let active = true;
-    void api.personalAgent.models(
-      value.provider,
-      trimmedWorkspace ? { workspacePath: trimmedWorkspace } : undefined,
-    )
-      .then((response) => readApiJson<ProviderModelsDefinition>(response))
-      .then((result) => {
-        if (active) setCatalogState({ key: catalogKey, catalog: result, error: '' });
-      })
-      .catch((err) => {
-        if (active) setCatalogState({ key: catalogKey, error: err.message });
-      });
-    return () => {
-      active = false;
-    };
-  }, [value.provider, trimmedWorkspace, catalogKey, catalogRevision]);
+  const catalogEntry = useProviderModelCatalogEntry('personal-agent', value.provider, trimmedWorkspace);
 
   useEffect(() => {
     if (typeof api.providers?.authStatus !== 'function') return;
@@ -107,8 +84,8 @@ export function ExecutionSelect({
     };
   }, [value.provider, checkProviderAuthStatus]);
 
-  const catalog = catalogState?.key === catalogKey ? catalogState.catalog : undefined;
-  const error = catalogState?.key === catalogKey ? catalogState.error : '';
+  const catalog = catalogEntry.catalog ?? undefined;
+  const error = catalogEntry.error ?? '';
   const { provider, model: modelId, effort, permissionMode } = value;
   const selection = { provider, model: modelId, effort, permissionMode };
   const defaultOption = catalog?.OPTIONS.find((item) => item.value === catalog.DEFAULT);
@@ -271,7 +248,7 @@ export function ExecutionSelect({
             if (typeof api.providers?.authStatus === 'function') {
               void checkProviderAuthStatus(value.provider);
             }
-            setCatalogRevision((rev) => rev + 1);
+            invalidateProviderModelCatalog(value.provider);
           }}
           provider={value.provider}
           isAuthenticated={Boolean(authStatus?.authenticated)}

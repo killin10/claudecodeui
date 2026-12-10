@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 
-import { useProviderAuthStatus } from '@/modules/provider-auth/hooks/useProviderAuthStatus';
+import {
+  resetProviderAuthStatusStoreForTests,
+  useProviderAuthStatus,
+} from '@/modules/provider-auth/hooks/useProviderAuthStatus';
+import { setActiveAuthUserKey } from '@/shared/authToken';
 
 // Issue #568: the server reports `subscriptionOverride` on the Claude auth
 // status when an API key is bypassing a valid `claude /login` subscription. The
@@ -26,6 +30,21 @@ vi.mock('@/shared/api', () => ({
     },
   },
 }));
+
+beforeEach(() => {
+  customAuthStatusHandler = null;
+  for (const key of Object.keys(payloads)) {
+    delete payloads[key];
+  }
+  setActiveAuthUserKey(null);
+  resetProviderAuthStatusStoreForTests();
+});
+
+afterEach(() => {
+  customAuthStatusHandler = null;
+  setActiveAuthUserKey(null);
+  resetProviderAuthStatusStoreForTests();
+});
 
 describe('useProviderAuthStatus subscription override', () => {
   it('keeps the override the server reports for Claude', async () => {
@@ -163,5 +182,125 @@ describe('useProviderAuthStatus stale-response race guard', () => {
     } finally {
       customAuthStatusHandler = null;
     }
+  });
+
+  it('propagates post-login auth updates across two mounted hook instances while preserving stale-response ordering', async () => {
+    const resolvers: Array<(response: Response) => void> = [];
+    customAuthStatusHandler = () => new Promise<Response>((resolve) => {
+      resolvers.push(resolve);
+    });
+
+    const settingsHook = renderHook(() => useProviderAuthStatus({ initialLoading: true }));
+    const executionSelectHook = renderHook(() => useProviderAuthStatus({ initialLoading: false }));
+
+    // Unchecked providers preserve each caller's initialLoading preference.
+    expect(settingsHook.result.current.providerAuthStatus.claude.loading).toBe(true);
+    expect(executionSelectHook.result.current.providerAuthStatus.claude.loading).toBe(false);
+
+    // Instance 1 starts an earlier slow probe, then instance 2 runs a post-login check.
+    let slowProbe!: Promise<unknown>;
+    let postLoginProbe!: Promise<unknown>;
+    act(() => {
+      slowProbe = settingsHook.result.current.checkProviderAuthStatus('antigravity');
+      postLoginProbe = executionSelectHook.result.current.checkProviderAuthStatus('antigravity');
+    });
+
+    expect(resolvers.length).toBe(2);
+    expect(settingsHook.result.current.providerAuthStatus.antigravity.loading).toBe(true);
+    expect(executionSelectHook.result.current.providerAuthStatus.antigravity.loading).toBe(true);
+
+    // Post-login check from ExecutionSelect resolves first -> both mounted hooks update immediately.
+    await act(async () => {
+      resolvers[1](new Response(
+        JSON.stringify({
+          success: true,
+          data: { installed: true, authenticated: true, email: 'shared@example.com', method: 'oauth' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ));
+      await postLoginProbe;
+    });
+
+    expect(executionSelectHook.result.current.providerAuthStatus.antigravity).toMatchObject({
+      authenticated: true,
+      email: 'shared@example.com',
+      method: 'oauth',
+      loading: false,
+      error: null,
+    });
+    expect(settingsHook.result.current.providerAuthStatus.antigravity).toMatchObject({
+      authenticated: true,
+      email: 'shared@example.com',
+      method: 'oauth',
+      loading: false,
+      error: null,
+    });
+
+    // Earlier slower probe from Settings resolves late with stale unauthenticated status -> ignored by both hooks.
+    await act(async () => {
+      resolvers[0](new Response(
+        JSON.stringify({
+          success: true,
+          data: { installed: true, authenticated: false, email: null, error: 'Sign in required' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ));
+      await slowProbe;
+    });
+
+    expect(settingsHook.result.current.providerAuthStatus.antigravity.authenticated).toBe(true);
+    expect(settingsHook.result.current.providerAuthStatus.antigravity.email).toBe('shared@example.com');
+    expect(executionSelectHook.result.current.providerAuthStatus.antigravity.authenticated).toBe(true);
+    expect(executionSelectHook.result.current.providerAuthStatus.antigravity.error).toBeNull();
+  });
+
+  it('clears shared auth status and discards in-flight probes on account switch', async () => {
+    setActiveAuthUserKey('user-a');
+    payloads.claude = {
+      installed: true,
+      authenticated: true,
+      email: 'user-a@example.com',
+      method: 'oauth',
+    };
+
+    const { result } = renderHook(() => useProviderAuthStatus({ initialLoading: false }));
+    await act(async () => {
+      await result.current.checkProviderAuthStatus('claude');
+    });
+    expect(result.current.providerAuthStatus.claude.email).toBe('user-a@example.com');
+
+    // Start an in-flight probe for user-a, then switch to user-b before it resolves.
+    let resolvePriorAccount!: (response: Response) => void;
+    customAuthStatusHandler = () => new Promise<Response>((resolve) => {
+      resolvePriorAccount = resolve;
+    });
+
+    let priorProbe!: Promise<unknown>;
+    act(() => {
+      priorProbe = result.current.checkProviderAuthStatus('codex');
+    });
+
+    act(() => {
+      setActiveAuthUserKey('user-b');
+    });
+
+    expect(result.current.providerAuthStatus.claude.authenticated).toBe(false);
+    expect(result.current.providerAuthStatus.claude.email).toBeNull();
+    expect(result.current.providerAuthStatus.codex.loading).toBe(false);
+
+    // Resolving user-a's in-flight probe must not populate user-b's store.
+    await act(async () => {
+      resolvePriorAccount(new Response(
+        JSON.stringify({
+          success: true,
+          data: { installed: true, authenticated: true, email: 'leaked@example.com', method: 'oauth' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ));
+      await priorProbe;
+    });
+
+    expect(result.current.providerAuthStatus.codex.authenticated).toBe(false);
+    expect(result.current.providerAuthStatus.codex.email).toBeNull();
   });
 });

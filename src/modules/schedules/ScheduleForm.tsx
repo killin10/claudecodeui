@@ -5,9 +5,9 @@ import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
+import { useProviderModelCatalogEntry } from '@/shared/hooks/useProviderModelCatalog';
 import type {
   LLMProvider,
-  ProviderModelOption,
   Schedule,
   ScheduleTargetSession,
 } from '@/shared/types';
@@ -118,8 +118,6 @@ export function ScheduleForm({
   const [permissionMode, setPermissionMode] = useState(task?.permissionMode ?? '');
   // The target session, so the model and permission pickers can follow its provider.
   const [session, setSession] = useState<ScheduleTargetSession | null>(null);
-  // The model catalog of the provider it was read for; a text field stands in until it is known or when it could not be read.
-  const [modelCatalog, setModelCatalog] = useState<{ provider: LLMProvider; options: ProviderModelOption[] } | null>(null);
   // Tracks the last chosen provider and whether a provider switch still needs permission-mode validation once capabilities load.
   const previousProviderRef = useRef<LLMProvider | undefined>(undefined);
   const providerToValidateRef = useRef<LLMProvider | null>(null);
@@ -159,28 +157,12 @@ export function ScheduleForm({
     );
   }, [capabilities, provider, providerAllowedModes]);
 
-  useEffect(() => {
-    if (!provider) return;
-    let cancelled = false;
-    void Promise.resolve()
-      .then(() => api.providers.models(provider, projectPath))
-      .then(readApiJson<{ data?: { models?: { OPTIONS?: ProviderModelOption[] } } }>)
-      .then((body) => {
-        const options = body.data?.models?.OPTIONS;
-        if (!cancelled && options) setModelCatalog({ provider, options });
-      })
-      .catch(() => {
-        // The text field below still accepts any model id the server validates.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectPath, provider]);
+  const { catalog: modelCatalog } = useProviderModelCatalogEntry('providers', provider, projectPath);
 
   const permissionModes = PERMISSION_MODES.filter(
     (value) => !providerAllowedModes || providerAllowedModes.has(value) || value === task?.permissionMode || value === permissionMode,
   );
-  const rawModelOptions = modelCatalog && modelCatalog.provider === provider ? modelCatalog.options : null;
+  const rawModelOptions = modelCatalog?.OPTIONS ?? null;
   const isModelCliDefault = (value: string) => (
     isCliDefaultOption(rawModelOptions?.find((option) => option.value === value))
     || isCliDefaultSentinel(value)

@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
+import { resetProviderModelCatalogCacheForTests } from '@/shared/hooks/useProviderModelCatalog';
 import type { LLMProvider, Project, ProviderCapabilitiesMap, ProviderModelsDefinition } from '@/shared/types';
 import { resetUserPreferences, writeUserPreference } from '@/shared/userSettings';
 
@@ -61,6 +62,7 @@ const makeCapabilities = (
 beforeEach(() => {
   localStorage.clear();
   resetUserPreferences();
+  resetProviderModelCatalogCacheForTests();
   mockCapabilities = null;
   mockModels.mockReset();
   mockDeleteModel.mockReset();

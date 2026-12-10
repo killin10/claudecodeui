@@ -21,6 +21,11 @@ import {
   usesNativeAliasOnly,
   usesNativeOptions,
 } from '@/shared/hooks/useProviderCapabilities';
+import {
+  fetchSharedProviderModels,
+  invalidateProviderModelCatalog,
+  subscribeToProviderModelCatalogInvalidation,
+} from '@/shared/hooks/useProviderModelCatalog';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { getProviderModelStorageKey, isCliDefaultSentinel } from '@/shared/utils';
 
@@ -97,13 +102,6 @@ type UseChatProviderStateArgs = {
    * selects it, and cleared on New Session or navigating away.
    */
   currentSessionId?: string | null;
-};
-
-type ProviderModelsApiResponse = {
-  success?: boolean;
-  data?: {
-    models?: ProviderModelsDefinition;
-  };
 };
 
 type ProviderModelMutationApiResponse = {
@@ -231,6 +229,8 @@ export function useChatProviderState({
   const [providerModelsLoading, setProviderModelsLoading] = useState(true);
 
   const providerModelsRequestIdRef = useRef(0);
+  // Identifies this hook instance so self-emitted catalog invalidations do not trigger redundant refetches.
+  const catalogSubscriberIdRef = useRef<symbol>(Symbol('chat-provider-state'));
   const sessionSelectionLoadRequestIdRef = useRef(0);
   const sessionModelMutationIdRef = useRef(0);
   const sessionEffortMutationIdRef = useRef(0);
@@ -288,9 +288,7 @@ export function useChatProviderState({
       await Promise.all(
         ALL_PROVIDERS.map(async (p) => {
           try {
-            const response = await api.providers.models(p, workspacePath);
-            const body = (await response.json()) as ProviderModelsApiResponse;
-            const models = body.success ? body.data?.models : undefined;
+            const models = await fetchSharedProviderModels('providers', p, workspacePath);
             if (!models || providerModelsRequestIdRef.current !== requestId) {
               return;
             }
@@ -315,6 +313,34 @@ export function useChatProviderState({
     refreshProviderModelsRef.current = loadProviderModels;
     void loadProviderModels();
   }, [loadProviderModels]);
+
+  // Keep Chat's model catalog synchronized with external invalidations (e.g. post-login refresh or account switches).
+  useEffect(() => subscribeToProviderModelCatalogInvalidation((event) => {
+    if (event.source === catalogSubscriberIdRef.current) {
+      return;
+    }
+    if (event.reason === 'account-switch') {
+      setProviderModelCatalog({});
+      void refreshProviderModelsRef.current();
+      return;
+    }
+    if (event.provider) {
+      const targetProvider = event.provider;
+      const requestId = providerModelsRequestIdRef.current;
+      void fetchSharedProviderModels('providers', targetProvider, workspacePath)
+        .then((models) => {
+          if (!models || providerModelsRequestIdRef.current !== requestId) {
+            return;
+          }
+          setProviderModelCatalog((previous) => ({ ...previous, [targetProvider]: models }));
+        })
+        .catch((error) => {
+          console.error(`Error refreshing ${targetProvider} models:`, error);
+        });
+      return;
+    }
+    void refreshProviderModelsRef.current();
+  }), [workspacePath]);
 
   const getPermissionModesForProvider = useCallback((targetProvider: LLMProvider): PermissionMode[] => {
     const capabilityModes = providerCapabilities?.[targetProvider]?.permissionModes;
@@ -1192,6 +1218,7 @@ export function useChatProviderState({
     requestId: number,
   ) => {
     setSessionSelectionRevision((revision) => revision + 1);
+    invalidateProviderModelCatalog(targetProvider, { source: catalogSubscriberIdRef.current });
     if (providerModelsRequestIdRef.current !== requestId) {
       void refreshProviderModelsRef.current();
       return false;

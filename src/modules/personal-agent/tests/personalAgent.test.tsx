@@ -19,6 +19,10 @@ import {
 import { deriveAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
 import { useAssistantSession } from '@/modules/personal-agent/hooks/useAssistantSession';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
+import {
+  invalidateProviderModelCatalog,
+  resetProviderModelCatalogCacheForTests,
+} from '@/shared/hooks/useProviderModelCatalog';
 import type { ChatHostExtension } from '@/shared/types';
 import type { AgentTask, AgentTaskEvent } from '@shared/personal-agent';
 
@@ -115,6 +119,7 @@ vi.mock('react-i18next', () => ({
 
 describe('personal-agent UI', () => {
   beforeEach(() => {
+    resetProviderModelCatalogCacheForTests();
     personalAgentApi.workspace.mockReset();
     personalAgentApi.previewWorkspaceMove.mockReset();
     personalAgentApi.moveWorkspace.mockReset();
@@ -970,5 +975,35 @@ describe('personal-agent UI', () => {
 
     fireEvent.change(view.getByLabelText('model'), { target: { value: '' } });
     assert.equal(saveButton.disabled, true);
+  });
+
+  it('ExecutionSelect refreshes its model dropdown when invalidateProviderModelCatalog fires for its provider', async () => {
+    let version = 1;
+    personalAgentApi.models.mockImplementation(async () => Response.json({
+      DEFAULT: 'gpt-5.6-sol',
+      OPTIONS: version === 1
+        ? [{ value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' }]
+        : [
+          { value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
+          { value: 'custom/my-codex', label: 'My Custom Codex', isCustom: true },
+        ],
+    }));
+
+    const view = render(
+      <ExecutionSelect
+        value={{ provider: 'codex', model: '', effort: '', permissionMode: 'default' }}
+        change={() => {}}
+      />,
+    );
+
+    await view.findByRole('option', { name: 'GPT-5.6 Sol' });
+    assert.equal(view.queryByRole('option', { name: 'My Custom Codex' }), null);
+
+    version = 2;
+    act(() => {
+      invalidateProviderModelCatalog('codex');
+    });
+
+    await view.findByRole('option', { name: 'My Custom Codex' });
   });
 });

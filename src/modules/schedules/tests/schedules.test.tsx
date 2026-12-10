@@ -5,6 +5,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { api } from '@/shared/api';
 import * as providerCapabilities from '@/shared/hooks/useProviderCapabilities';
+import {
+  invalidateProviderModelCatalog,
+  resetProviderModelCatalogCacheForTests,
+} from '@/shared/hooks/useProviderModelCatalog';
 import type { Schedule, ScheduleRun } from '@/shared/types';
 import { ScheduleForm } from '@/modules/schedules/ScheduleForm';
 import { ScheduleHistory } from '@/modules/schedules/ScheduleHistory';
@@ -45,6 +49,7 @@ const openMenuItem = (name: string) => {
   fireEvent.click(screen.getByRole('menuitem', { name }));
 };
 beforeEach(() => {
+  resetProviderModelCatalogCacheForTests();
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -763,4 +768,40 @@ test('ScheduleForm filters CLI-default sentinels and presetFor options and norma
   fireEvent.submit(screen.getByRole('form'));
   await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
   expect(update.mock.calls[0][1]).toMatchObject({ model: null });
+});
+
+test('ScheduleForm refreshes model options immediately when invalidateProviderModelCatalog fires', async () => {
+  let includeCustom = false;
+  vi.spyOn(api.schedules, 'session').mockResolvedValue(
+    json({ sessionId: 'session', title: 'Target', provider: 'claude', projectPath: '/project' }),
+  );
+  vi.spyOn(api.providers, 'models').mockImplementation(async () =>
+    json({
+      success: true,
+      data: {
+        models: {
+          DEFAULT: 'claude-sonnet-4-6',
+          OPTIONS: includeCustom
+            ? [
+              { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
+              { value: 'custom/nightly-claude', label: 'Nightly Custom Claude', isCustom: true },
+            ]
+            : [{ value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' }],
+        },
+      },
+    }),
+  );
+
+  render(<ScheduleForm task={null} initialSessionId="session" onSaved={() => {}} onClose={() => {}} />);
+  await screen.findByText('Target');
+  fireEvent.click(screen.getByRole('button', { name: 'overrides' }));
+  await waitFor(() => expect(screen.getByRole('option', { name: 'Claude Sonnet 4.6' })).toBeTruthy());
+  expect(screen.queryByRole('option', { name: 'Nightly Custom Claude' })).toBeNull();
+
+  includeCustom = true;
+  act(() => {
+    invalidateProviderModelCatalog('claude');
+  });
+
+  await waitFor(() => expect(screen.getByRole('option', { name: 'Nightly Custom Claude' })).toBeTruthy());
 });

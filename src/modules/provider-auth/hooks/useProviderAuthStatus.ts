@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 import { api } from '@/shared/api';
+import { subscribeToAuthUserKey } from '@/shared/authToken';
 import { ALL_PROVIDERS } from '@/shared/constants';
 import type {
   LLMProvider,
@@ -59,91 +60,161 @@ const toProviderAuthStatus = (
   ...(payload.installedVersion !== undefined ? { installedVersion: payload.installedVersion } : {}),
 });
 
-type UseProviderAuthStatusOptions = {
-  initialLoading?: boolean;
+// Shared checked/loading provider statuses across all mounted hooks (Settings, Onboarding, ExecutionSelect).
+let sharedAuthStatuses: Partial<Record<LLMProvider, ProviderAuthStatus>> = {};
+// Per-provider sequence counter so a slower earlier auth probe (for example
+// `agy usage`) cannot overwrite a newer post-login auth check result from any caller.
+let providerRequestSeq: Partial<Record<LLMProvider, number>> = {};
+// Monotonic epoch incremented on account switches and test resets to discard in-flight probes from prior sessions.
+let storeEpoch = 0;
+// Subscribers notified whenever any provider auth status transitions.
+const subscribers = new Set<() => void>();
+// Cached snapshots for `useSyncExternalStore`, preserving `initialLoading` for unchecked providers.
+let snapshotWithInitialLoading: ProviderAuthStatusMap = createInitialProviderAuthStatusMap(true);
+let snapshotWithoutInitialLoading: ProviderAuthStatusMap = createInitialProviderAuthStatusMap(false);
+
+const rebuildSnapshots = (): void => {
+  const loadingTrueMap = createInitialProviderAuthStatusMap(true);
+  const loadingFalseMap = createInitialProviderAuthStatusMap(false);
+  for (const provider of ALL_PROVIDERS) {
+    const status = sharedAuthStatuses[provider];
+    if (status) {
+      loadingTrueMap[provider] = status;
+      loadingFalseMap[provider] = status;
+    }
+  }
+  snapshotWithInitialLoading = loadingTrueMap;
+  snapshotWithoutInitialLoading = loadingFalseMap;
 };
 
-export function useProviderAuthStatus(
-  { initialLoading = true }: UseProviderAuthStatusOptions = {},
-) {
-  const [providerAuthStatus, setProviderAuthStatus] = useState<ProviderAuthStatusMap>(() => (
-    createInitialProviderAuthStatusMap(initialLoading)
-  ));
-  // Per-provider sequence counter so a slower earlier auth probe (for example
-  // `agy usage`) cannot overwrite a newer post-login auth check result.
-  const requestSeqRef = useRef<Partial<Record<LLMProvider, number>>>({});
+const notifySubscribers = (): void => {
+  for (const subscriber of subscribers) {
+    subscriber();
+  }
+};
 
-  const setProviderLoading = useCallback((provider: LLMProvider) => {
-    setProviderAuthStatus((previous) => ({
+const resetSharedAuthStore = (): void => {
+  storeEpoch += 1;
+  sharedAuthStatuses = {};
+  providerRequestSeq = {};
+  rebuildSnapshots();
+  notifySubscribers();
+};
+
+subscribeToAuthUserKey(() => {
+  resetSharedAuthStore();
+});
+
+const subscribeToProviderAuthStatus = (listener: () => void): () => void => {
+  subscribers.add(listener);
+  return () => {
+    subscribers.delete(listener);
+  };
+};
+
+const getSnapshotWithInitialLoading = (): ProviderAuthStatusMap => snapshotWithInitialLoading;
+const getSnapshotWithoutInitialLoading = (): ProviderAuthStatusMap => snapshotWithoutInitialLoading;
+
+const setProviderLoading = (provider: LLMProvider): void => {
+  const previous = sharedAuthStatuses[provider] ?? snapshotWithoutInitialLoading[provider];
+  sharedAuthStatuses = {
+    ...sharedAuthStatuses,
+    [provider]: {
       ...previous,
-      [provider]: {
-        ...previous[provider],
-        loading: true,
-        error: null,
-      },
-    }));
-  }, []);
+      loading: true,
+      error: null,
+    },
+  };
+  rebuildSnapshots();
+  notifySubscribers();
+};
 
-  const setProviderStatus = useCallback((provider: LLMProvider, status: ProviderAuthStatus) => {
-    setProviderAuthStatus((previous) => ({
-      ...previous,
-      [provider]: status,
-    }));
-  }, []);
+const setProviderStatus = (provider: LLMProvider, status: ProviderAuthStatus): void => {
+  sharedAuthStatuses = {
+    ...sharedAuthStatuses,
+    [provider]: status,
+  };
+  rebuildSnapshots();
+  notifySubscribers();
+};
 
-  const checkProviderAuthStatus = useCallback(async (provider: LLMProvider): Promise<ProviderAuthStatus> => {
-    const requestSeq = (requestSeqRef.current[provider] ?? 0) + 1;
-    requestSeqRef.current[provider] = requestSeq;
-    setProviderLoading(provider);
+const checkProviderAuthStatus = async (provider: LLMProvider): Promise<ProviderAuthStatus> => {
+  const startEpoch = storeEpoch;
+  const requestSeq = (providerRequestSeq[provider] ?? 0) + 1;
+  providerRequestSeq[provider] = requestSeq;
+  setProviderLoading(provider);
 
-    const isLatest = () => requestSeqRef.current[provider] === requestSeq;
+  const isLatest = () => storeEpoch === startEpoch && providerRequestSeq[provider] === requestSeq;
 
-    try {
-      const response = await api.providers.authStatus(provider);
+  try {
+    const response = await api.providers.authStatus(provider);
 
-      if (!response.ok) {
-        const status: ProviderAuthStatus = {
-          authenticated: false,
-          email: null,
-          method: null,
-          loading: false,
-          error: FALLBACK_STATUS_ERROR,
-        };
-        if (isLatest()) {
-          setProviderStatus(provider, status);
-        }
-        return status;
-      }
-
-      const payload = (await response.json()) as ProviderAuthStatusApiResponse;
-      const status = toProviderAuthStatus(payload.data);
-      if (isLatest()) {
-        setProviderStatus(provider, status);
-      }
-      return status;
-    } catch (caughtError) {
-      console.error(`Error checking ${provider} auth status:`, caughtError);
+    if (!response.ok) {
       const status: ProviderAuthStatus = {
         authenticated: false,
         email: null,
         method: null,
         loading: false,
-        error: toErrorMessage(caughtError),
+        error: FALLBACK_STATUS_ERROR,
       };
       if (isLatest()) {
         setProviderStatus(provider, status);
       }
       return status;
     }
-  }, [setProviderLoading, setProviderStatus]);
 
-  const refreshProviderAuthStatuses = useCallback(async (providers: readonly LLMProvider[] = ALL_PROVIDERS) => {
-    await Promise.all(providers.map((provider) => checkProviderAuthStatus(provider)));
-  }, [checkProviderAuthStatus]);
+    const payload = (await response.json()) as ProviderAuthStatusApiResponse;
+    const status = toProviderAuthStatus(payload.data);
+    if (isLatest()) {
+      setProviderStatus(provider, status);
+    }
+    return status;
+  } catch (caughtError) {
+    console.error(`Error checking ${provider} auth status:`, caughtError);
+    const status: ProviderAuthStatus = {
+      authenticated: false,
+      email: null,
+      method: null,
+      loading: false,
+      error: toErrorMessage(caughtError),
+    };
+    if (isLatest()) {
+      setProviderStatus(provider, status);
+    }
+    return status;
+  }
+};
+
+const refreshProviderAuthStatuses = async (providers: readonly LLMProvider[] = ALL_PROVIDERS) => {
+  await Promise.all(providers.map((provider) => checkProviderAuthStatus(provider)));
+};
+
+type UseProviderAuthStatusOptions = {
+  initialLoading?: boolean;
+};
+
+/**
+ * Subscribes a component to the shared CLI provider auth-status store.
+ * Used by `Onboarding`, `useSettingsController`, and `ExecutionSelect` so login updates
+ * propagate immediately across every mounted surface.
+ */
+export function useProviderAuthStatus(
+  { initialLoading = true }: UseProviderAuthStatusOptions = {},
+) {
+  // Subscribes to the shared module store while preserving per-caller `initialLoading` for unchecked providers.
+  const providerAuthStatus = useSyncExternalStore(
+    subscribeToProviderAuthStatus,
+    initialLoading ? getSnapshotWithInitialLoading : getSnapshotWithoutInitialLoading,
+  );
 
   return {
     providerAuthStatus,
     checkProviderAuthStatus,
     refreshProviderAuthStatuses,
   };
+}
+
+/** Clears the shared provider auth status store and sequence guards for deterministic test isolation. */
+export function resetProviderAuthStatusStoreForTests(): void {
+  resetSharedAuthStore();
 }
