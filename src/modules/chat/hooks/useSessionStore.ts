@@ -12,7 +12,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { api } from '@/shared/api';
 import type { LLMProvider, NormalizedMessage } from '@/shared/types';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
-import { removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
+import { findServerEchoForLocalUser, removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
 import {
   hasReachedCachedTailTimeBoundary,
   mergeLatestServerPage,
@@ -37,6 +37,8 @@ export type SessionSlot = {
   /** @internal Cache-invalidation refs for computeMerged */
   _lastServerRef: NormalizedMessage[];
   _lastRealtimeRef: NormalizedMessage[];
+  /** @internal Server user message IDs already claimed by reconciled/replayed Pi steer rows. */
+  _claimedSteerServerIds: Set<string>;
   /**
    * @internal Serializes history reads for this session so an older-page
    * request calculates its offset after any latest-page refresh completes.
@@ -60,6 +62,7 @@ function createEmptySlot(): SessionSlot {
     merged: EMPTY,
     _lastServerRef: EMPTY,
     _lastRealtimeRef: EMPTY,
+    _claimedSteerServerIds: new Set<string>(),
     status: 'idle',
     fetchedAt: 0,
     total: 0,
@@ -167,6 +170,12 @@ function readSortTime(message: NormalizedMessage, replacementFloor: number): num
   return message.replacesAnchorId ? Math.max(time, replacementFloor) : time;
 }
 
+function isUnpersistedSlashCommand(message: NormalizedMessage): boolean {
+  return message.role === 'user'
+    && (message.id.startsWith('local_') || Boolean(message.steerMessageId))
+    && (message.content || '').trim().startsWith('/');
+}
+
 /**
  * Count how many user turns precede `message` in a chronologically merged view
  * of server + realtime rows. Used to match a realtime row to the correct turn
@@ -178,6 +187,22 @@ function getUserTurnOrdinalBefore(
   realtimeMessages: NormalizedMessage[],
 ): number {
   const messageTime = readMessageTime(message);
+  const serverIds = new Set(serverMessages.map((entry) => entry.id));
+  let latestServerUserTimeBeforeMessage: number | null = null;
+  for (const serverMessage of serverMessages) {
+    if (serverMessage.kind !== 'text' || serverMessage.role !== 'user') {
+      continue;
+    }
+    const serverTime = readMessageTime(serverMessage);
+    if (
+      serverTime !== null
+      && (messageTime === null || serverTime <= messageTime)
+      && (latestServerUserTimeBeforeMessage === null || serverTime > latestServerUserTimeBeforeMessage)
+    ) {
+      latestServerUserTimeBeforeMessage = serverTime;
+    }
+  }
+
   let userCount = 0;
 
   for (const candidate of [...serverMessages, ...realtimeMessages].sort(compareMessagesChronologically)) {
@@ -194,7 +219,24 @@ function getUserTurnOrdinalBefore(
       break;
     }
 
-    if (candidate.kind === 'text' && candidate.role === 'user' && !isOptimisticCompactCommand(candidate)) {
+    if (candidate.kind === 'text' && candidate.role === 'user') {
+      if (serverIds.has(candidate.id)) {
+        userCount++;
+        continue;
+      }
+      // Unpersisted slash commands (e.g. failed `/compact` or `handled` extension
+      // commands/steers) and stale unpersisted realtime user rows older than a newer
+      // persisted user turn must not shift turn ordinals in `serverMessages`.
+      if (isUnpersistedSlashCommand(candidate)) {
+        continue;
+      }
+      if (
+        candidateTime !== null
+        && latestServerUserTimeBeforeMessage !== null
+        && candidateTime < latestServerUserTimeBeforeMessage
+      ) {
+        continue;
+      }
       userCount++;
     }
   }
@@ -325,20 +367,29 @@ function pruneRealtimeSupersededByServer(
   previousServerMessages: NormalizedMessage[],
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
-  options: { allowCompactionPrune?: boolean } = {},
+  options: { allowCompactionPrune?: boolean; claimedSteerServerIds?: Set<string> } = {},
 ): NormalizedMessage[] {
   if (realtimeMessages.length === 0) {
     return realtimeMessages;
   }
 
-  const { allowCompactionPrune = true } = options;
+  const { allowCompactionPrune = true, claimedSteerServerIds } = options;
   const serverIds = new Set(serverMessages.map((message) => message.id));
   // A previously seen native row must not acknowledge a second send of the same text.
   const knownIds = new Set(previousServerMessages.map((message) => message.id));
   for (const message of realtimeMessages) {
     if (message.provider === 'opencode' && message.role === 'user') knownIds.add(message.id);
   }
-  const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages, knownIds);
+  const reconciledRealtimeMessages = removeOptimisticUserEchoes(
+    serverMessages,
+    realtimeMessages,
+    knownIds,
+    (serverId, message) => {
+      if (message.provider === 'pi' && message.steerMessageId) {
+        claimedSteerServerIds?.add(serverId);
+      }
+    },
+  );
   // Only retire live compaction rows and optimistic `/compact` bubbles once a
   // brand-new persisted compaction boundary arrives on a tail refresh (never on
   // `fetchMore` loading older historical pages).
@@ -587,6 +638,7 @@ async function refreshLatestSlotFromServer(
     previousServerMessages,
     slot.serverMessages,
     slot.realtimeMessages,
+    { claimedSteerServerIds: slot._claimedSteerServerIds },
   );
   recomputeMergedIfNeeded(slot);
 
@@ -668,6 +720,7 @@ export function useSessionStore() {
           previousServerMessages,
           slot.serverMessages,
           slot.realtimeMessages,
+          { claimedSteerServerIds: slot._claimedSteerServerIds },
         );
         recomputeMergedIfNeeded(slot);
         if (data.tokenUsage !== undefined) {
@@ -751,7 +804,7 @@ export function useSessionStore() {
             cachedMessages,
             olderMerge.messages,
             slot.realtimeMessages,
-            { allowCompactionPrune: false },
+            { allowCompactionPrune: false, claimedSteerServerIds: slot._claimedSteerServerIds },
           );
           slot.serverMessages = olderMerge.messages;
           slot.hasMore = data.hasMore;
@@ -835,6 +888,21 @@ export function useSessionStore() {
     let updated = [...slot.realtimeMessages];
     if (previous >= 0) updated[previous] = normalizedMessage;
     else {
+      if (normalizedMessage.provider === 'pi' && normalizedMessage.kind === 'text'
+        && normalizedMessage.role === 'user' && Boolean(normalizedMessage.steerMessageId)) {
+        // Mid-run reload / second-tab subscribe replays buffered steer echoes
+        // after `fetchFromServer` already loaded the persisted `pi:<entryId>` row.
+        // Drop the replayed echo if its persisted counterpart is already present.
+        const existingServerEcho = findServerEchoForLocalUser(
+          normalizedMessage,
+          slot.serverMessages,
+          slot._claimedSteerServerIds,
+        );
+        if (existingServerEcho) {
+          slot._claimedSteerServerIds.add(existingServerEcho.id);
+          return;
+        }
+      }
       if (normalizedMessage.provider === 'opencode' && normalizedMessage.kind === 'text'
         && normalizedMessage.role === 'user' && !normalizedMessage.id.startsWith('local_')
         && !slot.serverMessages.some((row) => row.id === normalizedMessage.id)) {

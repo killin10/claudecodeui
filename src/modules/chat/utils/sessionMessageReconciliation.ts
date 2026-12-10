@@ -37,7 +37,7 @@ function readMessageTime(message: NormalizedMessage): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
-function findServerEchoForLocalUser(
+export function findServerEchoForLocalUser(
   localMessage: NormalizedMessage,
   serverMessages: NormalizedMessage[],
   claimedServerIds: Set<string>,
@@ -102,6 +102,7 @@ export function removeOptimisticUserEchoes(
   serverMessages: NormalizedMessage[],
   realtimeMessages: NormalizedMessage[],
   knownIds: Iterable<string> = [],
+  onClaimedServerId?: (serverId: string, message: NormalizedMessage) => void,
 ): NormalizedMessage[] {
   const claimedServerIds = new Set(knownIds);
 
@@ -119,6 +120,7 @@ export function removeOptimisticUserEchoes(
     }
 
     claimedServerIds.add(serverEcho.id);
+    onClaimedServerId?.(serverEcho.id, message);
     return false;
   });
 }

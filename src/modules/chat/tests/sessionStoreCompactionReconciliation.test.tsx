@@ -507,4 +507,148 @@ describe('useSessionStore compaction live-to-history reconciliation', () => {
       ['u1', 'a1', 'pi:u2', 'pi:u3', 'pi:a3:thinking:0', 'pi:a3:text:1', 'pi:u4', 'pi:a4:thinking:0', 'pi:a4:text:1'],
     );
   });
+
+  it('drops replayed Pi steer echoes on mid-run reload when serverMessages already has the persisted steer row', async () => {
+    const historyAlreadyContainingSteer = [
+      ...BASE_HISTORY,
+      createRow({
+        id: 'pi:u2',
+        role: 'user',
+        content: 'Start migration',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }),
+      createRow({
+        id: 'pi:u3',
+        role: 'user',
+        content: 'Keep compat',
+        timestamp: '2026-01-01T00:00:06.050Z',
+      }),
+    ];
+    const { result } = await loadPiSessionStore(historyAlreadyContainingSteer);
+
+    // Subscribe replays buffered steer event + live thinking/text for the in-flight run.
+    act(() => {
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'steer-replay-uuid-1',
+        steerMessageId: 'steer-replay-uuid-1',
+        role: 'user',
+        content: 'Keep compat',
+        timestamp: '2026-01-01T00:00:06.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-thinking-replay',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Analyzing compat.',
+        timestamp: '2026-01-01T00:00:06.200Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-text-replay',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Compat verified.',
+        timestamp: '2026-01-01T00:00:06.300Z',
+      }));
+    });
+
+    // No duplicate steer bubble even while turn is still running.
+    assert.deepEqual(
+      result.current.getMessages('pi-session-1').map((message) => message.id),
+      ['u1', 'a1', 'pi:u2', 'pi:u3', 'live-thinking-replay', 'live-text-replay'],
+    );
+
+    mockServerHistory([
+      ...historyAlreadyContainingSteer,
+      createRow({
+        id: 'pi:a3:thinking:0',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Analyzing compat.',
+        timestamp: '2026-01-01T00:00:07.000Z',
+      }),
+      createRow({
+        id: 'pi:a3:text:1',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Compat verified.',
+        timestamp: '2026-01-01T00:00:07.000Z',
+      }),
+    ]);
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    assert.deepEqual(
+      result.current.getMessages('pi-session-1').map((message) => message.id),
+      ['u1', 'a1', 'pi:u2', 'pi:u3', 'pi:a3:thinking:0', 'pi:a3:text:1'],
+    );
+  });
+
+  it('does not let unpersisted handled slash steers or handled prompts shift turn ordinals for thinking/text pruning', async () => {
+    const { result } = await loadPiSessionStore();
+
+    act(() => {
+      // Turn 2 starts and receives a `handled` slash steer that never writes a `role: 'user'` row to JSONL.
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'local_turn2_prompt',
+        role: 'user',
+        content: 'Check deployment',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'steer-handled-uuid',
+        steerMessageId: 'steer-handled-uuid',
+        role: 'user',
+        content: '/custom-ext-cmd',
+        timestamp: '2026-01-01T00:00:05.100Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-thinking-turn2',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Inspecting deployment logs.',
+        timestamp: '2026-01-01T00:00:05.200Z',
+      }));
+      result.current.appendRealtime('pi-session-1', createRow({
+        id: 'live-text-turn2',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Deployment is healthy.',
+        timestamp: '2026-01-01T00:00:05.300Z',
+      }));
+    });
+
+    mockServerHistory([
+      ...BASE_HISTORY,
+      createRow({
+        id: 'pi:u2',
+        role: 'user',
+        content: 'Check deployment',
+        timestamp: '2026-01-01T00:00:05.000Z',
+      }),
+      createRow({
+        id: 'pi:a2:thinking:0',
+        kind: 'thinking',
+        role: 'assistant',
+        content: 'Inspecting deployment logs.',
+        timestamp: '2026-01-01T00:00:06.000Z',
+      }),
+      createRow({
+        id: 'pi:a2:text:1',
+        kind: 'text',
+        role: 'assistant',
+        content: 'Deployment is healthy.',
+        timestamp: '2026-01-01T00:00:06.000Z',
+      }),
+    ]);
+
+    await act(async () => {
+      await result.current.refreshLatestFromServer('pi-session-1');
+    });
+
+    const merged = result.current.getMessages('pi-session-1');
+    assert.equal(merged.filter((m) => m.kind === 'thinking').length, 1);
+    assert.equal(merged.filter((m) => m.content === 'Deployment is healthy.').length, 1);
+  });
 });

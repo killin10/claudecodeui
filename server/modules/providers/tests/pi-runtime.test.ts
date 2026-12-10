@@ -39,7 +39,7 @@ import cloudCliExtension from '../list/pi/pi-extension.js';
 import { askPiSideQuestion, piFork, resolvePiEditAnchor, rewindPiSession } from '../list/pi/pi-fork.provider.js';
 import { PiMcpProvider } from '../list/pi/pi-mcp.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL, piModels } from '../list/pi/pi-models.provider.js';
-import { buildPiPermissionRule, isHighRiskPiBashCommand, piApprovalStore } from '../list/pi/pi-permissions.js';
+import { buildPiPermissionRule, isHighRiskPiBashCommand, isPiToolCallApproved, piApprovalStore } from '../list/pi/pi-permissions.js';
 import { buildPiRpcArgs, parsePiCompactCommand, piRuntime } from '../list/pi/pi-runtime.js';
 import {
   appendPiSessionName,
@@ -2360,7 +2360,7 @@ test('Pi extension omits exit_plan_mode wording in assistant/unattended plan mod
         registerTool: () => {},
         registerCommand: () => {},
         on: (name, cb) => {
-          if (name === 'tool_call') toolCallHandler = cb as typeof toolCallHandler;
+          if (name === 'tool_call') toolCallHandler = cb as unknown as typeof toolCallHandler;
         },
       });
     } finally {
@@ -2377,4 +2377,77 @@ test('Pi extension omits exit_plan_mode wording in assistant/unattended plan mod
   const interactiveBlock = await runPlanBlock({ ready: 'r2', mode: 'plan', isAssistant: false, unattended: false, tools: [] });
   assert.equal(interactiveBlock?.block, true);
   assert.equal(interactiveBlock?.reason?.includes('exit_plan_mode'), true);
+});
+
+test('Pi saved Bash permission rules match subcommand wildcards, exact commands, and bare commands safely in both store and extension', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-bash-rules-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const rules = new Set([
+    'Bash(npm test:*)',
+    'Bash(git status)',
+    'Bash(git:*)',
+    'Bash(pnpm lint *)',
+  ]);
+
+  // 1. Server-side matcher (`isPiToolCallApproved`)
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'npm test' }), true);
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'npm test --watch' }), true);
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'npm   test  --run' }), true);
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'npm install' }), false);
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'npm test && rm -rf /' }), false);
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'git status' }), true);
+  assert.equal(isPiToolCallApproved(new Set(['Bash(git status)']), 'bash', { command: 'git status --short' }), false);
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'git' }), true);
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'git diff HEAD' }), true);
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'github' }), false);
+  assert.equal(isPiToolCallApproved(rules, 'bash', { command: 'pnpm lint --fix' }), true);
+
+  // 2. Extension-side matcher (`cloudCliExtension` in default mode)
+  const scopePath = path.join(root, 'scope.json');
+  await writeFile(scopePath, JSON.stringify({
+    ready: 'r-rules',
+    mode: 'default',
+    isAssistant: false,
+    tools: [],
+    approvedRules: [...rules],
+  }), 'utf8');
+  const prevTurnFile = process.env.CLOUDCLI_PI_TURN_FILE;
+  process.env.CLOUDCLI_PI_TURN_FILE = scopePath;
+  let toolCallHandler: ((event: { toolName: string; input: unknown }, ctx: { ui: { input: () => Promise<string> } }) => Promise<unknown>) | undefined;
+  try {
+    cloudCliExtension({
+      registerMcpServer: () => {},
+      getActiveTools: () => [],
+      registerTool: () => {},
+      registerCommand: () => {},
+      on: (name, cb) => {
+        if (name === 'tool_call') toolCallHandler = cb as unknown as typeof toolCallHandler;
+      },
+    });
+  } finally {
+    if (prevTurnFile === undefined) delete process.env.CLOUDCLI_PI_TURN_FILE;
+    else process.env.CLOUDCLI_PI_TURN_FILE = prevTurnFile;
+  }
+
+  let promptCount = 0;
+  const denyUi = {
+    ui: {
+      input: async () => {
+        promptCount++;
+        return JSON.stringify({ allow: false });
+      },
+    },
+  };
+
+  assert.equal(await toolCallHandler?.({ toolName: 'bash', input: { command: 'npm test --watch' } }, denyUi), undefined);
+  assert.equal(await toolCallHandler?.({ toolName: 'bash', input: { command: 'npm test' } }, denyUi), undefined);
+  assert.equal(await toolCallHandler?.({ toolName: 'bash', input: { command: 'git' } }, denyUi), undefined);
+  assert.equal(await toolCallHandler?.({ toolName: 'bash', input: { command: 'git status' } }, denyUi), undefined);
+  assert.equal(promptCount, 0);
+
+  // Compound command still prompts even though `npm test` prefix matches.
+  const compoundResult = await toolCallHandler?.({ toolName: 'bash', input: { command: 'npm test && echo pwned' } }, denyUi) as { block?: boolean };
+  assert.equal(compoundResult?.block, true);
+  assert.equal(promptCount, 1);
 });

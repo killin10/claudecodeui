@@ -70,13 +70,49 @@ export function buildPiPermissionRule(toolName: string, rawInput: unknown): { ru
   return { rule: toolName };
 }
 
+function normalizeCommandSpaces(command: string): string {
+  return command.trim().replace(/\s+/g, ' ');
+}
+
+function matchesBashRule(rule: string, rawCommand: string): boolean {
+  const trimmedRule = rule.trim();
+  if (trimmedRule === 'Bash' || trimmedRule === 'Bash(*)' || trimmedRule === 'Bash(:*)') {
+    return true;
+  }
+  if (!trimmedRule.startsWith('Bash(') || !trimmedRule.endsWith(')')) {
+    return false;
+  }
+  const inner = trimmedRule.slice('Bash('.length, -1).trim();
+  if (!inner) return false;
+  const trimmedCommand = rawCommand.trim();
+  if (!trimmedCommand) return false;
+  const normalizedCommand = normalizeCommandSpaces(trimmedCommand);
+
+  if (inner.endsWith(':*') || inner.endsWith(' *')) {
+    // Prefix wildcards must never match compound/piped/subshell commands.
+    if (SHELL_COMPOUND_PATTERN.test(trimmedCommand)) return false;
+    const prefix = normalizeCommandSpaces(inner.slice(0, -2));
+    if (!prefix) return true;
+    return normalizedCommand === prefix || normalizedCommand.startsWith(`${prefix} `);
+  }
+
+  return trimmedCommand === inner || normalizedCommand === normalizeCommandSpaces(inner);
+}
+
 /** Reports whether a Pi tool call matches any rule in `approvedRules`. Used by `list/pi/pi-turn.ts`. */
 export function isPiToolCallApproved(approvedRules: ReadonlySet<string>, toolName: string, rawInput: unknown): boolean {
   if (approvedRules.size === 0) return false;
+  const isShellTool = toolName === 'bash' || toolName === 'Bash' || toolName === 'powershell';
+  if (isShellTool) {
+    const input = asRecord(rawInput);
+    const command = typeof input.command === 'string' ? input.command : '';
+    for (const rule of approvedRules) {
+      if (matchesBashRule(rule, command)) return true;
+    }
+    return false;
+  }
   const { rule } = buildPiPermissionRule(toolName, rawInput);
-  if (approvedRules.has(rule)) return true;
-  if ((toolName === 'bash' || toolName === 'Bash' || toolName === 'powershell') && approvedRules.has('Bash')) return true;
-  return false;
+  return approvedRules.has(rule);
 }
 
 function getApprovalsFilePath(): string {

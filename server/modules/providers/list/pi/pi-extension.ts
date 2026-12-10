@@ -66,6 +66,49 @@ function isHighRiskBash(input: unknown): boolean {
   return typeof command === 'string' && HIGH_RISK_BASH_PATTERNS.some((pattern) => pattern.test(command));
 }
 
+function normalizeCommandSpaces(command: string): string {
+  return command.trim().replace(/\s+/g, ' ');
+}
+
+function matchesBashRule(rule: string, rawCommand: string): boolean {
+  const trimmedRule = rule.trim();
+  if (trimmedRule === 'Bash' || trimmedRule === 'Bash(*)' || trimmedRule === 'Bash(:*)') {
+    return true;
+  }
+  if (!trimmedRule.startsWith('Bash(') || !trimmedRule.endsWith(')')) {
+    return false;
+  }
+  const inner = trimmedRule.slice('Bash('.length, -1).trim();
+  if (!inner) return false;
+  const trimmedCommand = rawCommand.trim();
+  if (!trimmedCommand) return false;
+  const normalizedCommand = normalizeCommandSpaces(trimmedCommand);
+
+  if (inner.endsWith(':*') || inner.endsWith(' *')) {
+    if (SHELL_COMPOUND_PATTERN.test(trimmedCommand)) return false;
+    const prefix = normalizeCommandSpaces(inner.slice(0, -2));
+    if (!prefix) return true;
+    return normalizedCommand === prefix || normalizedCommand.startsWith(`${prefix} `);
+  }
+
+  return trimmedCommand === inner || normalizedCommand === normalizeCommandSpaces(inner);
+}
+
+function isRuleApproved(approvedRules: Set<string>, toolName: string, input: unknown): boolean {
+  if (approvedRules.size === 0) return false;
+  if (toolName === 'bash' || toolName === 'powershell') {
+    const record = input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {};
+    const command = typeof record.command === 'string' ? record.command : '';
+    for (const rule of approvedRules) {
+      if (matchesBashRule(rule, command)) return true;
+    }
+    return false;
+  }
+  return approvedRules.has(buildRuleKey(toolName, input));
+}
+
 function buildRuleKey(toolName: string, input: unknown): string {
   const record = input && typeof input === 'object' && !Array.isArray(input)
     ? (input as Record<string, unknown>)
@@ -262,8 +305,7 @@ export default function cloudCliExtension(pi: ExtensionHost) {
     }
     if (currentMode === 'bypassPermissions') return;
     const isShellTool = event.toolName === 'bash' || event.toolName === 'powershell';
-    const rule = buildRuleKey(event.toolName, event.input);
-    if (approvedRules.has(rule) || (isShellTool && approvedRules.has('Bash'))) return;
+    if (isRuleApproved(approvedRules, event.toolName, event.input)) return;
     if (currentMode === 'acceptEdits' && fileEditTools.has(event.toolName)) return;
     if (currentMode === 'auto') {
       if (fileEditTools.has(event.toolName)) return;
