@@ -7,6 +7,7 @@ import test from 'node:test';
 import { antigravityProvider } from '@/modules/providers/list/antigravity/antigravity.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
+import { createProviderRuntimeService } from '@/modules/providers/services/provider-runtime.service.js';
 
 test('OpenCode availability uses native project models independently of credential heuristics', async (t) => {
   const provider = providerRegistry.resolveProvider('opencode');
@@ -50,6 +51,24 @@ test('isProviderInstalled uses checkInstalled directly without triggering auth.g
 
   assert.equal(await providerAuthService.isProviderInstalled('antigravity'), false);
   assert.equal(checkInstalledSpy.mock.callCount(), 1);
+  assert.equal(getStatusSpy.mock.callCount(), 0);
+
+  // ProviderRuntimeContext.isProviderInstalled also uses checkInstalled directly.
+  let runtimeInstalled: boolean | undefined;
+  const runtimeService = createProviderRuntimeService({
+    resolveProvider: () => ({
+      ...provider,
+      runtime: {
+        ...provider.runtime,
+        async run(_command, _options, _writer, context) {
+          runtimeInstalled = await context.isProviderInstalled();
+        },
+      },
+    }),
+  });
+  await runtimeService.run('antigravity', 'hello', {}, { send: () => {} });
+  assert.equal(runtimeInstalled, false);
+  assert.equal(checkInstalledSpy.mock.callCount(), 2);
   assert.equal(getStatusSpy.mock.callCount(), 0);
 });
 

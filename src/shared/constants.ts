@@ -100,6 +100,12 @@ export const CLI_DEFAULT_SENTINEL_LABELS: Readonly<Record<string, string>> = {
  */
 export const CLI_DEFAULT_SENTINELS: ReadonlySet<string> = new Set(Object.keys(CLI_DEFAULT_SENTINEL_LABELS));
 
+/**
+ * Slash commands unavailable when Pi runs inside the Personal Agent host
+ * (RPC compaction is disabled there). Shared by the chat composer and quick-settings Commands tab.
+ */
+export const PI_ASSISTANT_EXCLUDED_COMMANDS: readonly string[] = ['/compact'];
+
 // ---------------------------
 
 //----------------- FILE UPLOAD LIMITS ------------

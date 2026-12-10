@@ -66,6 +66,9 @@ export function createProviderRuntimeService(
     normalizeMessage: (raw, sessionId) => provider.sessions.normalizeMessage(raw, sessionId),
     async isProviderInstalled() {
       try {
+        if (typeof provider.auth.checkInstalled === 'function') {
+          return (await provider.auth.checkInstalled()).installed;
+        }
         return (await provider.auth.getStatus()).installed;
       } catch {
         // Preserve the runtime's original error when installation probing fails.

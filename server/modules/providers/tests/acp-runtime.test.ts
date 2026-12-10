@@ -793,17 +793,28 @@ test('ACP emits desktop notifications for interactive permissions, completion, a
   assert.deepEqual(payloads.map((p) => p.data.code), ['permission.required', 'run.stopped']);
   assert.match(payloads[1].body, /aborted$/);
 
-  // 4. Unexpected peer exit emits run.failed.
+  // 4. Unexpected peer exit emits run.failed and a racing abort during teardown does not emit run.stopped (aborted).
   payloads.length = 0;
   const f3 = fixture(t, 'exit');
   let native3: string | null = null;
+  let racingAbort: Promise<boolean> | undefined;
   await assert.rejects(
     f3.runtime.run(
       'Test failure',
       { projectPath: f3.cwd, sessionId: 'acp-notify-fail' },
-      { userId: ownerId, setSessionId: (id: string) => { native3 = id; }, send: () => {} },
+      {
+        userId: ownerId,
+        setSessionId: (id: string) => { native3 = id; },
+        send: (frame: unknown) => {
+          if ((frame as NormalizedMessage).kind === 'error') {
+            racingAbort = f3.runtime.abort('acp-notify-fail');
+          }
+        },
+      },
       { resolveProviderSessionId: () => native3 },
     ),
   );
+  await racingAbort;
   assert.ok(payloads.some((p) => p.data.code === 'run.failed'));
+  assert.equal(payloads.filter((p) => p.data.code === 'run.stopped').length, 0);
 });

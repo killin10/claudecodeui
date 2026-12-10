@@ -190,9 +190,10 @@ function hasPiEnvApiKey(env: NodeJS.ProcessEnv): boolean {
 }
 
 async function verifyPiOauthCredential(provider: string, authFilePath: string): Promise<boolean | null> {
+  let cacheKey: string | null = null;
   try {
     const info = await stat(authFilePath);
-    const cacheKey = `${authFilePath}:${info.size}:${info.mtimeMs}`;
+    cacheKey = `${authFilePath}:${info.size}:${info.mtimeMs}`;
     const cached = cachedOauthChecks.get(provider);
     if (cached && cached.key === cacheKey && cached.expiresAt > Date.now()) {
       return cached.ready;
@@ -215,6 +216,13 @@ async function verifyPiOauthCredential(provider: string, authFilePath: string): 
       try {
         const parsed = JSON.parse(stdout) as { status?: unknown };
         if (parsed.status === 'not_ready' || parsed.status === 'invalid') {
+          if (cacheKey) {
+            cachedOauthChecks.set(provider, {
+              key: cacheKey,
+              expiresAt: Date.now() + AUTH_CHECK_CACHE_TTL_MS,
+              ready: false,
+            });
+          }
           return false;
         }
       } catch {

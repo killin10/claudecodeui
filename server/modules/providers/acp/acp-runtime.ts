@@ -215,7 +215,7 @@ export class AcpRuntime implements IProviderRuntime {
     this.starting.set(sessionId, startGate);
     let turn: ActiveTurn | undefined;
     let exitCode = 0;
-    let reportedStop = false;
+    let reportedOutcome = false;
     try {
       validateChatOptions(command, options, writer);
       turn = await this.start(
@@ -234,7 +234,7 @@ export class AcpRuntime implements IProviderRuntime {
       await this.prompt(turn, sessionId, options, transcript, writer, context);
       if (turn.cancelled) return;
       transcript.flush();
-      reportedStop = true;
+      reportedOutcome = true;
       notifyBestEffort(() => {
         reportRunStopped({
           userId: writer.userId ?? null,
@@ -250,6 +250,7 @@ export class AcpRuntime implements IProviderRuntime {
       transcript.flush();
       const content = errorMessage(error);
       writer.send(createNormalizedMessage({ ...base, kind: 'error', content }));
+      reportedOutcome = true;
       notifyBestEffort(() => {
         reportRunFailed({
           userId: writer.userId ?? null,
@@ -269,19 +270,17 @@ export class AcpRuntime implements IProviderRuntime {
         liveAcpClients.delete(turn.client);
         this.active.delete(sessionId);
       }
-      const aborted = startGate.cancelled || Boolean(turn?.cancelled);
+      const aborted = !reportedOutcome && (startGate.cancelled || Boolean(turn?.cancelled));
       if (aborted) {
-        if (!reportedStop) {
-          notifyBestEffort(() => {
-            reportRunStopped({
-              userId: writer.userId ?? null,
-              provider: this.provider,
-              sessionId,
-              sessionName: options.sessionSummary,
-              stopReason: 'aborted',
-            });
+        notifyBestEffort(() => {
+          reportRunStopped({
+            userId: writer.userId ?? null,
+            provider: this.provider,
+            sessionId,
+            sessionName: options.sessionSummary,
+            stopReason: 'aborted',
           });
-        }
+        });
       } else {
         // A client can start the next turn as soon as it sees complete.
         writer.send(createCompleteMessage({ ...base, exitCode }));
@@ -406,7 +405,7 @@ export class AcpRuntime implements IProviderRuntime {
     turn.approvals.cancel();
     try {
       if (turn.nativeId) {
-        await turn.client.cancel(turn.nativeId);
+        await turn.client.cancel(turn.nativeId).catch(() => undefined);
         // Give a cooperative peer time to stop its tools before disposing of the transport.
         await Promise.race([turn.prompt?.catch(() => undefined), delay(2_000, undefined, { ref: false })]);
       }

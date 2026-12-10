@@ -2721,7 +2721,7 @@ fi
 if [ "$1" = "auth" ] && [ "$2" = "check" ]; then
   echo "$4" >> "${callsFile}"
   echo '{"status":"not_ready"}'
-  exit 0
+  exit 1
 fi
 exit 0
 `,

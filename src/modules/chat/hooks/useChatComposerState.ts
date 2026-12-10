@@ -17,6 +17,7 @@ import { api, ApiRequestError } from '@/shared/api';
 import {
   MAX_CHAT_ATTACHMENT_COUNT,
   MAX_CHAT_ATTACHMENT_SIZE_BYTES,
+  PI_ASSISTANT_EXCLUDED_COMMANDS,
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
 } from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
@@ -249,9 +250,6 @@ function isSoftKeyboardEnvironment(): boolean {
   }
   return window.matchMedia('(pointer: coarse)').matches;
 }
-
-/** Slash commands unavailable when Pi runs inside the Personal Agent host (RPC compaction is disabled there). */
-const PI_ASSISTANT_EXCLUDED_COMMANDS = ['/compact'] as const;
 
 /** The composer's input state machine — text, drafts, sending, queueing and the keyboard handling around them; used by ChatInterface. */
 export function useChatComposerState({

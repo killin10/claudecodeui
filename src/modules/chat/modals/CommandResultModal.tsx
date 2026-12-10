@@ -393,6 +393,8 @@ function ModelsContent({
               const isCurrent = option.value === currentModel;
               const isPendingSelection = option.value === pendingSessionModel;
               const isChanging = option.value === changingModel;
+              const displayLabel = option.label || getCliDefaultModelLabel(option.value) || option.value;
+              const ariaModel = isCliDefaultSentinel(option.value) ? displayLabel : option.value;
               return (
                 <button
                   key={option.value}
@@ -400,8 +402,8 @@ function ModelsContent({
                   onClick={() => handleSelectModel(option.value)}
                   disabled={Boolean(changingModel)}
                   aria-label={t('chat:misc.commandModal.selectModelAria', {
-                    model: option.value,
-                    defaultValue: `Select model ${option.value}`,
+                    model: ariaModel,
+                    defaultValue: `Select model ${ariaModel}`,
                   })}
                   className={`settings-content-enter group flex min-h-16 flex-col rounded-2xl border p-3 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 ${
                     isCurrent
@@ -414,7 +416,7 @@ function ModelsContent({
                 >
                   <span className="flex items-center justify-between gap-2">
                     <span className="break-words text-sm font-semibold text-foreground">
-                      {option.label || getCliDefaultModelLabel(option.value) || option.value}
+                      {displayLabel}
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
                       {option.isCustom && (

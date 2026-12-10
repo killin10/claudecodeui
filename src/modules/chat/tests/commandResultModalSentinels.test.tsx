@@ -105,5 +105,7 @@ describe('CommandResultModal CLI-default sentinel handling', () => {
     );
     expect(screen.getAllByText('Antigravity CLI default').length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText('acp-default')).toBeNull();
+    const modelButton = screen.getByRole('button', { name: 'Select model Antigravity CLI default' });
+    expect(modelButton.getAttribute('aria-label')).not.toContain('acp-default');
   });
 });
