@@ -1,6 +1,7 @@
 import { relocateCodexAssistantThread } from '@/modules/providers/list/codex/codex-assistant.provider.js';
 import { relocateOpenCodeAssistantThread } from '@/modules/providers/list/opencode/assistant-host.provider.js';
 import { relocatePiAssistantThread } from '@/modules/providers/list/pi/pi-assistant.provider.js';
+import { piHistoryExists } from '@/modules/providers/list/pi/pi-environment.js';
 import { maintainOpenCodeBackgroundHost } from '@/modules/providers/list/opencode/opencode-server.provider.js';
 import {
   cancelAssistantAutomations,
@@ -14,6 +15,7 @@ export function isProviderNativeHistoryAvailable(
 ): boolean {
   if (!providerSessionId) return true;
   if (provider === 'opencode') return openCodeHistoryExists(providerSessionId);
+  if (provider === 'pi') return piHistoryExists(providerSessionId);
   return true;
 }
 

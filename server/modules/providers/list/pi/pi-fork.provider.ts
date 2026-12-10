@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { assistantSession, sessionsDb } from '@/modules/database/index.js';
 import type { IProviderFork } from '@/shared/interfaces.js';
 import type { AnyRecord, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import { AppError, errorMessage, SIDE_CONVERSATION_BOUNDARY_PROMPT } from '@/shared/utils.js';
@@ -33,7 +33,11 @@ export const piFork: IProviderFork = {
 
   async forkSession({ sessionId, providerSessionId, jsonlPath, projectPath, upToAnchorId }) {
     const sourceFile = await resolvePiSessionFile(sessionId, providerSessionId, jsonlPath, projectPath);
-    const targetDir = await resolvePiBranchTargetDir(projectPath, `fork:${randomUUID()}`);
+    const isAssistant = assistantSession(sessionId);
+    const targetDir = await resolvePiBranchTargetDir(projectPath, `fork:${randomUUID()}`, {
+      isAssistant,
+      appSessionId: isAssistant ? `fork:${randomUUID()}` : undefined,
+    });
     return createPiBranchedSessionFile({
       sourceFile,
       targetDir,
@@ -117,7 +121,11 @@ export async function rewindPiSession(sessionId: string, keepThroughId: string |
   }
 
   const sourceFile = await resolvePiSessionFile(sessionId, supersededId, session.jsonl_path, session.project_path);
-  const targetDir = await resolvePiBranchTargetDir(session.project_path, `rewind:${randomUUID()}`);
+  const isAssistant = assistantSession(sessionId);
+  const targetDir = await resolvePiBranchTargetDir(session.project_path, `rewind:${randomUUID()}`, {
+    isAssistant,
+    appSessionId: sessionId,
+  });
   const branched = await createPiBranchedSessionFile({
     sourceFile,
     targetDir,

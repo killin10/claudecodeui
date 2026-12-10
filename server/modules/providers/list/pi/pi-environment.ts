@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -387,16 +387,50 @@ export async function piSessionArgs(
 }
 
 /** Resolves or creates the target directory for a forked/rewound Pi JSONL file. Used by `list/pi/pi-fork.provider.ts`. */
-export async function resolvePiBranchTargetDir(projectPath?: string | null, fallbackKey?: string): Promise<string> {
-  if (projectPath && path.isAbsolute(projectPath)) {
+export async function resolvePiBranchTargetDir(
+  projectPath?: string | null,
+  fallbackKey?: string,
+  options: { isAssistant?: boolean; appSessionId?: string } = {},
+): Promise<string> {
+  if (!options.isAssistant && projectPath && path.isAbsolute(projectPath)) {
     const nativeDir = getPiNativeSessionDir(projectPath);
     await mkdir(nativeDir, { recursive: true, mode: 0o700 });
     return nativeDir;
   }
-  const hash = createHash('sha256').update(fallbackKey || 'branch').digest('hex');
+  const bucketKey = (options.isAssistant && options.appSessionId) ? options.appSessionId : (fallbackKey || 'branch');
+  const hash = createHash('sha256').update(bucketKey).digest('hex');
   const targetDir = path.join(getPiManagedSessionsRootDir(), hash);
   await mkdir(targetDir, { recursive: true, mode: 0o700 });
   return targetDir;
+}
+
+/**
+ * Synchronously checks whether a Pi native session JSONL file still exists in either
+ * CloudCLI's private assistant buckets or Pi's native session directory.
+ * Used by `assistant-directory.service.ts`.
+ */
+export function piHistoryExists(providerSessionId: string): boolean {
+  const normalizedId = providerSessionId.trim();
+  if (!normalizedId || /[/\\]/.test(normalizedId) || normalizedId.includes('..')) {
+    return false;
+  }
+  const suffix = `_${normalizedId}.jsonl`;
+  for (const root of [getPiManagedSessionsRootDir(), getPiNativeSessionsRootDir()]) {
+    if (!existsSync(root)) continue;
+    try {
+      const buckets = readdirSync(root, { withFileTypes: true });
+      for (const bucket of buckets) {
+        if (!bucket.isDirectory()) continue;
+        const files = readdirSync(path.join(root, bucket.name));
+        if (files.some((file) => file.endsWith(suffix))) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore transient filesystem errors and continue checking remaining roots.
+    }
+  }
+  return false;
 }
 
 /** Locates a Pi session JSONL file across native `~/.pi/agent/sessions` and CloudCLI's private buckets by native id. Used by `list/pi/*`. */

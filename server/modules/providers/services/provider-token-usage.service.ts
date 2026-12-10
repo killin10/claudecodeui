@@ -46,6 +46,7 @@ type ProviderTokenUsageServiceDependencies = {
 type TokenUsageResult = {
   used: number;
   total?: number;
+  cost?: number;
   inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;
@@ -483,11 +484,13 @@ export function createProviderTokenUsageService(
               return {
                 used: 0,
                 ...(total ? { total } : {}),
+                ...(parsed.cost !== undefined ? { cost: parsed.cost } : {}),
               };
             }
             return {
               used: parsed.used,
               ...(total ? { total } : {}),
+              ...(parsed.cost !== undefined ? { cost: parsed.cost } : {}),
               inputTokens: parsed.inputTokens,
               outputTokens: parsed.outputTokens,
               cacheReadTokens: parsed.cacheReadTokens,

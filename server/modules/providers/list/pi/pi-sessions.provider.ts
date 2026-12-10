@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
+import { assistantSession, sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
 import type { AnyRecord, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
 import { createCompactionMessage, createNormalizedMessage, sliceTailPage } from '@/shared/utils.js';
@@ -19,6 +19,25 @@ import { buildPiToolResult, normalizePiToolStart } from './pi-tools.adapter.js';
 
 function asRecord(value: unknown): AnyRecord {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as AnyRecord) : {};
+}
+
+const LEGACY_ASSISTANT_CONTEXT_PREFIX = 'CloudCLI run context (data):\n';
+
+function stripLegacyAssistantContextPrefix(text: string): string {
+  if (!text.startsWith(LEGACY_ASSISTANT_CONTEXT_PREFIX)) return text;
+  const afterPrefix = text.slice(LEGACY_ASSISTANT_CONTEXT_PREFIX.length);
+  const separatorIndex = afterPrefix.indexOf('\n\n');
+  if (separatorIndex <= 0) return text;
+  const jsonCandidate = afterPrefix.slice(0, separatorIndex);
+  try {
+    const parsed = JSON.parse(jsonCandidate) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return afterPrefix.slice(separatorIndex + 2);
+    }
+  } catch {
+    // Keep untouched when the prefix is not followed by a valid JSON object.
+  }
+  return text;
 }
 
 function stripSanitizedPromptWrapper(text: string): string {
@@ -79,6 +98,7 @@ function formatModelName(message: AnyRecord, currentModel: string | undefined): 
 export function projectPiBranchToMessages(
   sessionId: string,
   branch: PiSessionEntry[],
+  options: { isAssistant?: boolean } = {},
 ): NormalizedMessage[] {
   const messages: NormalizedMessage[] = [];
   const toolMessageByCallId = new Map<string, { message: NormalizedMessage; normalizedName: string }>();
@@ -173,7 +193,8 @@ export function projectPiBranchToMessages(
 
     if (role === 'user') {
       const { text: rawText, images } = extractUserMessageParts(msg.content);
-      const unwrapped = stripSanitizedPromptWrapper(rawText);
+      const unwrappedContext = options.isAssistant ? stripLegacyAssistantContextPrefix(rawText) : rawText;
+      const unwrapped = stripSanitizedPromptWrapper(unwrappedContext);
       const parsedFiles = parseFilesInputTag(unwrapped);
       const files = parsedFiles.attachments.map((file) => ({
         name: file.name || path.basename(file.path),
@@ -375,7 +396,9 @@ export async function fetchPiSessionHistory(
   const rawContent = await readFile(filePath, 'utf8');
   const parsed = parsePiSessionContent(rawContent);
   const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
-  const allMessages = projectPiBranchToMessages(sessionId, branch);
+  const allMessages = projectPiBranchToMessages(sessionId, branch, {
+    isAssistant: assistantSession(sessionId),
+  });
   const limit = options.limit ?? null;
   const offset = options.offset ?? 0;
   const { page: messages, hasMore } = sliceTailPage(allMessages, limit, offset);
@@ -388,10 +411,12 @@ export async function fetchPiSessionHistory(
       ? {
           used: 0,
           ...(total ? { total } : {}),
+          ...(nativeUsage.cost !== undefined ? { cost: nativeUsage.cost } : {}),
         }
       : {
           used: nativeUsage.used,
           ...(total ? { total } : {}),
+          ...(nativeUsage.cost !== undefined ? { cost: nativeUsage.cost } : {}),
           inputTokens: nativeUsage.inputTokens,
           outputTokens: nativeUsage.outputTokens,
           cacheReadTokens: nativeUsage.cacheReadTokens,

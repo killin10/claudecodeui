@@ -61,18 +61,21 @@ export async function bindPiAssistantTurn(
     turnContext.originalRequest = rawRequest;
   }
 
-  const backgroundReport = run.task && run.capability
-    ? await hooks.backgroundReportInstructions(session, run.capability)
+  const reportToken = run.reportToken || run.capability;
+  const backgroundReport = run.task && reportToken
+    ? await hooks.backgroundReportInstructions(session, reportToken)
     : '';
-  const systemPrompt = [hooks.instructions(run.task), backgroundReport].filter(Boolean).join('\n\n');
-  const userPrompt = Object.keys(turnContext).length > 0
-    ? `CloudCLI run context (data):\n${JSON.stringify(turnContext)}\n\n${request}`
-    : request;
+  // Inject per-turn run context via `--append-system-prompt` (which runs per Pi subprocess turn)
+  // so native Pi JSONL user entries persist only the clean user request without raw JSON leakage.
+  const contextBlock = Object.keys(turnContext).length > 0
+    ? `CloudCLI run context (data):\n${JSON.stringify(turnContext)}`
+    : '';
+  const systemPrompt = [hooks.instructions(run.task), backgroundReport, contextBlock].filter(Boolean).join('\n\n');
 
   return {
     isAssistant: true,
     request,
-    userPrompt,
+    userPrompt: request,
     systemPrompt: systemPrompt || undefined,
     tools: names.map((name) => 'mcp__cloudcli_assistant__' + name),
     endpoint: getAssistantMcpEndpointUrl(),

@@ -42,6 +42,8 @@ export type PiTokenUsageSnapshot = {
   cacheTokens: number;
   breakdown: { input: number; output: number };
   model?: string;
+  /** Cumulative session cost in USD accumulated across valid assistant turns on the active branch. */
+  cost?: number;
   /** True when the active branch or transcript tail ends at a `compaction` boundary with no subsequent assistant turn yet. */
   compacted?: boolean;
 };
@@ -114,7 +116,39 @@ function extractPiEntryModel(entry: PiSessionEntry): string | undefined {
   return undefined;
 }
 
-function createCompactedUsageSnapshot(model?: string): PiTokenUsageSnapshot {
+function extractEntryCostUsd(entry: PiSessionEntry): number | undefined {
+  if (entry.type !== 'message' || entry.message?.role !== 'assistant') return undefined;
+  const stopReason = typeof entry.message.stopReason === 'string' ? entry.message.stopReason : '';
+  if (stopReason === 'aborted' || stopReason === 'error') return undefined;
+  const usage = entry.message.usage as Record<string, unknown> | undefined;
+  if (!usage || typeof usage !== 'object') return undefined;
+  const rawCost = usage.cost;
+  if (typeof rawCost === 'number' && Number.isFinite(rawCost) && rawCost >= 0) {
+    return rawCost;
+  }
+  if (rawCost && typeof rawCost === 'object' && !Array.isArray(rawCost)) {
+    const total = (rawCost as Record<string, unknown>).total;
+    if (typeof total === 'number' && Number.isFinite(total) && total >= 0) {
+      return total;
+    }
+  }
+  return undefined;
+}
+
+function sumBranchCostUsd(branch: PiSessionEntry[]): number | undefined {
+  let total = 0;
+  let seen = false;
+  for (const entry of branch) {
+    const cost = extractEntryCostUsd(entry);
+    if (cost !== undefined) {
+      total += cost;
+      seen = true;
+    }
+  }
+  return seen ? total : undefined;
+}
+
+function createCompactedUsageSnapshot(model?: string, cost?: number): PiTokenUsageSnapshot {
   return {
     used: 0,
     inputTokens: 0,
@@ -125,6 +159,7 @@ function createCompactedUsageSnapshot(model?: string): PiTokenUsageSnapshot {
     breakdown: { input: 0, output: 0 },
     compacted: true,
     ...(model ? { model } : {}),
+    ...(cost !== undefined ? { cost } : {}),
   };
 }
 
@@ -163,6 +198,7 @@ function extractUsageFromPiEntry(entry: PiSessionEntry): PiTokenUsageSnapshot | 
  * Used by `list/pi/pi-sessions.provider.ts`, `provider-token-usage.service.ts`, and Pi unit tests.
  */
 export function findPiTokenUsageInBranch(branch: PiSessionEntry[]): PiTokenUsageSnapshot | null {
+  const cumulativeCost = sumBranchCostUsd(branch);
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
     if (entry.type === 'compaction') {
@@ -171,10 +207,12 @@ export function findPiTokenUsageInBranch(branch: PiSessionEntry[]): PiTokenUsage
         model = extractPiEntryModel(branch[j]);
         if (model) break;
       }
-      return createCompactedUsageSnapshot(model);
+      return createCompactedUsageSnapshot(model, cumulativeCost);
     }
     const usage = extractUsageFromPiEntry(entry);
-    if (usage) return usage;
+    if (usage) {
+      return cumulativeCost !== undefined ? { ...usage, cost: cumulativeCost } : usage;
+    }
   }
   return null;
 }

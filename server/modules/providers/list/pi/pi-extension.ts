@@ -306,10 +306,11 @@ export default function cloudCliExtension(pi: ExtensionHost) {
     }
     if (currentMode === 'bypassPermissions') return;
     const isShellTool = event.toolName === 'bash' || event.toolName === 'powershell';
+    const isUserMcpTool = event.toolName.startsWith('mcp__') || event.toolName === 'codemode';
     if (isRuleApproved(approvedRules, event.toolName, event.input)) return;
     if (currentMode === 'acceptEdits' && fileEditTools.has(event.toolName)) return;
     if (currentMode === 'auto') {
-      if (fileEditTools.has(event.toolName)) return;
+      if (fileEditTools.has(event.toolName) || isUserMcpTool) return;
       if (isShellTool && !isHighRiskBash(event.input)) return;
     }
     const rawDecision = await ctx.ui.input('CloudCLI tool permission', JSON.stringify(event));

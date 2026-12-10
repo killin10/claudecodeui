@@ -61,7 +61,7 @@ export function findActiveAssistantContext(
   session: string | null,
   submissionId: string,
   turnScoped = false,
-): { owner: number; task: string; capability: string; context: string | null } | null {
+): { owner: number; task: string; capability: string; reportToken: string; context: string | null } | null {
   if (!hasAgentSessionsTable()) return null;
   const resolvedDirectory = path.resolve(directory);
   const row = getConnection()
@@ -70,6 +70,8 @@ export function findActiveAssistantContext(
               COALESCE(r.task_id, '') AS task,
               CASE WHEN @turnScoped = 0 AND r.task_id IS NOT NULL AND r.reporting_mode = 'tools'
                 THEN COALESCE(b.report_token, '') ELSE COALESCE(r.capability, '') END AS capability,
+              CASE WHEN r.task_id IS NOT NULL AND r.reporting_mode = 'tools'
+                THEN COALESCE(b.report_token, '') ELSE '' END AS reportToken,
               CASE WHEN @turnScoped = 1 OR json_extract(r.input, '$.interactive') = 1
                 OR json_type(r.input, '$.authorizedSources') = 'array' THEN r.input END AS context
        FROM agent_runs r
@@ -86,7 +88,7 @@ export function findActiveAssistantContext(
          ))`,
     )
     .get({ turnScoped: Number(turnScoped), resolvedDirectory, directory, session, submissionId }) as
-    | { owner: number; task: string; capability: string; context: string | null }
+    | { owner: number; task: string; capability: string; reportToken: string; context: string | null }
     | undefined;
   return row ?? null;
 }

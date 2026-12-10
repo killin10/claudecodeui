@@ -9,12 +9,16 @@ import type { WebSocket } from 'ws';
 
 import {
   closeConnection,
+  getConnection,
   initializeDatabase,
   notificationPreferencesDb,
+  personalAgentDb,
+  sessionControlDb,
   sessionExtensionsDb,
   sessionsDb,
   userDb,
 } from '@/modules/database/index.js';
+import { dispatchIdentity } from '@/shared/index.js';
 import {
   registerDesktopNotificationClient,
   unregisterDesktopNotificationClient,
@@ -23,16 +27,18 @@ import { appendFilesInputTag } from '@/shared/image-attachments.js';
 import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.js';
 import { createCompactionMessage } from '@/shared/utils.js';
 
-import { relocatePiAssistantThread } from '../list/pi/pi-assistant.provider.js';
+import { bindPiAssistantTurn, relocatePiAssistantThread } from '../list/pi/pi-assistant.provider.js';
 import { createPiCliLivenessReader, parseInteractivePiProcesses } from '../list/pi/pi-cli-liveness.provider.js';
 import {
   createPiTurnScratchDir,
   deletePiSessionData,
   getPiNativeSessionDir,
+  piHistoryExists,
   piSessionArgs,
   readPiAuthStatus,
   readPiDefaultModel,
   resolvePiAgentConfig,
+  resolvePiBranchTargetDir,
   resolvePiSessionFile,
 } from '../list/pi/pi-environment.js';
 import cloudCliExtension from '../list/pi/pi-extension.js';
@@ -54,6 +60,8 @@ import { fetchPiSessionHistory, projectPiBranchToMessages } from '../list/pi/pi-
 import { mergePiBuiltinInvocations, PiSkillsProvider } from '../list/pi/pi-skills.provider.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
+import { isProviderNativeHistoryAvailable } from '../services/assistant-directory.service.js';
+import { registerAssistantProviderHooks } from '../services/assistant-mcp-bridge.service.js';
 import { createProviderModelsService } from '../services/provider-models.service.js';
 import { createProviderTokenUsageService } from '../services/provider-token-usage.service.js';
 import { searchConversations } from '../services/session-conversations-search.service.js';
@@ -2456,4 +2464,212 @@ test('Pi saved Bash permission rules match subcommand wildcards, exact commands,
   const newlineResult = await toolCallHandler?.({ toolName: 'bash', input: { command: 'git\nstatus' } }, denyUi) as { block?: boolean };
   assert.equal(newlineResult?.block, true);
   assert.equal(promptCount, 2);
+});
+
+test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unwraps legacy context, and isolates history/branch/cost/auto-MCP', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-assistant-parity-'));
+  const prevDb = process.env.DATABASE_PATH;
+  const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  process.env.PI_CODING_AGENT_DIR = path.join(root, 'pi-agent');
+  closeConnection();
+  await initializeDatabase();
+  t.after(async () => {
+    registerAssistantProviderHooks(null);
+    closeConnection();
+    if (prevDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = prevDb;
+    if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // 1. bindPiAssistantTurn: clean userPrompt, context in systemPrompt, persistent reportToken for background report script.
+  const db = getConnection();
+  const user = userDb.createUser('pi-pa-owner', 'hash');
+  const ownerId = Number(user.id);
+  const workspaceDir = path.join(root, 'assistant-workspaces', 'owner');
+  await mkdir(workspaceDir, { recursive: true });
+  const appSessionId = sessionsDb.createSession('pi-pa-session-1', 'pi', workspaceDir, 'Task session');
+  personalAgentDb.ensureWorkspace(ownerId, workspaceDir);
+  const taskId = 'task-pi-1';
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO agent_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
+     VALUES (?, ?, 'T', 'Req', 'Crit', 0, 'pi-default', 1, 'running', '', ?, ?, 'pi', 'auto', '')`,
+  ).run(taskId, ownerId, now, workspaceDir);
+  const agentSessionId = 'agent-sess-pi-1';
+  const reportToken = 'a'.repeat(64);
+  const turnCapability = 'b'.repeat(64);
+  db.prepare(
+    `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
+     VALUES (?, ?, ?, 1, 1, 'pi', 'pi-default', 'auto', '', ?, ?, ?, ?)`,
+  ).run(agentSessionId, ownerId, taskId, workspaceDir, workspaceDir, appSessionId, reportToken);
+  const submissionId = 'sub-pi-pa-1';
+  sessionControlDb.insert({
+    submissionId,
+    sessionId: appSessionId,
+    userId: ownerId,
+    content: 'Check status',
+    options: { provider: 'pi' },
+    state: 'running',
+    result: [],
+    error: null,
+    createdAt: new Date(now).toISOString(),
+    updatedAt: new Date(now).toISOString(),
+  });
+  db.prepare(
+    `INSERT INTO agent_runs (id, seq, owner, task_id, kind, priority, revision, agent_session_id, state, session_id, submission_id, provider, model, permission_mode, effort, input, capability, reporting_mode)
+     VALUES ('run-pi-pa-1', 1, ?, ?, 'task', 50, 1, ?, 'active', ?, ?, 'pi', 'pi-default', 'auto', '', ?, ?, 'tools')`,
+  ).run(
+    ownerId,
+    taskId,
+    agentSessionId,
+    appSessionId,
+    submissionId,
+    JSON.stringify({ instructions: 'Be helpful', request: 'Check status', task: { id: taskId } }),
+    turnCapability,
+  );
+
+  const capturedReportArgs: Array<{ session: string; token: string }> = [];
+  registerAssistantProviderHooks({
+    handleMcp: async (token, req) => {
+      if (token !== turnCapability) return { status: 401 };
+      if (req.method === 'tools/list') {
+        return {
+          status: 200,
+          payload: {
+            result: {
+              tools: [{ name: 'notify_user' }, { name: 'ask_user' }, { name: 'deliver_result' }],
+            },
+          },
+        };
+      }
+      return { status: 200, payload: { result: {} } };
+    },
+    instructions: () => 'ROLE_INSTRUCTIONS',
+    requiredTools: () => ['notify_user', 'ask_user', 'deliver_result'],
+    backgroundReportInstructions: async (session, token) => {
+      capturedReportArgs.push({ session, token });
+      return `REPORT_HELPER(${token.slice(0, 6)})`;
+    },
+  });
+
+  const binding = await dispatchIdentity.run(submissionId, () =>
+    bindPiAssistantTurn(workspaceDir, appSessionId, 'ignored'),
+  );
+  assert.equal(binding.isAssistant, true);
+  assert.equal(binding.request, 'Check status');
+  assert.equal(binding.userPrompt, 'Check status');
+  assert.equal(binding.token, turnCapability);
+  assert.deepEqual(capturedReportArgs, [{ session: appSessionId, token: reportToken }]);
+  assert.match(binding.systemPrompt ?? '', /ROLE_INSTRUCTIONS/);
+  assert.match(binding.systemPrompt ?? '', /REPORT_HELPER\(aaaaaa\)/);
+  assert.match(binding.systemPrompt ?? '', /CloudCLI run context \(data\):/);
+
+  // 2. Legacy assistant JSON prefix unwrapped only for assistant sessions.
+  const wrappedBranch = [
+    {
+      type: 'message',
+      id: 'u-legacy',
+      parentId: null,
+      timestamp: '2026-12-10T00:00:00.000Z',
+      message: {
+        role: 'user',
+        content: 'CloudCLI run context (data):\n{"interactive":true,"instructions":"secret"}\n\nHello assistant',
+      },
+    },
+  ];
+  const assistantMessages = projectPiBranchToMessages(appSessionId, wrappedBranch, { isAssistant: true });
+  assert.equal(assistantMessages[0]?.content, 'Hello assistant');
+  const normalMessages = projectPiBranchToMessages('normal-sess', wrappedBranch, { isAssistant: false });
+  assert.match(String(normalMessages[0]?.content), /^CloudCLI run context \(data\):/);
+
+  // 3. piHistoryExists / isProviderNativeHistoryAvailable and isolated branch target dir.
+  const nativeId = '9b52044f-994e-446b-ad12-b1f31165ea99';
+  const assistantDir = await resolvePiBranchTargetDir(workspaceDir, 'fallback', {
+    isAssistant: true,
+    appSessionId,
+  });
+  assert.notEqual(assistantDir, getPiNativeSessionDir(workspaceDir));
+  const jsonlPath = path.join(assistantDir, `2026-12-10T00-00-00-000Z_${nativeId}.jsonl`);
+  await writeFile(jsonlPath, JSON.stringify({ type: 'session', id: nativeId, cwd: workspaceDir }) + '\n', 'utf8');
+  assert.equal(piHistoryExists(nativeId), true);
+  assert.equal(isProviderNativeHistoryAvailable('pi', nativeId), true);
+  await rm(jsonlPath, { force: true });
+  assert.equal(piHistoryExists(nativeId), false);
+  assert.equal(isProviderNativeHistoryAvailable('pi', nativeId), false);
+
+  // 4. Cumulative branch cost extraction (both numeric and object `{ total }` usage.cost) including post-compaction.
+  const usageWithCost = findPiTokenUsageInBranch([
+    {
+      type: 'message',
+      id: 'a1',
+      parentId: null,
+      message: { role: 'assistant', usage: { input: 100, output: 50, totalTokens: 150, cost: { total: 0.012 } } },
+    },
+    {
+      type: 'message',
+      id: 'a2',
+      parentId: 'a1',
+      message: { role: 'assistant', usage: { input: 200, output: 80, totalTokens: 280, cost: 0.025 } },
+    },
+  ]);
+  assert.equal(usageWithCost?.used, 280);
+  assert.ok(Math.abs((usageWithCost?.cost ?? 0) - 0.037) < 1e-9);
+
+  const compactedUsage = findPiTokenUsageInBranch([
+    {
+      type: 'message',
+      id: 'a1',
+      parentId: null,
+      message: { role: 'assistant', usage: { input: 100, output: 50, totalTokens: 150, cost: { total: 0.015 } } },
+    },
+    {
+      type: 'compaction',
+      id: 'c1',
+      parentId: 'a1',
+    },
+  ]);
+  assert.equal(compactedUsage?.compacted, true);
+  assert.ok(Math.abs((compactedUsage?.cost ?? 0) - 0.015) < 1e-9);
+
+  // 5. Extension `auto` mode auto-approves user MCP and codemode tools without prompting.
+  const scopePath = path.join(root, 'auto-scope.json');
+  await writeFile(scopePath, JSON.stringify({
+    ready: 'r-auto',
+    mode: 'auto',
+    isAssistant: true,
+    tools: ['mcp__cloudcli_assistant__deliver_result'],
+    approvedRules: [],
+  }), 'utf8');
+  const prevTurnFile = process.env.CLOUDCLI_PI_TURN_FILE;
+  process.env.CLOUDCLI_PI_TURN_FILE = scopePath;
+  let toolCallHandler: ((event: { toolName: string; input: unknown }, ctx: { ui: { input: () => Promise<string> } }) => Promise<unknown>) | undefined;
+  try {
+    cloudCliExtension({
+      registerMcpServer: () => {},
+      getActiveTools: () => [],
+      registerTool: () => {},
+      registerCommand: () => {},
+      on: (name, cb) => {
+        if (name === 'tool_call') toolCallHandler = cb as unknown as typeof toolCallHandler;
+      },
+    });
+  } finally {
+    if (prevTurnFile === undefined) delete process.env.CLOUDCLI_PI_TURN_FILE;
+    else process.env.CLOUDCLI_PI_TURN_FILE = prevTurnFile;
+  }
+  let autoPrompts = 0;
+  const denyUi = {
+    ui: {
+      input: async () => {
+        autoPrompts++;
+        return JSON.stringify({ allow: false });
+      },
+    },
+  };
+  assert.equal(await toolCallHandler?.({ toolName: 'mcp__github__list_issues', input: {} }, denyUi), undefined);
+  assert.equal(await toolCallHandler?.({ toolName: 'codemode', input: {} }, denyUi), undefined);
+  assert.equal(autoPrompts, 0);
 });
