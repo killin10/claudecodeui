@@ -1,7 +1,6 @@
-export {
-  generateDisplayName,
-  getProjectsWithSessions,
-} from './services/projects-with-sessions-fetch.service.js';
+// generateDisplayName: re-exported from shared utils for backwards compatibility with existing Projects callers.
+export { generateDisplayName } from '@/shared/index.js';
+export { getProjectsWithSessions } from './services/projects-with-sessions-fetch.service.js';
 export { updateProjectDisplayName } from './services/project-management.service.js';
 // createProject: used by the worktrees module to register a worktree directory as a switchable project.
 export { createProject } from './services/project-management.service.js';

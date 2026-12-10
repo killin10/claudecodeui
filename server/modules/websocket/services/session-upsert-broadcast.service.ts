@@ -1,13 +1,12 @@
 import path from 'node:path';
 
 import { assistantSession, projectsDb, sessionsDb } from '@/modules/database/index.js';
-import { generateDisplayName } from '@/modules/projects/index.js';
 import {
   WS_OPEN_STATE,
   connectedClients,
   broadcastToConnectedClients,
 } from '@/modules/websocket/services/websocket-state.service.js';
-import { isOwnerScopedProvider } from '@/shared/index.js';
+import { generateDisplayName, isOwnerScopedProvider } from '@/shared/index.js';
 import type { SessionUpsertedEvent } from '@/shared/types.js';
 
 function parseRecipientUserId(raw: string | number | null | undefined): number | null {

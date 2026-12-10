@@ -7,6 +7,7 @@ import type { AgentRun, AgentStatus, NormalizedMessage } from '@/shared/index.js
 
 import { recordTaskEvent } from './agent-events.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
+import type { AgentRunUsage } from './agent-run-usage.js';
 import { agentWorkspace } from './agent-workspace.js';
 import {
   afterCommit,
@@ -140,40 +141,6 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
     }
   }
   return { eventId, status: next };
-}
-
-/** Token usage and cost metrics extracted from a provider's token budget or usage snapshot. Used by `agent-worker.ts` and `agent-session.ts`. */
-export type AgentRunUsage = {
-  tokensUsed: number | null;
-  costUsd: number | null;
-};
-
-function readFiniteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-/** Extract normalized `(tokensUsed, costUsd)` from a provider `tokenBudget` or `TokenUsageResult` object. Used by `agent-worker.ts` and `agent-session.ts`. */
-export function extractRunUsage(raw: unknown): AgentRunUsage {
-  if (!raw || typeof raw !== 'object') return { tokensUsed: null, costUsd: null };
-  const record = raw as Record<string, unknown>;
-  const cumulative =
-    record.cumulative && typeof record.cumulative === 'object'
-      ? (record.cumulative as Record<string, unknown>)
-      : undefined;
-  const directUsed = readFiniteNumber(record.used);
-  const cumulativeUsed = readFiniteNumber(cumulative?.used);
-  const tokensUsed =
-    directUsed != null && directUsed > 0
-      ? Math.round(directUsed)
-      : cumulativeUsed != null && cumulativeUsed > 0
-        ? Math.round(cumulativeUsed)
-        : null;
-  const directCost =
-    readFiniteNumber(record.costUsd)
-    ?? readFiniteNumber(record.cost)
-    ?? readFiniteNumber(cumulative?.cost);
-  const costUsd = directCost != null && directCost >= 0 ? directCost : null;
-  return { tokensUsed, costUsd };
 }
 
 /** The worker reconciles each durable submission exactly once, including after a process restart. */

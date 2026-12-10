@@ -12,12 +12,10 @@ export { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATT
 export type { BackgroundTaskSummary, ClearedContextSegment, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage, WorkflowAgentActivity } from './types.js';
 export { sliceTailPage } from './utils.js';
 
-// Session persistence uses canonical path normalization and fork/history metadata.
-export { normalizeProjectPath } from './utils.js';
+// Session persistence uses canonical path normalization and fork/history metadata; Projects and WebSocket share project display-name resolution.
+export { generateDisplayName, normalizeProjectPath } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
-// Providers MCP multi-provider save payload shared by routes and MCP service.
-export type { SaveMcpServerToProvidersInput } from './types.js';
-// Session Control, Schedules, Personal Agent, and Providers share the active submission AsyncLocalStorage and domain contracts.
+// Session Control, Schedules, Personal Agent, and Providers share the active submission AsyncLocalStorage and fork-only domain contracts.
 // eslint-disable-next-line boundaries/no-unknown
 export { assistantProviders, dispatchIdentity } from './fork-utils.js';
 export type {
@@ -34,11 +32,13 @@ export type {
   AgentTriggerKind,
   AgentTriggerSummary,
   PersonalAgentWorkspaceRow,
+  SaveMcpServerToProvidersInput,
   Schedule,
   ScheduleDefinition,
   ScheduleRun,
   SessionSubmission,
-} from './types.js';
+// eslint-disable-next-line boundaries/no-unknown
+} from './fork-types.js';
 // Database, Providers, Session Control, Schedules, Git, Commands, and WebSocket share provider policy, validation, and HTTP middleware utilities.
 export {
   AUTOMATION_PERMISSION_MODE_MAP,

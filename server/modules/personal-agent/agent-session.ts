@@ -10,7 +10,7 @@ import type { AgentExecution, ProviderRuntimeWriter, SessionSubmission } from '@
 
 import { assistantStrings } from './agent-i18n.js';
 import { taskContext, referencedEvent } from './agent-events.js';
-import { extractRunUsage, type AgentRunUsage } from './agent-results.js';
+import { extractRunUsage, type AgentRunUsage } from './agent-run-usage.js';
 import { wakeAgentWorker } from './agent-wake.js';
 import { agentService, runCommittedTransaction, serializeAgentRunInput } from './agent.service.js';
 

@@ -27,7 +27,8 @@ import {
   runCommittedTransaction,
   serializeAgentRunInput,
 } from './agent.service.js';
-import { assistantText, extractRunUsage, settle } from './agent-results.js';
+import { assistantText, settle } from './agent-results.js';
+import { extractRunUsage } from './agent-run-usage.js';
 import { registerAgentWorkerWaker } from './agent-wake.js';
 
 const busy = new Set<string>();
