@@ -1,7 +1,7 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { ChatHostExtensionContext } from '@/modules/chat';
 import { api } from '@/shared/api';
+import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { getProviderModelStorageKey } from '@/shared/utils';
 import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project, ProjectSession } from '@/shared/types';
 import { getAllChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
@@ -143,7 +143,7 @@ export function useGitPanelController({
     selectedProjectIdRef.current = selectedProject?.projectId ?? null;
   }, [selectedProject]);
 
-  const hostExecution = useContext(ChatHostExtensionContext)?.execution;
+  const hostExecution = useWorkspaceHost().execution;
   const defaultProvider = useSelectedProvider();
   const provider = hostExecution?.provider ?? selectedSession?.__provider ?? defaultProvider;
   const selectedSessionId = selectedSession?.id;

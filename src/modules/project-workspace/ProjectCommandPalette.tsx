@@ -2,6 +2,7 @@ import { memo } from 'react';
 
 import { useProjectCommandState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import { CommandPalette } from '@/modules/command-palette';
+import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 
 /** Rendered by ProjectWorkspaceShell to bind this module's project state to the command-palette module. */
 function ProjectCommandPalette() {
@@ -11,13 +12,15 @@ function ProjectCommandPalette() {
     openSettings,
     setActiveTab,
   } = useProjectCommandState();
+  const workspaceHost = useWorkspaceHost();
+  const isAssistantHost = workspaceHost.mode === 'assistant';
 
   return (
     <CommandPalette
       selectedProject={selectedProject}
-      onStartNewChat={handleNewSession}
+      onStartNewChat={isAssistantHost ? undefined : handleNewSession}
       onOpenSettings={openSettings}
-      onShowTab={setActiveTab}
+      onShowTab={workspaceHost.setActiveTab ?? setActiveTab}
     />
   );
 }

@@ -11,7 +11,7 @@ import type {
   Schedule,
   ScheduleTargetSession,
 } from '@/shared/types';
-import { cn, createClientToken } from '@/shared/utils';
+import { cn, createClientToken, isCliDefaultSentinel } from '@/shared/utils';
 import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Input, Pill, PillBar } from '@/shared/ui';
 import { ScheduleCronHelper } from '@/modules/schedules/ScheduleCronHelper';
 import { SchedulePreview } from '@/modules/schedules/SchedulePreview';
@@ -112,7 +112,9 @@ export function ScheduleForm({
   // Misfire policy stays controlled so toggling recurring/once never loses the user's pick.
   const [misfirePolicy, setMisfirePolicy] = useState<'skip' | 'latest'>(task?.misfirePolicy ?? 'skip');
   // Model and permission overrides stay controlled across async catalog loads and provider changes.
-  const [model, setModel] = useState(task?.model ?? '');
+  const [model, setModel] = useState(() => (
+    task?.model && !isCliDefaultSentinel(task.model) ? task.model : ''
+  ));
   const [permissionMode, setPermissionMode] = useState(task?.permissionMode ?? '');
   // The target session, so the model and permission pickers can follow its provider.
   const [session, setSession] = useState<ScheduleTargetSession | null>(null);
@@ -178,12 +180,17 @@ export function ScheduleForm({
   const permissionModes = PERMISSION_MODES.filter(
     (value) => !providerAllowedModes || providerAllowedModes.has(value) || value === task?.permissionMode || value === permissionMode,
   );
-  const modelOptions = modelCatalog && modelCatalog.provider === provider ? modelCatalog.options : null;
+  const rawModelOptions = modelCatalog && modelCatalog.provider === provider ? modelCatalog.options : null;
+  const modelOptions = rawModelOptions
+    ? rawModelOptions.filter((option) => !option.presetFor && !isCliDefaultSentinel(option.value))
+    : null;
   // A saved or typed model outside the catalog stays selectable, so an edit never silently drops it.
-  const customModelValue = model || task?.model || '';
+  const rawCustomModelValue = model || task?.model || '';
+  const customModelValue = isCliDefaultSentinel(rawCustomModelValue) ? '' : rawCustomModelValue;
   const modelChoices = modelOptions && customModelValue && !modelOptions.some((option) => option.value === customModelValue)
     ? [{ value: customModelValue, label: customModelValue }, ...modelOptions]
     : modelOptions;
+  const selectedModelValue = isCliDefaultSentinel(model) ? '' : model;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -199,6 +206,7 @@ export function ScheduleForm({
       if (mode === 'once' && !runAtIso) {
         throw new Error(t('runAtInvalid'));
       }
+      const trimmedModel = model.trim();
       const body = {
         name: String(data.get('name')),
         message: String(data.get('message')),
@@ -206,7 +214,7 @@ export function ScheduleForm({
         runAt: mode === 'once' ? runAtIso : null,
         timezone,
         misfirePolicy: mode === 'cron' ? misfirePolicy : 'skip',
-        model: model.trim() || null,
+        model: trimmedModel && !isCliDefaultSentinel(trimmedModel) ? trimmedModel : null,
         permissionMode: permissionMode || null,
       };
       if (task) {
@@ -377,7 +385,7 @@ export function ScheduleForm({
                   <select
                     id="schedule-model"
                     name="model"
-                    value={model}
+                    value={selectedModelValue}
                     onChange={(event) => setModel(event.target.value)}
                     className={CONTROL_CLASSES}
                   >

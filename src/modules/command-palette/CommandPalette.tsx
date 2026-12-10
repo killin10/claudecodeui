@@ -43,7 +43,7 @@ type Page = 'actions' | 'files' | 'sessions' | 'commits' | 'branches';
 
 type CommandPaletteProps = {
   selectedProject: Project | null;
-  onStartNewChat: (project: Project) => void;
+  onStartNewChat?: (project: Project) => void;
   onOpenSettings: (tab?: string) => void;
   onShowTab?: (tab: AppTab) => void;
 };
@@ -151,7 +151,7 @@ function CommandPalette({
     }
   }, [search, pages.length, popPage]);
 
-  const startNewChatDisabled = !selectedProject;
+  const startNewChatDisabled = !selectedProject || !onStartNewChat;
   const browseLimit = 5;
   const filesShown = page === 'files' ? files : files.slice(0, browseLimit);
   const commitsShown = page === 'commits' ? commits : commits.slice(0, browseLimit);
@@ -195,13 +195,13 @@ function CommandPalette({
                   value={`${t('commandPalette.startNewChat')} new chat`}
                   disabled={startNewChatDisabled}
                   onSelect={() => {
-                    if (!selectedProject) return;
+                    if (!selectedProject || !onStartNewChat) return;
                     run(() => onStartNewChat(selectedProject));
                   }}
                 >
                   <MessageSquarePlus className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                   <span className="flex-1">{t('commandPalette.startNewChat')}</span>
-                  {startNewChatDisabled && (
+                  {!selectedProject && (
                     <span className="text-xs text-muted-foreground">{t('commandPalette.selectProjectFirst')}</span>
                   )}
                 </CommandItem>

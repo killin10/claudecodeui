@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 
-import type { createContext } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, test, vi } from 'vitest';
 
-import type { ChatHostExtension, Project, ProjectSession } from '@/shared/types';
+import { WorkspaceHostContext } from '@/shared/context/WorkspaceHostContext';
+import type { WorkspaceHostValue } from '@/shared/context/WorkspaceHostContext';
+import type { Project, ProjectSession } from '@/shared/types';
 
 /**
  * The chat header's session title can be renamed in place: double-click opens
@@ -26,15 +27,6 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/modules/plugins', () => ({
   usePlugins: () => ({ plugins: [] }),
 }));
-
-const MockChatHostExtensionContext = vi.hoisted(() => ({ current: null as ReturnType<typeof createContext<ChatHostExtension | undefined>> | null }));
-
-vi.mock('@/modules/chat', async () => {
-  const { createContext: reactCreateContext } = await import('react');
-  const ctx = reactCreateContext<ChatHostExtension | undefined>(undefined);
-  MockChatHostExtensionContext.current = ctx;
-  return { ChatHostExtensionContext: ctx };
-});
 
 vi.mock('@/shared/ui', () => ({
   LLMProviderLogo: () => null,
@@ -201,8 +193,9 @@ test('the title is not editable without a session or off the chat tab', () => {
 });
 
 test('substitutes host execution displayTitle only while the session still carries initialTitle', () => {
-  const Context = MockChatHostExtensionContext.current!;
-  const extension: ChatHostExtension = {
+  const hostValue: WorkspaceHostValue = {
+    mode: 'assistant',
+    displayTitle: 'Localized Assistant',
     execution: {
       provider: 'codex',
       model: 'gpt-5',
@@ -215,7 +208,7 @@ test('substitutes host execution displayTitle only while the session still carri
   };
 
   const { rerender } = render(
-    <Context.Provider value={extension}>
+    <WorkspaceHostContext.Provider value={hostValue}>
       <WorkspaceTitle
         activeTab="chat"
         selectedProject={project}
@@ -223,12 +216,12 @@ test('substitutes host execution displayTitle only while the session still carri
         shouldShowTasksTab={false}
         onRenameSession={onRenameSession}
       />
-    </Context.Provider>,
+    </WorkspaceHostContext.Provider>,
   );
   assert.equal(titleHeading().textContent, 'Localized Assistant');
 
   rerender(
-    <Context.Provider value={extension}>
+    <WorkspaceHostContext.Provider value={hostValue}>
       <WorkspaceTitle
         activeTab="chat"
         selectedProject={project}
@@ -236,7 +229,7 @@ test('substitutes host execution displayTitle only while the session still carri
         shouldShowTasksTab={false}
         onRenameSession={onRenameSession}
       />
-    </Context.Provider>,
+    </WorkspaceHostContext.Provider>,
   );
   assert.equal(titleHeading().textContent, 'Custom Renamed Title');
 });

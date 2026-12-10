@@ -719,3 +719,48 @@ test('load more appends only the next page incrementally instead of re-fetching 
   expect(listSpy).toHaveBeenLastCalledWith('cursor-3');
   expect(screen.queryByRole('button', { name: 'loadMore' })).toBeNull();
 });
+
+test('ScheduleForm filters CLI-default sentinels and presetFor options and normalizes sentinel task.model to inherit', async () => {
+  vi.spyOn(api.schedules, 'session').mockResolvedValue(
+    json({ sessionId: 'session', title: 'Target', provider: 'antigravity', projectPath: '/project' }),
+  );
+  vi.spyOn(api.providers, 'models').mockResolvedValue(
+    json({
+      success: true,
+      data: {
+        models: {
+          DEFAULT: 'acp-default',
+          OPTIONS: [
+            { value: 'acp-default', label: 'Antigravity CLI default' },
+            { value: 'pi-default', label: 'Pi CLI default' },
+            { value: 'neon', label: 'Neon' },
+            { value: 'neon-high', label: 'Neon (high)', presetFor: 'neon' },
+          ],
+        },
+      },
+    }),
+  );
+  const update = vi.spyOn(api.schedules, 'update').mockResolvedValue(json(task));
+  const saved = vi.fn();
+
+  render(
+    <ScheduleForm
+      task={{ ...task, model: 'acp-default' }}
+      initialSessionId=""
+      onSaved={saved}
+      onClose={() => {}}
+    />,
+  );
+
+  await screen.findByText('Target');
+  const modelSelect = (await screen.findByLabelText('model')) as HTMLSelectElement;
+  await waitFor(() => {
+    const optionValues = Array.from(modelSelect.options).map((option) => option.value);
+    expect(optionValues).toEqual(['', 'neon']);
+  });
+  expect(modelSelect.value).toBe('');
+
+  fireEvent.submit(screen.getByRole('form'));
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+  expect(update.mock.calls[0][1]).toMatchObject({ model: null });
+});

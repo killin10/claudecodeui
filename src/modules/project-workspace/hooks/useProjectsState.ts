@@ -441,10 +441,42 @@ export function useProjectsState({
    * must read the latest values through refs instead of stale closures —
    * re-subscribing on every state change would risk missing events.
    */
+  // Holds a local rename for the private assistant session until `assistantSelection` catches up,
+  // avoiding any mutation of the user's regular project/session selection state.
+  const [assistantTitleOverride, setAssistantTitleOverride] = useState<{
+    sessionId: string;
+    baseSummary?: string;
+    summary: string;
+  } | null>(null);
+  const isAssistantSelectionActive = Boolean(
+    assistantSelection && assistantSelection.session.id === sessionId,
+  );
+  const effectiveSelectedProject = isAssistantSelectionActive
+    ? assistantSelection!.project
+    : selectedProject;
+  const effectiveSelectedSession = useMemo(() => {
+    if (!isAssistantSelectionActive || !assistantSelection) {
+      return selectedSession;
+    }
+    const { session } = assistantSelection;
+    if (
+      assistantTitleOverride
+      && assistantTitleOverride.sessionId === session.id
+      && assistantTitleOverride.baseSummary === session.summary
+      && assistantTitleOverride.summary !== session.summary
+    ) {
+      return { ...session, summary: assistantTitleOverride.summary };
+    }
+    return session;
+  }, [assistantSelection, assistantTitleOverride, isAssistantSelectionActive, selectedSession]);
   const selectedSessionRef = useRef(selectedSession);
   selectedSessionRef.current = selectedSession;
+  const effectiveSelectedSessionRef = useRef(effectiveSelectedSession);
+  effectiveSelectedSessionRef.current = effectiveSelectedSession;
   const selectedProjectRef = useRef(selectedProject);
   selectedProjectRef.current = selectedProject;
+  const assistantSelectionRef = useRef(assistantSelection);
+  assistantSelectionRef.current = assistantSelection;
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
   const sessionIdRef = useRef(sessionId);
@@ -460,10 +492,6 @@ export function useProjectsState({
 
   /** URL session id whose backend lookup already ran (or is in flight) — one attempt per id. */
   const sessionLookupRef = useRef<string | null>(null);
-  // Tracks the active assistant binding and the prior non-assistant project so leaving `/assistant`
-  // for `/` clears the private session and restores the user's previous project.
-  const appliedAssistantSelectionRef = useRef<AssistantWorkspaceSelection | null>(null);
-  const previousNonAssistantProjectRef = useRef<Project | null>(null);
   /**
    * Generation of the newest `/api/projects` request. Several independent
    * triggers call refreshProjectsSilently (a rename, a service-worker
@@ -487,7 +515,7 @@ export function useProjectsState({
     }
 
     const viewedSessionId = isSessionViewVisible
-      ? selectedSessionRef.current?.id ?? sessionId ?? null
+      ? effectiveSelectedSessionRef.current?.id ?? sessionId ?? null
       : null;
     if (targetSessionId === viewedSessionId) {
       return;
@@ -822,7 +850,7 @@ export function useProjectsState({
         ? event.sessionId
         : null;
       const viewedSessionId = isSessionViewVisible
-        ? selectedSessionRef.current?.id ?? sessionId ?? null
+        ? effectiveSelectedSessionRef.current?.id ?? sessionId ?? null
         : null;
 
       if (
@@ -854,7 +882,7 @@ export function useProjectsState({
       // The transcript of the currently viewed session changed on disk while
       // no run is active here (e.g. edited from another client or the CLI):
       // signal the chat view to reload its messages.
-      const currentSelectedSession = selectedSessionRef.current;
+      const currentSelectedSession = effectiveSelectedSessionRef.current;
       if (!upsert.metadataOnly && (
         isSessionViewVisible
         && currentSelectedSession
@@ -959,45 +987,12 @@ export function useProjectsState({
   }, []);
 
   useEffect(() => {
-    if (isSessionViewVisible) clearSessionAttention(selectedSession?.id ?? sessionId ?? null);
-  }, [clearSessionAttention, isSessionViewVisible, selectedSession?.id, sessionId]);
+    if (isSessionViewVisible) clearSessionAttention(effectiveSelectedSession?.id ?? sessionId ?? null);
+  }, [clearSessionAttention, effectiveSelectedSession?.id, isSessionViewVisible, sessionId]);
 
   useEffect(() => {
-    if (!assistantSelection && appliedAssistantSelectionRef.current) {
-      const previousAssistant = appliedAssistantSelectionRef.current;
-      const previousProject = previousNonAssistantProjectRef.current;
-      appliedAssistantSelectionRef.current = null;
-      previousNonAssistantProjectRef.current = null;
-
-      if (!sessionId) {
-        if (selectedSession?.id === previousAssistant.session.id) {
-          setSelectedSession(null);
-        }
-        if (selectedProject?.projectId === previousAssistant.project.projectId) {
-          const restoredProject = previousProject
-            ? (projectsRef.current.find((candidate) => candidate.projectId === previousProject.projectId) ?? null)
-            : null;
-          setSelectedProject(restoredProject);
-        }
-      }
-    }
-
-    if (!sessionId) {
-      return;
-    }
-
-    // The assistant owns a private session that may never appear in the sidebar snapshot.
-    if (assistantSelection && assistantSelection.session.id === sessionId) {
-      const { project, session } = assistantSelection;
-      if (!appliedAssistantSelectionRef.current) {
-        previousNonAssistantProjectRef.current =
-          selectedProject && selectedProject.projectId !== project.projectId ? selectedProject : null;
-      }
-      appliedAssistantSelectionRef.current = assistantSelection;
-      if (selectedProject?.projectId !== project.projectId) setSelectedProject(project);
-      if (selectedSession?.id !== session.id || selectedSession.__projectId !== project.projectId) {
-        setSelectedSession(session);
-      }
+    // The assistant owns a private session derived above without touching project selection state.
+    if (!sessionId || isAssistantSelectionActive) {
       return;
     }
 
@@ -1124,7 +1119,7 @@ export function useProjectsState({
           : resolvedSession,
       );
     })();
-  }, [assistantSelection, navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__projectId, selectedSession?.__provider]);
+  }, [isAssistantSelectionActive, navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__projectId, selectedSession?.__provider]);
 
   const handleProjectSelect = useCallback(
     (project: Project) => {
@@ -1154,7 +1149,7 @@ export function useProjectsState({
         // the current selection's `projectId` so we know whether to collapse
         // the sidebar after navigation.
         const sessionProjectId = session.__projectId;
-        const currentProjectId = selectedProject?.projectId;
+        const currentProjectId = effectiveSelectedProject?.projectId;
 
         if (sessionProjectId !== currentProjectId) {
           setSidebarOpen(false);
@@ -1163,7 +1158,7 @@ export function useProjectsState({
 
       navigate(`/session/${session.id}`);
     },
-    [activeTab, clearSessionAttention, isMobile, navigate, selectedProject?.projectId],
+    [activeTab, clearSessionAttention, effectiveSelectedProject?.projectId, isMobile, navigate],
   );
 
   const handleNewSession = useCallback(
@@ -1236,6 +1231,15 @@ export function useProjectsState({
       return changed ? nextProjects : previousProjects;
     });
 
+    const currentAssistantSession = assistantSelectionRef.current?.session;
+    if (currentAssistantSession?.id === sessionIdToRename && currentAssistantSession.summary !== trimmed) {
+      setAssistantTitleOverride({
+        sessionId: sessionIdToRename,
+        baseSummary: currentAssistantSession.summary,
+        summary: trimmed,
+      });
+    }
+
     setSelectedSession((previousSession) => {
       if (previousSession?.id !== sessionIdToRename || previousSession.summary === trimmed) {
         return previousSession;
@@ -1302,8 +1306,8 @@ export function useProjectsState({
   const sidebarSharedProps = useMemo(
     () => ({
       projects,
-      selectedProject,
-      selectedSession: isSessionViewVisible ? selectedSession : null,
+      selectedProject: effectiveSelectedProject,
+      selectedSession: isSessionViewVisible ? effectiveSelectedSession : null,
       attentionSessionIds,
       onProjectSelect: handleProjectSelect,
       onSessionSelect: handleSessionSelect,
@@ -1322,6 +1326,8 @@ export function useProjectsState({
     }),
     [
       attentionSessionIds,
+      effectiveSelectedProject,
+      effectiveSelectedSession,
       handleNewSession,
       handleProjectDelete,
       handleProjectSelect,
@@ -1335,16 +1341,14 @@ export function useProjectsState({
       loadingProgress,
       projects,
       settingsInitialTab,
-      selectedProject,
-      selectedSession,
       showSettings,
     ],
   );
 
   return {
     projects,
-    selectedProject,
-    selectedSession,
+    selectedProject: effectiveSelectedProject,
+    selectedSession: effectiveSelectedSession,
     activeTab,
     sidebarOpen,
     isLoadingProjects,

@@ -1,6 +1,8 @@
+import i18n from 'i18next';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
+import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { useOpenCodeAgentMode } from '@/modules/chat/hooks/useOpenCodeAgentMode';
 import {
   isPermissionModeExplicit,
@@ -165,14 +167,21 @@ export function useChatProviderState({
   newSessionTrigger,
   currentSessionId = null,
 }: UseChatProviderStateArgs) {
-  const assistant = useContext(ChatHostExtensionContext)?.execution;
+  const chatHostExecution = useContext(ChatHostExtensionContext)?.execution;
+  const workspaceHostExecution = useWorkspaceHost().execution;
+  const assistant = chatHostExecution ?? workspaceHostExecution;
+  const isAssistantHost = Boolean(assistant);
   // Bumped when selectPermissionMode or its rollback updates localStorage so resolvedPermissionMode re-evaluates.
   const [, setPermissionModeRevision] = useState(0);
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   // The provider the composer sends under. Held here rather than read from
   // storage per render because switching it has to reset the model menu, the
   // permission mode and the session in one commit.
-  const [storedProvider, setProvider] = useState<LLMProvider>(readSelectedProvider);
+  const [storedProvider, setStoredProvider] = useState<LLMProvider>(readSelectedProvider);
+  const setProvider = useCallback((nextProvider: LLMProvider) => {
+    if (assistant) return;
+    setStoredProvider(nextProvider);
+  }, [assistant]);
   // An open session runs under its own provider. Derived rather than synced
   // by an effect, so nothing ever sees the composer's previous provider for a
   // render after navigation and saves a selection under the wrong one.
@@ -185,9 +194,11 @@ export function useChatProviderState({
     scope: string;
     mode: PermissionMode | null;
   }>({ scope: permissionScope, mode: null });
-  if (explicitPermissionChoice.scope !== permissionScope) {
-    setExplicitPermissionChoice({ scope: permissionScope, mode: null });
-  }
+  useEffect(() => {
+    setExplicitPermissionChoice((current) => (
+      current.scope === permissionScope ? current : { scope: permissionScope, mode: null }
+    ));
+  }, [permissionScope]);
   // Every provider's chosen model, not just the active one: switching provider
   // must restore the model that provider was last used with, and the catalogue
   // that validates them arrives asynchronously per provider.
@@ -451,13 +462,13 @@ export function useChatProviderState({
 
   // Still remembered, so a new chat after this session starts with its provider.
   useEffect(() => {
-    if (!selectedSession?.__provider || selectedSession.__provider === storedProvider) {
+    if (isAssistantHost || !selectedSession?.__provider || selectedSession.__provider === storedProvider) {
       return;
     }
 
-    setProvider(selectedSession.__provider);
+    setStoredProvider(selectedSession.__provider);
     writeSelectedProvider(selectedSession.__provider);
-  }, [storedProvider, selectedSession]);
+  }, [isAssistantHost, storedProvider, selectedSession]);
 
   // Permission prompts belong to a session, not to the transient provider
   // selection that is synchronized after navigation.
@@ -643,7 +654,7 @@ export function useChatProviderState({
 
   // A new chat starts from what the project's latest session ran with.
   useEffect(() => {
-    if (selectedSessionId || !selectedProjectPath) {
+    if (isAssistantHost || selectedSessionId || !selectedProjectPath) {
       return;
     }
 
@@ -683,7 +694,7 @@ export function useChatProviderState({
     return () => {
       cancelled = true;
     };
-  }, [newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
+  }, [isAssistantHost, newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
 
   const activeSessionId = selectedSessionId ?? composerSession?.sessionId ?? null;
   const activeSessionPermissionMode = sessionSelection
@@ -837,6 +848,10 @@ export function useChatProviderState({
     const requestId = sessionSelectionLoadRequestIdRef.current + 1;
     sessionSelectionLoadRequestIdRef.current = requestId;
 
+    if (isAssistantHost) {
+      return;
+    }
+
     const targetProvider = provider;
     const targetSessionKey = selectedSessionId ? getSessionSelectionKey(targetProvider, selectedSessionId) : null;
     if (!selectedSessionId || !targetSessionKey) {
@@ -923,7 +938,7 @@ export function useChatProviderState({
     return () => {
       abort.abort();
     };
-  }, [selectedSessionId, provider, waitForSessionSaves, sessionSelectionRevision]);
+  }, [isAssistantHost, selectedSessionId, provider, waitForSessionSaves, sessionSelectionRevision]);
 
   /**
    * Applies a model choice.
@@ -933,6 +948,18 @@ export function useChatProviderState({
    * session so reopening it later restores this model.
    */
   const selectProviderModel = useCallback(async (targetProvider: LLMProvider, model: string) => {
+    if (assistant) {
+      const saved = await assistant.updateDefaults({ model });
+      if (saved === false) {
+        const message = i18n.isInitialized
+          ? i18n.t('chat:misc.assistantModelSaveFailed', {
+            defaultValue: 'Could not save assistant model selection.',
+          })
+          : 'Could not save assistant model selection.';
+        throw new Error(message);
+      }
+      return { scope: 'session' as const, model };
+    }
     setStoredProviderModel(targetProvider, model);
     // Also when a new chat already has its id but no selected session yet,
     // while the project selection still shows.
@@ -971,7 +998,7 @@ export function useChatProviderState({
         }));
     }
     return { scope: 'session' as const, model: storedModel };
-  }, [clearProjectSelectionField, isComposerTarget, resolvePickTarget, setStoredProviderModel, trackSessionSave]);
+  }, [assistant, clearProjectSelectionField, isComposerTarget, resolvePickTarget, setStoredProviderModel, trackSessionSave]);
 
   /**
    * Applies an effort choice optimistically and persists it for the open
@@ -979,6 +1006,14 @@ export function useChatProviderState({
    * the latest click.
    */
   const selectProviderEffort = useCallback(async (targetProvider: LLMProvider, effort: string) => {
+    if (assistant) {
+      const normalizedEffort = effort === DEFAULT_EFFORT_VALUE ? '' : effort;
+      const saved = await assistant.updateDefaults({ effort: normalizedEffort });
+      if (saved === false) {
+        throw new Error('Unable to change the reasoning effort for this session.');
+      }
+      return { scope: 'session' as const, effort: normalizedEffort };
+    }
     const target = resolvePickTarget(targetProvider);
     // A new chat showing the project's model keeps the pick with that model: the
     // provider default is checked against the provider's own model and would drop it.
@@ -1043,7 +1078,7 @@ export function useChatProviderState({
       }
       throw error;
     }
-  }, [clearProjectSelectionField, isComposerTarget, projectModel, provider, resolvePickTarget, setStoredProviderEffort, trackSessionSave]);
+  }, [assistant, clearProjectSelectionField, isComposerTarget, projectModel, provider, resolvePickTarget, setStoredProviderEffort, trackSessionSave]);
 
   /**
    * Whether a model pick for a provider is saved on a session, for the /model

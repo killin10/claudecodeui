@@ -1,9 +1,11 @@
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { SchedulesPage } from '@/modules/schedules';
 import { AssistantPage, type useAssistantSession } from '@/modules/personal-agent';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import { useWorkspaceRouteMode } from '@/modules/project-workspace/hooks/useWorkspaceRouteMode';
+import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import type {
   AppTab,
   SessionEstablishedContext,
@@ -21,8 +23,7 @@ function ProjectMainRegion({
   navigate,
 }: ProjectWorkspaceShellProps & { assistant?: ReturnType<typeof useAssistantSession> }) {
   const { isSchedules, isAssistantConversation } = useWorkspaceRouteMode();
-  // The embedded workspace opens on chat independently of the last project tab.
-  const [assistantTab, setAssistantTab] = useState<AppTab>('chat');
+  const workspaceHost = useWorkspaceHost();
   const {
     selectedProject,
     selectedSession,
@@ -39,6 +40,20 @@ function ProjectMainRegion({
     renameSession,
     routeSessionId,
   } = useProjectMainState();
+
+  const currentTab = workspaceHost.activeTab ?? activeTab;
+  const hostSetActiveTab = workspaceHost.setActiveTab;
+  const handleSetActiveTab = useCallback<Dispatch<SetStateAction<AppTab>>>(
+    (nextTab) => {
+      if (!hostSetActiveTab) {
+        setActiveTab(nextTab);
+        return;
+      }
+      const resolved = typeof nextTab === 'function' ? nextTab(currentTab) : nextTab;
+      hostSetActiveTab(resolved);
+    },
+    [currentTab, hostSetActiveTab, setActiveTab],
+  );
 
   const handleOpenSidebar = useCallback(() => {
     setSidebarOpen(true);
@@ -77,8 +92,8 @@ function ProjectMainRegion({
       selectedSession={selectedSession}
       routeSessionId={routeSessionId}
       isVisible={!assistant || (isAssistantConversation && assistant.ready)}
-      activeTab={assistant ? assistantTab : activeTab}
-      setActiveTab={assistant ? setAssistantTab : setActiveTab}
+      activeTab={currentTab}
+      setActiveTab={handleSetActiveTab}
       ws={ws}
       sendMessage={sendMessage}
       isMobile={isMobile}

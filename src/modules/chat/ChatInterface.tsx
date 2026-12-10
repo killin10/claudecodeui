@@ -2,8 +2,9 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } 
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
-import { DEFAULT_EFFORT_VALUE, PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
+import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
+import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
@@ -85,7 +86,8 @@ function ChatInterface({
   const { subscribe, isConnected } = useWebSocket();
   const { t } = useTranslation('chat');
   const hostExtension = useContext(ChatHostExtensionContext);
-  const hostExecution = hostExtension?.execution;
+  const workspaceHost = useWorkspaceHost();
+  const hostExecution = hostExtension?.execution ?? workspaceHost.execution;
   const processingSessions = useProcessingSessions();
   const {
     markSessionProcessing: onSessionProcessing,
@@ -486,43 +488,20 @@ function ChatInterface({
   // The empty state picks for any provider, the composer for its own. Either
   // pick also replaces the model a new chat takes from its project.
   const pickProviderModel = useCallback((targetProvider: LLMProvider, model: string) => {
-    if (hostExecution) {
-      hostExecution.updateDefaults({ model });
-      return;
-    }
     selectProviderModel(targetProvider, model)
       .catch((error) => console.error('Error changing the model:', error));
-  }, [hostExecution, selectProviderModel]);
-  const handleSetProvider = useCallback((nextProvider: LLMProvider) => {
-    if (hostExecution) return;
-    setProvider(nextProvider);
-  }, [hostExecution, setProvider]);
+  }, [selectProviderModel]);
   const handleSelectComposerModel = useCallback((model: string) => {
-    if (hostExecution) return hostExecution.updateDefaults({ model });
     pickProviderModel(provider, model);
-  }, [hostExecution, pickProviderModel, provider]);
-
-  const handleSelectModalModel = useCallback(async (targetProvider: LLMProvider, model: string) => {
-    if (hostExecution) {
-      const saved = await hostExecution.updateDefaults({ model });
-      if (saved === false) {
-        throw new Error(t('misc.assistantModelSaveFailed', {
-          defaultValue: 'Could not save assistant model selection.',
-        }));
-      }
-      return { scope: 'session' as const, model };
-    }
-    return selectProviderModel(targetProvider, model);
-  }, [hostExecution, selectProviderModel, t]);
+  }, [pickProviderModel, provider]);
 
   const handleSelectComposerEffort = useCallback(async (effort: string) => {
-    if (hostExecution) return hostExecution.updateDefaults({ effort: effort === DEFAULT_EFFORT_VALUE ? '' : effort });
     try {
       await selectProviderEffort(provider, effort);
     } catch (error) {
       console.error('Error changing the active session reasoning effort:', error);
     }
-  }, [hostExecution, provider, selectProviderEffort]);
+  }, [provider, selectProviderEffort]);
 
   // Mirrors ChatComposer's own visibility check so the message pane can
   // reserve enough bottom space to keep the floating status tab from
@@ -625,7 +604,7 @@ function ChatInterface({
               selectedSession={selectedSession}
               currentSessionId={currentSessionId}
               provider={provider}
-              setProvider={handleSetProvider}
+              setProvider={setProvider}
               textareaRef={textareaRef}
               providerModels={providerModels}
               setProviderModel={pickProviderModel}
@@ -777,7 +756,7 @@ function ChatInterface({
         activeProvider={provider}
         activeProviderModel={currentProviderModel}
         savesPickOnSession={savesPickOnSession}
-        onSelectProviderModel={handleSelectModalModel}
+        onSelectProviderModel={selectProviderModel}
       />
 
       <Dialog open={isModelLibraryOpen} onOpenChange={setIsModelLibraryOpen}>

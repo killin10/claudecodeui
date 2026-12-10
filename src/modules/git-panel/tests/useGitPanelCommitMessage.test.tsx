@@ -4,8 +4,8 @@ import { createElement, type ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
-import { ChatHostExtensionContext } from '@/modules/chat';
 import { useGitPanelController } from '@/modules/git-panel/hooks/useGitPanelController';
+import { WorkspaceHostContext } from '@/shared/context/WorkspaceHostContext';
 import type { ChatExecutionOverride, Project, ProjectSession } from '@/shared/types';
 import { getProviderModelStorageKey } from '@/shared/utils';
 
@@ -59,7 +59,7 @@ describe('useGitPanelController generateCommitMessage', () => {
     localStorage.clear();
   });
 
-  it('uses hostExecution provider and model under ChatHostExtensionContext instead of raw localStorage', async () => {
+  it('uses hostExecution provider and model under WorkspaceHostContext instead of raw localStorage', async () => {
     localStorage.setItem(getProviderModelStorageKey('opencode'), 'stale-local-model');
     localStorage.setItem(getProviderModelStorageKey('codex'), 'stale-codex-model');
 
@@ -71,7 +71,7 @@ describe('useGitPanelController generateCommitMessage', () => {
       updateDefaults: () => {},
     };
     const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(ChatHostExtensionContext.Provider, { value: { execution } }, children);
+      createElement(WorkspaceHostContext.Provider, { value: { mode: 'assistant', execution } }, children);
 
     const { result } = renderHook(
       () => useGitPanelController({ selectedProject: project, selectedSession: session, activeView: 'changes' }),
@@ -105,7 +105,7 @@ describe('useGitPanelController generateCommitMessage', () => {
       updateDefaults: () => {},
     };
     const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(ChatHostExtensionContext.Provider, { value: { execution } }, children);
+      createElement(WorkspaceHostContext.Provider, { value: { mode: 'assistant', execution } }, children);
 
     const { result } = renderHook(
       () => useGitPanelController({ selectedProject: project, selectedSession: session, activeView: 'changes' }),
@@ -126,7 +126,7 @@ describe('useGitPanelController generateCommitMessage', () => {
     ]);
   });
 
-  it('falls back to localStorage model outside ChatHostExtensionContext', async () => {
+  it('falls back to localStorage model outside WorkspaceHostContext', async () => {
     localStorage.setItem(getProviderModelStorageKey('codex'), 'gpt-5-codex');
 
     const { result } = renderHook(

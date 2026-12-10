@@ -48,7 +48,7 @@ export function useAssistantSession(
   open: boolean,
   subscribe: (listener: (event: ServerEvent) => void) => () => void,
 ): AssistantSessionState {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation(['common', 'assistant']);
   // Keep the last id mounted while another tab is open. Recheck it before enabling input
   // on return, since a model change in Settings may have allocated a different binding.
   // Discriminated on `ready`: when true, `id` (non-empty), `selection`, and `execution` are always defined.
@@ -128,6 +128,7 @@ export function useAssistantSession(
           __provider: execution.provider,
           __projectId: project.projectId,
         };
+        const displayTitle = t('assistant:title');
         setBinding((previous) => {
           // Preserve object identities on no-op focus revalidation so chat contexts do not churn.
           if (
@@ -140,14 +141,15 @@ export function useAssistantSession(
             previous.execution.model === execution.model &&
             previous.execution.effort === execution.effort &&
             previous.execution.permissionMode === execution.permissionMode &&
-            previous.execution.initialTitle === initialTitle
+            previous.execution.initialTitle === initialTitle &&
+            previous.execution.displayTitle === displayTitle
           ) {
             return previous;
           }
           return {
             id: sessionId,
             selection: { project, session },
-            execution: { ...execution, initialTitle, updateDefaults },
+            execution: { ...execution, initialTitle, displayTitle, updateDefaults },
             ready: true,
             error: '',
           };

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
 import { PI_ASSISTANT_EXCLUDED_COMMANDS } from '@/shared/constants';
+import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
 import { useProjectSlashCommands } from '@/shared/hooks/useProjectSlashCommands';
 import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
@@ -27,15 +28,12 @@ type QuickSettingsPanelViewProps = {
   // Receives a command picked on the Commands tab; the caller decides where
   // it goes (the project workspace hands it to the chat composer).
   onInsertCommand?: (command: SlashCommand) => void;
-  /** True while the Personal Agent host route is active so host-disabled commands stay hidden. */
-  isAssistantHost?: boolean;
 };
 
 /** Exported as QuickSettingsPanel and rendered by the project-workspace module as its quick settings drawer — an overlay by default, docked into the workspace row when pinned. */
 function QuickSettingsPanelView({
   selectedProject,
   onInsertCommand,
-  isAssistantHost = false,
 }: QuickSettingsPanelViewProps) {
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const canPin = !isMobile;
@@ -51,8 +49,12 @@ function QuickSettingsPanelView({
   const { isDarkMode } = useTheme();
   const preferences = useUiPreferences();
   const setPreference = useSetUiPreference();
-  const provider = useSelectedProvider();
-  const excludeCommands = isAssistantHost && provider === 'pi' ? PI_ASSISTANT_EXCLUDED_COMMANDS : undefined;
+  const workspaceHost = useWorkspaceHost();
+  const selectedProvider = useSelectedProvider();
+  const provider = workspaceHost.execution?.provider ?? selectedProvider;
+  const excludeCommands =
+    workspaceHost.excludedSlashCommands
+    ?? (workspaceHost.mode === 'assistant' && provider === 'pi' ? PI_ASSISTANT_EXCLUDED_COMMANDS : undefined);
   const {
     commands,
     isLoading: isLoadingCommands,

@@ -2,16 +2,19 @@ import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import QuickSettingsPanelView from '@/modules/quick-settings-panel/QuickSettingsPanelView';
-import type { Project } from '@/shared/types';
+import { PI_ASSISTANT_EXCLUDED_COMMANDS } from '@/shared/constants';
+import { WorkspaceHostContext } from '@/shared/context/WorkspaceHostContext';
+import type { ChatExecutionOverride, LLMProvider, Project } from '@/shared/types';
 
 const useProjectSlashCommandsMock = vi.fn();
+const selectedProviderState = vi.hoisted(() => ({ current: 'pi' as LLMProvider }));
 
 vi.mock('@/shared/hooks/useProjectSlashCommands', () => ({
   useProjectSlashCommands: (...args: unknown[]) => useProjectSlashCommandsMock(...args),
 }));
 
 vi.mock('@/shared/hooks/useSelectedProvider', () => ({
-  useSelectedProvider: () => 'pi',
+  useSelectedProvider: () => selectedProviderState.current,
 }));
 
 vi.mock('@/shared/hooks/useDeviceSettings', () => ({
@@ -78,8 +81,17 @@ const sampleProject: Project = {
   sessions: [],
 };
 
-describe('QuickSettingsPanelView Pi Personal Agent slash command filtering', () => {
+const piExecution: ChatExecutionOverride = {
+  provider: 'pi',
+  model: 'pi-default',
+  effort: '',
+  permissionMode: 'default',
+  updateDefaults: () => {},
+};
+
+describe('QuickSettingsPanelView WorkspaceHostContext slash command filtering', () => {
   beforeEach(() => {
+    selectedProviderState.current = 'pi';
     useProjectSlashCommandsMock.mockReset();
     useProjectSlashCommandsMock.mockReturnValue({
       commands: [],
@@ -88,8 +100,37 @@ describe('QuickSettingsPanelView Pi Personal Agent slash command filtering', () 
     });
   });
 
+  it('uses WorkspaceHostContext execution provider and excludedSlashCommands even when global selectedProvider differs', () => {
+    selectedProviderState.current = 'claude';
+
+    render(
+      <WorkspaceHostContext.Provider
+        value={{
+          mode: 'assistant',
+          execution: piExecution,
+          excludedSlashCommands: PI_ASSISTANT_EXCLUDED_COMMANDS,
+        }}
+      >
+        <QuickSettingsPanelView selectedProject={sampleProject} />
+      </WorkspaceHostContext.Provider>,
+    );
+
+    expect(useProjectSlashCommandsMock).toHaveBeenCalledWith(
+      sampleProject,
+      'pi',
+      expect.objectContaining({
+        enabled: true,
+        excludeCommands: ['/compact'],
+      }),
+    );
+  });
+
   it('excludes /compact for Pi when mounted on the Personal Agent host route', () => {
-    render(<QuickSettingsPanelView selectedProject={sampleProject} isAssistantHost />);
+    render(
+      <WorkspaceHostContext.Provider value={{ mode: 'assistant', execution: piExecution }}>
+        <QuickSettingsPanelView selectedProject={sampleProject} />
+      </WorkspaceHostContext.Provider>,
+    );
 
     expect(useProjectSlashCommandsMock).toHaveBeenCalledWith(
       sampleProject,
@@ -102,7 +143,11 @@ describe('QuickSettingsPanelView Pi Personal Agent slash command filtering', () 
   });
 
   it('keeps /compact for Pi on ordinary project routes', () => {
-    render(<QuickSettingsPanelView selectedProject={sampleProject} isAssistantHost={false} />);
+    render(
+      <WorkspaceHostContext.Provider value={{ mode: 'project' }}>
+        <QuickSettingsPanelView selectedProject={sampleProject} />
+      </WorkspaceHostContext.Provider>,
+    );
 
     expect(useProjectSlashCommandsMock).toHaveBeenCalledWith(
       sampleProject,

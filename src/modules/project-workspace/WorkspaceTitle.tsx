@@ -1,7 +1,6 @@
-import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { ChatHostExtensionContext } from '@/modules/chat';
+import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { LLMProviderLogo } from '@/shared/ui';
 import type { AppTab, Project, ProjectSession } from '@/shared/types';
 import { usePlugins } from '@/modules/plugins';
@@ -62,10 +61,12 @@ export default function WorkspaceTitle({
 
   const showSessionIcon = activeTab === 'chat' && Boolean(selectedSession);
   const showChatNewSession = activeTab === 'chat' && !selectedSession;
-  const assistant = useContext(ChatHostExtensionContext)?.execution;
+  const workspaceHost = useWorkspaceHost();
+  const hostExecution = workspaceHost.execution;
+  const hostDisplayTitle = workspaceHost.displayTitle ?? hostExecution?.displayTitle;
   const storedTitle = selectedSession ? getSessionTitle(selectedSession) : '';
   const sessionTitle =
-    assistant?.displayTitle && assistant.initialTitle === storedTitle ? assistant.displayTitle : storedTitle;
+    hostDisplayTitle && hostExecution?.initialTitle === storedTitle ? hostDisplayTitle : storedTitle;
 
   const {
     isEditing: isRenaming,
