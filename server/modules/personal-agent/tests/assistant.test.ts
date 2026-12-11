@@ -254,6 +254,20 @@ test('a late foreground result honors end, while unverified cancellation stays i
   }
 });
 
+test('settings save persists preselected digest execution while ordinary summaries are disabled', async (t) => {
+  const { saveValidatedSettings } = await import('../agent-actions.js');
+  const { agentWorkspace } = await import('../agent-workspace.js');
+  const { sessionControlService } = await import('@/modules/session-control/index.js');
+  const owner = Number(getConnection().prepare("INSERT INTO users(username,password_hash) VALUES ('digest-preset','unused')").run().lastInsertRowid);
+  t.mock.method(agentWorkspace, 'syncSettings', async () => {});
+  t.mock.method(sessionControlService, 'validateModel', async () => 'main/model');
+  const digest = { enabled: false, provider: 'pi', model: 'fixture/light', effort: 'medium' };
+  await saveValidatedSettings(owner, { ...execution('main/model'), digest, requestId: 'preselect' });
+  const persisted = agentService.settings(owner).digest;
+  assert.ok(persisted);
+  assert.deepEqual({ enabled: persisted.enabled, provider: persisted.provider, model: persisted.model, effort: persisted.effort }, digest);
+});
+
 test('assistant name is owner-scoped, bounded after trim and reused for creation, retries and notifications', async (t) => {
   const { personalAgentDb } = await import('@/modules/database/index.js');
   const { buildNotificationPayload, registerAssistantNotificationTitleResolver } = await import('@/modules/notifications/index.js');
