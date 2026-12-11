@@ -3,10 +3,12 @@ import test from 'node:test';
 
 import { closeConnection, digestQueueDb, getConnection, initializeDatabase } from '@/modules/database/index.js';
 
-import { rozDigestService, sweepDigests } from '../roz-digest.service.js';
+import { resetDigestRuntimeState, rozDigestService, sweepDigests } from '../roz-digest.service.js';
 import { DEFAULT_ROZ_DIGEST } from '../../../../shared/roz.js';
 
-test('worker advances only consumed messages, rolls up open items, observes idle gate and persists its budget', async () => {
+test.beforeEach(resetDigestRuntimeState);
+
+test('worker advances only consumed messages, rolls up open items and charges actual model calls', async () => {
   closeConnection();
   process.env.DATABASE_PATH = ':memory:';
   try {
@@ -72,10 +74,13 @@ test('worker advances only consumed messages, rolls up open items, observes idle
       source_msg_count: 2,
       digest_version: 2,
     });
-    assert.equal(digestQueueDb.reserve(1, 2), false);
+    assert.equal(rozDigestService.status(1).hourlyUsed, 2);
+    db.exec("INSERT INTO sessions(session_id,provider,updated_at) VALUES('another','pi',datetime('now','-1 hour'))");
+    await sweepDigests(1, 7, io);
+    assert.equal(modelCalls, 2);
     db.exec("DELETE FROM sessions WHERE session_id='chat'");
     assert.equal(db.prepare('SELECT * FROM session_digests').get(), undefined);
-    assert.equal(db.prepare('SELECT * FROM activity_index_fts').get(), undefined);
+    assert.deepEqual(rozDigestService.list(1, {}).items, []);
   } finally {
     closeConnection();
     delete process.env.DATABASE_PATH;
@@ -92,6 +97,7 @@ test('roll-up checkpoints stay private across the five-slice cap, hourly limit a
       INSERT INTO sessions(session_id,provider,updated_at) VALUES('long','pi',datetime('now','-1 hour'));
       INSERT INTO session_digests(session_id,owner,source_updated_at,status,digest_version,last_cursor_value,summary)
         SELECT session_id,1,updated_at,'ready',1,'24','legacy noise' FROM sessions;`);
+    db.exec("UPDATE session_digests SET updated_at='2000-01-01T00:00:00.000Z'");
     db.prepare('INSERT INTO agent_assistants(owner,identity,settings) VALUES(1,?,?)').run(
       'a', JSON.stringify({ digest: { ...DEFAULT_ROZ_DIGEST, enabled: true, model: 'test', maxPerHour: 6 } }),
     );
@@ -128,7 +134,11 @@ test('roll-up checkpoints stay private across the five-slice cap, hourly limit a
     await sweep();
     assert.equal(calls, 6);
     assert.deepEqual(state(), { status: 'pending', source_msg_count: 18 });
-    db.exec('DELETE FROM digest_attempts');
+    resetDigestRuntimeState();
+    const restarted = rozDigestService.status(1);
+    assert.equal(restarted.hourlyUsed, 1); // One recently updated session, despite six pre-restart calls.
+    assert.equal(restarted.lastRunAt, null);
+    assert.equal(restarted.lastError, null);
     abort = true;
     await sweep();
     assert.deepEqual(state(), { status: 'pending', source_msg_count: 18 });

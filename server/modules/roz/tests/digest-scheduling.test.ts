@@ -4,7 +4,43 @@ import test from 'node:test';
 import { closeConnection, digestQueueDb, getConnection, initializeDatabase } from '@/modules/database/index.js';
 
 import { DEFAULT_ROZ_DIGEST } from '../../../../shared/roz.js';
-import { rozDigestService, sweepDigests } from '../roz-digest.service.js';
+import { resetDigestRuntimeState, rozDigestService, sweepDigests } from '../roz-digest.service.js';
+
+test.beforeEach(resetDigestRuntimeState);
+
+test('cold start seeds each owner once and releases a full window at the hour boundary', async (t) => {
+  closeConnection();
+  process.env.DATABASE_PATH = ':memory:';
+  try {
+    await initializeDatabase();
+    const db = getConnection();
+    const now = Date.now();
+    t.mock.timers.enable({ apis: ['Date'], now });
+    db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x'),(2,'two','x');
+      INSERT INTO agent_assistants(owner,identity,settings)
+        VALUES(1,'one','{"digest":{"enabled":true,"maxPerHour":1}}');
+      INSERT INTO sessions(session_id,provider,user_id,updated_at)
+        VALUES('old','pi',1,datetime('now','-1 hour')),('recent','pi',1,datetime('now','-1 hour')),
+        ('foreign','pi',2,datetime('now','-1 hour'));`);
+    const seed = db.prepare('INSERT INTO session_digests(session_id,owner,updated_at) VALUES(?,?,?)');
+    seed.run('old', 1, new Date(now - 3_600_000).toISOString());
+    seed.run('recent', 1, new Date(now - 3_599_000).toISOString());
+    seed.run('foreign', 2, new Date(now).toISOString());
+    assert.equal(rozDigestService.status(1).hourlyUsed, 1);
+    assert.equal(await sweepDigests(1), 0); // Full on the first sweep; no model or transcript read.
+    db.exec("DELETE FROM session_digests WHERE session_id='recent'");
+    assert.equal(rozDigestService.status(1).hourlyUsed, 1); // No re-seeding.
+    t.mock.timers.tick(1_000);
+    assert.equal(rozDigestService.status(1).hourlyUsed, 0);
+    assert.equal(rozDigestService.status(2).hourlyUsed, 1);
+    resetDigestRuntimeState();
+    assert.equal(rozDigestService.status(1).lastRunAt, null);
+    assert.equal(rozDigestService.status(1).hourlyUsed, 0);
+  } finally {
+    closeConnection();
+    delete process.env.DATABASE_PATH;
+  }
+});
 
 test('candidate admission, zero-token rules, bounded retries and manual retry respect owner and session privacy', async () => {
   closeConnection();
@@ -39,6 +75,10 @@ test('candidate admission, zero-token rules, bounded retries and manual retry re
         .sort(),
       ['broken', 'short'],
     );
+    const initial = rozDigestService.status(1);
+    assert.equal(initial.lastRunAt, null);
+    assert.equal(initial.lastError, null);
+    assert.equal(initial.hourlyUsed, 1); // The excluded row also has a recent updated_at.
     let calls = 0;
     const io = {
       running: async () => false,
@@ -73,6 +113,10 @@ test('candidate admission, zero-token rules, bounded retries and manual retry re
       const start = Date.now();
       await sweepDigests(1, 7, io);
       assert.equal(calls, i + 1);
+      const status = rozDigestService.status(1);
+      assert.match(status.lastError!, /valid JSON/);
+      assert.ok(status.lastRunAt);
+      assert.equal(status.hourlyUsed, initial.hourlyUsed + calls);
       assert.ok(Date.parse(state().next!) >= start + minutes * 60_000);
       assert.ok(Date.parse(state().next!) <= Date.now() + minutes * 60_000);
       assert.equal(state().status, 'pending');

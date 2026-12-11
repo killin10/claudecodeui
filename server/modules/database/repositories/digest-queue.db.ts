@@ -149,37 +149,11 @@ export const digestQueueDb = {
       )
       .run(owner);
   },
-  hourly(owner: number) {
-    return (
-      getConnection()
-        .prepare('SELECT count(*) AS n FROM digest_attempts WHERE owner=? AND attempted_at>?')
-        .get(owner, Date.now() - 3600000) as { n: number }
-    ).n;
-  },
-  reserve(owner: number, limit: number) {
-    return getConnection()
-      .transaction(() => {
-        getConnection()
-          .prepare('DELETE FROM digest_attempts WHERE attempted_at<=?')
-          .run(Date.now() - 3600000);
-        if (this.hourly(owner) >= limit) return false;
-        getConnection().prepare('INSERT INTO digest_attempts VALUES(?,?)').run(owner, Date.now());
-        return true;
-      })
-      .immediate();
-  },
-  recordSweep(owner: number, error: string | null) {
-    getConnection()
-      .prepare(
-        `INSERT INTO digest_sweeps(owner,last_run_at,last_error) VALUES(?,${now},?)
-      ON CONFLICT(owner) DO UPDATE SET last_run_at=excluded.last_run_at,last_error=excluded.last_error`,
-      )
-      .run(owner, error);
-  },
-  lastSweep(owner: number) {
-    return getConnection()
-      .prepare('SELECT last_run_at AS lastRunAt,last_error AS lastError FROM digest_sweeps WHERE owner=?')
-      .get(owner) as { lastRunAt: string; lastError: string | null } | undefined;
+  recentUpdatedTimestamps(owner: number, sinceIso: string): number[] {
+    const timestamps = getConnection()
+      .prepare('SELECT updated_at FROM session_digests WHERE owner=? AND updated_at>?')
+      .pluck().all(owner, sinceIso) as string[];
+    return timestamps.map(value => Date.parse(value));
   },
   counts(owner: number, days: number) {
     return getConnection()
