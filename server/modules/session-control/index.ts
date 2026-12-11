@@ -14,6 +14,6 @@ export { peekReceipt, runWithReceipt } from './idempotency.js';
 export { createSubmissionDispatcher } from './session-submissions.service.js';
 
 // Server lifecycle snapshots owned sessions and enqueues restart continuations.
-export { registerAssistantRestartResumer, resumeSessionsAfterRestart, stopSessionsForRestart } from './session-restart.service.js';
-// Personal Agent uses `createSubmissionResult` for interactive runs and `subscribeSubmissionTerminal` for event-driven worker wakeups.
+export { registerRozRestartResumer, resumeSessionsAfterRestart, stopSessionsForRestart } from './session-restart.service.js';
+// Roz uses `createSubmissionResult` for interactive runs and `subscribeSubmissionTerminal` for event-driven worker wakeups.
 export { createSubmissionResult, subscribeSubmissionTerminal } from './submission-result.js';

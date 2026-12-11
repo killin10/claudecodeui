@@ -6,12 +6,12 @@ import test from 'node:test';
 
 import {
   appConfigDb,
-  assistantHistoryRequest,
+  rozHistoryRequest,
   closeConnection,
   getConnection,
   idempotencyReceiptsDb,
   initializeDatabase,
-  personalAgentDb,
+  rozDb,
   projectsDb,
   scheduledMessagesDb,
   schedulesDb,
@@ -434,7 +434,7 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
       `INSERT INTO agent_runs(id, seq, owner, kind, task_id, revision, agent_session_id, state, model, input)
        VALUES ('run-origin-1', 1, ?, 'main', NULL, 1, 'b-origin', 'active', 'm', '{}')`,
     ).run(owner);
-    personalAgentDb.insertTask({
+    rozDb.insertTask({
       id: 'task-origin',
       owner,
       title: 'Origin',
@@ -449,8 +449,8 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
       cwd: '',
       createdByRunId: 'run-origin-1',
     });
-    assert.equal(personalAgentDb.isTaskCreatedByRun(owner, 'task-origin', 'run-origin-1'), true);
-    assert.equal(personalAgentDb.isTaskCreatedByRun(owner, 'task-origin', 'run-other'), false);
+    assert.equal(rozDb.isTaskCreatedByRun(owner, 'task-origin', 'run-origin-1'), true);
+    assert.equal(rozDb.isTaskCreatedByRun(owner, 'task-origin', 'run-other'), false);
 
     // agent_session_directory does not crash when agent_sessions.cwd is absent from projects,
     // and enforces the bound cwd once that project exists.
@@ -487,7 +487,7 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
       `INSERT INTO session_submissions(id, user_id, session_id, state, content, options, created_at, updated_at)
        VALUES ('pa-sub-1', ?, 'pa-task-sess', 'succeeded', 'hi', '{}', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z')`,
     ).run(owner);
-    personalAgentDb.insertTask({
+    rozDb.insertTask({
       id: 'pa-task-1',
       owner,
       title: 'Legacy task',
@@ -502,7 +502,7 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
       cwd: '/workspace/pa',
     });
 
-    // Simulate pre-Iteration-1 Personal Agent tables.
+    // Simulate pre-Iteration-1 Roz tables.
     db.pragma('foreign_keys = OFF');
     db.exec(`
       DROP TRIGGER IF EXISTS agent_session_directory;
@@ -673,7 +673,7 @@ test('initializeDatabase migrates legacy agent_messages and colon-encoded artifa
   await withIsolatedDatabase(async () => {
     const db = getConnection();
     const owner = Number(userDb.createUser('legacy-timeline-user', 'hash').id);
-    personalAgentDb.insertTask({
+    rozDb.insertTask({
       id: 'tl-live',
       owner,
       title: 'Live task',
@@ -687,7 +687,7 @@ test('initializeDatabase migrates legacy agent_messages and colon-encoded artifa
       permissionMode: 'default',
       cwd: '/workspace/tl',
     });
-    personalAgentDb.insertTask({
+    rozDb.insertTask({
       id: 'tl-deleted',
       owner,
       title: 'Deleted task',
@@ -895,11 +895,11 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
     assert.equal(linkedEntry.interaction_id, 'legacy-q-1');
 
     // DTO projection keeps full compatibility.
-    const cronTask = personalAgentDb.getTask(owner, 't-cron');
+    const cronTask = rozDb.getTask(owner, 't-cron');
     assert.equal(cronTask?.trackingCron, '0 9 * * *');
     assert.equal(cronTask?.trackingZone, 'Asia/Shanghai');
     assert.equal(cronTask?.nextCheck, 1800000000000);
-    const askTask = personalAgentDb.getTask(owner, 't-ask');
+    const askTask = rozDb.getTask(owner, 't-ask');
     assert.equal(askTask?.question, 'Approve draft?');
     assert.equal(askTask?.questionId, 'legacy-q-1');
 
@@ -911,10 +911,10 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
     assert.deepEqual(disabledTrigger, { enabled: 0, next_fire_at: 0 });
 
     // Governance columns on agent_assistants and priority column + index on agent_runs exist.
-    const assistantCols = (db.pragma('table_info(agent_assistants)') as Array<{ name: string }>).map((c) => c.name);
-    assert.ok(assistantCols.includes('paused'));
-    assert.ok(assistantCols.includes('daily_run_limit'));
-    assert.ok(assistantCols.includes('max_concurrent_runs'));
+    const rozCols = (db.pragma('table_info(agent_assistants)') as Array<{ name: string }>).map((c) => c.name);
+    assert.ok(rozCols.includes('paused'));
+    assert.ok(rozCols.includes('daily_run_limit'));
+    assert.ok(rozCols.includes('max_concurrent_runs'));
     const runCols = (db.pragma('table_info(agent_runs)') as Array<{ name: string }>).map((c) => c.name);
     assert.ok(runCols.includes('priority'));
     const workIdx = db
@@ -926,17 +926,17 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
   });
 });
 
-test('assistantHistoryRequest unwraps legacy and interactive wrapped runs without colliding on user-pasted JSON', async () => {
+test('rozHistoryRequest unwraps legacy and interactive wrapped runs without colliding on user-pasted JSON', async () => {
   await withIsolatedDatabase(() => {
     const owner = Number(userDb.createUser('history-user', 'hash').id);
     const workspaceDir = '/tmp/assistant-history-test';
-    personalAgentDb.ensureWorkspace(owner, 'identity-history-test');
+    rozDb.ensureWorkspace(owner, 'identity-history-test');
     const sessionId = 'main-session-1';
     sessionsDb.createAppSession(sessionId, 'opencode', workspaceDir);
     sessionsDb.assignOwner(sessionId, owner);
-    const agentSessionId = 'agent-session-1';
-    personalAgentDb.insertAgentSession({
-      id: agentSessionId,
+    const rozSessionId = 'agent-session-1';
+    rozDb.insertRozSession({
+      id: rozSessionId,
       owner,
       task: '',
       provider: 'opencode',
@@ -947,7 +947,7 @@ test('assistantHistoryRequest unwraps legacy and interactive wrapped runs withou
       cwd: workspaceDir,
       reportToken: '',
     });
-    personalAgentDb.attachRuntimeSession(agentSessionId, sessionId);
+    rozDb.attachRuntimeSession(rozSessionId, sessionId);
 
     const legacyWrapped = JSON.stringify({
       instructions: '',
@@ -987,13 +987,13 @@ test('assistantHistoryRequest unwraps legacy and interactive wrapped runs withou
         createdAt: now,
         updatedAt: now,
       });
-      personalAgentDb.insertActiveMainRun({
+      rozDb.insertActiveMainRun({
         id,
         owner,
         revision,
         model: 'openai/gpt-6.2',
         input: runInput,
-        agentSessionId,
+        rozSessionId,
         session: sessionId,
         submission: subId,
         capability: 'cap-' + id,
@@ -1007,14 +1007,14 @@ test('assistantHistoryRequest unwraps legacy and interactive wrapped runs withou
     insertTurn('run-2', 'sub-2', '我有哪些未读的私聊消息？', interactiveWrapped, 2);
     insertTurn('run-3', 'sub-3', interactiveWrapped, pastedTurnWrapped, 3);
 
-    assert.equal(assistantHistoryRequest(sessionId, legacyWrapped), '旧格式问题');
-    assert.equal(assistantHistoryRequest(sessionId, interactiveWrapped), '我有哪些未读的私聊消息？');
+    assert.equal(rozHistoryRequest(sessionId, legacyWrapped), '旧格式问题');
+    assert.equal(rozHistoryRequest(sessionId, interactiveWrapped), '我有哪些未读的私聊消息？');
     // The turn where the user pasted the JSON must unwrap once to the pasted JSON, not lose it.
-    assert.equal(assistantHistoryRequest(sessionId, pastedTurnWrapped), interactiveWrapped);
+    assert.equal(rozHistoryRequest(sessionId, pastedTurnWrapped), interactiveWrapped);
     // Arbitrary user-pasted JSON with a `request` field that was never an agent_runs.input stays intact.
     const arbitraryJson = JSON.stringify({ interactive: true, request: 'should stay verbatim' });
-    assert.equal(assistantHistoryRequest(sessionId, arbitraryJson), arbitraryJson);
+    assert.equal(rozHistoryRequest(sessionId, arbitraryJson), arbitraryJson);
     // Plain text bypasses lookup untouched.
-    assert.equal(assistantHistoryRequest(sessionId, '普通消息'), '普通消息');
+    assert.equal(rozHistoryRequest(sessionId, '普通消息'), '普通消息');
   });
 });

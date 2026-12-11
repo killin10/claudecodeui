@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { AppTab, Project, ProjectSession } from '@/shared/types';
 import { cn } from '@/shared/utils';
-import { AssistantHeaderChip } from '@/modules/personal-agent';
+import { RozHeaderChip } from '@/modules/roz';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 import WorkspaceConnectionStatus from '@/modules/project-workspace/WorkspaceConnectionStatus';
 import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
@@ -113,7 +113,7 @@ export default function WorkspaceHeader({
             onRenameSession={onRenameSession}
           />}
           <WorkspaceConnectionStatus />
-          {!taskIdentity && isMobile && onMenuClick && <AssistantHeaderChip className="ml-auto md:hidden" />}
+          {!taskIdentity && isMobile && onMenuClick && <RozHeaderChip className="ml-auto md:hidden" />}
         </div>
 
         <div className={taskIdentity ? 'min-w-20 flex-1' : '-mx-3 min-w-0 sm:mx-0 sm:flex-1'}>

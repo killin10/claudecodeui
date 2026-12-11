@@ -8,15 +8,15 @@ import {
   closeConnection,
   getConnection,
   initializeDatabase,
-  personalAgentDb,
+  rozDb,
   sessionsDb,
   userDb,
 } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import {
-  registerAssistantProviderHooks,
-  resolveActiveAssistantContext,
-} from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+  registerRozProviderHooks,
+  resolveActiveRozContext,
+} from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import { createProviderRuntimeService } from '@/modules/providers/services/provider-runtime.service.js';
 import type { IProvider, IProviderRuntime } from '@/shared/interfaces.js';
 import type { LLMProvider } from '@/shared/types.js';
@@ -154,21 +154,21 @@ test('routes permission decisions through provider-owned runtime capabilities', 
   ]);
 });
 
-test('fails closed on Personal Agent sessions and workspaces when Personal Agent runtime hooks are unregistered', { concurrency: false }, async (t) => {
+test('fails closed on Roz sessions and workspaces when Roz runtime hooks are unregistered', { concurrency: false }, async (t) => {
   const prevDb = process.env.DATABASE_PATH;
   const root = await mkdtemp(path.join(os.tmpdir(), 'provider-runtime-fail-closed-'));
   const ordinaryDir = path.join(root, 'ordinary-project');
-  const assistantWorkspaceDir = path.join(root, 'assistant-workspaces', 'owner');
+  const rozWorkspaceDir = path.join(root, 'assistant-workspaces', 'owner');
   await mkdir(ordinaryDir, { recursive: true });
-  await mkdir(assistantWorkspaceDir, { recursive: true });
+  await mkdir(rozWorkspaceDir, { recursive: true });
 
   closeConnection();
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
   await initializeDatabase();
-  registerAssistantProviderHooks(null);
+  registerRozProviderHooks(null);
 
   t.after(async () => {
-    registerAssistantProviderHooks(null);
+    registerRozProviderHooks(null);
     closeConnection();
     if (prevDb === undefined) {
       delete process.env.DATABASE_PATH;
@@ -179,14 +179,14 @@ test('fails closed on Personal Agent sessions and workspaces when Personal Agent
   });
 
   const ownerId = Number(userDb.createUser('fail-closed-owner', 'hash').id);
-  const assistantSessionId = sessionsDb.createSession('pa-session-locked', 'claude', assistantWorkspaceDir, 'Assistant');
-  personalAgentDb.ensureWorkspace(ownerId, assistantWorkspaceDir);
+  const rozSessionId = sessionsDb.createSession('pa-session-locked', 'claude', rozWorkspaceDir, 'Assistant');
+  rozDb.ensureWorkspace(ownerId, rozWorkspaceDir);
   getConnection()
     .prepare(
       `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
        VALUES ('agent-sess-locked', ?, NULL, 1, 1, 'claude', '', 'default', '', ?, ?, ?, '')`,
     )
-    .run(ownerId, assistantWorkspaceDir, assistantWorkspaceDir, assistantSessionId);
+    .run(ownerId, rozWorkspaceDir, rozWorkspaceDir, rozSessionId);
 
   const rawRuns: string[] = [];
   const runtime = createRuntime({
@@ -200,28 +200,28 @@ test('fails closed on Personal Agent sessions and workspaces when Personal Agent
 
   const isLockedError = (error: unknown): boolean => {
     const appError = error as { code?: string; statusCode?: number };
-    assert.equal(appError.code, 'ASSISTANT_SESSION_LOCKED');
+    assert.equal(appError.code, 'ROZ_SESSION_LOCKED');
     assert.equal(appError.statusCode, 403);
     return true;
   };
 
   // Unregistered runtime interceptor must fail closed for assistant workspace or assistant session.
   await assert.rejects(
-    service.run('claude', 'blocked-by-workspace', { projectPath: assistantWorkspaceDir }, writer),
+    service.run('claude', 'blocked-by-workspace', { projectPath: rozWorkspaceDir }, writer),
     isLockedError,
   );
   await assert.rejects(
-    service.run('claude', 'blocked-by-session', { sessionId: assistantSessionId, projectPath: ordinaryDir }, writer),
+    service.run('claude', 'blocked-by-session', { sessionId: rozSessionId, projectPath: ordinaryDir }, writer),
     isLockedError,
   );
   assert.deepEqual(rawRuns, [], 'raw provider.runtime.run must never execute for an unregistered assistant target');
 
-  // Unregistered resolveActiveAssistantContext must also fail closed for assistant workspace or session.
-  assert.throws(() => resolveActiveAssistantContext(assistantWorkspaceDir, null), isLockedError);
-  assert.throws(() => resolveActiveAssistantContext(ordinaryDir, assistantSessionId), isLockedError);
+  // Unregistered resolveActiveRozContext must also fail closed for assistant workspace or session.
+  assert.throws(() => resolveActiveRozContext(rozWorkspaceDir, null), isLockedError);
+  assert.throws(() => resolveActiveRozContext(ordinaryDir, rozSessionId), isLockedError);
 
   // Ordinary sessions and workspaces continue working seamlessly.
-  assert.equal(resolveActiveAssistantContext(ordinaryDir, 'ordinary-session'), null);
+  assert.equal(resolveActiveRozContext(ordinaryDir, 'ordinary-session'), null);
   assert.equal(
     await service.run('claude', 'allowed-ordinary', { sessionId: 'ordinary-session', projectPath: ordinaryDir }, writer),
     'raw-complete',

@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { useAssistantSession } from '@/modules/personal-agent';
+import { useRozSession } from '@/modules/roz';
 import { PaletteOpsProvider } from '@/modules/command-palette';
 import { ProjectsStateProvider } from '@/modules/project-workspace/context/ProjectsStateContext';
 import {
@@ -29,27 +29,27 @@ export default function ProjectWorkspaceRoute() {
 
 function ProjectWorkspaceRouteContent() {
   const navigate = useNavigate();
-  const { isSchedules, isAssistant, isAssistantConversation } = useWorkspaceRouteMode();
+  const { isSchedules, isRoz, isRozConversation } = useWorkspaceRouteMode();
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage, subscribe } = useWebSocket();
-  const assistant = useAssistantSession(isAssistantConversation, subscribe);
+  const roz = useRozSession(isRozConversation, subscribe);
   const { isSessionProcessing } = useSessionProtectionActions();
 
   useVisualViewportKeyboardOffset();
 
   return (
     <ProjectsStateProvider
-      sessionId={isAssistant ? assistant.id || undefined : sessionId}
-      assistantSelection={isAssistant ? assistant.selection : undefined}
-      isSessionViewVisible={isAssistantConversation || (!isSchedules && !isAssistant)}
+      sessionId={isRoz ? roz.id || undefined : sessionId}
+      rozSelection={isRoz ? roz.selection : undefined}
+      isSessionViewVisible={isRozConversation || (!isSchedules && !isRoz)}
       navigate={navigate}
       subscribe={subscribe}
       isMobile={isMobile}
       isSessionProcessing={isSessionProcessing}
     >
       <ProjectWorkspaceShell
-        assistant={isAssistant ? assistant : undefined}
+        roz={isRoz ? roz : undefined}
         isMobile={isMobile}
         ws={ws}
         sendMessage={sendMessage}

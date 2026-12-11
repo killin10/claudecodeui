@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { assistantSession, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { rozSession, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import {
   WS_OPEN_STATE,
   connectedClients,
@@ -45,7 +45,7 @@ async function buildSessionUpsertedRecord(
   // existed — both lookups land on the same row anyway.
   let row = sessionsDb.getSessionByProviderSessionId(sessionIdOrProviderSessionId)
     ?? sessionsDb.getSessionById(sessionIdOrProviderSessionId);
-  if (!row || row.isArchived || assistantSession(row.session_id)) {
+  if (!row || row.isArchived || rozSession(row.session_id)) {
     return null;
   }
 
@@ -147,7 +147,7 @@ export { buildSessionUpsertedEvent };
 
 /** Used by session mutations to remove rows from connected sidebars (scoped to owner for private providers). */
 export function broadcastSessionRemoved(sessionId: string, projectPath: string | null, ownerUserId?: number | null): void {
-  if (assistantSession(sessionId)) return;
+  if (rozSession(sessionId)) return;
   const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
   if (ownerUserId !== undefined && ownerUserId !== null) {
     const payload = JSON.stringify({

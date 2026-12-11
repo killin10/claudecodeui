@@ -12,7 +12,7 @@ import {
   getConnection,
   initializeDatabase,
   notificationPreferencesDb,
-  personalAgentDb,
+  rozDb,
   sessionControlDb,
   sessionExtensionsDb,
   sessionsDb,
@@ -22,11 +22,11 @@ import {
   registerDesktopNotificationClient,
   unregisterDesktopNotificationClient,
 } from '@/modules/notifications/index.js';
-import { registerPersonalAgentRuntime } from '@/modules/personal-agent/index.js';
+import { registerRozRuntime } from '@/modules/roz/index.js';
 import { AcpPermissions } from '@/modules/providers/acp/acp-permissions.js';
 import { AcpRuntime, clearAcpSessionCostUsd, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
-import { bindAntigravityAssistantTurn } from '@/modules/providers/list/antigravity/antigravity-assistant.provider.js';
+import { bindAntigravityRozTurn } from '@/modules/providers/list/antigravity/antigravity-roz.provider.js';
 import {
   ANTIGRAVITY_DEFAULT_MODEL_ID,
   ANTIGRAVITY_EFFORT_CONFIG_ID,
@@ -35,7 +35,7 @@ import {
 } from '@/modules/providers/list/antigravity/antigravity-cli.js';
 import { CodexRunPermissions } from '@/modules/providers/list/codex/codex-permissions.provider.js';
 import { OpenCodePermissionGateway } from '@/modules/providers/list/opencode/opencode-permissions.provider.js';
-import { registerAssistantProviderHooks } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+import { registerRozProviderHooks } from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import { createSubmissionResult } from '@/modules/session-control/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
 import type { NormalizedMessage, SessionSubmission } from '@/shared/types.js';
@@ -62,7 +62,7 @@ function fixture(
     effortConfigId: ANTIGRAVITY_EFFORT_CONFIG_ID,
     mapPermissionMode: mapAntigravityPermissionMode,
     bindTurn: () => mode.startsWith('assistant-') ? {
-      mcpServers: [{ type: 'http', name: 'assistant', url: 'http://127.0.0.1', headers: [{ name: 'Authorization', value: 'Bearer fixture-turn' }] }],
+      mcpServers: [{ type: 'http', name: 'cloudcli_roz', url: 'http://127.0.0.1', headers: [{ name: 'Authorization', value: 'Bearer fixture-turn' }] }],
       promptPrefix: [{ type: 'text', text: 'role instructions\nfresh context' }], request: 'Original user request',
     } : undefined,
     ...extraRuntimeOptions,
@@ -330,14 +330,14 @@ test('unattended ACP and Codex permissions auto-decline immediately without emit
   assert.equal(codexFrames.length, 0);
 });
 
-test('bindAntigravityAssistantTurn verifies required MCP tools and injects background report helper with persistent reportToken', async (t) => {
+test('bindAntigravityRozTurn verifies required MCP tools and injects background report helper with persistent reportToken', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'agy-assistant-preflight-'));
   const prevDb = process.env.DATABASE_PATH;
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
   closeConnection();
   await initializeDatabase();
   t.after(() => {
-    registerAssistantProviderHooks(null);
+    registerRozProviderHooks(null);
     closeConnection();
     if (prevDb === undefined) delete process.env.DATABASE_PATH;
     else process.env.DATABASE_PATH = prevDb;
@@ -349,20 +349,20 @@ test('bindAntigravityAssistantTurn verifies required MCP tools and injects backg
   const workspaceDir = path.join(root, 'assistant-workspaces', 'owner');
   mkdirSync(workspaceDir, { recursive: true });
   const appSessionId = sessionsDb.createSession('agy-pa-session-1', 'antigravity', workspaceDir, 'AGY Task');
-  personalAgentDb.ensureWorkspace(ownerId, workspaceDir);
+  rozDb.ensureWorkspace(ownerId, workspaceDir);
   const taskId = 'task-agy-1';
   const now = Date.now();
   db.prepare(
     `INSERT INTO agent_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
      VALUES (?, ?, 'T', 'Req', 'Crit', 0, 'acp-default', 1, 'running', '', ?, ?, 'antigravity', 'auto', '')`,
   ).run(taskId, ownerId, now, workspaceDir);
-  const agentSessionId = 'agent-sess-agy-1';
+  const rozSessionId = 'agent-sess-agy-1';
   const reportToken = 'c'.repeat(64);
   const turnCapability = 'd'.repeat(64);
   db.prepare(
     `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
      VALUES (?, ?, ?, 1, 1, 'antigravity', 'acp-default', 'auto', '', ?, ?, ?, ?)`,
-  ).run(agentSessionId, ownerId, taskId, workspaceDir, workspaceDir, appSessionId, reportToken);
+  ).run(rozSessionId, ownerId, taskId, workspaceDir, workspaceDir, appSessionId, reportToken);
   const submissionId = 'sub-agy-pa-1';
   sessionControlDb.insert({
     submissionId,
@@ -382,7 +382,7 @@ test('bindAntigravityAssistantTurn verifies required MCP tools and injects backg
   ).run(
     ownerId,
     taskId,
-    agentSessionId,
+    rozSessionId,
     appSessionId,
     submissionId,
     JSON.stringify({ instructions: 'Be helpful', request: 'Run check', task: { id: taskId } }),
@@ -390,21 +390,21 @@ test('bindAntigravityAssistantTurn verifies required MCP tools and injects backg
   );
 
   // Missing required tool fails before spawning agy.
-  registerPersonalAgentRuntime();
-  registerAssistantProviderHooks({
+  registerRozRuntime();
+  registerRozProviderHooks({
     handleMcp: async () => ({ status: 200, payload: { result: { tools: [{ name: 'notify_user' }] } } }),
     requiredTools: () => ['notify_user', 'ask_user', 'deliver_result'],
     instructions: () => 'AGY_ROLE',
     strings: undefined,
   }, { merge: true });
   await assert.rejects(
-    () => dispatchIdentity.run(submissionId, () => bindAntigravityAssistantTurn(workspaceDir, appSessionId)),
+    () => dispatchIdentity.run(submissionId, () => bindAntigravityRozTurn(workspaceDir, appSessionId)),
     /could not connect this assistant turn/i,
   );
 
   // Complete tool list passes and injects background report instructions with persistent reportToken.
   const reportCalls: Array<{ session: string; token: string }> = [];
-  registerAssistantProviderHooks({
+  registerRozProviderHooks({
     handleMcp: async (token) => {
       if (token !== turnCapability) return { status: 401 };
       return {
@@ -425,7 +425,7 @@ test('bindAntigravityAssistantTurn verifies required MCP tools and injects backg
   }, { merge: true });
 
   const binding = await dispatchIdentity.run(submissionId, () =>
-    bindAntigravityAssistantTurn(workspaceDir, appSessionId),
+    bindAntigravityRozTurn(workspaceDir, appSessionId),
   );
   assert.ok(binding);
   assert.deepEqual(reportCalls, [{ session: appSessionId, token: reportToken }]);
@@ -536,32 +536,35 @@ test('bindAntigravityAssistantTurn verifies required MCP tools and injects backg
 
   // Verify parallel assistant MCP capability remains valid while submission is waiting-for-input.
   sessionControlDb.transition(submissionId, ['running'], 'waiting-for-input');
-  assert.ok(personalAgentDb.findLiveRunByCapability(turnCapability));
+  assert.ok(rozDb.findLiveRunByCapability(turnCapability));
   sessionControlDb.transition(submissionId, ['waiting-for-input'], 'running');
 });
 
-test('AcpPermissions exempts trusted cloudcli_assistant MCP tools while OpenCode unattended rejects immediately without notifying', async () => {
+test('AcpPermissions exempts trusted cloudcli_roz MCP tools while OpenCode unattended rejects immediately without notifying', async () => {
   const acpFrames: NormalizedMessage[] = [];
   const acpPermissions = new AcpPermissions(
     'antigravity',
     'acp-trusted-1',
     { userId: 1, send: (msg) => acpFrames.push(msg as NormalizedMessage) },
-    { unattended: true, trustedAssistantTools: ['notify_user', 'deliver_result'] },
+    { unattended: true, trustedRozTools: ['notify_user', 'deliver_result'] },
   );
 
   // Trusted MCP tool auto-approves even in unattended mode.
-  const allowedMcp = await acpPermissions.ask(
-    {
-      sessionId: 'native-1',
-      toolCall: { toolCallId: 'tc-mcp', title: 'cloudcli_assistant:deliver_result', kind: 'other' },
-      options: [
-        { optionId: 'allow-1', name: 'Allow', kind: 'allow_once' },
-        { optionId: 'reject-1', name: 'Reject', kind: 'reject_once' },
-      ],
-    },
-    new AbortController().signal,
-  );
-  assert.deepEqual(allowedMcp, { outcome: { outcome: 'selected', optionId: 'allow-1' } });
+  for (const title of ['cloudcli_roz:deliver_result', 'mcp__cloudcli_roz__deliver_result', 'roz_deliver_result',
+    'cloudcli_assistant:deliver_result', 'mcp__cloudcli_assistant__deliver_result', 'assistant_deliver_result']) {
+    const allowedMcp = await acpPermissions.ask(
+      {
+        sessionId: 'native-1',
+        toolCall: { toolCallId: 'tc-mcp', title, kind: 'other' },
+        options: [
+          { optionId: 'allow-1', name: 'Allow', kind: 'allow_once' },
+          { optionId: 'reject-1', name: 'Reject', kind: 'reject_once' },
+        ],
+      },
+      new AbortController().signal,
+    );
+    assert.deepEqual(allowedMcp, { outcome: { outcome: 'selected', optionId: 'allow-1' } });
+  }
   assert.equal(acpFrames.length, 0);
 
   // Shell execution tool with spoofing title is NOT exempted.
@@ -611,7 +614,7 @@ test('AcpPermissions exempts trusted cloudcli_assistant MCP tools while OpenCode
   assert.equal(launched, false);
 
   // OpenCodePermissionGateway with unattended: true immediately rejects ordinary permissions,
-  // auto-allows internal assistant_* MCP tools, and cancels forms without prompting.
+  // auto-allows internal roz_* MCP tools, and cancels forms without prompting.
   const repliedPermissions: Array<{ id: string; reply: string }> = [];
   const rejectedForms: string[] = [];
   const ocSent: unknown[] = [];
@@ -642,7 +645,7 @@ test('AcpPermissions exempts trusted cloudcli_assistant MCP tools while OpenCode
       directory: os.tmpdir(),
       permissionMode: 'default',
       unattended: true,
-      isAssistant: () => true,
+      isRoz: () => true,
       sessionSummary: 'Task',
       sessionId: () => 'oc-unattended-1',
       projectId: () => undefined,
@@ -653,7 +656,7 @@ test('AcpPermissions exempts trusted cloudcli_assistant MCP tools while OpenCode
     },
   );
   gateway.handlePermissionAsked({ id: 'perm-1', sessionID: 'oc-native-1', action: 'bash', resources: ['ls'] } as never);
-  gateway.handlePermissionAsked({ id: 'perm-mcp', sessionID: 'oc-native-1', action: 'assistant_deliver_result', resources: [] } as never);
+  gateway.handlePermissionAsked({ id: 'perm-mcp', sessionID: 'oc-native-1', action: 'cloudcli_roz_deliver_result', resources: [] } as never);
   gateway.askQuestion({ id: 'form-1', sessionID: 'oc-native-1', questions: [] } as never, os.tmpdir());
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(repliedPermissions, [
@@ -730,12 +733,12 @@ test('ACP emits desktop notifications for interactive permissions, completion, a
     'antigravity',
     'acp-notify-unattended',
     { userId: ownerId, send: () => {} },
-    { unattended: true, trustedAssistantTools: ['deliver_result'] },
+    { unattended: true, trustedRozTools: ['deliver_result'] },
   );
   await unattendedPermissions.ask(
     {
       sessionId: 'native-1',
-      toolCall: { toolCallId: 'tc-1', title: 'cloudcli_assistant:deliver_result', kind: 'other' },
+      toolCall: { toolCallId: 'tc-1', title: 'cloudcli_roz:deliver_result', kind: 'other' },
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
     },
     new AbortController().signal,

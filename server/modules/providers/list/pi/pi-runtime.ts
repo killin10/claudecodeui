@@ -12,7 +12,7 @@ import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type { AnyRecord, ProviderRuntimeContext } from '@/shared/types.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage, notifyBestEffort } from '@/shared/utils.js';
 
-import { bindPiAssistantTurn, type PiAssistantTurnBinding } from './pi-assistant.provider.js';
+import { bindPiRozTurn, type PiRozTurnBinding } from './pi-roz.provider.js';
 import {
   createPiTurnScratchDir,
   hasPiMcpConfig,
@@ -87,10 +87,10 @@ export function parsePiCompactCommand(text: string): { customInstructions?: stri
 
 /**
  * Builds the CLI arguments for launching a Pi RPC subprocess. Both ordinary coding chats
- * and Personal Agent turns run against the user's real Pi agent directory with `PI_CHAT_BASE_FLAGS`;
+ * and Roz turns run against the user's real Pi agent directory with `PI_CHAT_BASE_FLAGS`;
  * user MCP extensions (`builtin:mcp`, `builtin:codemode`, `builtin:tool-search`) and `USER_MCP_TOOLS`
- * are enabled whenever user/workspace MCP config exists, while Personal Agent turns also attach
- * `builtin:mcp` and `bindingTools` for `cloudcli_assistant`.
+ * are enabled whenever user/workspace MCP config exists, while Roz turns also attach
+ * `builtin:mcp` and `bindingTools` for `cloudcli_roz`.
  * Used by `pi-runtime.ts` and Pi unit tests.
  */
 export function buildPiRpcArgs(input: {
@@ -101,8 +101,8 @@ export function buildPiRpcArgs(input: {
   modelArgs: string[];
   effortArgs: string[];
   systemPromptArgs: string[];
-  isAssistant: boolean;
-  hasAssistantEndpoint: boolean;
+  isRoz: boolean;
+  hasRozEndpoint: boolean;
   hasUserMcpConfig: boolean;
   unattended: boolean;
   permissionMode: string | undefined;
@@ -110,14 +110,14 @@ export function buildPiRpcArgs(input: {
 }): string[] {
   const mcpArgs = input.hasUserMcpConfig
     ? ['-e', 'builtin:mcp', '-e', 'builtin:codemode', '-e', 'builtin:tool-search']
-    : input.hasAssistantEndpoint
+    : input.hasRozEndpoint
       ? ['-e', 'builtin:mcp']
       : ['--no-mcp'];
-  const interactiveTools = input.isAssistant || input.unattended
+  const interactiveTools = input.isRoz || input.unattended
     ? []
     : ['ask_user_question', ...(input.permissionMode === 'plan' ? ['exit_plan_mode'] : [])];
   const userMcpTools = input.hasUserMcpConfig ? [...USER_MCP_TOOLS] : [];
-  const trimmedSessionName = !input.isAssistant && typeof input.sessionName === 'string'
+  const trimmedSessionName = !input.isRoz && typeof input.sessionName === 'string'
     ? input.sessionName.trim()
     : '';
   const sessionNameArgs = trimmedSessionName ? ['--name', trimmedSessionName] : [];
@@ -193,13 +193,13 @@ async function startRpc(
   approvedRules: string[],
   agent: Awaited<ReturnType<typeof resolvePiAgentConfig>>,
   scratchDir: string,
-  binding: PiAssistantTurnBinding,
+  binding: PiRozTurnBinding,
 ) {
-  const isInteractivePlan = !binding.isAssistant && options.unattended !== true;
+  const isInteractivePlan = !binding.isRoz && options.unattended !== true;
   const scope = {
     ready: turn.ready,
     mode: options.permissionMode,
-    isAssistant: binding.isAssistant,
+    isRoz: binding.isRoz,
     unattended: options.unattended === true,
     tools: binding.tools,
     approvedRules,
@@ -221,7 +221,7 @@ async function startRpc(
   const sessionArgs = await piSessionArgs(turn.sessionId, native, {
     storedJsonlPath,
     projectPath: options.projectPath,
-    isAssistant: binding.isAssistant,
+    isRoz: binding.isRoz,
   });
   const args = buildPiRpcArgs({
     agentDir: agent.agentDir,
@@ -231,8 +231,8 @@ async function startRpc(
     modelArgs: formatPiModelArgs(options.model, agent.defaultArgs),
     effortArgs: formatPiEffortArgs(options.effort, agent.defaultThinkingLevel, { isResuming: Boolean(native) }),
     systemPromptArgs,
-    isAssistant: binding.isAssistant,
-    hasAssistantEndpoint: Boolean(binding.endpoint),
+    isRoz: binding.isRoz,
+    hasRozEndpoint: Boolean(binding.endpoint),
     hasUserMcpConfig: hasPiMcpConfig(options.projectPath, agent.agentDir),
     unattended: options.unattended === true,
     permissionMode: typeof options.permissionMode === 'string' ? options.permissionMode : undefined,
@@ -309,12 +309,12 @@ async function execute(
   approvedRules: string[],
   context: ProviderRuntimeContext,
 ) {
-  const binding = await bindPiAssistantTurn(options.projectPath, turn.sessionId, command);
-  turn.isAssistant = binding.isAssistant;
+  const binding = await bindPiRozTurn(options.projectPath, turn.sessionId, command);
+  turn.isRoz = binding.isRoz;
   const native = context.resolveProviderSessionId(turn.sessionId);
   const hasAttachments = normalizeAttachmentDescriptors(options.images).length > 0
     || normalizeAttachmentDescriptors(options.files).length > 0;
-  const compactCommand = !binding.isAssistant && !hasAttachments
+  const compactCommand = !binding.isRoz && !hasAttachments
     ? parsePiCompactCommand(binding.userPrompt)
     : null;
   if (compactCommand && !native) {
@@ -330,7 +330,7 @@ async function execute(
     const rawSessionName = sessionRow?.custom_name?.trim()
       || (typeof options.sessionSummary === 'string' ? options.sessionSummary.trim() : '');
     const initialSessionName = !native
-      && !binding.isAssistant
+      && !binding.isRoz
       && rawSessionName
       && rawSessionName !== 'Untitled Pi Session'
       && rawSessionName !== 'New Session'
@@ -347,14 +347,14 @@ async function execute(
       scratch.directory,
       binding,
     );
-    boundNativeId = await verifyBinding(turn, rpc, native, options.model, binding.isAssistant, context);
+    boundNativeId = await verifyBinding(turn, rpc, native, options.model, binding.isRoz, context);
     turn.cancelled.signal.throwIfAborted();
 
     const prepared = await preparePiUserInput(
       binding.userPrompt,
       options,
       options.projectPath,
-      !binding.isAssistant,
+      !binding.isRoz,
     );
     turn.cancelled.signal.throwIfAborted();
 
@@ -503,7 +503,7 @@ export const piRuntime: IProviderRuntime = {
       const permissionMode = options.permissionMode ?? sessionRow?.permission_mode ?? 'default';
       const effort = options.effort ?? sessionRow?.effort ?? undefined;
       await execute(turn, command, { ...options, model, permissionMode, effort }, mergedApprovedRules, context);
-      // This completes the submission; only the Personal Agent reporting tools change the task outcome.
+      // This completes the submission; only the Roz reporting tools change the task outcome.
       exitCode = 0;
       if (!turn.cancelled.signal.aborted) {
         reportedStop = true;

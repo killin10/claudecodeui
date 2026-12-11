@@ -2,8 +2,8 @@ import { readdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { resolveActiveAssistantContext } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
-import { assistantHostConfig, prepareAssistantHost } from './assistant-host.provider.js';
+import { resolveActiveRozContext } from '@/modules/providers/services/roz-mcp-bridge.service.js';
+import { rozHostConfig, prepareRozHost } from './roz-host.provider.js';
 import type {
   OpenCodeClient as OpencodeClient,
 } from '@opencode/client';
@@ -253,7 +253,7 @@ class OpenCodeRun {
   private error: string | null = null;
   private rootIdle = false;
   private foregroundStarted = false;
-  private isAssistant = false;
+  private isRoz = false;
   private completeSent = false;
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined;
   private reconciliationTimer: ReturnType<typeof setInterval> | undefined;
@@ -293,7 +293,7 @@ class OpenCodeRun {
     this.gateway = new OpenCodePermissionGateway(this.turn, {
       appSessionId: this.appSessionId, userId: writer.userId ?? null, directory: this.directory,
       permissionMode: options.permissionMode, unattended: options.unattended === true,
-      isAssistant: () => this.isAssistant,
+      isRoz: () => this.isRoz,
       sessionSummary: options.sessionSummary,
       sessionId: this.sessionId, projectId: () => this.projectId, stopped: () => this.ended,
       send: this.send, fail: this.fail, notify: this.notify,
@@ -335,7 +335,7 @@ class OpenCodeRun {
   }
 
   private async steer(command: string, options: AnyRecord): Promise<boolean> {
-    if (this.isAssistant || !this.foregroundStarted || this.rootIdle || this.error || this.ended || this.turn.aborted || this.completeSent || !this.turn.client || !this.turn.providerSessionId) {
+    if (this.isRoz || !this.foregroundStarted || this.rootIdle || this.error || this.ended || this.turn.aborted || this.completeSent || !this.turn.client || !this.turn.providerSessionId) {
       return false;
     }
     return this.steering.send(command, options);
@@ -441,9 +441,9 @@ class OpenCodeRun {
 
   private async startHost(): Promise<OpencodeClient> {
     this.turn.abortController.signal.throwIfAborted();
-    const assistant = resolveActiveAssistantContext(this.directory, this.appSessionId);
-    this.isAssistant = Boolean(assistant);
-    const config = assistant ? assistantHostConfig(assistant) : undefined;
+    const roz = resolveActiveRozContext(this.directory, this.appSessionId);
+    this.isRoz = Boolean(roz);
+    const config = roz ? rozHostConfig(roz) : undefined;
     let started: Awaited<ReturnType<typeof startOpenCodeServer>>;
     try {
       started = await startOpenCodeServer(this.turn.abortController.signal, undefined, config);
@@ -501,25 +501,25 @@ class OpenCodeRun {
     await this.connectEvents(client);
     const model = await this.selectModel(client);
     const signal = this.turn.abortController.signal;
-    const assistant = resolveActiveAssistantContext(this.directory, this.appSessionId);
+    const roz = resolveActiveRozContext(this.directory, this.appSessionId);
     const nativeSession = await prepareOpenCodeSession(client, {
       sessionID: this.turn.providerSessionId, appSessionId: this.appSessionId, directory: this.directory,
-      assistantSession: Boolean(assistant),
+      rozSession: Boolean(roz),
       permissionMode: this.options.permissionMode, permissionModeExplicit: this.options.permissionModeExplicit === true, model,
     }, signal);
     this.projectId = nativeSession.projectID;
-    const assistantContextInjected = assistant
-      ? await prepareAssistantHost(client, this.directory, nativeSession.id, assistant, signal, this.appSessionId)
+    const rozContextInjected = roz
+      ? await prepareRozHost(client, this.directory, nativeSession.id, roz, signal, this.appSessionId)
       : false;
     if (!this.turn.providerSessionId) this.registerSession(nativeSession.id);
     signal.throwIfAborted();
     await recordOpenCodeContextWindows(client, this.turn.providerSessionId!, this.directory, signal, this.appSessionId)
       .catch((error) => console.warn('[OpenCode] Could not record model context windows:', error));
-    if (assistant) {
+    if (roz) {
       await client.session.prompt(
         {
           sessionID: this.turn.providerSessionId!,
-          text: assistantContextInjected ? text : (assistant.context ?? text),
+          text: rozContextInjected ? text : (roz.context ?? text),
           ...(files.length ? { files } : {}),
         },
         { signal },

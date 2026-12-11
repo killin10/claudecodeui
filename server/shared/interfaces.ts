@@ -130,11 +130,11 @@ export interface IProvider {
     getSessionTokenUsage?(args: ProviderTokenUsageLookupArgs): Promise<ProviderTokenUsageResult>;
   };
   /**
-   * Optional Personal Agent lifecycle hooks for workspace relocation, native
+   * Optional Roz lifecycle hooks for workspace relocation, native
    * history checks, background host management, and provider-owned automations.
-   * Consumed by `assistant-directory.service.ts`.
+   * Consumed by `roz-directory.service.ts`.
    */
-  readonly assistant?: {
+  readonly roz?: {
     isNativeHistoryAvailable?(providerSessionId: string): boolean;
     relocateThread?(input: { thread: string; directory: string }): Promise<boolean>;
     maintainBackgroundHost?(active: boolean, force?: boolean): void | Promise<void>;

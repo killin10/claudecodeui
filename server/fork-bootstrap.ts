@@ -1,12 +1,12 @@
 import type { Express, RequestHandler } from 'express';
 
 import {
-  agentMcpRouter,
-  agentRouter,
-  agentWorker,
-  ASSISTANT_MCP_ENDPOINT_PATH,
-  registerPersonalAgentRuntime,
-} from '@/modules/personal-agent/index.js';
+  rozMcpRouter,
+  rozRouter,
+  rozWorker,
+  ROZ_MCP_ENDPOINT_PATH,
+  registerRozRuntime,
+} from '@/modules/roz/index.js';
 import {
   closeScheduleDispatcher,
   createSchedulesRouter,
@@ -30,8 +30,8 @@ const DEFAULT_AGENT_WORKER_CLOSE_TIMEOUT_MS = 5000;
 export function mountForkPublicRoutes(app: Express, parsePublicBody: RequestHandler[]): void {
   // Session automation authenticates a per-user UI API key, independently of the legacy API_KEY gate.
   app.use('/api/session-control/v1/schedules', createSchedulesRouter());
-  registerPersonalAgentRuntime();
-  app.use(ASSISTANT_MCP_ENDPOINT_PATH, parsePublicBody, agentMcpRouter());
+  registerRozRuntime();
+  app.use(ROZ_MCP_ENDPOINT_PATH, parsePublicBody, rozMcpRouter());
   app.use('/api/session-control/v1', createSessionControlRouter(submissionDispatcher));
 }
 
@@ -45,7 +45,7 @@ export function mountForkAuthenticatedRoutes(
   parseAuthenticatedBody: RequestHandler[],
 ): void {
   app.use('/api/schedules', authenticateToken, parseAuthenticatedBody, createSchedulesRouter(true));
-  app.use('/api/personal-agent', authenticateToken, parseAuthenticatedBody, agentRouter());
+  app.use('/api/roz', authenticateToken, parseAuthenticatedBody, rozRouter());
 }
 
 /**
@@ -72,7 +72,7 @@ export async function startForkServices(isShuttingDown: () => boolean): Promise<
   chatRunRegistry.setAcceptingRuns(true);
   submissionDispatcher.start();
   startScheduleDispatcher();
-  agentWorker.start();
+  rozWorker.start();
   return true;
 }
 
@@ -88,7 +88,7 @@ type ForkShutdownHooks = {
 
 /**
  * Stops fork background dispatchers, snapshots and aborts active provider runs
- * for restart recovery, and drains the Personal Agent worker under a bounded
+ * for restart recovery, and drains the Roz worker under a bounded
  * timeout so a stuck or throwing worker can never block process shutdown.
  * Consumed by `server/index.ts` and shutdown unit tests.
  */
@@ -100,9 +100,9 @@ export async function shutdownForkServices(
     setAcceptingRuns: (accepting) => chatRunRegistry.setAcceptingRuns(accepting),
     closeSubmissionDispatcher: () => submissionDispatcher.close(),
     closeScheduleDispatcher,
-    stopAgentWorkerScheduling: () => agentWorker.stopScheduling(),
+    stopAgentWorkerScheduling: () => rozWorker.stopScheduling(),
     stopSessionsForRestart,
-    closeAgentWorker: () => agentWorker.close(),
+    closeAgentWorker: () => rozWorker.close(),
     agentWorkerCloseTimeoutMs: DEFAULT_AGENT_WORKER_CLOSE_TIMEOUT_MS,
     ...overrides,
   };
@@ -113,7 +113,7 @@ export async function shutdownForkServices(
   hooks.stopAgentWorkerScheduling();
 
   // Snapshot restart candidates and abort active provider turns BEFORE waiting
-  // on agentWorker.close(), whose in-flight runs only settle once aborted.
+  // on rozWorker.close(), whose in-flight runs only settle once aborted.
   try {
     await hooks.stopSessionsForRestart(runtime);
   } catch (error) {
@@ -127,14 +127,14 @@ export async function shutdownForkServices(
       Promise.resolve().then(() => hooks.closeAgentWorker()),
       new Promise<void>((resolve) => {
         timeout = setTimeout(() => {
-          console.warn(`[Assistant] Worker close timed out after ${timeoutMs}ms; continuing shutdown`);
+          console.warn(`[Roz] Worker close timed out after ${timeoutMs}ms; continuing shutdown`);
           resolve();
         }, timeoutMs);
         timeout.unref();
       }),
     ]);
   } catch (error) {
-    console.error('[Assistant] Worker close failed during shutdown', error);
+    console.error('[Roz] Worker close failed during shutdown', error);
   } finally {
     clearTimeout(timeout);
   }

@@ -9,7 +9,7 @@ type SettingsSectionProps = {
   className?: string;
 };
 
-/** Used by settings and personal-agent to title a block of settings. */
+/** Used by settings and roz to title a block of settings. */
 export function SettingsSection({ title, description, children, className }: SettingsSectionProps) {
   return (
     <div className={cn('space-y-3', className)}>

@@ -17,7 +17,7 @@ import { api, ApiRequestError } from '@/shared/api';
 import {
   MAX_CHAT_ATTACHMENT_COUNT,
   MAX_CHAT_ATTACHMENT_SIZE_BYTES,
-  PI_ASSISTANT_EXCLUDED_COMMANDS,
+  PI_ROZ_EXCLUDED_COMMANDS,
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
 } from '@/shared/constants';
 import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
@@ -101,8 +101,8 @@ type UseChatComposerStateArgs = {
   supportsSideQuestions?: boolean;
   /** From the capability matrix: when true, slash commands are handled natively by the provider instead of intercepted by CloudCLI. */
   usesNativeSlashCommands?: boolean;
-  /** True when the chat is hosted inside Personal Agent, where Pi RPC compaction (`/compact`) is disabled. */
-  isAssistantHost?: boolean;
+  /** True when the chat is hosted inside Roz, where Pi RPC compaction (`/compact`) is disabled. */
+  isRozHost?: boolean;
 };
 
 type MentionableFile = {
@@ -273,7 +273,7 @@ export function useChatComposerState({
   isConnected = true,
   supportsSideQuestions = false,
   usesNativeSlashCommands = false,
-  isAssistantHost = false,
+  isRozHost = false,
   sendByCtrlEnter,
   supportsSteering = false,
   onSessionProcessing,
@@ -694,10 +694,10 @@ export function useChatComposerState({
   }, [executeCommand]);
 
   const workspaceHost = useWorkspaceHost();
-  const excludedSlashCommands = workspaceHost.mode === 'assistant'
+  const excludedSlashCommands = workspaceHost.mode === 'roz'
     ? workspaceHost.excludedSlashCommands
     : (workspaceHost.excludedSlashCommands
-      ?? (isAssistantHost && provider === 'pi' ? PI_ASSISTANT_EXCLUDED_COMMANDS : undefined));
+      ?? (isRozHost && provider === 'pi' ? PI_ROZ_EXCLUDED_COMMANDS : undefined));
 
   const {
     slashCommands,

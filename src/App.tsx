@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Route, Routes } from 'react-router-dom';
+import { BrowserRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { I18nextProvider } from 'react-i18next';
 
 import { ThemeProvider } from '@/shared/context/ThemeContext';
@@ -105,6 +105,11 @@ function detectRouterBasename() {
   return detectedBasename;
 }
 
+function LegacyRozRedirect() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate replace to={{ pathname: '/roz' + pathname.slice('/assistant'.length), search, hash }} />;
+}
+
 /** Rendered by main.tsx; mounts the shared providers, the auth gate and the project workspace routes. */
 export default function App() {
   const routerBasename = detectRouterBasename();
@@ -122,7 +127,8 @@ export default function App() {
                   <Router basename={routerBasename}>
                     <Routes>
                       <Route path="/schedules" element={<ProjectWorkspaceRoute />} />
-                      <Route path="/assistant/*" element={<ProjectWorkspaceRoute />} />
+                      <Route path="/assistant/*" element={<LegacyRozRedirect />} />
+                      <Route path="/roz/*" element={<ProjectWorkspaceRoute />} />
                       <Route path="/" element={<ProjectWorkspaceRoute />} />
                       <Route path="/session/:sessionId" element={<ProjectWorkspaceRoute />} />
                     </Routes>

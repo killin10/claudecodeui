@@ -38,20 +38,20 @@ export {
 export { generateDigestDraft, supportsDigestDraft } from './services/digest-draft.service.js';
 export { generateProviderCommitMessage } from './services/commit-message.service.js';
 
-// Personal Agent provider-neutral helpers for workspace relocation, history checks, automation cleanup, and background hosts.
+// Roz provider-neutral helpers for workspace relocation, history checks, automation cleanup, and background hosts.
 export {
-  cancelProviderAssistantAutomations,
+  cancelProviderRozAutomations,
   isProviderNativeHistoryAvailable,
-  maintainAssistantBackgroundHosts,
-  relocateAssistantThread,
-} from './services/assistant-directory.service.js';
+  maintainRozBackgroundHosts,
+  relocateRozThread,
+} from './services/roz-directory.service.js';
 
 // openAntigravityTerminal: used by the WebSocket Shell tab for native Antigravity PTY handoff.
 export { openAntigravityTerminal } from './list/antigravity/antigravity.provider.js';
 
-// Assistant MCP bridge exports: thin provider-side hook/context registry consumed by Personal Agent and tests.
+// Roz MCP bridge exports: thin provider-side hook/context registry consumed by Roz and tests.
 export {
-  getAssistantMcpEndpointUrl,
-  registerAssistantProviderHooks,
-  resolveActiveAssistantContext,
-} from './services/assistant-mcp-bridge.service.js';
+  getRozMcpEndpointUrl,
+  registerRozProviderHooks,
+  resolveActiveRozContext,
+} from './services/roz-mcp-bridge.service.js';

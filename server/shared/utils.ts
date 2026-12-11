@@ -115,7 +115,7 @@ export function createCompactionMessage(input: {
 }
 
 //----------------- SECRET COMPARISON UTILITIES ------------
-/** Strip common credentials from untrusted transcript text before clipping or indexing it. Personal Agent uses this for history, search windows and model drafts; never use the result for authentication. */
+/** Strip common credentials from untrusted transcript text before clipping or indexing it. Roz uses this for history, search windows and model drafts; never use the result for authentication. */
 export function redactSessionText(text: string): string {
   return text
     .replace(/-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/gi, '[REDACTED]')

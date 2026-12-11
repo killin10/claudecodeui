@@ -6,12 +6,12 @@ import { useMatch } from 'react-router-dom';
  */
 export function useWorkspaceRouteMode() {
   const isSchedules = Boolean(useMatch('/schedules'));
-  const isAssistant = Boolean(useMatch('/assistant/*'));
-  const isAssistantConversation = Boolean(useMatch('/assistant'));
+  const isRoz = Boolean(useMatch('/roz/*'));
+  const isRozConversation = Boolean(useMatch('/roz'));
 
   return {
     isSchedules,
-    isAssistant,
-    isAssistantConversation,
+    isRoz,
+    isRozConversation,
   };
 }

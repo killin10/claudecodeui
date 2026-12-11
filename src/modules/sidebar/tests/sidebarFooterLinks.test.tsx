@@ -12,16 +12,16 @@ function CurrentPath() {
   return <output>{useLocation().pathname}</output>;
 }
 
-function verifyAssistantNavigation() {
-  const assistantLinks = screen
+function verifyRozNavigation() {
+  const rozLinks = screen
     .getAllByRole('link')
-    .filter((link) => link.getAttribute('href') === '/assistant');
-  expect(assistantLinks.length).toBeGreaterThan(0);
+    .filter((link) => link.getAttribute('href') === '/roz');
+  expect(rozLinks.length).toBeGreaterThan(0);
   expect(screen.getByRole('status').textContent).toBe('/');
-  expect(fireEvent.click(assistantLinks[0])).toBe(false);
-  expect(screen.getByRole('status').textContent).toBe('/assistant');
-  expect(fireEvent.click(assistantLinks[0])).toBe(false);
-  expect(screen.getByRole('status').textContent).toBe('/assistant');
+  expect(fireEvent.click(rozLinks[0])).toBe(false);
+  expect(screen.getByRole('status').textContent).toBe('/roz');
+  expect(fireEvent.click(rozLinks[0])).toBe(false);
+  expect(screen.getByRole('status').textContent).toBe('/roz');
 }
 
 const t = ((key: string) => key) as TFunction;
@@ -62,7 +62,7 @@ test('expanded sidebar elevates assistant to header, footer retains settings and
   expect(screen.queryByText('actions.joinCommunity')).toBeNull();
   expect(screen.getAllByText('actions.settings')).toHaveLength(2);
   expect(screen.getByRole('link', { name: 'schedules:title' })).toBeTruthy();
-  verifyAssistantNavigation();
+  verifyRozNavigation();
   cleanup();
 
   // Footer alone should no longer render the assistant link.
@@ -71,11 +71,11 @@ test('expanded sidebar elevates assistant to header, footer retains settings and
       <SidebarFooter {...actions} currentVersion="1.37.7" releaseInfo={null} latestVersion={null} />
     </MemoryRouter>,
   );
-  expect(screen.queryAllByRole('link').filter((link) => link.getAttribute('href') === '/assistant')).toHaveLength(0);
+  expect(screen.queryAllByRole('link').filter((link) => link.getAttribute('href') === '/roz')).toHaveLength(0);
   cleanup();
 
   render(<MemoryRouter><CurrentPath /><SidebarCollapsed {...actions} onExpand={vi.fn()} /></MemoryRouter>);
-  verifyAssistantNavigation();
+  verifyRozNavigation();
   expect(screen.queryByRole('link', { name: 'actions.reportIssue' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'actions.joinCommunity' })).toBeNull();
   expect(screen.getByRole('button', { name: 'actions.settings' })).toBeTruthy();

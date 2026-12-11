@@ -12,7 +12,7 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
-import { assistantLocales } from '@shared/i18n/personal-agent';
+import { rozLocales } from '@shared/i18n/roz';
 // Import translation resources
 import enCommon from '@/modules/i18n/locales/en/common.json';
 import enSettings from '@/modules/i18n/locales/en/settings.json';
@@ -356,7 +356,7 @@ i18n
     debug: false,
 
     // Namespaces - load only what's needed
-    ns: ['assistant', 'schedules', 'common', 'settings', 'auth', 'sidebar', 'chat', 'codeEditor', 'tasks', 'git'],
+    ns: ['roz', 'schedules', 'common', 'settings', 'auth', 'sidebar', 'chat', 'codeEditor', 'tasks', 'git'],
     defaultNS: 'common',
 
     // Key separator for nested keys (default: '.')
@@ -381,8 +381,8 @@ i18n
     },
   });
 
-for (const [lng, bundle] of Object.entries(assistantLocales)) {
-  i18n.addResourceBundle(lng, 'assistant', bundle, true, true);
+for (const [lng, bundle] of Object.entries(rozLocales)) {
+  i18n.addResourceBundle(lng, 'roz', bundle, true, true);
 }
 
 // Save language preference when it changes

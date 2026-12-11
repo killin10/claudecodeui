@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-import type { AssistantWorkspaceSelection, Project } from '@/shared/types';
+import type { RozWorkspaceSelection, Project } from '@/shared/types';
 
 /**
  * Regression guard for the denormalized selection copy.
@@ -54,15 +54,15 @@ const emit = (event: { kind: string }) => {
   }
 };
 
-const renderProjectsState = async (assistantSelection?: AssistantWorkspaceSelection) => {
+const renderProjectsState = async (rozSelection?: RozWorkspaceSelection) => {
   const { useProjectsState } = await import(
     '@/modules/project-workspace/hooks/useProjectsState'
   );
 
   return renderHook(() =>
     useProjectsState({
-      sessionId: assistantSelection?.session.id,
-      assistantSelection,
+      sessionId: rozSelection?.session.id,
+      rozSelection,
       navigate: vi.fn(),
       subscribe: (listener: ServerEventListener) => {
         listeners.add(listener);
@@ -287,8 +287,8 @@ test('a superseded first load never renders the sidebar as empty', async () => {
 
 test('opens the private assistant session when the project list excludes its workspace', async () => {
   respondWith([buildProject()]);
-  const project = buildProject({ projectId: 'assistant-project', fullPath: '/assistant' });
-  const session = { id: 'assistant-session', __projectId: project.projectId };
+  const project = buildProject({ projectId: 'assistant-project', fullPath: '/roz' });
+  const session = { id: 'roz-session', __projectId: project.projectId };
   const { result } = await renderProjectsState({ project, session });
 
   await waitFor(() => assert.equal(result.current.projects.length, 1));
@@ -314,16 +314,16 @@ test('leaving the assistant selection clears the private session and restores th
   const isSessionProcessing = () => false;
 
   const { result, rerender } = renderHook(
-    ({ assistantSelection }: { assistantSelection?: AssistantWorkspaceSelection }) =>
+    ({ rozSelection }: { rozSelection?: RozWorkspaceSelection }) =>
       useProjectsState({
-        sessionId: assistantSelection?.session.id,
-        assistantSelection,
+        sessionId: rozSelection?.session.id,
+        rozSelection,
         navigate,
         subscribe,
         isMobile: false,
         isSessionProcessing,
       }),
-    { initialProps: { assistantSelection: undefined as AssistantWorkspaceSelection | undefined } },
+    { initialProps: { rozSelection: undefined as RozWorkspaceSelection | undefined } },
   );
 
   await waitFor(() => assert.equal(result.current.projects.length, 2));
@@ -334,16 +334,16 @@ test('leaving the assistant selection clears the private session and restores th
   assert.equal(result.current.selectedProject?.projectId, 'project-2');
   assert.equal(result.current.selectedSession, null);
 
-  const assistantProject = buildProject({ projectId: 'assistant-project', displayName: 'Assistant', fullPath: '/assistant' });
-  const assistantSession = { id: 'assistant-session', __projectId: assistantProject.projectId };
+  const rozProject = buildProject({ projectId: 'assistant-project', displayName: 'Assistant', fullPath: '/roz' });
+  const rozSession = { id: 'roz-session', __projectId: rozProject.projectId };
 
-  rerender({ assistantSelection: { project: assistantProject, session: assistantSession } });
+  rerender({ rozSelection: { project: rozProject, session: rozSession } });
   await waitFor(() => {
     assert.equal(result.current.selectedProject?.projectId, 'assistant-project');
-    assert.equal(result.current.selectedSession?.id, 'assistant-session');
+    assert.equal(result.current.selectedSession?.id, 'roz-session');
   });
 
-  rerender({ assistantSelection: undefined });
+  rerender({ rozSelection: undefined });
   await waitFor(() => {
     assert.equal(result.current.selectedProject?.projectId, 'project-2');
     assert.equal(result.current.selectedSession, null);

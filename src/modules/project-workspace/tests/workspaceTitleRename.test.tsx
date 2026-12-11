@@ -194,7 +194,7 @@ test('the title is not editable without a session or off the chat tab', () => {
 
 test('substitutes host execution displayTitle only while the session still carries initialTitle', () => {
   const hostValue: WorkspaceHostValue = {
-    mode: 'assistant',
+    mode: 'roz',
     displayTitle: 'Localized Assistant',
     execution: {
       provider: 'codex',

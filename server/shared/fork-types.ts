@@ -20,7 +20,7 @@ import type {
  * session-scoped MCP servers, model-only prompt prefix blocks, and the
  * user-visible request text to persist.
  *
- * Used by the Providers ACP runtime and Personal Agent turn dispatchers.
+ * Used by the Providers ACP runtime and Roz turn dispatchers.
  */
 export type AcpTurnBinding = {
   mcpServers: McpServer[];
@@ -143,7 +143,7 @@ export type McpProviderWriteResult = {
  * A durable CLI/API submission. Its ID is stable across queueing and execution;
  * terminal states are never replayed automatically.
  *
- * Used by Database, Session Control, Schedules, and Personal Agent modules.
+ * Used by Database, Session Control, Schedules, and Roz modules.
  */
 export type SessionSubmission = {
   submissionId: string;
@@ -187,34 +187,34 @@ export type {
 } from '../../shared/subscription-usage.js';
 
 // ---------------------------
-//----------------- PERSONAL AGENT CONTRACT ------------
+//----------------- ROZ CONTRACT ------------
 /**
- * Personal Agent services and database repositories share these domain and
+ * Roz services and database repositories share these domain and
  * persistence contracts.
  */
 export type {
-  AgentArtifact,
-  AgentDetail,
-  AgentExecution,
-  AgentMessage,
-  AgentOutputFile,
-  AgentRun,
-  AgentSettings,
-  AgentStatus,
-  AgentTask,
-  AgentTaskEvent,
-  AgentTaskSessionContext,
-  ArchivedMainTurn,
-  ArchivedMainPage,
-  AgentTriggerKind,
-  AgentTriggerSummary,
-} from '../../shared/personal-agent.js';
+  RozArtifact,
+  RozDetail,
+  RozExecution,
+  RozMessage,
+  RozOutputFile,
+  RozRun,
+  RozSettings,
+  RozStatus,
+  RozTask,
+  RozTaskEvent,
+  RozTaskSessionContext,
+  RozArchivedMainTurn,
+  RozArchivedMainPage,
+  RozTriggerKind,
+  RozTriggerSummary,
+} from '../../shared/roz.js';
 
 /**
  * Persisted workspace relocation row in `agent_assistants`, shared between
- * Database and Personal Agent modules.
+ * Database and Roz modules.
  */
-export type PersonalAgentWorkspaceRow = {
+export type RozWorkspaceRow = {
   owner: number;
   directory: string;
   target: string;
@@ -401,9 +401,9 @@ export type ProviderTokenUsageLookupArgs = {
  * dispatching to a provider's native runtime. Returning a Promise short-circuits
  * the default runtime execution; returning `null` lets dispatch continue normally.
  *
- * Used by Providers (`provider-runtime.service.ts`) and Personal Agent
- * (`assistant-runtime-interceptor.ts`) so Providers stays decoupled from
- * Personal Agent domain logic.
+ * Used by Providers (`provider-runtime.service.ts`) and Roz
+ * (`roz-runtime-interceptor.ts`) so Providers stays decoupled from
+ * Roz domain logic.
  */
 export type RuntimeRunInterceptor = (
   provider: IProvider,
@@ -416,11 +416,11 @@ export type RuntimeRunInterceptor = (
 /**
  * Active assistant run metadata resolved for a dispatched provider turn.
  *
- * Used by Providers assistant adapters (`assistant-mcp-bridge.service.ts`,
- * `assistant-turn-preflight.ts`, Codex/OpenCode/Pi/Antigravity hosts) and
- * Personal Agent (`assistant-runtime-interceptor.ts`).
+ * Used by Providers assistant adapters (`roz-mcp-bridge.service.ts`,
+ * `roz-turn-preflight.ts`, Codex/OpenCode/Pi/Antigravity hosts) and
+ * Roz (`roz-runtime-interceptor.ts`).
  */
-export type ActiveAssistantRunContext = {
+export type ActiveRozRunContext = {
   owner: number;
   task: string;
   capability: string;
@@ -431,9 +431,9 @@ export type ActiveAssistantRunContext = {
 /**
  * Localized error and status strings surfaced by provider-side assistant hosts.
  *
- * Used by Providers (`assistant-mcp-bridge.service.ts`) and Personal Agent (`agent-i18n.ts`).
+ * Used by Providers (`roz-mcp-bridge.service.ts`) and Roz (`roz-i18n.ts`).
  */
-export type AssistantHostStrings = {
+export type RozHostStrings = {
   taskServer: string;
   toolsOffline: string;
   taskToolsDenied: string;
@@ -443,32 +443,32 @@ export type AssistantHostStrings = {
 
 /**
  * In-process JSON-RPC handler for assistant MCP tool calls, avoiding loopback HTTP
- * when the provider host and Personal Agent run in the same Node process.
+ * when the provider host and Roz run in the same Node process.
  *
- * Used by Providers (`assistant-mcp-bridge.service.ts`) and Personal Agent (`agent-mcp.ts`).
+ * Used by Providers (`roz-mcp-bridge.service.ts`) and Roz (`roz-mcp.ts`).
  */
-export type AssistantMcpJsonRpcHandler = (
+export type RozMcpJsonRpcHandler = (
   bearerToken: string,
   request: { id?: unknown; method: string; params?: AnyRecord },
 ) => Promise<{ status: number; payload?: { error?: unknown; result?: AnyRecord } }>;
 
 /**
- * Provider-side hook contract registered by Personal Agent so provider adapters
+ * Provider-side hook contract registered by Roz so provider adapters
  * can resolve active assistant context, verify MCP tools, and fetch instructions
- * without importing Personal Agent or querying Personal Agent tables directly.
+ * without importing Roz or querying Roz tables directly.
  *
- * Used by Providers (`assistant-mcp-bridge.service.ts`) and Personal Agent (`index.ts`).
+ * Used by Providers (`roz-mcp-bridge.service.ts`) and Roz (`index.ts`).
  */
-export type AssistantProviderHooks = {
-  handleMcp?: AssistantMcpJsonRpcHandler;
+export type RozProviderHooks = {
+  handleMcp?: RozMcpJsonRpcHandler;
   getMcpEndpointUrl?: () => string;
   resolveActiveContext?: (
     directory: string,
     session: string | null,
     turnScoped?: boolean,
-  ) => ActiveAssistantRunContext | null;
+  ) => ActiveRozRunContext | null;
   instructions?: (task: string) => string;
   backgroundReportInstructions?: (session: string, token: string) => Promise<string>;
-  strings?: (owner?: number) => AssistantHostStrings;
+  strings?: (owner?: number) => RozHostStrings;
   requiredTools?: (task: string) => readonly string[];
 };

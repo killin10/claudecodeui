@@ -884,7 +884,7 @@ export const sessionsDb = {
     if (!filter.includeArchived) clauses.push('s.isArchived = 0');
     clauses.push(filter.includeMainHistory ? '(a.id IS NULL OR a.task_id IS NOT NULL OR a.is_current=0)' : '(a.id IS NULL OR a.task_id IS NOT NULL)');
     if (filter.kind === 'chat') clauses.push('a.id IS NULL');
-    if (filter.kind === 'assistant_task') clauses.push('a.task_id IS NOT NULL');
+    if (filter.kind === 'roz_task') clauses.push('a.task_id IS NOT NULL');
     for (const [value, clause] of [
       [filter.id, 's.session_id=?'], [filter.projectPath, 's.project_path=?'], [filter.provider, 's.provider=?'],
       [filter.since, 'julianday(s.updated_at)>=julianday(?)'], [filter.until, 'julianday(s.updated_at)<=julianday(?)'],
@@ -901,12 +901,12 @@ export const sessionsDb = {
       LEFT JOIN agent_tasks t ON t.id=a.task_id WHERE ${clauses.join(' AND ')}`;
     const db = getConnection();
     const sessions = db.prepare(`SELECT s.session_id AS sessionId, a.task_id AS taskId,
-      CASE WHEN a.id IS NULL THEN 'chat' WHEN a.task_id IS NULL THEN 'assistant_main' ELSE 'assistant_task' END AS kind,
+      CASE WHEN a.id IS NULL THEN 'chat' WHEN a.task_id IS NULL THEN 'roz_main' ELSE 'roz_task' END AS kind,
       s.provider, COALESCE(s.custom_name, t.title, s.session_id) AS title, s.project_path AS projectPath,
       strftime('%Y-%m-%dT%H:%M:%fZ',s.created_at) AS createdAt, strftime('%Y-%m-%dT%H:%M:%fZ',s.updated_at) AS updatedAt,
       s.isArchived, EXISTS(SELECT 1 FROM session_digests d WHERE d.owner=? AND d.session_id=s.session_id AND d.status='ready' AND d.digest_version>0 AND d.excluded=0) AS hasDigest ${from}
       ORDER BY julianday(s.updated_at) DESC,s.session_id LIMIT ? OFFSET ?`).all(owner,...params, filter.limit ?? -1, filter.offset ?? 0) as Array<{
-        sessionId: string; taskId: string | null; kind: 'chat'|'assistant_main'|'assistant_task'; provider: string;
+        sessionId: string; taskId: string | null; kind: 'chat'|'roz_main'|'roz_task'; provider: string;
         title: string; projectPath: string | null; updatedAt: string; createdAt: string; isArchived: number; hasDigest: number;
       }>;
     const total = filter.limit === undefined ? sessions.length : (db.prepare(`SELECT count(*) AS total ${from}`).get(...params) as {total:number}).total;
@@ -937,7 +937,7 @@ export const sessionsDb = {
    */
   getRecentSessionsPage(limit: number, offset: number, userId?: number | null): RecentSessionsPage {
     const db = getConnection();
-    const ownerFilter = ownerVisibilityFilter(userId, { alias: 'sessions', excludeAssistantSessions: true });
+    const ownerFilter = ownerVisibilityFilter(userId, { alias: 'sessions', excludeRozSessions: true });
     const visibilityClause = `
       sessions.isArchived = 0
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
@@ -992,7 +992,7 @@ export const sessionsDb = {
   getSessionsByProjectPath(projectPath: string, userId?: number | null): SessionRow[] {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantSessions: true });
+    const ownerFilter = ownerVisibilityFilter(userId, { excludeRozSessions: true });
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
@@ -1033,7 +1033,7 @@ export const sessionsDb = {
   getSessionsByProjectPathPage(projectPath: string, limit: number, offset: number, userId?: number | null): SessionRow[] {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantSessions: true });
+    const ownerFilter = ownerVisibilityFilter(userId, { excludeRozSessions: true });
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
@@ -1052,7 +1052,7 @@ export const sessionsDb = {
   countSessionsByProjectPath(projectPath: string, userId?: number | null): number {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
-    const ownerFilter = ownerVisibilityFilter(userId, { excludeAssistantSessions: true });
+    const ownerFilter = ownerVisibilityFilter(userId, { excludeRozSessions: true });
     const row = db
       .prepare(
         `SELECT COUNT(*) AS count
@@ -1098,7 +1098,7 @@ export const sessionsDb = {
     ).run(isArchived ? 1 : 0, sessionId);
   },
 
-  /** Checks whether `sessionId` is bound to `providerSessionId`. Used by Personal Agent MCP session verification. */
+  /** Checks whether `sessionId` is bound to `providerSessionId`. Used by Roz MCP session verification. */
   matchesProviderSessionId(sessionId: string, providerSessionId: string): boolean {
     const db = getConnection();
     return Boolean(
@@ -1108,7 +1108,7 @@ export const sessionsDb = {
     );
   },
 
-  /** Updates a session's workspace directory when its workspace is relocated. Used by Personal Agent workspace moves. */
+  /** Updates a session's workspace directory when its workspace is relocated. Used by Roz workspace moves. */
   updateSessionProjectPath(sessionId: string, projectPath: string): void {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);

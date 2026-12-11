@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
-  assistantSession,
+  rozSession,
   getConnection,
   schedulesDb,
   sessionsDb,
@@ -44,7 +44,7 @@ function owned(userId: number, id: string, includeDeleted = false): Schedule {
 }
 function activeSession(userId: number, id: string) {
   const session = sessionsDb.getSessionById(id);
-  if (!session || session.isArchived || !sessionsDb.canAccessSession(id, userId) || assistantSession(id))
+  if (!session || session.isArchived || !sessionsDb.canAccessSession(id, userId) || rozSession(id))
     invalid('Target session is missing or archived.', 'SESSION_UNAVAILABLE', 409);
   if (chatRunRegistry.isMutationReserved(id))
     invalid('Target session is being modified.', 'SESSION_BUSY', 409);
@@ -346,7 +346,7 @@ function dispatchOne(id: string, now: Date): { dispatched: number; changed: bool
     return { dispatched: 0, changed: false };
   if (chatRunRegistry.isMutationReserved(task.sessionId)) return { dispatched: 0, changed: false };
   const session = sessionsDb.getSessionById(task.sessionId);
-  if (!session || session.isArchived || !sessionsDb.canAccessSession(task.sessionId, task.userId) || assistantSession(task.sessionId)) {
+  if (!session || session.isArchived || !sessionsDb.canAccessSession(task.sessionId, task.userId) || rozSession(task.sessionId)) {
     save(task, { enabled: false, nextRunAt: null }, now);
     return { dispatched: 0, changed: true };
   }

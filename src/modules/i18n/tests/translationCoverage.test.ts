@@ -51,15 +51,15 @@ const gitBundles = {
   'zh-TW': zhTWGit,
 } as const;
 
-describe('assistant inspector locale coverage', () => {
+describe('roz inspector locale coverage', () => {
   test.each(languages.map(language => language.value))('%s registers all task and header keys without fallback', locale => {
-    const assistant = flatten(i18n.getResourceBundle(locale, 'assistant'));
-    expect([...assistant.keys()].sort()).toEqual([...flatten(i18n.getResourceBundle('en', 'assistant')).keys()].sort());
+    const roz = flatten(i18n.getResourceBundle(locale, 'roz'));
+    expect([...roz.keys()].sort()).toEqual([...flatten(i18n.getResourceBundle('en', 'roz')).keys()].sort());
     for (const key of ['observe', 'observing', 'quoteLeft', 'fullPage', 'resizeInspector', 'splitOn', 'splitOff', 'emptyProcess', 'activeTasksLabel']) {
-      expect(assistant.get(key)?.trim()).toBeTruthy();
+      expect(roz.get(key)?.trim()).toBeTruthy();
     }
     for (const key of ['changedFilesCount', 'createdFilesCount', 'modifiedFilesCount']) {
-      expect(placeholdersOf(assistant.get(key) ?? '')).toEqual(['{{count}}']);
+      expect(placeholdersOf(roz.get(key) ?? '')).toEqual(['{{count}}']);
     }
     for (const key of ['tabs.chat', 'status.chatConnected', 'status.reconnecting']) {
       expect(i18n.getResource(locale, 'common', key)).toBeTruthy();
@@ -196,7 +196,7 @@ describe('locale bundles on disk match what i18n registers', () => {
       .sort();
 
     // Assistant messages are shared with the server so worker notifications use the same catalog.
-    expect(namespaces).toEqual([...onDisk, 'assistant'].sort());
+    expect(namespaces).toEqual([...onDisk, 'roz'].sort());
   });
 
   test('each covered locale has a Git bundle on disk', () => {
@@ -209,10 +209,10 @@ describe('locale bundles on disk match what i18n registers', () => {
   });
 });
 
-describe('assistant translations', () => {
+describe('roz translations', () => {
   test.each(languages.map(({ value }) => value))('%s registers every message and interpolation', locale => {
-    const source = flatten(i18n.getResourceBundle('en', 'assistant'));
-    const actual = flatten(i18n.getResourceBundle(locale, 'assistant'));
+    const source = flatten(i18n.getResourceBundle('en', 'roz'));
+    const actual = flatten(i18n.getResourceBundle(locale, 'roz'));
     expect(source.has('title')).toBe(true);
     expect([...actual.keys()].sort()).toEqual([...source.keys()].sort());
     for (const [key, template] of source) {

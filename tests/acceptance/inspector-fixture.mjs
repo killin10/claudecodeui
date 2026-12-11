@@ -16,7 +16,7 @@ const base = pathToFileURL(path.resolve('dist-server/server')).href + '/';
 const {
   initializeDatabase,
   getConnection,
-  personalAgentDb,
+  rozDb,
   sessionControlDb,
   sessionsDb,
   userPreferencesDb,
@@ -52,34 +52,34 @@ providerRuntimeService.abort = async (_provider, sessionId) => {
   job.resolve();
   return true;
 };
-const { agentService } = await import(base + 'modules/personal-agent/agent.service.js');
+const { rozService } = await import(base + 'modules/roz/roz.service.js');
 const { chatRunRegistry } = await import(base + 'modules/websocket/index.js');
 const { getPiNativeSessionDir } = await import(base + 'modules/providers/list/pi/pi-environment.js');
 const execution = { provider: 'pi', model: 'fixture/dev', effort: '', permissionMode: 'default' };
-agentService.saveSettings(1, execution, execution);
+rozService.saveSettings(1, execution, execution);
 const cwd = HOME + '/sandbox';
 await mkdir(cwd, { recursive: true });
 await writeFile(cwd + '/sample.ts', 'export const version = 2;\n');
 const meta = {};
-const titles = { main: '我的助理', alpha: '重构调度队列', beta: '核对发布清单', ordinary: '普通项目对话' };
+const titles = { main: 'Roz', alpha: '重构调度队列', beta: '核对发布清单', ordinary: '普通项目对话' };
 for (const name of Object.keys(titles)) {
   const sid = randomUUID(),
     native = randomUUID(),
     title = titles[name],
     time = Date.now() - 180000;
   let task, binding;
-  if (name === 'main') binding = agentService.ensureAgentSession(1, '', execution);
+  if (name === 'main') binding = rozService.ensureRozSession(1, '', execution);
   else if (name !== 'ordinary') {
-    task = agentService.create(1, execution, {
+    task = rozService.create(1, execution, {
       title,
       cwd,
       requirement: '检查任务进度',
       criteria: '输出报告',
       requiresApproval: false,
     });
-    binding = personalAgentDb.findLatestAgentSession(1, task.id).id;
+    binding = rozDb.findLatestRozSession(1, task.id).id;
   }
-  const project = binding ? personalAgentDb.getAgentSessionForEnsure(1, binding).directory : cwd;
+  const project = binding ? rozDb.getRozSessionForEnsure(1, binding).directory : cwd;
   await mkdir(project, { recursive: true });
   await writeFile(project + '/sample.ts', 'export const version = 2;\n');
   const dir = getPiNativeSessionDir(project);
@@ -130,11 +130,11 @@ for (const name of Object.keys(titles)) {
   db.prepare(
     'UPDATE sessions SET user_id=1,provider_session_id=?,jsonl_path=?,model=? WHERE session_id=?',
   ).run(native, file, execution.model, sid);
-  if (binding) personalAgentDb.attachRuntimeSession(binding, sid);
+  if (binding) rozDb.attachRuntimeSession(binding, sid);
   if (name === 'main') sessionControlDb.saveReceipt(1, 'create', 'assistant.' + binding, 'fixture', { sessionId: sid, title }, sid);
   if (task) {
-    const run = agentService.detail(1, task.id).runs[0];
-    personalAgentDb.setRunSession(run.id, sid);
+    const run = rozService.detail(1, task.id).runs[0];
+    rozDb.setRunSession(run.id, sid);
     const submissionId = randomUUID(),
       now = new Date().toISOString();
     sessionControlDb.insert({
@@ -155,7 +155,7 @@ for (const name of Object.keys(titles)) {
       run.id,
     );
     db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(task.id);
-    personalAgentDb.insertTaskEventMessage(
+    rozDb.insertTaskEventMessage(
       { ...run, owner: 1, task: task.id },
       'progress',
       name === 'alpha' ? '已找到调度入口，正在检查变更。' : '正在核对版本与发布记录。',
@@ -166,7 +166,7 @@ for (const name of Object.keys(titles)) {
 }
 // Additional task groups don't start any external process or compete with the seeded runs.
 for (const [key, title] of Object.entries({ scheduled: '检查明日计划', waiting: '确认工作范围' })) {
-  const task = agentService.create(1, execution, {
+  const task = rozService.create(1, execution, {
     title, cwd, requirement: title, criteria: 'fixture', requiresApproval: true,
     runAt: new Date(Date.now() + 86400000).toISOString(),
   });

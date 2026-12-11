@@ -16,7 +16,7 @@ type WorkspacePathFieldProps = {
   onAdvanceToConfirm: () => void;
 };
 
-/** Rendered by StepConfiguration and personal-agent/WorkspaceDirectory to enter a workspace path with folder autocompletion and a browse button. */
+/** Rendered by StepConfiguration and roz/WorkspaceDirectory to enter a workspace path with folder autocompletion and a browse button. */
 export default function WorkspacePathField({
   inputId,
   value,

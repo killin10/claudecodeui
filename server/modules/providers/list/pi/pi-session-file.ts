@@ -382,8 +382,8 @@ export async function createPiBranchedSessionFile(input: {
 }
 
 /**
- * Atomically updates the `cwd` field in a Pi JSONL session header when migrating a Personal Agent workspace.
- * Used by `list/pi/pi-assistant.provider.ts`.
+ * Atomically updates the `cwd` field in a Pi JSONL session header when migrating a Roz workspace.
+ * Used by `list/pi/pi-roz.provider.ts`.
  */
 export async function relocatePiSessionFileCwd(filePath: string, newDirectory: string): Promise<boolean> {
   const content = await readFile(filePath, 'utf8');

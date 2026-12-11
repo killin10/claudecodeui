@@ -8,7 +8,7 @@ import { AppError } from '@/shared/utils.js';
 //----------------- EXECUTION DISPATCH CONTEXT ------------
 /**
  * Async context carrying the active submission id across runtime dispatch.
- * Used by Session Control, Personal Agent, and Providers assistant context lookups
+ * Used by Session Control, Roz, and Providers assistant context lookups
  * to verify which dispatched submission owns the current provider turn.
  */
 export const dispatchIdentity = new AsyncLocalStorage<string>();
@@ -185,9 +185,9 @@ export function createAutomationErrorHandler(logPrefix: string) {
 }
 
 // ---------------------------
-//----------------- PERSONAL AGENT PROVIDERS ------------
-/** Supported Personal Agent executor providers re-exported through the server shared layer. */
-export { assistantProviders } from '../../shared/personal-agent.js';
+//----------------- ROZ PROVIDERS ------------
+/** Supported Roz executor providers re-exported through the server shared layer. */
+export { rozProviders } from '../../shared/roz.js';
 
 // ---------------------------
 //----------------- AUTOMATION PERMISSION MODES ------------

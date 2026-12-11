@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { getConnection } from '@/modules/database/connection.js';
-import { projectAssistantExclusionClause } from '@/modules/database/repositories/session-visibility.js';
+import { projectRozExclusionClause } from '@/modules/database/repositories/session-visibility.js';
 import type { CreateProjectPathResult, ProjectRepositoryRow } from '@/shared/types.js';
 import { normalizeProjectPath } from '@/shared/utils.js';
 
@@ -92,7 +92,7 @@ export const projectsDb = {
         return db.prepare(`
             SELECT project_id, project_path, custom_project_name, isStarred, isArchived
             FROM projects
-            WHERE isArchived = 0${projectAssistantExclusionClause()}
+            WHERE isArchived = 0${projectRozExclusionClause()}
         `).all() as ProjectRepositoryRow[];
     },
 
@@ -105,7 +105,7 @@ export const projectsDb = {
         return db.prepare(`
             SELECT project_id, project_path, custom_project_name, isStarred, isArchived
             FROM projects
-            WHERE isArchived = 1${projectAssistantExclusionClause()}
+            WHERE isArchived = 1${projectRozExclusionClause()}
         `).all() as ProjectRepositoryRow[];
     },
 

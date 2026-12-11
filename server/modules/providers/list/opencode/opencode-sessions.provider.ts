@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type Database from 'better-sqlite3';
 import { isSessionNotFoundError } from '@opencode/client';
 
-import { assistantHistoryRequest } from '@/modules/database/index.js';
+import { rozHistoryRequest } from '@/modules/database/index.js';
 import { openOpenCodeDbReadonly, withOpenCodeDb } from '@/modules/providers/list/opencode/opencode-db.provider.js';
 import { readOpenCodeUsage } from '@/modules/providers/list/opencode/opencode-usage.provider.js';
 import { OpenCodeForkProvider } from '@/modules/providers/list/opencode/opencode-fork.provider.js';
@@ -624,7 +624,7 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
             provider: PROVIDER,
             kind: 'text',
             role: messageRole === 'user' ? 'user' : 'assistant',
-            content: messageRole === 'user' ? assistantHistoryRequest(sessionId, parsedFiles.text) : parsedFiles.text,
+            content: messageRole === 'user' ? rozHistoryRequest(sessionId, parsedFiles.text) : parsedFiles.text,
             model: messageRole === 'assistant' ? readOptionalString(messageInfo?.model?.id) : undefined,
             images: images.length > 0 ? images : undefined,
             files: files.length > 0 ? files : undefined,
@@ -715,7 +715,7 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
 }
 
 /** Task removal cancels future native wakeups belonging to this task session and verifies quiescence. */
-export async function cancelAssistantAutomations(sessionId: string) {
+export async function cancelRozAutomations(sessionId: string) {
   const pendingIds = withOpenCodeDb((store) => {
     if (!store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation'").get()) {
       return [] as string[];

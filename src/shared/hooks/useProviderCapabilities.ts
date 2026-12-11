@@ -20,7 +20,7 @@ type CapabilitiesApiResponse = {
 
 /**
  * Cached at module scope because the matrix is static for the life of the
- * server process and multiple modules (sidebar, chat, schedules, MCP, personal-agent)
+ * server process and multiple modules (sidebar, chat, schedules, MCP, roz)
  * read it. One shared request serves the whole page lifetime.
  */
 let cachedCapabilities: ProviderCapabilitiesMap | null = null;

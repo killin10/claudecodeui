@@ -3,7 +3,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import { sessionExtensionsDb } from '@/modules/database/index.js';
-import { CodexAssistantHost } from '@/modules/providers/list/codex/codex-assistant.provider.js';
+import { CodexRozHost } from '@/modules/providers/list/codex/codex-roz.provider.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { CodexRpcConnection } from '@/modules/providers/list/codex/codex-rpc.connection.js';
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
@@ -90,8 +90,8 @@ for (const text of ['', '  \n\t']) {
 }
 
 test('a resumed assistant thread uses native approvals and preserves configured tools', async t => {
-  const host = Reflect.construct(CodexAssistantHost, [{ owner: 1, task: 'task', capability: '', context: null }]);
-  t.mock.method(CodexAssistantHost, 'forSession', () => host);
+  const host = Reflect.construct(CodexRozHost, [{ owner: 1, task: 'task', capability: '', context: null }]);
+  t.mock.method(CodexRozHost, 'forSession', () => host);
   const { run, rpc, messages } = fixture(t, rpc => {
     rpc.emit('item/commandExecution/requestApproval', { threadId: 'native-thread', command: 'example' }, 12);
   }, true);

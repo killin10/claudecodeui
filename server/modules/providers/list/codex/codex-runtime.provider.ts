@@ -7,7 +7,7 @@ import { appendFilesInputTag, buildCodexInputItems, normalizeImageDescriptors } 
 import { createCompleteMessage } from '@/shared/utils.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 
-import { CodexAssistantHost } from './codex-assistant.provider.js';
+import { CodexRozHost } from './codex-roz.provider.js';
 
 const active = new Map<string, CodexRun>();
 const MAX_RUN_MS = 4 * 60 * 60 * 1000;
@@ -18,7 +18,7 @@ class CodexRun {
   connection?: CodexRpcConnection;
   readonly events: CodexRunEvents;
   lifetime?: Promise<void>;
-  private assistant: CodexAssistantHost | null = null;
+  private roz: CodexRozHost | null = null;
   private reportedComplete = false;
   private readonly steering = new Map<string, Promise<boolean>>();
   private generation = 0;
@@ -73,7 +73,7 @@ class CodexRun {
         this.finish = resolve;
       });
       this.resetDeadline();
-      this.assistant = CodexAssistantHost.forSession(this.options.projectPath || this.options.cwd, this.sessionId);
+      this.roz = CodexRozHost.forSession(this.options.projectPath || this.options.cwd, this.sessionId);
       this.connection = await codexAppServer.connect();
       if (this.stopped) {
         return;
@@ -93,8 +93,8 @@ class CodexRun {
       this.connection.onMessage(message => {
         try {
           if (message.method && message.id !== undefined) {
-            if (this.assistant && message.method === 'item/tool/call' && message.params?.tool?.startsWith('assistant_')) {
-              this.handleAssistantRequest(message.id, message.method, message.params ?? {});
+            if (this.roz && message.method === 'item/tool/call' && message.params?.tool?.startsWith('roz_')) {
+              this.handleRozRequest(message.id, message.method, message.params ?? {});
               return;
             }
             this.permissions!.handle(message.id, message.method, message.params ?? {});
@@ -157,12 +157,12 @@ class CodexRun {
     }
   }
 
-  private handleAssistantRequest(id: string | number, method: string, params: AnyRecord) {
+  private handleRozRequest(id: string | number, method: string, params: AnyRecord) {
     if (method !== 'item/tool/call' || params.threadId !== this.threadId) {
       this.connection!.rejectRequest(id, 'Unavailable in assistant sessions.');
       return;
     }
-    void this.assistant!.toolCall(params).then(
+    void this.roz!.toolCall(params).then(
       result => this.connection!.respond(id, result),
       error => this.connection!.respond(id, { success: false, contentItems: [{ type: 'inputText', text: String(error) }] }),
     );
@@ -233,7 +233,7 @@ class CodexRun {
 
   private async sendSteer(command: string, options: AnyRecord): Promise<boolean> {
     const turnId = this.events.activeTurns.get(this.threadId);
-    if (this.assistant || !turnId || !this.connection || this.stopped || this.reportedComplete || this.mainComplete) {
+    if (this.roz || !turnId || !this.connection || this.stopped || this.reportedComplete || this.mainComplete) {
       return false;
     }
     const cwd = this.options.cwd || this.options.projectPath || process.cwd();
@@ -268,12 +268,12 @@ class CodexRun {
     const catalog = await this.context.getProviderModels();
     const selectedModel = resolvedModel || catalog.DEFAULT;
     const levels = catalog.OPTIONS.find(option => option.value === selectedModel)?.effort;
-    const requestedEffort = this.assistant && effort === 'default' ? levels?.default : effort;
+    const requestedEffort = this.roz && effort === 'default' ? levels?.default : effort;
     const resolvedEffort = levels?.values.some(level => level.value === requestedEffort) ? requestedEffort : null;
     const result = await this.connection!.call(providerSessionId ? 'thread/resume' : 'thread/start', {
       ...(providerSessionId ? { threadId: providerSessionId, excludeTurns: true } : {}),
       model: selectedModel, cwd, sandbox, approvalPolicy, approvalsReviewer,
-      ...await this.assistant?.threadOptions(Boolean(providerSessionId)),
+      ...await this.roz?.threadOptions(Boolean(providerSessionId)),
     });
     if (!result.thread?.id) {
       throw new Error('Codex returned no thread id');
@@ -301,7 +301,7 @@ class CodexRun {
     return {
       threadId: this.threadId, input, model: selectedModel, effort: resolvedEffort,
       approvalPolicy, approvalsReviewer, sandboxPolicy,
-      ...this.assistant?.turnOptions(),
+      ...this.roz?.turnOptions(),
       collaborationMode: { mode: mode === 'plan' ? 'plan' : 'default', settings: { model: selectedModel, reasoning_effort: resolvedEffort, developer_instructions: null } },
     };
   }
@@ -371,7 +371,7 @@ class CodexRun {
   }
 
   canContinue(nativeId: string | null): boolean {
-    return !this.assistant && this.mainComplete && !this.awaitingPlan && !this.stopped && !this.failure && nativeId === this.threadId;
+    return !this.roz && this.mainComplete && !this.awaitingPlan && !this.stopped && !this.failure && nativeId === this.threadId;
   }
 
   async continueRun(command: string, options: AnyRecord, writer: ProviderRuntimeWriter, context: ProviderRuntimeContext): Promise<void> {
@@ -484,7 +484,7 @@ class CodexRun {
       || !this.events.proposedPlan
       || this.awaitingPlan
       || this.options.unattended === true
-      || Boolean(this.assistant)
+      || Boolean(this.roz)
     ) {
       return;
     }

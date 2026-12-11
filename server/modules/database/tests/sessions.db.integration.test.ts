@@ -6,11 +6,11 @@ import test from 'node:test';
 
 import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
-import { hasAgentSessionsTable } from '@/modules/database/repositories/assistant-session.db.js';
+import { hasRozSessionsTable } from '@/modules/database/repositories/roz-session.db.js';
 import {
   canAccessIndexedSession,
   ownerVisibilityFilter,
-  projectAssistantExclusionClause,
+  projectRozExclusionClause,
 } from '@/modules/database/repositories/session-visibility.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
@@ -373,7 +373,7 @@ test('sessionMessagesDb.save and touchSession advance Antigravity updated_at ahe
   });
 });
 
-test('hasAgentSessionsTable caches positive detection per connection without caching false before table creation', async () => {
+test('hasRozSessionsTable caches positive detection per connection without caching false before table creation', async () => {
   const previousDatabasePath = process.env.DATABASE_PATH;
   const tempDirectory = await mkdtemp(path.join(tmpdir(), 'agent-sessions-cache-'));
   const databasePath = path.join(tempDirectory, 'auth.db');
@@ -381,10 +381,10 @@ test('hasAgentSessionsTable caches positive detection per connection without cac
   closeConnection();
   process.env.DATABASE_PATH = databasePath;
   try {
-    assert.equal(hasAgentSessionsTable(), false);
+    assert.equal(hasRozSessionsTable(), false);
     getConnection().exec('CREATE TABLE agent_sessions (id TEXT PRIMARY KEY, session_id TEXT)');
-    assert.equal(hasAgentSessionsTable(), true);
-    assert.equal(hasAgentSessionsTable(), true);
+    assert.equal(hasRozSessionsTable(), true);
+    assert.equal(hasRozSessionsTable(), true);
   } finally {
     closeConnection();
     if (previousDatabasePath === undefined) {
@@ -425,9 +425,9 @@ test('session lookups use julianday sorting, hide assistant bindings, and parame
     // getSessionsByProjectPath excludes assistant-bound sessions.
     const owner = Number(userDb.createUser('asst-vis-owner', 'hash').id);
     sessionsDb.createSession('visible-session', 'claude', project, 'Visible');
-    sessionsDb.createSession('assistant-session', 'claude', project, 'Assistant');
+    sessionsDb.createSession('roz-session', 'claude', project, 'Assistant');
     db.prepare(
-      "INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id) VALUES ('b1', ?, NULL, 'm1', '/tmp/asst', 'assistant-session')",
+      "INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id) VALUES ('b1', ?, NULL, 'm1', '/tmp/asst', 'roz-session')",
     ).run(owner);
     assert.deepEqual(
       sessionsDb.getSessionsByProjectPath(project, owner).map((row) => row.session_id),
@@ -621,7 +621,7 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
     assert.equal(sessionControlDb.get('sub-fork-dup', owner)?.sessionId, 'app-fork-canonical');
     assert.equal(sessionPinsDb.list(owner).some((pin) => pin.session_id === 'app-fork-canonical'), true);
 
-    // 3. Fresh DB Personal Agent DDL cascades cleanly on task and user deletion under PRAGMA foreign_keys = ON.
+    // 3. Fresh DB Roz DDL cascades cleanly on task and user deletion under PRAGMA foreign_keys = ON.
     db.prepare('DELETE FROM agent_tasks WHERE id = ?').run('task-rep-1');
     assert.equal(db.prepare('SELECT count(*) AS n FROM agent_sessions WHERE task_id = ?').pluck().get('task-rep-1'), 0);
     assert.equal(db.prepare('SELECT count(*) AS n FROM agent_runs WHERE task_id = ?').pluck().get('task-rep-1'), 0);
@@ -636,13 +636,13 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
     const alice = Number(userDb.createUser('vis-alice', 'hash').id);
     const bob = Number(userDb.createUser('vis-bob', 'hash').id);
     const sharedProject = '/workspace/vis-shared';
-    const assistantDirActive = '/workspace/vis-assistant-active';
-    const assistantDirArchived = '/workspace/vis-assistant-archived';
+    const rozDirActive = '/workspace/vis-assistant-active';
+    const rozDirArchived = '/workspace/vis-assistant-archived';
 
     projectsDb.createProjectPath(sharedProject);
-    projectsDb.createProjectPath(assistantDirActive);
-    projectsDb.createProjectPath(assistantDirArchived);
-    projectsDb.updateProjectIsArchived(assistantDirArchived, true);
+    projectsDb.createProjectPath(rozDirActive);
+    projectsDb.createProjectPath(rozDirArchived);
+    projectsDb.updateProjectIsArchived(rozDirArchived, true);
 
     sessionsDb.createSession('vis-shared-claude', 'claude', sharedProject, 'Shared Claude');
     sessionsDb.createAppSession('vis-alice-agy', 'antigravity', sharedProject, 'Alice AGY');
@@ -651,11 +651,11 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
     db.prepare(
       `INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id)
        VALUES ('as-vis-1', ?, NULL, 'm1', ?, 'vis-alice-assistant')`,
-    ).run(alice, assistantDirActive);
+    ).run(alice, rozDirActive);
     db.prepare(
       `INSERT INTO agent_sessions(id, owner, task_id, generation, is_current, model, directory, session_id)
        VALUES ('as-vis-2', ?, NULL, 2, 0, 'm1', ?, NULL)`,
-    ).run(alice, assistantDirArchived);
+    ).run(alice, rozDirArchived);
 
     // Owner-scoped and assistant visibility filters fail closed for null/omitted userId.
     assert.deepEqual(
@@ -694,7 +694,7 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
     assert.equal(canAccessIndexedSession('vis-alice-assistant', 'not-a-number'), false);
 
     // Project assistant exclusion hides both active and archived assistant workspace directories.
-    assert.match(projectAssistantExclusionClause(), /NOT EXISTS \(SELECT 1 FROM agent_sessions/);
+    assert.match(projectRozExclusionClause(), /NOT EXISTS \(SELECT 1 FROM agent_sessions/);
     assert.deepEqual(
       projectsDb.getProjectPaths().map((p) => p.project_path),
       [sharedProject],

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { assistantSession, getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
+import { rozSession, getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { providerCapabilitiesService, providerModelsService, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import {
@@ -44,9 +44,9 @@ function session(id: string) {
   return sessionsDb.getSessionById(id) ?? invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
 }
 
-function visibleSession(id: string, userId: number, options: { allowAssistant?: boolean } = {}) {
+function visibleSession(id: string, userId: number, options: { allowRoz?: boolean } = {}) {
   const row = session(id);
-  if (!sessionsDb.canAccessSession(id, userId) || (!options.allowAssistant && assistantSession(id))) {
+  if (!sessionsDb.canAccessSession(id, userId) || (!options.allowRoz && rozSession(id))) {
     invalid('Session not found.', 'SESSION_NOT_FOUND', 404);
   }
   return row;
@@ -283,11 +283,11 @@ export const sessionControlService = {
       effort?: string;
       permissionMode?: string | null;
       recordResult?: boolean;
-      allowAssistant?: boolean;
+      allowRoz?: boolean;
       unattended?: boolean;
     } = {},
   ): SubmissionAcknowledgement {
-    const row = visibleSession(id, userId, { allowAssistant: overrides.allowAssistant });
+    const row = visibleSession(id, userId, { allowRoz: overrides.allowRoz });
     if (row.isArchived) invalid('Restore the archived session before sending.', 'SESSION_ARCHIVED', 409);
     if (chatRunRegistry.isMutationReserved(id)) invalid('Session is being modified.', 'SESSION_BUSY', 409);
     const now = nextSubmissionTimestamp();

@@ -25,7 +25,7 @@ export const PI_ISOLATED_FLAGS = [
 ] as const;
 
 /**
- * CLI flags for Pi interactive coding chats and Personal Agent turns: trusts workspace
+ * CLI flags for Pi interactive coding chats and Roz turns: trusts workspace
  * skills/prompts/MCP (`--approve`) while `-ne` blocks arbitrary project extensions so only
  * CloudCLI's explicit extension runs.
  * Used by `list/pi/*`.
@@ -392,20 +392,20 @@ export async function resolvePiSessionFile(
 
 /**
  * Computes Pi CLI `--session-dir` / `--session` flags. Ordinary coding chats use Pi's native
- * `~/.pi/agent/sessions/--<cwd>--` directory for seamless CLI/UI handoff; Personal Agent runs
+ * `~/.pi/agent/sessions/--<cwd>--` directory for seamless CLI/UI handoff; Roz runs
  * stay isolated under CloudCLI's private `pi-sessions/` root.
  * Used by `list/pi/pi-runtime.ts`.
  */
 export async function piSessionArgs(
   appId: string,
   nativeId: string | null,
-  options: { storedJsonlPath?: string | null; projectPath?: string | null; isAssistant?: boolean } = {},
+  options: { storedJsonlPath?: string | null; projectPath?: string | null; isRoz?: boolean } = {},
 ) {
   if (nativeId) {
     const file = await resolvePiSessionFile(appId, nativeId, options.storedJsonlPath, options.projectPath);
     return ['--session-dir', path.dirname(file), '--session', file];
   }
-  if (!options.isAssistant && options.projectPath) {
+  if (!options.isRoz && options.projectPath) {
     const nativeDir = getPiNativeSessionDir(options.projectPath);
     await mkdir(nativeDir, { recursive: true, mode: 0o700 });
     return ['--session-dir', nativeDir];
@@ -420,14 +420,14 @@ export async function piSessionArgs(
 export async function resolvePiBranchTargetDir(
   projectPath?: string | null,
   fallbackKey?: string,
-  options: { isAssistant?: boolean; appSessionId?: string } = {},
+  options: { isRoz?: boolean; appSessionId?: string } = {},
 ): Promise<string> {
-  if (!options.isAssistant && projectPath && path.isAbsolute(projectPath)) {
+  if (!options.isRoz && projectPath && path.isAbsolute(projectPath)) {
     const nativeDir = getPiNativeSessionDir(projectPath);
     await mkdir(nativeDir, { recursive: true, mode: 0o700 });
     return nativeDir;
   }
-  const bucketKey = (options.isAssistant && options.appSessionId) ? options.appSessionId : (fallbackKey || 'branch');
+  const bucketKey = (options.isRoz && options.appSessionId) ? options.appSessionId : (fallbackKey || 'branch');
   const hash = createHash('sha256').update(bucketKey).digest('hex');
   const targetDir = path.join(getPiManagedSessionsRootDir(), hash);
   await mkdir(targetDir, { recursive: true, mode: 0o700 });
@@ -437,7 +437,7 @@ export async function resolvePiBranchTargetDir(
 /**
  * Synchronously checks whether a Pi native session JSONL file still exists in either
  * CloudCLI's private assistant buckets or Pi's native session directory.
- * Used by `assistant-directory.service.ts`.
+ * Used by `roz-directory.service.ts`.
  */
 export function piHistoryExists(providerSessionId: string): boolean {
   const normalizedId = providerSessionId.trim();

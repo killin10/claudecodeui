@@ -98,7 +98,7 @@ const isExternalHref = (href?: string): boolean =>
 
 // CloudCLI's own client-side routes (see src/App.tsx). These start with `/`
 // and would otherwise be mistaken for absolute filesystem paths.
-const APP_ROUTE_PATTERN = /^\/(?:assistant(?:[/?#].*)?|schedules(?:[?#].*)?|session\/[^/?#]+(?:[?#].*)?)$/;
+const APP_ROUTE_PATTERN = /^\/(?:(?:roz|assistant)(?:[/?#].*)?|schedules(?:[?#].*)?|session\/[^/?#]+(?:[?#].*)?)$/;
 const isAppRouteHref = (href?: string): href is string => Boolean(href && APP_ROUTE_PATTERN.test(href));
 
 // Navigates to CloudCLI in-app routes via React Router when mounted inside a

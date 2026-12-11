@@ -15,30 +15,30 @@ export { sliceTailPage } from './utils.js';
 // Session persistence uses canonical path normalization and fork/history metadata; Projects and WebSocket share project display-name resolution.
 export { generateDisplayName, normalizeProjectPath } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
-// Session Control, Schedules, Personal Agent, and Providers share the active submission AsyncLocalStorage and fork-only domain contracts.
+// Session Control, Schedules, Roz, and Providers share the active submission AsyncLocalStorage and fork-only domain contracts.
 // eslint-disable-next-line boundaries/no-unknown
-export { assistantProviders, dispatchIdentity } from './fork-utils.js';
+export { rozProviders, dispatchIdentity } from './fork-utils.js';
 export type {
-  ActiveAssistantRunContext,
-  AgentArtifact,
-  AgentDetail,
-  AgentExecution,
-  AgentMessage,
-  AgentOutputFile,
-  AgentRun,
-  AgentSettings,
-  AgentStatus,
-  AgentTask,
-  AgentTaskEvent,
-  AgentTaskSessionContext,
-  ArchivedMainTurn,
-  ArchivedMainPage,
-  AgentTriggerKind,
-  AgentTriggerSummary,
-  AssistantHostStrings,
-  AssistantMcpJsonRpcHandler,
-  AssistantProviderHooks,
-  PersonalAgentWorkspaceRow,
+  ActiveRozRunContext,
+  RozArtifact,
+  RozDetail,
+  RozExecution,
+  RozMessage,
+  RozOutputFile,
+  RozRun,
+  RozSettings,
+  RozStatus,
+  RozTask,
+  RozTaskEvent,
+  RozTaskSessionContext,
+  RozArchivedMainTurn,
+  RozArchivedMainPage,
+  RozTriggerKind,
+  RozTriggerSummary,
+  RozHostStrings,
+  RozMcpJsonRpcHandler,
+  RozProviderHooks,
+  RozWorkspaceRow,
   RuntimeRunInterceptor,
   SaveMcpServerToProvidersInput,
   Schedule,
