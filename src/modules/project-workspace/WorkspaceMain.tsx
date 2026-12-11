@@ -184,7 +184,7 @@ function WorkspaceMain({
   return (
     <div className="flex h-full flex-col">
       {assistant ? assistant.toolbar && createPortal(
-        <WorkspaceTabs compact activeTab={activeTab} setActiveTab={setActiveTab}
+        <WorkspaceTabs compact chatUnread={assistant.unread} activeTab={activeTab} setActiveTab={setActiveTab}
           shouldShowTasksTab={shouldShowTasksTab} shouldShowBrowserTab={shouldShowBrowserTab} />,
         assistant.toolbar,
       ) : <WorkspaceHeader

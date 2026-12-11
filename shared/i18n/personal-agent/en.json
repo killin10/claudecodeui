@@ -140,6 +140,8 @@
   "controlHint": "Pausing lets the current run finish. Marking complete closes the task without generating a result.",
   "nextCheck": "Next check",
   "ready": "Ready",
+  "replying": "Replying…",
+  "unread": "New message",
   "standbySubtitle": "Personal AI · Ready",
   "pausedSubtitle": "Paused · Background runs off",
   "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",

@@ -140,6 +140,8 @@
   "controlHint": "暫停後目前這一輪仍會繼續。標記為完成會關閉任務，不會產生新的交付結果。",
   "nextCheck": "下次檢查",
   "ready": "隨時待命",
+  "replying": "回覆中",
+  "unread": "有新訊息",
   "standbySubtitle": "個人助理 · 隨時待命",
   "pausedSubtitle": "已暫停 · 背景排程已關閉",
   "pausedBanner": "背景自動排程已暫停，定時任務與提醒暫不會自動執行。",

@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 
+import { AssistantPresenceProvider } from '@/modules/personal-agent';
 import ProjectEffects from '@/modules/project-workspace/controllers/ProjectEffects';
 import { useWorkspaceRouteMode } from '@/modules/project-workspace/hooks/useWorkspaceRouteMode';
 import ProjectCommandPalette from '@/modules/project-workspace/ProjectCommandPalette';
@@ -19,7 +20,7 @@ function ProjectWorkspaceShell({
   sendMessage,
   navigate,
 }: ProjectWorkspaceShellProps & Pick<React.ComponentProps<typeof ProjectMainRegion>, 'assistant'>) {
-  const { isSchedules, isAssistant } = useWorkspaceRouteMode();
+  const { isSchedules, isAssistant, isAssistantConversation } = useWorkspaceRouteMode();
   // The embedded assistant workspace tracks its own active tab independently of the last project tab.
   const [assistantTab, setAssistantTab] = useState<AppTab>('chat');
 
@@ -42,6 +43,7 @@ function ProjectWorkspaceShell({
   }, [assistant?.execution, assistantTab, isAssistant, isSchedules]);
 
   return (
+    <AssistantPresenceProvider bindingId={assistant?.id} chatOpen={isAssistantConversation && assistantTab === 'chat' && Boolean(assistant?.ready)}>
     <WorkspaceHostContext.Provider value={workspaceHost}>
       <div
         className="fixed inset-0 flex bg-background"
@@ -65,6 +67,7 @@ function ProjectWorkspaceShell({
         <ProjectQuickSettingsRegion />
       </div>
     </WorkspaceHostContext.Provider>
+    </AssistantPresenceProvider>
   );
 }
 

@@ -140,6 +140,8 @@
   "controlHint": "A execução atual pode terminar. Concluir manualmente fecha a tarefa sem gerar outro resultado.",
   "nextCheck": "Próxima verificação",
   "ready": "Ready",
+  "replying": "Respondendo…",
+  "unread": "Nova mensagem",
   "standbySubtitle": "Personal AI · Ready",
   "pausedSubtitle": "Paused · Background runs off",
   "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",

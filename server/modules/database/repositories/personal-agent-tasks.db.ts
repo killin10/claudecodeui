@@ -784,6 +784,16 @@ export const personalAgentTasksDb = {
       .run(owner, taskId);
   },
 
+  /** Only incoming main-chat entries count: task creation cards and user edits are not messages to read. */
+  latestIncomingEntryId(owner: number): number {
+    const row = getConnection().prepare(
+      `SELECT COALESCE(MAX(id), 0) AS latest FROM agent_timeline_entries
+       WHERE owner = ? AND stream_task_id IS NULL AND (entry_kind = 'task_event'
+         OR (role = 'assistant' AND subject_task_id IS NULL))`,
+    ).get(owner) as { latest: number };
+    return row.latest;
+  },
+
   listRawTaskEvents(owner: number, after: number): PersonalAgentTaskEventRow[] {
     return getConnection()
       .prepare(

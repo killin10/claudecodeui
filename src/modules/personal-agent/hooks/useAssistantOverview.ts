@@ -1,29 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useMainPresence } from '@/modules/personal-agent/context/AssistantPresenceContext';
 import { api, readApiJson } from '@/shared/api';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
-import type { ServerEvent } from '@/shared/types';
+import type { AssistantOverview, AssistantVisualState, ServerEvent } from '@/shared/types';
 import { taskDisplayStatus } from '@shared/personal-agent';
 import type { AgentSettings, AgentTask } from '@shared/personal-agent';
-
-export type AssistantVisualState = 'attention' | 'active' | 'paused' | 'idle';
-
-export type AssistantOverview = {
-  groups: Record<'active' | 'attention' | 'scheduled', AgentTask[]>;
-  visualState: AssistantVisualState;
-  attentionCount: number;
-  activeCount: number;
-  scheduledCount: number;
-  paused: boolean;
-  stripTasks: AgentTask[];
-  sessionTasks: AgentTask[];
-  latestAttentionTitle: string;
-  nextTrigger: { at: number; title: string } | null;
-};
 
 const EMPTY_OVERVIEW: AssistantOverview = {
   groups: { active: [], attention: [], scheduled: [] },
   visualState: 'idle',
+  mainSessionRunning: false,
+  unread: false,
   attentionCount: 0,
   activeCount: 0,
   scheduledCount: 0,
@@ -49,11 +37,23 @@ function isScheduledTask(task: AgentTask, now: number): boolean {
   return task.status !== 'stopped' && task.status !== 'completed' && task.status !== 'paused';
 }
 
+function withPresence(overview: AssistantOverview, presence: Pick<AssistantOverview, 'mainSessionRunning' | 'unread'>): AssistantOverview {
+  let visualState: AssistantVisualState = 'idle';
+  if (overview.paused) visualState = 'paused';
+  else if (overview.attentionCount) visualState = 'attention';
+  else if (presence.mainSessionRunning) visualState = 'replying';
+  else if (presence.unread) visualState = 'unread';
+  else if (overview.activeCount) visualState = 'active';
+  else if (overview.scheduledCount) visualState = 'scheduled';
+  return { ...overview, ...presence, visualState };
+}
+
 /** Derives sidebar and header presence indicators from personal-agent tasks and settings. Used by `useAssistantOverview` and tests. */
 export function deriveAssistantOverview(
   tasks: AgentTask[],
   settings?: Pick<AgentSettings, 'paused'> | null,
   now = Date.now(),
+  presence = { mainSessionRunning: false, unread: false },
 ): AssistantOverview {
   const paused = Boolean(settings?.paused);
   const attention = tasks.filter(isAttentionTask).sort((a, b) => b.updated - a.updated);
@@ -65,18 +65,9 @@ export function deriveAssistantOverview(
   const nextTask = scheduled[0];
   const nextTrigger = nextTask?.nextCheck ? { at: nextTask.nextCheck, title: nextTask.title } : null;
 
-  let visualState: AssistantVisualState = 'idle';
-  if (paused) {
-    visualState = 'paused';
-  } else if (attention.length > 0) {
-    visualState = 'attention';
-  } else if (active.length > 0) {
-    visualState = 'active';
-  }
-
-  return {
+  return withPresence({
+    ...EMPTY_OVERVIEW,
     groups: { active, attention, scheduled },
-    visualState,
     attentionCount: attention.length,
     activeCount: active.length,
     scheduledCount: scheduled.length,
@@ -85,7 +76,7 @@ export function deriveAssistantOverview(
     stripTasks: tasks.filter(task => !task.deletion && (isAttentionTask(task) || isActiveTask(task) || taskDisplayStatus(task) === 'queued')),
     latestAttentionTitle: attention[0]?.title ?? '',
     nextTrigger,
-  };
+  }, presence);
 }
 
 type OverviewListener = (next: AssistantOverview) => void;
@@ -189,5 +180,6 @@ export function useAssistantOverview(): AssistantOverview {
     });
   }, [triggerRefresh, ws]);
 
-  return overview;
+  const presence = useMainPresence();
+  return useMemo(() => withPresence(overview, presence), [overview, presence]);
 }

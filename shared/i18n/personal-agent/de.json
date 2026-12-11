@@ -140,6 +140,8 @@
   "controlHint": "Der aktuelle Lauf kann enden. Manuelles Abschließen erzeugt kein neues Ergebnis.",
   "nextCheck": "Nächste Prüfung",
   "ready": "Ready",
+  "replying": "Antwortet…",
+  "unread": "Neue Nachricht",
   "standbySubtitle": "Personal AI · Ready",
   "pausedSubtitle": "Paused · Background runs off",
   "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",

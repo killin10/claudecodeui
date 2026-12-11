@@ -696,6 +696,14 @@ describe('personal-agent UI', () => {
     );
     assert.equal(paused.visualState, 'paused');
     assert.equal(paused.paused, true);
+
+    const combined = (tasks: AgentTask[], paused = false, mainSessionRunning = true, unread = true) =>
+      deriveAssistantOverview(tasks, { paused }, 5000, { mainSessionRunning, unread }).visualState;
+    assert.equal(combined(attention.groups.attention, true), 'paused');
+    assert.equal(combined(attention.groups.attention), 'attention');
+    assert.equal(combined(activeWithNext.groups.active), 'replying');
+    assert.equal(combined(activeWithNext.groups.active, false, false), 'unread');
+    assert.equal(combined([{ ...baseTask, displayStatus: 'scheduled', nextCheck: 10_000 }], false, false, false), 'scheduled');
   });
 
   it('AssistantSidebarCard, AssistantHeaderChip, and AssistantPage reflect live attention and paused banners', async () => {

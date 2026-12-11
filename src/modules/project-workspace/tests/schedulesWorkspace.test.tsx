@@ -13,7 +13,7 @@ function Pass({ children }: { children: ReactNode }) {
 }
 vi.mock('@/shared/context/ThemeContext', () => ({ ThemeProvider: Pass }));
 vi.mock('@/shared/context/UiPreferencesContext', () => ({ UiPreferencesProvider: Pass }));
-vi.mock('@/modules/auth', () => ({ AuthProvider: Pass, ProtectedRoute: Pass }));
+vi.mock('@/modules/auth', () => ({ AuthProvider: Pass, ProtectedRoute: Pass, useAuth: () => ({ user: null }) }));
 vi.mock('@/modules/plugins', () => ({ PluginsProvider: Pass }));
 vi.mock('@/modules/task-master', () => ({ TaskMasterProvider: Pass, TasksSettingsProvider: Pass }));
 vi.mock('@/shared/context/WebSocketContext', () => ({

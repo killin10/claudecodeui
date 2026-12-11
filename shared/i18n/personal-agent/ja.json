@@ -140,6 +140,8 @@
   "controlHint": "現在の実行は続きます。手動で完了にしても新しい成果物は生成されません。",
   "nextCheck": "次の確認",
   "ready": "Ready",
+  "replying": "返信中…",
+  "unread": "新着メッセージ",
   "standbySubtitle": "Personal AI · Ready",
   "pausedSubtitle": "Paused · Background runs off",
   "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",

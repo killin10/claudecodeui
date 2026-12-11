@@ -10,6 +10,7 @@ import { usePlugins, PluginIcon } from '@/modules/plugins';
 
 type WorkspaceTabsProps = {
   compact?: boolean;
+  chatUnread?: boolean;
   activeTab: AppTab;
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   shouldShowTasksTab: boolean;
@@ -57,6 +58,7 @@ const TASKS_TAB: BuiltInTab = {
 /** Rendered by WorkspaceHeader and the assistant's compact toolbar to show the built-in workspace tabs plus any enabled plugin tabs. */
 export default function WorkspaceTabs({
   compact = false,
+  chatUnread = false,
   activeTab,
   setActiveTab,
   shouldShowTasksTab,
@@ -112,15 +114,17 @@ export default function WorkspaceTabs({
         const isActive = tab.id === activeTab;
         const displayLabel = tab.kind === 'plugin' ? tab.label : compact && tab.id === 'git' ? 'Git' : t(tab.labelKey);
 
+        const unread = tab.id === 'chat' && chatUnread;
+        const description = unread ? displayLabel + ' · ' + t('assistant:unread') : displayLabel;
         return (
           <Fragment key={`${tab.id}-${index}`}>
             {index === builtInTabs.length && pluginTabs.length > 0 && (
               <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />
             )}
-            <Tooltip content={displayLabel} position="bottom">
+            <Tooltip content={description} position="bottom">
               <Pill
                 role="tab"
-                aria-label={displayLabel}
+                aria-label={description}
                 aria-selected={isActive}
                 tabIndex={isActive ? 0 : -1}
                 isActive={isActive}
@@ -140,6 +144,7 @@ export default function WorkspaceTabs({
                 <span className={`${isActive ? 'inline max-w-28' : 'hidden'} truncate sm:max-w-36 lg:inline`}>
                   {displayLabel}
                 </span>
+                {unread && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-sky-500" />}
               </Pill>
             </Tooltip>
           </Fragment>

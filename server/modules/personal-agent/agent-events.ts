@@ -19,8 +19,17 @@ export function recordTaskEvent(
     personalAgentDb.insertMessage(run.owner, run.task, 'system', body);
   }
   const eventId = personalAgentDb.insertTaskEventMessage(run, kind, body, now, reportKey);
-  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
+  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event', eventId }), run.owner));
   return eventId;
+}
+
+/** Sidebar snapshot: unlike opening the conversation, observing it must never allocate a session. */
+export function mainPresence(owner: number) {
+  const binding = personalAgentDb.findLatestAgentSession(owner, '');
+  return {
+    sessionId: binding ? personalAgentDb.getAgentSessionRuntimeId(binding.id) || null : null,
+    latestId: personalAgentDb.latestIncomingEntryId(owner),
+  };
 }
 
 /** The native chat fetches events in id order and can catch up after a disconnect. Used by `agent.routes.ts`. */

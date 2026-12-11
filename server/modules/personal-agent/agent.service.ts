@@ -452,8 +452,7 @@ export function queueDueChecks(now = new Date()) {
               prompt,
             });
           }
-          afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), item.owner));
-          notifyTasksChanged(item.owner);
+          afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event', eventId }), item.owner));
           return;
         }
         const scheduledFor = new Date(item.nextFireAt).toISOString();

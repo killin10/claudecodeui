@@ -140,6 +140,8 @@
   "controlHint": "ההרצה הנוכחית יכולה להסתיים. סגירה ידנית אינה יוצרת תוצאה חדשה.",
   "nextCheck": "הבדיקה הבאה",
   "ready": "Ready",
+  "replying": "בתהליך מענה…",
+  "unread": "הודעה חדשה",
   "standbySubtitle": "Personal AI · Ready",
   "pausedSubtitle": "Paused · Background runs off",
   "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",
