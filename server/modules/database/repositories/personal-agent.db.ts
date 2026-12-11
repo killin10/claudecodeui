@@ -17,6 +17,7 @@ const AGENT_TASKS_TABLE_COLUMNS_SQL = `
   revision INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'queued',
   summary TEXT NOT NULL DEFAULT '',
+  digest TEXT NOT NULL DEFAULT '',
   updated INTEGER NOT NULL,
   deletion INTEGER NOT NULL DEFAULT 0,
   cwd TEXT NOT NULL DEFAULT '',
@@ -675,11 +676,11 @@ function migrateLegacyTriggersAndInteractions(db: Database): void {
   db.exec(`
     INSERT INTO agent_tasks__new (
       id, owner, title, requirement, criteria, approval, model, revision, status,
-      summary, updated, deletion, cwd, provider, permission_mode, effort, created_by_run_id
+      summary, digest, updated, deletion, cwd, provider, permission_mode, effort, created_by_run_id
     )
     SELECT
       t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model, t.revision, t.status,
-      t.summary, t.updated, ${deletionExpr}, ${cwdExpr}, ${providerExpr}, ${permExpr}, ${effortExpr}, ${createdByExpr}
+      t.summary, ${taskCols.includes('digest') ? 't.digest' : "''"}, t.updated, ${deletionExpr}, ${cwdExpr}, ${providerExpr}, ${permExpr}, ${effortExpr}, ${createdByExpr}
     FROM agent_tasks t;
   `);
   db.exec('DROP TABLE agent_tasks');
@@ -715,6 +716,9 @@ export function initializePersonalAgent(db: Database) {
       migrateLegacyBindingsAndRuns(db);
       migrateLegacyTimelineAndOutputs(db);
       migrateLegacyTriggersAndInteractions(db);
+      if (!getColumnNames(db, 'agent_tasks').includes('digest')) {
+        db.exec("ALTER TABLE agent_tasks ADD COLUMN digest TEXT NOT NULL DEFAULT ''");
+      }
 
       // Remove legacy per-row snapshot triggers from earlier installs.
       for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {

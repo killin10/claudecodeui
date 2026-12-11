@@ -1,6 +1,6 @@
 import type { Database } from 'better-sqlite3';
 
-import { getConnection } from '../connection.js';
+import { ensureTrigger, getConnection } from '../connection.js';
 
 import { ownerVisibilityFilter } from './session-visibility.js';
 
@@ -45,13 +45,26 @@ END;
 CREATE TRIGGER IF NOT EXISTS digest_delete AFTER DELETE ON session_digests BEGIN DELETE FROM activity_index WHERE id='chat:'||old.session_id; END;
 `;
 
+// Keep the same de-duplicated labels in search and in the (bounded) MCP list.
+function taskLabels(taskId: string) {
+  return `WITH RECURSIVE names(name) AS (
+    SELECT replace(path,char(92),'/') FROM agent_output_files WHERE task_id=${taskId}
+    UNION ALL SELECT substr(name,instr(name,'/')+1) FROM names WHERE instr(name,'/')>0
+  ) SELECT name AS label FROM names WHERE name<>'' AND instr(name,'/')=0
+    UNION SELECT title FROM agent_artifacts WHERE task_id=${taskId}`;
+}
+
+// Both task and delivery writes refresh this search-only text. A delivery cannot change task eligibility.
+const taskDetails = `t.summary||' '||COALESCE((SELECT group_concat(label,' ') FROM (${taskLabels('t.id')})),'')||' '||
+      COALESCE((SELECT NULLIF(e.body,t.summary) FROM agent_timeline_entries e WHERE e.subject_task_id=t.id AND e.owner=t.owner
+        AND e.entry_kind='task_event' AND e.role='delivery' ORDER BY e.id DESC LIMIT 1),'')`;
+
 function taskProjection(id: string) {
   return `INSERT INTO activity_index(id,owner,kind,ref_id,session_id,provider,project_path,title,status,summary,details_text,last_activity_at)
     SELECT 'task:'||t.id,t.owner,'task',t.id,
       (SELECT r.session_id FROM agent_runs r WHERE r.task_id=t.id AND r.owner=t.owner AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1),
-      t.provider,t.cwd,t.title,t.status,t.summary,
-      COALESCE((SELECT e.body FROM agent_timeline_entries e WHERE e.subject_task_id=t.id AND e.owner=t.owner
-        AND e.entry_kind='task_event' AND e.role='delivery' ORDER BY e.id DESC LIMIT 1),''),
+      t.provider,t.cwd,t.title,t.status,COALESCE(NULLIF(t.digest,''),t.summary),
+      ${taskDetails},
       strftime('%Y-%m-%dT%H:%M:%fZ',t.updated/1000.0,'unixepoch')
     FROM agent_tasks t WHERE ${id} AND NOT t.deletion
     AND NOT EXISTS(SELECT 1 FROM agent_assistants cfg WHERE cfg.owner=t.owner AND json_extract(cfg.settings,'$.digest.includeTaskSessions')=0)
@@ -69,26 +82,29 @@ function taskProjection(id: string) {
 /** Install after Personal Agent migrations. Triggers run inside the original task/report transaction. */
 export function initializeSessionDigests(db: Database) {
   db.transaction(() => {
-    const installed = db.prepare("SELECT 1 FROM sqlite_master WHERE name='digest_agent_tasks_INSERT'").get();
+    const installed = db.prepare("SELECT 1 FROM sqlite_master WHERE name='digest_agent_output_files_UPDATE'").get();
+    const legacyChats = db.prepare("SELECT 1 FROM sqlite_master WHERE name='digest_INSERT'").get();
     db.exec(schema);
     for (const [table, key, events] of [
       ['agent_tasks', 'id', ['INSERT', 'UPDATE', 'DELETE']],
       ['agent_runs', 'task_id', ['INSERT', 'UPDATE OF session_id', 'DELETE']],
       ['agent_triggers', 'task_id', ['INSERT', 'UPDATE OF kind,spec_json', 'DELETE']],
-      ['agent_artifacts', 'task_id', ['INSERT', 'DELETE']],
-      ['agent_output_files', 'task_id', ['INSERT', 'DELETE']],
+      ['agent_artifacts', 'task_id', ['INSERT', 'UPDATE OF title', 'DELETE']],
+      ['agent_output_files', 'task_id', ['INSERT', 'UPDATE OF path', 'DELETE']],
     ] as const) {
       for (const event of events) {
         const record = event === 'DELETE' ? 'old' : 'new';
         const id = `${record}.${key}`;
-        db.exec(`CREATE TRIGGER IF NOT EXISTS digest_${table}_${event.split(' ')[0]} AFTER ${event} ON ${table}
+        const name = `digest_${table}_${event.split(' ')[0]}`;
+        ensureTrigger(db, name, `CREATE TRIGGER ${name} AFTER ${event} ON ${table}
           WHEN ${id} IS NOT NULL BEGIN DELETE FROM activity_index WHERE id='task:'||${id}; ${taskProjection(`t.id=${id}`)} END;`);
       }
     }
     // An opt-out removes stored task search documents too, not just their MCP results.
     for (const event of ['INSERT', 'UPDATE OF settings']) {
       const previous = event === 'INSERT' ? '1' : "coalesce(json_extract(old.settings,'$.digest.includeTaskSessions'),1)";
-      db.exec(`CREATE TRIGGER IF NOT EXISTS digest_agent_opt_${event.split(' ')[0]} AFTER ${event} ON agent_assistants
+      const name = `digest_agent_opt_${event.split(' ')[0]}`;
+      ensureTrigger(db, name, `CREATE TRIGGER ${name} AFTER ${event} ON agent_assistants
         WHEN coalesce(json_extract(new.settings,'$.digest.includeTaskSessions'),1) <> ${previous} BEGIN
         DELETE FROM activity_index WHERE owner=new.owner AND kind='task';
         ${taskProjection('t.owner=new.owner')}
@@ -96,21 +112,28 @@ export function initializeSessionDigests(db: Database) {
     }
     for (const event of ['INSERT', 'UPDATE OF body', 'DELETE']) {
       const row = event === 'DELETE' ? 'old' : 'new';
-      db.exec(`CREATE TRIGGER IF NOT EXISTS digest_agent_delivery_${event.split(' ')[0]}
+      const name = `digest_agent_delivery_${event.split(' ')[0]}`;
+      ensureTrigger(db, name, `CREATE TRIGGER ${name}
         AFTER ${event} ON agent_timeline_entries WHEN ${row}.role='delivery' BEGIN
-        UPDATE activity_index SET details_text=COALESCE((
-          SELECT e.body FROM agent_timeline_entries e WHERE e.subject_task_id=${row}.subject_task_id
-          AND e.owner=${row}.owner AND e.entry_kind='task_event' AND e.role='delivery' ORDER BY e.id DESC LIMIT 1),''),
-          updated_at=${timestamp} WHERE id='task:'||${row}.subject_task_id AND owner=${row}.owner;
+        UPDATE activity_index SET details_text=(
+          SELECT ${taskDetails} FROM agent_tasks t WHERE t.id=${row}.subject_task_id AND t.owner=${row}.owner
+        ), updated_at=${timestamp} WHERE id='task:'||${row}.subject_task_id AND owner=${row}.owner;
       END;`);
     }
+    if (legacyChats) db.exec('DROP TRIGGER digest_INSERT; DROP TRIGGER IF EXISTS digest_UPDATE');
     for (const event of ['INSERT', 'UPDATE']) {
-      db.exec(`CREATE TRIGGER IF NOT EXISTS digest_${event} AFTER ${event} ON session_digests BEGIN
+      db.exec(`CREATE TRIGGER IF NOT EXISTS digest_v2_${event} AFTER ${event} ON session_digests BEGIN
         DELETE FROM activity_index WHERE id='chat:'||${event === 'UPDATE' ? 'old' : 'new'}.session_id;
         INSERT INTO activity_index(id,owner,kind,ref_id,session_id,provider,project_path,title,status,summary,details_text,open_items_json,last_activity_at)
         SELECT 'chat:'||new.session_id,new.owner,'chat',new.session_id,new.session_id,new.provider,new.project_path,new.title,new.status,new.summary,
-          new.topics_json||' '||new.decisions_json||' '||new.artifacts_json,new.open_items_json,new.last_activity_at WHERE new.digest_version>0 AND new.excluded=0;
+          new.topics_json||' '||new.decisions_json||' '||new.artifacts_json,new.open_items_json,new.last_activity_at WHERE new.status='ready' AND new.digest_version>0 AND new.excluded=0;
       END;`);
+    }
+    if (legacyChats) {
+      // The old version was a write counter, not a format version. Its unfinished slices were marked ready.
+      db.exec(`UPDATE session_digests SET digest_version=1,
+        status=CASE WHEN status='ready' AND source_updated_at IS NULL THEN 'pending' ELSE status END
+        WHERE digest_version>0`);
     }
     if (!installed) {
       db.exec("DELETE FROM activity_index WHERE kind='task'");
@@ -135,7 +158,9 @@ type Activity = {
   session_id: string | null;
   title: string;
   summary: string;
-  details_text: string;
+  topics_json: string;
+  decisions_json: string;
+  artifacts_json: string;
   open_items_json: string;
   provider: string;
   project_path: string;
@@ -178,7 +203,11 @@ export const sessionDigestsDb = {
     }
     return getConnection()
       .prepare(
-        `SELECT a.* FROM activity_index a WHERE ${where.join(' AND ')} ORDER BY a.last_activity_at DESC,a.id LIMIT ?`,
+        `SELECT a.id,a.kind,a.ref_id,a.session_id,a.provider,a.project_path,a.title,a.status,a.summary,a.open_items_json,a.last_activity_at,
+          d.topics_json,d.decisions_json,CASE WHEN a.kind='chat' THEN d.artifacts_json ELSE
+          (SELECT json_group_array(label) FROM (${taskLabels('a.ref_id')} ORDER BY label LIMIT 12)) END AS artifacts_json
+        FROM activity_index a LEFT JOIN session_digests d ON a.kind='chat' AND d.session_id=a.session_id AND d.owner=a.owner
+        WHERE ${where.join(' AND ')} ORDER BY a.last_activity_at DESC,a.id LIMIT ?`,
       )
       .all(...args, Math.min(100, Math.max(1, input.limit ?? 30))) as Activity[];
   },

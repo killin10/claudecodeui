@@ -597,10 +597,10 @@ export const personalAgentTasksDb = {
       .run(id);
   },
 
-  updateTaskReport(id: string, status: AgentStatus, summary: string, updated: number) {
+  updateTaskReport(id: string, status: AgentStatus, summary: string, updated: number, digest = '') {
     getConnection()
-      .prepare('UPDATE agent_tasks SET status = ?, summary = ?, updated = ?, revision = revision + 1 WHERE id = ?')
-      .run(status, summary, updated, id);
+      .prepare("UPDATE agent_tasks SET status=?, summary=?, digest=COALESCE(NULLIF(?,''),digest), updated=?, revision=revision+1 WHERE id=?")
+      .run(status, summary, digest, updated, id);
   },
 
   updateTaskSummary(owner: number, id: string, summary: string, updated: number) {
