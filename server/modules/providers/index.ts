@@ -10,6 +10,7 @@ export { providerTokenUsageService } from './services/provider-token-usage.servi
 
 // sessionsService: used by WebSocket to resolve edit resume points and by
 // Projects to permanently delete indexed sessions through their providers.
+export { searchConversations } from './services/session-conversations-search.service.js';
 export { sessionsService } from './services/sessions.service.js';
 
 // reapOrphanedOpenCodeServers: used by the server entrypoint at startup to stop

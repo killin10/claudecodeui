@@ -1214,6 +1214,7 @@ export async function searchConversations(
   signal: AbortSignal | null = null,
   onTitleResults: ((results: SessionTitleSearchResult[]) => void) | null = null,
   userId?: number,
+  inspection?: { ids: ReadonlySet<string>; redact: (source: string) => string },
 ): Promise<{
   results: ProjectConversationResult[];
   titleResults: SessionTitleSearchResult[];
@@ -1233,7 +1234,7 @@ export async function searchConversations(
     return { results: [], titleResults: [], totalMatches: 0, query: safeQuery };
   }
 
-  const activeSessions = sessionsDb.getAllSessions(userId ?? null);
+  const activeSessions = sessionsDb.getAllSessions(userId ?? null).filter(row => !inspection || inspection.ids.has(row.session_id));
   const titleResults = findSessionTitleResults(activeSessions, safeQuery, safeLimit);
   onTitleResults?.(titleResults);
 
@@ -1296,9 +1297,11 @@ export async function searchConversations(
   const results: ProjectConversationResult[] = [];
   let scannedProjects = 0;
 
+  const matcher = createWordMatcher(safeQuery, words);
   const runtime: SearchRuntime = {
     userId,
-    ...createWordMatcher(safeQuery, words),
+    ...matcher,
+    buildSnippet: text => matcher.buildSnippet(inspection ? inspection.redact(text) : text),
     limit: safeLimit,
     totalMatches: 0,
     isAborted,

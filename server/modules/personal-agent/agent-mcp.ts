@@ -4,6 +4,7 @@ import { personalAgentDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { assistantProviders, type AgentRun } from '@/shared/index.js';
 
+import { agentSessionReader } from './agent-session-reader.service.js';
 import { reportResult } from './agent-results.js';
 import { recordTaskEvent, referencedEvent } from './agent-events.js';
 import { agentWorkspace } from './agent-workspace.js';
@@ -22,7 +23,14 @@ function tool(
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
   };
 }
+const sessionFilters = { since: text, until: text, projectPath: text, provider: text, kind: {enum:['all','chat','assistant_task']}, limit: {type:'integer'} };
 const tools = [
+  tool('list_sessions', 'List visible sessions and source links.', {...sessionFilters, offset:{type:'integer'}, includeMainHistory:{type:'boolean'}, includeArchived:{type:'boolean'}}, []),
+  tool('search_sessions', 'Find matching titles and redacted transcript snippets.', {...sessionFilters, query:text}, ['query']),
+  tool('read_session', 'Read a bounded page of redacted history. Pass nextCursor with the same direction.', {
+    sessionId:text, cursor:{type:'integer'}, direction:{enum:['latest','forward']}, limit:{type:'integer'},
+    includeTools:{type:'boolean'}, maxCharsPerMessage:{type:'integer'},
+  }, ['sessionId']),
   tool(
     'create_task',
     'Schedule independent work. Include the full requirements, source material and approval conditions.',
@@ -125,6 +133,9 @@ function report(run: AgentRun, name: string, args: Record<string, unknown>) {
 async function invoke(run: AgentRun & { capability: string }, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
   if (run.task) return report(run, name, args);
+  if (name === 'list_sessions') return agentSessionReader.list(owner, args);
+  if (name === 'search_sessions') return agentSessionReader.search(owner, args);
+  if (name === 'read_session') return agentSessionReader.read(owner, args);
   if (name === 'list_tasks') {
     return agentService
       .list(owner, args, 0, 50)
