@@ -801,7 +801,7 @@
       "install": "安装"
     },
     "terminalPlugin": {
-      "name": "终端",
+      "name": "Terminal",
       "badge": "官方",
       "description": "集成终端，可直接在界面内获得完整 Shell 访问权限。",
       "install": "安装"
