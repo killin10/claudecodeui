@@ -56,7 +56,7 @@ export function AssistantSidebarCard({ variant = 'expanded', className = '' }: A
 
   if (!inRouter) return null;
 
-  const title = t('title');
+  const title = overview.displayName;
   const subtitle = resolveSubtitle(overview, t, i18n.language);
 
   if (variant === 'collapsed') {
@@ -139,12 +139,11 @@ export function AssistantSidebarCard({ variant = 'expanded', className = '' }: A
  */
 export function AssistantHeaderChip({ className = '' }: { className?: string }) {
   const inRouter = useInRouterContext();
-  const { t } = useTranslation('assistant');
   const overview = useAssistantOverview();
 
   if (!inRouter) return null;
 
-  const title = t('title');
+  const title = overview.displayName;
   const surface =
     overview.visualState === 'attention'
       ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'

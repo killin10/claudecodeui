@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
@@ -9,6 +10,7 @@ import type { AgentSettings, AgentTask } from '@shared/personal-agent';
 export type AssistantVisualState = 'attention' | 'active' | 'paused' | 'idle';
 
 export type AssistantOverview = {
+  name: string;
   groups: Record<'active' | 'attention' | 'scheduled', AgentTask[]>;
   visualState: AssistantVisualState;
   attentionCount: number;
@@ -22,6 +24,7 @@ export type AssistantOverview = {
 };
 
 const EMPTY_OVERVIEW: AssistantOverview = {
+  name: '',
   groups: { active: [], attention: [], scheduled: [] },
   visualState: 'idle',
   attentionCount: 0,
@@ -52,7 +55,7 @@ function isScheduledTask(task: AgentTask, now: number): boolean {
 /** Derives sidebar and header presence indicators from personal-agent tasks and settings. Used by `useAssistantOverview` and tests. */
 export function deriveAssistantOverview(
   tasks: AgentTask[],
-  settings?: Pick<AgentSettings, 'paused'> | null,
+  settings?: Pick<AgentSettings, 'paused' | 'name'> | null,
   now = Date.now(),
 ): AssistantOverview {
   const paused = Boolean(settings?.paused);
@@ -75,6 +78,7 @@ export function deriveAssistantOverview(
   }
 
   return {
+    name: settings?.name?.trim() || '',
     groups: { active, attention, scheduled },
     visualState,
     attentionCount: attention.length,
@@ -103,6 +107,15 @@ function publishOverview(next: AssistantOverview): void {
   }
 }
 
+let nameRevision = 0;
+
+/** Called by AssistantSettings on a successful write even if the socket is temporarily disconnected. */
+export function applySavedAssistantName(name: string) {
+  if (!listeners.size) return;
+  nameRevision++;
+  publishOverview({ ...cachedOverview, name });
+}
+
 async function fetchAssistantOverview(options: { queueIfInFlight?: boolean } = {}): Promise<void> {
   const tasksApi = api.personalAgent?.tasks;
   const settingsApi = api.personalAgent?.settings;
@@ -116,6 +129,7 @@ async function fetchAssistantOverview(options: { queueIfInFlight?: boolean } = {
   }
 
   const currentGeneration = generation;
+  const requestNameRevision = nameRevision;
   let request: Promise<void> | null = null;
   request = (async () => {
     try {
@@ -127,7 +141,10 @@ async function fetchAssistantOverview(options: { queueIfInFlight?: boolean } = {
       const tasks = await readApiJson<AgentTask[]>(tasksRes);
       const settings = settingsRes ? await readApiJson<AgentSettings>(settingsRes).catch(() => null) : null;
       if (listeners.size > 0 && currentGeneration === generation) {
-        publishOverview(deriveAssistantOverview(Array.isArray(tasks) ? tasks : [], settings));
+        const next = deriveAssistantOverview(Array.isArray(tasks) ? tasks : [], settings);
+        // A stale GET or transient settings failure must not undo a confirmed rename.
+        if (!settings || requestNameRevision !== nameRevision) next.name = cachedOverview.name;
+        publishOverview(next);
       }
     } catch {
       // Keep the last known snapshot when unauthenticated, offline, or in isolated unit tests.
@@ -151,7 +168,8 @@ async function fetchAssistantOverview(options: { queueIfInFlight?: boolean } = {
  * Provides a shared live presence snapshot (running/waiting/scheduled task counts and pause state)
  * for personal-agent sidebar cards and page headers without duplicating polling requests.
  */
-export function useAssistantOverview(): AssistantOverview {
+export function useAssistantOverview() {
+  const { t } = useTranslation('assistant');
   // Mirrors the shared live presence snapshot so sidebar and header stay synchronized.
   const [overview, setOverview] = useState<AssistantOverview>(cachedOverview);
   const ws = useOptionalWebSocket();
@@ -189,5 +207,6 @@ export function useAssistantOverview(): AssistantOverview {
     });
   }, [triggerRefresh, ws]);
 
-  return overview;
+  const displayName = overview.name || t('assistant:title');
+  return useMemo(() => ({ ...overview, displayName }), [overview, displayName]);
 }

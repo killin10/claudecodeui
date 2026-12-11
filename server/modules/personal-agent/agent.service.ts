@@ -15,9 +15,10 @@ import {
   type AgentTask,
 } from '@/shared/index.js';
 
+import { ASSISTANT_NAME_LIMIT } from '../../../shared/personal-agent.js';
 import type { AssistantTextKey } from '../../../shared/i18n/personal-agent/index.js';
 
-import { AssistantError } from './agent-i18n.js';
+import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { assistantArtifactPath, assistantWorkspacesRoot } from './agent-paths.js';
 import { wakeAgentWorker } from './agent-wake.js';
 
@@ -42,6 +43,7 @@ export type AgentTaskRunInput = AgentRunInputBase & {
 /** Serialized input payload for a main assistant conversation run. Used within `personal-agent`. */
 export type AgentMainRunInput = AgentRunInputBase & {
   task?: undefined;
+  assistantName?: string;
   interactive?: true;
   taskUpdates?: {
     recent: Array<{ taskId: string; run: string; role: string; body: string }>;
@@ -80,6 +82,7 @@ export function parseAgentRunInput(raw: string): AgentRunInput {
 }
 
 const defaults: AgentSettings = {
+  name: '',
   provider: 'opencode',
   permissionMode: 'default',
   effort: '',
@@ -214,7 +217,21 @@ function settings(owner: number): AgentSettings {
     parsed?.taskExecution && typeof parsed.taskExecution === 'object' && !Array.isArray(parsed.taskExecution)
       ? parsed.taskExecution
       : null;
-  return { ...defaults, ...parsed, taskExecution, ...governance };
+  const name = typeof parsed?.name === 'string' ? parsed.name.trim() : '';
+  return { ...defaults, ...parsed, name, taskExecution, ...governance };
+}
+
+function displayName(owner: number, name = settings(owner).name): string {
+  return name || assistantStrings(owner).title;
+}
+
+function parseName(value: unknown): string {
+  const name = typeof value === 'string' ? value.trim() : null;
+  // At most two UTF-16 code units per code point; reject large inputs before allocating an array.
+  if (name === null || name.length > 2 * ASSISTANT_NAME_LIMIT || Array.from(name).length > ASSISTANT_NAME_LIMIT) {
+    throw new AssistantError('invalidField', 400, { name: 'name', max: ASSISTANT_NAME_LIMIT });
+  }
+  return name;
 }
 
 function parseGovernance(
@@ -290,7 +307,7 @@ function schedule(
   };
   const payload: AgentRunInput = id
     ? { ...baseInput, task: task(owner, id) }
-    : baseInput;
+    : { ...baseInput, assistantName: displayName(owner, context.name) };
   const input = serializeAgentRunInput(payload);
   personalAgentDb.insertRun({
     id: run,
@@ -585,6 +602,7 @@ function checkRevision(owner: number, id: string, revision: unknown) {
 /** Used by authenticated HTTP routes, MCP handlers and the dispatcher. Mutations run atomically with post-commit side effects. */
 export const agentService = {
   settings,
+  displayName,
   ensureAgentSession,
   list,
   detail,
@@ -620,6 +638,7 @@ export const agentService = {
         : parseOptionalTaskExecution(input.taskExecution, previous.taskExecution ?? null, mainExecution);
     const persisted = {
       ...mainExecution,
+      name: input.name === undefined ? previous.name : parseName(input.name),
       taskExecution,
       instructions: bounded(input.instructions ?? previous.instructions, 'instructions', 8000, true),
       profile: bounded(input.profile ?? previous.profile, 'profile', 8000, true),

@@ -20,6 +20,15 @@ function initialSessionTitle(owner: number, agentSessionId: string): string | un
   return receipt ? JSON.parse(receipt.response).title : undefined;
 }
 
+/** Used by Notifications for main conversations only; task and manually edited titles remain session-owned. */
+export function assistantNotificationTitle(owner: number, sessionId: string, provider: string) {
+  const binding = personalAgentDb.findMainAgentSessionByRuntimeId(sessionId, owner);
+  if (!binding || binding.provider !== provider) return null;
+  const stored = sessionsDb.getSessionName(sessionId, provider);
+  if (stored && stored !== initialSessionTitle(owner, binding.id)) return stored;
+  return agentService.displayName(owner);
+}
+
 /** Worker and interactive entry share an idempotent allocation per assistant session generation. */
 export async function ensureRuntimeSession(owner: number, id: string) {
   const agentSession = personalAgentDb.getAgentSessionForEnsure(owner, id);
@@ -31,11 +40,11 @@ export async function ensureRuntimeSession(owner: number, id: string) {
     projectsDb.createProjectPath(agentSession.directory);
   }
   const token = 'assistant.' + id;
-  // A retry must use the original creation title even if the owner has since changed languages.
+  // A retry must use the original creation title even if the owner has since changed language or assistant name.
   const previousTitle = initialSessionTitle(owner, id);
   const title = previousTitle ?? (agentSession.task
     ? agentService.task(owner, agentSession.task).title
-    : assistantStrings(owner).title);
+    : agentService.displayName(owner));
   // Persist ownership before the session service can publish a sidebar event in a shared project.
   const attach = (sessionId: string) => personalAgentDb.attachRuntimeSession(id, sessionId);
   const created = await sessionControlService.create(owner, {
@@ -171,7 +180,7 @@ export async function runAssistantChat(
     selection.provider !== agentSession.provider ||
     selection.model !== agentSession.model
   )
-    throw new Error(assistantStrings(owner).defaultsChanged);
+    throw new Error(assistantStrings(owner).defaultsChanged.replace('{{name}}', () => agentService.displayName(owner)));
   const { model, provider, effort } = selection;
   const now = new Date().toISOString();
   const row: SessionSubmission = existing ?? {
@@ -194,9 +203,10 @@ export async function runAssistantChat(
       ? undefined
       : personalAgentDb.listMessages(owner, '', Number.MAX_SAFE_INTEGER, 200).slice(-16);
     const revision = personalAgentDb.insertMessage(owner, '', 'user', content);
-    const { instructions, profile, memory } = agentService.settings(owner);
+    const { instructions, profile, memory, name } = agentService.settings(owner);
     const input = serializeAgentRunInput({
       interactive: true,
+      assistantName: agentService.displayName(owner, name),
       instructions,
       profile,
       memory,

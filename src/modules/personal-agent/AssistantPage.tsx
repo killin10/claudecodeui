@@ -50,12 +50,14 @@ type AssistantSessionShellState = {
 };
 
 function AssistantChatHostBridge({
+  displayName,
   sessionId,
   execution,
   quote,
   clearQuote,
   children,
 }: {
+  displayName: string;
   sessionId: string;
   execution?: ChatExecutionOverride;
   quote: ChatHostExtension['pendingComposerTransform'];
@@ -83,7 +85,7 @@ function AssistantChatHostBridge({
       hostEvent: {
         id: String(event.id),
         anchorId: assistantEventAnchorId(event.id),
-        authorLabel: t('assistant:title'),
+        authorLabel: displayName,
         data: event,
       },
     }));
@@ -98,7 +100,7 @@ function AssistantChatHostBridge({
     // Both feeds use the same durable entry ids (also ordered for migrated rows
     // whose original wall-clock timestamps were not retained).
     return rows.sort((a, b) => Number(a.hostEvent!.id) - Number(b.hostEvent!.id));
-  }, [archive, events, hash, t]);
+  }, [archive, events, hash, displayName]);
   const pendingComposerTransform = useMemo(() => {
     const replyEventId = parseAssistantReplyEventId(hash || window.location.hash);
     if (replyEventId === null) {
@@ -137,8 +139,8 @@ function AssistantChatHostBridge({
     [],
   );
   const effectiveExecution = useMemo<ChatExecutionOverride | undefined>(
-    () => (execution ? { ...execution, displayTitle: execution.displayTitle ?? t('assistant:title') } : undefined),
-    [execution, t],
+    () => (execution ? { ...execution, displayTitle: displayName } : undefined),
+    [execution, displayName],
   );
   const activeTimelineAnchorId = pendingComposerTransform?.id
     ? assistantEventAnchorId(pendingComposerTransform.id)
@@ -146,7 +148,7 @@ function AssistantChatHostBridge({
   const extension = useMemo<ChatHostExtension>(
     () => ({
       execution: effectiveExecution,
-      assistantAuthorLabel: t('assistant:title'),
+      assistantAuthorLabel: displayName,
       historyControl: (failed || archive.before !== null) && (
         <div className="py-2 text-center text-sm">
           {failed && <span role="alert" className="mr-2">{t('common:messages.networkError')}</span>}
@@ -170,6 +172,7 @@ function AssistantChatHostBridge({
       loading,
       loadOlder,
       t,
+      displayName,
       effectiveExecution,
       onComposerTransformApplied,
       pendingComposerTransform,
@@ -274,8 +277,8 @@ export function AssistantPage({
           {mobileMenu}
           <AssistantAvatar state={overview.visualState} size="sm" />
           <div className="flex min-w-0 items-center gap-2">
-            <h1 title={t('title')} className="truncate text-sm font-semibold tracking-tight text-foreground">
-              {t('title')}
+            <h1 title={overview.displayName} className="truncate text-sm font-semibold tracking-tight text-foreground">
+              {overview.displayName}
             </h1>
             <span role="img" aria-label={t(connection === 'connected' ? 'common:status.chatConnected' : 'common:status.reconnecting')}
               title={t(connection === 'connected' ? 'common:status.chatConnected' : 'common:status.reconnecting')}
@@ -296,7 +299,7 @@ export function AssistantPage({
         </div>
         {main && <div ref={setToolbar} className="scrollbar-hide order-last w-full min-w-0 overflow-x-auto xl:order-none xl:ms-auto xl:w-auto" />}
         <nav
-          aria-label={t('title')}
+          aria-label={overview.displayName}
           className="flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/45 p-0.5"
         >
           {([
@@ -369,7 +372,7 @@ export function AssistantPage({
               </div>
             )}
             {sessionState.hasSession && (
-              <AssistantChatHostBridge quote={quote} clearQuote={clearQuote} key={sessionState.sessionId} sessionId={sessionState.sessionId} execution={sessionState.execution}>
+              <AssistantChatHostBridge displayName={overview.displayName} quote={quote} clearQuote={clearQuote} key={sessionState.sessionId} sessionId={sessionState.sessionId} execution={sessionState.execution}>
                 <div className={ready ? 'h-full' : 'hidden'}>{children}</div>
               </AssistantChatHostBridge>
             )}

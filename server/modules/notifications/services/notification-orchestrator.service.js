@@ -152,7 +152,18 @@ function resolveSessionName(event) {
   return normalizeSessionName(sessionsDb.getSessionName(event.sessionId, event.provider));
 }
 
-function buildNotificationPayload(event) {
+// Personal Agent registers at startup so generic notifications need not load the agent runtime.
+/** @type {((owner: number, session: string, provider: string) => string | null) | undefined} */
+let assistantTitleResolver;
+/** Used by personal-agent to substitute an owner's current identity for generated main-session titles.
+ * @param {NonNullable<typeof assistantTitleResolver>} resolve
+ */
+export function registerAssistantNotificationTitleResolver(resolve) {
+  assistantTitleResolver = resolve;
+}
+
+/** @param {number} [owner] Authenticated recipient, when resolving a live notification. */
+function buildNotificationPayload(event, owner) {
   const normalizedEvent = normalizeNotificationSession(event);
   const CODE_MAP = {
     'permission.required': normalizedEvent.meta?.toolName
@@ -165,7 +176,10 @@ function buildNotificationPayload(event) {
     'push.enabled': 'Push notifications are now enabled!'
   };
   const providerLabel = PROVIDER_LABELS[normalizedEvent.provider] || 'Assistant';
-  const sessionName = resolveSessionName(normalizedEvent);
+  const assistantTitle = owner && normalizedEvent.sessionId
+    ? assistantTitleResolver?.(owner, normalizedEvent.sessionId, normalizedEvent.provider)
+    : null;
+  const sessionName = assistantTitle ?? resolveSessionName(normalizedEvent);
   const message = CODE_MAP[normalizedEvent.code] || 'You have a new notification';
 
   return {
@@ -251,7 +265,7 @@ function notifyUserIfEnabled({ userId, event }) {
   }
   const duplicate = isDuplicate(normalizedEvent);
 
-  const payload = buildNotificationPayload(normalizedEvent);
+  const payload = buildNotificationPayload(normalizedEvent, userId);
   for (const channel of notificationChannels) {
     if ((duplicate && !channel.bypassesDedupe) || !channel.isEnabled(preferences)) {
       continue;

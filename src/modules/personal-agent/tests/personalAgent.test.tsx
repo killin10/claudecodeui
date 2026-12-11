@@ -11,6 +11,7 @@ import { AssistantHeaderChip, AssistantSidebarCard } from '@/modules/personal-ag
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
 import { AssistantTasksView } from '@/modules/personal-agent/AssistantTasksView';
+import { TaskSessionIdentity } from '@/modules/personal-agent/TaskSessionControls';
 import { TaskDetailView } from '@/modules/personal-agent/TaskDetailView';
 import {
   AssistantTaskEventCard,
@@ -27,7 +28,7 @@ import {
   resetProviderModelCatalogCacheForTests,
 } from '@/shared/hooks/useProviderModelCatalog';
 import type { ChatHostExtension } from '@/shared/types';
-import type { AgentTask, AgentTaskEvent } from '@shared/personal-agent';
+import type { AgentTask, AgentTaskEvent, AgentTaskSessionContext } from '@shared/personal-agent';
 
 const personalAgentApi = vi.hoisted(() => ({
   workspace: vi.fn(),
@@ -45,7 +46,7 @@ const personalAgentApi = vi.hoisted(() => ({
   archive: vi.fn(),
 }));
 
-const wsListeners = vi.hoisted(() => new Set<(event: { kind?: string }) => void>());
+const wsListeners = vi.hoisted(() => new Set<(event: { kind?: string; executionChanged?: boolean }) => void>());
 
 const providerAuthStatusApi = vi.hoisted(() => vi.fn());
 
@@ -422,7 +423,10 @@ describe('personal-agent UI', () => {
     expect(personalAgentApi.archive.mock.calls.map(call => call[1])).toEqual([undefined, 3, 3, undefined]);
   });
 
-  it('useAssistantSession preserves initialTitle in execution override', async () => {
+  it('useAssistantSession updates displayTitle without reopening the generation or replacing initialTitle', async () => {
+    let name = '';
+    personalAgentApi.tasks.mockImplementation(async () => Response.json([]));
+    personalAgentApi.settings.mockImplementation(async () => Response.json({ name }));
     personalAgentApi.openSession.mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -441,7 +445,13 @@ describe('personal-agent UI', () => {
 
     const { result } = renderHook(() => useAssistantSession(true, wsSubscribe));
     await waitFor(() => assert.equal(result.current.ready, true));
-    assert.equal(result.current.execution?.initialTitle, 'Personal Assistant');
+    for (const next of ['小维', '']) {
+      name = next;
+      act(() => wsListeners.forEach(listener => listener({ kind: 'assistant_settings_changed', executionChanged: false })));
+      await waitFor(() => assert.equal(result.current.execution?.displayTitle, next || 'assistant:title'));
+      assert.equal(result.current.execution?.initialTitle, 'Personal Assistant');
+      assert.equal(personalAgentApi.openSession.mock.calls.length, 1);
+    }
   });
 
   it('AssistantPage exposes generic hostEvent timeline items and syncs React Router hash on transform apply', async () => {
@@ -457,6 +467,9 @@ describe('personal-agent UI', () => {
     };
     personalAgentApi.events.mockResolvedValue(new Response(JSON.stringify([taskEvent])));
 
+    let name = '';
+    personalAgentApi.settings.mockImplementation(async () => Response.json({ name }));
+    personalAgentApi.tasks.mockImplementation(async () => Response.json([]));
     let capturedExtension: ChatHostExtension | undefined;
     let capturedHash = '';
     function Probe({ onInspect }: { onInspect: (ext: ChatHostExtension | undefined, hash: string) => void }) {
@@ -506,7 +519,16 @@ describe('personal-agent UI', () => {
     });
     assert.equal(capturedExtension?.pendingComposerTransform?.id, '77');
 
-    assert.equal(capturedExtension?.execution?.displayTitle, 'assistant:title');
+    for (const next of ['小维', '']) {
+      name = next;
+      act(() => wsListeners.forEach(listener => listener({ kind: 'assistant_settings_changed' })));
+      await waitFor(() => {
+        const expected = next || 'assistant:title';
+        assert.equal(capturedExtension?.assistantAuthorLabel, expected);
+        assert.equal(capturedExtension?.timelineEvents?.[0].hostEvent?.authorLabel, expected);
+        assert.equal(capturedExtension?.execution?.displayTitle, expected);
+      });
+    }
     act(() => {
       capturedExtension?.onComposerTransformApplied?.('77');
     });
@@ -696,6 +718,36 @@ describe('personal-agent UI', () => {
     );
     assert.equal(paused.visualState, 'paused');
     assert.equal(paused.paused, true);
+  });
+
+  it('updates all assistant navigation labels on rename and reset without remounting', async () => {
+    let name = '';
+    personalAgentApi.tasks.mockImplementation(async () => Response.json([]));
+    personalAgentApi.settings.mockImplementation(async () => Response.json({ name }));
+    const context = { taskId: 't1', taskTitle: 'Independent task', provider: 'pi',
+      displayStatus: 'running', runNumber: 1 } as AgentTaskSessionContext;
+    const ui = render(<MemoryRouter initialEntries={['/assistant']}>
+      <AssistantSidebarCard />
+      <AssistantSidebarCard variant="collapsed" />
+      <AssistantHeaderChip />
+      <TaskSessionIdentity context={context} refresh={vi.fn()} />
+      <AssistantPage>chat</AssistantPage>
+    </MemoryRouter>);
+    for (const next of ['小维', '']) {
+      name = next;
+      act(() => wsListeners.forEach(listener => listener({ kind: 'assistant_settings_changed' })));
+      const expected = next || 'assistant:title';
+      await waitFor(() => {
+        const [card, collapsed, chip, back] = ui.getAllByRole('link', { name: expected });
+        expect(card.textContent).toContain(expected);
+        expect(collapsed.title).toContain(expected + ' · ');
+        expect(chip.title).toBe(expected);
+        expect(chip.textContent).toBe(expected);
+        expect(back.title).toBe(expected);
+        expect(ui.getByRole('navigation', { name: expected })).toBeTruthy();
+        expect(ui.getByRole('heading', { name: expected, level: 1 }).title).toBe(expected);
+      });
+    }
   });
 
   it('AssistantSidebarCard, AssistantHeaderChip, and AssistantPage reflect live attention and paused banners', async () => {

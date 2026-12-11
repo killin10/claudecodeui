@@ -1,6 +1,7 @@
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useEffect } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 
+import { getPageTitle } from '@/shared/utils';
 import { SchedulesPage } from '@/modules/schedules';
 import { AssistantPage } from '@/modules/personal-agent';
 import type { useAssistantSession } from '@/modules/personal-agent';
@@ -43,6 +44,15 @@ function ProjectMainRegion({
     renameSession,
     routeSessionId,
   } = useProjectMainState();
+
+  // The sidebar list isn't mounted on every route or at every viewport width.
+  const storedTitle = getPageTitle(selectedProject, selectedSession);
+  const showSessionTitle = isAssistantConversation && selectedSession && selectedSession.id === assistant?.id
+    && storedTitle !== assistant.execution?.initialTitle;
+  const pageTitle = assistant && !showSessionTitle ? assistant.displayName : storedTitle;
+  useEffect(() => {
+    document.title = pageTitle;
+  }, [pageTitle]);
 
   const currentTab = workspaceHost.activeTab ?? activeTab;
   const hostSetActiveTab = workspaceHost.setActiveTab;

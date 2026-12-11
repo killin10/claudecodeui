@@ -1,10 +1,11 @@
+import { registerAssistantNotificationTitleResolver } from '@/modules/notifications/index.js';
 import { registerAssistantProviderHooks } from '@/modules/providers/index.js';
 import { registerAssistantRestartResumer } from '@/modules/session-control/index.js';
 
 import { assistantStrings } from './agent-i18n.js';
 import { handleAssistantMcpJsonRpc, requiredAssistantTools } from './agent-mcp.js';
 import { assistantInstructions, backgroundReportInstructions } from './agent-report.js';
-import { resumeAssistantRun, runAssistantChat } from './agent-session.js';
+import { assistantNotificationTitle, resumeAssistantRun, runAssistantChat } from './agent-session.js';
 import {
   getAssistantMcpEndpointUrl,
   registerPersonalAgentRuntimeInterceptor,
@@ -33,4 +34,5 @@ export function registerPersonalAgentRuntime(): void {
     requiredTools: requiredAssistantTools,
   });
   registerAssistantRestartResumer(resumeAssistantRun);
+  registerAssistantNotificationTitleResolver(assistantNotificationTitle);
 }
