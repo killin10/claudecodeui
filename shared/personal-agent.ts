@@ -16,6 +16,17 @@ export type AgentTriggerSummary = {
   lastError: string | null;
 };
 
+/** Per-owner opt-in configuration for background, tool-free session summaries. */
+export type AgentDigestSettings = Pick<AgentExecution, 'provider'|'model'|'effort'> & {
+  enabled: boolean; idleMinutes: number; backfillDays: number; maxPerHour: number; includeTaskSessions: boolean;
+};
+export const DEFAULT_AGENT_DIGEST: AgentDigestSettings = {
+  enabled: false, provider: 'pi', model: '', effort: 'low', idleMinutes: 30, backfillDays: 7,
+  maxPerHour: 20, includeTaskSessions: true,
+};
+/** Only Pi currently guarantees no native session, no MCP and no tools on its draft path. */
+export const DIGEST_PROVIDERS: readonly AgentExecution['provider'][] = ['pi'];
+
 /** Maximum number of Unicode code points in a trimmed assistant name. */
 export const ASSISTANT_NAME_LIMIT = 40;
 
@@ -23,6 +34,7 @@ export const ASSISTANT_NAME_LIMIT = 40;
 export type AgentSettings = AgentExecution & {
   /** Empty or absent uses the localized assistant title. */
   name?: string;
+  digest?: AgentDigestSettings;
   /** Optional dedicated execution defaults for newly created tasks. `null` inherits the main conversation executor. */
   taskExecution?: AgentExecution | null;
   instructions: string;

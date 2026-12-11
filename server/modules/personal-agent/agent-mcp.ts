@@ -4,6 +4,8 @@ import { personalAgentDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { assistantProviders, type AgentRun } from '@/shared/index.js';
 
+import { agentDigestService } from './agent-digest.service.js';
+import { agentSessionReader } from './agent-session-reader.service.js';
 import { reportResult } from './agent-results.js';
 import { recordTaskEvent, referencedEvent } from './agent-events.js';
 import { agentWorkspace } from './agent-workspace.js';
@@ -22,13 +24,24 @@ function tool(
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
   };
 }
+const sessionFilters = { since: text, until: text, projectPath: text, provider: text, kind: {enum:['all','chat','assistant_task']}, limit: {type:'integer'} };
 const tools = [
+  tool('list_activity_digests','Find summarized work, task deliveries and recent sessions awaiting a digest.',{
+    since:text,until:text,projectPath:text,query:text,kind:{enum:['all','chat','task']},onlyOpenItems:{type:'boolean'},limit:{type:'integer'},
+  }, []),
+  tool('list_sessions', 'List visible sessions and source links.', {...sessionFilters, offset:{type:'integer'}, includeMainHistory:{type:'boolean'}, includeArchived:{type:'boolean'}}, []),
+  tool('search_sessions', 'Find matching titles and redacted transcript snippets.', {...sessionFilters, query:text}, ['query']),
+  tool('read_session', 'Read a bounded page of redacted history. Pass nextCursor with the same direction.', {
+    sessionId:text, cursor:{type:'integer'}, direction:{enum:['latest','forward']}, limit:{type:'integer'},
+    includeTools:{type:'boolean'}, maxCharsPerMessage:{type:'integer'},
+  }, ['sessionId']),
   tool(
     'create_task',
     'Schedule independent work. Include the full requirements, source material and approval conditions.',
     {
       cron: { type: 'string', description: 'For ongoing monitoring, the five-field numeric cron schedule for checks. Mutually exclusive with runAt.' },
       runAt: { type: 'string', description: 'For a one-time reminder or deferred action, an ISO-8601 timestamp with explicit timezone offset (e.g. 2026-12-10T09:00:00+08:00). Mutually exclusive with cron.' },
+      reminderOnly: { type: 'boolean', description: 'For runAt: true for a pure notification, false for deferred work with a substantive result (including text-only reports).' },
       deadline: { type: 'string', description: 'Optional ISO-8601 deadline with explicit timezone offset; escalates automatically if unfinished.' },
       timezone: { type: 'string', description: 'IANA timezone for cron, runAt, or deadline (defaults to UTC).' },
       title: text,
@@ -125,6 +138,10 @@ function report(run: AgentRun, name: string, args: Record<string, unknown>) {
 async function invoke(run: AgentRun & { capability: string }, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
   if (run.task) return report(run, name, args);
+  if (name === 'list_activity_digests') return agentDigestService.list(owner,args);
+  if (name === 'list_sessions') return agentSessionReader.list(owner, args);
+  if (name === 'search_sessions') return agentSessionReader.search(owner, args);
+  if (name === 'read_session') return agentSessionReader.read(owner, args);
   if (name === 'list_tasks') {
     return agentService
       .list(owner, args, 0, 50)
@@ -277,5 +294,5 @@ export async function handleAssistantMcpJsonRpc(
 export function requiredAssistantTools(task: string): readonly string[] {
   return task
     ? ['notify_user', 'ask_user', 'deliver_result']
-    : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task'];
+    : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task', 'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session'];
 }

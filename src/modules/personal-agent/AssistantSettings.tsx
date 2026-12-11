@@ -8,6 +8,7 @@ import { api, readApiJson } from '@/shared/api';
 import { Button } from '@/shared/ui';
 import { applySavedAssistantName } from '@/modules/personal-agent/hooks/useAssistantOverview';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
+import { SessionDigestSettings } from '@/modules/personal-agent/SessionDigestSettings';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import { createClientToken, isCliDefaultSentinel } from '@/shared/utils';
 import { assistantProviders } from '@shared/personal-agent';
@@ -124,6 +125,7 @@ export function AssistantSettings() {
   const otherSettingsChanged =
     !executionsEqual(saved, draft)
     || !executionsEqual(saved.taskExecution ?? null, draft.taskExecution ?? null)
+    || JSON.stringify(saved.digest) !== JSON.stringify(draft.digest)
     || saved.instructions !== draft.instructions
     || saved.profile !== draft.profile
     || saved.memory !== draft.memory
@@ -274,6 +276,9 @@ export function AssistantSettings() {
                 </p>
               )}
             </div>
+          </PreferenceSection>
+          <PreferenceSection title={t('digestTitle')} icon={Brain} accent="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+            <SessionDigestSettings value={draft.digest} saved={saved.digest} change={digest => edit({digest})} />
           </PreferenceSection>
           <PreferenceSection
             title={t('personalization')}

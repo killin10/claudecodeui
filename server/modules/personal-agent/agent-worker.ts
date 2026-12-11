@@ -12,6 +12,7 @@ import { sessionControlService, submissionDispatcher, subscribeSubmissionTermina
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { assistantProviders, type AgentRun } from '@/shared/index.js';
 
+import { agentDigestWorker } from './agent-digest-worker.js';
 import { drainTaskDeletions, processTaskDeletions } from './agent-deletion.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
@@ -254,6 +255,7 @@ export const agentWorker = {
   start() {
     if (running) return;
     running = true;
+    agentDigestWorker.start();
     lastPruneAt = Date.now();
     try {
       pruneOldCommands();
@@ -277,6 +279,7 @@ export const agentWorker = {
   },
   stopScheduling(): void {
     running = false;
+    agentDigestWorker.stop();
     registerAgentWorkerWaker(null);
     unsubscribeSubmissionTerminal?.();
     unsubscribeSubmissionTerminal = undefined;
@@ -297,6 +300,7 @@ export const agentWorker = {
     }
     await Promise.allSettled([
       ...inFlightRuns,
+      agentDigestWorker.drain(),
       drainTaskDeletions(),
       agentWorkspace.drain(),
     ]);

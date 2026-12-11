@@ -47,6 +47,10 @@ function tableExists(db: Database, tableName: string): boolean {
 // PRAGMA foreign_keys = ON never cascade-deletes history/submissions/schedules,
 // nulls agent bindings/runs, or trips idempotency_receipts_delete_session.
 function reparentSessionDependents(db: Database, sourceId: string, targetId: string): void {
+  if (tableExists(db, 'session_digests')) {
+    // The digest UPDATE trigger moves chat:<id> atomically; prefer an existing canonical digest.
+    db.prepare('UPDATE OR IGNORE session_digests SET session_id=? WHERE session_id=?').run(targetId, sourceId);
+  }
   if (tableExists(db, 'session_messages')) {
     db.prepare(
       `UPDATE OR IGNORE session_messages
@@ -865,6 +869,48 @@ export const sessionsDb = {
       .get(provider, normalizedProjectPath) as SessionRow | undefined;
 
     return normalizeSessionRow(row) ?? null;
+  },
+
+  /** Canonical, owner-visible metadata used by the assistant reader. Never accept native IDs here. */
+  inspectionRows(owner: number, filter: {
+    id?: string; ids?: string[]; since?: string; until?: string; projectPath?: string; provider?: string;
+    kind?: string; includeMainHistory?: boolean; includeArchived?: boolean; limit?: number; offset?: number;
+  }) {
+    const visibility = ownerVisibilityFilter(owner, { alias: 's' });
+    const clauses = ['1=1' + visibility.clause];
+    const params: Array<string | number> = [...visibility.params];
+    clauses.push('(a.task_id IS NULL OR t.owner = ?)');
+    params.push(owner);
+    if (!filter.includeArchived) clauses.push('s.isArchived = 0');
+    clauses.push(filter.includeMainHistory ? '(a.id IS NULL OR a.task_id IS NOT NULL OR a.is_current=0)' : '(a.id IS NULL OR a.task_id IS NOT NULL)');
+    if (filter.kind === 'chat') clauses.push('a.id IS NULL');
+    if (filter.kind === 'assistant_task') clauses.push('a.task_id IS NOT NULL');
+    for (const [value, clause] of [
+      [filter.id, 's.session_id=?'], [filter.projectPath, 's.project_path=?'], [filter.provider, 's.provider=?'],
+      [filter.since, 'julianday(s.updated_at)>=julianday(?)'], [filter.until, 'julianday(s.updated_at)<=julianday(?)'],
+    ] as const) {
+      if (value !== undefined) { clauses.push(clause); params.push(value); }
+    }
+    if (filter.ids) {
+      clauses.push('s.session_id IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify(filter.ids));
+    }
+    const from = `FROM sessions s LEFT JOIN agent_sessions a ON a.rowid=(
+      SELECT b.rowid FROM agent_sessions b WHERE b.session_id=s.session_id
+      ORDER BY (b.task_id IS NULL AND b.is_current=1) DESC,b.is_current DESC,b.generation DESC LIMIT 1)
+      LEFT JOIN agent_tasks t ON t.id=a.task_id WHERE ${clauses.join(' AND ')}`;
+    const db = getConnection();
+    const sessions = db.prepare(`SELECT s.session_id AS sessionId, a.task_id AS taskId,
+      CASE WHEN a.id IS NULL THEN 'chat' WHEN a.task_id IS NULL THEN 'assistant_main' ELSE 'assistant_task' END AS kind,
+      s.provider, COALESCE(s.custom_name, t.title, s.session_id) AS title, s.project_path AS projectPath,
+      strftime('%Y-%m-%dT%H:%M:%fZ',s.created_at) AS createdAt, strftime('%Y-%m-%dT%H:%M:%fZ',s.updated_at) AS updatedAt,
+      s.isArchived, EXISTS(SELECT 1 FROM session_digests d WHERE d.owner=? AND d.session_id=s.session_id AND d.digest_version>0 AND d.excluded=0) AS hasDigest ${from}
+      ORDER BY julianday(s.updated_at) DESC,s.session_id LIMIT ? OFFSET ?`).all(owner,...params, filter.limit ?? -1, filter.offset ?? 0) as Array<{
+        sessionId: string; taskId: string | null; kind: 'chat'|'assistant_main'|'assistant_task'; provider: string;
+        title: string; projectPath: string | null; updatedAt: string; createdAt: string; isArchived: number; hasDigest: number;
+      }>;
+    const total = filter.limit === undefined ? sessions.length : (db.prepare(`SELECT count(*) AS total ${from}`).get(...params) as {total:number}).total;
+    return {sessions,total};
   },
 
   getAllSessions(userId?: number | null): SessionRow[] {

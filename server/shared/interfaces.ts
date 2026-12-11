@@ -112,7 +112,7 @@ export interface IProvider {
    * message) without mutating any user chat history. Optional; implemented only
    * by providers that support headless draft generation.
    */
-  generateDraft?(input: { prompt: string; cwd: string; model: string; effort?: string | null }): Promise<string>;
+  generateDraft?(input: { prompt: string; cwd: string; model: string; effort?: string | null; signal?: AbortSignal }): Promise<string>;
   /**
    * Read-only observer for active turns driven by an external CLI process that
    * CloudCLI does not own. Consumed by `sessionsService.listRunningSessions`.

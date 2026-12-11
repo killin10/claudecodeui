@@ -10,6 +10,7 @@ export { providerTokenUsageService } from './services/provider-token-usage.servi
 
 // sessionsService: used by WebSocket to resolve edit resume points and by
 // Projects to permanently delete indexed sessions through their providers.
+export { searchConversations } from './services/session-conversations-search.service.js';
 export { sessionsService } from './services/sessions.service.js';
 
 // reapOrphanedOpenCodeServers: used by the server entrypoint at startup to stop
@@ -34,6 +35,7 @@ export {
 } from './services/side-questions.service.js';
 
 // generateProviderCommitMessage: used by the Git module to generate headless commit drafts.
+export { generateDigestDraft, supportsDigestDraft } from './services/digest-draft.service.js';
 export { generateProviderCommitMessage } from './services/commit-message.service.js';
 
 // Personal Agent provider-neutral helpers for workspace relocation, history checks, automation cleanup, and background hosts.

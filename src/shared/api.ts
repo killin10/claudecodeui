@@ -729,6 +729,8 @@ export const api = {
       payload: { source: string; target: string; renames: Record<string, string> },
       options: ApiRequestOptions = {},
     ) => post('/api/personal-agent/workspace/move', payload, options),
+    digestStatus: (options: ApiRequestOptions = {}) => get('/api/personal-agent/digests/status',options),
+    digestBackfill: (retryFailed: boolean) => post('/api/personal-agent/digests/backfill',{retryFailed}),
     settings: (options: ApiRequestOptions = {}) =>
       get('/api/personal-agent/settings', options),
     saveSettings: (payload: Record<string, unknown>, options: ApiRequestOptions = {}) =>

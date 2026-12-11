@@ -703,6 +703,12 @@ export function initializePersonalAgent(db: Database) {
   }
   try {
     db.transaction(() => {
+      if (needsTableRebuild) {
+        // SQLite validates cross-table trigger bodies during ALTER TABLE. Reinstall
+        // task projections only after the canonical relations are all back in place.
+        const triggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'digest_agent_*'").all() as {name:string}[];
+        for (const {name} of triggers) db.exec('DROP TRIGGER "' + name.replaceAll('"','""') + '"');
+      }
       db.exec(PERSONAL_AGENT_SCHEMA);
 
       migrateLegacyAssistantProfiles(db);
