@@ -502,7 +502,7 @@ test('task questions survive supplements, validate references, and deliver a tex
   const claim = () => db.prepare(`UPDATE agent_runs SET state='active' WHERE id=(SELECT id FROM agent_runs WHERE task_id=? AND state='queued' ORDER BY seq LIMIT 1) RETURNING ${AGENT_RUN_COLS}`)
     .get(item.id) as AgentRun;
   const first = claim();
-  reportResult(first, 'q1', { outcome: 'waiting', question: 'Which version?', summary: 'Need version', artifacts: [] });
+  reportResult(first, 'q1', { outcome: 'waiting', digest: 'Identified version ambiguity', question: 'Which version?', summary: 'Need version', artifacts: [] });
   settle(first, 'succeeded', '');
   const pending = agentService.task(1, item.id);
   const question = taskEvents(1, 0).find(event => event.task === item.id)!;
@@ -516,7 +516,7 @@ test('task questions survive supplements, validate references, and deliver a tex
   assert.ok(taskContext(1).questions.length);
   assert.equal(agentService.detail(1, item.id).task.displayStatus, 'waiting');
   const second = claim();
-  reportResult(second, 'q2', { outcome: 'waiting', question: 'Which version?', summary: 'Need version', artifacts: [] });
+  reportResult(second, 'q2', { outcome: 'waiting', digest: '  ', question: 'Which version?', summary: 'Need version', artifacts: [] });
   settle(second, 'succeeded', '');
   const revised = agentService.task(1, item.id);
   assert.notEqual(revised.questionId, pending.questionId);
@@ -528,6 +528,7 @@ test('task questions survive supplements, validate references, and deliver a tex
   settle(final, 'succeeded', '');
   assert.equal(agentService.task(1, item.id).status, 'completed');
   const deliveries = taskEvents(1, question.id).filter(event => event.task === item.id && event.kind === 'delivery');
+  assert.equal(db.prepare('SELECT digest FROM agent_tasks WHERE id=?').pluck().get(item.id), 'Identified version ambiguity');
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0].body, '42');
   assert.deepEqual(taskEvents(2, 0), []);
@@ -631,10 +632,22 @@ test('a bound task can report after its submission ends and retry a delivered oc
     const progress = {eventKey:'observed-1',message:'still monitoring'};
     await call('notify_user', progress);
     await call('notify_user', progress);
-    const result = {eventKey:'alarm-1',summary:'Time is up'};
+    const result = {eventKey:'alarm-1',summary:'Time is up',digest:'Monitoring finished',
+      files: Array.from({ length: 13 }, (_, i) => ({ path: path.join(root, `file-${i}.md`), change: 'created' })),
+      artifacts: [{ title: 'file-0.md', body: 'duplicate label' }, { title: 'Checklist', body: 'finished' }] };
+    assert.ok((await call('deliver_result', { ...result, digest: 'x'.repeat(401) })).isError);
     const receipt = await call('deliver_result', result);
     assert.ok(!receipt.isError);
     assert.deepEqual(await call('deliver_result', result), receipt);
+    const { agentDigestService } = await import('../agent-digest.service.js');
+    const [delivery] = agentDigestService.list(1, { query: 'file-9.md', kind: 'task' }).items;
+    assert.equal(delivery.summary, result.digest);
+    assert.equal(delivery.artifacts.length, 12);
+    assert.equal(new Set(delivery.artifacts).size, 12);
+    assert.ok(delivery.artifacts.includes('Checklist'));
+    assert.ok(delivery.artifacts.includes('file-0.md'));
+    assert.deepEqual(Object.keys(delivery).sort(), ['kind','refId','sessionId','provider','projectPath','title',
+      'status','summary','openItems','lastActivityAt','link','artifacts'].sort());
     assert.ok((await call('notify_user', {message:'late'})).isError);
     assert.deepEqual(events().map(e=>e.kind), ['progress','delivery']);
     assert.equal(agentService.task(1,row.id).status,'completed');

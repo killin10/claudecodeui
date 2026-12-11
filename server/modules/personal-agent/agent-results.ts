@@ -43,6 +43,7 @@ export function assistantText(events: NormalizedMessage[], taskResult = false) {
 type ReportPayload = {
   outcome?: unknown;
   summary?: unknown;
+  digest?: unknown;
   question?: unknown;
   approvalDecision?: unknown;
   artifacts?: unknown;
@@ -52,6 +53,7 @@ type ReportPayload = {
 type ValidatedReport = {
   status: AgentStatus;
   summary: string;
+  digest: string;
   question: string;
   artifacts: Array<{ title: string; body: string }>;
   files: Array<{ path: string; change: 'created' | 'modified' }> | null;
@@ -66,6 +68,7 @@ function validateReport(origin: AgentRun, result: ReportPayload): ValidatedRepor
     throw new AssistantError('invalidResult');
   }
   const summary = bounded(result.summary, 'summary', 8000);
+  const digest = bounded(result.digest, 'digest', 400, true);
   const current = agentService.task(origin.owner, origin.task);
   const input = parseAgentRunInput(origin.input);
   const approved =
@@ -91,7 +94,7 @@ function validateReport(origin: AgentRun, result: ReportPayload): ValidatedRepor
       files.push({ path: location, change: file.change });
     }
   }
-  return { status: waiting ? 'waiting' : 'completed', summary, question, artifacts, files };
+  return { status: waiting ? 'waiting' : 'completed', summary, digest, question, artifacts, files };
 }
 
 /** Apply a model's explicit task report in the MCP command receipt transaction. */
@@ -103,7 +106,7 @@ export function reportResult(origin: AgentRun, reportId: string, result: Record<
   const queued = personalAgentDb.hasRunInState({ task: origin.task, state: 'queued' });
   const paused = agentService.task(origin.owner, origin.task).status === 'paused';
   const next = paused && (queued || question) ? 'paused' : queued ? 'queued' : status;
-  personalAgentDb.updateTaskReport(origin.task, next, summary, Date.now());
+  personalAgentDb.updateTaskReport(origin.task, next, summary, Date.now(), validated.digest);
 
   let eventId: number;
   if (queued && !question) {

@@ -8,7 +8,9 @@ const eligible = `s.isArchived=0 AND NOT EXISTS(SELECT 1 FROM agent_sessions a W
   AND (s.user_id=@owner OR (s.user_id IS NULL AND s.provider<>'antigravity'
     AND @owner=(SELECT min(id) FROM users WHERE is_active=1 HAVING count(*)=1)))`;
 const source = `FROM sessions s LEFT JOIN session_digests d ON d.session_id=s.session_id WHERE ${eligible}`;
-const dirty = `(d.source_updated_at IS NULL OR d.source_updated_at<>s.updated_at)`;
+const CURRENT_DIGEST_VERSION = 2;
+const dirty = `(d.source_updated_at IS NULL OR d.source_updated_at<>s.updated_at
+  OR (d.digest_version<${CURRENT_DIGEST_VERSION} AND d.status IN ('ready','pending')))`;
 type Candidate = {
   id: string;
   title: string;
@@ -17,6 +19,7 @@ type Candidate = {
   updated: string;
   time: number;
   cursor: number;
+  savedCursor: string | null;
   version: number;
   completedAt: string | null;
   users: number;
@@ -30,7 +33,7 @@ type Candidate = {
   openItems: string;
 };
 const columns = `s.session_id AS id,COALESCE(s.custom_name,s.session_id) AS title,s.provider,s.project_path AS project,s.updated_at AS updated,
-  unixepoch(s.updated_at,'subsec')*1000 AS time,d.source_updated_at AS completedAt,CAST(COALESCE(d.last_cursor_value,'0') AS INTEGER) AS cursor,COALESCE(d.digest_version,0) AS version,
+  unixepoch(s.updated_at,'subsec')*1000 AS time,d.source_updated_at AS completedAt,CAST(COALESCE(d.last_cursor_value,'0') AS INTEGER) AS cursor,d.last_cursor_value AS savedCursor,COALESCE(d.digest_version,0) AS version,
   COALESCE(d.source_user_count,0) AS users,COALESCE(d.source_text_chars,0) AS chars,COALESCE(d.source_has_changes,0) AS changes,
   COALESCE(d.retry_count,0) AS retry,d.summary,d.topics_json AS topics,d.decisions_json AS decisions,d.artifacts_json AS artifacts,d.open_items_json AS openItems`;
 type Digest = {
@@ -51,21 +54,29 @@ export const digestQueueDb = {
       .all() as { owner: number }[];
   },
   candidates(owner: number, days: number, idle: number, after = '', limit = 3) {
-    return getConnection()
+    const rows = getConnection()
       .prepare(
         `SELECT ${columns} ${source} AND ${dirty} AND COALESCE(d.status,'pending')<>'failed'
       AND julianday(s.updated_at) BETWEEN julianday('now')-@days AND julianday('now')-@idle/1440.0
       AND (d.next_retry_at IS NULL OR julianday(d.next_retry_at)<=julianday('now')) ORDER BY (s.session_id>@after) DESC,s.session_id LIMIT @limit`,
       )
       .all({ owner, days, idle, after, limit }) as Candidate[];
+    // Re-read the transcript on format upgrades; rolling up from the old end cursor would just copy v1.
+    return rows.map((c) => {
+      if (c.version >= CURRENT_DIGEST_VERSION) return c;
+      return {
+        ...c, cursor: 0, completedAt: null, users: 0, chars: 0, changes: 0,
+        summary: '', topics: '[]', decisions: '[]', artifacts: '[]', openItems: '[]',
+      };
+    });
   },
   current(owner: number, c: Candidate) {
     return Boolean(
       getConnection()
         .prepare(
-          `SELECT 1 ${source} AND s.session_id=@id AND s.updated_at=@updated AND COALESCE(d.digest_version,0)=@version`,
+          `SELECT 1 ${source} AND s.session_id=@id AND s.updated_at=@updated AND COALESCE(d.digest_version,0)=@version AND d.last_cursor_value IS @savedCursor`,
         )
-        .get({ owner, id: c.id, updated: c.updated, version: c.version }),
+        .get({ owner, id: c.id, updated: c.updated, version: c.version, savedCursor: c.savedCursor }),
     );
   },
   save(
@@ -80,12 +91,12 @@ export const digestQueueDb = {
       .prepare(
         `INSERT INTO session_digests(session_id,owner,provider,project_path,title,source_updated_at,last_cursor_kind,last_cursor_value,source_msg_count,digest_version,source_user_count,source_text_chars,source_has_changes,
       summary,topics_json,decisions_json,artifacts_json,open_items_json,status,model_used,last_activity_at)
-      VALUES(@id,@owner,@provider,@project,@title,@source,'message_index',@cursor,@cursor,@version,@users,@chars,@changes,@summary,@topics,@decisions,@artifacts,@openItems,'ready',@model,@activity)
+      VALUES(@id,@owner,@provider,@project,@title,@source,'message_index',@cursor,@cursor,@version,@users,@chars,@changes,@summary,@topics,@decisions,@artifacts,@openItems,@status,@model,@activity)
       ON CONFLICT(session_id) DO UPDATE SET provider=excluded.provider,project_path=excluded.project_path,title=excluded.title,source_updated_at=excluded.source_updated_at,
       last_cursor_kind='message_index',last_cursor_value=excluded.last_cursor_value,source_msg_count=excluded.source_msg_count,digest_version=excluded.digest_version,
       source_user_count=excluded.source_user_count,source_text_chars=excluded.source_text_chars,source_has_changes=excluded.source_has_changes,
       summary=excluded.summary,topics_json=excluded.topics_json,decisions_json=excluded.decisions_json,artifacts_json=excluded.artifacts_json,open_items_json=excluded.open_items_json,
-      status='ready',model_used=excluded.model_used,last_activity_at=excluded.last_activity_at,retry_count=0,next_retry_at=NULL,last_error=NULL,updated_at=${now}`,
+      status=excluded.status,model_used=excluded.model_used,last_activity_at=excluded.last_activity_at,retry_count=0,next_retry_at=NULL,last_error=NULL,updated_at=${now}`,
       )
       .run({
         id: c.id,
@@ -95,7 +106,8 @@ export const digestQueueDb = {
         title: c.title,
         source: progress.complete ? c.updated : null,
         cursor: progress.cursor,
-        version: c.version + 1,
+        version: CURRENT_DIGEST_VERSION,
+        status: progress.complete ? 'ready' : 'pending',
         users: c.users + progress.users,
         chars: c.chars + progress.chars,
         changes: Number(Boolean(c.changes) || progress.changes),
@@ -107,6 +119,10 @@ export const digestQueueDb = {
         model,
         activity: new Date(c.time).toISOString(),
       });
+    if (!progress.complete) {
+      return getConnection().prepare(`SELECT ${columns} ${source} AND s.session_id=@id`)
+        .get({ owner, id: c.id }) as Candidate | undefined;
+    }
   },
   fail(owner: number, c: Candidate, error: string) {
     if (!this.current(owner, c)) return;

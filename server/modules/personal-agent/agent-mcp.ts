@@ -115,7 +115,7 @@ const reportFields = {
 const taskTools = [
   tool('notify_user', 'Report progress to the main conversation while continuing the task.', { message: text, eventKey: reportFields.eventKey }, ['message','eventKey']),
   tool('ask_user', 'Ask the user a question and wait for feedback in the main conversation.', { ...reportFields, question: text }, ['eventKey','summary','question']),
-  tool('deliver_result', 'Send the finished result to the main conversation and complete the task.', { ...reportFields, approvalDecision: text }, ['eventKey','summary']),
+  tool('deliver_result', 'Send the finished result to the main conversation and complete the task.', { ...reportFields, digest: { type: 'string', maxLength: 400 }, approvalDecision: text }, ['eventKey','summary']),
 ];
 
 function report(run: AgentRun, name: string, args: Record<string, unknown>) {
