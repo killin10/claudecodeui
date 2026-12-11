@@ -35,6 +35,7 @@ export {
 } from './services/side-questions.service.js';
 
 // generateProviderCommitMessage: used by the Git module to generate headless commit drafts.
+export { generateDigestDraft, supportsDigestDraft } from './services/digest-draft.service.js';
 export { generateProviderCommitMessage } from './services/commit-message.service.js';
 
 // Personal Agent provider-neutral helpers for workspace relocation, history checks, automation cleanup, and background hosts.

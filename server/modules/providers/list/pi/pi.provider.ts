@@ -27,7 +27,7 @@ import {
 import { PiSkillsProvider } from './pi-skills.provider.js';
 
 /** Runs an ephemeral, tool-less Pi RPC turn to generate a headless draft (e.g. Git commit message). */
-async function generatePiDraft(input: { prompt: string; cwd: string; model: string; effort?: string | null }): Promise<string> {
+async function generatePiDraft(input: { prompt: string; cwd: string; model: string; effort?: string | null; signal?: AbortSignal }): Promise<string> {
   const agent = await resolvePiAgentConfig();
   let text = '';
   let failure: string | undefined;
@@ -57,7 +57,10 @@ async function generatePiDraft(input: { prompt: string; cwd: string; model: stri
     ...formatPiModelArgs(input.model, agent.defaultArgs),
     ...formatPiEffortArgs(input.effort),
   ];
+  input.signal?.throwIfAborted();
   const rpc = new PiRpc(args, input.cwd, process.env, onEvent);
+  const abort = () => { void rpc.close(); };
+  input.signal?.addEventListener('abort', abort, { once: true });
   try {
     const accepted = await rpc.request('prompt', { message: input.prompt });
     if (accepted.disposition !== 'started') {
@@ -73,6 +76,7 @@ async function generatePiDraft(input: { prompt: string; cwd: string; model: stri
     if (failure) throw new Error(failure);
     return text.trim();
   } finally {
+    input.signal?.removeEventListener('abort', abort);
     await rpc.close();
   }
 }

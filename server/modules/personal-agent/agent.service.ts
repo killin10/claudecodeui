@@ -15,6 +15,7 @@ import {
   type AgentTask,
 } from '@/shared/index.js';
 
+import { DEFAULT_AGENT_DIGEST } from '../../../shared/personal-agent.js';
 import type { AssistantTextKey } from '../../../shared/i18n/personal-agent/index.js';
 
 import { AssistantError } from './agent-i18n.js';
@@ -214,7 +215,7 @@ function settings(owner: number): AgentSettings {
     parsed?.taskExecution && typeof parsed.taskExecution === 'object' && !Array.isArray(parsed.taskExecution)
       ? parsed.taskExecution
       : null;
-  return { ...defaults, ...parsed, taskExecution, ...governance };
+  return { ...defaults, ...parsed, digest: { ...DEFAULT_AGENT_DIGEST, ...parsed?.digest }, taskExecution, ...governance };
 }
 
 function parseGovernance(
@@ -313,8 +314,11 @@ function schedule(
 function setScheduleTrigger(
   owner: number,
   id: string,
-  input: { cron?: unknown; runAt?: unknown; timezone?: unknown },
+  input: { cron?: unknown; runAt?: unknown; timezone?: unknown; reminderOnly?: unknown },
 ): 'cron' | 'once' {
+  if (input.reminderOnly !== undefined && (typeof input.reminderOnly !== 'boolean' || !input.runAt)) {
+    throw new AssistantError('invalidField',400,{name:'reminderOnly',max:1});
+  }
   const timezone = input.timezone === undefined || input.timezone === '' ? 'UTC' : input.timezone;
   const timing = scheduleTiming({ cron: input.cron, runAt: input.runAt, timezone });
   const next = nextScheduleTime(timing, new Date());
@@ -338,6 +342,7 @@ function setScheduleTrigger(
     owner,
     taskId: id,
     kind: 'once',
+    specJson: input.reminderOnly === undefined ? undefined : JSON.stringify({reminderOnly:input.reminderOnly}),
     cron: null,
     timezone: timing.timezone,
     nextFireAt: Date.parse(next),
@@ -610,6 +615,7 @@ export const agentService = {
     input: Record<string, unknown>,
     parsedExecution?: AgentExecution,
     parsedTaskExecution?: AgentExecution | null,
+    digest?: AgentSettings['digest'],
   ) {
     const previous = settings(owner);
     const governance = parseGovernance(input, previous);
@@ -621,6 +627,7 @@ export const agentService = {
     const persisted = {
       ...mainExecution,
       taskExecution,
+      digest: digest ?? previous.digest,
       instructions: bounded(input.instructions ?? previous.instructions, 'instructions', 8000, true),
       profile: bounded(input.profile ?? previous.profile, 'profile', 8000, true),
       memory: bounded(input.memory ?? previous.memory, 'memory', 16000, true),
@@ -658,7 +665,7 @@ export const agentService = {
         createdByRunId: createdByRunId ?? null,
       });
       if (hasSchedule) {
-        setScheduleTrigger(owner, id, { cron: args.cron, runAt: args.runAt, timezone: args.timezone });
+        setScheduleTrigger(owner, id, { cron: args.cron, runAt: args.runAt, timezone: args.timezone, reminderOnly: args.reminderOnly });
       }
       if (args.deadline !== undefined && args.deadline !== '') {
         setDeadlineTrigger(owner, id, args.deadline, args.timezone);
