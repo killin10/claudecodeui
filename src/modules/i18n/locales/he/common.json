@@ -18,6 +18,7 @@
     "browse": "עיון"
   },
   "tabs": {
+    "chatStream": "רצף השיחה",
     "chat": "צ'אט",
     "shell": "Shell",
     "files": "קבצים",
@@ -28,6 +29,9 @@
     "views": "תצוגות סביבת העבודה"
   },
   "status": {
+    "chatConnected": "הצ׳אט מחובר",
+    "reconnecting": "מתחבר מחדש…",
+    "chatConnectionLost": "החיבור לצ׳אט נותק. מתחבר מחדש…",
     "loading": "טוען…",
     "success": "הצלחה",
     "error": "שגיאה",

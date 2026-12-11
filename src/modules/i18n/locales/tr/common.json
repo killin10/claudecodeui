@@ -18,6 +18,7 @@
     "browse": "Gözat"
   },
   "tabs": {
+    "chatStream": "Sohbet akışı",
     "chat": "Sohbet",
     "shell": "Shell",
     "files": "Dosyalar",
@@ -27,6 +28,7 @@
     "computer": "Bilgisayar"
   },
   "status": {
+    "chatConnected": "Sohbet bağlı",
     "loading": "Yükleniyor...",
     "success": "Başarılı",
     "error": "Hata",

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, type Dispatch, type SetStateAction, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import { TaskSessionBanner, TaskSessionObserver, useTaskSession } from '@/modules/personal-agent';
+import { TaskSessionBanner, TaskSessionObserver, useAssistantWorkspace, useTaskSession } from '@/modules/personal-agent';
 import { ChatInterface } from '@/modules/chat';
 import { FileTree } from '@/modules/file-tree';
 import { StandaloneShell } from '@/modules/standalone-shell';
@@ -14,6 +15,7 @@ import type { AppTab, DirectoryRevealRequest, Project, ProjectSession, SessionEs
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { useFileOpenResolver } from '@/modules/project-workspace/hooks/useFileOpenResolver';
 import { EditorSidebar, useEditorSidebar } from '@/modules/code-editor';
+import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
 import WorkspaceHeader from '@/modules/project-workspace/WorkspaceHeader';
 import WorkspaceStateView from '@/modules/project-workspace/WorkspaceStateView';
 import WorkspaceErrorBoundary from '@/modules/project-workspace/WorkspaceErrorBoundary';
@@ -72,6 +74,8 @@ function WorkspaceMain({
   onRenameSession,
 }: WorkspaceMainProps) {
   const { t } = useTranslation('common');
+  const assistant = useAssistantWorkspace();
+  const closeInspector = assistant?.close;
   const taskSession = useTaskSession(inspectSessionId);
   const context = taskSession.context;
   const openedExecution = useRef<string | null>(null);
@@ -109,7 +113,7 @@ function WorkspaceMain({
     editorExpanded,
     hasManualWidth,
     resizeHandleRef,
-    handleFileOpen,
+    handleFileOpen: openEditorFile,
     handleCloseEditor,
     handleToggleEditorExpand,
     handleResizeStart,
@@ -118,6 +122,12 @@ function WorkspaceMain({
     selectedProject,
     isMobile,
   });
+
+  const handleFileOpen = useCallback((...args: Parameters<typeof openEditorFile>) => {
+    const opened = openEditorFile(...args);
+    if (opened) closeInspector?.();
+    return opened;
+  }, [closeInspector, openEditorFile]);
 
   // Resolves bare/partial file references (e.g. links inside chat messages) to
   // real project files before opening them in the in-app editor.
@@ -173,7 +183,11 @@ function WorkspaceMain({
 
   return (
     <div className="flex h-full flex-col">
-      <WorkspaceHeader
+      {assistant ? assistant.toolbar && createPortal(
+        <WorkspaceTabs compact activeTab={activeTab} setActiveTab={setActiveTab}
+          shouldShowTasksTab={shouldShowTasksTab} shouldShowBrowserTab={shouldShowBrowserTab} />,
+        assistant.toolbar,
+      ) : <WorkspaceHeader
         taskTitle={context?.taskTitle}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -184,11 +198,11 @@ function WorkspaceMain({
         isMobile={isMobile}
         onMenuClick={onMenuClick}
         onRenameSession={onRenameSession}
-      />
+      />}
 
       {context && <TaskSessionBanner key={context.runId} context={context} refresh={taskSession.refresh} />}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded ? 'hidden' : ''} flex-1`}>
+        <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded && !assistant?.selected ? 'hidden' : ''} flex-1`}>
           <div className={`h-full ${activeTab === 'chat' ? 'block' : 'hidden'}`}>
             <WorkspaceErrorBoundary showDetails>
               <ChatInterface
@@ -267,7 +281,8 @@ function WorkspaceMain({
           )}
         </div>
 
-        <EditorSidebar
+        {/* Keep unsaved editor state mounted while the inspector occupies its space. */}
+        <EditorSidebar concealed={Boolean(assistant?.selected)}
           editingFile={editingFile}
           isMobile={isMobile}
           editorExpanded={editorExpanded}

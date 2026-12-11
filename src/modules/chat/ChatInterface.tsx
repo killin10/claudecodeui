@@ -380,6 +380,7 @@ function ChatInterface({
   }, [isActive, requestLatestMessages, selectedProject, selectedSession, sendMessage]);
 
   useChatRealtimeHandlers({
+    sessionOnly: Boolean(hostExecution),
     isActive,
     subscribe,
     provider,

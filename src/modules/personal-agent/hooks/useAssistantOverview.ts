@@ -15,6 +15,7 @@ export type AssistantOverview = {
   scheduledCount: number;
   paused: boolean;
   stripTasks: AgentTask[];
+  sessionTasks: AgentTask[];
   latestAttentionTitle: string;
   nextTrigger: { at: number; title: string } | null;
 };
@@ -26,6 +27,7 @@ const EMPTY_OVERVIEW: AssistantOverview = {
   scheduledCount: 0,
   paused: false,
   stripTasks: [],
+  sessionTasks: [],
   latestAttentionTitle: '',
   nextTrigger: null,
 };
@@ -76,6 +78,7 @@ export function deriveAssistantOverview(
     activeCount: active.length,
     scheduledCount: scheduled.length,
     paused,
+    sessionTasks: tasks.filter(task => !task.deletion && task.latestSessionId).sort((a, b) => b.updated - a.updated),
     stripTasks: tasks.filter(task => !task.deletion && (isAttentionTask(task) || isActiveTask(task) || taskDisplayStatus(task) === 'queued')),
     latestAttentionTitle: attention[0]?.title ?? '',
     nextTrigger,

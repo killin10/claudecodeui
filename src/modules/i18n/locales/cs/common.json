@@ -18,6 +18,7 @@
     "browse": "Procházet"
   },
   "tabs": {
+    "chatStream": "Průběh chatu",
     "chat": "Chat",
     "shell": "Shell",
     "files": "Soubory",
@@ -28,6 +29,7 @@
     "views": "Zobrazení pracovního prostoru"
   },
   "status": {
+    "chatConnected": "Chat je připojen",
     "loading": "Načítání...",
     "success": "Úspěch",
     "error": "Chyba",

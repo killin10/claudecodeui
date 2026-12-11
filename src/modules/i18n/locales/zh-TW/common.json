@@ -18,6 +18,7 @@
     "browse": "瀏覽"
   },
   "tabs": {
+    "chatStream": "對話串流",
     "chat": "聊天",
     "shell": "終端機",
     "files": "檔案",
@@ -27,6 +28,7 @@
     "computer": "電腦"
   },
   "status": {
+    "chatConnected": "對話已連線",
     "loading": "載入中...",
     "success": "成功",
     "error": "錯誤",

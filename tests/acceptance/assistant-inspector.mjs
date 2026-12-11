@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+
+// Run after npm run build, with playwright-core installed or PLAYWRIGHT_MODULE pointing to its entry point.
+// Chromium is launched by Playwright, never attached over CDP. No real credentials are inherited.
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const dir = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-inspector-'));
+const out = path.resolve('artifacts/assistant-phase2');
+await mkdir(out, { recursive: true });
+const listener = createServer();
+listener.listen(0, '127.0.0.1');
+await once(listener, 'listening');
+const port = listener.address().port;
+await new Promise((r) => listener.close(r));
+const origin = 'http://127.0.0.1:' + port;
+const env = {
+  PATH: path.dirname(process.execPath) + ':/usr/bin:/bin',
+  HOME: dir,
+  USER: 'fixture',
+  SHELL: '/bin/sh',
+  DATABASE_PATH: dir + '/db.sqlite',
+  HOST: '127.0.0.1',
+  SERVER_PORT: String(port),
+  TMPDIR: dir,
+};
+const child = fork(new URL('./inspector-fixture.mjs', import.meta.url), [], {
+  env,
+  stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+});
+const exited = once(child, 'exit');
+let ctx, page;
+try {
+  const [{ meta, token }] = await Promise.race([
+    once(child, 'message'),
+    exited.then(() => {
+      throw Error('server exited before seeding');
+    }),
+  ]);
+  for (let i = 0; i < 100; i++) {
+    if (
+      await fetch(origin)
+        .then((r) => r.ok)
+        .catch(() => false)
+    )
+      break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  ctx = await chromium.launchPersistentContext(dir + '/browser', {
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+    env,
+    reducedMotion: 'reduce',
+    headless: true,
+    viewport: { width: 1440, height: 900 },
+    locale: 'zh-CN',
+  });
+  await ctx.route('**/*', (route) => {
+    const u = new URL(route.request().url());
+    return u.origin === origin || !/^https?:/.test(u.protocol) ? route.continue() : route.abort();
+  });
+  // Optional external CLI discovery isn't part of this scenario and must not launch installers.
+  await ctx.route('**/api/taskmaster/installation-status', (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        installation: { isInstalled: false },
+        mcpServer: { hasMCPServer: false },
+        isReady: false,
+      },
+    }),
+  );
+  await ctx.addInitScript((token) => localStorage.setItem('auth-token', token), token);
+  page = await ctx.newPage();
+  page.setDefaultTimeout(10_000);
+  const outgoing = [];
+  page.on('websocket', (ws) => ws.on('framesent', ({ payload }) => outgoing.push(String(payload))));
+  const pageErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('response', (r) => {
+    if (r.status() >= 400 && r.url().startsWith(origin))
+      console.log('HTTP', r.status(), new URL(r.url()).pathname);
+  });
+  await page.goto(origin + '/assistant');
+  const header = page.locator('main > header');
+  const tab = (name) => header.getByRole('tab', { name, exact: true });
+  const strip = page.getByRole('region', { name: '进行中' });
+  const pill = (name) => strip.getByRole('button', { name: new RegExp(name) });
+  const drawer = page.getByRole('complementary', { name: '助理任务' });
+  const exact = (parent, text) => parent.getByText(text, { exact: true });
+  await exact(page, '历史输出 main').waitFor();
+  assert.equal(
+    await page
+      .locator('header')
+      .filter({ has: page.getByRole('tablist') })
+      .count(),
+    1,
+  );
+  assert.equal(await drawer.count(), 0);
+  await header.locator('a[href="/assistant/tasks?view=active"]').click();
+  await page.waitForURL('**/assistant/tasks?view=active');
+  assert.equal(await header.getByRole('tablist').count(), 0);
+  await header.locator('a[href="/assistant"]').click();
+  await exact(page, '历史输出 main').waitFor();
+  for (const name of ['文件', 'Git', 'Shell', '对话流']) {
+    await tab(name).click();
+    assert.equal(await tab(name).getAttribute('aria-selected'), 'true');
+  }
+  assert.equal((await strip.boundingBox()).height, 40);
+  await tab('文件').click();
+  await page.getByText('sample.ts', { exact: true }).first().click();
+  const editor = page.locator('.cm-content:visible').first();
+  await editor.waitFor();
+  await editor.click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' // local-unsaved');
+  await pill('重构调度队列').click();
+  await exact(drawer, '历史输出 alpha').waitFor();
+  assert.equal(await page.locator('.cm-content:visible').count(), 0);
+  await pill('核对发布清单').click();
+  await exact(drawer, '历史输出 beta').waitFor();
+  await pill('重构调度队列').click();
+  await exact(drawer, '历史输出 alpha').waitFor();
+  await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+  assert.ok((await editor.innerText()).includes('local-unsaved'));
+  await pill('重构调度队列').click();
+  const input = page.locator('textarea:visible').last();
+  await input.fill('保留我的草稿');
+  await pill('重构调度队列').click();
+  await exact(drawer, '历史输出 alpha').waitFor();
+  assert.equal(await pill('重构调度队列').getAttribute('aria-pressed'), 'true');
+  assert.equal(await drawer.getByText('历史输出 main').count(), 0);
+  // A shortcut in the right pane must not abort the left turn.
+  await drawer.getByRole('button', { name: '关闭', exact: true }).focus();
+  await page.keyboard.press('Escape');
+  assert.ok(!outgoing.some((frame) => frame.includes('chat.abort')));
+  const emit = (name, frames) => child.send({ name, frames });
+  emit('alpha', [
+    { kind: 'thinking', content: '正在核对测试样例' },
+    {
+      kind: 'tool_use',
+      toolId: 'edit-1',
+      toolName: 'Edit',
+      toolInput: { file_path: 'sample.ts', old_string: 'version = 1', new_string: 'version = 2' },
+    },
+    { kind: 'tool_result', toolId: 'edit-1', content: '文件已更新' },
+    { kind: 'stream_delta', content: '右侧实时' },
+  ]);
+  emit('main', [{ kind: 'stream_delta', content: '左侧实时' }]);
+  emit('alpha', [{ kind: 'stream_delta', content: '：变更通过' }, { kind: 'stream_end' }]);
+  emit('main', [{ kind: 'stream_delta', content: '：继续讨论' }, { kind: 'stream_end' }]);
+  await exact(drawer, '右侧实时：变更通过').waitFor();
+  await exact(page, '左侧实时：继续讨论').waitFor();
+  assert.equal(await drawer.getByText('左侧实时：继续讨论').count(), 0);
+  assert.equal(await exact(page, '右侧实时：变更通过').count(), 1);
+  assert.equal(await input.inputValue(), '保留我的草稿');
+  assert.equal(await drawer.locator('textarea').count(), 0);
+  await drawer.getByRole('button', { name: '引用到左侧回复' }).click();
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.tagName === 'TEXTAREA' &&
+      document.activeElement.value.includes('/assistant#assistant-event-'),
+  );
+  assert.ok((await input.inputValue()).endsWith('保留我的草稿'));
+  assert.equal(page.url(), origin + '/assistant');
+  const sep = drawer.getByRole('separator', { name: '调整观察抽屉宽度' });
+  const start = (await drawer.boundingBox()).width;
+  const b = await sep.boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(b.x - 70, b.y + 40, { steps: 7 });
+  await page.mouse.up();
+  const resized = (await drawer.boundingBox()).width;
+  assert.ok(resized > start + 40);
+  // Expand the task's actual tool and reasoning rows rather than taking a screenshot of a collapsed summary.
+  await drawer.getByText(/Thought for/).click();
+  await exact(drawer, '正在核对测试样例').waitFor();
+  await drawer.getByText('sample.ts', { exact: false }).first().click();
+  await drawer
+    .getByText(/version = 2/)
+    .first()
+    .waitFor();
+  await page.screenshot({ animations: 'disabled', path: out + '/wide.png' });
+  const leftViewport = page.locator('.chat-messages-pane:visible');
+  await leftViewport.evaluate((el) => (el.scrollTop = 0));
+  const leftOffset = await leftViewport.evaluate((el) => el.scrollTop);
+  emit(
+    'alpha',
+    Array.from({ length: 28 }, (_, i) => ({ kind: 'text', role: 'assistant', content: '任务滚动测试 ' + i })),
+  );
+  await exact(drawer, '任务滚动测试 27').waitFor();
+  assert.equal(await leftViewport.evaluate((el) => el.scrollTop), leftOffset);
+  await drawer.getByRole('combobox').selectOption(meta.beta.sid);
+  await exact(drawer, '历史输出 beta').waitFor();
+  assert.equal(await exact(drawer, '历史输出 alpha').count(), 0);
+  emit('alpha', [{ kind: 'text', role: 'assistant', content: '旧任务后续' }]);
+  emit('beta', [{ kind: 'text', role: 'assistant', content: '新任务实时记录' }]);
+  await exact(drawer, '新任务实时记录').waitFor();
+  assert.equal(await exact(page, '旧任务后续').count(), 0);
+  const stop = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().includes(meta.beta.task),
+  );
+  await drawer.getByRole('button', { name: '停止', exact: true }).click();
+  assert.ok((await stop).ok());
+  await exact(drawer, '已停止').waitFor();
+  assert.equal(await strip.getByRole('button', { name: /核对发布清单/ }).count(), 0);
+  await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+  assert.equal(await drawer.count(), 0);
+  await page.getByRole('button', { name: '右侧观察' }).first().click();
+  await drawer.getByRole('combobox').waitFor();
+  assert.equal((await drawer.boundingBox()).width, resized);
+  await page.getByRole('button', { name: '正在右侧观察' }).waitFor();
+  const sid = await drawer.getByRole('combobox').inputValue();
+  await drawer.getByRole('link', { name: '全页打开' }).click();
+  await page.waitForURL('**/session/' + sid);
+  await page.getByText('正在查看后台任务执行过程（只读）').waitFor();
+  await page.goto(origin + '/assistant');
+  await strip.waitFor();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await pill('重构调度队列').click();
+  await exact(drawer, '历史输出 alpha').waitFor();
+  await page.setViewportSize({ width: 1279, height: 800 });
+  await drawer.waitFor({ state: 'detached' });
+  assert.equal(await strip.getByRole('link', { name: /重构调度队列/ }).count(), 1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await exact(page, '历史输出 main').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({ animations: 'disabled', path: out + '/mobile.png' });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(origin + '/assistant');
+  await exact(page, '历史输出 main').waitFor();
+  assert.equal(await strip.getByRole('button').count(), 0);
+  assert.equal(await drawer.count(), 0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({ animations: 'disabled', path: out + '/narrow.png' });
+  await strip.getByRole('link', { name: /重构调度队列/ }).click();
+  await page.waitForURL('**/session/' + meta.alpha.sid);
+  await page.goto(origin + '/session/' + meta.ordinary.sid);
+  await exact(page, '历史输出 ordinary').waitFor();
+  await page.locator('header [role=tablist]').waitFor();
+  await page.locator('textarea:visible').last().waitFor();
+  assert.equal(await drawer.count(), 0);
+  await page.screenshot({ animations: 'disabled', path: out + '/ordinary.png' });
+  assert.deepEqual(pageErrors, []);
+  console.log(
+    'PASS: native history, private live streams, switch, stop, quote, width, headers, full-page and narrow fallback',
+  );
+} catch (err) {
+  if (page) {
+    await writeFile(out + '/failure.txt', (await page.locator('body').innerText()).slice(-10000));
+    await page.screenshot({ path: out + '/failure.png' });
+  }
+  throw err;
+} finally {
+  await ctx?.close();
+  if (child.exitCode === null) {
+    child.kill('SIGTERM');
+    await exited;
+  }
+  await rm(dir, { recursive: true, force: true });
+}

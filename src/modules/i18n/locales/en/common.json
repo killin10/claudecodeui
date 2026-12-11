@@ -18,6 +18,7 @@
     "browse": "Browse"
   },
   "tabs": {
+    "chatStream": "Chat stream",
     "chat": "Chat",
     "shell": "Shell",
     "files": "Files",
@@ -28,6 +29,7 @@
     "views": "Workspace views"
   },
   "status": {
+    "chatConnected": "Chat connected",
     "loading": "Loading...",
     "success": "Success",
     "error": "Error",

@@ -21,6 +21,7 @@ import CodeEditorBinaryFile from '@/modules/code-editor/CodeEditorBinaryFile';
 import CodeEditorMediaPreview from '@/modules/code-editor/CodeEditorMediaPreview';
 
 type CodeEditorProps = {
+  concealed?: boolean;
   file: CodeEditorFile;
   onClose: () => void;
   // Reports whether the buffer differs from the file on disk, so the owner can
@@ -35,6 +36,7 @@ type CodeEditorProps = {
 
 /** Rendered by the code-editor module's own EditorSidebar, and re-exported on the module barrel, as the full CodeMirror editor for one open file. */
 export default function CodeEditor({
+  concealed = false,
   file,
   onClose,
   onUnsavedChangesChange,
@@ -223,6 +225,7 @@ export default function CodeEditor({
   ]);
 
   useEditorKeyboardShortcuts({
+    enabled: !concealed,
     onSave: handleSave,
     onClose: requestClose,
     dependency: content,

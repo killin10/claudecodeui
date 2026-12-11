@@ -18,6 +18,7 @@
     "browse": "Обзор"
   },
   "tabs": {
+    "chatStream": "Лента чата",
     "chat": "Чат",
     "shell": "Терминал",
     "files": "Файлы",
@@ -27,6 +28,7 @@
     "computer": "Компьютер"
   },
   "status": {
+    "chatConnected": "Чат подключён",
     "loading": "Загрузка...",
     "success": "Успешно",
     "error": "Ошибка",

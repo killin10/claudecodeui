@@ -18,6 +18,7 @@
     "browse": "Sfoglia"
   },
   "tabs": {
+    "chatStream": "Flusso chat",
     "chat": "Chat",
     "shell": "Terminale",
     "files": "File",
@@ -27,6 +28,7 @@
     "computer": "Computer"
   },
   "status": {
+    "chatConnected": "Chat connessa",
     "loading": "Caricamento...",
     "success": "Completato",
     "error": "Errore",

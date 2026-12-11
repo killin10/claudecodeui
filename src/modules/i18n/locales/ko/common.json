@@ -18,6 +18,7 @@
     "browse": "찾아보기"
   },
   "tabs": {
+    "chatStream": "대화 흐름",
     "chat": "채팅",
     "shell": "셸",
     "files": "파일",
@@ -28,6 +29,7 @@
     "views": "작업 공간 보기"
   },
   "status": {
+    "chatConnected": "대화 연결됨",
     "loading": "로딩 중...",
     "success": "성공",
     "error": "오류",

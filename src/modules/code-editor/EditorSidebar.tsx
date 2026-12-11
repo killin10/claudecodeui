@@ -5,6 +5,7 @@ import type { CodeEditorFile } from '@/shared/types';
 import CodeEditor from '@/modules/code-editor/CodeEditor';
 
 type EditorSidebarProps = {
+  concealed?: boolean;
   editingFile: CodeEditorFile | null;
   isMobile: boolean;
   editorExpanded: boolean;
@@ -28,6 +29,7 @@ const MIN_EDITOR_WIDTH = 280;
 
 /** Used by the project-workspace module to dock the code editor beside the workspace content, with drag-to-resize and pop-out behaviour. */
 export default function EditorSidebar({
+  concealed = false,
   editingFile,
   isMobile,
   editorExpanded,
@@ -52,7 +54,7 @@ export default function EditorSidebar({
   // Track how much room the container can spare so the left content keeps at
   // least MIN_LEFT_CONTENT_WIDTH as the window resizes.
   useEffect(() => {
-    if (!editingFile || isMobile || poppedOut) return;
+    if (!editingFile || isMobile || poppedOut || concealed) return;
 
     const updateAvailableWidth = () => {
       if (!containerRef.current) return;
@@ -84,7 +86,7 @@ export default function EditorSidebar({
       window.removeEventListener('resize', updateAvailableWidth);
       resizeObserver.disconnect();
     };
-  }, [editingFile, isMobile, poppedOut]);
+  }, [concealed, editingFile, isMobile, poppedOut]);
 
   const effectiveWidth = maxEditorWidth === null
     ? editorWidth
@@ -117,7 +119,7 @@ export default function EditorSidebar({
   return (
     <div
       ref={containerRef}
-      className={isFloating ? 'contents' : `flex h-full min-w-0 ${editorExpanded ? 'flex-1' : ''}`}
+      className={concealed ? 'hidden' : isFloating ? 'contents' : `flex h-full min-w-0 ${editorExpanded ? 'flex-1' : ''}`}
     >
       {!isFloating && !editorExpanded && (
         <div
@@ -137,6 +139,7 @@ export default function EditorSidebar({
         style={isFloating || useFlexLayout ? undefined : { width: `${effectiveWidth}px`, minWidth: `${MIN_EDITOR_WIDTH}px` }}
       >
         <CodeEditor
+          concealed={concealed}
           file={editingFile}
           onClose={handleClose}
           onUnsavedChangesChange={onUnsavedChangesChange}

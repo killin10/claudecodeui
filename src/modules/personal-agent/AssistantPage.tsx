@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, Sparkles } from 'lucide-react';
@@ -8,6 +8,9 @@ import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
 import { isCliDefaultSentinel } from '@/shared/utils';
+import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
+import { AssistantWorkspaceContext } from '@/modules/personal-agent/context/AssistantWorkspaceContext';
+import { SessionInspector } from '@/modules/personal-agent/SessionInspector';
 import { ActiveTaskStrip } from '@/modules/personal-agent/ActiveTaskStrip';
 import { AssistantAvatar } from '@/modules/personal-agent/AssistantAvatar';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
@@ -23,11 +26,18 @@ import {
   ASSISTANT_CONVERSATION_PATH,
   assistantEventAnchorId,
   assistantEventHash,
-  assistantTaskLink,
   parseAssistantReplyEventId,
   readAssistantOutputPath,
 } from '@/modules/personal-agent/utils/assistantNavigation';
-import type { AgentTaskEvent } from '@shared/personal-agent';
+import type { AgentTaskEvent, AgentTaskSessionContext } from '@shared/personal-agent';
+
+const WIDE_SCREEN = '(min-width: 1280px)';
+const wideSnapshot = () => window.matchMedia(WIDE_SCREEN).matches;
+function listenWidth(listener: () => void) {
+  const media = window.matchMedia(WIDE_SCREEN);
+  media.addEventListener('change', listener);
+  return () => media.removeEventListener('change', listener);
+}
 
 type AssistantSessionShellState = {
   sessionId: string;
@@ -41,10 +51,14 @@ type AssistantSessionShellState = {
 function AssistantChatHostBridge({
   sessionId,
   execution,
+  quote,
+  clearQuote,
   children,
 }: {
   sessionId: string;
   execution?: ChatExecutionOverride;
+  quote: ChatHostExtension['pendingComposerTransform'];
+  clearQuote: () => void;
   children: ReactNode;
 }) {
   const { t } = useTranslation('assistant');
@@ -90,8 +104,7 @@ function AssistantChatHostBridge({
       // A freshly started run may not have posted its first event yet.
       const task = state?.replyTask;
       if (typeof task?.id !== 'string' || typeof task.title !== 'string') return null;
-      const prefix = '[' + task.title.replace(/[\r\n]/g, ' ').replace(/\]/g, '］') + '](' + assistantTaskLink(task.id) + ') ';
-      return { id: 'task:' + task.id, apply: (value: string) => value.startsWith(prefix) ? value : prefix + value };
+      return { id: 'task:' + task.id, apply: (value: string) => replaceAssistantTaskReplyPrefix(value, task.id, task.title) };
     }
     const event = events.find((item) => item.id === replyEventId);
     if (!event || event.deleted) return null;
@@ -144,12 +157,14 @@ function AssistantChatHostBridge({
       timelineEvents,
       activeTimelineAnchorId,
       renderTimelineEvent,
-      pendingComposerTransform,
-      onComposerTransformApplied,
+      pendingComposerTransform: quote ?? pendingComposerTransform,
+      onComposerTransformApplied: quote ? clearQuote : onComposerTransformApplied,
     }),
     [
       activeTimelineAnchorId,
       archive.before,
+      quote,
+      clearQuote,
       failed,
       loading,
       loadOlder,
@@ -167,10 +182,14 @@ function AssistantChatHostBridge({
 /** Rendered by project-workspace/ProjectMainRegion to host the assistant conversation, task list, and settings tabs. */
 export function AssistantPage({
   mobileMenu,
+  activeTab = 'chat',
+  onSelectChat,
   sessionState,
   children,
 }: {
   mobileMenu?: ReactNode;
+  activeTab?: string;
+  onSelectChat?: () => void;
   sessionState?: AssistantSessionShellState;
   children: ReactNode;
 }) {
@@ -184,6 +203,29 @@ export function AssistantPage({
   const ready = sessionState
     ? Boolean(sessionState.hasSession && sessionState.ready && sessionState.execution)
     : true;
+  const wide = useSyncExternalStore(listenWidth, wideSnapshot, () => false);
+  const connection = useOptionalWebSocket()?.connectionStatus;
+  // WorkspaceMain portals its existing tabs into the sole assistant header.
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
+  // Never navigate or replace the main project's selected session to inspect another run.
+  const [selection, setSelection] = useState<string | null>(null);
+  // Hand off a one-shot draft edit to the existing left composer without touching the URL.
+  const [quote, setQuote] = useState<ChatHostExtension['pendingComposerTransform']>(null);
+  const clearQuote = useCallback(() => setQuote(null), []);
+  const close = useCallback(() => setSelection(null), []);
+  const enabled = main && ready && wide;
+  const selected = enabled && activeTab === 'chat' ? selection : null;
+  // A hidden split is closed, not restored unexpectedly on returning to chat.
+  if (selection && !selected) setSelection(null);
+  const observe = useCallback((id: string) => {
+    onSelectChat?.();
+    setSelection(id);
+  }, [onSelectChat]);
+  const host = useMemo(() => ({ toolbar, selected, observe: enabled ? observe : undefined, close }), [toolbar, selected, enabled, observe, close]);
+  function quoteTask(task: AgentTaskSessionContext) {
+    const event = task.questionEvent ?? task.conversationEvent;
+    setQuote({ id: 'inspector:' + task.taskId, apply: value => replaceAssistantTaskReplyPrefix(value, event ?? task.taskId, task.taskTitle) });
+  }
   const outputPath = readAssistantOutputPath(location.state);
 
   useEffect(() => {
@@ -224,8 +266,9 @@ export function AssistantPage({
   }
 
   return (
+    <AssistantWorkspaceContext.Provider value={host}>
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className="pwa-header-safe flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-gradient-to-r from-primary/[0.05] via-background to-background px-3 py-2 backdrop-blur-sm sm:px-4">
+      <header className="pwa-header-safe flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-gradient-to-r from-primary/[0.05] via-background to-background px-3 py-2 backdrop-blur-sm sm:px-4 xl:flex-nowrap">
         <div className="flex min-w-0 items-center gap-2.5">
           {mobileMenu}
           <AssistantAvatar state={overview.visualState} size="sm" />
@@ -233,6 +276,9 @@ export function AssistantPage({
             <h1 title={t('title')} className="truncate text-sm font-semibold tracking-tight text-foreground">
               {t('title')}
             </h1>
+            <span role="img" aria-label={t(connection === 'connected' ? 'common:status.chatConnected' : 'common:status.reconnecting')}
+              title={t(connection === 'connected' ? 'common:status.chatConnected' : 'common:status.reconnecting')}
+              className={'size-2 shrink-0 rounded-full ' + (connection === 'connected' ? 'bg-emerald-500' : 'bg-amber-500')} />
             {statusChips.length > 0 ? (
               <div className="hidden items-center gap-1.5 sm:flex">
                 {statusChips.map((chip) => (
@@ -250,6 +296,7 @@ export function AssistantPage({
             )}
           </div>
         </div>
+        {main && <div ref={setToolbar} className="scrollbar-hide order-last w-full min-w-0 overflow-x-auto xl:order-none xl:ms-auto xl:w-auto" />}
         <nav
           aria-label={t('title')}
           className="flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/45 p-0.5"
@@ -310,8 +357,9 @@ export function AssistantPage({
           </NavLink>
         </div>
       )}
-      {main && <ActiveTaskStrip tasks={overview.stripTasks} />}
-      <div className={main ? 'min-h-0 flex-1' : 'hidden'}>
+      {main && <ActiveTaskStrip tasks={overview.stripTasks} selected={selected} onObserve={host.observe} onClose={close} />}
+      <div className={main ? 'flex min-h-0 min-w-0 flex-1' : 'hidden'}>
+      <div className="min-h-0 min-w-0 flex-1">
         {sessionState ? (
           <>
             {ready && sessionState.error && (
@@ -323,7 +371,7 @@ export function AssistantPage({
               </div>
             )}
             {sessionState.hasSession && (
-              <AssistantChatHostBridge key={sessionState.sessionId} sessionId={sessionState.sessionId} execution={sessionState.execution}>
+              <AssistantChatHostBridge quote={quote} clearQuote={clearQuote} key={sessionState.sessionId} sessionId={sessionState.sessionId} execution={sessionState.execution}>
                 <div className={ready ? 'h-full' : 'hidden'}>{children}</div>
               </AssistantChatHostBridge>
             )}
@@ -356,6 +404,8 @@ export function AssistantPage({
           children
         )}
       </div>
+      {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks} onObserve={observe} onClose={close} onQuote={quoteTask} />}
+      </div>
       {!main &&
         (settings ? (
           <div className="flex-1 overflow-y-auto bg-muted/45">
@@ -367,5 +417,6 @@ export function AssistantPage({
           <AssistantTasksView />
         ))}
     </main>
+    </AssistantWorkspaceContext.Provider>
   );
 }

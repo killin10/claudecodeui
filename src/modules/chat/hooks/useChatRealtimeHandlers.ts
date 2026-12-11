@@ -8,12 +8,7 @@ import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { collectRunningBackgroundTasks, listRunningBackgroundLaunches, readBackgroundTaskId, readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
-
-// Only provider transcript rows belong in the cache shared with REST history.
-const TRANSCRIPT_KINDS = new Set<string>([
-  'text', 'thinking', 'tool_use', 'tool_result', 'error', 'stream_delta',
-  'task_notification', 'task_status',
-] satisfies NormalizedMessage['kind'][]);
+import { applyTranscriptFrame } from '@/modules/chat/utils/applyTranscriptFrame';
 
 const isActionablePermissionRequest = (request: { toolName?: unknown } | null | undefined): boolean => {
   return request?.toolName !== 'ExitPlanMode' && request?.toolName !== 'exit_plan_mode';
@@ -24,6 +19,8 @@ const hasActionablePermissionRequests = (requests: Array<{ toolName?: unknown }>
 };
 
 type UseChatRealtimeHandlersArgs = {
+  /** Single-session hosts must not infer a transcript target from another run's frame. */
+  sessionOnly?: boolean;
   isActive: boolean;
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
   provider: LLMProvider;
@@ -73,6 +70,7 @@ type UseChatRealtimeHandlersArgs = {
  * `useProjectsState`, not in this hook.
  */
 export function useChatRealtimeHandlers({
+  sessionOnly = false,
   isActive,
   subscribe,
   provider,
@@ -127,6 +125,7 @@ export function useChatRealtimeHandlers({
       }
 
       const activeViewSessionId = activeViewSessionIdRef.current;
+      if (sessionOnly && msg.kind !== 'websocket_reconnected' && (!msg.sessionId || msg.sessionId !== activeViewSessionId)) return;
       const sid = (typeof msg.sessionId === 'string' && msg.sessionId) || activeViewSessionId;
       // The notification sound may name only the event's own session: the
       // fallback to the viewed session above would name the wrong one.
@@ -286,46 +285,15 @@ export function useChatRealtimeHandlers({
       /*  Provider NormalizedMessage handling                            */
       /* -------------------------------------------------------------- */
 
-      const isTranscriptRow = TRANSCRIPT_KINDS.has(msg.kind)
-        && typeof msg.id === 'string' && msg.id.trim().length > 0;
-
-      // --- Streaming: buffer for performance ---
-      if (msg.kind === 'stream_delta') {
-        const text = (msg.content as string) || '';
-        if (!text) return;
-        accumulatedStreamRef.current += text;
-        if (!streamTimerRef.current) {
-          streamTimerRef.current = window.setTimeout(() => {
-            streamTimerRef.current = null;
-            if (sid) {
-              sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-            }
-          }, 100);
+      if (sid) {
+        if (sid === activeViewSessionId) {
+          applyTranscriptFrame(msg, sid, provider, sessionStore, streamTimerRef, accumulatedStreamRef);
+        } else if (msg.kind === 'stream_delta') {
+          // Ordinary workspaces cache background rows without touching the visible stream buffer.
+          if (typeof msg.id === 'string' && msg.id) sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
+        } else if (msg.kind !== 'stream_end' && msg.kind !== 'complete') {
+          applyTranscriptFrame(msg, sid, provider, sessionStore, streamTimerRef, accumulatedStreamRef);
         }
-        // Also route to store for non-active sessions
-        if (sid && sid !== activeViewSessionId && isTranscriptRow) {
-          sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
-        }
-        return;
-      }
-
-      if (msg.kind === 'stream_end') {
-        if (streamTimerRef.current) {
-          clearTimeout(streamTimerRef.current);
-          streamTimerRef.current = null;
-        }
-        if (sid) {
-          if (accumulatedStreamRef.current) {
-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-          }
-          sessionStore.finalizeStreaming(sid);
-        }
-        accumulatedStreamRef.current = '';
-        return;
-      }
-
-      if (sid && isTranscriptRow) {
-        sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
       }
 
       if (sid && msg.kind === 'status' && (msg.text === 'steer_uncertain' || msg.text === 'steer_cancelled') && typeof msg.steerMessageId === 'string') {
@@ -343,17 +311,6 @@ export function useChatRealtimeHandlers({
       // --- UI side effects for specific kinds ---
       switch (msg.kind) {
         case 'complete': {
-          // Flush any remaining streaming state
-          if (streamTimerRef.current) {
-            clearTimeout(streamTimerRef.current);
-            streamTimerRef.current = null;
-          }
-          if (sid && accumulatedStreamRef.current) {
-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-            sessionStore.finalizeStreaming(sid);
-          }
-          accumulatedStreamRef.current = '';
-
           // `complete` is the unified terminal event — every provider run ends
           // with exactly one, regardless of success, failure, or abort. The
           // indicator derives from the processing map, so the entry changes
@@ -491,6 +448,7 @@ export function useChatRealtimeHandlers({
     return subscribe(handleEvent);
   }, [
     subscribe,
+    sessionOnly,
     provider,
     selectedSession,
     currentSessionId,

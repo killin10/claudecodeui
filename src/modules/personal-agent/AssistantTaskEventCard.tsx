@@ -11,11 +11,12 @@ import {
   assistantSessionLink,
   assistantTaskLink,
 } from '@/modules/personal-agent/utils/assistantNavigation';
+import { useAssistantWorkspace } from '@/modules/personal-agent/context/AssistantWorkspaceContext';
 import { TaskExecutionLabel } from '@/modules/personal-agent/TaskExecutionLabel';
 import { copyTextToClipboard } from '@/shared/utils';
 import type { AgentTaskEvent, AgentTaskEventKind } from '@shared/personal-agent';
 
-const ASSISTANT_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/assistant#assistant-event-\d+\)\s*/;
+const ASSISTANT_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/assistant(?:#assistant-event-\d+|\/tasks\/[^)\s]+)\)\s*/;
 
 type EventVisualStyle = {
   icon: typeof CheckCircle2;
@@ -57,13 +58,13 @@ const EVENT_STYLES: Record<AgentTaskEventKind, EventVisualStyle> = {
 };
 
 /** Builds the markdown reference prefix inserted when replying to an assistant task event. Used by `AssistantPage`. */
-export function formatAssistantTaskReplyPrefix(id: number, title: string): string {
+export function formatAssistantTaskReplyPrefix(id: number | string, title: string): string {
   const label = title.replace(/[\r\n]/g, ' ').replace(/\]/g, '］');
-  return `[${label}](${assistantEventLink(id)}) `;
+  return `[${label}](${typeof id === 'number' ? assistantEventLink(id) : assistantTaskLink(id)}) `;
 }
 
 /** Replaces any existing assistant-event reply prefix at the start of composer text. Used by `AssistantPage`. */
-export function replaceAssistantTaskReplyPrefix(value: string, id: number, title: string): string {
+export function replaceAssistantTaskReplyPrefix(value: string, id: number | string, title: string): string {
   return formatAssistantTaskReplyPrefix(id, title) + value.replace(ASSISTANT_REPLY_PREFIX_PATTERN, '');
 }
 
@@ -85,6 +86,8 @@ export function AssistantTaskEventCard({
 }: AssistantTaskEventCardProps) {
   const { t } = useTranslation('chat');
   const location = useLocation();
+  const inspector = useAssistantWorkspace();
+  const observed = Boolean(event.sessionId && inspector?.selected === event.sessionId);
   const cardRef = useRef<HTMLDivElement>(null);
   const anchorHash = assistantEventHash(event.id);
   const style = EVENT_STYLES[event.kind] ?? EVENT_STYLES.progress;
@@ -96,7 +99,7 @@ export function AssistantTaskEventCard({
   }, [location.hash, location.key, anchorHash]);
 
   return (
-    <div ref={cardRef} className={`space-y-2.5 rounded-xl border px-3.5 py-3 text-sm transition-colors ${style.card}`}>
+    <div ref={cardRef} className={`space-y-2.5 rounded-xl border px-3.5 py-3 text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${style.badge}`}>
           <KindIcon aria-hidden="true" className="h-3 w-3" />
@@ -189,8 +192,11 @@ export function AssistantTaskEventCard({
           >
             {t('assistant:reply')}
           </button>
+          {event.sessionId && inspector?.observe && <button type="button" aria-pressed={observed}
+            className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent"
+            onClick={() => inspector.observe?.(event.sessionId!)}>{t(observed ? 'assistant:observing' : 'assistant:observe')}</button>}
           {event.sessionId && <Link className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-accent" to={assistantSessionLink(event.sessionId)}>
-            {t('assistant:openSession')}
+            {t(inspector?.observe ? 'assistant:fullPage' : 'assistant:openSession')}
           </Link>}
         </div>
       )}

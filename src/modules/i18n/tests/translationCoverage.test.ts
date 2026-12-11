@@ -51,6 +51,19 @@ const gitBundles = {
   'zh-TW': zhTWGit,
 } as const;
 
+describe('assistant inspector locale coverage', () => {
+  test.each(languages.map(language => language.value))('%s registers all task and header keys without fallback', locale => {
+    const assistant = flatten(i18n.getResourceBundle(locale, 'assistant'));
+    expect([...assistant.keys()].sort()).toEqual([...flatten(i18n.getResourceBundle('en', 'assistant')).keys()].sort());
+    for (const key of ['observe', 'observing', 'quoteLeft', 'fullPage', 'resizeInspector', 'splitOn', 'splitOff', 'emptyProcess', 'activeTasksLabel']) {
+      expect(assistant.get(key)?.trim()).toBeTruthy();
+    }
+    for (const key of ['tabs.chatStream', 'status.chatConnected', 'status.reconnecting']) {
+      expect(i18n.getResource(locale, 'common', key)).toBeTruthy();
+    }
+  });
+});
+
 describe('Git namespace coverage', () => {
   // Without this floor every assertion below would pass vacuously if the
   // resource bundles silently stopped importing (an empty bundle has no

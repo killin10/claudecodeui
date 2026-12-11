@@ -18,6 +18,7 @@
     "browse": "Durchsuchen"
   },
   "tabs": {
+    "chatStream": "Chatverlauf",
     "chat": "Chat",
     "shell": "Terminal",
     "files": "Dateien",
@@ -27,6 +28,7 @@
     "computer": "Computer"
   },
   "status": {
+    "chatConnected": "Chat verbunden",
     "loading": "Lädt...",
     "success": "Erfolgreich",
     "error": "Fehler",

@@ -58,6 +58,8 @@ function ProjectMainRegion({
     [currentTab, hostSetActiveTab, setActiveTab],
   );
 
+  const handleSelectChat = useCallback(() => handleSetActiveTab('chat'), [handleSetActiveTab]);
+
   const handleOpenSidebar = useCallback(() => {
     setSidebarOpen(true);
   }, [setSidebarOpen]);
@@ -123,6 +125,8 @@ function ProjectMainRegion({
   );
   return (
     <AssistantPage
+      activeTab={currentTab}
+      onSelectChat={handleSelectChat}
       mobileMenu={isMobile && <MobileMenuButton onMenuClick={handleOpenSidebar} />}
       sessionState={{
         sessionId: assistant.id,

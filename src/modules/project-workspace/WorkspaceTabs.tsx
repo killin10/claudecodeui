@@ -9,6 +9,7 @@ import { getLocalizedPluginText } from '@/shared/utils';
 import { usePlugins, PluginIcon } from '@/modules/plugins';
 
 type WorkspaceTabsProps = {
+  compact?: boolean;
   activeTab: AppTab;
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   shouldShowTasksTab: boolean;
@@ -53,8 +54,9 @@ const TASKS_TAB: BuiltInTab = {
   icon: ClipboardCheck,
 };
 
-/** Rendered by WorkspaceHeader to show the built-in workspace tabs plus any enabled plugin tabs. */
+/** Rendered by WorkspaceHeader and the assistant's compact toolbar to show the built-in workspace tabs plus any enabled plugin tabs. */
 export default function WorkspaceTabs({
+  compact = false,
   activeTab,
   setActiveTab,
   shouldShowTasksTab,
@@ -108,7 +110,8 @@ export default function WorkspaceTabs({
     >
       {tabs.map((tab, index) => {
         const isActive = tab.id === activeTab;
-        const displayLabel = tab.kind === 'builtin' ? t(tab.labelKey) : tab.label;
+        const displayLabel = tab.kind === 'plugin' ? tab.label : compact && tab.id === 'chat'
+          ? t('tabs.chatStream') : compact && tab.id === 'git' ? 'Git' : t(tab.labelKey);
 
         return (
           <Fragment key={`${tab.id}-${index}`}>
@@ -124,7 +127,7 @@ export default function WorkspaceTabs({
                 isActive={isActive}
                 onClick={() => setActiveTab(tab.id)}
                 onKeyDown={handleTabKeyDown}
-                className="h-8 max-w-44 px-2.5 py-[5px]"
+                className={compact ? 'h-7 max-w-32 px-2 text-xs' : 'h-8 max-w-44 px-2.5 py-[5px]'}
               >
                 {tab.kind === 'builtin' ? (
                   <tab.icon className="h-3.5 w-3.5 shrink-0" strokeWidth={isActive ? 2.2 : 1.8} />

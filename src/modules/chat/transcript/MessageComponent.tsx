@@ -22,6 +22,8 @@ import { OpenCodePermissionRecovery } from '@/modules/chat/modals/OpenCodePermis
 import { useDismissSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
 
 type MessageComponentProps = {
+  /** Document-level tool anchors belong to the main timeline, never a side-by-side observer. */
+  toolAnchors?: boolean;
   children?: React.ReactNode;
   message: ChatMessage;
   prevMessage: ChatMessage | null;
@@ -72,7 +74,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
+const MessageComponent = memo(({ toolAnchors = true, children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   const hostAuthor = useContext(ChatHostExtensionContext)?.assistantAuthorLabel;
   // A side question never groups with its neighbours: it is drawn as its own
@@ -82,6 +84,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
       (prevMessage?.type === 'user') ||
       (prevMessage?.type === 'tool') ||
       (prevMessage?.type === 'error'));
+  const toolAnchor = toolAnchors && message.toolId ? `tool-result-${message.toolId}` : undefined;
   const messageRef = useRef<HTMLDivElement | null>(null);
   const dismissSideQuestion = useDismissSideQuestion();
   const handleDismissSideQuestion = useCallback(() => {
@@ -348,7 +351,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
             {children ?? (message.isToolUse && message.toolName === 'Workflow' ? (
               /* A workflow launch owns its whole card too. The anchor is what
                  the background-tasks strip scrolls to. */
-              <div id={`tool-result-${message.toolId}`} className="scroll-mt-4">
+              <div id={toolAnchor} className="scroll-mt-4">
                 <WorkflowPanel
                   toolInput={message.toolInput}
                   toolResult={message.toolResult}
@@ -362,7 +365,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
             ) : message.isSubagentContainer ? (
               /* A spawned agent owns its whole card — header, timeline and
                  result — so it never goes through the tool input/result pair. */
-              <div id={`tool-result-${message.toolId}`} className="scroll-mt-4">
+              <div id={toolAnchor} className="scroll-mt-4">
                 <SubagentPanel
                   toolInput={message.toolInput}
                   toolResult={message.toolResult}
@@ -388,7 +391,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                   // Bash draws its output inside this row rather than in the
                   // result section below, so for a backgrounded command this is
                   // the row the background-tasks strip scrolls to.
-                  <div id={message.toolName === 'Bash' ? `tool-result-${message.toolId}` : undefined} className="scroll-mt-4">
+                  <div id={message.toolName === 'Bash' ? toolAnchor : undefined} className="scroll-mt-4">
                     <ToolRenderer
                       toolName={message.toolName || 'UnknownTool'}
                       toolInput={message.toolInput}
@@ -415,7 +418,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                 {message.toolResult && message.toolName !== 'Bash' && !shouldHideToolResult(message.toolName || 'UnknownTool', message.toolResult) && (
                   message.toolResult.isError ? (
                     // Error results — collapsed red row that expands to the content
-                    <div id={`tool-result-${message.toolId}`} className="scroll-mt-4">
+                    <div id={toolAnchor} className="scroll-mt-4">
                       <ToolErrorDisplay
                         label={t('messageTypes.error')}
                         content={String(message.toolResult.content || '')}
@@ -423,7 +426,7 @@ const MessageComponent = memo(({ children, message, prevMessage, createDiff, onF
                     </div>
                   ) : (
                     // Non-error results - route through ToolRenderer (single source of truth)
-                    <div id={`tool-result-${message.toolId}`} className="scroll-mt-4">
+                    <div id={toolAnchor} className="scroll-mt-4">
                       <ToolRenderer
                         toolName={message.toolName || 'UnknownTool'}
                         toolInput={message.toolInput}

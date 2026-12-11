@@ -3,17 +3,20 @@ import { useEffect } from 'react';
 import { ESCAPE_LAYER_SELECTOR } from '@/shared/constants';
 
 type UseEditorKeyboardShortcutsParams = {
+  enabled?: boolean;
   onSave: () => void;
   onClose: () => void;
   dependency: string;
 };
 
 export const useEditorKeyboardShortcuts = ({
+  enabled = true,
   onSave,
   onClose,
   dependency,
 }: UseEditorKeyboardShortcutsParams) => {
   useEffect(() => {
+    if (!enabled) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         // Leave Escapes another handler consumed or a layer above the editor
@@ -41,5 +44,5 @@ export const useEditorKeyboardShortcuts = ({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [dependency, onClose, onSave]);
+  }, [dependency, enabled, onClose, onSave]);
 };

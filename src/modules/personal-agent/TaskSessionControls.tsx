@@ -9,8 +9,8 @@ import { TaskStatus } from '@/modules/personal-agent/TaskStatus';
 import { assistantReplyLink, assistantTaskLink } from '@/modules/personal-agent/utils/assistantNavigation';
 import type { AgentTaskSessionContext } from '@shared/personal-agent';
 
-/** WorkspaceMain adds task navigation and revision-checked Stop above the execution transcript. */
-export function TaskSessionBanner({ context, refresh }: { context: AgentTaskSessionContext; refresh: () => Promise<void> }) {
+/** Shared by task session and inspector headers so both stop the same revision-checked run. */
+export function TaskStopButton({ context, refresh }: { context: AgentTaskSessionContext; refresh: () => Promise<void> }) {
   const { t } = useTranslation('assistant');
   // Prevent duplicate commands while Stop is in flight; surface conflicts without leaving the transcript.
   const [busy, setBusy] = useState(false);
@@ -30,6 +30,16 @@ export function TaskSessionBanner({ context, refresh }: { context: AgentTaskSess
       setBusy(false);
     }
   }
+  if (context.runState !== 'active' || !['queued', 'running', 'waiting', 'paused'].includes(context.status)) return null;
+  return <>
+    <button type="button" disabled={busy} onClick={stop} className="rounded border px-2 py-1 text-destructive hover:bg-destructive/10 disabled:opacity-50">{t('chat:input.stop')}</button>
+    {error && <span role="alert" className="text-destructive">{error}</span>}
+  </>;
+}
+
+/** WorkspaceMain adds task navigation and revision-checked Stop above the execution transcript. */
+export function TaskSessionBanner({ context, refresh }: { context: AgentTaskSessionContext; refresh: () => Promise<void> }) {
+  const { t } = useTranslation('assistant');
   return <section aria-label={t('taskSession')} className="shrink-0 space-y-1 border-b bg-muted/35 px-4 py-2 text-xs">
     <nav className="flex items-center gap-4 text-primary">
       <Link className="inline-flex items-center gap-1 hover:underline" to={assistantTaskLink(context.taskId)}><ArrowLeft size={13} />{t('taskDetails')}</Link>
@@ -40,10 +50,8 @@ export function TaskSessionBanner({ context, refresh }: { context: AgentTaskSess
       <TaskStatus status={context.displayStatus} />
       <span className="font-mono">{t('runNumber', { number: context.runNumber })}</span>
       <code title={context.cwd} className="min-w-0 truncate text-muted-foreground">{context.cwd}</code>
-      {context.runState === 'active' && ['queued','running','waiting','paused'].includes(context.status) &&
-        <button type="button" disabled={busy} onClick={stop} className="ms-auto rounded border px-2 py-1 text-destructive hover:bg-destructive/10 disabled:opacity-50">{t('stop')}</button>}
+      <TaskStopButton context={context} refresh={refresh} />
     </div>
-    {error && <p role="alert" className="text-destructive">{error}</p>}
   </section>;
 }
 
