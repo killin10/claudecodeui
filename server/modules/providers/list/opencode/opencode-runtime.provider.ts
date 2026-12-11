@@ -504,7 +504,6 @@ class OpenCodeRun {
     const roz = resolveActiveRozContext(this.directory, this.appSessionId);
     const nativeSession = await prepareOpenCodeSession(client, {
       sessionID: this.turn.providerSessionId, appSessionId: this.appSessionId, directory: this.directory,
-      rozSession: Boolean(roz),
       permissionMode: this.options.permissionMode, permissionModeExplicit: this.options.permissionModeExplicit === true, model,
     }, signal);
     this.projectId = nativeSession.projectID;

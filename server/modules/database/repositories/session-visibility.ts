@@ -39,7 +39,7 @@ export function ownerVisibilityFilter(
 
 /**
  * Authorizes access to any indexed session: ordinary workspaces are shared,
- * while owner-scoped providers (`antigravity`) and assistant sessions require
+ * while owner-scoped providers (`antigravity`) and Roz sessions require
  * a matching authenticated owner id.
  * Consumed by `sessions.db.ts`.
  */
@@ -70,7 +70,7 @@ export function canAccessIndexedSession(session: string, owner: unknown): boolea
 }
 
 /**
- * SQL clause hiding Roz task/assistant workspaces from ordinary project listings.
+ * SQL clause hiding Roz workspaces from ordinary project listings.
  * Consumed by `projects.db.ts`.
  */
 export function projectRozExclusionClause(tableAlias = 'projects'): string {

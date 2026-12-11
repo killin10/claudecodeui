@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
+import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { RozPage } from '@/modules/roz/RozPage';
 import { RozHeaderChip, RozSidebarCard } from '@/modules/roz/RozSidebarCard';
 import { RozSettings } from '@/modules/roz/RozSettings';
@@ -176,6 +177,27 @@ describe('roz UI', () => {
     await act(() => result.current.refresh());
     assert.equal(result.current.checking, false);
     assert.equal(result.current.context, null);
+  });
+
+  it('restores and saves the inspector width under the Roz key', async () => {
+    const key = 'roz.inspector.width';
+    localStorage.setItem(key, '420');
+    try {
+      rozApi.taskSession.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      const view = render(<MemoryRouter><SessionInspector sessionId="inspected" tasks={[]}
+        onObserve={vi.fn()} onClose={vi.fn()} onQuote={vi.fn()} /></MemoryRouter>);
+      await view.findByText('emptyProcess');
+      const pane = view.getByRole('complementary');
+      expect(pane.style.width).toBe('420px');
+      Object.defineProperty(pane.parentElement!, 'clientWidth', { value: 1000 });
+      Object.defineProperty(pane, 'offsetWidth', { get: () => parseInt(pane.style.width, 10) });
+      const separator = view.getByRole('separator');
+      fireEvent.keyDown(separator, { key: 'ArrowLeft' });
+      fireEvent.keyUp(separator, { key: 'ArrowLeft' });
+      expect(localStorage.getItem(key)).toBe('444');
+    } finally {
+      localStorage.removeItem(key);
+    }
   });
 
   it('formats and replaces new and legacy Roz event reply prefixes safely', () => {

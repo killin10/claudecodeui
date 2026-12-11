@@ -549,10 +549,14 @@ test('AcpPermissions exempts trusted cloudcli_roz MCP tools while OpenCode unatt
     { unattended: true, trustedRozTools: ['notify_user', 'deliver_result'] },
   );
 
-  // Trusted MCP tool auto-approves even in unattended mode.
-  for (const title of ['cloudcli_roz:deliver_result', 'mcp__cloudcli_roz__deliver_result', 'roz_deliver_result',
-    'cloudcli_assistant:deliver_result', 'mcp__cloudcli_assistant__deliver_result', 'assistant_deliver_result']) {
-    const allowedMcp = await acpPermissions.ask(
+  // Only canonical or unprefixed trusted tools auto-approve in unattended mode.
+  for (const [title, optionId] of [
+    ['cloudcli_roz:deliver_result', 'allow-1'], ['mcp__cloudcli_roz__deliver_result', 'allow-1'],
+    ['roz_deliver_result', 'allow-1'], ['deliver_result', 'allow-1'],
+    ['cloudcli_assistant:deliver_result', 'reject-1'], ['mcp__cloudcli_assistant__deliver_result', 'reject-1'],
+    ['assistant_deliver_result', 'reject-1'],
+  ]) {
+    const decision = await acpPermissions.ask(
       {
         sessionId: 'native-1',
         toolCall: { toolCallId: 'tc-mcp', title, kind: 'other' },
@@ -563,7 +567,7 @@ test('AcpPermissions exempts trusted cloudcli_roz MCP tools while OpenCode unatt
       },
       new AbortController().signal,
     );
-    assert.deepEqual(allowedMcp, { outcome: { outcome: 'selected', optionId: 'allow-1' } });
+    assert.deepEqual(decision, { outcome: { outcome: 'selected', optionId } }, title);
   }
   assert.equal(acpFrames.length, 0);
 

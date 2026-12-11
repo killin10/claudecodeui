@@ -20,7 +20,7 @@ async function main() {
   const token = fs.readFileSync(tokenPath, 'utf8').trim();
   const port = process.env.SERVER_PORT || '3001';
   const endpoint = 'http://127.0.0.1:' + port + ${JSON.stringify(ROZ_MCP_ENDPOINT_PATH)};
-  const params = { name: rawTool.replace(/^(?:(?:mcp__)?cloudcli_(?:roz|assistant)[.:/_-]+|(?:roz|assistant)_)/, ''), arguments: JSON.parse(fs.readFileSync(0, 'utf8')) };
+  const params = { name: rawTool.replace(/^(?:(?:mcp__)?cloudcli_roz[.:/_-]+|roz_)/, ''), arguments: JSON.parse(fs.readFileSync(0, 'utf8')) };
   const response = await fetch(endpoint, {
     method: 'POST',
     redirect: 'error',
@@ -41,7 +41,7 @@ main().catch((error) => {
 `;
 
 function reportClientsDir() {
-  return path.join(path.dirname(getDatabasePath()), 'assistant-report-clients');
+  return path.join(path.dirname(getDatabasePath()), 'roz-report-clients');
 }
 
 async function atomicWritePrivate(file: string, content: string, mode = 0o600) {
