@@ -1,0 +1,308 @@
+import { randomBytes } from 'node:crypto';
+
+import { rozDb, sessionsDb } from '@/modules/database/index.js';
+import {
+  isProviderNativeHistoryAvailable,
+  maintainRozBackgroundHosts,
+  providerRuntimeService,
+  providerTokenUsageService,
+  sessionsService,
+} from '@/modules/providers/index.js';
+import { sessionControlService, submissionDispatcher, subscribeSubmissionTerminal } from '@/modules/session-control/index.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
+import { rozProviders, type RozRun } from '@/shared/index.js';
+
+import { rozDigestWorker } from './roz-digest-worker.js';
+import { drainTaskDeletions, processTaskDeletions } from './roz-deletion.js';
+import { rozWorkspace } from './roz-workspace.js';
+import { RozError, rozStrings } from './roz-i18n.js';
+import { ensureRuntimeSession } from './roz-session.js';
+import { taskContext, referencedEvent } from './roz-events.js';
+import {
+  afterCommit,
+  rozService,
+  isTaskRunInput,
+  parseRozRunInput,
+  pruneOldCommands,
+  queueDueChecks,
+  runCommittedTransaction,
+  serializeRozRunInput,
+} from './roz.service.js';
+import { rozOutputText, settle } from './roz-results.js';
+import { extractRunUsage } from './roz-run-usage.js';
+import { registerRozWorkerWaker } from './roz-wake.js';
+
+const busy = new Set<string>();
+const inFlightRuns = new Set<Promise<void>>();
+// Maps active submissionId -> runId so terminal transitions wake the worker immediately.
+const watchedSubmissions = new Map<string, string>();
+// Tracks runs whose submission hit a terminal state while `processRun` was still in-flight.
+const terminalWokenRuns = new Set<string>();
+// Limit new allocations per tick, never the number of outstanding tasks.
+const CLAIM_BATCH_SIZE = 32;
+const ACTIVE_POLL_MS = 750;
+const IDLE_SWEEP_MS = 60_000;
+const COMMAND_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
+let lastPruneAt = 0;
+let running = false;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let unsubscribeSubmissionTerminal: (() => void) | undefined;
+let nextScheduledAt = Number.POSITIVE_INFINITY;
+
+function eligible() {
+  return rozDb.listEligibleRuns();
+}
+
+function claim(run: RozRun): boolean {
+  if (run.state === 'active') return true;
+  const context = parseRozRunInput(run.input);
+  let reportingMode: string | null = null;
+  if (run.task && isTaskRunInput(context)) {
+    context.reporting = 'tools';
+    reportingMode = 'tools';
+    const current = rozService.task(run.owner, run.task);
+    context.task.question = current.question;
+    context.task.questionId = current.questionId;
+    context.latestArtifacts = rozDb.listLatestRunArtifacts(run.task);
+  } else if (!isTaskRunInput(context)) {
+    context.quotedEvent = referencedEvent(run.owner, context.request);
+    context.taskUpdates = taskContext(run.owner);
+    context.history = rozDb
+      .listMessages(run.owner, '', Number.MAX_SAFE_INTEGER, 200)
+      .filter((item) => item.role !== 'user' || item.id < run.revision)
+      .slice(-16);
+  }
+  run.input = serializeRozRunInput(context);
+  if (!rozDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'), reportingMode)) return false;
+  if (reportingMode) rozDb.ensureRozSessionReportToken(run.rozSessionId, randomBytes(32).toString('hex'));
+  if (run.task) {
+    rozDb.markTaskRunningIfQueued(run.task);
+    afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
+  }
+  return true;
+}
+
+async function submit(run: RozRun) {
+  if (run.input.length > 1000000) throw new RozError('inputLimit');
+  const rozSession = rozDb.getRozSessionRuntimeAndLegacy(run.rozSessionId);
+  if (rozSession?.session) {
+    const session = sessionsDb.getSessionById(rozSession.session);
+    if (
+      rozSession.legacyTools || !session ||
+      session.isArchived ||
+      !isProviderNativeHistoryAvailable(session.provider, session.provider_session_id)
+    ) {
+      rozService.replaceRozSession(run);
+      return;
+    }
+  }
+  run.session = await ensureRuntimeSession(run.owner, run.rozSessionId);
+  if (!running) return;
+  rozDb.setRunSession(run.id, run.session);
+  // Claim notification can arrive before native session allocation. Enable the
+  // owner's live-session links now, without waiting for the first progress report.
+  if (run.task) broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner);
+  // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.
+  let submittedId: string | undefined;
+  runCommittedTransaction(() => {
+    if (run.task && rozService.task(run.owner, run.task).status === 'stopping') return;
+    sessionsDb.setSessionPermissionMode(run.session, run.permissionMode);
+    const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
+      model: run.model || undefined,
+      effort: run.effort,
+      permissionMode: run.permissionMode,
+      allowRoz: true,
+      ...(run.task ? { unattended: true } : {}),
+    });
+    rozDb.setRunSubmission(run.id, ack.submissionId);
+    submittedId = ack.submissionId;
+    if (run.task) afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
+  });
+  if (submittedId && running) {
+    watchedSubmissions.set(submittedId, run.id);
+  }
+}
+
+async function quiescent({ session, provider }: RozRun, stop: boolean) {
+  if (!session) return true;
+  const runningSessions = (await sessionsService.listRunningSessions()).find((item) => item.sessionId === session);
+  if (!runningSessions) return true;
+  if (stop) {
+    for (const task of runningSessions.tasks ?? []) {
+      if (!(await providerRuntimeService.stopBackgroundTask(provider, session, task.taskId)))
+        throw new RozError('cancelUnverified');
+    }
+  }
+  return false;
+}
+
+async function processRun(run: RozRun) {
+  const stop = Boolean(run.task && rozService.task(run.owner, run.task).status === 'stopping');
+  if (!run.submission) {
+    if (stop) settle(run, 'cancelled', rozStrings(run.owner).stopped);
+    else await submit(run);
+    return;
+  }
+  const row = sessionControlService.submission(run.owner, run.session, run.submission);
+  if (['queued', 'running', 'waiting-for-input'].includes(row.state)) {
+    if (running) watchedSubmissions.set(run.submission, run.id);
+    if (stop) await submissionDispatcher.cancel(run.owner, run.session, run.submission);
+    return;
+  }
+  watchedSubmissions.delete(run.submission);
+  if (!(await quiescent(run, stop))) return;
+  const snapshot = run.session && await providerTokenUsageService.getSessionTokenUsage(run.session).catch(() => null);
+  // Recheck AFTER the async lookup: another turn may already own the session
+  // snapshot. In that case leave the earlier run's observed token_budget alone.
+  const usage = snapshot && rozDb.isLatestSessionRun(run.session, run.id)
+    ? extractRunUsage(snapshot) : undefined;
+  if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? rozStrings(run.owner).reviewRun, usage);
+  else if (stop) settle(run, 'cancelled', rozStrings(run.owner).stopped, usage);
+  else if (row.state === 'succeeded') {
+    const parsedInput = run.task ? parseRozRunInput(run.input) : undefined;
+    const usesToolReporting = Boolean(parsedInput && isTaskRunInput(parsedInput) && parsedInput.reporting === 'tools');
+    settle(run, 'succeeded', usesToolReporting ? '' : rozOutputText(row.result, Boolean(run.task)), usage);
+  } else {
+    const terminalState: RozRun['state'] = row.state === 'cancelled' ? 'cancelled' : 'failed';
+    settle(run, terminalState, row.error ?? rozStrings(run.owner)[terminalState], usage);
+  }
+}
+
+function nextScheduleDelayMs(): number {
+  if (busy.size > 0) return ACTIVE_POLL_MS;
+  if (rozDb.hasAnyOpenWork()) return ACTIVE_POLL_MS;
+
+  const nextCheck = rozDb.findNextDueCheckTime();
+  if (nextCheck) {
+    return Math.min(IDLE_SWEEP_MS, Math.max(ACTIVE_POLL_MS, nextCheck - Date.now()));
+  }
+  return IDLE_SWEEP_MS;
+}
+
+function scheduleNext(delayMs: number, force = false) {
+  if (!running) return;
+  const targetAt = Date.now() + delayMs;
+  if (!force && timer && nextScheduledAt <= targetAt) {
+    return;
+  }
+  if (timer) clearTimeout(timer);
+  nextScheduledAt = targetAt;
+  timer = setTimeout(() => {
+    timer = undefined;
+    nextScheduledAt = Number.POSITIVE_INFINITY;
+    tick();
+  }, delayMs);
+  timer.unref();
+}
+
+function tick() {
+  if (!running) return;
+  const now = Date.now();
+  if (now - lastPruneAt >= COMMAND_PRUNE_INTERVAL_MS) {
+    lastPruneAt = now;
+    try {
+      pruneOldCommands();
+    } catch (error) {
+      console.error('[Roz] Could not prune old command receipts', error);
+    }
+  }
+  try {
+    queueDueChecks();
+  } catch (error) {
+    console.error('[Roz] Could not enqueue scheduled checks', error);
+  }
+  rozWorkspace.tick();
+  void processTaskDeletions().catch((error) => {
+    console.error('[Roz] Could not process task deletions', error);
+  });
+  const activeReportingProviders = new Set(
+    Object.keys(rozProviders).filter((provider) =>
+      rozDb.hasActiveToolReportingTaskForProvider(provider),
+    ),
+  );
+  maintainRozBackgroundHosts(activeReportingProviders);
+  let claimed = 0;
+  for (const run of eligible()) {
+    if (run.state === 'queued' && claimed >= CLAIM_BATCH_SIZE) continue;
+    if (busy.has(run.id)) continue;
+    if (!runCommittedTransaction(() => claim(run))) continue;
+    if (run.state === 'queued') claimed++;
+    busy.add(run.id);
+    const work = processRun(run)
+      .catch((error) => {
+        const stopping = Boolean(run.task && rozDb.getTask(run.owner, run.task)?.status === 'stopping');
+        settle(
+          run,
+          stopping ? 'interrupted' : 'failed',
+          error instanceof RozError ? error.messageFor(run.owner) :
+            error instanceof Error ? error.message : rozStrings(run.owner).failed,
+        );
+      })
+      .finally(() => {
+        busy.delete(run.id);
+        inFlightRuns.delete(work);
+        const wokeWhileBusy = terminalWokenRuns.delete(run.id);
+        if (running) scheduleNext(wokeWhileBusy ? 0 : ACTIVE_POLL_MS, wokeWhileBusy);
+      });
+    inFlightRuns.add(work);
+  }
+  scheduleNext(nextScheduleDelayMs(), true);
+}
+
+/** Composition root starts the scanner only after submission recovery and drains in-flight work before shutdown. */
+export const rozWorker = {
+  start() {
+    if (running) return;
+    running = true;
+    rozDigestWorker.start();
+    lastPruneAt = Date.now();
+    try {
+      pruneOldCommands();
+    } catch (error) {
+      console.error('[Roz] Could not prune old command receipts', error);
+    }
+    registerRozWorkerWaker(() => scheduleNext(10));
+    unsubscribeSubmissionTerminal?.();
+    unsubscribeSubmissionTerminal = subscribeSubmissionTerminal((submissionId) => {
+      if (!running) return;
+      const runId = watchedSubmissions.get(submissionId);
+      if (!runId) return;
+      watchedSubmissions.delete(submissionId);
+      if (busy.has(runId)) {
+        terminalWokenRuns.add(runId);
+        return;
+      }
+      scheduleNext(0);
+    });
+    scheduleNext(10, true);
+  },
+  stopScheduling(): void {
+    running = false;
+    rozDigestWorker.stop();
+    registerRozWorkerWaker(null);
+    unsubscribeSubmissionTerminal?.();
+    unsubscribeSubmissionTerminal = undefined;
+    watchedSubmissions.clear();
+    terminalWokenRuns.clear();
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    nextScheduledAt = Number.POSITIVE_INFINITY;
+  },
+  async close(): Promise<void> {
+    rozWorker.stopScheduling();
+    try {
+      maintainRozBackgroundHosts(new Set(), true);
+    } catch (error) {
+      console.error('[Roz] Could not stop assistant background hosts', error);
+    }
+    await Promise.allSettled([
+      ...inFlightRuns,
+      rozDigestWorker.drain(),
+      drainTaskDeletions(),
+      rozWorkspace.drain(),
+    ]);
+  },
+};

@@ -1,4 +1,4 @@
-import { relocateOpenCodeAssistantThread } from '@/modules/providers/list/opencode/assistant-host.provider.js';
+import { relocateOpenCodeRozThread } from '@/modules/providers/list/opencode/roz-host.provider.js';
 import { OpenCodeForkProvider } from '@/modules/providers/list/opencode/opencode-fork.provider.js';
 import { OpenCodeProviderAuth } from '@/modules/providers/list/opencode/opencode-auth.provider.js';
 import { parseOpenCodeModel } from '@/modules/providers/list/opencode/opencode-config.js';
@@ -13,7 +13,7 @@ import {
 import { OpenCodeMcpProvider } from '@/modules/providers/list/opencode/opencode-mcp.provider.js';
 import { OpenCodeSessionSynchronizer } from '@/modules/providers/list/opencode/opencode-session-synchronizer.provider.js';
 import {
-  cancelAssistantAutomations,
+  cancelRozAutomations,
   openCodeHistoryExists,
   OpenCodeSessionsProvider,
 } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
@@ -74,12 +74,12 @@ export class OpenCodeProvider extends AbstractProvider {
       }
     },
   };
-  readonly assistant = {
+  readonly roz = {
     isNativeHistoryAvailable: openCodeHistoryExists,
     relocateThread: ({ thread, directory }: { thread: string; directory: string }) =>
-      relocateOpenCodeAssistantThread(thread, directory),
+      relocateOpenCodeRozThread(thread, directory),
     maintainBackgroundHost: maintainOpenCodeBackgroundHost,
-    cancelAutomations: cancelAssistantAutomations,
+    cancelAutomations: cancelRozAutomations,
   };
   readonly externalCliLiveness = {
     label: 'OpenCode',

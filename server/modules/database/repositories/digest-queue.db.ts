@@ -191,7 +191,7 @@ export const digestQueueDb = {
       .get({ owner, days }) as Record<'readyCount' | 'pendingCount' | 'failedCount' | 'skippedCount', number>;
   },
   hot(owner: number, input: { since?: string; until?: string; projectPath?: string }, days: number) {
-    const visible = ownerVisibilityFilter(owner, { alias: 's', excludeAssistantSessions: true });
+    const visible = ownerVisibilityFilter(owner, { alias: 's', excludeRozSessions: true });
     return getConnection()
       .prepare(
         `SELECT s.session_id AS sessionId,COALESCE(s.custom_name,s.session_id) AS title,s.provider,s.project_path AS projectPath,s.updated_at AS updatedAt

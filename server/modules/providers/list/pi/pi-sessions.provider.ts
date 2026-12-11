@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { assistantSession, sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
+import { rozSession, sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
 import type {
   AnyRecord,
@@ -33,11 +33,11 @@ function asRecord(value: unknown): AnyRecord {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as AnyRecord) : {};
 }
 
-const LEGACY_ASSISTANT_CONTEXT_PREFIX = 'CloudCLI run context (data):\n';
+const LEGACY_ROZ_CONTEXT_PREFIX = 'CloudCLI run context (data):\n';
 
-function stripLegacyAssistantContextPrefix(text: string): string {
-  if (!text.startsWith(LEGACY_ASSISTANT_CONTEXT_PREFIX)) return text;
-  const afterPrefix = text.slice(LEGACY_ASSISTANT_CONTEXT_PREFIX.length);
+function stripLegacyRozContextPrefix(text: string): string {
+  if (!text.startsWith(LEGACY_ROZ_CONTEXT_PREFIX)) return text;
+  const afterPrefix = text.slice(LEGACY_ROZ_CONTEXT_PREFIX.length);
   const separatorIndex = afterPrefix.indexOf('\n\n');
   const jsonCandidate = separatorIndex > 0 ? afterPrefix.slice(0, separatorIndex) : afterPrefix.trim();
   if (!jsonCandidate) return text;
@@ -110,7 +110,7 @@ function formatModelName(message: AnyRecord, currentModel: string | undefined): 
 export function projectPiBranchToMessages(
   sessionId: string,
   branch: PiSessionEntry[],
-  options: { isAssistant?: boolean } = {},
+  options: { isRoz?: boolean } = {},
 ): NormalizedMessage[] {
   const messages: NormalizedMessage[] = [];
   const toolMessageByCallId = new Map<string, { message: NormalizedMessage; normalizedName: string }>();
@@ -205,7 +205,7 @@ export function projectPiBranchToMessages(
 
     if (role === 'user') {
       const { text: rawText, images } = extractUserMessageParts(msg.content);
-      const unwrappedContext = options.isAssistant ? stripLegacyAssistantContextPrefix(rawText) : rawText;
+      const unwrappedContext = options.isRoz ? stripLegacyRozContextPrefix(rawText) : rawText;
       const unwrapped = stripSanitizedPromptWrapper(unwrappedContext);
       const parsedFiles = parseFilesInputTag(unwrapped);
       const files = parsedFiles.attachments.map((file) => ({
@@ -409,7 +409,7 @@ export async function fetchPiSessionHistory(
   const parsed = parsePiSessionContent(rawContent);
   const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
   const allMessages = projectPiBranchToMessages(sessionId, branch, {
-    isAssistant: assistantSession(sessionId),
+    isRoz: rozSession(sessionId),
   });
   const limit = options.limit ?? null;
   const offset = options.offset ?? 0;

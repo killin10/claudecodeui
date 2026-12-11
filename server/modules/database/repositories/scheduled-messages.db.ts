@@ -170,7 +170,7 @@ export const scheduledMessagesDb = {
     return row?.session_id ?? null;
   },
 
-  /** Cancels any pending scheduled messages attached to a session being archived or deleted. Used by Personal Agent task deletion. */
+  /** Cancels any pending scheduled messages attached to a session being archived or deleted. Used by Roz task deletion. */
   cancelPendingForSession(sessionId: string): void {
     getConnection()
       .prepare(

@@ -355,11 +355,11 @@ export type GatewayEventKind =
   | 'scheduled_messages_changed'
   | 'schedules_changed'
   | 'session_submission_changed'
-  | 'assistant_task_event'
-  | 'assistant_task_deleted'
-  | 'assistant_session_bound'
-  | 'assistant_main_turn_settled'
-  | 'assistant_settings_changed';
+  | 'roz_task_event'
+  | 'roz_task_deleted'
+  | 'roz_session_bound'
+  | 'roz_main_turn_settled'
+  | 'roz_settings_changed';
 
 /**
  * Complete set of `kind` values emitted to websocket clients.

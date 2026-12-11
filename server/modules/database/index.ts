@@ -27,13 +27,13 @@ export { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 export { sessionExtensionsDb } from '@/modules/database/repositories/session-extensions.db.js';
 export { sessionPinsDb } from '@/modules/database/repositories/session-pins.db.js';
 export { userDb } from '@/modules/database/repositories/users.js';
-// userPreferencesDb and INTERNAL_USER_PREFERENCE_KEYS: used by User, Session Control, Personal Agent, and Providers (`piApprovalStore`) to persist per-user settings and isolate internal approval rules.
+// userPreferencesDb and INTERNAL_USER_PREFERENCE_KEYS: used by User, Session Control, Roz, and Providers (`piApprovalStore`) to persist per-user settings and isolate internal approval rules.
 export { INTERNAL_USER_PREFERENCE_KEYS, userPreferencesDb } from '@/modules/database/repositories/user-preferences.db.js';
 export { vapidKeysDb } from '@/modules/database/repositories/vapid-keys.js';
 export { scheduledMessagesDb } from './repositories/scheduled-messages.db.js';
 export type { ScheduledMessageRow, ScheduledMessageStatus } from './repositories/scheduled-messages.db.js';
 
-// Unified idempotency receipts shared by session-control, schedules, and personal-agent.
+// Unified idempotency receipts shared by session-control, schedules, and roz.
 export { idempotencyReceiptsDb } from './repositories/idempotency-receipts.db.js';
 
 // Session control API and chat gateway share durable submission and permission state.
@@ -43,10 +43,10 @@ export { sessionControlDb } from './repositories/session-control.db.js';
 export { schedulesDb } from './repositories/schedules.db.js';
 // Used by Providers, Session Control, Schedules, and WebSocket to identify assistant sessions/workspaces and look up active contexts.
 export {
-  assistantHistoryRequest,
-  assistantSession,
-  assistantWorkspace,
-  findActiveAssistantContext,
-} from './repositories/assistant-session.db.js';
-// Used by the personal-agent module for all agent_* persistence and cross-table run lookups.
-export { personalAgentDb } from './repositories/personal-agent.db.js';
+  rozHistoryRequest,
+  rozSession,
+  rozWorkspace,
+  findActiveRozContext,
+} from './repositories/roz-session.db.js';
+// Used by the roz module for all agent_* persistence and cross-table run lookups.
+export { rozDb } from './repositories/roz.db.js';

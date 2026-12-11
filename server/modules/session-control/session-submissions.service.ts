@@ -1,6 +1,6 @@
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 
-import { assistantSession, sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
+import { rozSession, sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
 import { dispatchIdentity, invalid } from '@/shared/index.js';
 import type { SessionSubmission } from '@/shared/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
@@ -90,7 +90,7 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
   function dispatchIfReady(row: SessionSubmission): void {
     if (executing.has(row.sessionId) || chatRunRegistry.isMutationReserved(row.sessionId)
       || chatRunRegistry.isProcessing(row.sessionId) || runtime.hasBackgroundWork(row.sessionId)) return;
-    const ordinary = !assistantSession(row.sessionId);
+    const ordinary = !rozSession(row.sessionId);
     if (ordinary && ordinaryExecuting.size >= 8) return;
     if (sessionDraftsDb.listQueuedMessages(row.sessionId).length) return;
     const session = sessionsDb.getSessionById(row.sessionId);
@@ -100,7 +100,7 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
     }
     if (!transitionSubmission(row, ['queued'], 'running')) return;
     if (!ordinary && row.options.unattended) {
-      broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), row.userId);
+      broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), row.userId);
     }
     executing.add(row.sessionId);
     if (ordinary) ordinaryExecuting.add(row.sessionId);

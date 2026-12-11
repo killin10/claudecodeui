@@ -36,13 +36,13 @@ test('task projection, trigram and literal short words follow transactions and o
     db.exec(`INSERT INTO agent_artifacts(id,task_id,version,title,body) VALUES('a','t',1,'report','result')`);
     assert.deepEqual(hits('Pi'), ['t']);
     db.exec("UPDATE agent_tasks SET summary='Audit trail',digest='Business outcome' WHERE id='t'");
-    db.exec("INSERT INTO agent_output_files(task_id,path,change) VALUES('t','/src/AssistantTaskEventCard.tsx','created')");
+    db.exec("INSERT INTO agent_output_files(task_id,path,change) VALUES('t','/src/RozTaskEventCard.tsx','created')");
     db.exec("UPDATE agent_timeline_entries SET body='later delivery' WHERE role='delivery'");
-    for (const q of ['AssistantTaskEventCard', 'report', 'Audit trail', 'later delivery'])
+    for (const q of ['RozTaskEventCard', 'report', 'Audit trail', 'later delivery'])
       assert.deepEqual(hits(q), ['t']);
-    assert.equal(sessionDigestsDb.search(1, { query: 'AssistantTaskEventCard' })[0].summary, 'Business outcome');
+    assert.equal(sessionDigestsDb.search(1, { query: 'RozTaskEventCard' })[0].summary, 'Business outcome');
     db.exec("DELETE FROM agent_output_files WHERE task_id='t'");
-    assert.deepEqual(hits('AssistantTaskEventCard'), []);
+    assert.deepEqual(hits('RozTaskEventCard'), []);
     db.exec(`DELETE FROM agent_tasks WHERE id='t'`);
     assert.deepEqual(hits('Pi'), []);
     sessionsDb.createSession('native', 'codex', '/fixture', 'Reparent');

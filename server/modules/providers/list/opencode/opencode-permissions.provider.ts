@@ -233,7 +233,7 @@ export class OpenCodePermissionGateway {
     directory: string;
     permissionMode: unknown;
     unattended?: boolean;
-    isAssistant?: () => boolean;
+    isRoz?: () => boolean;
     sessionSummary: unknown;
     sessionId(): string;
     projectId(): string | undefined;
@@ -379,11 +379,11 @@ export class OpenCodePermissionGateway {
       return;
     }
     this.promptSessions.set(request.id, request.sessionID);
-    const isInternalAssistantTool = Boolean(
-      this.context.isAssistant?.()
-      && /^(?:mcp[_-]+)?assistant[_:/.]/i.test(request.action.trim()),
+    const isInternalRozTool = Boolean(
+      this.context.isRoz?.()
+      && /^(?:mcp[_-]+)?cloudcli_roz[_:/.]/i.test(request.action.trim()),
     );
-    const automaticReply = (isInternalAssistantTool ? 'once' : null)
+    const automaticReply = (isInternalRozTool ? 'once' : null)
       ?? resolveAutomaticPermissionReply(this.context.permissionMode, request.action)
       ?? (isCoveredByApprovals(rememberedApprovals.get(this.context.sessionId()), request.action, request.resources) ? 'once' : null);
     if (automaticReply) {

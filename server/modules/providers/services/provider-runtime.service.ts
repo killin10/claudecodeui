@@ -1,5 +1,5 @@
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
-import { isPersonalAgentTarget } from '@/modules/providers/services/assistant-mcp-bridge.service.js';
+import { isRozTarget } from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { AppError } from '@/shared/index.js';
@@ -49,7 +49,7 @@ const runtimeRunInterceptors = new Set<RuntimeRunInterceptor>();
 /**
  * Registers a generic interceptor invoked before dispatching to a provider's runtime.
  * Returning a Promise short-circuits the default run; returning `null` falls through.
- * Returns an unsubscribe callback. Consumed by Personal Agent bootstrap and runtime tests.
+ * Returns an unsubscribe callback. Consumed by Roz bootstrap and runtime tests.
  */
 export function registerRuntimeRunInterceptor(interceptor: RuntimeRunInterceptor): () => void {
   runtimeRunInterceptors.add(interceptor);
@@ -104,14 +104,14 @@ export function createProviderRuntimeService(
       const intercepted = interceptor(provider, command, options, writer, createRuntimeContext);
       if (intercepted !== null) return intercepted;
     }
-    if (isPersonalAgentTarget({
+    if (isRozTarget({
       sessionId: options.sessionId,
       projectPath: options.projectPath,
       cwd: options.cwd,
     })) {
-      return Promise.reject(new AppError('Open this conversation from Assistant.', {
+      return Promise.reject(new AppError('Open this conversation from Roz.', {
         statusCode: 403,
-        code: 'ASSISTANT_SESSION_LOCKED',
+        code: 'ROZ_SESSION_LOCKED',
       }));
     }
     return provider.runtime.run(command, options, writer, createRuntimeContext(provider, options));

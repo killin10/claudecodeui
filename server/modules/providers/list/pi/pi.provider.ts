@@ -2,7 +2,7 @@ import type { IProvider } from '@/shared/interfaces.js';
 import type { AnyRecord } from '@/shared/types.js';
 import { probeCliVersion } from '@/shared/utils.js';
 
-import { relocatePiAssistantThread } from './pi-assistant.provider.js';
+import { relocatePiRozThread } from './pi-roz.provider.js';
 import { listBusyPiCliSessions } from './pi-cli-liveness.provider.js';
 import {
   deletePiSessionData,
@@ -81,7 +81,7 @@ async function generatePiDraft(input: { prompt: string; cwd: string; model: stri
   }
 }
 
-/** Official Pi Coding Agent RPC adapter for ordinary Chat, Git drafts, forks, side questions, skills, MCP, and scoped personal-agent runs. Used by `provider.registry.ts`. */
+/** Official Pi Coding Agent RPC adapter for ordinary Chat, Git drafts, forks, side questions, skills, MCP, and scoped roz runs. Used by `provider.registry.ts`. */
 export const piProvider: IProvider = {
   id: 'pi',
   runtime: piRuntime,
@@ -124,9 +124,9 @@ export const piProvider: IProvider = {
   usage: {
     getSessionTokenUsage: getPiSessionTokenUsage,
   },
-  assistant: {
+  roz: {
     isNativeHistoryAvailable: piHistoryExists,
-    relocateThread: ({ thread, directory }) => relocatePiAssistantThread(thread, directory),
+    relocateThread: ({ thread, directory }) => relocatePiRozThread(thread, directory),
   },
   sessions: {
     usesTranscriptFileCache: true,

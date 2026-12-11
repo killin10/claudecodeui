@@ -1096,7 +1096,7 @@ test('legacy assistant resumes the configured native agent, including after a pl
     ses_legacy: { agent: 'cloudcli-assistant' },
   } }, async (client) => {
     const input = { sessionID: 'ses_legacy', appSessionId: appId, directory: projectDir,
-      permissionMode: 'default', permissionModeExplicit: true, assistantSession: true };
+      permissionMode: 'default', permissionModeExplicit: true, rozSession: true };
     for (const [mode, agent] of [['default', 'reviewer'], ['plan', 'plan'], ['default', 'reviewer']]) {
       await prepareOpenCodeSession(client, { ...input, permissionMode: mode }, AbortSignal.timeout(5000));
       assert.equal((await client.session.get({ sessionID: input.sessionID })).agent, agent);
@@ -1105,7 +1105,7 @@ test('legacy assistant resumes the configured native agent, including after a pl
 });
 
 test('assistant appends its task MCP to the native OpenCode configuration', async t => {
-  const { assistantHostConfig } = await import('@/modules/providers/list/opencode/assistant-host.provider.js');
+  const { rozHostConfig } = await import('@/modules/providers/list/opencode/roz-host.provider.js');
   const native = {
     default_agent: 'reviewer', agents: { reviewer: { mode: 'primary' } },
     permissions: [{ action: 'edit', resource: '*', effect: 'ask' }],
@@ -1117,11 +1117,11 @@ test('assistant appends its task MCP to the native OpenCode configuration', asyn
     else process.env.OPENCODE_CONFIG_CONTENT = previous;
   });
   process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify(native);
-  const config = JSON.parse(assistantHostConfig({ task: '', capability: 'test-only' })!);
-  assert.equal(config.mcp.servers.assistant.headers.Authorization, 'Bearer test-only');
-  delete config.mcp.servers.assistant;
+  const config = JSON.parse(rozHostConfig({ task: '', capability: 'test-only' })!);
+  assert.equal(config.mcp.servers.cloudcli_roz.headers.Authorization, 'Bearer test-only');
+  delete config.mcp.servers.cloudcli_roz;
   assert.deepEqual(config, native);
-  assert.equal(assistantHostConfig({ task: 'task-id', capability: '' }), undefined);
+  assert.equal(rozHostConfig({ task: 'task-id', capability: '' }), undefined);
 });
 
 test('native model variants survive passive resume and an explicit default can reset them', async () => {

@@ -12,7 +12,7 @@ import {
   getConnection,
   initializeDatabase,
   notificationPreferencesDb,
-  personalAgentDb,
+  rozDb,
   sessionControlDb,
   sessionExtensionsDb,
   sessionsDb,
@@ -24,12 +24,12 @@ import {
   registerDesktopNotificationClient,
   unregisterDesktopNotificationClient,
 } from '@/modules/notifications/index.js';
-import { registerPersonalAgentRuntime } from '@/modules/personal-agent/index.js';
+import { registerRozRuntime } from '@/modules/roz/index.js';
 import { appendFilesInputTag } from '@/shared/image-attachments.js';
 import type { NormalizedMessage, ProviderRuntimeContext } from '@/shared/types.js';
 import { createCompactionMessage } from '@/shared/utils.js';
 
-import { bindPiAssistantTurn, relocatePiAssistantThread } from '../list/pi/pi-assistant.provider.js';
+import { bindPiRozTurn, relocatePiRozThread } from '../list/pi/pi-roz.provider.js';
 import { createPiCliLivenessReader, parseInteractivePiProcesses } from '../list/pi/pi-cli-liveness.provider.js';
 import {
   createPiTurnScratchDir,
@@ -63,8 +63,8 @@ import { fetchPiSessionHistory, projectPiBranchToMessages } from '../list/pi/pi-
 import { mergePiBuiltinInvocations, PiSkillsProvider } from '../list/pi/pi-skills.provider.js';
 import { buildPiToolResult, extractPiToolOutput, normalizePiToolStart } from '../list/pi/pi-tools.adapter.js';
 import { PiTurn } from '../list/pi/pi-turn.js';
-import { isProviderNativeHistoryAvailable } from '../services/assistant-directory.service.js';
-import { registerAssistantProviderHooks } from '../services/assistant-mcp-bridge.service.js';
+import { isProviderNativeHistoryAvailable } from '../services/roz-directory.service.js';
+import { registerRozProviderHooks } from '../services/roz-mcp-bridge.service.js';
 import { createProviderModelsService } from '../services/provider-models.service.js';
 import { createProviderTokenUsageService } from '../services/provider-token-usage.service.js';
 import { searchConversations } from '../services/session-conversations-search.service.js';
@@ -188,11 +188,11 @@ test('Pi routes coding chats to native session dir, isolates assistant sessions,
 
   const projectDir = path.join(root, 'my-repo');
   const expectedNativeDir = getPiNativeSessionDir(projectDir);
-  const [, chatDir] = await piSessionArgs('app-chat', null, { projectPath: projectDir, isAssistant: false });
+  const [, chatDir] = await piSessionArgs('app-chat', null, { projectPath: projectDir, isRoz: false });
   assert.equal(chatDir, expectedNativeDir);
 
-  const [, assistantDir] = await piSessionArgs('app-assistant', null, { projectPath: projectDir, isAssistant: true });
-  assert.notEqual(assistantDir, expectedNativeDir);
+  const [, rozDir] = await piSessionArgs('app-assistant', null, { projectPath: projectDir, isRoz: true });
+  assert.notEqual(rozDir, expectedNativeDir);
 
   const native = '8a42044f-994e-446b-ad12-b1f31165ea40';
   const filename = path.join(chatDir, `2026-12-09T00-00-00-000Z_${native}.jsonl`);
@@ -515,9 +515,9 @@ test('Pi effort args, JSONL anchor forking, and relocation maintain valid v3 ses
   );
 
   // Relocating a Pi assistant thread rewrites header.cwd atomically.
-  assert.equal(await relocatePiAssistantThread('native-1', '/relocated/dir'), true);
+  assert.equal(await relocatePiRozThread('native-1', '/relocated/dir'), true);
   assert.equal((await parsePiSessionFile(sourceFile)).header.cwd, '/relocated/dir');
-  assert.equal(await relocatePiAssistantThread('nonexistent-id', '/relocated/dir'), false);
+  assert.equal(await relocatePiRozThread('nonexistent-id', '/relocated/dir'), false);
 
   assert.equal(await deletePiSessionData(partialFork.providerSessionId), true);
   assert.equal(await deletePiSessionData(wholeFork.providerSessionId), true);
@@ -914,7 +914,7 @@ test('Pi supports rule removal, unattended auto-cancel, and bidirectional sessio
   assert.equal(lastEntry?.name, 'Renamed From CloudCLI');
 });
 
-test('Pi RPC args enable user resources and MCP for both coding chats and Personal Agent runs', async (t) => {
+test('Pi RPC args enable user resources and MCP for both coding chats and Roz runs', async (t) => {
   const userChatMcpArgs = buildPiRpcArgs({
     agentDir: '/real/.pi/agent',
     sessionArgs: ['--session-dir', '/tmp/sessions'],
@@ -922,8 +922,8 @@ test('Pi RPC args enable user resources and MCP for both coding chats and Person
     modelArgs: [],
     effortArgs: [],
     systemPromptArgs: [],
-    isAssistant: false,
-    hasAssistantEndpoint: false,
+    isRoz: false,
+    hasRozEndpoint: false,
     hasUserMcpConfig: true,
     unattended: false,
     permissionMode: 'default',
@@ -947,8 +947,8 @@ test('Pi RPC args enable user resources and MCP for both coding chats and Person
     modelArgs: [],
     effortArgs: [],
     systemPromptArgs: [],
-    isAssistant: false,
-    hasAssistantEndpoint: false,
+    isRoz: false,
+    hasRozEndpoint: false,
     hasUserMcpConfig: false,
     unattended: false,
     permissionMode: 'default',
@@ -958,55 +958,55 @@ test('Pi RPC args enable user resources and MCP for both coding chats and Person
   assert.equal(noMcpArgs.includes('builtin:codemode'), false);
   assert.equal(noMcpArgs.includes('builtin:tool-search'), false);
 
-  // Personal Agent runs with user MCP config get PI_CHAT_BASE_FLAGS + user MCP extensions + USER_MCP_TOOLS alongside bindingTools.
-  const assistantWithUserMcpArgs = buildPiRpcArgs({
+  // Roz runs with user MCP config get PI_CHAT_BASE_FLAGS + user MCP extensions + USER_MCP_TOOLS alongside bindingTools.
+  const rozWithUserMcpArgs = buildPiRpcArgs({
     agentDir: '/real/.pi/agent',
     sessionArgs: ['--session-dir', '/tmp/sessions'],
     extensionPath: '/tmp/pi-extension.js',
     modelArgs: [],
     effortArgs: [],
     systemPromptArgs: [],
-    isAssistant: true,
-    hasAssistantEndpoint: true,
+    isRoz: true,
+    hasRozEndpoint: true,
     hasUserMcpConfig: true,
     unattended: true,
     permissionMode: 'default',
-    bindingTools: ['mcp__cloudcli_assistant__report'],
+    bindingTools: ['mcp__cloudcli_roz__report'],
   });
-  assert.ok(assistantWithUserMcpArgs.includes('--approve'));
-  assert.equal(assistantWithUserMcpArgs.includes('--no-approve'), false);
-  assert.equal(assistantWithUserMcpArgs.includes('-ns'), false);
-  assert.equal(assistantWithUserMcpArgs.includes('-np'), false);
-  assert.ok(assistantWithUserMcpArgs.includes('builtin:mcp'));
-  assert.ok(assistantWithUserMcpArgs.includes('builtin:codemode'));
-  assert.ok(assistantWithUserMcpArgs.includes('builtin:tool-search'));
-  const assistantWithUserTools = assistantWithUserMcpArgs[assistantWithUserMcpArgs.indexOf('--tools') + 1]?.split(',') ?? [];
-  assert.ok(assistantWithUserTools.includes('codemode'));
-  assert.ok(assistantWithUserTools.includes('mcp__*'));
-  assert.ok(assistantWithUserTools.includes('mcp__cloudcli_assistant__report'));
-  assert.equal(assistantWithUserTools.includes('ask_user_question'), false);
+  assert.ok(rozWithUserMcpArgs.includes('--approve'));
+  assert.equal(rozWithUserMcpArgs.includes('--no-approve'), false);
+  assert.equal(rozWithUserMcpArgs.includes('-ns'), false);
+  assert.equal(rozWithUserMcpArgs.includes('-np'), false);
+  assert.ok(rozWithUserMcpArgs.includes('builtin:mcp'));
+  assert.ok(rozWithUserMcpArgs.includes('builtin:codemode'));
+  assert.ok(rozWithUserMcpArgs.includes('builtin:tool-search'));
+  const rozWithUserTools = rozWithUserMcpArgs[rozWithUserMcpArgs.indexOf('--tools') + 1]?.split(',') ?? [];
+  assert.ok(rozWithUserTools.includes('codemode'));
+  assert.ok(rozWithUserTools.includes('mcp__*'));
+  assert.ok(rozWithUserTools.includes('mcp__cloudcli_roz__report'));
+  assert.equal(rozWithUserTools.includes('ask_user_question'), false);
 
-  // Personal Agent runs without user MCP config still enable builtin:mcp and bindingTools only.
-  const assistantOnlyMcpArgs = buildPiRpcArgs({
+  // Roz runs without user MCP config still enable builtin:mcp and bindingTools only.
+  const rozOnlyMcpArgs = buildPiRpcArgs({
     agentDir: '/real/.pi/agent',
     sessionArgs: ['--session-dir', '/tmp/sessions'],
     extensionPath: '/tmp/pi-extension.js',
     modelArgs: [],
     effortArgs: [],
     systemPromptArgs: [],
-    isAssistant: true,
-    hasAssistantEndpoint: true,
+    isRoz: true,
+    hasRozEndpoint: true,
     hasUserMcpConfig: false,
     unattended: true,
     permissionMode: 'default',
-    bindingTools: ['mcp__cloudcli_assistant__report'],
+    bindingTools: ['mcp__cloudcli_roz__report'],
   });
-  assert.ok(assistantOnlyMcpArgs.includes('--approve'));
-  assert.ok(assistantOnlyMcpArgs.includes('builtin:mcp'));
-  assert.equal(assistantOnlyMcpArgs.includes('builtin:codemode'), false);
-  assert.equal(assistantOnlyMcpArgs.includes('builtin:tool-search'), false);
-  const assistantOnlyTools = assistantOnlyMcpArgs[assistantOnlyMcpArgs.indexOf('--tools') + 1]?.split(',') ?? [];
-  assert.deepEqual(assistantOnlyTools, ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', 'mcp__cloudcli_assistant__report']);
+  assert.ok(rozOnlyMcpArgs.includes('--approve'));
+  assert.ok(rozOnlyMcpArgs.includes('builtin:mcp'));
+  assert.equal(rozOnlyMcpArgs.includes('builtin:codemode'), false);
+  assert.equal(rozOnlyMcpArgs.includes('builtin:tool-search'), false);
+  const rozOnlyTools = rozOnlyMcpArgs[rozOnlyMcpArgs.indexOf('--tools') + 1]?.split(',') ?? [];
+  assert.deepEqual(rozOnlyTools, ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', 'mcp__cloudcli_roz__report']);
 
   // resolvePiAgentConfig resolves directly against PI_CODING_AGENT_DIR without creating temporary agent copies.
   const root = await mkdtemp(path.join(tmpdir(), 'pi-agent-config-'));
@@ -1052,7 +1052,7 @@ test('Pi extension allows read-only MCP discovery/resource tools and preserves d
   }
 
   // 1. In plan mode: tool_search and MCP resource tools are read-only; codemode/mcp__* are blocked; exit_plan_mode preserves revision feedback.
-  const planExt = await loadExtension({ ready: 'r1', mode: 'plan', isAssistant: false, tools: [] });
+  const planExt = await loadExtension({ ready: 'r1', mode: 'plan', isRoz: false, tools: [] });
   const noopUi = {
     notify() {},
     confirm: async () => false,
@@ -1076,7 +1076,7 @@ test('Pi extension allows read-only MCP discovery/resource tools and preserves d
   assert.match(planResult.content[0].text, /Add rollback steps before deploying/);
 
   // 2. In default mode: denial message from ctx.ui.input prefixes "User denied tool use:" for ToolRenderer matching.
-  const defaultExt = await loadExtension({ ready: 'r2', mode: 'default', isAssistant: false, tools: [] });
+  const defaultExt = await loadExtension({ ready: 'r2', mode: 'default', isRoz: false, tools: [] });
   const denyUi = {
     notify() {},
     confirm: async () => false,
@@ -1135,25 +1135,25 @@ test('Pi extension allows read-only MCP discovery/resource tools and preserves d
     value: JSON.stringify({ allow: false, message: 'Include migration rollback' }),
   });
 
-  // 4. /cloudcli-check-tools filters strictly to mcp__cloudcli_assistant__* so user MCP tools coexist cleanly.
-  const assistantExt = await loadExtension(
+  // 4. /cloudcli-check-tools filters strictly to mcp__cloudcli_roz__* so user MCP tools coexist cleanly.
+  const rozExt = await loadExtension(
     {
       ready: 'r-assistant',
       mode: 'bypassPermissions',
-      isAssistant: true,
-      tools: ['mcp__cloudcli_assistant__report', 'mcp__cloudcli_assistant__memory'],
+      isRoz: true,
+      tools: ['mcp__cloudcli_roz__report', 'mcp__cloudcli_roz__memory'],
     },
     [
       'read',
       'bash',
       'codemode',
       'mcp__github__list_issues',
-      'mcp__cloudcli_assistant__memory',
-      'mcp__cloudcli_assistant__report',
+      'mcp__cloudcli_roz__memory',
+      'mcp__cloudcli_roz__report',
     ],
   );
   const notified: string[] = [];
-  await assistantExt.commands.get('cloudcli-check-tools')!.handler('', {
+  await rozExt.commands.get('cloudcli-check-tools')!.handler('', {
     ui: { notify: (message) => notified.push(message) },
   });
   assert.deepEqual(notified, ['r-assistant:tools']);
@@ -1988,9 +1988,9 @@ test('Pi handles Windows powershell normalization, steer deduplication/cancellat
   const finishTurn = new PiTurn('app-steer-cancel', { send: (msg) => finishFrames.push(msg as NormalizedMessage) }, {});
   finishTurn.rpc = { signal: new AbortController().signal, send() {} } as never;
   assert.equal(finishTurn.canSteer, true);
-  finishTurn.isAssistant = true;
+  finishTurn.isRoz = true;
   assert.equal(finishTurn.canSteer, false);
-  finishTurn.isAssistant = false;
+  finishTurn.isRoz = false;
   finishTurn.queueSteer({ messageId: 'unconsumed-1', content: 'change course', images: [], files: [] });
   finishTurn.queueSteer({ messageId: 'unconsumed-2', content: 'also check docs', images: [], files: [] });
   finishTurn.finish();
@@ -2010,15 +2010,15 @@ test('Pi handles Windows powershell normalization, steer deduplication/cancellat
     modelArgs: [],
     effortArgs: [],
     systemPromptArgs: [],
-    isAssistant: false,
-    hasAssistantEndpoint: false,
+    isRoz: false,
+    hasRozEndpoint: false,
     hasUserMcpConfig: false,
     unattended: false,
     permissionMode: 'default',
     bindingTools: [],
   });
   assert.equal(namedArgs[namedArgs.indexOf('--name') + 1], 'Refactor auth flow');
-  const assistantNamedArgs = buildPiRpcArgs({
+  const rozNamedArgs = buildPiRpcArgs({
     agentDir: '/tmp/agent',
     sessionArgs: ['--session-dir', '/tmp/sessions'],
     sessionName: 'Should be omitted',
@@ -2026,14 +2026,14 @@ test('Pi handles Windows powershell normalization, steer deduplication/cancellat
     modelArgs: [],
     effortArgs: [],
     systemPromptArgs: [],
-    isAssistant: true,
-    hasAssistantEndpoint: false,
+    isRoz: true,
+    hasRozEndpoint: false,
     hasUserMcpConfig: false,
     unattended: true,
     permissionMode: 'default',
     bindingTools: [],
   });
-  assert.equal(assistantNamedArgs.includes('--name'), false);
+  assert.equal(rozNamedArgs.includes('--name'), false);
 
   // 4. E2E runtime checks with fake Pi:
   //    - steer() deduplicates concurrent calls with the same messageId & echoes steerMessageId on handled steers
@@ -2385,7 +2385,7 @@ test('Pi extension omits exit_plan_mode wording in assistant/unattended plan mod
   assert.equal(unattendedBlock?.block, true);
   assert.equal(unattendedBlock?.reason?.includes('exit_plan_mode'), false);
 
-  const interactiveBlock = await runPlanBlock({ ready: 'r2', mode: 'plan', isAssistant: false, unattended: false, tools: [] });
+  const interactiveBlock = await runPlanBlock({ ready: 'r2', mode: 'plan', isRoz: false, unattended: false, tools: [] });
   assert.equal(interactiveBlock?.block, true);
   assert.equal(interactiveBlock?.reason?.includes('exit_plan_mode'), true);
 });
@@ -2421,7 +2421,7 @@ test('Pi saved Bash permission rules match subcommand wildcards, exact commands,
   await writeFile(scopePath, JSON.stringify({
     ready: 'r-rules',
     mode: 'default',
-    isAssistant: false,
+    isRoz: false,
     tools: [],
     approvedRules: [...rules],
   }), 'utf8');
@@ -2469,7 +2469,7 @@ test('Pi saved Bash permission rules match subcommand wildcards, exact commands,
   assert.equal(promptCount, 2);
 });
 
-test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unwraps legacy context, and isolates history/branch/cost/auto-MCP', async (t) => {
+test('Pi Roz keeps userPrompt clean, uses persistent reportToken, unwraps legacy context, and isolates history/branch/cost/auto-MCP', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'pi-assistant-parity-'));
   const prevDb = process.env.DATABASE_PATH;
   const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -2478,7 +2478,7 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
   closeConnection();
   await initializeDatabase();
   t.after(async () => {
-    registerAssistantProviderHooks(null);
+    registerRozProviderHooks(null);
     closeConnection();
     if (prevDb === undefined) delete process.env.DATABASE_PATH;
     else process.env.DATABASE_PATH = prevDb;
@@ -2487,27 +2487,27 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
     await rm(root, { recursive: true, force: true });
   });
 
-  // 1. bindPiAssistantTurn: clean userPrompt, context in systemPrompt, persistent reportToken for background report script.
+  // 1. bindPiRozTurn: clean userPrompt, context in systemPrompt, persistent reportToken for background report script.
   const db = getConnection();
   const user = userDb.createUser('pi-pa-owner', 'hash');
   const ownerId = Number(user.id);
   const workspaceDir = path.join(root, 'assistant-workspaces', 'owner');
   await mkdir(workspaceDir, { recursive: true });
   const appSessionId = sessionsDb.createSession('pi-pa-session-1', 'pi', workspaceDir, 'Task session');
-  personalAgentDb.ensureWorkspace(ownerId, workspaceDir);
+  rozDb.ensureWorkspace(ownerId, workspaceDir);
   const taskId = 'task-pi-1';
   const now = Date.now();
   db.prepare(
     `INSERT INTO agent_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
      VALUES (?, ?, 'T', 'Req', 'Crit', 0, 'pi-default', 1, 'running', '', ?, ?, 'pi', 'auto', '')`,
   ).run(taskId, ownerId, now, workspaceDir);
-  const agentSessionId = 'agent-sess-pi-1';
+  const rozSessionId = 'agent-sess-pi-1';
   const reportToken = 'a'.repeat(64);
   const turnCapability = 'b'.repeat(64);
   db.prepare(
     `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
      VALUES (?, ?, ?, 1, 1, 'pi', 'pi-default', 'auto', '', ?, ?, ?, ?)`,
-  ).run(agentSessionId, ownerId, taskId, workspaceDir, workspaceDir, appSessionId, reportToken);
+  ).run(rozSessionId, ownerId, taskId, workspaceDir, workspaceDir, appSessionId, reportToken);
   const submissionId = 'sub-pi-pa-1';
   sessionControlDb.insert({
     submissionId,
@@ -2527,7 +2527,7 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
   ).run(
     ownerId,
     taskId,
-    agentSessionId,
+    rozSessionId,
     appSessionId,
     submissionId,
     JSON.stringify({ instructions: 'Be helpful', request: 'Check status', task: { id: taskId } }),
@@ -2535,8 +2535,8 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
   );
 
   const capturedReportArgs: Array<{ session: string; token: string }> = [];
-  registerPersonalAgentRuntime();
-  registerAssistantProviderHooks({
+  registerRozRuntime();
+  registerRozProviderHooks({
     handleMcp: async (token, req) => {
       if (token !== turnCapability) return { status: 401 };
       if (req.method === 'tools/list') {
@@ -2560,9 +2560,9 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
   }, { merge: true });
 
   const binding = await dispatchIdentity.run(submissionId, () =>
-    bindPiAssistantTurn(workspaceDir, appSessionId, 'ignored'),
+    bindPiRozTurn(workspaceDir, appSessionId, 'ignored'),
   );
-  assert.equal(binding.isAssistant, true);
+  assert.equal(binding.isRoz, true);
   assert.equal(binding.request, 'Check status');
   assert.equal(binding.userPrompt, 'Check status');
   assert.equal(binding.token, turnCapability);
@@ -2584,7 +2584,7 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
       },
     },
   ];
-  const assistantMessages = projectPiBranchToMessages(appSessionId, wrappedBranch, { isAssistant: true });
+  const assistantMessages = projectPiBranchToMessages(appSessionId, wrappedBranch, { isRoz: true });
   assert.equal(assistantMessages[0]?.content, 'Hello assistant');
   const legacyImageOnlyMessages = projectPiBranchToMessages(appSessionId, [
     {
@@ -2600,22 +2600,22 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
         ],
       },
     },
-  ], { isAssistant: true });
+  ], { isRoz: true });
   assert.equal(legacyImageOnlyMessages[0]?.content, '');
   assert.equal(Array.isArray(legacyImageOnlyMessages[0]?.images) ? legacyImageOnlyMessages[0].images.length : 0, 1);
   assert.deepEqual(formatPiEffortArgs('default', 'medium'), ['--thinking', 'medium']);
   assert.deepEqual(formatPiEffortArgs('default', null), []);
-  const normalMessages = projectPiBranchToMessages('normal-sess', wrappedBranch, { isAssistant: false });
+  const normalMessages = projectPiBranchToMessages('normal-sess', wrappedBranch, { isRoz: false });
   assert.match(String(normalMessages[0]?.content), /^CloudCLI run context \(data\):/);
 
   // 3. piHistoryExists / isProviderNativeHistoryAvailable and isolated branch target dir.
   const nativeId = '9b52044f-994e-446b-ad12-b1f31165ea99';
-  const assistantDir = await resolvePiBranchTargetDir(workspaceDir, 'fallback', {
-    isAssistant: true,
+  const rozDir = await resolvePiBranchTargetDir(workspaceDir, 'fallback', {
+    isRoz: true,
     appSessionId,
   });
-  assert.notEqual(assistantDir, getPiNativeSessionDir(workspaceDir));
-  const jsonlPath = path.join(assistantDir, `2026-12-10T00-00-00-000Z_${nativeId}.jsonl`);
+  assert.notEqual(rozDir, getPiNativeSessionDir(workspaceDir));
+  const jsonlPath = path.join(rozDir, `2026-12-10T00-00-00-000Z_${nativeId}.jsonl`);
   await writeFile(jsonlPath, JSON.stringify({ type: 'session', id: nativeId, cwd: workspaceDir }) + '\n', 'utf8');
   assert.equal(piHistoryExists(nativeId), true);
   assert.equal(isProviderNativeHistoryAvailable('pi', nativeId), true);
@@ -2662,8 +2662,8 @@ test('Pi Personal Agent keeps userPrompt clean, uses persistent reportToken, unw
   await writeFile(scopePath, JSON.stringify({
     ready: 'r-auto',
     mode: 'auto',
-    isAssistant: true,
-    tools: ['mcp__cloudcli_assistant__deliver_result'],
+    isRoz: true,
+    tools: ['mcp__cloudcli_roz__deliver_result'],
     approvedRules: [],
   }), 'utf8');
   const prevTurnFile = process.env.CLOUDCLI_PI_TURN_FILE;

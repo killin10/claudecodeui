@@ -346,7 +346,7 @@ export class AcpRuntime implements IProviderRuntime {
     if (startGate.cancelled) return undefined;
     const approvals = new AcpPermissions(this.provider, sessionId, writer, {
       unattended,
-      trustedAssistantTools: binding?.trustedTools,
+      trustedRozTools: binding?.trustedTools,
     });
     const { executable, args } = this.launch(permissionMode, Boolean(binding));
     const turn: ActiveTurn = {

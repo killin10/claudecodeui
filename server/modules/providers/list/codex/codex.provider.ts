@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 
 import { AbstractProvider } from '@/modules/providers/shared/base/abstract.provider.js';
-import { relocateCodexAssistantThread } from '@/modules/providers/list/codex/codex-assistant.provider.js';
+import { relocateCodexRozThread } from '@/modules/providers/list/codex/codex-roz.provider.js';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
 import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import { CodexForkProvider } from '@/modules/providers/list/codex/codex-fork.provider.js';
@@ -35,9 +35,9 @@ export class CodexProvider extends AbstractProvider {
   readonly usage = {
     getSessionTokenUsage: getCodexSessionTokenUsage,
   };
-  readonly assistant = {
+  readonly roz = {
     relocateThread: ({ thread, directory }: { thread: string; directory: string }) =>
-      relocateCodexAssistantThread(thread, directory),
+      relocateCodexRozThread(thread, directory),
   };
   readonly externalCliLiveness = {
     label: 'Codex',

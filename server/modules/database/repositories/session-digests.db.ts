@@ -79,7 +79,7 @@ function taskProjection(id: string) {
       last_activity_at=excluded.last_activity_at,updated_at=${timestamp};`;
 }
 
-/** Install after Personal Agent migrations. Triggers run inside the original task/report transaction. */
+/** Install after Roz migrations. Triggers run inside the original task/report transaction. */
 export function initializeSessionDigests(db: Database) {
   db.transaction(() => {
     const installed = db.prepare("SELECT 1 FROM sqlite_master WHERE name='digest_agent_output_files_UPDATE'").get();
@@ -168,10 +168,10 @@ type Activity = {
   last_activity_at: string;
 };
 
-/** Unified owner-scoped activity search for Personal Agent. Recheck mutable session visibility at read time. */
+/** Unified owner-scoped activity search for Roz. Recheck mutable session visibility at read time. */
 export const sessionDigestsDb = {
   search(owner: number, input: Search) {
-    const visible = ownerVisibilityFilter(owner, { alias: 's', excludeAssistantSessions: true });
+    const visible = ownerVisibilityFilter(owner, { alias: 's', excludeRozSessions: true });
     const where = [
       'a.owner=?',
       `(a.kind='task' OR EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=a.session_id AND s.isArchived=0 ${visible.clause}))`,

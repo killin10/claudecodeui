@@ -3,7 +3,7 @@ import type { Database } from 'better-sqlite3';
 import { ensureTrigger, getConnection } from '@/modules/database/connection.js';
 
 const DEFAULT_RECEIPT_TTL_DAYS = 30;
-const AGENT_COMMAND_SCOPE = 'agent.command';
+const ROZ_COMMAND_SCOPE = 'agent.command';
 
 const IDEMPOTENCY_RECEIPTS_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS idempotency_receipts (
@@ -83,7 +83,7 @@ export function initializeIdempotencyReceiptsSchema(db: Database): void {
     if (tableExists(db, 'agent_commands')) {
       db.exec(`
         INSERT INTO idempotency_receipts (user_id, scope, token, fingerprint, response, session_id, created_at)
-        SELECT owner, '${AGENT_COMMAND_SCOPE}', id, fingerprint, result, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        SELECT owner, '${ROZ_COMMAND_SCOPE}', id, fingerprint, result, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         FROM agent_commands
         ORDER BY rowid ASC
         ON CONFLICT(user_id, scope, token) DO NOTHING;
@@ -97,8 +97,8 @@ export function initializeIdempotencyReceiptsSchema(db: Database): void {
 
 /**
  * Unified idempotency receipt repository shared across Session Control, Schedules,
- * and Personal Agent commands with explicit `session_id` tracking and TTL + count pruning.
- * Consumed by `session-control.db.ts`, `personal-agent-workspace.db.ts`, and tests.
+ * and Roz commands with explicit `session_id` tracking and TTL + count pruning.
+ * Consumed by `session-control.db.ts`, `roz-workspace.db.ts`, and tests.
  */
 export const idempotencyReceiptsDb = {
   /** Reads a stored receipt by `(userId, scope, token)`. */
@@ -137,7 +137,7 @@ export const idempotencyReceiptsDb = {
     const db = getConnection();
     const limit = Math.max(0, Math.floor(keep));
     const cutoffIso = maxAgeDays > 0 ? new Date(nowMs - maxAgeDays * 24 * 60 * 60 * 1000).toISOString() : null;
-    const eligible = `scope <> '${AGENT_COMMAND_SCOPE}' AND NOT (scope = 'create' AND token LIKE 'assistant.%')`;
+    const eligible = `scope <> '${ROZ_COMMAND_SCOPE}' AND NOT (scope = 'create' AND token LIKE 'assistant.%')`;
     return db.transaction(() => {
       let deleted = 0;
       if (cutoffIso) {
@@ -162,10 +162,10 @@ export const idempotencyReceiptsDb = {
   },
 
   /**
-   * Prunes Personal Agent command receipts (`scope = 'agent.command'`) older than `maxAgeDays`
+   * Prunes Roz command receipts (`scope = 'agent.command'`) older than `maxAgeDays`
    * and retains at most the newest `keepPerOwner` entries per user.
    */
-  pruneAgentCommands(keepPerOwner = 1000, maxAgeDays = DEFAULT_RECEIPT_TTL_DAYS, nowMs = Date.now()): number {
+  pruneRozCommands(keepPerOwner = 1000, maxAgeDays = DEFAULT_RECEIPT_TTL_DAYS, nowMs = Date.now()): number {
     const db = getConnection();
     const limit = Math.max(0, Math.floor(keepPerOwner));
     const cutoffIso = maxAgeDays > 0 ? new Date(nowMs - maxAgeDays * 24 * 60 * 60 * 1000).toISOString() : null;
@@ -174,11 +174,11 @@ export const idempotencyReceiptsDb = {
       if (cutoffIso) {
         deleted += db
           .prepare(`DELETE FROM idempotency_receipts WHERE scope = ? AND created_at < ?`)
-          .run(AGENT_COMMAND_SCOPE, cutoffIso).changes;
+          .run(ROZ_COMMAND_SCOPE, cutoffIso).changes;
       }
       const owners = db
         .prepare('SELECT DISTINCT user_id FROM idempotency_receipts WHERE scope = ?')
-        .all(AGENT_COMMAND_SCOPE) as Array<{ user_id: number }>;
+        .all(ROZ_COMMAND_SCOPE) as Array<{ user_id: number }>;
       const pruneOwner = db.prepare(
         `DELETE FROM idempotency_receipts
          WHERE scope = ? AND user_id = ?
@@ -190,7 +190,7 @@ export const idempotencyReceiptsDb = {
            )`,
       );
       for (const { user_id: owner } of owners) {
-        deleted += pruneOwner.run(AGENT_COMMAND_SCOPE, owner, AGENT_COMMAND_SCOPE, owner, limit).changes;
+        deleted += pruneOwner.run(ROZ_COMMAND_SCOPE, owner, ROZ_COMMAND_SCOPE, owner, limit).changes;
       }
       return deleted;
     })();

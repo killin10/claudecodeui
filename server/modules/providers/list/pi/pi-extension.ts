@@ -4,7 +4,7 @@ import { readFileSync, unlinkSync } from 'node:fs';
 type TurnBinding = {
   ready: string;
   mode: string;
-  isAssistant?: boolean;
+  isRoz?: boolean;
   unattended?: boolean;
   tools: string[];
   approvedRules?: string[];
@@ -179,14 +179,14 @@ export default function cloudCliExtension(pi: ExtensionHost) {
   let currentMode = binding.mode;
 
   if (binding.endpoint) {
-    pi.registerMcpServer('cloudcli_assistant', {
+    pi.registerMcpServer('cloudcli_roz', {
       url: binding.endpoint,
       exposure: 'direct',
       headers: { Authorization: `Bearer ${binding.token}` },
     });
   }
 
-  if (!binding.isAssistant) {
+  if (!binding.isRoz) {
     pi.registerTool({
       name: 'exit_plan_mode',
       label: 'Exit Plan Mode',
@@ -284,7 +284,7 @@ export default function cloudCliExtension(pi: ExtensionHost) {
       const expected = [...binding.tools].sort().join(',');
       const deadline = Date.now() + 10_000;
       do {
-        const active = pi.getActiveTools().filter((name) => name.startsWith('mcp__cloudcli_assistant__')).sort();
+        const active = pi.getActiveTools().filter((name) => name.startsWith('mcp__cloudcli_roz__')).sort();
         if (active.join(',') === expected) {
           ctx.ui.notify(binding.ready + ':tools', 'info');
           return;
@@ -296,7 +296,7 @@ export default function cloudCliExtension(pi: ExtensionHost) {
   pi.on('tool_call', async (event, ctx) => {
     if (binding.tools.includes(event.toolName) || readOnly.has(event.toolName)) return;
     if (currentMode === 'plan') {
-      const reason = binding.isAssistant || binding.unattended
+      const reason = binding.isRoz || binding.unattended
         ? 'Plan mode is read-only. Present your plan in your response without modifying files or running shell commands.'
         : 'Plan mode is read-only. Call exit_plan_mode with your plan for user approval before modifying files or running shell commands.';
       return {

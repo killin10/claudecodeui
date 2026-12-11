@@ -54,7 +54,7 @@ export class PiTurn {
   sessionFile?: string;
   installed = false;
   toolsReady = false;
-  isAssistant = false;
+  isRoz = false;
   projectPath = '';
   contextWindow = 0;
   error?: string;
@@ -104,7 +104,7 @@ export class PiTurn {
   /** Whether this turn has a live RPC connection capable of accepting steering input. */
   get canSteer(): boolean {
     return Boolean(
-      !this.isAssistant
+      !this.isRoz
       && this.rpc
       && !this.rpc.signal.aborted
       && !this.cancelled.signal.aborted

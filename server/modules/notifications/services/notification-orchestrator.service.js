@@ -152,14 +152,14 @@ function resolveSessionName(event) {
   return normalizeSessionName(sessionsDb.getSessionName(event.sessionId, event.provider));
 }
 
-// Personal Agent registers at startup so generic notifications need not load the agent runtime.
+// Roz registers at startup so generic notifications need not load the agent runtime.
 /** @type {((owner: number, session: string, provider: string) => string | null) | undefined} */
-let assistantTitleResolver;
-/** Used by personal-agent to substitute an owner's current identity for generated main-session titles.
- * @param {NonNullable<typeof assistantTitleResolver>} resolve
+let rozTitleResolver;
+/** Used by roz to substitute an owner's current identity for generated main-session titles.
+ * @param {NonNullable<typeof rozTitleResolver>} resolve
  */
-export function registerAssistantNotificationTitleResolver(resolve) {
-  assistantTitleResolver = resolve;
+export function registerRozNotificationTitleResolver(resolve) {
+  rozTitleResolver = resolve;
 }
 
 /** @param {number} [owner] Authenticated recipient, when resolving a live notification. */
@@ -176,10 +176,10 @@ function buildNotificationPayload(event, owner) {
     'push.enabled': 'Push notifications are now enabled!'
   };
   const providerLabel = PROVIDER_LABELS[normalizedEvent.provider] || 'Assistant';
-  const assistantTitle = owner && normalizedEvent.sessionId
-    ? assistantTitleResolver?.(owner, normalizedEvent.sessionId, normalizedEvent.provider)
+  const rozTitle = owner && normalizedEvent.sessionId
+    ? rozTitleResolver?.(owner, normalizedEvent.sessionId, normalizedEvent.provider)
     : null;
-  const sessionName = assistantTitle ?? resolveSessionName(normalizedEvent);
+  const sessionName = rozTitle ?? resolveSessionName(normalizedEvent);
   const message = CODE_MAP[normalizedEvent.code] || 'You have a new notification';
 
   return {

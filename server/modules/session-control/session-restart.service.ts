@@ -1,4 +1,4 @@
-import { assistantSession, getConnection, sessionsDb, sessionControlDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
+import { rozSession, getConnection, sessionsDb, sessionControlDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
@@ -17,15 +17,15 @@ function resumeMessageForUser(userId: number | null): string {
   return RESUME_MESSAGE_ZH;
 }
 
-type AssistantRestartResumer = (sessionId: string, instruction: string) => void;
-let assistantRestartResumer: AssistantRestartResumer | null = null;
+type RozRestartResumer = (sessionId: string, instruction: string) => void;
+let rozRestartResumer: RozRestartResumer | null = null;
 
 /**
- * Registers the personal-agent restart handler from the composition root
- * (`server/index.ts`) so Session Control never imports Personal Agent.
+ * Registers the roz restart handler from the composition root
+ * (`server/index.ts`) so Session Control never imports Roz.
  */
-export function registerAssistantRestartResumer(handler: AssistantRestartResumer | null): void {
-  assistantRestartResumer = handler;
+export function registerRozRestartResumer(handler: RozRestartResumer | null): void {
+  rozRestartResumer = handler;
 }
 
 /** Server startup calls this before opening execution admission and starting dispatchers. */
@@ -43,15 +43,15 @@ export async function resumeSessionsAfterRestart(): Promise<void> {
         sessionsDb.setResumeAfterRestart(session.session_id, false);
         continue;
       }
-      const isAssistant = assistantSession(session.session_id);
+      const isRoz = rozSession(session.session_id);
       getConnection().transaction(() => {
         const current = sessionsDb.getSessionById(session.session_id);
         if (!current?.resume_after_restart) return;
-        if (!current.isArchived && isAssistant) {
-          if (!assistantRestartResumer) {
-            throw new Error('Assistant restart resumer is not registered');
+        if (!current.isArchived && isRoz) {
+          if (!rozRestartResumer) {
+            throw new Error('Roz restart resumer is not registered');
           }
-          assistantRestartResumer(current.session_id, resumeMessageForUser(current.user_id));
+          rozRestartResumer(current.session_id, resumeMessageForUser(current.user_id));
         } else if (!current.isArchived && !sessionControlDb.hasReadyFollowup(current.session_id)) {
           if (current.user_id === null || !userDb.getUserById(current.user_id)) {
             throw new Error('Session has no active owner');

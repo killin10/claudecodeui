@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 
-import { assistantSession, sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
+import { rozSession, sessionExtensionsDb, sessionMessagesDb, sessionsDb } from '@/modules/database/index.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
@@ -114,7 +114,7 @@ export const antigravityTerminalOpen = (sessionId: string) => terminals.has(sess
 export async function prepareAntigravityTerminal(sessionId: string, cwd: string, owner: unknown, executable: string) {
   const row = sessionsDb.getSessionById(sessionId);
   if (!row?.user_id || row.user_id !== Number(owner) || row.provider !== 'antigravity' || !row.project_path ||
-      path.resolve(row.project_path) !== path.resolve(cwd) || assistantSession(sessionId)) {
+      path.resolve(row.project_path) !== path.resolve(cwd) || rozSession(sessionId)) {
     throw new Error('An existing Antigravity chat owned by this account is required.');
   }
   if (terminals.has(sessionId) || recovering.has(sessionId)) throw new Error('Antigravity terminal handoff is already in progress.');

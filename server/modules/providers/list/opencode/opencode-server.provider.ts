@@ -179,7 +179,7 @@ process.once('exit', () => {
 /**
  * Keeps native OpenCode automations dispatchable after the last foreground host exits
  * by holding a lease on the pooled shared OpenCode host.
- * Used by `assistant-directory.service.ts` for Personal Agent's background worker.
+ * Used by `roz-directory.service.ts` for Roz's background worker.
  */
 export function maintainOpenCodeBackgroundHost(needed: boolean, shutdown = false): void {
   const now = Date.now();

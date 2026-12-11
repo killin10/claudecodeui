@@ -9,7 +9,7 @@ const terminalSubmissionListeners = new Set<(submissionId: string) => void>();
 /**
  * Subscribes to terminal submission transitions (`succeeded`, `failed`, `cancelled`)
  * so background workers wake immediately instead of waiting on a poll interval.
- * Returns an unsubscribe callback. Consumed by Personal Agent (`agent-worker.ts`) via `@/modules/session-control/index.js`.
+ * Returns an unsubscribe callback. Consumed by Roz (`roz-worker.ts`) via `@/modules/session-control/index.js`.
  */
 export function subscribeSubmissionTerminal(listener: (submissionId: string) => void): () => void {
   terminalSubmissionListeners.add(listener);
