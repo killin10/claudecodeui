@@ -1265,6 +1265,28 @@ describe('personal-agent UI', () => {
     expect(personalAgentApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ paused: true }));
   });
 
+  it('preselects digest execution without enabling ordinary session summaries', async () => {
+    personalAgentApi.settings.mockResolvedValue(Response.json({ provider: 'pi', model: '', effort: '', permissionMode: 'default' }));
+    personalAgentApi.models.mockImplementation(async () => Response.json({
+      DEFAULT: 'fixture/light',
+      OPTIONS: [{ value: 'fixture/light', label: 'Light model', effort: { values: [{ value: 'medium' }] } }],
+    }));
+    personalAgentApi.saveSettings.mockImplementation(async payload => Response.json(payload));
+    const view = renderSettings('?section=digest');
+    const toggle = await view.findByRole('switch', { name: 'digestEnable' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect((view.getByLabelText('executor') as HTMLSelectElement).value).toBe('pi');
+    await view.findByRole('option', { name: 'Light model' });
+    fireEvent.change(view.getByLabelText('model'), { target: { value: 'fixture/light' } });
+    fireEvent.change(view.getByLabelText('effort'), { target: { value: 'medium' } });
+    fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
+    await view.findByText('common:messages.savedSuccessfully');
+    expect(personalAgentApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+      digest: expect.objectContaining({ enabled: false, provider: 'pi', model: 'fixture/light', effort: 'medium' }),
+    }));
+    expect((view.getByRole('button', { name: 'digestScan' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('does not scan an unsaved digest configuration and retries against the saved settings', async () => {
     const initial = { provider: 'pi', model: 'fixture', effort: 'low', permissionMode: 'default',
       instructions: '', memory: '', profile: '' };

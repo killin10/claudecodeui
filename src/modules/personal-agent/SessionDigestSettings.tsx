@@ -85,15 +85,13 @@ export function SessionDigestSettings({
       <SettingsSection title={t('autoIndex')}>
         <SettingsCard divided>
           {([['enabled', 'digestEnable'], ['includeTaskSessions', 'digestTasks']] as const).map(([key, label]) => (
-            <SettingsRow key={key} label={t(label)}>
+            <SettingsRow key={key} label={t(label)} description={t(`${label}Hint`)}>
               <SettingsToggle ariaLabel={t(label)} checked={value[key]} onChange={enabled => change({ ...value, [key]: enabled })} />
             </SettingsRow>
           ))}
-          {value.enabled && (
-            <ExecutionSelect compact={false} draftProviders={DIGEST_PROVIDERS}
-              value={{ ...value, permissionMode: 'default' }}
-              change={({ provider, model, effort }) => change({ ...value, provider, model, effort })} />
-          )}
+          <ExecutionSelect compact={false} draftProviders={DIGEST_PROVIDERS}
+            value={{ ...value, permissionMode: 'default' }}
+            change={({ provider, model, effort }) => change({ ...value, provider, model, effort })} />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t('indexStatus')}>
