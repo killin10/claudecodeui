@@ -20,6 +20,8 @@ export type {
   QueuedSessionMessageRecord,
   SessionDraftRecord,
 } from '@/modules/database/repositories/session-drafts.db.js';
+export { digestQueueDb } from './repositories/digest-queue.db.js';
+export { sessionDigestsDb } from './repositories/session-digests.db.js';
 export { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 // sessionExtensionsDb: used by Providers and Database repositories for unified session context windows, ACP session USD cost, OpenCode previous_agent, and Antigravity terminal checkpoints.
 export { sessionExtensionsDb } from '@/modules/database/repositories/session-extensions.db.js';

@@ -4,6 +4,7 @@ import { INIT_SCHEMA_SQL } from "@/modules/database/schema.js";
 
 import { initializeIdempotencyReceiptsSchema } from './repositories/idempotency-receipts.db.js';
 import { initializePersonalAgent } from './repositories/personal-agent.db.js';
+import { initializeSessionDigests } from './repositories/session-digests.db.js';
 import { initializeSchedulesSchema } from './repositories/schedules.db.js';
 import { initializeSessionControlSchema } from './repositories/session-control.db.js';
 import { initializeSessionExtensionsSchema } from './repositories/session-extensions.db.js';
@@ -22,6 +23,7 @@ export const initializeDatabase = async () => {
         initializeSessionControlSchema(db);
         initializeSchedulesSchema(db);
         initializePersonalAgent(db);
+        initializeSessionDigests(db);
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         console.log('Database initialization failed', { error: message });
