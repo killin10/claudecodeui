@@ -50,23 +50,22 @@ async function sendClaimedQueuedMessage(
     return;
   }
 
-  const result = await runDetachedChatTurn(
-    {
-      sessionId: candidate.sessionId,
-      userId: candidate.userId,
-      content: message.content,
-      options: { ...message.options, attachments: message.attachments },
-    },
-    { runtime },
-  );
+  const { sessionId, userId } = candidate;
+  const options = { ...message.options, attachments: message.attachments };
+  const result = await runDetachedChatTurn({ sessionId, userId, content: message.content, options }, { runtime })
+    .catch((error: unknown) => ({ started: false, reason: undefined, error: error instanceof Error ? error.message : String(error) }));
 
-  // The registry check and run reservation are separate operations. If a run
-  // wins that tiny race, put the turn back so the next poll tries again.
   if (!result.started && (result.reason === 'busy' || result.reason === 'restarting')) {
     sessionDraftsDb.restoreQueuedMessage(candidate);
     return;
   }
-  sessionDraftsDb.deleteEmptyDraft(candidate.userId, candidate.sessionId);
+  if (!result.started || result.error !== null) {
+    // Don't requeue a permanent failure or overwrite text queued/typed since
+    // the claim. Keep the original turn and error available after reconnect.
+    scheduledMessagesDb.recordQueuedFailure(userId, sessionId, message.content, options, result.error || 'Queued send failed.');
+    announceScheduledMessagesChanged(sessionId, userId);
+  }
+  sessionDraftsDb.deleteEmptyDraft(userId, sessionId);
 }
 
 /**

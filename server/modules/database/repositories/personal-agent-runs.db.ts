@@ -576,6 +576,13 @@ export const personalAgentRunsDb = {
     );
   },
 
+  /** The worker may attribute a session-wide usage snapshot only to its latest run. */
+  isLatestSessionRun(sessionId: string, runId: string): boolean {
+    const latest = getConnection().prepare('SELECT id FROM agent_runs WHERE session_id = ? ORDER BY seq DESC LIMIT 1')
+      .get(sessionId) as { id: string } | undefined;
+    return latest?.id === runId;
+  },
+
   recordRunUsage(runId: string, tokensUsed: number | null, costUsd: number | null) {
     if (tokensUsed == null && costUsd == null) return;
     getConnection()

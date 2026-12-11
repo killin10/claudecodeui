@@ -58,7 +58,7 @@ describe('assistant inspector locale coverage', () => {
     for (const key of ['observe', 'observing', 'quoteLeft', 'fullPage', 'resizeInspector', 'splitOn', 'splitOff', 'emptyProcess', 'activeTasksLabel']) {
       expect(assistant.get(key)?.trim()).toBeTruthy();
     }
-    for (const key of ['tabs.chatStream', 'status.chatConnected', 'status.reconnecting']) {
+    for (const key of ['tabs.chat', 'status.chatConnected', 'status.reconnecting']) {
       expect(i18n.getResource(locale, 'common', key)).toBeTruthy();
     }
   });

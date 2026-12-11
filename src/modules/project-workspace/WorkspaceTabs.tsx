@@ -110,8 +110,7 @@ export default function WorkspaceTabs({
     >
       {tabs.map((tab, index) => {
         const isActive = tab.id === activeTab;
-        const displayLabel = tab.kind === 'plugin' ? tab.label : compact && tab.id === 'chat'
-          ? t('tabs.chatStream') : compact && tab.id === 'git' ? 'Git' : t(tab.labelKey);
+        const displayLabel = tab.kind === 'plugin' ? tab.label : compact && tab.id === 'git' ? 'Git' : t(tab.labelKey);
 
         return (
           <Fragment key={`${tab.id}-${index}`}>

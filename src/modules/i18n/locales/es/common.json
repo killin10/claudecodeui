@@ -18,7 +18,6 @@
     "browse": "Explorar"
   },
   "tabs": {
-    "chatStream": "Flujo de chat",
     "chat": "Chat",
     "shell": "Shell",
     "files": "Archivos",

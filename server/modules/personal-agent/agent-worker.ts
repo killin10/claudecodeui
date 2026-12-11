@@ -151,9 +151,11 @@ async function processRun(run: AgentRun) {
   }
   watchedSubmissions.delete(run.submission);
   if (!(await quiescent(run, stop))) return;
-  const usage = run.session
-    ? extractRunUsage(await providerTokenUsageService.getSessionTokenUsage(run.session).catch(() => null))
-    : undefined;
+  const snapshot = run.session && await providerTokenUsageService.getSessionTokenUsage(run.session).catch(() => null);
+  // Recheck AFTER the async lookup: another turn may already own the session
+  // snapshot. In that case leave the earlier run's observed token_budget alone.
+  const usage = snapshot && personalAgentDb.isLatestSessionRun(run.session, run.id)
+    ? extractRunUsage(snapshot) : undefined;
   if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? assistantStrings(run.owner).reviewRun, usage);
   else if (stop) settle(run, 'cancelled', assistantStrings(run.owner).stopped, usage);
   else if (row.state === 'succeeded') {

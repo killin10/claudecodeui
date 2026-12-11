@@ -1,6 +1,9 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { sessionsDb } from '@/modules/database/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
+import { dispatchIdentity } from '@/shared/index.js';
 import type {
   LLMProvider,
   NormalizedMessage,
@@ -165,9 +168,11 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
 const settledListeners = new Set<(appSessionId: string) => void>();
 
 export function onRunSettled(listener: (appSessionId: string) => void): () => void {
-  settledListeners.add(listener);
+  // This is a service wakeup, not a continuation of either provider turn.
+  const bound = dispatchIdentity.exit(() => AsyncLocalStorage.bind(listener));
+  settledListeners.add(bound);
   return () => {
-    settledListeners.delete(listener);
+    settledListeners.delete(bound);
   };
 }
 

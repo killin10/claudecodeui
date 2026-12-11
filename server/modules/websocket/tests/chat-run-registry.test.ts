@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
-import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
+import { chatRunRegistry, onRunSettled } from '@/modules/websocket/services/chat-run-registry.service.js';
+import { dispatchIdentity } from '@/shared/index.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
 
 /**
@@ -44,6 +46,24 @@ async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promis
     await rm(tempDirectory, { recursive: true, force: true });
   }
 }
+
+test('settle notifications use the subscriber context but not a run’s submission identity', async () => {
+  await withIsolatedDatabase(async () => {
+    const context = new AsyncLocalStorage<string>();
+    const seen: unknown[] = [];
+    const unsubscribe = context.run('subscriber', () => dispatchIdentity.run('during-registration', () =>
+      onRunSettled(session => seen.push([session, context.getStore(), dispatchIdentity.getStore()]))));
+    try {
+      sessionsDb.createAppSession('subscribed', 'codex', '/workspace/demo');
+      const run = chatRunRegistry.startRun({ appSessionId: 'subscribed', provider: 'codex', providerSessionId: null, connection: null, userId: null });
+      dispatchIdentity.run('settling', () => run!.writer.sendComplete({ exitCode: 0 }));
+      await Promise.resolve();
+      assert.deepEqual(seen, [['subscribed', 'subscriber', undefined]]);
+    } finally {
+      unsubscribe();
+    }
+  });
+});
 
 test('live events are remapped to the app session id and sequenced', async () => {
   await withIsolatedDatabase(() => {

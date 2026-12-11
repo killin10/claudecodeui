@@ -236,7 +236,7 @@ test('resuming an Antigravity turn updates activity and announces session_upsert
       {
         runtime: {
           hasRuntime: () => true,
-          async run(_provider, _command, options) {
+          async run(provider, _command, options, writer) {
             const upserts = await waitForUpserts(1);
             sawMidTurnBroadcast = upserts.some(
               frame => String((frame.session as { lastActivity?: string })?.lastActivity ?? '') > '2026-07-18T09:00:00.000Z',
@@ -249,6 +249,7 @@ test('resuming an Antigravity turn updates activity and announces session_upsert
               role: 'assistant',
               content: 'done',
             }));
+            writer.send({ kind: 'complete', provider, sessionId: options.sessionId, exitCode: 0 });
           },
           abort: async () => false,
           stopBackgroundTask: async () => false,

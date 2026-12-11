@@ -47,7 +47,7 @@ function readOptions(raw: string): Record<string, unknown> {
  * timer with no request to answer. Never throws: the dispatcher calls it right
  * after claiming messages it still has to send.
  */
-export function announceScheduledMessagesChanged(sessionId: string): void {
+export function announceScheduledMessagesChanged(sessionId: string, owner?: number): void {
   const frame = JSON.stringify({
     kind: 'scheduled_messages_changed',
     sessionId,
@@ -55,7 +55,7 @@ export function announceScheduledMessagesChanged(sessionId: string): void {
   });
 
   connectedClients.forEach((client) => {
-    if (client.readyState !== WS_OPEN_STATE) {
+    if (client.readyState !== WS_OPEN_STATE || (owner !== undefined && String(client.userId) !== String(owner))) {
       return;
     }
     try {

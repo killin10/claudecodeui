@@ -95,10 +95,8 @@ export function visibleCountToReveal(total: number, index: number, current: numb
   return needed <= current ? current : needed + SESSION_MESSAGES_PAGE_SIZE;
 }
 
-type UseChatSessionStateArgs = {
-  isActive: boolean;
+type WorkspaceSessionArgs = {
   selectedProject: Project | null;
-  selectedSession: ProjectSession | null;
   ws: WebSocket | null;
   sendMessage: (message: unknown) => void;
   externalMessageUpdate?: number;
@@ -110,8 +108,14 @@ type UseChatSessionStateArgs = {
   statusCheckSentAtRef: MutableRefObject<Map<string, number>>;
   /** Highest live seq observed per session; sent as `lastSeq` on subscribe. */
   lastSeqRef: MutableRefObject<Map<string, number>>;
-  sessionStore: SessionStore;
 };
+
+type UseChatSessionStateArgs = {
+  isActive: boolean;
+  selectedSession: ProjectSession | null;
+  sessionStore: SessionStore;
+} & (({ observer?: false } & WorkspaceSessionArgs) |
+  ({ observer: true } & Partial<Record<keyof WorkspaceSessionArgs, never>>));
 
 type ScrollRestoreState = {
   height: number;
@@ -196,6 +200,7 @@ function chatMessageToNormalized(
 /* ------------------------------------------------------------------ */
 
 export function useChatSessionState({
+  observer,
   isActive,
   selectedProject,
   selectedSession,
@@ -211,6 +216,8 @@ export function useChatSessionState({
   sessionStore,
 }: UseChatSessionStateArgs) {
   const { t } = useTranslation('chat');
+  // An independent observer owns a native session but never selects a workspace project.
+  const canViewHistory = observer || Boolean(selectedProject);
   // A brand-new native session may already have a host transcript. Prepending older pages
   // must not follow the bottom; only a changed tail participates in auto-scroll.
   const hostTailId = useContext(ChatHostExtensionContext)?.timelineEvents?.at(-1)?.hostEvent?.id;
@@ -290,7 +297,7 @@ export function useChatSessionState({
      * - No dependence on route/tab/session-object identity changes.
      * - No coupling to unrelated external update signals.
      */
-    resetStreamingState();
+    resetStreamingState?.();
     setCurrentSessionId(null);
     setPendingUserMessage(null);
     messagesOffsetRef.current = 0;
@@ -345,6 +352,16 @@ export function useChatSessionState({
   const activeSessionIdRef = useRef(activeSessionId);
   isActiveRef.current = isActive;
   activeSessionIdRef.current = activeSessionId;
+
+  useEffect(() => {
+    isActiveRef.current = isActive;
+    return () => { isActiveRef.current = false; };
+  }, [isActive]);
+
+  useEffect(() => () => {
+    if (loadAllOverlayTimerRef.current) clearTimeout(loadAllOverlayTimerRef.current);
+    if (loadAllFinishedTimerRef.current) clearTimeout(loadAllFinishedTimerRef.current);
+  }, []);
 
   const latestRefreshExecutorRef = useRef<(sessionId: string) => Promise<boolean | void>>(
     async () => true,
@@ -421,7 +438,7 @@ export function useChatSessionState({
   }, [activeSessionId, pendingUserMessage, sessionStore]);
 
   const storeMessages = activeSessionId ? sessionStore.getMessages(activeSessionId) : NO_MESSAGES;
-  const sideQuestions = useSideQuestions(activeSessionId);
+  const sideQuestions = useSideQuestions(observer ? null : activeSessionId);
 
   const chatMessages = useMemo(() => {
     const all = normalizedToChatMessages(storeMessages);
@@ -496,7 +513,7 @@ export function useChatSessionState({
         return true;
       }
       if (allMessagesLoadedRef.current) return false;
-      if (!hasMoreMessages || !selectedSession || !selectedProject) return false;
+      if (!hasMoreMessages || !selectedSession || !canViewHistory) return false;
 
       isLoadingMoreRef.current = true;
       setIsLoadingMoreMessages(true);
@@ -553,7 +570,7 @@ export function useChatSessionState({
         setIsLoadingMoreMessages(false);
       }
     },
-    [chatMessages.length, visibleMessageCount, hasMoreMessages, isActive, isLoadingMoreMessages, selectedProject, selectedSession, sessionStore],
+    [chatMessages.length, visibleMessageCount, hasMoreMessages, isActive, isLoadingMoreMessages, canViewHistory, selectedSession, sessionStore],
   );
 
   const handleScroll = useCallback(async () => {
@@ -749,7 +766,7 @@ export function useChatSessionState({
   // after every load. Both are always current when the effect does run,
   // because React recreates the closure on each render.
   useEffect(() => {
-    if (!selectedSession || !selectedProject) {
+    if (!selectedSession || !canViewHistory) {
       // A freshly created session can be mid-run before the router has a
       // canonical selectedSession (the URL effect synthesizes one on the
       // next render). Keep the active view intact instead of wiping it — but
@@ -761,7 +778,7 @@ export function useChatSessionState({
         return;
       }
 
-      resetForSelection.current();
+      resetForSelection.current?.();
       setIsLoadingSessionMessages(false);
       setCurrentSessionId(null);
       messagesOffsetRef.current = 0;
@@ -778,7 +795,7 @@ export function useChatSessionState({
     }
 
     const selectedSessionId = selectedSession.id;
-    const sessionKey = `${selectedSessionId}:${selectedProject.projectId}`;
+    const sessionKey = `${selectedSessionId}:${selectedProject?.projectId ?? ''}`;
 
     const existingSlot = sessionStore.getSessionSlot(selectedSessionId);
     const isCurrentHydratedSession =
@@ -797,7 +814,7 @@ export function useChatSessionState({
 
     const sessionChanged = currentSessionId !== null && currentSessionId !== selectedSessionId;
     if (sessionChanged) {
-      resetForSelection.current();
+      resetForSelection.current?.();
     }
 
     // Reset pagination/scroll state
@@ -834,6 +851,7 @@ export function useChatSessionState({
     loadFirstPage,
     isActive,
     requestLatestMessages,
+    canViewHistory,
     selectedProject?.projectId,
     selectedSession?.id,
     sessionStore,
@@ -902,6 +920,7 @@ export function useChatSessionState({
 
   // Search navigation target
   useEffect(() => {
+    if (observer) return; // Quote jumps belong to the navigated workspace, not the drawer.
     const session = selectedSession as Record<string, unknown> | null;
     const targetSnippet = session?.__searchTargetSnippet;
     const targetTimestamp = session?.__searchTargetTimestamp;
@@ -921,7 +940,7 @@ export function useChatSessionState({
       searchScrollActiveRef.current = true;
       setSearchTarget(pendingQuoteJump);
     }
-  }, [selectedSession]);
+  }, [observer, selectedSession]);
 
   // Scroll to search target
   useEffect(() => {
@@ -1055,7 +1074,7 @@ export function useChatSessionState({
 
   // Initial token usage fetch for providers with file-backed usage data.
   useEffect(() => {
-    if (!selectedSession?.id) {
+    if (observer || !selectedSession?.id) {
       setTokenBudget(null);
       return;
     }
@@ -1076,7 +1095,7 @@ export function useChatSessionState({
     };
     void fetchInitialTokenUsage();
     return () => { cancelled = true; };
-  }, [selectedSession?.id]);
+  }, [observer, selectedSession?.id]);
 
   // Appending live rows must not evict the older rows the reader is viewing.
   const previousTailRef = useRef<{ sessionId: string | null; id: unknown }>({ sessionId: null, id: undefined });
@@ -1131,12 +1150,24 @@ export function useChatSessionState({
     return () => container.removeEventListener('scroll', handleScroll);
   }, [handleScroll]);
 
+  // Lazy rows and streaming markdown can grow without adding a row. An observer
+  // has no composer to drive follow; stay pinned only while the reader is at the tail.
+  useEffect(() => {
+    const content = scrollContainerRef.current?.querySelector('.chat-content-width');
+    if (!observer || !content || typeof ResizeObserver === 'undefined') return;
+    const resize = new ResizeObserver(() => {
+      if (!isUserScrolledUpRef.current && !isLoadingMoreRef.current && !pendingScrollRestoreRef.current) scrollToBottom();
+    });
+    resize.observe(content);
+    return () => resize.disconnect();
+  }, [observer, scrollToBottom]);
+
   // "Load all" overlay visibility is driven by scroll-to-top in handleScroll;
   // timers are cleared on session change via the reset effect above.
 
   const loadAllMessages = useCallback(async () => {
     if (!isActive) return;
-    if (!selectedSession || !selectedProject) return;
+    if (!selectedSession || !canViewHistory) return;
     if (isLoadingAllMessages) return;
     const requestSessionId = selectedSession.id;
     allMessagesLoadedRef.current = true;
@@ -1161,9 +1192,9 @@ export function useChatSessionState({
         ),
       });
 
-      if (currentSessionId !== requestSessionId) return;
+      if (!isActiveRef.current || activeSessionIdRef.current !== requestSessionId) return;
 
-      if (slot) {
+      if (slot && slot.status !== 'error') {
         if (scrollRestoreState) {
           pendingScrollRestoreRef.current = scrollRestoreState;
         }
@@ -1193,11 +1224,10 @@ export function useChatSessionState({
       isLoadingMoreRef.current = false;
       setIsLoadingAllMessages(false);
     }
-  }, [isActive, selectedSession, selectedProject, isLoadingAllMessages, currentSessionId, sessionStore]);
+  }, [isActive, selectedSession, canViewHistory, isLoadingAllMessages, sessionStore]);
 
   /**
-   * Fetches the whole transcript into the store and returns it, without
-   * touching the render window.
+   * Reads a complete export snapshot without changing the viewport or its page cursor.
    *
    * Export needs every message; the screen does not. Keeping those separate is
    * why exporting a long conversation no longer silently produces a file
@@ -1209,21 +1239,20 @@ export function useChatSessionState({
       return [];
     }
 
-    await sessionStore.fetchFromServer(sessionId, {
-      limit: null,
-      offset: 0,
-      canRequest: () => activeSessionIdRef.current === sessionId,
-    });
+    const snapshot = await sessionStore.readFullTranscript(sessionId);
+    if (!isActiveRef.current || activeSessionIdRef.current !== sessionId) {
+      throw new Error('Full transcript unavailable');
+    }
 
     // The whole transcript is loaded (`limit: null`), so there is no older
     // page left to protect a pair against: `hasOlder` is false here even
     // though the live view may still have more pages pending.
     return mergeSideQuestions(
-      normalizedToChatMessages(sessionStore.getMessages(sessionId)),
-      sideQuestionStore.forSession(sessionId),
+      normalizedToChatMessages(snapshot),
+      observer ? [] : sideQuestionStore.forSession(sessionId),
       { hasOlder: false, failedText: t('sideQuestion.failed') },
     );
-  }, [sessionStore, t]);
+  }, [observer, sessionStore, t]);
 
   const loadEarlierMessages = useCallback(() => {
     const container = scrollContainerRef.current;

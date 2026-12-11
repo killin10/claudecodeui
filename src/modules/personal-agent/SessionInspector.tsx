@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, Eye, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
+import { usePaletteOps } from '@/modules/command-palette';
 import { ObservedTranscript } from '@/modules/chat';
 import { TaskStatus } from '@/modules/personal-agent/TaskStatus';
 import { TaskProviderIcon, TaskStopButton } from '@/modules/personal-agent/TaskSessionControls';
@@ -27,6 +28,15 @@ export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote
 }) {
   const { t } = useTranslation('assistant');
   const { context, error, refresh } = useTaskSession(sessionId);
+  const { openFileInEditor } = usePaletteOps();
+  const cwd = context?.cwd;
+  // Absolute paths bypass the main project's basename resolver. WorkspaceMain
+  // closes the inspector only after the editor's unsaved-changes guard accepts.
+  const openFile = useCallback((path: string, line?: number | null) => {
+    if (!cwd) return;
+    const absolute = /^(?:[/\\]|[A-Za-z]:[/\\])/.test(path);
+    openFileInEditor(absolute ? path : `${cwd}/${path}`, line);
+  }, [cwd, openFileInEditor]);
   const pane = useRef<HTMLElement>(null);
   // Keep the preferred width, rather than the CSS-clamped width after a window resize.
   const [width, setWidth] = useState(readWidth);
@@ -39,7 +49,7 @@ export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote
     if (!pane.current) return;
     try { localStorage.setItem(WIDTH_KEY, String(pane.current.offsetWidth)); } catch { /* unavailable storage */ }
   }
-  return <aside ref={pane} data-independent-transcript tabIndex={-1} aria-label={t('taskSession')} className="relative flex min-h-0 shrink-0 flex-col border-s bg-card"
+  return <aside ref={pane} data-independent-transcript tabIndex={-1} aria-label={t('taskSession')} className="relative flex min-h-0 shrink-0 flex-col border-s bg-background"
     style={{ width: width ?? '46%', minWidth: MIN_WIDTH, maxWidth: 'calc(100% - 320px)' }}>
     <div role="separator" aria-orientation="vertical" aria-label={t('resizeInspector')} tabIndex={0}
       className="absolute inset-y-0 -start-1 z-10 flex w-2 touch-none cursor-col-resize items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/20"
@@ -73,7 +83,7 @@ export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote
         </div>
     </header>
     {context ? <ObservedTranscript key={sessionId + ':' + context.runId} provider={context.provider} sessionId={sessionId}
-      expectLive={context.runState === 'active' && context.displayStatus === 'running'} />
+      title={context.taskTitle} openFile={openFile} expectLive={context.runState === 'active' && context.displayStatus === 'running'} />
       : <div role="status" className="flex-1 p-3 text-sm">{error ?? (context === null ? t('emptyProcess') : t('common:status.loading'))}
         {(error || context === null) && <button onClick={refresh} className="ms-2 underline">{t('common:buttons.retry')}</button>}</div>}
     <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-3 py-2 text-xs">

@@ -108,6 +108,23 @@ for (const name of Object.keys(titles)) {
       },
     },
   ];
+  if (name === 'alpha') {
+    // Keep the recognizable latest turn at the tail, with several real Pi history pages before it.
+    const tail = blocks.pop();
+    for (let i = 0; i < 62; i++) {
+      const timestamp = time + 101 + i;
+      const content = i >= 59
+        ? [{ type: 'toolCall', id: 'read-' + i, name: 'read', arguments: { path: 'sample.ts' } }]
+        : [{ type: 'text', text: '历史记录 ' + i + '\n\n' + (i === 58 ? '[sample.ts](sample.ts)' : '核对合成任务的分页位置。') }];
+      blocks.push({
+        type: 'message', id: 'history-' + i, parentId: blocks.at(-1).id,
+        timestamp: new Date(timestamp).toISOString(),
+        message: { role: 'assistant', content, model: 'fixture/dev', timestamp },
+      });
+    }
+    tail.parentId = blocks.at(-1).id;
+    blocks.push(tail);
+  }
   await writeFile(file, blocks.map((x) => JSON.stringify(x)).join('\n') + '\n');
   sessionsDb.createAppSession(sid, 'pi', project, title);
   db.prepare(

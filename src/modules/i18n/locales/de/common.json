@@ -18,7 +18,6 @@
     "browse": "Durchsuchen"
   },
   "tabs": {
-    "chatStream": "Chatverlauf",
     "chat": "Chat",
     "shell": "Terminal",
     "files": "Dateien",

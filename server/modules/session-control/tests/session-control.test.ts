@@ -11,7 +11,7 @@ import { apiKeysDb, closeConnection, getConnection, initializeDatabase, projects
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
-import { createCompleteMessage, createNormalizedMessage } from '@/shared/index.js';
+import { createCompleteMessage, createNormalizedMessage, dispatchIdentity } from '@/shared/index.js';
 
 import { sessionControlService } from '../session-control.service.js';
 import { createSubmissionDispatcher } from '../session-submissions.service.js';
@@ -56,8 +56,14 @@ test('Antigravity automation runs for its owner and keeps its chat private', asy
   await assert.rejects(sessionControlService.messages(userId, sessionId, {}), /not found/);
   await assert.rejects(sessionControlService.send(userId, sessionId, { message: 'hello' }), /not found/);
   const receipt = await sessionControlService.send(owner, sessionId, { message: 'hello' });
-  const dispatcher = createSubmissionDispatcher(fakeRuntime());
-  await dispatcher.poll();
+  const runtime = fakeRuntime();
+  const dispatcher = createSubmissionDispatcher(fakeRuntime({
+    run: (...args) => {
+      assert.equal(dispatchIdentity.getStore(), receipt.submissionId);
+      return runtime.run(...args);
+    },
+  }));
+  await dispatchIdentity.run('unrelated-wakeup', () => dispatcher.poll());
   await eventually(() => sessionControlService.submission(owner, sessionId, receipt.submissionId).state === 'succeeded');
 });
 

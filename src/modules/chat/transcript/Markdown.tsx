@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useContext, useMemo, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import type { Nodes, Root } from 'mdast';
 import remarkBreaks from 'remark-breaks';
@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useInRouterContext } from 'react-router-dom';
 
 import { MermaidDiagram } from '@/modules/code-editor';
+import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
 import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
@@ -507,6 +508,7 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
   );
   const rehypePlugins = useMemo(() => (hasMath ? [rehypeKatex] : EMPTY_PLUGINS), [hasMath]);
   const { openFileInEditor, openDirectory } = usePaletteOps();
+  const { openFile } = useContext(MarkdownWorkspaceContext);
 
   const components = useMemo(
     () => ({
@@ -555,28 +557,30 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
           : looksLikeFilePath(linkText) ? linkText : undefined;
 
         if (fileRef && !isExternalHref(href)) {
+          // Normalized once for every branch below: the href arrives
+          // trimmed from the parser, but the link-text fallback keeps a
+          // trailing space (``[`src/foo.ts:12` ]()``), and that space
+          // defeats the `$`-anchored suffix strip.
+          const reference = fileRef.trim();
+          // Strip line metadata and `file://` before decoding so an
+          // encoded colon or `#` in a filename is not mistaken for line
+          // metadata. Link text is already literal text and must not be
+          // URL-decoded.
+          const path = stripFileScheme(stripLineSuffix(reference));
+          const filePath = href === fileRef ? decodeFileHref(path) : path;
+          // The task's directories do not belong to the main project's file tree.
+          if (openFile && filePath.endsWith('/')) return <span>{linkChildren}</span>;
           return (
             <a
               href={href || fileRef}
               className="cursor-pointer text-blue-600 hover:underline dark:text-blue-400"
               onClick={(event) => {
                 event.preventDefault();
-                // Normalized once for every branch below: the href arrives
-                // trimmed from the parser, but the link-text fallback keeps a
-                // trailing space (``[`src/foo.ts:12` ]()``), and that space
-                // defeats the `$`-anchored suffix strip.
-                const reference = fileRef.trim();
-                // Strip line metadata and `file://` before decoding so an
-                // encoded colon or `#` in a filename is not mistaken for line
-                // metadata. Link text is already literal text and must not be
-                // URL-decoded.
-                const path = stripFileScheme(stripLineSuffix(reference));
-                const filePath = href === fileRef ? decodeFileHref(path) : path;
                 if (filePath.endsWith('/')) {
                   openDirectory(filePath);
                   return;
                 }
-                openFileInEditor(filePath, lineFromRef(reference));
+                (openFile ?? openFileInEditor)(filePath, lineFromRef(reference));
               }}
             >
               {linkChildren}
@@ -596,7 +600,7 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
         );
       },
     }),
-    [openFileInEditor, openDirectory, onQuoteClick],
+    [openFile, openFileInEditor, openDirectory, onQuoteClick],
   );
 
   return (

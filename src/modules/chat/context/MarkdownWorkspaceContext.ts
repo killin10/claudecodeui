@@ -10,7 +10,11 @@ import { createContext, useContext } from 'react';
  * through the authenticated project files route instead of failing as a bare
  * `<img src>` against the web origin.
  */
-export const MarkdownWorkspaceContext = createContext<{ projectId: string | null }>({ projectId: null });
+export const MarkdownWorkspaceContext = createContext<{
+  projectId: string | null;
+  /** An independent transcript resolves relative links against its task, not the selected project. */
+  openFile?: (path: string, line?: number | null) => void;
+}>({ projectId: null });
 
 /** DB `projectId` of the project the transcript belongs to, or null outside a project. */
 export function useMarkdownWorkspaceProjectId(): string | null {

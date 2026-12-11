@@ -14,6 +14,9 @@ import {
 } from '@/modules/scheduled-messages/services/scheduled-message-dispatcher.service.js';
 import { scheduledMessagesService } from '@/modules/scheduled-messages/services/scheduled-messages.service.js';
 import { chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
+import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
+import { dispatchIdentity } from '@/shared/index.js';
+import type { ProviderRuntimeWriter } from '@/shared/index.js';
 
 const SESSION_ID = 'scheduled-session';
 
@@ -66,11 +69,12 @@ function createRuntime(
   return {
     hasRuntime: () => true,
     hasBackgroundWork,
-    run: async (provider: string, command: string, options: Record<string, unknown>) => {
+    run: async (provider: string, command: string, options: Record<string, unknown>, writer: ProviderRuntimeWriter) => {
       if (behaviour === 'throw') {
         throw new Error('provider exploded');
       }
       runs.push({ provider, command, options });
+      writer.send({ kind: 'complete', provider, sessionId: options.sessionId, exitCode: 0 });
     },
     abort: async (_provider: string, sessionId: string) => {
       aborts.push(sessionId);
@@ -138,6 +142,88 @@ test('a queued message is sent by the server without a browser connection', asyn
     assert.equal(runs[0].options.model, 'claude-opus-5');
     assert.deepEqual(runs[0].options.attachments, []);
     assert.equal(sessionDraftsDb.getDrafts(userId).length, 0);
+  });
+});
+
+for (const mode of ['runtime rejection', 'provider error event', 'silent runtime exit', 'preflight exception', 'provider unavailable'] as const) {
+  test(`queued ${mode}: retain the original payload and announce a dismissible failure without retrying`, async () => {
+    await withIsolatedDatabase(async (userId) => {
+      const tab = Object.assign(openTab(), { userId });
+      const other = Object.assign(openTab(), { userId: userId + 1 });
+      const message = { content: 'do not discard', options: { model: 'opus' }, attachments: [{ name: 'note.txt' }] };
+      sessionDraftsDb.saveDraft(userId, SESSION_ID, { text: 'still editing', queuedMessage: message });
+      const runtime: ProviderRuntimeGateway = {
+        ...(createRuntime([]) as ProviderRuntimeGateway),
+        async run(provider, _command, _options, writer) {
+          if (mode === 'silent runtime exit') return;
+          if (mode !== 'provider error event') throw new Error('provider exploded');
+          writer.send({ kind: 'error', provider, sessionId: SESSION_ID, content: 'provider exploded' });
+          writer.send({ kind: 'complete', provider, sessionId: SESSION_ID, exitCode: 1 });
+        },
+        hasRuntime() {
+          if (mode === 'preflight exception') throw new Error('preflight exploded');
+          return mode !== 'provider unavailable';
+        },
+      };
+      assert.equal(await dispatchQueuedMessages(runtime), 1);
+      const [failure] = scheduledMessagesService.listForSession(userId, SESSION_ID);
+      assert.equal(failure?.status, 'failed');
+      assert.equal(failure.content, message.content);
+      assert.deepEqual(failure.options, { ...message.options, attachments: message.attachments });
+      assert.match(failure.failureReason!, /exploded|not available|exited with code 1/);
+      assert.deepEqual(tab.announcements().map(f => f.sessionId), [SESSION_ID]);
+      assert.deepEqual(other.announcements(), []);
+      assert.equal(sessionDraftsDb.getDrafts(userId)[0].text, 'still editing');
+      assert.equal(await dispatchQueuedMessages(runtime), 0);
+      assert.equal(await dispatchDueScheduledMessages(runtime), 0);
+      scheduledMessagesService.cancel(userId, failure.id);
+      assert.equal(scheduledMessagesService.listForSession(userId, SESSION_ID)[0].status, 'cancelled');
+    });
+  });
+}
+
+for (const race of ['busy', 'restarting'] as const) {
+  test(`a ${race} race after claim restores the queue ahead of new content`, async () => {
+    await withIsolatedDatabase(async (userId) => {
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'first', attachments: [] });
+      const runtime: ProviderRuntimeGateway = {
+        ...(createRuntime([]) as ProviderRuntimeGateway),
+        hasRuntime() {
+          sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'later', attachments: [] });
+          if (race === 'restarting') chatRunRegistry.setAcceptingRuns(false);
+          else chatRunRegistry.startRun({ appSessionId: SESSION_ID, provider: 'claude', providerSessionId: null, connection: null, userId });
+          return true;
+        },
+      };
+      try {
+        assert.equal(await dispatchQueuedMessages(runtime), 1);
+      } finally {
+        chatRunRegistry.setAcceptingRuns(true);
+        chatRunRegistry.clearAll();
+      }
+      const runs: RunCall[] = [];
+      assert.equal(await dispatchQueuedMessages(createRuntime(runs)), 1);
+      assert.deepEqual(runs.map(r => r.command), ['first\n\nlater']);
+      assert.deepEqual(scheduledMessagesService.listForSession(userId, SESSION_ID), []);
+    });
+  });
+}
+
+test('manual queued and scheduled passes never authorize a runtime with the caller’s submission', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const seen: Array<[string, string | undefined]> = [];
+    const runtime: ProviderRuntimeGateway = {
+      ...(createRuntime([]) as ProviderRuntimeGateway),
+      run: async (_provider, command) => { seen.push([command, dispatchIdentity.getStore()]); },
+    };
+    sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, { content: 'queued', attachments: [] });
+    scheduledMessagesDb.create({ userId, sessionId: SESSION_ID, content: 'due', options: {}, scheduledFor: new Date(0) });
+    await dispatchIdentity.run('outer-submission', async () => {
+      await dispatchQueuedMessages(runtime);
+      await dispatchDueScheduledMessages(runtime);
+      assert.equal(dispatchIdentity.getStore(), 'outer-submission');
+    });
+    assert.deepEqual(seen, [['queued', undefined], ['due', undefined]]);
   });
 });
 
@@ -603,8 +689,9 @@ test('a due message is announced to open tabs as it is claimed, before its turn 
     const runtime = {
       hasRuntime: () => true,
       hasBackgroundWork: () => false,
-      run: async () => {
+      run: async (provider: string, _command: string, options: Record<string, unknown>, writer: ProviderRuntimeWriter) => {
         announcedBeforeTheTurn = tab.announcements();
+        writer.send({ kind: 'complete', provider, sessionId: options.sessionId, exitCode: 0 });
       },
       abort: async () => true,
     } as never;

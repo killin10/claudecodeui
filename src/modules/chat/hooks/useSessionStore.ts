@@ -1058,7 +1058,17 @@ export function useSessionStore() {
     return storeRef.current.get(sessionId);
   }, []);
 
+  // Export needs a full snapshot including unpersisted stream rows, but must not
+  // advance the reader's page cursor or prepend those rows into the viewport.
+  const readFullTranscript = useCallback(async (sessionId: string) => {
+    const { messages } = await requestSessionHistoryPage(sessionId, { limit: null, offset: 0 });
+    const slot = getSlot(sessionId);
+    const live = pruneRealtimeSupersededByServer(slot.serverMessages, messages, slot.realtimeMessages);
+    return computeMerged(messages, live);
+  }, [getSlot]);
+
   return useMemo(() => ({
+    readFullTranscript,
     fetchFromServer,
     fetchMore,
     appendRealtime,
@@ -1071,7 +1081,7 @@ export function useSessionStore() {
     getMessages,
     getSessionSlot,
   }), [
-    fetchFromServer, fetchMore, appendRealtime, truncateAt, refreshLatestFromServer,
+    readFullTranscript, fetchFromServer, fetchMore, appendRealtime, truncateAt, refreshLatestFromServer,
     setActiveSession, isStale, updateStreaming, finalizeStreaming,
     getMessages, getSessionSlot,
   ]);

@@ -31,8 +31,26 @@ import QuoteSelectionMenu from '@/modules/chat/transcript/QuoteSelectionMenu';
  */
 const INITIAL_MOUNTED_TAIL_ROWS = 30;
 
-type ChatMessagesPaneProps = {
-  readOnly?: boolean;
+type ComposerPaneProps = {
+  setProvider: (provider: LLMProvider) => void;
+  textareaRef: RefObject<HTMLTextAreaElement>;
+  providerModels: Record<LLMProvider, string>;
+  setProviderModel: (provider: LLMProvider, model: string) => void;
+  providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
+  providerModelActions: ProviderModelActions;
+  providerModelsLoading: boolean;
+  tasksEnabled: boolean;
+  isTaskMasterInstalled: boolean | null;
+  setInput: Dispatch<SetStateAction<string>>;
+  revealMessage: (message: ChatMessage) => void;
+  sendMessage: (message: unknown) => void;
+  onQuoteInReply: (selectedText: string) => void;
+};
+
+type ChatMessagesPaneProps = ((ComposerPaneProps & { readOnly?: boolean }) |
+  (Partial<Record<keyof ComposerPaneProps, never>> & { readOnly: true })) & {
+  emptyState?: ReactNode;
+  toolAnchors?: boolean;
   scrollContainerRef: RefObject<HTMLDivElement>;
   onWheel: () => void;
   onTouchMove: () => void;
@@ -46,17 +64,7 @@ type ChatMessagesPaneProps = {
   selectedSession: ProjectSession | null;
   currentSessionId: string | null;
   provider: LLMProvider;
-  setProvider: (provider: LLMProvider) => void;
-  textareaRef: RefObject<HTMLTextAreaElement>;
-  providerModels: Record<LLMProvider, string>;
-  setProviderModel: (provider: LLMProvider, model: string) => void;
-  providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
-  providerModelActions: ProviderModelActions;
-  providerModelsLoading: boolean;
-  tasksEnabled: boolean;
-  isTaskMasterInstalled: boolean | null;
   onShowAllTasks?: (() => void) | null;
-  setInput: Dispatch<SetStateAction<string>>;
   isLoadingMoreMessages: boolean;
   hasMoreMessages: boolean;
   totalMessages: number;
@@ -64,11 +72,8 @@ type ChatMessagesPaneProps = {
   visibleMessageCount: number;
   visibleMessages: ChatMessage[];
   loadEarlierMessages: () => void;
-  revealMessage: (message: ChatMessage) => void;
   /** The session's running background tasks from the activity map, for the strip to list ones whose rows are not loaded. */
   backgroundTasks?: BackgroundTaskSummary[];
-  /** The chat websocket's send, which the background-tasks strip stops a task over. */
-  sendMessage: (message: unknown) => void;
   loadAllMessages: () => void;
   allMessagesLoaded: boolean;
   isLoadingAllMessages: boolean;
@@ -80,7 +85,7 @@ type ChatMessagesPaneProps = {
   onGrantToolPermission?: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   showRawParameters?: boolean;
   showThinking?: boolean;
-  selectedProject: Project;
+  selectedProject?: Project;
   /** Loads an already-sent message back into the composer; absent when the provider cannot re-run from a point. */
   onEditMessage?: (message: ChatMessage) => void;
   /** Branches the conversation into a new session ending at a message. */
@@ -89,12 +94,10 @@ type ChatMessagesPaneProps = {
   onLoadFullTranscript?: () => Promise<ChatMessage[]>;
   /** Optional renderer injected by an embedding host for synthetic timeline entries. */
   renderHostEvent?: (message: ChatMessage) => ReactNode;
-  /** Puts text selected in a reply into the composer as a quote. */
-  onQuoteInReply: (selectedText: string) => void;
   /** Starts a new session with the selected text quoted in its composer; absent when one cannot be started from here. */
   onQuoteInNewSession?: (selectedText: string) => void;
   /** Goes to the reply a quote in a sent message was taken from. */
-  onOpenQuoteSource: (reference: QuoteReference, message: ChatMessage) => void;
+  onOpenQuoteSource?: (reference: QuoteReference, message: ChatMessage) => void;
 };
 
 /**
@@ -108,12 +111,14 @@ const getGroupedMessageKey = (message: ChatMessage): string =>
   getIntrinsicMessageKey(message) ?? 'message-generated';
 
 /**
- * Rendered by chat's ChatInterface as the scrolling transcript: the message
+ * Shared by ChatInterface and ObservedTranscript as the scrolling transcript: the message
  * list and tool groups, the export menu, the provider empty state and the
  * load-all-history overlay.
  */
 function ChatMessagesPane({
-  readOnly = false,
+  readOnly,
+  emptyState,
+  toolAnchors,
   scrollContainerRef,
   onWheel,
   onTouchMove,
@@ -286,7 +291,7 @@ function ChatMessagesPane({
           </div>
         </div>
       ) : chatMessages.length === 0 && visibleMessages.length === 0 ? (
-        !readOnly && <ProviderSelectionEmptyState
+        readOnly ? emptyState : <ProviderSelectionEmptyState
           selectedSession={selectedSession}
           currentSessionId={currentSessionId}
           provider={provider}
@@ -365,6 +370,7 @@ function ChatMessagesPane({
                     initiallyNearViewport={initiallyNearViewport}
                   >
                     <ToolGroupContainer
+                      toolAnchors={toolAnchors}
                       group={item}
                       prevMessage={groupPrevMessage}
                       createDiff={createDiff}
@@ -407,6 +413,7 @@ function ChatMessagesPane({
                   className={item.sideQuestion && item.type === 'assistant' ? '!mt-0' : undefined}
                 >
                   <MessageComponent
+                    toolAnchors={toolAnchors}
                     message={item}
                     prevMessage={messagePrevMessage}
                     createDiff={createDiff}

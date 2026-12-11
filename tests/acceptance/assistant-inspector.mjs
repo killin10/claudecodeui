@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
@@ -10,7 +10,7 @@ import os from 'node:os';
 // Chromium is launched by Playwright, never attached over CDP. No real credentials are inherited.
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const dir = await mkdtemp(path.join(os.tmpdir(), 'cloudcli-inspector-'));
-const out = path.resolve('artifacts/assistant-phase2');
+const out = path.resolve('artifacts/assistant-inspector');
 await mkdir(out, { recursive: true });
 const listener = createServer();
 listener.listen(0, '127.0.0.1');
@@ -131,6 +131,52 @@ try {
   await group.waitFor({ state: 'detached' });
   await exact(drawer, '历史输出 alpha').waitFor();
   assert.equal(page.url(), origin + '/assistant');
+  const right = drawer.locator('.chat-messages-pane');
+  const leftViewport = page.locator('.chat-messages-pane:visible').first();
+  assert.equal(await page.locator('.chat-messages-pane:visible').count(), 2);
+  assert.equal(await leftViewport.evaluate(el => !!el.closest('[data-independent-transcript]')), false);
+  const layout = pane => pane.evaluate(el => {
+    const style = getComputedStyle(el.querySelector('.chat-content-width'));
+    return [getComputedStyle(el).paddingTop, style.paddingInlineStart, style.maxWidth];
+  });
+  assert.deepEqual(await layout(right), await layout(leftViewport));
+  const tools = drawer.getByRole('button', { name: /x3/ });
+  await tools.waitFor();
+  assert.equal(await tools.getAttribute('aria-expanded'), 'false');
+  await tools.click();
+  assert.equal(await tools.getAttribute('aria-expanded'), 'true');
+  await tools.click();
+  const gap = pane => pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await page.screenshot({ path: out + '/grouped.png' });
+  const downloadPromise = page.waitForEvent('download');
+  await drawer.getByRole('button', { name: '导出对话' }).click();
+  await page.getByText('JSON (.json)', { exact: true }).click();
+  const exported = JSON.parse(await readFile(await (await downloadPromise).path(), 'utf8'));
+  assert.equal(exported.title, '重构调度队列');
+  assert.equal(exported.messageCount, 64);
+  assert.ok(exported.messages.some(m => m.content === '历史输入 alpha'));
+  assert.ok(!JSON.stringify(exported).includes('历史输出 main'));
+  await drawer.getByText(/显示 20 \/ 64/).waitFor({ state: 'attached' });
+  const leftBefore = await leftViewport.evaluate(el => el.scrollTop);
+  const older = page.waitForResponse(r => r.ok() && r.url().includes(meta.alpha.sid) && new URL(r.url()).searchParams.get('offset') === '20');
+  const anchor = await right.evaluate(el => {
+    el.scrollTop = 0;
+    const top = el.getBoundingClientRect().top;
+    const row = [...el.querySelectorAll('[data-message-timestamp]')].find(row => row.getBoundingClientRect().bottom >= top);
+    return { stamp: row.dataset.messageTimestamp, offset: row.getBoundingClientRect().top - top };
+  });
+  await older;
+  await drawer.getByText(/显示 40 \/ 64/).waitFor();
+  const position = await right.evaluate((el, stamp) =>
+    el.querySelector('[data-message-timestamp="' + stamp + '"]').getBoundingClientRect().top - el.getBoundingClientRect().top, anchor.stamp);
+  assert.ok(Math.abs(position - anchor.offset) <= 2, 'anchor moved: ' + [anchor.offset, position]);
+  assert.ok(await gap(right) > 100);
+  assert.equal(await leftViewport.evaluate(el => el.scrollTop), leftBefore);
+  await page.screenshot({ path: out + '/anchored.png' });
+  console.log('PREPEND: 20 -> 40 / 64; anchor delta (px):', position - anchor.offset);
+  await drawer.getByRole('button', { name: /加载全部消息/ }).click();
+  await drawer.getByText(/已加载全部|全部消息已加载/).waitFor();
+  await right.evaluate(el => { el.scrollTop = el.scrollHeight; });
   const oneRow = async (bar, controls) => {
     const bounds = await bar.boundingBox();
     assert.ok(bounds.height <= 55, 'single compact header: ' + bounds.height);
@@ -147,7 +193,7 @@ try {
   await oneRow(drawerBar, [drawerBar.getByRole('img'), drawerBar.getByRole('combobox'), drawerBar.getByText('Run #1'), drawerBar.getByRole('button', { name: '停止' }), drawerBar.getByRole('link')]);
   await drawerBar.getByRole('button', { name: '关闭' }).click();
   await exact(page, '历史输出 main').waitFor();
-  for (const name of ['文件', 'Git', 'Shell', '对话流']) {
+  for (const name of ['文件', 'Git', 'Shell', '聊天']) {
     await tab(name).click();
     assert.equal(await tab(name).getAttribute('aria-selected'), 'true');
   }
@@ -162,6 +208,15 @@ try {
   await pill('重构调度队列').click();
   await exact(drawer, '历史输出 alpha').waitFor();
   assert.equal(await page.locator('.cm-content:visible').count(), 0);
+  // The observed link belongs to the task cwd. Switching to it must ask
+  // about the concealed editor, and declining must leave both buffers intact.
+  const dismissed = page.waitForEvent('dialog').then(async dialog => {
+    assert.equal(dialog.type(), 'confirm');
+    await dialog.dismiss();
+  });
+  await drawer.getByRole('link', { name: 'sample.ts', exact: true }).click();
+  await dismissed;
+  assert.equal(await drawer.isVisible(), true);
   await pill('核对发布清单').click();
   await exact(drawer, '历史输出 beta').waitFor();
   await pill('重构调度队列').click();
@@ -226,14 +281,19 @@ try {
     .first()
     .waitFor();
   await page.screenshot({ animations: 'disabled', path: out + '/wide.png' });
-  const leftViewport = page.locator('.chat-messages-pane:visible');
   await leftViewport.evaluate((el) => (el.scrollTop = 0));
   const leftOffset = await leftViewport.evaluate((el) => el.scrollTop);
+  await right.evaluate(el => { el.scrollTop = el.scrollHeight; });
   emit(
     'alpha',
     Array.from({ length: 28 }, (_, i) => ({ kind: 'text', role: 'assistant', content: '任务滚动测试 ' + i })),
   );
   await exact(drawer, '任务滚动测试 27').waitFor();
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-independent-transcript] .chat-messages-pane');
+    return el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+  });
+  await page.screenshot({ path: out + '/live-tail.png' });
   assert.equal(await leftViewport.evaluate((el) => el.scrollTop), leftOffset);
   await drawer.getByRole('combobox').selectOption(meta.beta.sid);
   await exact(drawer, '历史输出 beta').waitFor();
@@ -267,7 +327,8 @@ try {
   await strip.waitFor();
   await page.setViewportSize({ width: 1280, height: 800 });
   await pill('重构调度队列').click();
-  await exact(drawer, '历史输出 alpha').waitFor();
+  // After replay the old history tail can be an unmounted lazy row.
+  await exact(drawer, '任务滚动测试 27').waitFor();
   await page.setViewportSize({ width: 1279, height: 800 });
   await drawer.waitFor({ state: 'detached' });
   assert.equal(await strip.getByRole('link', { name: /重构调度队列/ }).count(), 1);
@@ -295,7 +356,7 @@ try {
   const mobileFileTab = fullHeader.getByRole('tab', { name: '文件' });
   await mobileFileTab.click();
   assert.equal(await mobileFileTab.getAttribute('aria-selected'), 'true');
-  await fullHeader.getByRole('tab', { name: '对话流' }).click();
+  await fullHeader.getByRole('tab', { name: '聊天', exact: true }).click();
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto(origin + '/session/' + meta.ordinary.sid);
   await exact(page, '历史输出 ordinary').waitFor();

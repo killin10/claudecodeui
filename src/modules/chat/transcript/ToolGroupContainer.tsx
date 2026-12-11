@@ -9,6 +9,7 @@ import { DiffStatsBadge } from '@/modules/chat/tools/DiffStatsBadge';
 import { parseToolPayload, summarizeDiff } from '@/modules/chat/utils/messageTransforms';
 
 type ToolGroupContainerProps = {
+  toolAnchors?: boolean;
   group: ToolGroupItem;
   prevMessage: ChatMessage | null;
   createDiff: (oldStr: string, newStr: string) => DiffLine[];
@@ -74,6 +75,7 @@ function getToolGroupIcon(icon: string | undefined, toolName: string): string {
  * calls into a single expandable group in the transcript.
  */
 function ToolGroupContainer({
+  toolAnchors,
   group,
   prevMessage,
   createDiff,
@@ -146,6 +148,7 @@ function ToolGroupContainer({
           {group.messages.map((message, index) => (
             <MessageComponent
               key={messageKeys[index]}
+              toolAnchors={toolAnchors}
               message={message}
               prevMessage={index > 0 ? group.messages[index - 1] : prevMessage}
               createDiff={createDiff}

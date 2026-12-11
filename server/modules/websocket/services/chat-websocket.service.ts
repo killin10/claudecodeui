@@ -21,6 +21,7 @@ import {
   type ChatAttachmentDescriptor,
 } from '@/shared/image-attachments.js';
 import {
+  dispatchIdentity,
   hasExternalTranscriptWatcher,
   isOwnerScopedProvider,
 } from '@/shared/index.js';
@@ -302,7 +303,6 @@ async function dispatchRun(
   const clientOptions = (data.options ?? {}) as AnyRecord;
   const command = typeof data.content === 'string' ? data.content : '';
 
-  // Only interactive sends save defaults. Detached turns consume captured or
   const uniqueAttachments = readVerifiedAttachments(clientOptions);
 
   // The provider runtimes receive the stable app session id. When their
@@ -368,6 +368,18 @@ async function dispatchRun(
     }
   }
 
+  if (!ws && failure === null) {
+    // A provider may resolve with an error event (or no complete at all).
+    // Include the safety-net complete above, always from THIS run.
+    const complete = chatRunRegistry.findCompleteEvent(run);
+    if (!complete?.aborted) {
+      const reported = run.events.find(event => event.kind === 'error');
+      if (reported) failure = reported.content || reported.text || 'Provider error.';
+      else if (typeof complete?.exitCode === 'number' && complete.exitCode !== 0) {
+        failure = `Provider exited with code ${complete.exitCode}.`;
+      }
+    }
+  }
   return { started: true, error: failure };
 }
 
@@ -916,6 +928,15 @@ function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDe
  * (`chat_subscribed`, `chat_steer_accepted`, `session_upserted`,
  * `loading_progress`, `protocol_error`, `side_question`).
  */
+type DetachedChatTurnInput = {
+  sessionId: string;
+  userId: string | number | null;
+  content: string;
+  options?: AnyRecord;
+  /** Scheduled sends interrupt a busy session; ordinary queued sends wait. */
+  interruptActiveRun?: boolean;
+};
+
 /**
  * Runs a turn for a session with no client attached.
  *
@@ -925,23 +946,20 @@ function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDe
  * subscribes and replays it from the start, and the session shows as busy
  * everywhere in the meantime.
  *
- * Resolves when the provider run settles. Returns false when the session has
- * gone away or is busy without `interruptActiveRun`, which the caller reports
- * on the schedule.
+ * Resolves when the provider run settles. `started` indicates admission, not
+ * success; detached callers must also check `error` for execution failures.
  */
-export async function runDetachedChatTurn(
-  input: {
-    sessionId: string;
-    userId: string | number | null;
-    content: string;
-    options?: AnyRecord;
-    /**
-     * Aborts a run already in progress instead of refusing to start. A
-     * scheduled message sets this: the user picked the time knowing it might
-     * land mid-run, so the timer outranks whatever is running.
-     */
-    interruptActiveRun?: boolean;
-  },
+export function runDetachedChatTurn(
+  input: DetachedChatTurnInput,
+  dependencies: ChatWebSocketDependencies,
+): Promise<DetachedChatTurnResult> {
+  // Never authorize a new send with its caller's submission. Session-control
+  // binds its claimed id inside its runtime.run adapter, after admission.
+  return dispatchIdentity.exit(startDetachedTurn, input, dependencies);
+}
+
+async function startDetachedTurn(
+  input: DetachedChatTurnInput,
   dependencies: ChatWebSocketDependencies,
 ): Promise<DetachedChatTurnResult> {
   if (!chatRunRegistry.isAcceptingRuns()) return { started: false, error: 'Server is restarting.', reason: 'restarting' };

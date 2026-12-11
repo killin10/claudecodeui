@@ -46,6 +46,14 @@ export const scheduledMessagesDb = {
     return db.prepare(`SELECT ${COLUMNS} FROM scheduled_messages WHERE id = ?`).get(id) as ScheduledMessageRow;
   },
 
+  /** Store a claimed queue failure directly in the composer's dismissible failure list, never as due work. */
+  recordQueuedFailure(userId: number, sessionId: string, content: string, options: unknown, reason: string): void {
+    getConnection().prepare(
+      `INSERT INTO scheduled_messages (id, user_id, session_id, content, options, scheduled_for, status, failure_reason)
+       VALUES (?, ?, ?, ?, ?, ?, 'failed', ?)`,
+    ).run(randomUUID(), userId, sessionId, content, JSON.stringify(options), new Date().toISOString(), reason.slice(0, 500));
+  },
+
   /** Everything still to come or recently resolved, newest schedule first. */
   listForSession(userId: number, sessionId: string): ScheduledMessageRow[] {
     return getConnection()
