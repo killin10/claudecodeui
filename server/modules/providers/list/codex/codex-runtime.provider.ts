@@ -159,7 +159,7 @@ class CodexRun {
 
   private handleRozRequest(id: string | number, method: string, params: AnyRecord) {
     if (method !== 'item/tool/call' || params.threadId !== this.threadId) {
-      this.connection!.rejectRequest(id, 'Unavailable in assistant sessions.');
+      this.connection!.rejectRequest(id, 'Unavailable in Roz sessions.');
       return;
     }
     void this.roz!.toolCall(params).then(

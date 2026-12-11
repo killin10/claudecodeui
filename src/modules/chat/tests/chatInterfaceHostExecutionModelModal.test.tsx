@@ -156,7 +156,7 @@ test('selecting a model from /models modal surfaces an error notice when hostExe
   fireEvent.click(await screen.findByRole('button', { name: 'Select model claude-opus-4-6' }));
 
   await waitFor(() => assert.equal(updateDefaults.mock.calls.length, 1));
-  await screen.findByText('Could not save assistant model selection.');
+  await screen.findByText('Could not save the model selection for Roz.');
 });
 
 test('selecting a model from /models modal without hostExecution saves against the session API', async () => {

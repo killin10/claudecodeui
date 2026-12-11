@@ -268,7 +268,7 @@ test('settings save persists preselected digest execution while ordinary summari
   assert.deepEqual({ enabled: persisted.enabled, provider: persisted.provider, model: persisted.model, effort: persisted.effort }, digest);
 });
 
-test('assistant name is owner-scoped, bounded after trim and reused for creation, retries and notifications', async (t) => {
+test('Roz name is owner-scoped, bounded after trim and reused for creation, retries and notifications', async (t) => {
   const { rozDb } = await import('@/modules/database/index.js');
   const { buildNotificationPayload, registerRozNotificationTitleResolver } = await import('@/modules/notifications/index.js');
   const { providerModelsService } = await import('@/modules/providers/index.js');
@@ -1258,7 +1258,7 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
 
   const interceptor = createRozRuntimeInterceptor(runRozChat);
 
-  // Bound assistant session is intercepted by Roz and given active assistant context.
+  // Bound session is intercepted by Roz and given the active run context.
   const boundPromise = interceptor(
     fakeProvider,
     'hello assistant',

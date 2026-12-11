@@ -172,7 +172,7 @@ test('Pi tools normalize onto CloudCLI ToolRenderer shapes and extract readable 
   assert.equal(saved.length, 3);
 });
 
-test('Pi routes coding chats to native session dir, isolates assistant sessions, and deletes safely', async (t) => {
+test('Pi routes coding chats to native session dir, isolates Roz sessions, and deletes safely', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'pi-native-binding-'));
   const previousDb = process.env.DATABASE_PATH;
   const previousAgent = process.env.PI_CODING_AGENT_DIR;
@@ -1972,7 +1972,7 @@ test('Pi history projects bashExecution and visible custom_message entries, and 
   assert.equal(parsedFork.entries[3]?.parentId, 'tr1');
 });
 
-test('Pi handles Windows powershell normalization, steer deduplication/cancellation/assistant rejection, side questions, handled usage, and --name', async (t) => {
+test('Pi handles Windows powershell normalization, steer deduplication/cancellation/rejection for Roz, side questions, handled usage, and --name', async (t) => {
   // 1. Windows powershell tool normalizes to Bash and shares Bash permission rules.
   assert.deepEqual(normalizePiToolStart('powershell', { command: 'Get-Process', description: 'List processes' }), {
     toolName: 'Bash',
@@ -2001,7 +2001,7 @@ test('Pi handles Windows powershell normalization, steer deduplication/cancellat
     ['unconsumed-1', 'unconsumed-2'],
   );
 
-  // 3. buildPiRpcArgs passes --name only for non-assistant sessions with a non-empty name.
+  // 3. buildPiRpcArgs passes --name only for non-Roz sessions with a non-empty name.
   const namedArgs = buildPiRpcArgs({
     agentDir: '/tmp/agent',
     sessionArgs: ['--session-dir', '/tmp/sessions'],
@@ -2315,7 +2315,7 @@ test('parseInteractivePiProcesses skips auth/update subcommands without false-ma
   ]);
 });
 
-test('Pi extension omits exit_plan_mode wording in assistant/unattended plan mode and readPiAuthStatus falls back past invalid OAuth', async (t) => {
+test('Pi extension omits exit_plan_mode wording in Roz/unattended plan mode and readPiAuthStatus falls back past invalid OAuth', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'pi-final-edge-'));
   const binDir = path.join(root, 'bin');
   const agentDir = path.join(root, 'pi-agent');
@@ -2571,7 +2571,7 @@ test('Pi Roz keeps userPrompt clean, uses persistent reportToken, unwraps legacy
   assert.match(binding.systemPrompt ?? '', /REPORT_HELPER\(aaaaaa\)/);
   assert.match(binding.systemPrompt ?? '', /CloudCLI run context \(data\):/);
 
-  // 2. Legacy assistant JSON prefix unwrapped only for assistant sessions.
+  // 2. Legacy JSON prefix unwrapped only for Roz sessions.
   const wrappedBranch = [
     {
       type: 'message',

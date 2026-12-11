@@ -2,7 +2,7 @@ import { isCliDefaultSentinel } from '@/shared/utils';
 import { rozProviders } from '@shared/roz';
 import type { RozExecution } from '@shared/roz';
 
-/** Compact execution metadata for assistant task rows, event cards and run history. */
+/** Compact execution metadata for Roz task rows, event cards and run history. */
 export function TaskExecutionLabel({ provider, model }: {
   provider?: RozExecution['provider'] | null; model?: string | null;
 }) {

@@ -25,7 +25,7 @@ type RozChatRunner = (
 ) => Promise<unknown>;
 
 /**
- * Loopback HTTP path mounted by Roz for assistant MCP tool calls.
+ * Loopback HTTP path for Roz MCP tool calls.
  * Consumed by `roz-report.ts`, `fork-bootstrap.ts`, and `getRozMcpEndpointUrl`.
  */
 export const ROZ_MCP_ENDPOINT_PATH = '/api/roz-mcp';
@@ -39,9 +39,9 @@ export function getRozMcpEndpointUrl(): string {
 }
 
 /**
- * Authorizes and resolves the active assistant run for `(directory, session)` using
+ * Authorizes and resolves the active Roz run for `(directory, session)` using
  * the current `dispatchIdentity` AsyncLocalStorage context. Throws HTTP 403
- * `ROZ_SESSION_LOCKED` if an assistant-managed workspace/session is invoked
+ * `ROZ_SESSION_LOCKED` if a Roz-managed workspace/session is invoked
  * outside an active dispatched run.
  * AGY/Pi request turn-scoped credentials and the full structured input; other hosts
  * retain the background reporting token used by detached clients.
@@ -64,9 +64,9 @@ export function resolveRozActiveContext(
 }
 
 /**
- * Builds the `RuntimeRunInterceptor` that intercepts runs targeting an assistant-bound
+ * Builds the `RuntimeRunInterceptor` that intercepts runs targeting a Roz-bound
  * session or workspace and routes them through Roz's `runRozChat`.
- * Returns `null` when the run does not belong to an assistant session or workspace.
+ * Returns `null` when the run does not belong to a Roz session or workspace.
  * Consumed by `registerRozRuntimeInterceptor` and unit tests.
  */
 export function createRozRuntimeInterceptor(runChat: RozChatRunner): RuntimeRunInterceptor {

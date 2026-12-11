@@ -1104,7 +1104,7 @@ test('legacy assistant resumes the configured native agent, including after a pl
   });
 });
 
-test('assistant appends its task MCP to the native OpenCode configuration', async t => {
+test('Roz appends its task MCP to the native OpenCode configuration', async t => {
   const { rozHostConfig } = await import('@/modules/providers/list/opencode/roz-host.provider.js');
   const native = {
     default_agent: 'reviewer', agents: { reviewer: { mode: 'primary' } },

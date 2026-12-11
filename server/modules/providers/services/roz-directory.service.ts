@@ -15,7 +15,7 @@ export function isProviderNativeHistoryAvailable(
   return resolved?.roz?.isNativeHistoryAvailable?.(providerSessionId) ?? true;
 }
 
-/** Cancels provider-managed background automations owned by an assistant session. Used by Roz task deletion. */
+/** Cancels provider-managed background automations owned by a Roz session. Used by Roz task deletion. */
 export async function cancelProviderRozAutomations(
   provider: string,
   providerSessionId: string | null | undefined,
@@ -25,7 +25,7 @@ export async function cancelProviderRozAutomations(
   await resolved?.roz?.cancelAutomations?.(providerSessionId);
 }
 
-/** The assistant migrator retains a native session only after the executor confirms its new location. Used by Roz. */
+/** The Roz migrator retains a native session only after the executor confirms its new location. Used by Roz. */
 export async function relocateRozThread(provider: string, thread: string, directory: string): Promise<boolean> {
   if (!thread) return true;
   const resolved = resolveOptionalProvider(provider);
@@ -34,7 +34,7 @@ export async function relocateRozThread(provider: string, thread: string, direct
 
 /**
  * Keeps provider-managed background hosts alive for providers with active
- * tool-reporting assistant tasks, and tears them down on shutdown.
+ * tool-reporting Roz tasks, and tears them down on shutdown.
  * Used by Roz's background worker via `providers/index.ts`.
  */
 export function maintainRozBackgroundHosts(activeProviders: ReadonlySet<string>, forceStop = false): void {

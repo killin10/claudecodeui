@@ -186,7 +186,7 @@ function RozChatHostBridge({
   return <ChatHostExtensionContext.Provider value={extension}>{children}</ChatHostExtensionContext.Provider>;
 }
 
-/** Rendered by project-workspace/ProjectMainRegion to host the assistant conversation, task list, and settings tabs. */
+/** Rendered by project-workspace/ProjectMainRegion to host the Roz conversation, task list, and settings tabs. */
 export function RozPage({
   mobileMenu,
   activeTab = 'chat',
@@ -212,7 +212,7 @@ export function RozPage({
     : true;
   const wide = useSyncExternalStore(listenWidth, wideSnapshot, () => false);
   const connection = useOptionalWebSocket()?.connectionStatus;
-  // WorkspaceMain portals its existing tabs into the sole assistant header.
+  // WorkspaceMain portals its existing tabs into the sole Roz header.
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   // Never navigate or replace the main project's selected session to inspect another run.
   const [selection, setSelection] = useState<string | null>(null);

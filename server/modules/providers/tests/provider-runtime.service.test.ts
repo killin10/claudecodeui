@@ -205,7 +205,7 @@ test('fails closed on Roz sessions and workspaces when Roz runtime hooks are unr
     return true;
   };
 
-  // Unregistered runtime interceptor must fail closed for assistant workspace or assistant session.
+  // Unregistered runtime interceptor must fail closed for a Roz workspace or session.
   await assert.rejects(
     service.run('claude', 'blocked-by-workspace', { projectPath: rozWorkspaceDir }, writer),
     isLockedError,
@@ -216,7 +216,7 @@ test('fails closed on Roz sessions and workspaces when Roz runtime hooks are unr
   );
   assert.deepEqual(rawRuns, [], 'raw provider.runtime.run must never execute for an unregistered assistant target');
 
-  // Unregistered resolveActiveRozContext must also fail closed for assistant workspace or session.
+  // Unregistered resolveActiveRozContext must also fail closed for a Roz workspace or session.
   assert.throws(() => resolveActiveRozContext(rozWorkspaceDir, null), isLockedError);
   assert.throws(() => resolveActiveRozContext(ordinaryDir, rozSessionId), isLockedError);
 

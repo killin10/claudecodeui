@@ -65,7 +65,7 @@ export function taskEvents(owner: number, after: number): RozTaskEvent[] {
   }));
 }
 
-/** Used by the assistant archive route. The mounted native session determines which generations are history. */
+/** Used by the Roz archive route. The mounted native session determines which generations are history. */
 export function archivedMainTurns(owner: number, session: string, before: number, limit: number): RozArchivedMainPage {
   const binding = rozDb.findMainRozSessionByRuntimeId(session, owner);
   if (!binding) throw new RozError('denied', 404);

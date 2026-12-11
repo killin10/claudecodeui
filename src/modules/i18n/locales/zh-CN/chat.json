@@ -511,7 +511,7 @@
     "closeModal": "关闭命令结果窗口",
     "noDescription": "暂无说明。",
     "modelChangeFailed": "暂时无法切换模型。",
-    "rozModelSaveFailed": "无法保存助手的模型选择。",
+    "rozModelSaveFailed": "无法保存 Roz 的模型选择。",
     "choiceSavedHint": "您的选择已在当前会话中保存，并将作为新对话的默认设置。",
     "docsSearchSubtitle": "无需离开对话，即可搜索内置命令、语法和用法。",
     "enterModelInfo": "请输入模型名称和模型 ID。",

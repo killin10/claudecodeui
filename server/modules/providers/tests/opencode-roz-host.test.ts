@@ -271,7 +271,7 @@ test('codexPermissions and OpenCodePermissionGateway reject cross-user or cross-
   gateway.close();
 });
 
-test('OpenCode main host splits assistant.context into instruction entries, removes empty keys, and falls back when oversized', async (t) => {
+test('OpenCode main host splits roz.context into instruction entries, removes empty keys, and falls back when oversized', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-host-context-'));
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
   const { closeConnection, initializeDatabase } = await import('@/modules/database/index.js');
@@ -335,12 +335,13 @@ test('OpenCode main host splits assistant.context into instruction entries, remo
     new AbortController().signal,
   );
   assert.equal(injected1, true);
+  assert.ok(puts.some(({ key }) => key === 'cloudcli-roz'));
   assert.deepEqual(
-    puts.filter((p) => p.key !== 'cloudcli-assistant'),
+    puts.filter((p) => p.key !== 'cloudcli-roz'),
     [
-      { key: 'cloudcli-assistant-profile', value: { instructions: 'Be concise', memory: 'Likes tables' } },
-      { key: 'cloudcli-assistant-context', value: { taskUpdates: { recent: [{ taskId: 't1', body: 'done' }] } } },
-      { key: 'cloudcli-assistant-quote', value: { taskId: 't1', body: 'done' } },
+      { key: 'cloudcli-roz-profile', value: { instructions: 'Be concise', memory: 'Likes tables' } },
+      { key: 'cloudcli-roz-context', value: { taskUpdates: { recent: [{ taskId: 't1', body: 'done' }] } } },
+      { key: 'cloudcli-roz-quote', value: { taskId: 't1', body: 'done' } },
     ],
   );
   assert.deepEqual(removes, []);
@@ -368,13 +369,13 @@ test('OpenCode main host splits assistant.context into instruction entries, remo
   );
   assert.equal(injected2, true);
   assert.deepEqual(
-    puts.filter((p) => p.key !== 'cloudcli-assistant'),
+    puts.filter((p) => p.key !== 'cloudcli-roz'),
     [],
   );
   assert.deepEqual(removes, [
-    'cloudcli-assistant-profile',
-    'cloudcli-assistant-context',
-    'cloudcli-assistant-quote',
+    'cloudcli-roz-profile',
+    'cloudcli-roz-context',
+    'cloudcli-roz-quote',
   ]);
 
   // Turn 3: oversized entry (> 256 KiB) clears context keys and returns false so runtime falls back to prompt text.
@@ -400,12 +401,12 @@ test('OpenCode main host splits assistant.context into instruction entries, remo
   );
   assert.equal(injected3, false);
   assert.deepEqual(
-    puts.filter((p) => p.key !== 'cloudcli-assistant'),
+    puts.filter((p) => p.key !== 'cloudcli-roz'),
     [],
   );
   assert.deepEqual(removes, [
-    'cloudcli-assistant-profile',
-    'cloudcli-assistant-context',
-    'cloudcli-assistant-quote',
+    'cloudcli-roz-profile',
+    'cloudcli-roz-context',
+    'cloudcli-roz-quote',
   ]);
 });

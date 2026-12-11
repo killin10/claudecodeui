@@ -53,7 +53,7 @@ export function rozSession(session: string | null | undefined): boolean {
 }
 
 /**
- * Pure persistence lookup for an active assistant run matching `(directory, session, submissionId)`.
+ * Pure persistence lookup for an active Roz run matching `(directory, session, submissionId)`.
  * Consumed by Roz (`roz-runtime-interceptor.ts`) via `@/modules/database/index.js`.
  */
 export function findActiveRozContext(
@@ -94,7 +94,7 @@ export function findActiveRozContext(
 }
 
 /**
- * Resolves the displayable user request for assistant turns whose full JSON context
+ * Resolves the displayable user request for Roz turns whose full JSON context
  * was stored as native prompt text (legacy runs and oversized-context fallbacks).
  * Matches strictly on `agent_runs.input` so user-pasted JSON is never misidentified
  * or collided with another turn's `session_submissions.content`.

@@ -132,7 +132,7 @@ describe('useChatProviderState under assistant WorkspaceHostContext', () => {
 
     updateDefaults.mockResolvedValueOnce(false);
     await expect(result.current.selectProviderModel('codex', 'gpt-5.4')).rejects.toThrow(
-      'Could not save assistant model selection.',
+      'Could not save the model selection for Roz.',
     );
   });
 });

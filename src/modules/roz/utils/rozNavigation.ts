@@ -9,15 +9,15 @@ type RozOutputLocationState = {
   rozOutputPath: string;
 };
 
-/** Route path for the assistant conversation view. */
+/** Route path for the Roz conversation view. */
 export const ROZ_CONVERSATION_PATH = ROZ_ROUTE;
 
-/** Builds the DOM anchor id for one assistant task event card. */
+/** Builds the DOM anchor id for one Roz task event card. */
 export function rozEventAnchorId(id: number | string): string {
   return `${ROZ_EVENT_PREFIX}${id}`;
 }
 
-/** Builds the URL hash fragment (`#roz-event-<id>`) for scrolling to an assistant event. */
+/** Builds the URL hash fragment (`#roz-event-<id>`) for scrolling to a Roz event. */
 export function rozEventHash(id: number | string): string {
   return `#${rozEventAnchorId(id)}`;
 }
@@ -27,7 +27,7 @@ export function normalizeRozEventHash(hash: string): string {
   return hash.replace(/^#assistant-event-/, '#roz-event-');
 }
 
-/** Builds the route URL linking directly to an assistant event in the conversation timeline. */
+/** Builds the route URL linking directly to a Roz event in the conversation timeline. */
 export function rozEventLink(id: number | string): string {
   return `${ROZ_ROUTE}${rozEventHash(id)}`;
 }
@@ -64,7 +64,7 @@ export function rozTaskLink(taskId: string, artifactId?: string | null): string 
   return artifactId ? `${base}${rozArtifactHash(artifactId)}` : base;
 }
 
-/** Builds typed router location state requesting the assistant conversation view to open a file in the editor. */
+/** Builds typed router location state requesting the Roz conversation view to open a file in the editor. */
 export function createRozOutputLocationState(filePath: string): RozOutputLocationState {
   return { rozOutputPath: filePath };
 }

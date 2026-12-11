@@ -44,7 +44,7 @@ const withBindingError = (previous: RozSessionBinding, error: string): RozSessio
   previous.ready ? { ...previous, error } : { ...previous, error }
 );
 
-/** Used by project-workspace/ProjectWorkspaceRoute to supply the assistant session binding without replacing the active tab URL. */
+/** Used by project-workspace/ProjectWorkspaceRoute to supply the Roz session binding without replacing the active tab URL. */
 export function useRozSession(
   open: boolean,
   subscribe: (listener: (event: ServerEvent) => void) => () => void,

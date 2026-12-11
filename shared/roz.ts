@@ -1,4 +1,4 @@
-/** Executors with native support for assistant sessions and scoped task tools. */
+/** Executors with native support for Roz sessions and scoped task tools. */
 export const rozProviders = { opencode: 'OpenCode', codex: 'Codex', antigravity: 'Antigravity', pi: 'Pi' } as const;
 export type RozExecution = { provider: keyof typeof rozProviders; model: string; effort: string; permissionMode: string };
 
@@ -27,12 +27,12 @@ export const DEFAULT_ROZ_DIGEST: RozDigestSettings = {
 /** Only Pi currently guarantees no native session, no MCP and no tools on its draft path. */
 export const DIGEST_PROVIDERS: readonly RozExecution['provider'][] = ['pi'];
 
-/** Maximum number of Unicode code points in a trimmed assistant name. */
+/** Maximum number of Unicode code points in a trimmed Roz name. */
 export const ROZ_NAME_LIMIT = 40;
 
-/** Local assistant state returned to the authenticated workspace. */
+/** Local Roz state returned to the authenticated workspace. */
 export type RozSettings = RozExecution & {
-  /** Empty or absent uses the localized assistant title. */
+  /** Empty or absent uses the localized Roz title. */
   name?: string;
   digest?: RozDigestSettings;
   /** Optional dedicated execution defaults for newly created tasks. `null` inherits the main conversation executor. */
@@ -141,7 +141,7 @@ export type RozArchivedMainTurn = {
 /** Ascending turns; before is the exclusive cursor for the next older page, or null at the beginning. */
 export type RozArchivedMainPage = { turns: RozArchivedMainTurn[]; before: number | null };
 
-/** Durable messages from background work shown in the assistant conversation. */
+/** Durable messages from background work shown in the Roz conversation. */
 export type RozTaskEvent = {
   id: number; task: string; title: string; run: string; kind: RozTaskEventKind; body: string; time: number;
   provider?: RozExecution['provider'] | null; model?: string | null;

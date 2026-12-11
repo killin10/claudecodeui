@@ -13,7 +13,7 @@ export function IdentitySettings({ draft, edit }: { draft: RozSettings; edit: (p
   const online = useOptionalWebSocket()?.isConnected ?? false;
   return (
     <>
-      <SettingsSection title={t('assistantIdentity')}>
+      <SettingsSection title={t('rozIdentity')}>
         <SettingsCard divided>
           <div className="flex items-center gap-3 rounded-t-xl bg-muted/30 p-4">
             <RozAvatar state={online ? 'idle' : 'paused'} replying={false} />

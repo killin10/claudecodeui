@@ -58,13 +58,13 @@ const EVENT_STYLES: Record<RozTaskEventKind, EventVisualStyle> = {
   },
 };
 
-/** Builds the markdown reference prefix inserted when replying to an assistant task event. Used by `RozPage`. */
+/** Builds the markdown reference prefix inserted when replying to a Roz task event. Used by `RozPage`. */
 export function formatRozTaskReplyPrefix(id: number | string, title: string): string {
   const label = title.replace(/[\r\n]/g, ' ').replace(/\]/g, '］');
   return `[${label}](${typeof id === 'number' ? rozEventLink(id) : rozTaskLink(id)}) `;
 }
 
-/** Replaces any existing assistant-event reply prefix at the start of composer text. Used by `RozPage`. */
+/** Replaces any existing task event reply prefix at the start of composer text. Used by `RozPage`. */
 export function replaceRozTaskReplyPrefix(value: string, id: number | string, title: string): string {
   return formatRozTaskReplyPrefix(id, title) + value.replace(ROZ_REPLY_PREFIX_PATTERN, '');
 }

@@ -290,7 +290,7 @@ export async function handleRozMcpJsonRpc(
   return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: -32601, message: 'Unknown method' } } };
 }
 
-/** Returns the required MCP tool names for the assistant role (`task` non-empty vs main conversation). Used by `roz/index.ts`. */
+/** Returns the required MCP tool names for the Roz role (`task` non-empty vs main conversation). Used by `roz/index.ts`. */
 export function requiredRozTools(task: string): readonly string[] {
   return task
     ? ['notify_user', 'ask_user', 'deliver_result']

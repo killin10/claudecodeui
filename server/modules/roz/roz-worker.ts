@@ -296,7 +296,7 @@ export const rozWorker = {
     try {
       maintainRozBackgroundHosts(new Set(), true);
     } catch (error) {
-      console.error('[Roz] Could not stop assistant background hosts', error);
+      console.error('[Roz] Could not stop Roz background hosts', error);
     }
     await Promise.allSettled([
       ...inFlightRuns,

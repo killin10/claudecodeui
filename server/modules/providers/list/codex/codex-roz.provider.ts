@@ -10,7 +10,7 @@ import {
 } from '@/modules/providers/services/roz-turn-preflight.js';
 import type { AnyRecord } from '@/shared/types.js';
 
-/** Adds assistant instructions and task tools to a native Codex thread and forwards its dynamic tools to the live submission's MCP endpoint. */
+/** Adds Roz instructions and task tools to a native Codex thread and forwards its dynamic tools to the live submission's MCP endpoint. */
 export class CodexRozHost {
   private constructor(private rozContext: NonNullable<ReturnType<typeof resolveActiveRozContext>>, private session: string) {}
 
@@ -79,7 +79,7 @@ export class CodexRozHost {
   }
 }
 
-/** Relocates a native Codex assistant thread to a new workspace directory. Used by `list/codex/codex.provider.ts`. */
+/** Relocates a native Codex Roz thread to a new workspace directory. Used by `list/codex/codex.provider.ts`. */
 export async function relocateCodexRozThread(thread: string, directory: string): Promise<boolean> {
   const connection = await codexAppServer.connect();
   try {

@@ -4,7 +4,7 @@ import { preflightTurnScopedRozRun } from '@/modules/providers/services/roz-turn
 import { findPiSessionFileByNativeId } from './pi-environment.js';
 import { relocatePiSessionFileCwd } from './pi-session-file.js';
 
-/** Assistant binding resolved for a Pi submission, separating system instructions from per-turn user input. */
+/** Roz binding resolved for a Pi submission, separating system instructions from per-turn user input. */
 export type PiRozTurnBinding = {
   isRoz: boolean;
   request: string;
@@ -55,7 +55,7 @@ export async function bindPiRozTurn(
 }
 
 /**
- * Updates the `cwd` header of a Pi assistant session file so workspace migration retains history.
+ * Updates the `cwd` header of a Pi Roz session file so workspace migration retains history.
  * Used by `list/pi/pi.provider.ts`.
  */
 export async function relocatePiRozThread(providerSessionId: string, directory: string): Promise<boolean> {

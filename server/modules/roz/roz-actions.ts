@@ -85,7 +85,7 @@ export async function executeTaskCommand(
   );
 }
 
-/** Loads available models for the owner's chosen or default assistant executor. Used by `roz.routes.ts`. */
+/** Loads available models for the owner's chosen or default Roz executor. Used by `roz.routes.ts`. */
 export async function listRozModels(owner: number, requestedProvider: unknown, workspacePath?: string) {
   const { provider } = parseExecution(
     { provider: requestedProvider },
@@ -94,7 +94,7 @@ export async function listRozModels(owner: number, requestedProvider: unknown, w
   return providerModelsService.getProviderModels(provider, resolveRozModelWorkspace(owner, workspacePath));
 }
 
-/** Opens the owner's active assistant session together with its workspace session summary. Used by `roz.routes.ts`. */
+/** Opens the owner's active Roz session together with its workspace session summary. Used by `roz.routes.ts`. */
 export async function openRozSessionWithDetails(owner: number) {
   const session = await openRozSession(owner);
   const details = sessionsService.getSessionDetailsById(session.sessionId);

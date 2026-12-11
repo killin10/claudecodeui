@@ -10,7 +10,7 @@ const WORKSPACE_COLUMNS = 'owner, directory, target, renames, error, revision, s
 
 /**
  * Persistence for Roz command receipts (backed by `idempotency_receipts`),
- * and the unified assistant profile/settings/workspace state (`agent_assistants`).
+ * and the unified Roz profile/settings/workspace state (`agent_assistants`).
  * Composed into `rozDb` for `server/modules/roz/`.
  */
 export const rozWorkspaceDb = {
@@ -29,7 +29,7 @@ export const rozWorkspaceDb = {
     idempotencyReceiptsDb.pruneRozCommands(keepPerOwner, maxAgeDays, nowMs);
   },
 
-  //----------------- SETTINGS & ASSISTANT PROFILE ------------
+  //----------------- SETTINGS & ROZ PROFILE ------------
 
   getSettingsJson(owner: number): string | undefined {
     const row = getConnection()

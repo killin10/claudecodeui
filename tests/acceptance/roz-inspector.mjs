@@ -8,7 +8,7 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   const tab = (name) => header.getByRole('tab', { name, exact: true });
   const strip = page.getByRole('region', { name: '进行中' });
   const pill = (name) => strip.getByRole('button', { name: new RegExp(name) });
-  const drawer = page.getByRole('complementary', { name: '助理任务' });
+  const drawer = page.getByRole('complementary', { name: 'Roz 任务' });
   const exact = (parent, text) => parent.getByText(text, { exact: true });
   await exact(page, '历史输出 main').waitFor();
   assert.equal(

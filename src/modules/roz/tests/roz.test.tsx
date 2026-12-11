@@ -178,7 +178,7 @@ describe('roz UI', () => {
     assert.equal(result.current.context, null);
   });
 
-  it('formats and replaces assistant event reply prefixes safely', () => {
+  it('formats and replaces new and legacy Roz event reply prefixes safely', () => {
     assert.equal(
       formatRozTaskReplyPrefix(42, 'Deploy [v2]\ncheck'),
       '[Deploy [v2］ check](/roz#roz-event-42) ',
@@ -366,7 +366,7 @@ describe('roz UI', () => {
     expect(rozApi.saveSettings.mock.calls[0][0]).toMatchObject(saved);
   });
 
-  it('saves Pi with a qualified model only after the user changes the assistant executor', async () => {
+  it('saves Pi with a qualified model only after the user changes the Roz executor', async () => {
     const initial = { provider: 'codex', model: '', effort: '', permissionMode: 'default', instructions: '', profile: '', memory: '' };
     rozApi.settings.mockResolvedValue(Response.json(initial));
     rozApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
@@ -387,7 +387,7 @@ describe('roz UI', () => {
     ));
   });
 
-  it('task management saves a Pi override to that task without changing assistant defaults', async () => {
+  it('task management saves a Pi override to that task without changing Roz defaults', async () => {
     const task = {
       id: 'task-pi', revision: 3, title: 'Choose executor', criteria: '', requirement: '', updated: 1,
       status: 'waiting' as const, model: 'old', provider: 'codex' as const, effort: '', permissionMode: 'default',
@@ -735,7 +735,7 @@ describe('roz UI', () => {
     assert.equal(combined([{ ...baseTask, displayStatus: 'scheduled', nextCheck: 10_000 }], false, false, false), 'scheduled');
   });
 
-  it('updates all assistant navigation labels on rename and reset without remounting', async () => {
+  it('updates all Roz navigation labels on rename and reset without remounting', async () => {
     let name = '';
     rozApi.tasks.mockImplementation(async () => Response.json([]));
     rozApi.settings.mockImplementation(async () => Response.json({ name }));

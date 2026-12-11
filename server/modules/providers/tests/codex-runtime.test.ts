@@ -89,7 +89,7 @@ for (const text of ['', '  \n\t']) {
   });
 }
 
-test('a resumed assistant thread uses native approvals and preserves configured tools', async t => {
+test('a resumed Roz thread uses native approvals and preserves configured tools', async t => {
   const host = Reflect.construct(CodexRozHost, [{ owner: 1, task: 'task', capability: '', context: null }]);
   t.mock.method(CodexRozHost, 'forSession', () => host);
   const { run, rpc, messages } = fixture(t, rpc => {

@@ -5,7 +5,7 @@ import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import type { ServerEvent } from '@/shared/types';
 import type { RozTaskEvent } from '@shared/roz';
 
-/** The assistant's native transcript reads durable events on mount, reconnect and notification. */
+/** Roz's native transcript reads durable events on mount, reconnect and notification. */
 export function useTaskEvents(enabled: boolean) {
   // The cursor and displayed events advance together, including when multiple socket frames arrive.
   const [events, setEvents] = useState<RozTaskEvent[]>([]);
@@ -39,7 +39,7 @@ export function useTaskEvents(enabled: boolean) {
         if (page.length === 100) dirtyRef.current = true;
       }
     } catch (error) {
-      console.error('Could not load assistant task updates', error);
+      console.error('Could not load Roz task updates', error);
     } finally {
       if (inFlightGenRef.current === gen) {
         inFlightGenRef.current = 0;

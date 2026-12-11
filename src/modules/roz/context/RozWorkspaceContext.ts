@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 
-/** Binds embedded workspace controls to the assistant header and coordinates the two side panels. */
+/** Binds embedded workspace controls to the Roz header and coordinates the two side panels. */
 export const RozWorkspaceContext = createContext<{
   toolbar: HTMLElement | null;
   unread: boolean;

@@ -10,7 +10,7 @@ import {
 
 import { rozSessionReader } from '../roz-session-reader.service.js';
 
-test('assistant inspection scopes searches, rejects unknown/private ids and redacts titles', async () => {
+test('Roz inspection scopes searches, rejects unknown/private ids and redacts titles', async () => {
   closeConnection();
   process.env.DATABASE_PATH = ':memory:';
   await initializeDatabase();
