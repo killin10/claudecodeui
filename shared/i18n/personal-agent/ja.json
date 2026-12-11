@@ -142,6 +142,7 @@
   "mainDefaults": "メイン会話の実行設定",
   "mainDefaultsHint": "メインのアシスタント会話の次のターンに使用されます。",
   "taskDefaults": "タスクのデフォルト実行設定",
+  "parallelTaskLimit": "バックグラウンドタスクの同時実行数の上限（空欄は無制限）",
   "taskDefaultsHint": "新しく作成されるバックグラウンドタスクや定期チェックに使用されます。既存のタスクは現在の設定を維持します。",
   "taskExecutorSeparate": "タスク用に別の実行エンジンを設定する",
   "taskExecutorInheritHint": "新規タスクはメイン会話の実行設定を引き継ぎます（{{executor}} · {{model}}）。"

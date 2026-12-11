@@ -229,10 +229,11 @@ function parseGovernance(
   if (!Number.isSafeInteger(dailyRunLimit) || dailyRunLimit < 0 || dailyRunLimit > 1000) {
     throw new AssistantError('invalidField', 400, { name: 'dailyRunLimit', max: 1000 });
   }
-  const maxConcurrentRuns =
-    input.maxConcurrentRuns === undefined ? (previous.maxConcurrentRuns ?? 1) : Number(input.maxConcurrentRuns);
-  if (!Number.isSafeInteger(maxConcurrentRuns) || maxConcurrentRuns < 1 || maxConcurrentRuns > 8) {
-    throw new AssistantError('invalidField', 400, { name: 'maxConcurrentRuns', max: 8 });
+  const requested = input.maxConcurrentRuns === undefined ? (previous.maxConcurrentRuns ?? 0) : input.maxConcurrentRuns;
+  // Accept numeric strings from older API clients, but never coerce null/false/blank to unlimited.
+  const maxConcurrentRuns = typeof requested === 'string' && requested.trim() ? Number(requested) : requested;
+  if (typeof maxConcurrentRuns !== 'number' || !Number.isSafeInteger(maxConcurrentRuns) || maxConcurrentRuns < 0) {
+    throw new AssistantError('invalidField', 400, { name: 'maxConcurrentRuns', max: Number.MAX_SAFE_INTEGER });
   }
   return { paused, dailyRunLimit, maxConcurrentRuns };
 }
@@ -367,7 +368,7 @@ function setDeadlineTrigger(owner: number, id: string, deadline: unknown, timezo
 export function queueDueChecks(now = new Date()) {
   const nowMs = now.getTime();
   const dayStartIso = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
-  const due = personalAgentDb.listDueTriggers(nowMs);
+  const due = personalAgentDb.listDueTriggers(nowMs, dayStartIso);
   for (const item of due) {
     runCommittedTransaction(() => {
       if (item.kind === 'heartbeat') {

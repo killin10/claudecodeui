@@ -169,6 +169,7 @@ export function AssistantSettings() {
         ...draft,
         requestId: saveTokenRef.current,
       };
+      if (draft.maxConcurrentRuns === saved?.maxConcurrentRuns) delete payload.maxConcurrentRuns;
       if (draft.taskExecution !== undefined || saved?.taskExecution !== undefined) {
         payload.taskExecution = draft.taskExecution ?? null;
       }
@@ -224,6 +225,18 @@ export function AssistantSettings() {
                   className="h-4 w-4 cursor-pointer rounded border-input accent-primary"
                 />
               </div>
+              <label className="flex items-center justify-between gap-4 px-4 py-3 text-sm font-medium sm:px-5">
+                {t('parallelTaskLimit')}
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  max={Number.MAX_SAFE_INTEGER}
+                  value={draft.maxConcurrentRuns || ''}
+                  onChange={(event) => edit({ maxConcurrentRuns: Number(event.target.value) })}
+                  className="w-24 rounded-md border border-input bg-background px-2 py-1"
+                />
+              </label>
               {draft.taskExecution ? (
                 <ExecutionSelect
                   value={draft.taskExecution}

@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS agent_assistants (
   settings TEXT,
   paused INTEGER NOT NULL DEFAULT 0,
   daily_run_limit INTEGER NOT NULL DEFAULT 0,
-  max_concurrent_runs INTEGER NOT NULL DEFAULT 1
+  max_concurrent_runs INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS agent_tasks (${AGENT_TASKS_TABLE_COLUMNS_SQL});
 CREATE INDEX IF NOT EXISTS agent_task_list ON agent_tasks(owner,updated DESC);
@@ -533,7 +533,16 @@ function migrateLegacyTriggersAndInteractions(db: Database): void {
     db.exec('ALTER TABLE agent_assistants ADD COLUMN daily_run_limit INTEGER NOT NULL DEFAULT 0');
   }
   if (!assistantCols.includes('max_concurrent_runs')) {
-    db.exec('ALTER TABLE agent_assistants ADD COLUMN max_concurrent_runs INTEGER NOT NULL DEFAULT 1');
+    db.exec('ALTER TABLE agent_assistants ADD COLUMN max_concurrent_runs INTEGER NOT NULL DEFAULT 0');
+  } else if (db.prepare("SELECT 1 FROM pragma_table_info('agent_assistants') WHERE name = 'max_concurrent_runs' AND dflt_value = '1'").get()) {
+    // Old 1s have no provenance: even saving unrelated preferences persisted 1.
+    // The schema default marks this one-time upgrade; future explicit 1s survive restarts.
+    db.exec(`
+      ALTER TABLE agent_assistants RENAME COLUMN max_concurrent_runs TO legacy_concurrent_runs;
+      ALTER TABLE agent_assistants ADD COLUMN max_concurrent_runs INTEGER NOT NULL DEFAULT 0;
+      UPDATE agent_assistants SET max_concurrent_runs = legacy_concurrent_runs WHERE legacy_concurrent_runs > 1;
+      ALTER TABLE agent_assistants DROP COLUMN legacy_concurrent_runs;
+    `);
   }
 
   const runCols = getColumnNames(db, 'agent_runs');

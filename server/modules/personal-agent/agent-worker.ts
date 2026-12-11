@@ -37,7 +37,8 @@ const inFlightRuns = new Set<Promise<void>>();
 const watchedSubmissions = new Map<string, string>();
 // Tracks runs whose submission hit a terminal state while `processRun` was still in-flight.
 const terminalWokenRuns = new Set<string>();
-const MAX_CONCURRENT_RUNS = 8;
+// Limit new allocations per tick, never the number of outstanding tasks.
+const CLAIM_BATCH_SIZE = 32;
 const ACTIVE_POLL_MS = 750;
 const IDLE_SWEEP_MS = 60_000;
 const COMMAND_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
@@ -59,7 +60,6 @@ function claim(run: AgentRun): boolean {
   if (run.task && isTaskRunInput(context)) {
     context.reporting = 'tools';
     reportingMode = 'tools';
-    personalAgentDb.ensureAgentSessionReportToken(run.agentSessionId, randomBytes(32).toString('hex'));
     const current = agentService.task(run.owner, run.task);
     context.task.question = current.question;
     context.task.questionId = current.questionId;
@@ -74,6 +74,7 @@ function claim(run: AgentRun): boolean {
   }
   run.input = serializeAgentRunInput(context);
   if (!personalAgentDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'), reportingMode)) return false;
+  if (reportingMode) personalAgentDb.ensureAgentSessionReportToken(run.agentSessionId, randomBytes(32).toString('hex'));
   if (run.task) {
     personalAgentDb.markTaskRunningIfQueued(run.task);
     afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
@@ -112,6 +113,7 @@ async function submit(run: AgentRun) {
     });
     personalAgentDb.setRunSubmission(run.id, ack.submissionId);
     submittedId = ack.submissionId;
+    if (run.task) afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner));
   });
   if (submittedId && running) {
     watchedSubmissions.set(submittedId, run.id);
@@ -214,32 +216,12 @@ function tick() {
     ),
   );
   maintainAssistantBackgroundHosts(activeReportingProviders);
-  const activeTaskCountByOwner = new Map<number, number>();
-  const governanceCache = new Map<number, { maxConcurrentRuns: number }>();
-  const eligibleRuns = eligible();
-  for (const run of eligibleRuns) {
-    if (run.state === 'active' && run.task) {
-      activeTaskCountByOwner.set(run.owner, (activeTaskCountByOwner.get(run.owner) ?? 0) + 1);
-    }
-  }
-  for (const run of eligibleRuns) {
-    if (busy.size >= MAX_CONCURRENT_RUNS) break;
-    if (run.state === 'queued' && personalAgentDb.isWorkspaceMoving(run.owner)) continue;
+  let claimed = 0;
+  for (const run of eligible()) {
+    if (run.state === 'queued' && claimed >= CLAIM_BATCH_SIZE) continue;
     if (busy.has(run.id)) continue;
-    if (run.state === 'queued' && run.task) {
-      let gov = governanceCache.get(run.owner);
-      if (!gov) {
-        gov = personalAgentDb.getGovernance(run.owner);
-        governanceCache.set(run.owner, gov);
-      }
-      const currentOwnerActive = activeTaskCountByOwner.get(run.owner) ?? 0;
-      if (currentOwnerActive >= gov.maxConcurrentRuns) continue;
-    }
-    const wasQueued = run.state === 'queued';
     if (!runCommittedTransaction(() => claim(run))) continue;
-    if (wasQueued && run.task) {
-      activeTaskCountByOwner.set(run.owner, (activeTaskCountByOwner.get(run.owner) ?? 0) + 1);
-    }
+    if (run.state === 'queued') claimed++;
     busy.add(run.id);
     const work = processRun(run)
       .catch((error) => {

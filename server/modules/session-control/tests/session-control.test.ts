@@ -158,6 +158,28 @@ test('messages persist, execute once, return their own result and survive failed
   assert.throws(() => sessionControlService.submission(userId + 1, session.sessionId, row.submissionId), /not found/);
 });
 
+test('a full page of resource-blocked submissions does not hide an independent session', async t => {
+  const { create, userId } = await fixture(t);
+  const blocked = await create();
+  const ready = await create();
+  const base = fakeRuntime();
+  const entries: string[] = [];
+  const dispatcher = createSubmissionDispatcher(fakeRuntime({
+    hasBackgroundWork: id => id === blocked.sessionId,
+    run: async (...args) => {
+      entries.push(String(args[2].sessionId));
+      return base.run(...args);
+    },
+  }));
+  const head = Array.from({ length: 101 }, () => sessionControlService.enqueue(userId, blocked.sessionId, 'held'));
+  const tail = sessionControlService.enqueue(userId, ready.sessionId, 'ready');
+  await dispatcher.poll();
+  await eventually(() => sessionControlDb.get(tail.submissionId, userId)?.state === 'succeeded');
+  assert.deepEqual(entries, [ready.sessionId]);
+  assert.ok(head.every(row => sessionControlDb.get(row.submissionId, userId)?.state === 'queued'));
+  dispatcher.close();
+});
+
 test('queued cancellation and restart recovery do not replay active submissions', async (t) => {
   const { create, userId } = await fixture(t);
   const session = await create();

@@ -1108,6 +1108,27 @@ describe('personal-agent UI', () => {
     unmount();
   });
 
+  it('can opt into a task limit and clear it to restore parallel execution', async () => {
+    const initial = { provider: 'codex', model: '', effort: '', permissionMode: 'default',
+      instructions: '', memory: '', profile: '', maxConcurrentRuns: 0 };
+    personalAgentApi.settings.mockResolvedValue(Response.json(initial));
+    personalAgentApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
+    personalAgentApi.models.mockImplementation(async () => Response.json({ DEFAULT: '', OPTIONS: [] }));
+    personalAgentApi.saveSettings
+      .mockResolvedValueOnce(Response.json({ ...initial, maxConcurrentRuns: 1 }))
+      .mockResolvedValueOnce(Response.json(initial));
+    const view = render(<AssistantSettings />);
+    const limit = await view.findByRole('spinbutton', { name: 'parallelTaskLimit' }) as HTMLInputElement;
+    const save = view.getByRole('button', { name: 'saveSettings' });
+    assert.equal(limit.value, '');
+    fireEvent.change(limit, { target: { value: '1' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(personalAgentApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ maxConcurrentRuns: 1 })));
+    fireEvent.change(limit, { target: { value: '' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(personalAgentApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ maxConcurrentRuns: 0 })));
+  });
+
   it('AssistantSettings supports enabling, saving, and resetting a separate task default executor', async () => {
     const initial = {
       provider: 'opencode' as const,

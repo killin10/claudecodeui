@@ -145,11 +145,20 @@ export const sessionControlDb = {
     const row = getConnection().prepare('SELECT * FROM session_submissions WHERE id=? AND user_id=?').get(id, userId) as SubmissionRow | undefined;
     return row ? decode(row) : null;
   },
-  hasQueued(): boolean {
-    return Boolean(getConnection().prepare("SELECT 1 FROM session_submissions WHERE state='queued' LIMIT 1").get());
+  queuedTail(): Pick<SessionSubmission, 'createdAt' | 'submissionId'> | undefined {
+    return getConnection().prepare(
+      "SELECT created_at AS createdAt, id AS submissionId FROM session_submissions WHERE state='queued' ORDER BY created_at DESC, id DESC LIMIT 1",
+    ).get() as Pick<SessionSubmission, 'createdAt' | 'submissionId'> | undefined;
   },
-  queued(excluded: string[] = []): SessionSubmission[] {
-    return (getConnection().prepare(`SELECT * FROM session_submissions WHERE state='queued' ${excluded.length ? 'AND session_id NOT IN (' + excluded.map(() => '?').join(',') + ')' : ''} ORDER BY created_at, id LIMIT 100`).all(...excluded) as SubmissionRow[]).map(decode);
+  queued(after?: SessionSubmission, through?: Pick<SessionSubmission, 'createdAt' | 'submissionId'>): SessionSubmission[] {
+    const rows = getConnection().prepare(`SELECT * FROM session_submissions WHERE state='queued'
+      ${after ? 'AND (created_at, id) > (?, ?)' : ''}
+      ${through ? 'AND (created_at, id) <= (?, ?)' : ''}
+      ORDER BY created_at, id LIMIT 100`).all(
+      ...(after ? [after.createdAt, after.submissionId] : []),
+      ...(through ? [through.createdAt, through.submissionId] : []),
+    ) as SubmissionRow[];
+    return rows.map(decode);
   },
   pending(sessionId: string): number {
     return (getConnection().prepare("SELECT count(*) AS n FROM session_submissions WHERE session_id=? AND state IN ('queued','running','waiting-for-input')").get(sessionId) as {

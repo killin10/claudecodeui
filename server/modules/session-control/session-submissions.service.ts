@@ -1,8 +1,10 @@
-import { sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
+
+import { assistantSession, sessionControlDb, sessionsDb, sessionDraftsDb } from '@/modules/database/index.js';
 import { dispatchIdentity, invalid } from '@/shared/index.js';
 import type { SessionSubmission } from '@/shared/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
-import { chatRunRegistry, onRunSettled, runDetachedChatTurn } from '@/modules/websocket/index.js';
+import { broadcastToConnectedClients, chatRunRegistry, onRunSettled, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 
 import { sessionControlService } from './session-control.service.js';
@@ -16,6 +18,8 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
   const owned = new Map<string, NonNullable<ReturnType<typeof chatRunRegistry.getRun>>>();
   const trackers = new Map<string, ReturnType<typeof createSubmissionResult>>();
   const executing = new Set<string>();
+  // Preserve the existing protection for non-assistant CLI/scheduled submissions.
+  const ordinaryExecuting = new Set<string>();
   const cancellations = new Map<string, Promise<boolean>>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let unsubscribeSettled: (() => void) | undefined;
@@ -79,8 +83,28 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
     } finally {
       owned.delete(row.submissionId);
       trackers.delete(row.submissionId);
+      ordinaryExecuting.delete(row.sessionId);
       executing.delete(row.sessionId);
     }
+  }
+  function dispatchIfReady(row: SessionSubmission): void {
+    if (executing.has(row.sessionId) || chatRunRegistry.isMutationReserved(row.sessionId)
+      || chatRunRegistry.isProcessing(row.sessionId) || runtime.hasBackgroundWork(row.sessionId)) return;
+    const ordinary = !assistantSession(row.sessionId);
+    if (ordinary && ordinaryExecuting.size >= 8) return;
+    if (sessionDraftsDb.listQueuedMessages(row.sessionId).length) return;
+    const session = sessionsDb.getSessionById(row.sessionId);
+    if (!session || session.isArchived) {
+      transitionSubmission(row, ['queued'], 'failed', null, 'Session was deleted or archived before execution.');
+      return;
+    }
+    if (!transitionSubmission(row, ['queued'], 'running')) return;
+    if (!ordinary && row.options.unattended) {
+      broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), row.userId);
+    }
+    executing.add(row.sessionId);
+    if (ordinary) ordinaryExecuting.add(row.sessionId);
+    void execute(row).catch((error) => console.error('[SessionControl] Execution persistence failed', error));
   }
   async function poll(): Promise<void> {
     if (closed || polling || !chatRunRegistry.isAcceptingRuns()) {
@@ -88,29 +112,24 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
     }
     polling = true;
     try {
-      if (!sessionControlDb.hasQueued()) {
-        return;
-      }
+      const tail = sessionControlDb.queuedTail();
+      if (!tail) return;
       const busy = new Set((await sessionsService.listRunningSessions()).map((row) => row.sessionId));
-      for (const row of sessionDraftsDb.listQueuedMessages())
-        busy.add(row.sessionId);
-      for (const row of sessionControlDb.queued([...busy, ...executing])) {
-        if (closed || !chatRunRegistry.isAcceptingRuns() || executing.size >= 8) {
-          break;
+      // Walk a finite snapshot boundary. Blocked heads neither hide later sessions
+      // nor let their own follow-ups jump the queue during a yield.
+      let cursor: SessionSubmission | undefined;
+      for (;;) {
+        const page = sessionControlDb.queued(cursor, tail);
+        if (!page.length) return;
+        for (const row of page) {
+          if (closed || !chatRunRegistry.isAcceptingRuns()) return;
+          if (busy.has(row.sessionId)) continue;
+          busy.add(row.sessionId);
+          dispatchIfReady(row);
         }
-        if (chatRunRegistry.isMutationReserved(row.sessionId) || busy.has(row.sessionId) || executing.has(row.sessionId) || chatRunRegistry.isProcessing(row.sessionId) || runtime.hasBackgroundWork(row.sessionId)) {
-          continue;
-        }
-        const session = sessionsDb.getSessionById(row.sessionId);
-        if (!session || session.isArchived) {
-          transitionSubmission(row, ['queued'], 'failed', null, 'Session was deleted or archived before execution.');
-          continue;
-        }
-        if (!transitionSubmission(row, ['queued'], 'running')) {
-          continue;
-        }
-        executing.add(row.sessionId);
-        void execute(row).catch((error) => console.error('[SessionControl] Execution persistence failed', error));
+        cursor = page[page.length - 1];
+        if (cursor.submissionId === tail.submissionId) return;
+        await yieldToRequests();
       }
     } finally {
       polling = false;

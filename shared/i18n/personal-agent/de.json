@@ -142,6 +142,7 @@
   "mainDefaults": "Standard-Executor für Hauptunterhaltung",
   "mainDefaultsHint": "Wird für den nächsten Zug in der Hauptunterhaltung verwendet.",
   "taskDefaults": "Standard-Executor für Aufgaben",
+  "parallelTaskLimit": "Maximale Anzahl paralleler Hintergrundaufgaben (leer lassen für unbegrenzt)",
   "taskDefaultsHint": "Wird für neu erstellte Hintergrundaufgaben und geplante Prüfungen verwendet. Bestehende Aufgaben behalten ihre Einstellungen.",
   "taskExecutorSeparate": "Separaten Executor für Aufgaben verwenden",
   "taskExecutorInheritHint": "Neue Aufgaben übernehmen den Executor der Hauptunterhaltung ({{executor}} · {{model}})."

@@ -26,6 +26,39 @@ function toNullableId(value: string | null | undefined): string | null {
   return value && value.length > 0 ? value : null;
 }
 
+// Reused inside the claim transaction: an earlier claim in the same scan may
+// have consumed the last opt-in slot or the last run in today's budget.
+const RUN_WITH_GOVERNANCE = `FROM agent_runs r
+LEFT JOIN agent_tasks t ON t.id = r.task_id AND t.owner = r.owner
+LEFT JOIN agent_assistants a ON a.owner = r.owner`;
+const QUEUED_AND_READY = `r.state = 'queued'
+  AND COALESCE(a.target, '') = ''
+  AND (
+    r.task_id IS NULL
+    OR (
+      t.status IN ('queued', 'running')
+      AND t.deletion = 0
+      AND COALESCE(a.paused, 0) = 0
+      AND (COALESCE(a.max_concurrent_runs, 0) = 0 OR (
+        SELECT COUNT(*) FROM agent_runs act
+        WHERE act.owner = r.owner AND act.task_id IS NOT NULL AND act.state = 'active'
+      ) < a.max_concurrent_runs)
+      AND (
+        COALESCE(a.daily_run_limit, 0) = 0
+        OR (
+          SELECT COUNT(*) FROM agent_runs daily
+          WHERE daily.owner = r.owner AND daily.task_id IS NOT NULL
+            AND daily.state <> 'cancelled' AND daily.started_at >= ?
+        ) < a.daily_run_limit
+      )
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM agent_runs earlier
+    WHERE earlier.owner = r.owner AND earlier.task_id IS r.task_id
+      AND earlier.seq < r.seq AND earlier.state IN ('active', 'queued')
+  )`;
+
 function decodeRun(row: AgentRunRow): AgentRun {
   return {
     id: row.id,
@@ -463,38 +496,11 @@ export const personalAgentRunsDb = {
     const dayStartIso = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
     const rows = getConnection()
       .prepare(
-        `SELECT r.* FROM agent_runs r
-         LEFT JOIN agent_tasks t ON t.id = r.task_id
-         LEFT JOIN agent_assistants a ON a.owner = r.owner
+        `SELECT r.* ${RUN_WITH_GOVERNANCE}
          WHERE (r.state = 'active' AND NOT EXISTS (
              SELECT 1 FROM sessions s WHERE s.session_id = r.session_id AND s.resume_after_restart = 1
            ))
-           OR (r.state = 'queued'
-             AND (
-               r.task_id IS NULL
-               OR (
-                 t.status IN ('queued', 'running')
-                 AND t.deletion = 0
-                 AND COALESCE(a.paused, 0) = 0
-                 AND (
-                   SELECT COUNT(*) FROM agent_runs act
-                   WHERE act.owner = r.owner AND act.task_id IS NOT NULL AND act.state = 'active'
-                 ) < COALESCE(a.max_concurrent_runs, 1)
-                 AND (
-                   COALESCE(a.daily_run_limit, 0) = 0
-                   OR (
-                     SELECT COUNT(*) FROM agent_runs daily
-                     WHERE daily.owner = r.owner AND daily.task_id IS NOT NULL
-                       AND daily.state <> 'cancelled' AND daily.started_at >= ?
-                   ) < a.daily_run_limit
-                 )
-               )
-             )
-             AND NOT EXISTS (
-               SELECT 1 FROM agent_runs earlier
-               WHERE earlier.owner = r.owner AND earlier.task_id IS r.task_id
-                 AND earlier.seq < r.seq AND earlier.state IN ('active', 'queued')
-             ))
+           OR (${QUEUED_AND_READY})
          ORDER BY (r.state = 'active') DESC, r.priority DESC, r.seq ASC, r.created_at ASC`,
       )
       .all(dayStartIso) as AgentRunRow[];
@@ -502,15 +508,16 @@ export const personalAgentRunsDb = {
   },
 
   claimQueuedRun(runId: string, inputJson: string, capability: string, reportingMode: string | null = null): boolean {
+    const now = new Date().toISOString();
     return (
       getConnection()
         .prepare(
           `UPDATE agent_runs
            SET state = 'active', input = ?, capability = ?, reporting_mode = COALESCE(?, reporting_mode),
                started_at = COALESCE(started_at, ?)
-           WHERE id = ? AND state = 'queued'`,
+           WHERE id IN (SELECT r.id ${RUN_WITH_GOVERNANCE} WHERE r.id = ? AND ${QUEUED_AND_READY})`,
         )
-        .run(inputJson, toNullableId(capability), toNullableId(reportingMode), new Date().toISOString(), runId).changes > 0
+        .run(inputJson, toNullableId(capability), toNullableId(reportingMode), now, runId, now.slice(0, 10) + 'T00:00:00.000Z').changes > 0
     );
   },
 

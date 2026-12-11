@@ -142,6 +142,7 @@
   "mainDefaults": "Executor da conversa principal",
   "mainDefaultsHint": "Usado para o próximo turno na conversa principal do assistente.",
   "taskDefaults": "Executor padrão de tarefas",
+  "parallelTaskLimit": "Máximo de tarefas simultâneas em segundo plano (deixe em branco para não limitar)",
   "taskDefaultsHint": "Usado para novas tarefas em segundo plano e verificações agendadas. Tarefas existentes mantêm suas configurações.",
   "taskExecutorSeparate": "Usar um executor separado para tarefas",
   "taskExecutorInheritHint": "Novas tarefas herdam o executor principal ({{executor}} · {{model}})."

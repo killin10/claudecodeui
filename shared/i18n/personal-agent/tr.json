@@ -142,6 +142,7 @@
   "mainDefaults": "Ana sohbet yürütücüsü",
   "mainDefaultsHint": "Ana asistan sohbetindeki bir sonraki tur için kullanılır.",
   "taskDefaults": "Varsayılan görev yürütücüsü",
+  "parallelTaskLimit": "Eşzamanlı arka plan görevi üst sınırı (sınırsız olması için boş bırakın)",
   "taskDefaultsHint": "Yeni oluşturulan arka plan görevleri ve zamanlanmış kontroller için kullanılır. Mevcut görevler ayarlarını korur.",
   "taskExecutorSeparate": "Görevler için ayrı yürütücü kullan",
   "taskExecutorInheritHint": "Yeni görevler ana sohbet yürütücüsünü devralır ({{executor}} · {{model}})."

@@ -142,6 +142,7 @@
   "mainDefaults": "主会话默认执行",
   "mainDefaultsHint": "用于「我的助理」主对话的下一轮。",
   "taskDefaults": "任务默认执行",
+  "parallelTaskLimit": "后台任务并发上限（留空表示不限）",
   "taskDefaultsHint": "用于新建的后台任务与定时检查；已有任务保持各自配置不变。",
   "taskExecutorSeparate": "为任务独立配置执行器",
   "taskExecutorInheritHint": "新建任务将沿用主会话执行器（{{executor}} · {{model}}）。"

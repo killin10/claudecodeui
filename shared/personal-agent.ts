@@ -25,6 +25,7 @@ export type AgentSettings = AgentExecution & {
   memory: string;
   paused?: boolean;
   dailyRunLimit?: number;
+  /** Owner's optional simultaneous background task limit. Zero disables it; omitted on write preserves the setting. */
   maxConcurrentRuns?: number;
 };
 export type AgentStatus =

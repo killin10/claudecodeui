@@ -142,6 +142,7 @@
   "mainDefaults": "Eksekutor percakapan utama",
   "mainDefaultsHint": "Digunakan untuk giliran berikutnya dalam percakapan asisten utama.",
   "taskDefaults": "Eksekutor default tugas",
+  "parallelTaskLimit": "Jumlah maksimum tugas latar belakang serentak (kosongkan untuk tanpa batas)",
   "taskDefaultsHint": "Digunakan untuk tugas latar belakang baru dan pemeriksaan terjadwal. Tugas yang ada mempertahankan pengaturannya.",
   "taskExecutorSeparate": "Gunakan eksekutor terpisah untuk tugas",
   "taskExecutorInheritHint": "Tugas baru mewarisi eksekutor percakapan utama ({{executor}} · {{model}})."

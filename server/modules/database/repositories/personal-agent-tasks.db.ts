@@ -43,6 +43,9 @@ const TIMELINE_RUN_REF_SQL = `COALESCE(
   END
 )`;
 
+// Trigger admission counts queued reservations as well as turns already started.
+const TASK_RUN_IN_BUDGET_WINDOW = `task_id IS NOT NULL AND state <> 'cancelled' AND COALESCE(started_at, created_at) >= ?`;
+
 /** Shared SQL projection on `agent_tasks t` keeping full backwards-compatible `AgentTask` DTO fields. */
 const AGENT_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model,
   t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.provider,
@@ -80,8 +83,9 @@ const AGENT_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.crit
 // and a completed report must not keep its old turn visible during executor cleanup.
 const TASK_DISPLAY_PROJECTION_SQL = `${AGENT_TASK_PROJECTION_SQL},
   CASE WHEN t.status IN ('running', 'queued') THEN (
-    SELECT MAX(r.state = 'active' AND r.started_at IS NOT NULL)
-    FROM agent_runs r WHERE r.task_id = t.id AND r.state IN ('active', 'queued') AND r.reported = 0
+    SELECT MAX(r.state = 'active' AND r.started_at IS NOT NULL AND s.state IS NOT 'queued')
+    FROM agent_runs r LEFT JOIN session_submissions s ON s.id = r.submission_id
+    WHERE r.task_id = t.id AND r.state IN ('active', 'queued') AND r.reported = 0
   ) END AS startedOpenRun`;
 
 type TaskDisplayRow = AgentTask & { startedOpenRun: 0 | 1 | null };
@@ -276,7 +280,7 @@ export const personalAgentTasksDb = {
     }));
   },
 
-  listDueTriggers(nowMs: number): Array<{
+  listDueTriggers(nowMs: number, dayStartIso: string): Array<{
     triggerId: string;
     taskId: string | null;
     owner: number;
@@ -318,6 +322,9 @@ export const personalAgentTasksDb = {
                  (tr.kind IN ('cron', 'once')
                    AND COALESCE(a.paused, 0) = 0
                    AND t.status = 'running'
+                   AND (COALESCE(a.daily_run_limit, 0) = 0 OR (
+                     SELECT COUNT(*) FROM agent_runs WHERE owner = tr.owner AND ${TASK_RUN_IN_BUDGET_WINDOW}
+                   ) < a.daily_run_limit)
                    AND NOT EXISTS (SELECT 1 FROM agent_interactions i WHERE i.task_id = t.id AND i.status = 'pending')
                    AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.task_id = t.id AND r.state IN ('queued', 'active')))
                  OR (tr.kind = 'deadline' AND t.status NOT IN ('completed', 'stopped', 'stopping'))
@@ -335,7 +342,7 @@ export const personalAgentTasksDb = {
            tr.next_fire_at ASC
          LIMIT 64`,
       )
-      .all(nowMs) as Array<{
+      .all(nowMs, dayStartIso) as Array<{
       triggerId: string;
       taskId: string | null;
       owner: number;
@@ -416,8 +423,7 @@ export const personalAgentTasksDb = {
       .prepare(
         `SELECT COUNT(*) AS count
          FROM agent_runs
-         WHERE owner = ? AND task_id IS NOT NULL AND state <> 'cancelled'
-           AND COALESCE(started_at, created_at) >= ?`,
+         WHERE owner = ? AND ${TASK_RUN_IN_BUDGET_WINDOW}`,
       )
       .get(owner, sinceIso) as { count: number };
     return row.count;

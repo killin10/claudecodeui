@@ -142,6 +142,7 @@
   "mainDefaults": "Exécuteur de la conversation principale",
   "mainDefaultsHint": "Utilisé pour le prochain tour de votre conversation principale.",
   "taskDefaults": "Exécuteur par défaut des tâches",
+  "parallelTaskLimit": "Nombre maximal de tâches simultanées en arrière-plan (laisser vide pour ne pas limiter)",
   "taskDefaultsHint": "Utilisé pour les nouvelles tâches en arrière-plan et vérifications planifiées. Les tâches existantes conservent leurs réglages.",
   "taskExecutorSeparate": "Utiliser un exécuteur distinct pour les tâches",
   "taskExecutorInheritHint": "Les nouvelles tâches héritent de l’exécuteur principal ({{executor}} · {{model}})."

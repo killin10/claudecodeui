@@ -142,6 +142,7 @@
   "mainDefaults": "Ejecutor de la conversación principal",
   "mainDefaultsHint": "Se usa para el siguiente turno de la conversación principal.",
   "taskDefaults": "Ejecutor predeterminado de tareas",
+  "parallelTaskLimit": "Máximo de tareas de fondo simultáneas (en blanco: sin límite)",
   "taskDefaultsHint": "Se usa para nuevas tareas en segundo plano y comprobaciones programadas. Las tareas existentes conservan su configuración.",
   "taskExecutorSeparate": "Usar un ejecutor independiente para las tareas",
   "taskExecutorInheritHint": "Las nuevas tareas heredan el ejecutor de la conversación principal ({{executor}} · {{model}})."

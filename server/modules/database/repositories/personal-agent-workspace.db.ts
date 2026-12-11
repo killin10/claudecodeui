@@ -55,7 +55,7 @@ export const personalAgentWorkspaceDb = {
     return {
       paused: Boolean(row?.paused),
       dailyRunLimit: row?.daily_run_limit ?? 0,
-      maxConcurrentRuns: row?.max_concurrent_runs ?? 1,
+      maxConcurrentRuns: row?.max_concurrent_runs ?? 0,
     };
   },
 
