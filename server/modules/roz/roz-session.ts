@@ -30,7 +30,7 @@ export function rozNotificationTitle(owner: number, sessionId: string, provider:
   return rozService.displayName(owner);
 }
 
-/** Worker and interactive entry share an idempotent allocation per assistant session generation. */
+/** Worker and interactive entry share an idempotent allocation per Roz session generation. */
 export async function ensureRuntimeSession(owner: number, id: string) {
   const rozSession = rozDb.getRozSessionForEnsure(owner, id);
   if (!rozSession) throw new Error(rozStrings(owner).denied);
@@ -41,7 +41,7 @@ export async function ensureRuntimeSession(owner: number, id: string) {
     projectsDb.createProjectPath(rozSession.directory);
   }
   const token = 'assistant.' + id;
-  // A retry must use the original creation title even if the owner has since changed language or assistant name.
+  // A retry must use the original creation title even if the owner has since changed language or Roz name.
   const previousTitle = initialSessionTitle(owner, id);
   const title = previousTitle ?? (rozSession.task
     ? rozService.task(owner, rozSession.task).title
@@ -153,7 +153,7 @@ export function resumeRozRun(session: string, instruction: string) {
   wakeRozWorker();
 }
 
-/** Records a native chat turn under the owning assistant and scopes MCP access to its running submission. */
+/** Records a native chat turn under its owner's Roz session and scopes MCP access to its running submission. */
 export async function runRozChat(
   sessionId: string,
   owner: number,

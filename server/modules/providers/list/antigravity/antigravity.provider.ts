@@ -283,7 +283,7 @@ export async function openAntigravityTerminal(sessionId: string, cwd: string, ow
   return { ...handoff, executable };
 }
 
-/** Ordinary Chat and assistant sessions share ACP; only a bound assistant dispatch receives task tools. */
+/** Ordinary Chat and Roz sessions share ACP; only a bound Roz dispatch receives task tools. */
 export const antigravityProvider: IProvider = {
   id: 'antigravity',
   runtime,

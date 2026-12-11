@@ -41,7 +41,7 @@ export function useArchivedMainTurns(session: string) {
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          console.error('Could not load assistant conversation history', error);
+          console.error('Could not load Roz conversation history', error);
           setResult(previous => ({ ...previous, completed: request, failed: true }));
         }
       }

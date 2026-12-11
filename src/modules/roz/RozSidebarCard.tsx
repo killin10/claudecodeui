@@ -150,7 +150,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
 }
 
 /**
- * Compact mobile header entry to jump directly to Roz from non-assistant project views.
+ * Compact mobile header entry to jump directly to Roz from non-Roz project views.
  * Used by the `project-workspace` module (`WorkspaceHeader`).
  */
 export function RozHeaderChip({ className = '' }: { className?: string }) {

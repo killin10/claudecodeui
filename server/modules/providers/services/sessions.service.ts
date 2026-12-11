@@ -1079,7 +1079,7 @@ export const sessionsService = {
     return { sessionId, summary };
   },
 
-  /** Checks whether the authenticated user may access a private or assistant-bound session. */
+  /** Checks whether the authenticated user may access a private or Roz-bound session. */
   canAccessSession(sessionId: string, owner: unknown): boolean {
     return sessionsDb.canAccessSession(sessionId, owner);
   },

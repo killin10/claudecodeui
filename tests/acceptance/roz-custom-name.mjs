@@ -12,7 +12,7 @@ await withInspectorFixture('roz-custom-name', async ({ page: settings, ctx, orig
     return tab;
   };
   await settings.goto(origin + '/roz/settings');
-  const input = settings.getByRole('textbox', { name: '助理名称' });
+  const input = settings.getByRole('textbox', { name: 'Roz 名称' });
   assert.equal(await input.getAttribute('placeholder'), 'Roz');
   const chat = await open('/roz');
   const rail = await open('/roz');

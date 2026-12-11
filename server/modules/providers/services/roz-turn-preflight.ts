@@ -31,9 +31,9 @@ type TurnScopedRozPreflight = {
 };
 
 /**
- * Probes the scoped assistant MCP `tools/list` endpoint and verifies that every
+ * Probes the scoped Roz MCP `tools/list` endpoint and verifies that every
  * tool required for `task` is advertised before launching a provider turn.
- * Used by Antigravity, Pi, Codex, and OpenCode assistant adapters.
+ * Used by Antigravity, Pi, Codex, and OpenCode Roz adapters.
  */
 export async function verifyRozMcpTools(input: {
   capability: string;
@@ -63,7 +63,7 @@ export async function verifyRozMcpTools(input: {
  * Parses a serialized `RozRunInput` JSON payload into the effective user
  * request and remaining structured turn context, preserving `originalRequest`
  * when a restart instruction replaces the prompt.
- * Used by turn-scoped assistant adapters (`antigravity-roz.provider.ts`, `pi-roz.provider.ts`).
+ * Used by turn-scoped Roz adapters (`antigravity-roz.provider.ts`, `pi-roz.provider.ts`).
  */
 export function parseRozTurnContext(rawContext: string): ParsedRozTurnContext {
   const parsed = readObjectRecord(JSON.parse(rawContext));
@@ -84,8 +84,8 @@ export function parseRozTurnContext(rawContext: string): ParsedRozTurnContext {
 
 /**
  * Assembles the role instructions and optional background task reporting
- * instructions for an assistant turn.
- * Used by Antigravity, Pi, Codex, and OpenCode assistant adapters.
+ * instructions for a Roz turn.
+ * Used by Antigravity, Pi, Codex, and OpenCode Roz adapters.
  */
 export async function buildRozRoleInstructions(input: {
   task: string;
@@ -101,10 +101,10 @@ export async function buildRozRoleInstructions(input: {
 }
 
 /**
- * Runs the shared preflight for turn-scoped assistant providers (Antigravity and Pi):
- * authorizes the active assistant run, verifies required MCP tools via `tools/list`,
+ * Runs the shared preflight for turn-scoped Roz providers (Antigravity and Pi):
+ * authorizes the active Roz run, verifies required MCP tools via `tools/list`,
  * parses and validates the turn context, and builds role instructions.
- * Returns `null` when the submission does not belong to an assistant workspace/session.
+ * Returns `null` when the submission does not belong to a Roz workspace/session.
  * Used by `antigravity-roz.provider.ts` and `pi-roz.provider.ts`.
  */
 export async function preflightTurnScopedRozRun(

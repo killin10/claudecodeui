@@ -88,7 +88,6 @@ export async function prepareOpenCodeSession(client: OpenCodeClient, input: {
   directory: string;
   permissionMode: unknown;
   permissionModeExplicit: boolean;
-  rozSession?: boolean;
   model?: ModelRef;
 }, signal: AbortSignal): Promise<SessionInfo> {
   const configured = await defaultAgent(client, input.directory, signal);
@@ -112,17 +111,12 @@ export async function prepareOpenCodeSession(client: OpenCodeClient, input: {
     provider: 'opencode',
     appSessionId: input.appSessionId,
   });
-  // Earlier assistant sessions used a private agent. Resume them under the user's native agent.
-  const nativeAgent = (name: string) => input.rozSession && name === 'cloudcli-assistant'
-    ? nonPlanDefault(configured) : name;
-  const agent = nativeAgent(
-    resumedAgent(existing, input.permissionMode, input.permissionModeExplicit, configured, savedPreviousAgent),
-  );
+  const agent = resumedAgent(existing, input.permissionMode, input.permissionModeExplicit, configured, savedPreviousAgent);
   await switchAgent(
     client,
     existing,
     agent,
-    nativeAgent(existing.agent ?? configured),
+    existing.agent ?? configured,
     input.permissionModeExplicit,
     input.appSessionId,
     signal,

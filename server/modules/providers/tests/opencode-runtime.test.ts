@@ -1088,7 +1088,7 @@ test('leaving plan preserves recovery state across agentSwitchFailures and retry
   });
 });
 
-test('legacy assistant resumes the configured native agent, including after a plan turn', async () => {
+test('resume preserves the stored native agent name, including after a plan turn', async () => {
   const appId = 'app-legacy-assistant';
   sessionsDb.createAppSession(appId, 'opencode', projectDir);
   sessionsDb.assignProviderSessionId(appId, 'ses_legacy');
@@ -1096,15 +1096,15 @@ test('legacy assistant resumes the configured native agent, including after a pl
     ses_legacy: { agent: 'cloudcli-assistant' },
   } }, async (client) => {
     const input = { sessionID: 'ses_legacy', appSessionId: appId, directory: projectDir,
-      permissionMode: 'default', permissionModeExplicit: true, rozSession: true };
-    for (const [mode, agent] of [['default', 'reviewer'], ['plan', 'plan'], ['default', 'reviewer']]) {
+      permissionMode: 'default', permissionModeExplicit: true };
+    for (const [mode, agent] of [['default', 'cloudcli-assistant'], ['plan', 'plan'], ['default', 'cloudcli-assistant']]) {
       await prepareOpenCodeSession(client, { ...input, permissionMode: mode }, AbortSignal.timeout(5000));
       assert.equal((await client.session.get({ sessionID: input.sessionID })).agent, agent);
     }
   });
 });
 
-test('assistant appends its task MCP to the native OpenCode configuration', async t => {
+test('Roz appends its task MCP to the native OpenCode configuration', async t => {
   const { rozHostConfig } = await import('@/modules/providers/list/opencode/roz-host.provider.js');
   const native = {
     default_agent: 'reviewer', agents: { reviewer: { mode: 'primary' } },

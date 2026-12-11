@@ -212,7 +212,7 @@ async function copyEntry(source: string, target: string): Promise<void> {
 async function metadata(root: string, identity: string, initialize: boolean) {
   const directory = path.join(root, META);
   if (initialize && !(await stat(directory))) {
-    const staged = await fs.mkdtemp(path.join(root, '.assistant-init-'));
+    const staged = await fs.mkdtemp(path.join(root, '.roz-init-'));
     try {
       await fs.writeFile(path.join(staged, 'identity'), identity, { mode: 0o600 });
       await fs.rename(staged, directory);

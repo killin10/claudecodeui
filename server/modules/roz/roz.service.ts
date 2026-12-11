@@ -40,7 +40,7 @@ export type RozTaskRunInput = RozRunInputBase & {
   latestArtifacts?: Array<{ title: string; body: string; version: number }>;
 };
 
-/** Serialized input payload for a main assistant conversation run. Used within `roz`. */
+/** Serialized input payload for a main Roz conversation run. Used within `roz`. */
 export type RozMainRunInput = RozRunInputBase & {
   task?: undefined;
   rozName?: string;

@@ -268,7 +268,7 @@ test('settings save persists preselected digest execution while ordinary summari
   assert.deepEqual({ enabled: persisted.enabled, provider: persisted.provider, model: persisted.model, effort: persisted.effort }, digest);
 });
 
-test('assistant name is owner-scoped, bounded after trim and reused for creation, retries and notifications', async (t) => {
+test('Roz name is owner-scoped, bounded after trim and reused for creation, retries and notifications', async (t) => {
   const { rozDb } = await import('@/modules/database/index.js');
   const { buildNotificationPayload, registerRozNotificationTitleResolver } = await import('@/modules/notifications/index.js');
   const { providerModelsService } = await import('@/modules/providers/index.js');
@@ -453,6 +453,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
     assert.fail('workspace did not finish syncing');
   }
   await flush();
+  assert.ok(!(await fs.readdir(destination)).some(name => name.startsWith('.roz-init-')));
   // The native session indexer may rediscover the transcript's original project after a resume.
   db.prepare('UPDATE sessions SET project_path=? WHERE session_id=?').run(directory,'workspace-move-main');
   assert.equal(sessionsDb.getSessionById('workspace-move-main')?.project_path,destination);
@@ -883,7 +884,7 @@ test('background reporting uses one static helper script with separate private t
   const { backgroundReportInstructions, cleanupReportClient } = await import('../roz-report.js');
   const session = 'report-static-test';
   const token = randomBytes(32).toString('hex');
-  const dir = path.join(path.dirname(getDatabasePath()), 'assistant-report-clients');
+  const dir = path.join(path.dirname(getDatabasePath()), 'roz-report-clients');
   const legacyFile = path.join(dir, `${session}.cjs`);
   const { mkdir } = await import('node:fs/promises');
   await mkdir(dir, { recursive: true });
@@ -1258,7 +1259,7 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
 
   const interceptor = createRozRuntimeInterceptor(runRozChat);
 
-  // Bound assistant session is intercepted by Roz and given active assistant context.
+  // Bound session is intercepted by Roz and given the active run context.
   const boundPromise = interceptor(
     fakeProvider,
     'hello assistant',

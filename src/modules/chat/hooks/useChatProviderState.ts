@@ -1031,9 +1031,9 @@ export function useChatProviderState({
       if (saved === false) {
         const message = i18n.isInitialized
           ? i18n.t('chat:misc.rozModelSaveFailed', {
-            defaultValue: 'Could not save assistant model selection.',
+            defaultValue: 'Could not save the model selection for Roz.',
           })
-          : 'Could not save assistant model selection.';
+          : 'Could not save the model selection for Roz.';
         throw new Error(message);
       }
       return { scope: 'session' as const, model };

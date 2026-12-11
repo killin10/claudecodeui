@@ -90,7 +90,7 @@ it('shares one binding, pulses all entries and rebinds when another executor cre
 
 it('only new incoming IDs light all entries when chat is not being viewed; opening chat acknowledges them', async () => {
   mount();
-  await waitFor(() => expect(localStorage.getItem('assistant.lastRead:7')).toBe('10'));
+  await waitFor(() => expect(localStorage.getItem('roz.lastRead:7')).toBe('10'));
   emit('roz_main_turn_settled', 11);
   emit('roz_task_event', 12);
   expect(dot()).toBeNull();
@@ -113,14 +113,14 @@ it('only new incoming IDs light all entries when chat is not being viewed; openi
   expect(dot()).toBeTruthy();
   fireEvent.click(conversation());
   expect(dot()).toBeNull();
-  expect(localStorage.getItem('assistant.lastRead:7')).toBe('14');
+  expect(localStorage.getItem('roz.lastRead:7')).toBe('14');
 });
 
 it('restores unread across reload, treats hidden chat as away, and clears on visibility/focus', async () => {
   let visibility: DocumentVisibilityState = 'visible';
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
   const view = mount();
-  await waitFor(() => expect(localStorage.getItem('assistant.lastRead:7')).toBe('10'));
+  await waitFor(() => expect(localStorage.getItem('roz.lastRead:7')).toBe('10'));
   visibility = 'hidden';
   fireEvent(document, new Event('visibilitychange'));
   emit('roz_task_event', 11);
@@ -133,7 +133,7 @@ it('restores unread across reload, treats hidden chat as away, and clears on vis
   visibility = 'visible';
   fireEvent(document, new Event('visibilitychange'));
   expect(dot()).toBeNull();
-  expect(localStorage.getItem('assistant.lastRead:7')).toBe('11');
+  expect(localStorage.getItem('roz.lastRead:7')).toBe('11');
   visibility = 'hidden';
   emit('roz_main_turn_settled', 12);
   visibility = 'visible';

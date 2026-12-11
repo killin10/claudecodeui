@@ -48,7 +48,7 @@ function changedSections(saved?: RozSettings, draft?: RozSettings) {
   };
 }
 
-/** Shares one draft, rollback point and retry token across the assistant's form sections. */
+/** Shares one draft, rollback point and retry token across Roz's form sections. */
 export function useRozSettingsDraft() {
   // Compare edits with the last server-confirmed settings, including server normalization.
   const [saved, setSaved] = useState<RozSettings>();

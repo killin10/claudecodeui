@@ -8,20 +8,20 @@ import type {
 } from '@/shared/index.js';
 
 const DEFAULT_STRINGS: RozHostStrings = {
-  taskServer: 'CloudCLI could not connect this assistant turn to its task tools.',
-  toolsOffline: 'CloudCLI could not connect this assistant turn to its task tools.',
-  taskToolsDenied: 'Task tools are not available for this assistant turn.',
+  taskServer: 'CloudCLI could not connect this Roz turn to its task tools.',
+  toolsOffline: 'CloudCLI could not connect this Roz turn to its task tools.',
+  taskToolsDenied: 'Task tools are not available for this Roz turn.',
   toolFailed: 'Roz task tool failed.',
-  unknownTool: 'Unknown assistant tool.',
+  unknownTool: 'Unknown Roz tool.',
 };
 
 let registeredHooks: RozProviderHooks = {};
 
 /**
- * Registers provider-side assistant hooks from Roz or unit tests
+ * Registers provider hooks supplied by Roz or by unit tests
  * so Providers never imports Roz, hardcodes its HTTP routes, or
  * queries Roz database tables directly.
- * Consumed by Roz bootstrap and Providers assistant host tests.
+ * Consumed by Roz bootstrap and Providers Roz host tests.
  */
 export function registerRozProviderHooks(
   hooks: RozProviderHooks | null,
@@ -45,15 +45,15 @@ async function invokeRegisteredRozMcp(
 }
 
 /**
- * Returns the loopback MCP endpoint URL supplied by the registered assistant hooks.
- * Consumed by Antigravity, Pi, OpenCode assistant hosts, and `callRozMcp`.
+ * Returns the loopback MCP endpoint URL supplied by the registered Roz hooks.
+ * Consumed by Antigravity, Pi, OpenCode Roz hosts, and `callRozMcp`.
  */
 export function getRozMcpEndpointUrl(): string {
   return registeredHooks.getMcpEndpointUrl?.() ?? '';
 }
 
 /**
- * Calls the registered assistant MCP handler in-process, falling back to loopback HTTP
+ * Calls the registered Roz MCP handler in-process, falling back to loopback HTTP
  * using `getRozMcpEndpointUrl()` when no in-process handler is registered.
  * Consumed by `roz-turn-preflight.ts` and `codex-roz.provider.ts`.
  */
@@ -112,7 +112,7 @@ export function isRozTarget(input: {
 }
 
 /**
- * Delegates active assistant run authorization and lookup to the registered hook.
+ * Delegates active Roz run authorization and lookup to the registered hook.
  * Fails closed with HTTP 403 `ROZ_SESSION_LOCKED` if no hook is registered
  * and `(directory, session)` belongs to a Roz session or workspace.
  * Returns `null` when the turn is ordinary.
@@ -136,8 +136,8 @@ export function resolveActiveRozContext(
 }
 
 /**
- * Reads the currently registered assistant provider hooks with safe fallback strings.
- * Consumed by `roz-turn-preflight.ts`, Codex, and OpenCode assistant hosts.
+ * Reads the currently registered Roz provider hooks with safe fallback strings.
+ * Consumed by `roz-turn-preflight.ts`, Codex, and OpenCode Roz hosts.
  */
 export function getRozProviderHooks() {
   return {

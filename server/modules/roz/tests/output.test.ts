@@ -33,7 +33,7 @@ test('output ignores Pi compaction summary rows', () => {
   assert.equal(rozOutputText([realAnswer, compactSummary], true), 'Final answer');
 });
 
-test('STATIC_REPORT_SCRIPT normalizes canonical and legacy report tool prefixes', async (t) => {
+test('STATIC_REPORT_SCRIPT strips only Roz prefixes and leaves other tool names unchanged', async (t) => {
   const prevDb = process.env.DATABASE_PATH;
   const root = await mkdtemp(path.join(os.tmpdir(), 'agent-report-script-'));
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
@@ -50,7 +50,7 @@ test('STATIC_REPORT_SCRIPT normalizes canonical and legacy report tool prefixes'
   const sessionId = 'report-prefix-session';
   const token = 'a'.repeat(64);
   await backgroundReportInstructions(sessionId, token);
-  const scriptPath = path.join(root, 'assistant-report-clients', 'report.cjs');
+  const scriptPath = path.join(root, 'roz-report-clients', 'report.cjs');
   const captureLog = path.join(root, 'captured-requests.jsonl');
   const fetchPreload = path.join(root, 'mock-fetch.cjs');
 
@@ -89,6 +89,7 @@ globalThis.fetch = async (url, init) => {
 
   for (const toolArg of [
     'mcp__cloudcli_roz__deliver_result',
+    'cloudcli_roz:ask_user',
     'roz_notify_user',
     'mcp__cloudcli_assistant__deliver_result',
     'cloudcli_assistant:ask_user',
@@ -107,7 +108,8 @@ globalThis.fetch = async (url, init) => {
 
   assert.deepEqual(
     captured.map((entry) => entry.body.params?.name),
-    ['deliver_result', 'notify_user', 'deliver_result', 'ask_user', 'notify_user', 'ask_user'],
+    ['deliver_result', 'ask_user', 'notify_user', 'mcp__cloudcli_assistant__deliver_result',
+      'cloudcli_assistant:ask_user', 'assistant_notify_user', 'ask_user'],
   );
   assert.ok(captured.every((entry) => entry.headers.Authorization === `Bearer ${token}`));
 });

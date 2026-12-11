@@ -16,7 +16,7 @@ import { readObjectRecord } from '@/shared/utils.js';
 import { parseOpenCodeJsonc } from './opencode-config.js';
 import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
-/** OpenCode launches a private host for each assistant run. Task reporting is bound to the execution session. */
+/** OpenCode launches a private host for each Roz run. Task reporting is bound to the execution session. */
 export function rozHostConfig(roz: { task: string; capability: string }) {
   if (!roz.capability) return undefined;
   const inline = parseOpenCodeJsonc(process.env.OPENCODE_CONFIG_CONTENT || '{}');
@@ -41,10 +41,9 @@ export function rozHostConfig(roz: { task: string; capability: string }) {
 }
 
 const INSTRUCTION_ENTRY_MAX_BYTES = 262_144;
-// Retain persisted instruction keys so resumed sessions replace their old entries.
-const ROZ_PROFILE_ENTRY_KEY = 'cloudcli-assistant-profile';
-const ROZ_CONTEXT_ENTRY_KEY = 'cloudcli-assistant-context';
-const ROZ_QUOTE_ENTRY_KEY = 'cloudcli-assistant-quote';
+const ROZ_PROFILE_ENTRY_KEY = 'cloudcli-roz-profile';
+const ROZ_CONTEXT_ENTRY_KEY = 'cloudcli-roz-context';
+const ROZ_QUOTE_ENTRY_KEY = 'cloudcli-roz-quote';
 const ROZ_CONTEXT_KEYS = [
   ROZ_PROFILE_ENTRY_KEY,
   ROZ_CONTEXT_ENTRY_KEY,
@@ -58,7 +57,7 @@ type RozInstructionEntry = {
   value: Record<string, unknown> | null;
 };
 
-/** Splits serialized interactive assistant context into cache-friendly OpenCode instruction entries, omitting `request` and internal flags. */
+/** Splits serialized interactive Roz context into cache-friendly OpenCode instruction entries, omitting `request` and internal flags. */
 function buildRozContextEntries(rawContext: string): RozInstructionEntry[] | null {
   let parsed: unknown;
   try {
@@ -150,7 +149,7 @@ async function syncRozContextEntries(
   }
 }
 
-/** Attach the assistant role and optional interactive context to the native session independently of its plan or execution agent. Returns whether `assistant.context` was injected via instruction entries. */
+/** Attach the Roz role and optional interactive context to the native session independently of its plan or execution agent. Returns whether `roz.context` was injected via instruction entries. */
 export async function prepareRozHost(
   client: OpenCodeClient,
   directory: string,
@@ -164,7 +163,7 @@ export async function prepareRozHost(
   const reportSessionId = appSessionId || sessionID;
   await client.session.instructions.entry.put({
     sessionID,
-    key: 'cloudcli-assistant',
+    key: 'cloudcli-roz',
     value: await buildRozRoleInstructions({
       task: roz.task,
       sessionId: reportSessionId,
@@ -197,7 +196,7 @@ export async function prepareRozHost(
   return contextInjected;
 }
 
-/** Relocates a native OpenCode assistant session to a new workspace directory. Used by `list/opencode/opencode.provider.ts`. */
+/** Relocates a native OpenCode Roz session to a new workspace directory. Used by `list/opencode/opencode.provider.ts`. */
 export async function relocateOpenCodeRozThread(thread: string, directory: string): Promise<boolean> {
   const signal = AbortSignal.timeout(15_000);
   const { server, client } = await acquireSharedOpenCodeServer(signal);

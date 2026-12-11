@@ -6,7 +6,7 @@ await withInspectorFixture('roz-settings-redesign', async ({ page, origin, out, 
   await page.goto(origin + '/roz/settings');
   const button = name => page.getByRole('button', { name, exact: true });
   const capture = name => page.screenshot({ path: out + '/' + name + '.png', animations: 'disabled' });
-  const name = page.getByRole('textbox', { name: '助理名称' });
+  const name = page.getByRole('textbox', { name: 'Roz 名称' });
   await name.waitFor();
   assert.equal(await button('保存设置').count(), 0);
   await name.fill('小禾');

@@ -100,7 +100,7 @@ test('a bound turn fails before opening a session if the peer cannot install HTT
 });
 
 for (const method of ['new', 'resume', 'load']) {
-  test(`assistant session/${method} receives only the trusted MCP binding`, async t => {
+  test(`Roz session/${method} receives only the trusted MCP binding`, async t => {
     const f = fixture(t, `assistant-${method}`, method === 'new' ? null : 'native-fixture-id');
     const done = f.run({ mcpServers: [{ command: 'unexpected' }] });
     f.runtime.permissions.resolve(await f.permission, { sessionId: f.sessionId, userId: 1, allow: false });
@@ -111,7 +111,7 @@ for (const method of ['new', 'resume', 'load']) {
   });
 }
 
-test('chat options cannot attach assistant tools to an ordinary session', async t => {
+test('chat options cannot attach Roz tools to an ordinary session', async t => {
   const f = fixture(t);
   const done = f.run({ mcpServers: [{ command: 'unexpected' }] });
   f.runtime.permissions.resolve(await f.permission, { sessionId: f.sessionId, userId: 1, allow: false });
@@ -399,7 +399,7 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   }, { merge: true });
   await assert.rejects(
     () => dispatchIdentity.run(submissionId, () => bindAntigravityRozTurn(workspaceDir, appSessionId)),
-    /could not connect this assistant turn/i,
+    /could not connect this Roz turn/i,
   );
 
   // Complete tool list passes and injects background report instructions with persistent reportToken.
@@ -534,7 +534,7 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   assert.equal(savedOcSub?.result.length, 1);
   assert.equal(savedOcSub?.result[0]?.content, 'Part 1 + Part 2');
 
-  // Verify parallel assistant MCP capability remains valid while submission is waiting-for-input.
+  // Verify parallel Roz MCP capability remains valid while submission is waiting-for-input.
   sessionControlDb.transition(submissionId, ['running'], 'waiting-for-input');
   assert.ok(rozDb.findLiveRunByCapability(turnCapability));
   sessionControlDb.transition(submissionId, ['waiting-for-input'], 'running');
@@ -549,10 +549,14 @@ test('AcpPermissions exempts trusted cloudcli_roz MCP tools while OpenCode unatt
     { unattended: true, trustedRozTools: ['notify_user', 'deliver_result'] },
   );
 
-  // Trusted MCP tool auto-approves even in unattended mode.
-  for (const title of ['cloudcli_roz:deliver_result', 'mcp__cloudcli_roz__deliver_result', 'roz_deliver_result',
-    'cloudcli_assistant:deliver_result', 'mcp__cloudcli_assistant__deliver_result', 'assistant_deliver_result']) {
-    const allowedMcp = await acpPermissions.ask(
+  // Only canonical or unprefixed trusted tools auto-approve in unattended mode.
+  for (const [title, optionId] of [
+    ['cloudcli_roz:deliver_result', 'allow-1'], ['mcp__cloudcli_roz__deliver_result', 'allow-1'],
+    ['roz_deliver_result', 'allow-1'], ['deliver_result', 'allow-1'],
+    ['cloudcli_assistant:deliver_result', 'reject-1'], ['mcp__cloudcli_assistant__deliver_result', 'reject-1'],
+    ['assistant_deliver_result', 'reject-1'],
+  ]) {
+    const decision = await acpPermissions.ask(
       {
         sessionId: 'native-1',
         toolCall: { toolCallId: 'tc-mcp', title, kind: 'other' },
@@ -563,7 +567,7 @@ test('AcpPermissions exempts trusted cloudcli_roz MCP tools while OpenCode unatt
       },
       new AbortController().signal,
     );
-    assert.deepEqual(allowedMcp, { outcome: { outcome: 'selected', optionId: 'allow-1' } });
+    assert.deepEqual(decision, { outcome: { outcome: 'selected', optionId } }, title);
   }
   assert.equal(acpFrames.length, 0);
 

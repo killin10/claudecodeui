@@ -11,7 +11,7 @@ import { useTaskSession } from '@/modules/roz/hooks/useTaskSession';
 import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
 import type { RozTask, RozTaskSessionContext } from '@shared/roz';
 
-const WIDTH_KEY = 'assistant.inspector.width';
+const WIDTH_KEY = 'roz.inspector.width';
 const MIN_WIDTH = 320;
 
 function readWidth() {

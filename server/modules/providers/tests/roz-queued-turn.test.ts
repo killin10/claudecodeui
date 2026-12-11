@@ -148,7 +148,7 @@ test('a controlled background task dispatch uses its claimed submission, not the
     // Calling the interceptor directly with the same (now terminal) identity must still be rejected.
     await assert.rejects(dispatchIdentity.run(submissionId, () => providerRuntimeService.run(
       'pi', 'late', { sessionId, cwd: directory }, { userId: owner, send() {} },
-    )), /Invalid assistant submission/);
+    )), /Invalid Roz submission/);
   } finally {
     dispatcher.close();
     chatRunRegistry.clearAll();

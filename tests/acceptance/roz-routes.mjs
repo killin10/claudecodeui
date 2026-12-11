@@ -28,7 +28,7 @@ await withInspectorFixture('roz-routes', async ({ page, ctx, origin, meta, pageE
   await visit('/roz/tasks');
   await page.getByText('检查明日计划', { exact: true }).first().waitFor();
   await visit('/roz/settings');
-  assert.equal(await page.getByRole('textbox', { name: '助理名称' }).inputValue(), '');
+  assert.equal(await page.getByRole('textbox', { name: 'Roz 名称' }).inputValue(), '');
   await visit('/assistant', '/roz');
   await visit('/assistant/tasks', '/roz/tasks');
   await visit(`/assistant/tasks/${meta.alpha.task}`, `/roz/tasks/${meta.alpha.task}`);

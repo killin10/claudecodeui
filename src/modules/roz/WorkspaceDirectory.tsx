@@ -54,7 +54,7 @@ function hasUnresolvedConflicts(preview: Preview, renames: Record<string, string
   return new Set(destinations).size !== destinations.length;
 }
 
-/** Rendered by RozSettings to inspect and relocate the personal agent's workspace directory with conflict preview. */
+/** Rendered by RozSettings to inspect and relocate the Roz workspace directory with conflict preview. */
 export function WorkspaceDirectory() {
   const { t } = useTranslation('roz');
   const inputId = useId();

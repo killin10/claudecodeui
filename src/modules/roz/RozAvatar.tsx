@@ -29,7 +29,7 @@ const DOT_TONES: Record<RozVisualState, string> = {
   idle: 'bg-emerald-500/85',
 };
 
-/** Renders the branded Roz emblem with a live presence status indicator. Used by the assistant sidebar, header and identity settings. */
+/** Renders the branded Roz emblem with a live presence status indicator. Used by the Roz sidebar, header and identity settings. */
 export function RozAvatar({ state, replying, size = 'md' }: RozAvatarProps) {
   const tone = state === 'replying' ? 'active' : state === 'unread' || state === 'scheduled' ? 'idle' : state;
   const boxSize = size === 'sm' ? 'h-7 w-7 rounded-lg' : 'h-9 w-9 rounded-xl';

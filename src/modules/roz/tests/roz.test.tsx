@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
+import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { RozPage } from '@/modules/roz/RozPage';
 import { RozHeaderChip, RozSidebarCard } from '@/modules/roz/RozSidebarCard';
 import { RozSettings } from '@/modules/roz/RozSettings';
@@ -178,7 +179,28 @@ describe('roz UI', () => {
     assert.equal(result.current.context, null);
   });
 
-  it('formats and replaces assistant event reply prefixes safely', () => {
+  it('restores and saves the inspector width under the Roz key', async () => {
+    const key = 'roz.inspector.width';
+    localStorage.setItem(key, '420');
+    try {
+      rozApi.taskSession.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      const view = render(<MemoryRouter><SessionInspector sessionId="inspected" tasks={[]}
+        onObserve={vi.fn()} onClose={vi.fn()} onQuote={vi.fn()} /></MemoryRouter>);
+      await view.findByText('emptyProcess');
+      const pane = view.getByRole('complementary');
+      expect(pane.style.width).toBe('420px');
+      Object.defineProperty(pane.parentElement!, 'clientWidth', { value: 1000 });
+      Object.defineProperty(pane, 'offsetWidth', { get: () => parseInt(pane.style.width, 10) });
+      const separator = view.getByRole('separator');
+      fireEvent.keyDown(separator, { key: 'ArrowLeft' });
+      fireEvent.keyUp(separator, { key: 'ArrowLeft' });
+      expect(localStorage.getItem(key)).toBe('444');
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
+  it('formats and replaces new and legacy Roz event reply prefixes safely', () => {
     assert.equal(
       formatRozTaskReplyPrefix(42, 'Deploy [v2]\ncheck'),
       '[Deploy [v2］ check](/roz#roz-event-42) ',
@@ -366,7 +388,7 @@ describe('roz UI', () => {
     expect(rozApi.saveSettings.mock.calls[0][0]).toMatchObject(saved);
   });
 
-  it('saves Pi with a qualified model only after the user changes the assistant executor', async () => {
+  it('saves Pi with a qualified model only after the user changes the Roz executor', async () => {
     const initial = { provider: 'codex', model: '', effort: '', permissionMode: 'default', instructions: '', profile: '', memory: '' };
     rozApi.settings.mockResolvedValue(Response.json(initial));
     rozApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
@@ -387,7 +409,7 @@ describe('roz UI', () => {
     ));
   });
 
-  it('task management saves a Pi override to that task without changing assistant defaults', async () => {
+  it('task management saves a Pi override to that task without changing Roz defaults', async () => {
     const task = {
       id: 'task-pi', revision: 3, title: 'Choose executor', criteria: '', requirement: '', updated: 1,
       status: 'waiting' as const, model: 'old', provider: 'codex' as const, effort: '', permissionMode: 'default',
@@ -735,7 +757,7 @@ describe('roz UI', () => {
     assert.equal(combined([{ ...baseTask, displayStatus: 'scheduled', nextCheck: 10_000 }], false, false, false), 'scheduled');
   });
 
-  it('updates all assistant navigation labels on rename and reset without remounting', async () => {
+  it('updates all Roz navigation labels on rename and reset without remounting', async () => {
     let name = '';
     rozApi.tasks.mockImplementation(async () => Response.json([]));
     rozApi.settings.mockImplementation(async () => Response.json({ name }));

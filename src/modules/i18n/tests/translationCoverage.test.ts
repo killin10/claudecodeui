@@ -213,7 +213,11 @@ describe('roz translations', () => {
   test.each(languages.map(({ value }) => value))('%s registers every message and interpolation', locale => {
     const source = flatten(i18n.getResourceBundle('en', 'roz'));
     const actual = flatten(i18n.getResourceBundle(locale, 'roz'));
-    expect(source.has('title')).toBe(true);
+    expect(actual.get('title')).toBe('Roz');
+    for (const key of ['rozIdentity', 'name', 'taskSession', 'standbySubtitle']) {
+      expect(actual.get(key), key).toContain('Roz');
+    }
+    expect(placeholdersOf(actual.get('openFromRoz') ?? '')).toEqual(['{{name}}']);
     expect([...actual.keys()].sort()).toEqual([...source.keys()].sort());
     for (const [key, template] of source) {
       const value = actual.get(key)!;

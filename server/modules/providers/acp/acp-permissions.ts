@@ -10,7 +10,7 @@ const buildNotificationEvent = createNotificationEvent as (input: AnyRecord) => 
 const sendUserNotification = notifyUserIfEnabled as (input: AnyRecord) => void;
 
 const NON_MCP_TOOL_KINDS = new Set(['execute', 'edit', 'delete', 'move', 'write']);
-const ROZ_MCP_PREFIX = /^(?:(?:mcp[_-]+)?cloudcli_(?:roz|assistant)[.:/_-]+|(?:roz|assistant)_)/i;
+const ROZ_MCP_PREFIX = /^(?:(?:mcp[_-]+)?cloudcli_roz[.:/_-]+|roz_)/i;
 
 /** The runtime's turn-scoped approval broker. Only one-shot choices are exposed by ordinary Chat. */
 export class AcpPermissions {

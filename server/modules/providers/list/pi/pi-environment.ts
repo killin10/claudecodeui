@@ -360,7 +360,7 @@ async function findSingleMatchInDir(directory: string, suffix: string): Promise<
 
 /**
  * Resolves the exact Pi JSONL file for `(appId, nativeId)`, checking validated stored path,
- * Pi's native project session directory, legacy/assistant managed bucket, and cross-directory lookup.
+ * Pi's native project session directory, legacy/Roz managed bucket, and cross-directory lookup.
  * Used by `list/pi/*`.
  */
 export async function resolvePiSessionFile(
@@ -436,7 +436,7 @@ export async function resolvePiBranchTargetDir(
 
 /**
  * Synchronously checks whether a Pi native session JSONL file still exists in either
- * CloudCLI's private assistant buckets or Pi's native session directory.
+ * CloudCLI's private Roz buckets or Pi's native session directory.
  * Used by `roz-directory.service.ts`.
  */
 export function piHistoryExists(providerSessionId: string): boolean {

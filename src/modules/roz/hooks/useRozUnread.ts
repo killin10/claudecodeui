@@ -13,7 +13,7 @@ function readCursor(key: string): number | null {
 
 /** The server's timeline IDs span executor generations. Only the read watermark needs persistence. */
 export function useRozUnread(owner: string, chatOpen: boolean) {
-  const key = 'assistant.lastRead:' + owner;
+  const key = 'roz.lastRead:' + owner;
   const viewing = useRef(false);
   // Keep synchronous watermarks: socket frames, focus and navigation can precede the next render.
   const latest = useRef(0);

@@ -479,7 +479,7 @@
     "closeModal": "Close command result modal",
     "noDescription": "No description available.",
     "modelChangeFailed": "Unable to change the model right now.",
-    "rozModelSaveFailed": "Could not save assistant model selection.",
+    "rozModelSaveFailed": "Could not save the model selection for Roz.",
     "choiceSavedHint": "Your choice is saved for this session and becomes the default for new chats.",
     "docsSearchSubtitle": "Search built-ins, syntax patterns, and command usage without leaving the chat.",
     "enterModelInfo": "Enter both a model name and model ID.",
