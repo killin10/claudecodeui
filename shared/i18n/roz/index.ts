@@ -15,5 +15,5 @@ import cs from './cs.json' with { type: 'json' };
 import he from './he.json' with { type: 'json' };
 
 /** Shared by the web workspace and owner-scoped assistant notifications. */
-export const assistantLocales = { en, 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ko, fr, es, de, it, 'pt-BR': ptBR, ru, tr, id, cs, he };
-export type AssistantTextKey = keyof typeof en;
+export const rozLocales = { en, 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ko, fr, es, de, it, 'pt-BR': ptBR, ru, tr, id, cs, he };
+export type RozTextKey = keyof typeof en;
