@@ -482,6 +482,8 @@ export const api = {
       del(`/api/providers/${provider}/models/${recordId}${query({ workspacePath })}`),
     setCustomModelsOnly: (provider: string, enabled: boolean, workspacePath?: string) =>
       put(`/api/providers/${provider}/models/custom-only${query({ workspacePath })}`, { enabled }),
+    refreshModels: (provider: string, workspacePath?: string) =>
+      post(`/api/providers/${provider}/models/refresh${query({ workspacePath })}`),
     dismissSideQuestion: (sessionId: string, sideQuestionId: string) =>
       del(
         `/api/providers/sessions/${encodeURIComponent(sessionId)}/side-questions/${encodeURIComponent(sideQuestionId)}`,

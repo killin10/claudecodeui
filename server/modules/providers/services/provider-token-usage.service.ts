@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { sessionExtensionsDb, sessionsDb } from '@/modules/database/index.js';
-import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import type { IProvider } from '@/shared/interfaces.js';
 import type {
   AnyRecord,
   ProviderTokenUsageFileTail,
@@ -27,6 +27,10 @@ type ProviderTokenUsageServiceDependencies = {
   isProviderSessionSuperseded: (providerSessionId: string, provider: string) => boolean;
   /** Whether the session has earlier parts its context was cleared off. */
   hasClearedContext: (sessionId: string) => boolean;
+  /** Lazily resolves an optional provider-owned token-usage reader without creating an ESM import cycle with provider.registry. */
+  resolveProviderUsage: (
+    provider: string,
+  ) => Promise<NonNullable<IProvider['usage']>['getSessionTokenUsage'] | undefined>;
 };
 
 /**
@@ -73,6 +77,10 @@ const defaultDependencies: ProviderTokenUsageServiceDependencies = {
   isProviderSessionSuperseded: (providerSessionId, provider) =>
     sessionsDb.isProviderSessionSuperseded(providerSessionId, provider),
   hasClearedContext: (sessionId) => sessionsDb.getClearedContextSegments(sessionId).length > 0,
+  resolveProviderUsage: async (provider) => {
+    const { providerRegistry } = await import('@/modules/providers/provider.registry.js');
+    return providerRegistry.resolveProvider(provider).usage?.getSessionTokenUsage;
+  },
 };
 
 /**
@@ -297,7 +305,7 @@ export function createProviderTokenUsageService(
       }
 
       const providerSessionId = session.provider_session_id || sessionId;
-      const customUsage = providerRegistry.resolveProvider(session.provider).usage?.getSessionTokenUsage;
+      const customUsage = await dependencies.resolveProviderUsage(session.provider);
       if (customUsage) {
         return customUsage({
           session,

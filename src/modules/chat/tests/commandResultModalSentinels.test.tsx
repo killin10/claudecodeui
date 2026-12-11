@@ -14,6 +14,7 @@ const noopActions: ProviderModelActions = {
   update: async () => {},
   remove: async () => {},
   setCustomModelsOnly: async () => {},
+  refresh: async () => {},
 };
 
 const renderModal = (payload: CommandModalPayload, activeProvider: 'antigravity' | 'pi', activeProviderModel: string) =>

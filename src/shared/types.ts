@@ -35,6 +35,10 @@ export type ProviderModelOption = {
  * library; the server derives it from the provider, not from the options, and it is empty without effort support.
  * `CUSTOM_MODELS_ONLY` is the user's "use only my models" flag: while it is on and a custom model exists, the
  * server lists only custom models and the first is `DEFAULT`. Older servers omit it, which means off.
+ * `BEDROCK` is present while the provider's CLI runs on Amazon Bedrock. It describes the last listing: its
+ * `region`, its time `refreshedAt` (null before the first listing that succeeded), and why it failed in
+ * `error`. It does not say which rows `OPTIONS` holds: a failed listing leaves the built-in fallback there.
+ * The model library shows it next to a Refresh button.
  */
 export type ProviderModelsDefinition = {
   OPTIONS: ProviderModelOption[];
@@ -43,6 +47,11 @@ export type ProviderModelsDefinition = {
   CUSTOM_MODELS_ONLY?: boolean;
   /** Native-only provider library, including saved labels for models temporarily unavailable. */
   NATIVE_MODEL_LIBRARY?: { available: ProviderModelOption[]; saved: ProviderModelOption[] };
+  BEDROCK?: {
+    region: string;
+    refreshedAt: string | null;
+    error?: string;
+  };
 };
 
 /**
@@ -70,6 +79,8 @@ export type ProviderModelActions = {
   remove(provider: LLMProvider, existing: ProviderModelOption): Promise<void>;
   /** Turns the provider's "use only my models" flag on or off. */
   setCustomModelsOnly(provider: LLMProvider, enabled: boolean): Promise<void>;
+  /** Has the server list the provider's models from Amazon Bedrock again. */
+  refresh(provider: LLMProvider): Promise<void>;
 };
 
 // ---------------------------
@@ -1083,6 +1094,12 @@ export type DiffLine = {
 export type DiffStats = {
   added: number;
   removed: number;
+};
+
+/** A quote in a sent message, as read off its rendered blockquote when it is clicked: the quoted text, and the session it was taken from when the quote names another one (null when it was said in the session it sits in). Passed up from the markdown renderer so the chat can scroll to the reply the text came from. */
+export type QuoteReference = {
+  quote: string;
+  sessionId: string | null;
 };
 
 // ---------------------------

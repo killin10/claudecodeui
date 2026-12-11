@@ -38,6 +38,7 @@ function ProjectMainRegion({
     newSessionTrigger,
     registerOptimisticSession,
     handleProjectSelect,
+    handleNewSession,
     refreshProjectsSilently,
     renameSession,
     routeSessionId,
@@ -102,6 +103,7 @@ function ProjectMainRegion({
       onMenuClick={assistant ? undefined : handleOpenSidebar}
       isLoading={!assistant && isLoadingProjects}
       onNavigateToSession={handleNavigateToSession}
+      onNewSession={handleNewSession}
       onSessionEstablished={handleSessionEstablished}
       onShowSettings={openSettings}
       externalMessageUpdate={externalMessageUpdate}
