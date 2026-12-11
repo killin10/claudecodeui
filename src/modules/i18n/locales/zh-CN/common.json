@@ -19,7 +19,7 @@
   },
   "tabs": {
     "chat": "聊天",
-    "shell": "Shell",
+    "shell": "TUI",
     "files": "文件",
     "git": "源代码管理",
     "tasks": "任务",
