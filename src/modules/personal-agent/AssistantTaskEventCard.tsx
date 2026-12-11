@@ -1,5 +1,5 @@
-import { Activity, AlertTriangle, CheckCircle2, CircleHelp, FileText } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { Activity, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, FileText } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import { Link, useLocation } from 'react-router-dom';
@@ -14,7 +14,7 @@ import {
 import { useAssistantWorkspace } from '@/modules/personal-agent/context/AssistantWorkspaceContext';
 import { TaskExecutionLabel } from '@/modules/personal-agent/TaskExecutionLabel';
 import { copyTextToClipboard } from '@/shared/utils';
-import type { AgentTaskEvent, AgentTaskEventKind } from '@shared/personal-agent';
+import type { AgentOutputFile, AgentTaskEvent, AgentTaskEventKind } from '@shared/personal-agent';
 
 const ASSISTANT_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/assistant(?:#assistant-event-\d+|\/tasks\/[^)\s]+)\)\s*/;
 
@@ -66,6 +66,73 @@ export function formatAssistantTaskReplyPrefix(id: number | string, title: strin
 /** Replaces any existing assistant-event reply prefix at the start of composer text. Used by `AssistantPage`. */
 export function replaceAssistantTaskReplyPrefix(value: string, id: number | string, title: string): string {
   return formatAssistantTaskReplyPrefix(id, title) + value.replace(ASSISTANT_REPLY_PREFIX_PATTERN, '');
+}
+
+// Compare whole directories, never a partial name such as /repo/src and /repo/src-old.
+function displayFilePaths(files: AgentOutputFile[]): string[] {
+  const paths = files.map(file => file.path);
+  const first = paths[0];
+  const separator = first.startsWith('/') ? '/' : '\\';
+  if (paths.length === 1) {
+    const parts = first.split(separator);
+    return [parts.length > 4 ? parts.slice(-3).join(separator) : first];
+  }
+  const directories = first.split(separator).slice(0, -1);
+  while (directories.length) {
+    const prefix = directories.join(separator) + separator;
+    // Keep the root visible when the files have no directory in common.
+    if (prefix === separator) break;
+    if (paths.every(path => path.startsWith(prefix))) return paths.map(path => path.slice(prefix.length));
+    directories.pop();
+  }
+  return paths;
+}
+
+function DeliveredFiles({ files, onFileOpen }: {
+  files: AgentOutputFile[];
+  onFileOpen?: (path: string) => void;
+}) {
+  const { t } = useTranslation();
+  // Disclosure belongs to this event, independent of its directly visible artifacts.
+  const [expanded, setExpanded] = useState(false);
+  const created = files.filter(file => file.change === 'created').length;
+  const modified = files.length - created;
+  const counts = [
+    created > 0 && t('assistant:createdFilesCount', { count: created }),
+    modified > 0 && t('assistant:modifiedFilesCount', { count: modified }),
+  ].filter(Boolean).join(' / ');
+  const summary = `${t('assistant:changedFilesCount', { count: files.length })} · ${counts}`;
+  const labels = expanded ? displayFilePaths(files) : [];
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+
+  return (
+    <div className="min-w-0 space-y-1 text-xs">
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
+        className="flex max-w-full items-center gap-1 rounded-md px-1.5 py-1 font-medium hover:bg-accent">
+        <Chevron aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate" title={summary}>{summary}</span>
+      </button>
+      {expanded && (
+        <ul className="max-h-64 space-y-1 overflow-y-auto">
+          {files.map((file, i) => (
+            <li key={file.path} className="flex items-center gap-2 rounded-md border border-border/50 bg-background/60 px-2 py-1">
+              <span className="shrink-0 rounded bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
+                {t('assistant:' + file.change)}
+              </span>
+              <button type="button" title={file.path} onClick={() => onFileOpen?.(file.path)}
+                className="min-w-0 flex-1 truncate text-start text-primary underline">
+                {labels[i]}
+              </button>
+              <button type="button" onClick={() => void copyTextToClipboard(file.path)}
+                className="shrink-0 text-muted-foreground hover:text-foreground">
+                {t('common:fileOperations.copyPath')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 type AssistantTaskEventCardProps = {
@@ -156,32 +223,7 @@ export function AssistantTaskEventCard({
         <span className="text-xs text-muted-foreground">{t('assistant:noDeliveredFiles')}</span>
       )}
       {event.files && event.files.length > 0 && (
-        <div className="space-y-1">
-          {event.files.map((file) => (
-            <div
-              key={file.path}
-              className="flex flex-wrap items-center gap-2 rounded-lg border border-border/50 bg-background/60 px-2.5 py-1 text-xs"
-            >
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                {t('assistant:' + file.change)}
-              </span>
-              <button
-                type="button"
-                className="min-w-0 flex-1 break-all text-start text-primary underline"
-                onClick={() => onFileOpen?.(file.path)}
-              >
-                {file.path}
-              </button>
-              <button
-                type="button"
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-                onClick={() => void copyTextToClipboard(file.path)}
-              >
-                {t('common:fileOperations.copyPath')}
-              </button>
-            </div>
-          ))}
-        </div>
+        <DeliveredFiles key={event.id} files={event.files} onFileOpen={onFileOpen} />
       )}
       {!event.deleted && (
         <div className="flex flex-wrap items-center gap-3 pt-0.5">

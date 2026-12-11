@@ -204,7 +204,7 @@ describe('personal-agent UI', () => {
       files: [{ path: '/tmp/report.md', change: 'created' }],
     };
 
-    const { getByText, rerender, queryByText } = render(
+    const { getByText, getByRole, rerender, queryByText } = render(
       <MemoryRouter>
         <AssistantTaskEventCard
           event={activeEvent}
@@ -219,6 +219,7 @@ describe('personal-agent UI', () => {
     assert.equal(getByText('assistant:openSession').closest('a')?.pathname, '/session/session-1');
     getByText('Pi · fixture-model');
     fireEvent.click(getByText('Summary'));
+    fireEvent.click(getByRole('button', { expanded: false }));
     fireEvent.click(getByText('/tmp/report.md'));
     fireEvent.click(getByText('assistant:reply'));
     assert.deepEqual(opened, ['/tmp/summary.md', '/tmp/report.md']);
