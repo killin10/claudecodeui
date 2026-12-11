@@ -12,6 +12,7 @@ import Database from 'better-sqlite3';
 import { closeConnection, initializeDatabase, sessionMessagesDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { BackgroundTaskSummary, WorkflowAgentActivity } from '@/shared/types.js';
 import { AppError, IS_PLATFORM } from '@/shared/utils.js';
@@ -357,6 +358,31 @@ test('the refresh route returns the catalog of a provider with nothing to list a
     assert.deepEqual(refreshed.data.models, read.data.models);
     assert.equal('BEDROCK' in refreshed.data.models, false);
   });
+});
+
+test('the refresh route forwards workspacePath query parameter to refreshProviderModels', async () => {
+  const seen: Array<{ provider: string; workspacePath?: string }> = [];
+  const originalRefresh = providerModelsService.refreshProviderModels;
+  providerModelsService.refreshProviderModels = async (provider, workspacePath) => {
+    seen.push({ provider, workspacePath });
+    return { DEFAULT: 'scoped/model', OPTIONS: [{ value: 'scoped/model', label: 'Scoped' }] };
+  };
+  try {
+    await withProviderServer(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/api/providers/opencode/models/refresh?workspacePath=${encodeURIComponent('/tmp/work-a')}`,
+        { method: 'POST' },
+      );
+      const body = await response.json() as { success: boolean; data: { models: { DEFAULT: string } } };
+      assert.equal(response.status, 200);
+      assert.equal(body.success, true);
+      assert.equal(body.data.models.DEFAULT, 'scoped/model');
+    });
+  } finally {
+    providerModelsService.refreshProviderModels = originalRefresh;
+  }
+
+  assert.deepEqual(seen, [{ provider: 'opencode', workspacePath: '/tmp/work-a' }]);
 });
 
 test('the custom-only route restricts a provider catalog to its custom models', async () => {

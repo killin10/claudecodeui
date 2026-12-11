@@ -208,9 +208,9 @@ export interface IProviderModels {
    * Rebuilds a catalog that the adapter lists from outside the source tree,
    * and returns it. Only adapters with such a catalog implement it: Claude and
    * Codex while their CLI runs on Amazon Bedrock. The Providers service falls
-   * back to `getSupportedModels()` for the rest.
+   * back to `getSupportedModels(workspacePath)` for the rest.
    */
-  refreshSupportedModels?(): Promise<ProviderModelsDefinition>;
+  refreshSupportedModels?(workspacePath?: string): Promise<ProviderModelsDefinition>;
 
   /**
    * Reads the model the provider itself believes one session is running with.

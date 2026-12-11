@@ -247,9 +247,14 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
    * the source tree (Claude and Codex on Amazon Bedrock), and returns the
    * merged catalog. For every other adapter this reads the catalog as usual.
    */
-  const refreshProviderModels = async (provider: LLMProvider): Promise<ProviderModelsDefinition> => {
+  const refreshProviderModels = async (
+    provider: LLMProvider,
+    workspacePath?: string,
+  ): Promise<ProviderModelsDefinition> => {
     const models = resolveProvider(provider).models;
-    const predefined = await (models.refreshSupportedModels?.() ?? models.getSupportedModels());
+    const predefined = await (
+      models.refreshSupportedModels?.(workspacePath) ?? models.getSupportedModels(workspacePath)
+    );
     return readMergedCatalog(provider, predefined);
   };
 

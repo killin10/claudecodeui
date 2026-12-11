@@ -37,6 +37,9 @@ function renderTranscript(withNewSession = true) {
   render(
     <div ref={containerRef} data-testid="transcript">
       <div className="chat-message assistant"><p data-testid="reply">The cable is too short for the desk.</p></div>
+      <section data-quote-ignore="true">
+        <div className="chat-message assistant"><p data-testid="host-event">Task finished cleanly.</p></div>
+      </section>
       <div className="chat-message user"><p data-testid="own-turn">Which one should I buy?</p></div>
       <QuoteSelectionMenu
         containerRef={containerRef}
@@ -418,4 +421,14 @@ test('the arrow keys move through the items', () => {
   assert.equal(items.indexOf(document.activeElement as HTMLElement), 0);
   fireEvent.keyDown(document, { key: 'ArrowUp' });
   assert.equal(items.indexOf(document.activeElement as HTMLElement), 2);
+});
+
+test('selecting or right-clicking text inside a data-quote-ignore host event does not open quote actions', () => {
+  renderTranscript();
+  selectWithMouse('host-event');
+  assert.equal(isShown('toolbar'), false);
+
+  const browserMenuOpens = rightClick(screen.getByTestId('host-event'));
+  assert.equal(browserMenuOpens, true);
+  assert.equal(isShown('menu'), false);
 });

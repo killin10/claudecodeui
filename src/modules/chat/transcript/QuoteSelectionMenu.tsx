@@ -117,7 +117,7 @@ function readQuotableSelection(container: HTMLElement): { text: string; range: R
     ? range.startContainer
     : range.startContainer.parentElement;
   const message = startElement?.closest('.chat-message');
-  if (!message || message.classList.contains('user')) {
+  if (!message || message.classList.contains('user') || startElement?.closest('[data-quote-ignore="true"]')) {
     return null;
   }
 

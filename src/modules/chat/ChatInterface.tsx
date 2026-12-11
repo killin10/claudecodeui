@@ -696,7 +696,7 @@ function ChatInterface({
               onLoadFullTranscript={loadFullTranscript}
               renderHostEvent={renderHostEvent}
               onQuoteInReply={handleQuoteInReply}
-              onQuoteInNewSession={onStartNewSession ? handleQuoteInNewSession : undefined}
+              onQuoteInNewSession={onStartNewSession && !hostExecution ? handleQuoteInNewSession : undefined}
               onOpenQuoteSource={handleOpenQuoteSource}
             />
           </TranscriptSessionContext.Provider>

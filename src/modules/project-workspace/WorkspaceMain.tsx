@@ -30,8 +30,8 @@ type WorkspaceMainProps = {
   onMenuClick?: () => void;
   isLoading: boolean;
   onNavigateToSession: (targetSessionId: string, options?: SessionNavigationOptions) => void;
-  /** Opens a blank new session in a project — used by the chat to take a quote into one. */
-  onNewSession: (project: Project) => void;
+  /** Opens a blank new session in a project — used by the chat to take a quote into one; omitted in single-session hosts like Personal Agent. */
+  onNewSession?: (project: Project) => void;
   onSessionEstablished: (sessionId: string, context: SessionEstablishedContext) => void;
   onShowSettings: (tab?: SettingsMainTab) => void;
   externalMessageUpdate: number;

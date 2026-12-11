@@ -901,3 +901,32 @@ test('a refresh reads the catalog of an adapter with nothing to list again', asy
   assert.equal(models.DEFAULT, 'cursor-default');
   assert.equal('BEDROCK' in models, false);
 });
+
+test('refreshProviderModels forwards workspacePath to refreshSupportedModels and fallback getSupportedModels', async () => {
+  const seenWorkspaces: Array<string | undefined> = [];
+  const createScopedService = (withRefresh: boolean) => createProviderModelsService({
+    catalog: createCatalogStore(),
+    sessions: createSessionStore(),
+    settings: createSettingsStore(),
+    resolveProvider: () => ({
+      models: {
+        getSupportedModels: async (workspacePath?: string): Promise<ProviderModelsDefinition> => {
+          seenWorkspaces.push(workspacePath);
+          return { OPTIONS: [{ value: 'scoped-model', label: 'Scoped' }], DEFAULT: 'scoped-model' };
+        },
+        ...(withRefresh ? {
+          refreshSupportedModels: async (workspacePath?: string): Promise<ProviderModelsDefinition> => {
+            seenWorkspaces.push(workspacePath);
+            return { OPTIONS: [{ value: 'refreshed-model', label: 'Refreshed' }], DEFAULT: 'refreshed-model' };
+          },
+        } : {}),
+        getCurrentActiveModel: async (): Promise<ProviderCurrentActiveModel> => ({ model: 'scoped-model' }),
+      },
+    }),
+  });
+
+  await createScopedService(true).refreshProviderModels('opencode', '/repo/a');
+  await createScopedService(false).refreshProviderModels('opencode', '/repo/b');
+
+  assert.deepEqual(seenWorkspaces, ['/repo/a', '/repo/b']);
+});

@@ -726,7 +726,10 @@ router.post(
   '/:provider/models/refresh',
   asyncHandler(async (req: Request, res: Response) => {
     const provider = parseProvider(req.params.provider);
-    const models = await providerModelsService.refreshProviderModels(provider);
+    const models = await providerModelsService.refreshProviderModels(
+      provider,
+      readOptionalQueryString(req.query.workspacePath),
+    );
     res.json(createApiSuccessResponse({ provider, models }));
   }),
 );

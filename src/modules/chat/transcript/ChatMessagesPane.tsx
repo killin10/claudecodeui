@@ -384,7 +384,7 @@ function ChatMessagesPane({
                 prevMessage = null;
                 const anchor = hostEvent.anchorId;
                 return (
-                  <section id={anchor} key={anchor}>
+                  <section id={anchor} key={anchor} data-quote-ignore="true">
                     <MessageComponent message={item} prevMessage={null} provider={typeof item.provider === 'string' ? item.provider : ''} createDiff={createDiff}>
                       {renderHostEvent(item)}
                     </MessageComponent>

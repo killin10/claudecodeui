@@ -103,7 +103,7 @@ function ProjectMainRegion({
       onMenuClick={assistant ? undefined : handleOpenSidebar}
       isLoading={!assistant && isLoadingProjects}
       onNavigateToSession={handleNavigateToSession}
-      onNewSession={handleNewSession}
+      onNewSession={assistant ? undefined : handleNewSession}
       onSessionEstablished={handleSessionEstablished}
       onShowSettings={openSettings}
       externalMessageUpdate={externalMessageUpdate}
