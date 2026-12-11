@@ -5,7 +5,6 @@ import { ChevronRight } from 'lucide-react';
 
 import { useAssistantTasks } from '@/modules/personal-agent/hooks/useAssistantTasks';
 import {
-  displayStatus,
   TASK_STATES,
   TaskDetailView,
   TaskStatus,
@@ -16,6 +15,7 @@ import {
   assistantTaskLink,
   createAssistantOutputLocationState,
 } from '@/modules/personal-agent/utils/assistantNavigation';
+import { taskDisplayStatus } from '@shared/personal-agent';
 import type { AgentTask } from '@shared/personal-agent';
 
 function TaskLink({ task }: { task: AgentTask }) {
@@ -23,7 +23,7 @@ function TaskLink({ task }: { task: AgentTask }) {
   const minutes = Math.max(0, Math.floor((Date.now() - task.updated) / 60000));
   const relative = new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto' });
   const date = new Date(task.updated);
-  const preview = (displayStatus(task) === 'waiting' && task.question) || task.summary || task.requirement;
+  const preview = (taskDisplayStatus(task) === 'waiting' && task.question) || task.summary || task.requirement;
   return (
     <div>
       <Link
@@ -50,7 +50,7 @@ function TaskLink({ task }: { task: AgentTask }) {
         </div>
         <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-muted-foreground" />
       </Link>
-      {displayStatus(task) === 'waiting' && task.questionEvent && (
+      {taskDisplayStatus(task) === 'waiting' && task.questionEvent && (
         <Link
           className="mx-4 mb-3 inline-block text-sm text-primary hover:underline"
           to={assistantReplyLink(task.questionEvent)}
@@ -92,7 +92,7 @@ function TaskList({
   return (
     <>
       {(Object.keys(groups) as (keyof typeof groups)[]).map((group) => {
-        const rows = tasks.filter((task) => TASK_STATES[displayStatus(task)].group === group);
+        const rows = tasks.filter((task) => TASK_STATES[taskDisplayStatus(task)].group === group);
         if (!rows.length) return null;
         const expanded = group !== 'closed' || (showClosed ?? rows.length === tasks.length);
         const heading = (

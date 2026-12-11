@@ -71,6 +71,8 @@
   "openSession": "セッションを開く",
   "pause": "以降の実行を一時停止",
   "resume": "再開",
+  "scheduled": "トリガー待ち",
+  "awaitingResult": "結果待ち",
   "queued": "待機中",
   "running": "実行中",
   "paused": "一時停止中",

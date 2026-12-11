@@ -71,6 +71,8 @@
   "openSession": "Buka sesi",
   "pause": "Jeda eksekusi berikutnya",
   "resume": "Lanjutkan",
+  "scheduled": "Menunggu pemicu",
+  "awaitingResult": "Menunggu hasil",
   "queued": "Dalam antrean",
   "running": "Berjalan",
   "paused": "Dijeda",

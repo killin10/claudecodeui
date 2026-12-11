@@ -71,6 +71,8 @@
   "openSession": "Sitzung öffnen",
   "pause": "Weitere Ausführungen pausieren",
   "resume": "Fortsetzen",
+  "scheduled": "Wartet auf Auslösung",
+  "awaitingResult": "Wartet auf Ergebnis",
   "queued": "In Warteschlange",
   "running": "Wird ausgeführt",
   "paused": "Pausiert",

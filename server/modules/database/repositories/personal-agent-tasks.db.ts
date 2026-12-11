@@ -76,6 +76,28 @@ const AGENT_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.crit
     ORDER BY i.rowid DESC LIMIT 1
   ), '') AS questionId`;
 
+// Only inspect unfinished turns. A later queued follow-up must not hide an active turn,
+// and a completed report must not keep its old turn visible during executor cleanup.
+const TASK_DISPLAY_PROJECTION_SQL = `${AGENT_TASK_PROJECTION_SQL},
+  CASE WHEN t.status IN ('running', 'queued') THEN (
+    SELECT MAX(r.state = 'active' AND r.started_at IS NOT NULL)
+    FROM agent_runs r WHERE r.task_id = t.id AND r.state IN ('active', 'queued') AND r.reported = 0
+  ) END AS startedOpenRun`;
+
+type TaskDisplayRow = AgentTask & { startedOpenRun: 0 | 1 | null };
+
+function withDisplayStatus({ startedOpenRun, ...task }: TaskDisplayRow, now: number): AgentTask {
+  let displayStatus: NonNullable<AgentTask['displayStatus']> = task.status;
+  if (task.status === 'queued' || task.status === 'running') {
+    if (task.question) displayStatus = 'waiting';
+    else if (startedOpenRun !== null) displayStatus = startedOpenRun ? 'running' : 'queued';
+    else if (task.nextCheck) displayStatus = task.nextCheck > now ? 'scheduled' : 'queued';
+    // An executor may finish its turn before sending the asynchronous result.
+    else if (task.status === 'running') displayStatus = 'awaitingResult';
+  }
+  return { ...task, displayStatus };
+}
+
 function toNullableId(value: string | null | undefined): string | null {
   return value && value.length > 0 ? value : null;
 }
@@ -93,6 +115,13 @@ export const personalAgentTasksDb = {
     return getConnection()
       .prepare(`SELECT ${AGENT_TASK_PROJECTION_SQL} FROM agent_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
       .get(id, owner) as AgentTask | undefined;
+  },
+
+  getTaskForDisplay(owner: number, id: string): AgentTask | undefined {
+    const row = getConnection()
+      .prepare(`SELECT ${TASK_DISPLAY_PROJECTION_SQL} FROM agent_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
+      .get(id, owner) as TaskDisplayRow | undefined;
+    return row && withDisplayStatus(row, Date.now());
   },
 
   isTaskCreatedByRun(owner: number, taskId: string, runId: string): boolean {
@@ -142,9 +171,9 @@ export const personalAgentTasksDb = {
   },
 
   listTasks(owner: number, query: string, status: string, since: number, until: number, limit: number, offset: number): AgentTask[] {
-    return getConnection()
+    const rows = getConnection()
       .prepare(
-        `SELECT ${AGENT_TASK_PROJECTION_SQL},
+        `SELECT ${TASK_DISPLAY_PROJECTION_SQL},
           (SELECT i.timeline_entry_id FROM agent_interactions i
             WHERE i.task_id = t.id AND i.status = 'pending'
             ORDER BY i.rowid DESC LIMIT 1) AS questionEvent,
@@ -153,7 +182,9 @@ export const personalAgentTasksDb = {
           FROM agent_tasks t WHERE t.owner=? AND t.deletion<>2 AND instr(lower(t.title),lower(?))>0 AND (?='' OR t.status=?)
         AND t.updated BETWEEN ? AND ? ORDER BY t.updated DESC, t.rowid DESC LIMIT ? OFFSET ?`,
       )
-      .all(owner, query, status, status, since, until, limit, offset) as AgentTask[];
+      .all(owner, query, status, status, since, until, limit, offset) as TaskDisplayRow[];
+    const now = Date.now();
+    return rows.map(row => withDisplayStatus(row, now));
   },
 
   //----------------- TRIGGERS ------------

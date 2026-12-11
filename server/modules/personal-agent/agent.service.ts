@@ -548,7 +548,7 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
 }
 
 function detail(owner: number, id: string): AgentDetail {
-  const item = task(owner, id);
+  const item = personalAgentDb.getTaskForDisplay(owner, id) ?? invalid('taskMissing', 404);
   const artifacts = personalAgentDb.listTaskArtifacts(id);
   // While a workspace move is in progress, newly-reported artifacts are materialized
   // into the target directory during migration; omit paths until the move settles.

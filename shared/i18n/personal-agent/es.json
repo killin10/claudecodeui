@@ -71,6 +71,8 @@
   "openSession": "Abrir sesión",
   "pause": "Pausar próximas ejecuciones",
   "resume": "Reanudar",
+  "scheduled": "Esperando la activación",
+  "awaitingResult": "Esperando el resultado",
   "queued": "En cola",
   "running": "En ejecución",
   "paused": "En pausa",

@@ -71,6 +71,8 @@
   "openSession": "세션 열기",
   "pause": "다음 실행 일시 중지",
   "resume": "재개",
+  "scheduled": "트리거 대기 중",
+  "awaitingResult": "결과 대기 중",
   "queued": "대기 중",
   "running": "실행 중",
   "paused": "일시 중지됨",

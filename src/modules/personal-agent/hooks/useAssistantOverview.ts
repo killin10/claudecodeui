@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, readApiJson } from '@/shared/api';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import type { ServerEvent } from '@/shared/types';
+import { taskDisplayStatus } from '@shared/personal-agent';
 import type { AgentSettings, AgentTask } from '@shared/personal-agent';
 
 export type AssistantVisualState = 'attention' | 'active' | 'paused' | 'idle';
@@ -28,15 +29,13 @@ const EMPTY_OVERVIEW: AssistantOverview = {
 };
 
 function isAttentionTask(task: AgentTask): boolean {
-  if (task.status === 'waiting' || task.status === 'failed' || task.status === 'interrupted') {
-    return true;
-  }
-  return Boolean(task.question && (task.status === 'queued' || task.status === 'running'));
+  const status = taskDisplayStatus(task);
+  return status === 'waiting' || status === 'failed' || status === 'interrupted';
 }
 
 function isActiveTask(task: AgentTask): boolean {
-  if (isAttentionTask(task)) return false;
-  return task.status === 'running' || task.status === 'queued' || task.status === 'stopping';
+  const status = taskDisplayStatus(task);
+  return status === 'running' || status === 'stopping';
 }
 
 function isScheduledTask(task: AgentTask, now: number): boolean {

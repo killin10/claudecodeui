@@ -27,10 +27,12 @@ import {
   assistantReplyLink,
   createAssistantOutputLocationState,
 } from '@/modules/personal-agent/utils/assistantNavigation';
-import { assistantProviders } from '@shared/personal-agent';
-import type { AgentDetail, AgentExecution, AgentStatus, AgentTask } from '@shared/personal-agent';
+import { assistantProviders, taskDisplayStatus } from '@shared/personal-agent';
+import type { AgentDetail, AgentExecution, AgentTaskDisplayStatus, AgentTask } from '@shared/personal-agent';
 
-const STATUS_KEYS: Record<AgentStatus, string> = {
+const STATUS_KEYS: Record<AgentTaskDisplayStatus, string> = {
+  scheduled: 'scheduled',
+  awaitingResult: 'awaitingResult',
   queued: 'queued',
   running: 'running',
   waiting: 'waiting',
@@ -55,6 +57,8 @@ export const TASK_STATES = {
   failed: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
   interrupted: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
   running: { group: 'active', icon: Activity, color: 'text-primary' },
+  scheduled: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
+  awaitingResult: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
   queued: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
   stopping: { group: 'active', icon: Square, color: 'text-muted-foreground' },
   paused: { group: 'active', icon: PauseCircle, color: 'text-muted-foreground' },
@@ -62,15 +66,10 @@ export const TASK_STATES = {
   stopped: { group: 'closed', icon: Square, color: 'text-muted-foreground' },
 } as const;
 
-/** Derives the displayed status, promoting queued/running tasks with an active question to `waiting`. */
-export function displayStatus(task: AgentTask): AgentStatus {
-  return task.question && ['queued', 'running'].includes(task.status) ? 'waiting' : task.status;
-}
-
 /** Used by AssistantTasksView and TaskDetailView to render one task's status icon and label. */
 export function TaskStatus({ task }: { task: AgentTask }) {
   const { t } = useTranslation('assistant');
-  const status = displayStatus(task);
+  const status = taskDisplayStatus(task);
   const { icon: Icon, color } = TASK_STATES[status];
   return (
     <span className={'inline-flex items-center gap-1.5 text-xs font-medium ' + color}>
@@ -140,7 +139,7 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
     }
   };
   const { hash } = useLocation();
-  const question = displayStatus(task) === 'waiting' && task.question;
+  const question = taskDisplayStatus(task) === 'waiting' && task.question;
   const activity = [...detail.messages, ...(detail.questions ?? [])].sort((a, b) => b.id - a.id);
   const current = question || task.summary || (['failed', 'interrupted'].includes(task.status) && runs[0]?.error);
 

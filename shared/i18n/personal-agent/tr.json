@@ -71,6 +71,8 @@
   "openSession": "Oturumu aç",
   "pause": "Sonraki çalışmaları duraklat",
   "resume": "Sürdür",
+  "scheduled": "Tetiklenmesi bekleniyor",
+  "awaitingResult": "Sonuç bekleniyor",
   "queued": "Sırada",
   "running": "Çalışıyor",
   "paused": "Duraklatıldı",

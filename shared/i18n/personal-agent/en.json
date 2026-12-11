@@ -71,6 +71,8 @@
   "openSession": "Open session",
   "pause": "Pause future runs",
   "resume": "Resume",
+  "scheduled": "Waiting for trigger",
+  "awaitingResult": "Awaiting result",
   "queued": "Queued",
   "running": "Running",
   "paused": "Paused",

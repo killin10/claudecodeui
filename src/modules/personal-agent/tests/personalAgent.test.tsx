@@ -10,6 +10,7 @@ import { AssistantPage } from '@/modules/personal-agent/AssistantPage';
 import { AssistantHeaderChip, AssistantSidebarCard } from '@/modules/personal-agent/AssistantSidebarCard';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
+import { AssistantTasksView } from '@/modules/personal-agent/AssistantTasksView';
 import { TaskDetailView } from '@/modules/personal-agent/TaskDetailView';
 import {
   AssistantTaskEventCard,
@@ -35,6 +36,7 @@ const personalAgentApi = vi.hoisted(() => ({
   saveSettings: vi.fn(),
   tasks: vi.fn(),
   taskCommand: vi.fn(),
+  taskDetail: vi.fn(),
   models: vi.fn(),
   openSession: vi.fn(),
   events: vi.fn(),
@@ -594,6 +596,20 @@ describe('personal-agent UI', () => {
     assert.equal(result.current.id, '');
   });
 
+  it.each(['scheduled', 'queued', 'running'] as const)('shows the same %s label on list and detail after loading', async (displayStatus) => {
+    const task = {
+      id: 'reminder', title: 'Reminder', status: 'running', displayStatus,
+      updated: Date.now(), nextCheck: 0,
+    };
+    personalAgentApi.tasks.mockImplementation(async () => Response.json([task]));
+    personalAgentApi.taskDetail.mockImplementation(async () => Response.json({ task, runs: [], messages: [], artifacts: [] }));
+    const list = render(<MemoryRouter initialEntries={['/assistant/tasks']}><AssistantTasksView /></MemoryRouter>);
+    await list.findByText(displayStatus);
+    list.unmount();
+    const detail = render(<MemoryRouter initialEntries={['/assistant/tasks/reminder']}><AssistantTasksView /></MemoryRouter>);
+    await detail.findByText(displayStatus);
+  });
+
   it('deriveAssistantOverview prioritizes paused, attention, active, and upcoming schedule states', () => {
     const baseTask: AgentTask = {
       id: 't1',
@@ -626,6 +642,14 @@ describe('personal-agent UI', () => {
     assert.equal(activeWithNext.visualState, 'active');
     assert.equal(activeWithNext.activeCount, 1);
     assert.deepEqual(activeWithNext.nextTrigger, { at: 10_000, title: 'Weekly Digest' });
+
+    const oneSlot = deriveAssistantOverview([
+      { ...baseTask, displayStatus: 'scheduled', nextCheck: 10_000 },
+      { ...baseTask, id: 'queued', displayStatus: 'queued' },
+      { ...baseTask, id: 'active', displayStatus: 'running' },
+    ], null, 5000);
+    assert.equal(oneSlot.activeCount, 1);
+    assert.equal(oneSlot.scheduledCount, 1);
 
     const attention = deriveAssistantOverview(
       [

@@ -71,6 +71,8 @@
   "openSession": "פתיחת הפעלה",
   "pause": "השהיית הרצות עתידיות",
   "resume": "המשך",
+  "scheduled": "בהמתנה להפעלה",
+  "awaitingResult": "בהמתנה לתוצאה",
   "queued": "בתור",
   "running": "בהפעלה",
   "paused": "מושהה",

@@ -149,10 +149,11 @@ test('an in-flight supplement survives duplicate reconciliation and provider han
     requiresApproval: true,
   });
   const active = getConnection()
-    .prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`)
+    .prepare(`UPDATE agent_runs SET state='active', started_at=CURRENT_TIMESTAMP WHERE task_id=? RETURNING ${AGENT_RUN_COLS}`)
     .get(task.id) as AgentRun;
   const changed = agentService.change(1, task.id, { action: 'model', revision: 1, model: 'B' });
   agentService.reply(1, task.id, { revision: changed.revision, body: 'Include the updated location' });
+  assert.equal(agentService.detail(1, task.id).task.displayStatus, 'running');
   reportResult(active, 'draft-1', {
     outcome: 'completed',
     summary: 'Draft ready',
@@ -164,6 +165,7 @@ test('an in-flight supplement survives duplicate reconciliation and provider han
   assert.equal(saved.artifacts.length, 1);
   assert.equal(saved.runs.length, 2);
   assert.equal(saved.task.status, 'queued');
+  assert.equal(saved.task.displayStatus, 'waiting');
   const next = getConnection()
     .prepare("SELECT model FROM agent_runs WHERE task_id=? AND state='queued'")
     .get(task.id) as AgentRun;
@@ -391,6 +393,7 @@ test('task questions survive supplements, validate references, and deliver a tex
   agentService.reply(1, item.id, { revision: pending.revision, body: 'Keep it short' });
   assert.equal(agentService.task(1, item.id).questionId, pending.questionId);
   assert.ok(taskContext(1).questions.length);
+  assert.equal(agentService.detail(1, item.id).task.displayStatus, 'waiting');
   const second = claim();
   reportResult(second, 'q2', { outcome: 'waiting', question: 'Which version?', summary: 'Need version', artifacts: [] });
   settle(second, 'succeeded', '');
@@ -488,6 +491,7 @@ test('a bound task can report after its submission ends and retry a delivered oc
   const events = () => taskEvents(1, 0).filter(e => e.task === row.id);
   assert.equal(events().length, 0);
   assert.equal(agentService.task(1,row.id).status,'running');
+  assert.equal(agentService.detail(1, row.id).task.displayStatus, 'awaitingResult');
   const app = express();
   app.use(express.json(), agentMcpRouter());
   const server = app.listen(0, '127.0.0.1');
@@ -684,9 +688,12 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
     cron:'0 9 * * *', timezone:'Asia/Shanghai',
   });
   const db = getConnection();
+  const label = () => agentService.detail(1, item.id).task.displayStatus;
+  assert.equal(label(), 'queued'); // The initial check is immediate, despite the future cron.
   const finish = () => db.prepare("UPDATE agent_runs SET state='succeeded' WHERE task_id=?").run(item.id);
   finish();
   db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(item.id);
+  assert.equal(label(), 'scheduled');
   const after = new Date(item.nextCheck! + 7 * 86400000);
   queueDueChecks(after);
   queueDueChecks(after);
@@ -697,10 +704,13 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
     .prepare('SELECT r.trigger_id, tr.id AS expected_id FROM agent_runs r JOIN agent_triggers tr ON tr.task_id = r.task_id WHERE r.id = ?')
     .get(runs[0].id) as { trigger_id: string | null; expected_id: string };
   assert.equal(triggerLink.trigger_id, triggerLink.expected_id);
+  assert.equal(label(), 'queued'); // The next cron has already advanced.
   const triggeredRun = db
-    .prepare(`UPDATE agent_runs SET state='active', reporting_mode='tools' WHERE id=? RETURNING ${AGENT_RUN_COLS}`)
+    .prepare(`UPDATE agent_runs SET state='active', started_at=CURRENT_TIMESTAMP, reporting_mode='tools' WHERE id=? RETURNING ${AGENT_RUN_COLS}`)
     .get(runs[0].id) as AgentRun;
+  assert.equal(label(), 'running');
   settle(triggeredRun, 'succeeded', '', { tokensUsed: 320, costUsd: 0.015 });
+  assert.equal(label(), 'scheduled');
   const triggerHealth = db
     .prepare('SELECT last_succeeded_at, last_error FROM agent_triggers WHERE id = ?')
     .get(triggerLink.expected_id) as { last_succeeded_at: number | null; last_error: string | null };
@@ -715,11 +725,13 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
   const revised = agentService.change(1,item.id,{action:'reschedule',revision:current.revision,cron:'0 9 * * 1',timezone:'Asia/Shanghai'});
   assert.equal(revised.trackingCron,'0 9 * * 1');
   const paused = agentService.change(1,item.id,{action:'pause',revision:revised.revision});
+  assert.equal(label(), 'paused');
   finish();
   queueDueChecks(new Date(revised.nextCheck! + 1000));
   assert.equal(agentService.detail(1,item.id).runs.length,2);
   const stopped = agentService.change(1,item.id,{action:'stop',revision:paused.revision});
   assert.equal(stopped.nextCheck,0);
+  assert.equal(label(), 'stopped');
   queueDueChecks(after);
   assert.equal(agentService.detail(1,item.id).runs.length,2);
 });
@@ -864,6 +876,48 @@ test('artifact paths are omitted while a workspace move is active and restored o
   assert.equal(agentService.detail(owner, item.id).artifacts[0].path, expectedPath);
   assert.equal(taskEvents(owner, 0).find((event) => event.task === item.id)?.artifacts[0]?.path, expectedPath);
   assert.equal(await fs.readFile(expectedPath, 'utf8'), 'created during move');
+});
+
+test('list and detail distinguish due, queued and started reminders with one execution slot', async () => {
+  const { personalAgentDb } = await import('@/modules/database/index.js');
+  const { queueDueChecks } = await import('../agent.service.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('display-status','unused')").run().lastInsertRowid);
+  agentService.saveSettings(owner, { maxConcurrentRuns: 1 });
+  const args = { title: 'Repair', requirement: 'Fix', criteria: 'Done', requiresApproval: false };
+  const repair = agentService.create(owner, execution('fixture'), args);
+  const runAt = new Date(Date.now() + 60_000).toISOString();
+  const reminder = agentService.create(owner, execution('fixture'), { ...args, title: 'Reminder', runAt });
+
+  function check(id: string, expected: string) {
+    assert.equal(agentService.list(owner).find(task => task.id === id)?.displayStatus, expected);
+    assert.equal(agentService.detail(owner, id).task.displayStatus, expected);
+  }
+  function claim(id: string) {
+    const run = personalAgentDb.listEligibleRuns().find(row => row.task === id && row.state === 'queued');
+    assert.ok(run);
+    assert.ok(personalAgentDb.claimQueuedRun(run.id, run.input, 'fixture-token'));
+    personalAgentDb.markTaskRunningIfQueued(id);
+    return run;
+  }
+
+  check(repair.id, 'queued');
+  const active = claim(repair.id);
+  check(repair.id, 'running');
+  check(reminder.id, 'scheduled');
+  const due = Date.now() - 1;
+  db.prepare('UPDATE agent_triggers SET next_fire_at = ? WHERE task_id = ?').run(due, reminder.id);
+  check(reminder.id, 'queued'); // Due, before the dispatcher has inserted a run.
+  queueDueChecks(new Date(due));
+  assert.equal(agentService.task(owner, reminder.id).status, 'running');
+  assert.ok(!personalAgentDb.listEligibleRuns().some(run => run.task === reminder.id));
+  check(reminder.id, 'queued');
+  check(repair.id, 'running');
+  reportResult(active, 'repair-done', { outcome: 'completed', summary: 'Done', artifacts: [] });
+  check(repair.id, 'completed'); // The executor has not released the slot yet.
+  settle(active, 'succeeded', '');
+  claim(reminder.id);
+  check(reminder.id, 'running');
 });
 
 test('one-shot runAt reminder waits until due, supports reschedule/pause/resume, and fires once at high priority', async () => {

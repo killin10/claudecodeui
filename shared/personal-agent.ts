@@ -37,7 +37,10 @@ export type AgentStatus =
   | 'completed'
   | 'failed'
   | 'interrupted';
+/** Labels returned by task list/detail reads; never used to control scheduling. */
+export type AgentTaskDisplayStatus = AgentStatus | 'scheduled' | 'awaitingResult';
 export type AgentTask = AgentExecution & {
+  displayStatus?: AgentTaskDisplayStatus;
   trackingCron?: string;
   trackingZone?: string;
   nextCheck?: number;
@@ -59,6 +62,12 @@ export type AgentTask = AgentExecution & {
   questionId: string;
   updated: number;
 };
+/** List, detail and overview share one label; older servers only return lifecycle status. */
+export function taskDisplayStatus(task: AgentTask): AgentTaskDisplayStatus {
+  if (task.displayStatus) return task.displayStatus;
+  return task.question && (task.status === 'queued' || task.status === 'running') ? 'waiting' : task.status;
+}
+
 export type AgentTaskEventKind = 'progress' | 'question' | 'delivery' | 'issue';
 export type AgentMessageRole = 'user' | 'assistant' | 'system' | 'error' | AgentTaskEventKind;
 export type AgentRunState = 'queued' | 'active' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';

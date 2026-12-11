@@ -71,6 +71,8 @@
   "openSession": "Otevřít relaci",
   "pause": "Pozastavit další běhy",
   "resume": "Pokračovat",
+  "scheduled": "Čeká na spuštění podle plánu",
+  "awaitingResult": "Čeká na výsledek",
   "queued": "Ve frontě",
   "running": "Probíhá",
   "paused": "Pozastaveno",
