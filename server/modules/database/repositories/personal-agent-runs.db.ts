@@ -345,7 +345,7 @@ export const personalAgentRunsDb = {
       .prepare(
         `SELECT id, state, provider, model, effort, permission_mode AS permissionMode, revision,
                 COALESCE(session_id, '') AS session, COALESCE(submission_id, '') AS submission, error,
-                scheduled_for AS scheduledFor, end_requested AS endRequested
+                created_at AS createdAt, scheduled_for AS scheduledFor, end_requested AS endRequested
          FROM agent_runs
          WHERE owner = ? AND task_id = ?
          ORDER BY seq DESC, created_at DESC`,

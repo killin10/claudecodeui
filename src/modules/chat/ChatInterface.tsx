@@ -40,6 +40,7 @@ import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
 
 type ChatInterfaceProps = {
+  composerReplacement?: React.ReactNode;
   isActive: boolean;
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
@@ -72,6 +73,7 @@ function ChatInterface({
   selectedProject,
   selectedSession,
   routeSessionId = null,
+  composerReplacement,
   ws,
   sendMessage,
   onFileOpen,
@@ -510,7 +512,7 @@ function ChatInterface({
   }, [onNavigateToSession, quoteSourceSessionId, revealQuoteSource]);
 
   useEscapeToAbortSession({
-    canAbortSession,
+    canAbortSession: canAbortSession && !composerReplacement,
     onAbortSession: handleAbortSession,
     composerRef: textareaRef,
   });
@@ -562,9 +564,9 @@ function ChatInterface({
   }, [buildSendOptions, routeSessionId, scheduledSessionId, scheduleMessage, submitDraftAction]);
 
   const permissionContextValue = useMemo(() => ({
-    pendingPermissionRequests,
+    pendingPermissionRequests: composerReplacement ? [] : pendingPermissionRequests,
     handlePermissionDecision,
-  }), [pendingPermissionRequests, handlePermissionDecision]);
+  }), [pendingPermissionRequests, handlePermissionDecision, composerReplacement]);
 
   // Lets markdown image paths in the transcript resolve against this project.
   const markdownWorkspaceValue = useMemo(() => ({
@@ -650,7 +652,8 @@ function ChatInterface({
               onRetryHistory={onRetryHistory}
               isLoadingSessionMessages={isLoadingSessionMessages}
               isProcessing={isProcessing}
-              hasActivityIndicator={hasActivityIndicator}
+              hasActivityIndicator={!composerReplacement && hasActivityIndicator}
+              readOnly={Boolean(composerReplacement)}
               chatMessages={chatMessages}
               selectedSession={selectedSession}
               currentSessionId={currentSessionId}
@@ -684,14 +687,14 @@ function ChatInterface({
               createDiff={createDiff}
               onFileOpen={onFileOpen}
               onShowSettings={onShowSettings}
-              onGrantToolPermission={handleGrantToolPermission}
+              onGrantToolPermission={composerReplacement ? undefined : handleGrantToolPermission}
               showRawParameters={showRawParameters}
               showThinking={showThinking}
               selectedProject={selectedProject}
               // Editing replaces the turn and everything after it, so it is only
               // offered when the session is idle — a half-truncated transcript with
               // a live stream writing into it is not recoverable.
-              onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
+              onEditMessage={!composerReplacement && supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsMessageForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
               renderHostEvent={renderHostEvent}
@@ -717,7 +720,7 @@ function ChatInterface({
             </div>
           )}
 
-          <ChatComposer
+          {composerReplacement ?? <ChatComposer
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}
@@ -798,7 +801,7 @@ function ChatInterface({
           isTextareaExpanded={isTextareaExpanded}
           sendByCtrlEnter={sendByCtrlEnter}
           supportsSideQuestions={supportsSideQuestions}
-        />
+        />}
         </div>
       </div>
 

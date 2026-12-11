@@ -127,6 +127,33 @@ test('replay returns one task and only the owner can read or revise it', () => {
     2,
   );
 });
+test('execution links use the last run with a session and isolate owner and event associations', async () => {
+  const { taskEvents } = await import('../agent-events.js');
+  const { personalAgentDb } = await import('@/modules/database/index.js');
+  const task = agentService.create(1, execution('model-a'), {
+    title: 'Trace', requirement: 'Inspect', criteria: 'Done', requiresApproval: false,
+  });
+  const run = agentService.detail(1, task.id).runs[0];
+  const session = 'synthetic-trace-session';
+  sessionsDb.createAppSession(session, 'opencode', root);
+  personalAgentDb.setRunSession(run.id, session);
+  const eventId = personalAgentDb.insertTaskEventMessage({ ...run, owner: 1, task: task.id } as AgentRun, 'progress', 'Started', Date.now());
+  agentService.reply(1, task.id, { revision: task.revision, body: 'Follow up' });
+  assert.equal(agentService.task(1, task.id).latestSessionId, session);
+  assert.equal(agentService.list(1).find(t => t.id === task.id)?.latestSessionId, session);
+  assert.equal(taskEvents(1, eventId - 1)[0].sessionId, session);
+  const context = agentService.taskSession(1, session);
+  assert.equal(context.runNumber, 1);
+  assert.equal(context.conversationEvent, eventId);
+  assert.equal(context.taskTitle, task.title);
+  const next = agentService.detail(1, task.id).runs[0];
+  personalAgentDb.setRunSession(next.id, session);
+  assert.equal(agentService.taskSession(1, session).runId, next.id);
+  assert.equal(agentService.taskSession(1, session).runNumber, 2);
+  assert.throws(() => agentService.taskSession(2, session), /not found/);
+  assert.throws(() => agentService.taskSession(1, 'ordinary'), /not found/);
+});
+
 test('stopping a queued task cancels its turns and prohibits later replies', () => {
   const task = agentService.create(1, execution('a'), {
     title: 'Stop',

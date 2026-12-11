@@ -739,6 +739,8 @@ export const api = {
       get('/api/personal-agent/tasks', options),
     taskDetail: (taskId: string, options: ApiRequestOptions = {}) =>
       get(`/api/personal-agent/tasks/${encodeURIComponent(taskId)}`, options),
+    taskSession: (sessionId: string, options: ApiRequestOptions = {}) =>
+      get(`/api/personal-agent/sessions/${encodeURIComponent(sessionId)}/task`, options),
     taskCommand: (taskId: string, payload: Record<string, unknown>, options: ApiRequestOptions = {}) =>
       post(`/api/personal-agent/tasks/${encodeURIComponent(taskId)}/commands`, payload, options),
   },

@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, type Dispatch, type SetStateAction, useState } from 'react';
+import React, { useCallback, useEffect, useRef, type Dispatch, type SetStateAction, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
+import { TaskSessionBanner, TaskSessionObserver, useTaskSession } from '@/modules/personal-agent';
 import { ChatInterface } from '@/modules/chat';
 import { FileTree } from '@/modules/file-tree';
 import { StandaloneShell } from '@/modules/standalone-shell';
@@ -22,6 +24,7 @@ type WorkspaceMainProps = {
   selectedSession: ProjectSession | null;
   /** The session id the route names, so the composer never mistakes "not resolved yet" for "brand-new chat". */
   routeSessionId?: string | null;
+  inspectSessionId?: string | null;
   activeTab: AppTab;
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   ws: WebSocket | null;
@@ -50,6 +53,7 @@ function WorkspaceMain({
   selectedProject,
   selectedSession,
   routeSessionId = null,
+  inspectSessionId,
   activeTab,
   setActiveTab,
   ws,
@@ -67,6 +71,24 @@ function WorkspaceMain({
   onProjectsRefresh,
   onRenameSession,
 }: WorkspaceMainProps) {
+  const { t } = useTranslation('common');
+  const taskSession = useTaskSession(inspectSessionId);
+  const context = taskSession.context;
+  const openedExecution = useRef<string | null>(null);
+  useEffect(() => {
+    if (!inspectSessionId) openedExecution.current = null;
+    else if (context && openedExecution.current !== inspectSessionId) {
+      // A task deep link opens the transcript, even if the last workspace tab
+      // was Files. Later tab changes within that same session remain user-owned.
+      openedExecution.current = inspectSessionId;
+      setActiveTab('chat');
+    }
+  }, [inspectSessionId, context, setActiveTab]);
+  const observer = context ? <TaskSessionObserver context={context} /> : taskSession.checking ? (
+    <div role="status" className="border-t px-4 py-3 text-sm text-muted-foreground">
+      {taskSession.error ? <button onClick={taskSession.refresh}>{taskSession.error} · {t('buttons.retry')}</button> : t('status.loading')}
+    </div>
+  ) : undefined;
   const preferences = useUiPreferences();
   const { showRawParameters, showThinking, sendByCtrlEnter } = preferences;
 
@@ -152,6 +174,7 @@ function WorkspaceMain({
   return (
     <div className="flex h-full flex-col">
       <WorkspaceHeader
+        taskTitle={context?.taskTitle}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         selectedProject={selectedProject}
@@ -163,6 +186,7 @@ function WorkspaceMain({
         onRenameSession={onRenameSession}
       />
 
+      {context && <TaskSessionBanner key={context.runId} context={context} refresh={taskSession.refresh} />}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded ? 'hidden' : ''} flex-1`}>
           <div className={`h-full ${activeTab === 'chat' ? 'block' : 'hidden'}`}>
@@ -172,6 +196,7 @@ function WorkspaceMain({
                 selectedProject={selectedProject}
                 selectedSession={selectedSession}
                 routeSessionId={routeSessionId}
+                composerReplacement={observer}
                 ws={ws}
                 sendMessage={sendMessage}
                 onFileOpen={handleFileOpen}

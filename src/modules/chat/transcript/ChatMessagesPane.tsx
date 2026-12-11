@@ -32,6 +32,7 @@ import QuoteSelectionMenu from '@/modules/chat/transcript/QuoteSelectionMenu';
 const INITIAL_MOUNTED_TAIL_ROWS = 30;
 
 type ChatMessagesPaneProps = {
+  readOnly?: boolean;
   scrollContainerRef: RefObject<HTMLDivElement>;
   onWheel: () => void;
   onTouchMove: () => void;
@@ -76,7 +77,7 @@ type ChatMessagesPaneProps = {
   createDiff: any;
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
   onShowSettings?: () => void;
-  onGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
+  onGrantToolPermission?: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   showRawParameters?: boolean;
   showThinking?: boolean;
   selectedProject: Project;
@@ -112,6 +113,7 @@ const getGroupedMessageKey = (message: ChatMessage): string =>
  * load-all-history overlay.
  */
 function ChatMessagesPane({
+  readOnly = false,
   scrollContainerRef,
   onWheel,
   onTouchMove,
@@ -249,14 +251,14 @@ function ChatMessagesPane({
           />
           {/* Running background work stays in view while the transcript scrolls under it. */}
           <div className="pointer-events-auto min-w-0 pl-4 sm:pl-0">
-            <BackgroundTasksStrip
+            {!readOnly && <BackgroundTasksStrip
               messages={chatMessages}
               tasks={backgroundTasks}
               sessionId={selectedSession?.id || currentSessionId}
               sendMessage={sendMessage}
               onReveal={revealMessage}
               onLoadAll={loadAllMessages}
-            />
+            />}
           </div>
           <div className="pointer-events-auto">
             <ChatExportMenu
@@ -284,7 +286,7 @@ function ChatMessagesPane({
           </div>
         </div>
       ) : chatMessages.length === 0 && visibleMessages.length === 0 ? (
-        <ProviderSelectionEmptyState
+        !readOnly && <ProviderSelectionEmptyState
           selectedSession={selectedSession}
           currentSessionId={currentSessionId}
           provider={provider}
@@ -426,11 +428,11 @@ function ChatMessagesPane({
         </>
       )}
       </div>
-      <QuoteSelectionMenu
+      {!readOnly && <QuoteSelectionMenu
         containerRef={scrollContainerRef}
         onQuoteInReply={onQuoteInReply}
         onQuoteInNewSession={onQuoteInNewSession}
-      />
+      />}
     </div>
   );
 }

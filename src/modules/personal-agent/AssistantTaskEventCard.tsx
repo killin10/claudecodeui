@@ -8,8 +8,10 @@ import remarkGfm from 'remark-gfm';
 import {
   assistantEventHash,
   assistantEventLink,
+  assistantSessionLink,
   assistantTaskLink,
 } from '@/modules/personal-agent/utils/assistantNavigation';
+import { TaskExecutionLabel } from '@/modules/personal-agent/TaskExecutionLabel';
 import { copyTextToClipboard } from '@/shared/utils';
 import type { AgentTaskEvent, AgentTaskEventKind } from '@shared/personal-agent';
 
@@ -109,6 +111,7 @@ export function AssistantTaskEventCard({
             {event.title}
           </Link>
         )}
+        <div className="ms-auto min-w-0 max-w-full"><TaskExecutionLabel provider={event.provider} model={event.model} /></div>
       </div>
       <div className="prose prose-sm max-w-none overflow-x-auto break-words leading-relaxed text-foreground/95 dark:prose-invert [&_p]:whitespace-pre-line">
         <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>
@@ -178,7 +181,7 @@ export function AssistantTaskEventCard({
         </div>
       )}
       {!event.deleted && (
-        <div className="pt-0.5">
+        <div className="flex flex-wrap items-center gap-3 pt-0.5">
           <button
             type="button"
             className={`transition-colors ${style.replyButton}`}
@@ -186,6 +189,9 @@ export function AssistantTaskEventCard({
           >
             {t('assistant:reply')}
           </button>
+          {event.sessionId && <Link className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-accent" to={assistantSessionLink(event.sessionId)}>
+            {t('assistant:openSession')}
+          </Link>}
         </div>
       )}
     </div>

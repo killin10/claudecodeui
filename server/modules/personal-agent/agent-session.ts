@@ -33,7 +33,9 @@ export async function ensureRuntimeSession(owner: number, id: string) {
   const token = 'assistant.' + id;
   // A retry must use the original creation title even if the owner has since changed languages.
   const previousTitle = initialSessionTitle(owner, id);
-  const title = previousTitle ?? assistantStrings(owner)[agentSession.task ? 'taskSession' : 'title'];
+  const title = previousTitle ?? (agentSession.task
+    ? agentService.task(owner, agentSession.task).title
+    : assistantStrings(owner).title);
   // Persist ownership before the session service can publish a sidebar event in a shared project.
   const attach = (sessionId: string) => personalAgentDb.attachRuntimeSession(id, sessionId);
   const created = await sessionControlService.create(owner, {

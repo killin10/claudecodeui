@@ -47,6 +47,8 @@ export type AgentTask = AgentExecution & {
   nextCheck?: number;
   deadline?: number;
   questionEvent?: number | null;
+  latestSessionId?: string | null;
+  latestSessionRunState?: AgentRunState | null;
   latestArtifact?: string | null;
   latestFile?: string | null;
   deletion?: number;
@@ -101,8 +103,17 @@ export type AgentDetail = {
     AgentRun,
     'id' | 'state' | 'model' | 'provider' | 'effort' | 'permissionMode' | 'revision' | 'session' | 'submission' | 'error' | 'scheduledFor'
   > & {
+    createdAt?: string;
     endRequested?: boolean;
   })[];
+};
+
+/** Owner-scoped navigation and controls for the latest task run in one native session. */
+export type AgentTaskSessionContext = {
+  taskId: string; taskTitle: string; status: AgentStatus; displayStatus: AgentTaskDisplayStatus;
+  revision: number; runId: string; runState: AgentRunState; runNumber: number;
+  cwd: string; provider: AgentExecution['provider']; model: string;
+  conversationEvent: number | null; questionEvent: number | null;
 };
 
 /** Read-only main-conversation text from an earlier executor generation, never native transcript input. */
@@ -117,6 +128,7 @@ export type ArchivedMainPage = { turns: ArchivedMainTurn[]; before: number | nul
 export type AgentTaskEvent = {
   id: number; task: string; title: string; run: string; kind: AgentTaskEventKind; body: string; time: number;
   provider?: AgentExecution['provider'] | null; model?: string | null;
+  sessionId?: string | null;
   deleted?: number;
   filesReported?: number;
   files?: AgentOutputFile[];

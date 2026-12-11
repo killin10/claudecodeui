@@ -44,6 +44,7 @@ export function agentRouter() {
       ),
     )));
   router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0))));
+  router.get('/sessions/:session/task', (req, res) => res.json(agentService.taskSession(owner(req), req.params.session)));
   router.get('/sessions/:session/archive', (req, res) => res.json(
     archivedMainTurns(owner(req), req.params.session, positive(req.query.before, Number.MAX_SAFE_INTEGER), 50),
   ));

@@ -94,6 +94,7 @@ function ProjectMainRegion({
       selectedProject={selectedProject}
       selectedSession={selectedSession}
       routeSessionId={routeSessionId}
+      inspectSessionId={assistant ? null : routeSessionId}
       isVisible={!assistant || (isAssistantConversation && assistant.ready)}
       activeTab={currentTab}
       setActiveTab={handleSetActiveTab}

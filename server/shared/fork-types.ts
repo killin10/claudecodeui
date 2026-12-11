@@ -203,6 +203,7 @@ export type {
   AgentStatus,
   AgentTask,
   AgentTaskEvent,
+  AgentTaskSessionContext,
   ArchivedMainTurn,
   ArchivedMainPage,
   AgentTriggerKind,

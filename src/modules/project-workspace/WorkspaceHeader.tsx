@@ -12,6 +12,7 @@ import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
 import WorkspaceTitle from '@/modules/project-workspace/WorkspaceTitle';
 
 type WorkspaceHeaderProps = {
+  taskTitle?: string;
   activeTab: AppTab;
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   selectedProject: Project;
@@ -26,6 +27,7 @@ type WorkspaceHeaderProps = {
 
 /** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar. */
 export default function WorkspaceHeader({
+  taskTitle,
   activeTab,
   setActiveTab,
   selectedProject,
@@ -102,13 +104,13 @@ export default function WorkspaceHeader({
       <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
         <div className="flex min-w-0 items-center gap-2 sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]">
           {isMobile && onMenuClick && <MobileMenuButton onMenuClick={onMenuClick} />}
-          <WorkspaceTitle
+          {taskTitle && activeTab === 'chat' ? <h2 title={taskTitle} className="min-w-0 flex-1 truncate text-sm font-semibold">{taskTitle}</h2> : <WorkspaceTitle
             activeTab={activeTab}
             selectedProject={selectedProject}
             selectedSession={selectedSession}
             shouldShowTasksTab={shouldShowTasksTab}
             onRenameSession={onRenameSession}
-          />
+          />}
           <WorkspaceConnectionStatus />
           {isMobile && onMenuClick && <AssistantHeaderChip className="ml-auto md:hidden" />}
         </div>

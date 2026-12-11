@@ -9,6 +9,7 @@ import type {
   AgentStatus,
   AgentTask,
   AgentTaskEvent,
+  AgentTaskSessionContext,
   AgentTriggerKind,
   AgentTriggerSummary,
 } from '@/shared/index.js';
@@ -50,6 +51,8 @@ const TASK_RUN_IN_BUDGET_WINDOW = `task_id IS NOT NULL AND state <> 'cancelled' 
 const AGENT_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model,
   t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.provider,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
+  (SELECT r.session_id FROM agent_runs r WHERE r.task_id = t.id AND r.owner = t.owner
+    AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionId,
   COALESCE((
     SELECT tr.cron FROM agent_triggers tr
     WHERE tr.task_id = t.id AND tr.kind = 'cron' AND tr.enabled = 1
@@ -82,6 +85,11 @@ const AGENT_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.crit
 // Only inspect unfinished turns. A later queued follow-up must not hide an active turn,
 // and a completed report must not keep its old turn visible during executor cleanup.
 const TASK_DISPLAY_PROJECTION_SQL = `${AGENT_TASK_PROJECTION_SQL},
+  (SELECT r.state FROM agent_runs r WHERE r.task_id = t.id AND r.owner = t.owner
+    AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionRunState,
+  (SELECT i.timeline_entry_id FROM agent_interactions i
+    WHERE i.task_id = t.id AND i.owner = t.owner AND i.status = 'pending'
+    ORDER BY i.rowid DESC LIMIT 1) AS questionEvent,
   CASE WHEN t.status IN ('running', 'queued') THEN (
     SELECT MAX(r.state = 'active' AND r.started_at IS NOT NULL AND s.state IS NOT 'queued')
     FROM agent_runs r LEFT JOIN session_submissions s ON s.id = r.submission_id
@@ -126,6 +134,19 @@ export const personalAgentTasksDb = {
       .prepare(`SELECT ${TASK_DISPLAY_PROJECTION_SQL} FROM agent_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
       .get(id, owner) as TaskDisplayRow | undefined;
     return row && withDisplayStatus(row, Date.now());
+  },
+
+  findTaskSessionRun(owner: number, session: string) {
+    // A native thread can span several turns. Its run number is task-local, unlike seq.
+    return getConnection().prepare(
+      `SELECT r.task_id AS taskId, r.id AS runId, r.state AS runState, r.provider, r.model,
+              COALESCE(NULLIF(b.cwd, ''), b.directory) AS cwd,
+              (SELECT COUNT(*) FROM agent_runs n WHERE n.task_id = r.task_id AND n.seq <= r.seq) AS runNumber
+       FROM agent_runs r JOIN agent_sessions b ON b.id = r.agent_session_id AND b.owner = r.owner AND b.task_id = r.task_id
+       WHERE r.session_id = ? AND r.owner = ? AND r.task_id IS NOT NULL AND r.kind = 'task'
+       ORDER BY r.seq DESC LIMIT 1`,
+    ).get(session, owner) as Pick<AgentTaskSessionContext,
+      'taskId' | 'runId' | 'runState' | 'provider' | 'model' | 'cwd' | 'runNumber'> | undefined;
   },
 
   isTaskCreatedByRun(owner: number, taskId: string, runId: string): boolean {
@@ -178,9 +199,6 @@ export const personalAgentTasksDb = {
     const rows = getConnection()
       .prepare(
         `SELECT ${TASK_DISPLAY_PROJECTION_SQL},
-          (SELECT i.timeline_entry_id FROM agent_interactions i
-            WHERE i.task_id = t.id AND i.status = 'pending'
-            ORDER BY i.rowid DESC LIMIT 1) AS questionEvent,
           (SELECT a.id FROM agent_artifacts a WHERE a.task_id=t.id ORDER BY a.version DESC LIMIT 1) AS latestArtifact,
           (SELECT f.path FROM agent_output_files f WHERE f.task_id=t.id ORDER BY f.id DESC LIMIT 1) AS latestFile
           FROM agent_tasks t WHERE t.owner=? AND t.deletion<>2 AND instr(lower(t.title),lower(?))>0 AND (?='' OR t.status=?)
@@ -774,6 +792,7 @@ export const personalAgentTasksDb = {
            m.subject_task_id AS task,
            t.title,
            (t.deletion = 2) AS deleted,
+           r.session_id AS sessionId,
            m.files_reported AS filesReported,
            m.role AS kind,
            m.body,
@@ -783,7 +802,7 @@ export const personalAgentTasksDb = {
            COALESCE(m.event_model, r.model) AS model
          FROM agent_timeline_entries m
          JOIN agent_tasks t ON t.id = m.subject_task_id AND t.owner = m.owner
-         LEFT JOIN agent_runs r ON r.id = m.run_id
+         LEFT JOIN agent_runs r ON r.id = m.run_id AND r.owner = m.owner AND r.task_id = m.subject_task_id
          WHERE m.owner = ? AND m.entry_kind = 'task_event' AND m.id > ?
          ORDER BY m.id
          LIMIT 100`,

@@ -1,23 +1,65 @@
 import {
+  Activity,
+  AlertCircle,
   Bell,
+  CheckCircle2,
+  Clock,
   Bot,
   GitBranch,
   Info,
   KeyRound,
   ListChecks,
+  MessageCircle,
   MonitorPlay,
+  PauseCircle,
   Palette,
   Plug,
   Server,
+  Square,
   User,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 
+import type { AgentTaskDisplayStatus } from '@shared/personal-agent';
 import type { FileStatusCode, LLMProvider, McpProvider, SettingsMainTab, SubscriptionUsageProvider } from '@/shared/types';
 import type { UserPreferenceKey } from '@/shared/userSettings';
 
 /** The four buckets the git changes view sorts working-tree files into. */
 type GitStatusFileGroup = 'modified' | 'added' | 'deleted' | 'untracked';
+
+//----------------- ASSISTANT TASK PRESENTATION ------------
+
+/** Translation keys shared by task badges and run history. */
+export const ASSISTANT_TASK_STATUS_KEYS: Record<AgentTaskDisplayStatus, string> = {
+  scheduled: 'scheduled',
+  awaitingResult: 'awaitingResult',
+  queued: 'queued',
+  running: 'running',
+  waiting: 'waiting',
+  paused: 'paused',
+  stopping: 'stopping',
+  stopped: 'stopped',
+  completed: 'common:status.completed',
+  failed: 'common:status.failed',
+  interrupted: 'schedules:states.interrupted',
+};
+
+/** Visual grouping and icon metadata for every personal-agent task status; shared by AssistantTasksView and TaskDetailView. */
+export const ASSISTANT_TASK_STATES = {
+  waiting: { group: 'attention', icon: MessageCircle, color: 'text-amber-700 dark:text-amber-400' },
+  failed: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
+  interrupted: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
+  running: { group: 'active', icon: Activity, color: 'text-primary' },
+  scheduled: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
+  awaitingResult: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
+  queued: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
+  stopping: { group: 'active', icon: Square, color: 'text-muted-foreground' },
+  paused: { group: 'active', icon: PauseCircle, color: 'text-muted-foreground' },
+  completed: { group: 'closed', icon: CheckCircle2, color: 'text-emerald-700 dark:text-emerald-400' },
+  stopped: { group: 'closed', icon: Square, color: 'text-muted-foreground' },
+} as const;
+
+// ---------------------------
 
 //----------------- BRANDING ------------
 

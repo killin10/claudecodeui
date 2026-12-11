@@ -19,6 +19,7 @@ import {
 } from '@/modules/personal-agent/AssistantTaskEventCard';
 import { deriveAssistantOverview, useAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
 import { useArchivedMainTurns } from '@/modules/personal-agent/hooks/useArchivedMainTurns';
+import { useTaskSession } from '@/modules/personal-agent/hooks/useTaskSession';
 import { useAssistantSession } from '@/modules/personal-agent/hooks/useAssistantSession';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import {
@@ -37,6 +38,7 @@ const personalAgentApi = vi.hoisted(() => ({
   tasks: vi.fn(),
   taskCommand: vi.fn(),
   taskDetail: vi.fn(),
+  taskSession: vi.fn(),
   models: vi.fn(),
   openSession: vi.fn(),
   events: vi.fn(),
@@ -148,6 +150,26 @@ describe('personal-agent UI', () => {
     wsListeners.clear();
   });
 
+  it('keeps a task read-only through slow navigation and failed lookups; only 404 unlocks normal chat', async () => {
+    let resolve!: (response: Response) => void;
+    personalAgentApi.taskSession.mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }))
+      .mockResolvedValueOnce(Response.json({ taskId: 'B' }))
+      .mockResolvedValueOnce(Response.json({ error: 'offline' }, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    const { result, rerender } = renderHook(({ id }) => useTaskSession(id), { initialProps: { id: 'A' } });
+    assert.equal(result.current.checking, true);
+    rerender({ id: 'B' });
+    await waitFor(() => assert.equal(result.current.context?.taskId, 'B'));
+    await act(async () => { resolve(new Response(null, { status: 404 })); });
+    assert.equal(result.current.context?.taskId, 'B');
+    rerender({ id: 'ordinary' });
+    await waitFor(() => assert.equal(result.current.error, 'offline'));
+    assert.equal(result.current.checking, true);
+    await act(() => result.current.refresh());
+    assert.equal(result.current.checking, false);
+    assert.equal(result.current.context, null);
+  });
+
   it('formats and replaces assistant event reply prefixes safely', () => {
     assert.equal(
       formatAssistantTaskReplyPrefix(42, 'Deploy [v2]\ncheck'),
@@ -169,7 +191,7 @@ describe('personal-agent UI', () => {
       kind: 'delivery',
       body: '**主服务实测**：真实模型 `zai-coding-cn/glm-5.3`。',
       time: 1000,
-      run: 'run-1',
+      run: 'run-1', sessionId: 'session-1', provider: 'pi', model: 'fixture-model',
       artifacts: [{ id: 'a1', title: 'Summary', path: '/tmp/summary.md' }],
       files: [{ path: '/tmp/report.md', change: 'created' }],
     };
@@ -186,6 +208,8 @@ describe('personal-agent UI', () => {
 
     assert.equal(getByText('主服务实测').tagName, 'STRONG');
     assert.equal(getByText('zai-coding-cn/glm-5.3').tagName, 'CODE');
+    assert.equal(getByText('assistant:openSession').closest('a')?.pathname, '/session/session-1');
+    getByText('Pi · fixture-model');
     fireEvent.click(getByText('Summary'));
     fireEvent.click(getByText('/tmp/report.md'));
     fireEvent.click(getByText('assistant:reply'));
@@ -202,6 +226,7 @@ describe('personal-agent UI', () => {
       </MemoryRouter>,
     );
     assert.equal(queryByText('assistant:reply'), null);
+    assert.equal(queryByText('assistant:openSession'), null);
     getByText('Weekly Report · assistant:deletedTask');
   });
 

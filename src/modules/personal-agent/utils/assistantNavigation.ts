@@ -48,6 +48,11 @@ export function assistantArtifactHash(artifactId: string): string {
   return `#${assistantArtifactAnchorId(artifactId)}`;
 }
 
+/** Used by all task surfaces for one-click navigation to the native execution transcript. */
+export function assistantSessionLink(sessionId: string): string {
+  return '/session/' + encodeURIComponent(sessionId);
+}
+
 /** Builds the route URL to a task detail view, optionally anchored to a specific artifact. */
 export function assistantTaskLink(taskId: string, artifactId?: string | null): string {
   const base = `${ASSISTANT_TASKS_ROUTE}/${taskId}`;

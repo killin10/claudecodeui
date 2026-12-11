@@ -8,6 +8,7 @@ import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import {
   assistantProviders,
   type AgentDetail,
+  type AgentTaskSessionContext,
   type AgentExecution,
   type AgentMessage,
   type AgentSettings,
@@ -587,6 +588,15 @@ export const agentService = {
   ensureAgentSession,
   list,
   detail,
+  taskSession(owner: number, session: string): AgentTaskSessionContext {
+    const run = personalAgentDb.findTaskSessionRun(owner, session) ?? invalid('taskMissing', 404);
+    const item = personalAgentDb.getTaskForDisplay(owner, run.taskId) ?? invalid('taskMissing', 404);
+    const conversationEvent = personalAgentDb.getLatestTaskConversationEventId(owner, item.id, item.questionId) ?? null;
+    return {
+      ...run, taskTitle: item.title, status: item.status, displayStatus: item.displayStatus ?? item.status,
+      revision: item.revision, conversationEvent, questionEvent: item.questionEvent ?? null,
+    };
+  },
   task,
   replaceAgentSession(run: AgentExecution & { owner: number; task: string; agentSessionId: string }) {
     return runCommittedTransaction(() => {

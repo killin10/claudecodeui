@@ -3,81 +3,38 @@ import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import {
-  Activity,
-  AlertCircle,
   ArrowLeft,
-  CheckCircle2,
   Clock,
   FileText,
   History,
   MessageCircle,
-  PauseCircle,
   Settings2,
-  Square,
 } from 'lucide-react';
 
 import { api, readApiJson } from '@/shared/api';
-import { copyTextToClipboard, createClientToken, isCliDefaultSentinel } from '@/shared/utils';
+import { copyTextToClipboard, createClientToken } from '@/shared/utils';
+import { TaskExecutionLabel } from '@/modules/personal-agent/TaskExecutionLabel';
+import { ASSISTANT_TASK_STATUS_KEYS } from '@/shared/constants';
+import { TaskStatus } from '@/modules/personal-agent/TaskStatus';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
 import {
   ASSISTANT_CONVERSATION_PATH,
+  assistantSessionLink,
   assistantArtifactAnchorId,
   assistantArtifactHash,
   assistantEventLink,
   assistantReplyLink,
   createAssistantOutputLocationState,
 } from '@/modules/personal-agent/utils/assistantNavigation';
-import { assistantProviders, taskDisplayStatus } from '@shared/personal-agent';
-import type { AgentDetail, AgentExecution, AgentTaskDisplayStatus, AgentTask } from '@shared/personal-agent';
-
-const STATUS_KEYS: Record<AgentTaskDisplayStatus, string> = {
-  scheduled: 'scheduled',
-  awaitingResult: 'awaitingResult',
-  queued: 'queued',
-  running: 'running',
-  waiting: 'waiting',
-  paused: 'paused',
-  stopping: 'stopping',
-  stopped: 'stopped',
-  completed: 'common:status.completed',
-  failed: 'common:status.failed',
-  interrupted: 'schedules:states.interrupted',
-};
+import { taskDisplayStatus } from '@shared/personal-agent';
+import type { AgentDetail, AgentExecution } from '@shared/personal-agent';
 
 const RUN_KEYS: Record<string, string> = {
-  ...STATUS_KEYS,
+  ...ASSISTANT_TASK_STATUS_KEYS,
   active: 'running',
   succeeded: 'succeeded',
   cancelled: 'cancelled',
 };
-
-/** Visual grouping and icon metadata for every personal-agent task status; shared by AssistantTasksView and TaskDetailView. */
-export const TASK_STATES = {
-  waiting: { group: 'attention', icon: MessageCircle, color: 'text-amber-700 dark:text-amber-400' },
-  failed: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
-  interrupted: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
-  running: { group: 'active', icon: Activity, color: 'text-primary' },
-  scheduled: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
-  awaitingResult: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
-  queued: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
-  stopping: { group: 'active', icon: Square, color: 'text-muted-foreground' },
-  paused: { group: 'active', icon: PauseCircle, color: 'text-muted-foreground' },
-  completed: { group: 'closed', icon: CheckCircle2, color: 'text-emerald-700 dark:text-emerald-400' },
-  stopped: { group: 'closed', icon: Square, color: 'text-muted-foreground' },
-} as const;
-
-/** Used by AssistantTasksView and TaskDetailView to render one task's status icon and label. */
-export function TaskStatus({ task }: { task: AgentTask }) {
-  const { t } = useTranslation('assistant');
-  const status = taskDisplayStatus(task);
-  const { icon: Icon, color } = TASK_STATES[status];
-  return (
-    <span className={'inline-flex items-center gap-1.5 text-xs font-medium ' + color}>
-      <Icon aria-hidden="true" size={14} />
-      {t(STATUS_KEYS[status])}
-    </span>
-  );
-}
 
 /** Rendered by AssistantTasksView on `/assistant/tasks/:id` to inspect and control a single task. */
 export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refresh: () => Promise<void> }) {
@@ -236,10 +193,17 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
       <header className="space-y-2">
         <h2 className="break-words text-xl font-semibold tracking-tight sm:text-2xl">{task.title}</h2>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <TaskStatus task={task} />
+          <TaskStatus status={taskDisplayStatus(task)} />
           <time className="text-xs text-muted-foreground">
             {new Date(task.updated).toLocaleString(i18n.language)}
           </time>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {task.latestSessionId && <Link className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90" to={assistantSessionLink(task.latestSessionId)}>
+            {t(task.latestSessionRunState === 'active' && taskDisplayStatus(task) === 'running' ? 'liveSession' : 'viewSession')}
+          </Link>}
+          <TaskExecutionLabel provider={task.provider} model={task.model} />
+          <code className="break-all text-xs text-muted-foreground">{task.cwd || t('inheritDirectory')}</code>
         </div>
         {task.status === 'running' && Boolean(task.nextCheck) && (
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -331,6 +295,26 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
           </article>
         </details>
       ))}
+      {runs.length > 0 && (
+        <section className="space-y-2 border-t pt-3">
+          <h3 className="flex items-center gap-2 font-medium"><History size={15} />{t('runHistory')}</h3>
+          <ol className="divide-y rounded-lg border bg-card">
+            {runs.map((run, index) => {
+              const time = run.createdAt ?? run.scheduledFor;
+              return (
+                <li key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
+                  <strong className="font-mono">#{runs.length - index}</strong>
+                  <span>{t(RUN_KEYS[run.state])}</span>
+                  {time && <time dateTime={time}>{new Date(time).toLocaleString(i18n.language)}</time>}
+                  <TaskExecutionLabel provider={run.provider} model={run.model} />
+                  {run.session && <Link className="ms-auto text-primary hover:underline" to={assistantSessionLink(run.session)}>{t('openSession')}</Link>}
+                  {run.error && <span className="basis-full break-words text-muted-foreground">{run.error === 'end_requested' ? t('stopping') : run.error}</span>}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
       <details className="border-t pt-3">
         <summary className="cursor-pointer font-medium">{t('activity')}</summary>
         <div className="space-y-3 py-3 text-sm">
@@ -352,34 +336,6 @@ export function TaskDetailView({ detail, refresh }: { detail: AgentDetail; refre
               </li>
             ))}
           </ol>
-          {runs.length > 0 && (
-            <h4 className="flex items-center gap-2 font-medium">
-              <History size={15} />
-              {t('runHistory')}
-            </h4>
-          )}
-          {runs.map((run) => (
-            <details key={run.id} className="rounded-lg border bg-card px-3 py-2">
-              <summary className="cursor-pointer">
-                {t(RUN_KEYS[run.state] ?? run.state, { defaultValue: run.state })} · {assistantProviders[run.provider]}
-                {run.scheduledFor && (
-                  <time className="ms-2 text-muted-foreground" dateTime={run.scheduledFor}>
-                    {new Date(run.scheduledFor).toLocaleString(i18n.language)}
-                  </time>
-                )}
-              </summary>
-              <div className="mt-2 space-x-1 break-words text-muted-foreground">
-                {run.model && !isCliDefaultSentinel(run.model) ? run.model : t('defaultModel')}
-                {run.effort && ' · ' + run.effort} · {t('chat:codex.modes.' + run.permissionMode)}{' '}
-                {run.session && (
-                  <Link className="underline" to={'/session/' + run.session}>
-                    {t('openSession')}
-                  </Link>
-                )}{' '}
-                {run.endRequested || run.error === 'end_requested' ? t('stopping') : run.error}
-              </div>
-            </details>
-          ))}
         </div>
       </details>
       <details className="border-t pt-3">

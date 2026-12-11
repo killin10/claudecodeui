@@ -99,6 +99,9 @@ async function submit(run: AgentRun) {
   run.session = await ensureRuntimeSession(run.owner, run.agentSessionId);
   if (!running) return;
   personalAgentDb.setRunSession(run.id, run.session);
+  // Claim notification can arrive before native session allocation. Enable the
+  // owner's live-session links now, without waiting for the first progress report.
+  if (run.task) broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_task_event' }), run.owner);
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.
   let submittedId: string | undefined;
   runCommittedTransaction(() => {

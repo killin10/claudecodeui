@@ -8,6 +8,7 @@ import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
 import { isCliDefaultSentinel } from '@/shared/utils';
+import { ActiveTaskStrip } from '@/modules/personal-agent/ActiveTaskStrip';
 import { AssistantAvatar } from '@/modules/personal-agent/AssistantAvatar';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
 import {
@@ -22,6 +23,7 @@ import {
   ASSISTANT_CONVERSATION_PATH,
   assistantEventAnchorId,
   assistantEventHash,
+  assistantTaskLink,
   parseAssistantReplyEventId,
   readAssistantOutputPath,
 } from '@/modules/personal-agent/utils/assistantNavigation';
@@ -46,7 +48,7 @@ function AssistantChatHostBridge({
   children: ReactNode;
 }) {
   const { t } = useTranslation('assistant');
-  const { hash } = useLocation();
+  const { hash, state } = useLocation();
   const navigate = useNavigate();
   const events = useTaskEvents(Boolean(execution));
   const { archive, failed, loading, loadOlder } = useArchivedMainTurns(sessionId);
@@ -84,17 +86,23 @@ function AssistantChatHostBridge({
   }, [archive, events, hash, t]);
   const pendingComposerTransform = useMemo(() => {
     const replyEventId = parseAssistantReplyEventId(hash || window.location.hash);
-    if (replyEventId === null) return null;
+    if (replyEventId === null) {
+      // A freshly started run may not have posted its first event yet.
+      const task = state?.replyTask;
+      if (typeof task?.id !== 'string' || typeof task.title !== 'string') return null;
+      const prefix = '[' + task.title.replace(/[\r\n]/g, ' ').replace(/\]/g, '］') + '](' + assistantTaskLink(task.id) + ') ';
+      return { id: 'task:' + task.id, apply: (value: string) => value.startsWith(prefix) ? value : prefix + value };
+    }
     const event = events.find((item) => item.id === replyEventId);
     if (!event || event.deleted) return null;
     return {
       id: String(event.id),
       apply: (value: string) => replaceAssistantTaskReplyPrefix(value, event.id, event.title),
     };
-  }, [events, hash]);
+  }, [events, hash, state]);
   const onComposerTransformApplied = useCallback(
     (id: string) => {
-      navigate({ hash: assistantEventHash(id) }, { replace: true });
+      navigate({ hash: id.startsWith('task:') ? '' : assistantEventHash(id) }, { replace: true, state: null });
     },
     [navigate],
   );
@@ -228,12 +236,13 @@ export function AssistantPage({
             {statusChips.length > 0 ? (
               <div className="hidden items-center gap-1.5 sm:flex">
                 {statusChips.map((chip) => (
-                  <span
+                  <NavLink
+                    to={chip.key === 'paused' ? '/assistant/settings' : '/assistant/tasks?view=' + chip.key}
                     key={chip.key}
                     className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none ${chip.tone}`}
                   >
                     {chip.label}
-                  </span>
+                  </NavLink>
                 ))}
               </div>
             ) : (
@@ -301,6 +310,7 @@ export function AssistantPage({
           </NavLink>
         </div>
       )}
+      {main && <ActiveTaskStrip tasks={overview.stripTasks} />}
       <div className={main ? 'min-h-0 flex-1' : 'hidden'}>
         {sessionState ? (
           <>
