@@ -293,7 +293,7 @@ export function AssistantPage({
             {statusChips.length > 0 ? (
               <div className="scrollbar-hide flex min-w-0 items-center gap-1 overflow-x-auto">
                 {statusChips.map(chip => chip.key === 'paused' ? (
-                  <NavLink key={chip.key} to="/assistant/settings" className={`rounded-full border px-2 py-0.5 text-[11px] ${chip.tone}`}>{chip.label}</NavLink>
+                  <NavLink key={chip.key} to="/assistant/settings?section=execution" className={`rounded-full border px-2 py-0.5 text-[11px] ${chip.tone}`}>{chip.label}</NavLink>
                 ) : (
                   <TaskGroupChip key={chip.key} tasks={overview.groups[chip.key]} label={chip.label} tone={chip.tone}
                     observe={host.observe} onReply={onSelectChat} />
@@ -365,7 +365,7 @@ export function AssistantPage({
             <PauseCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{t('pausedBanner')}</span>
           </span>
-          <NavLink to="/assistant/settings" className="shrink-0 font-medium underline underline-offset-2">
+          <NavLink to="/assistant/settings?section=execution" className="shrink-0 font-medium underline underline-offset-2">
             {t('manageSettings')}
           </NavLink>
         </div>
@@ -421,11 +421,7 @@ export function AssistantPage({
       </div>
       {!main &&
         (settings ? (
-          <div className="flex-1 overflow-y-auto bg-muted/45">
-            <div className="mx-auto max-w-3xl px-4 py-5 sm:px-6 sm:py-7">
-              <AssistantSettings />
-            </div>
-          </div>
+          <AssistantSettings />
         ) : (
           <AssistantTasksView />
         ))}

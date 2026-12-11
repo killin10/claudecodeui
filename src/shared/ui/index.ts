@@ -28,6 +28,10 @@ export { Dialog, DialogTrigger, DialogContent, DialogTitle } from '@/shared/ui/D
 export { Input } from '@/shared/ui/Input';
 export { LLMProviderLogo } from '@/shared/ui/LLMProviderLogo';
 export { OpenCodePermissionsEditor } from '@/shared/ui/OpenCodePermissionsEditor';
+export { SettingsSection } from '@/shared/ui/SettingsSection';
+export { SettingsCard } from '@/shared/ui/SettingsCard';
+export { SettingsRow } from '@/shared/ui/SettingsRow';
+export { SettingsToggle } from '@/shared/ui/SettingsToggle';
 export { PillBar, Pill } from '@/shared/ui/PillBar';
 export { ScrollArea } from '@/shared/ui/ScrollArea';
 export { Shimmer } from '@/shared/ui/Shimmer';

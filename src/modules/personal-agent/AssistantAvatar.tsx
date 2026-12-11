@@ -29,7 +29,7 @@ const DOT_TONES: Record<AssistantVisualState, string> = {
   idle: 'bg-emerald-500/85',
 };
 
-/** Renders the branded Personal Agent emblem with a live presence status indicator. Used by `AssistantSidebarCard` and `AssistantPage`. */
+/** Renders the branded Personal Agent emblem with a live presence status indicator. Used by the assistant sidebar, header and identity settings. */
 export function AssistantAvatar({ state, replying, size = 'md' }: AssistantAvatarProps) {
   const tone = state === 'replying' ? 'active' : state === 'unread' || state === 'scheduled' ? 'idle' : state;
   const boxSize = size === 'sm' ? 'h-7 w-7 rounded-lg' : 'h-9 w-9 rounded-xl';

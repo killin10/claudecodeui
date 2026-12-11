@@ -10,7 +10,7 @@ import {
   invalidateProviderModelCatalog,
   useProviderModelCatalogEntry,
 } from '@/shared/hooks/useProviderModelCatalog';
-import { Button } from '@/shared/ui';
+import { Button, SettingsRow } from '@/shared/ui';
 import { formatModelDisplayLabel, isCliDefaultOption, isCliDefaultSentinel } from '@/shared/utils';
 import { assistantProviders } from '@shared/personal-agent';
 import type { AgentExecution } from '@shared/personal-agent';
@@ -38,14 +38,7 @@ function ExecutionField({
     );
   }
   return (
-    <div className="flex flex-col items-stretch justify-between gap-2 px-4 py-4 sm:flex-row sm:items-center sm:gap-4">
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-foreground">
-          <label htmlFor={id}>{label}</label>
-        </div>
-      </div>
-      <div className="min-w-0 flex-shrink-0 sm:w-3/5">{children}</div>
-    </div>
+    <SettingsRow label={label} htmlFor={id} wideControl>{children}</SettingsRow>
   );
 }
 
