@@ -34,6 +34,8 @@ const personalAgentApi = vi.hoisted(() => ({
   previewWorkspaceMove: vi.fn(),
   moveWorkspace: vi.fn(),
   settings: vi.fn(),
+  digestStatus: vi.fn(),
+  digestBackfill: vi.fn(),
   saveSettings: vi.fn(),
   tasks: vi.fn(),
   taskCommand: vi.fn(),
@@ -134,6 +136,7 @@ describe('personal-agent UI', () => {
     personalAgentApi.previewWorkspaceMove.mockReset();
     personalAgentApi.moveWorkspace.mockReset();
     personalAgentApi.settings.mockReset();
+    personalAgentApi.digestStatus.mockImplementation(async () => Response.json({readyCount:0,pendingCount:0,failedCount:0,skippedCount:0,hourlyUsed:0,maxPerHour:20}));
     personalAgentApi.saveSettings.mockReset();
     personalAgentApi.tasks.mockReset();
     personalAgentApi.models.mockReset();
@@ -1131,6 +1134,25 @@ describe('personal-agent UI', () => {
     });
 
     unmount();
+  });
+
+  it('does not scan an unsaved digest configuration and retries against the saved settings', async () => {
+    const initial = { provider: 'pi', model: 'fixture', effort: 'low', permissionMode: 'default',
+      instructions: '', memory: '', profile: '' };
+    personalAgentApi.settings.mockResolvedValue(Response.json(initial));
+    personalAgentApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
+    personalAgentApi.models.mockImplementation(async () => Response.json({ DEFAULT: 'fixture', OPTIONS: [{ value: 'fixture' }] }));
+    personalAgentApi.saveSettings.mockImplementation(async payload => Response.json(payload));
+    personalAgentApi.digestBackfill.mockImplementation(async () => Response.json({accepted:true}));
+    const view = render(<AssistantSettings />);
+    fireEvent.click(await view.findByRole('checkbox', {name:'digestEnable'}));
+    const retry = view.getByRole('button',{name:'digestRetry'}) as HTMLButtonElement;
+    assert.equal(retry.disabled,true);
+    fireEvent.click(view.getByRole('button',{name:'saveSettings'}));
+    await waitFor(()=>assert.equal(retry.disabled,false));
+    fireEvent.click(retry);
+    await view.findByText('digestQueued');
+    expect(personalAgentApi.digestBackfill).toHaveBeenCalledWith(true);
   });
 
   it('can opt into a task limit and clear it to restore parallel execution', async () => {

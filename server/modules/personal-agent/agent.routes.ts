@@ -8,6 +8,8 @@ import {
   openAssistantSessionWithDetails,
   saveValidatedSettings,
 } from './agent-actions.js';
+import { agentDigestWorker } from './agent-digest-worker.js';
+import { agentDigestService } from './agent-digest.service.js';
 import { archivedMainTurns, taskEvents } from './agent-events.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { agentWorkspace } from './agent-workspace.js';
@@ -63,6 +65,15 @@ export function agentRouter() {
     res.json(await agentWorkspace.request(owner(req), body.target, body.source, renames));
   }));
   router.get('/settings', (req, res) => res.json(agentService.settings(owner(req))));
+  router.get('/digests/status', (req,res)=>res.json(agentDigestService.status(owner(req))));
+  router.post('/digests/backfill', (req,res)=>{
+    const id=owner(req), body=plainBody(req);
+    const days=body.days === undefined ? undefined : positive(body.days,7,365);
+    if (days===0 || (body.retryFailed!==undefined && typeof body.retryFailed!=='boolean')) throw new AssistantError('badRange',400);
+    if (!agentService.settings(id).digest?.enabled) throw new AssistantError('invalidField',400,{name:'digest.enabled',max:1});
+    agentDigestWorker.backfill(id,days,body.retryFailed===true);
+    res.status(202).json({accepted:true});
+  });
   router.post('/settings', asyncHandler(async (req, res) =>
     res.json(await saveValidatedSettings(owner(req), plainBody(req)))));
   router.post('/session', asyncHandler(async (req, res) =>

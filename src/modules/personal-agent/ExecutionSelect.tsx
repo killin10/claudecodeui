@@ -54,9 +54,11 @@ export function ExecutionSelect({
   value,
   change,
   compact = true,
+  draftProviders,
   workspacePath,
 }: {
   compact?: boolean;
+  draftProviders?: readonly AgentExecution['provider'][];
   value: AgentExecution;
   change: (value: AgentExecution) => void;
   workspacePath?: string;
@@ -145,7 +147,7 @@ export function ExecutionSelect({
             });
           }}
         >
-          {Object.entries(assistantProviders).map(([providerId, label]) => (
+          {Object.entries(assistantProviders).filter(([id]) => !draftProviders || draftProviders.some(p => p === id)).map(([providerId, label]) => (
             <option key={providerId} value={providerId}>
               {label}
             </option>
@@ -190,7 +192,7 @@ export function ExecutionSelect({
           ))}
         </select>
       </ExecutionField>
-      <ExecutionField id={id + 'mode'} label={t('chat:codex.permissionMode')} compact={compact}>
+      {!draftProviders && <ExecutionField id={id + 'mode'} label={t('chat:codex.permissionMode')} compact={compact}>
         <select
           id={id + 'mode'}
           className={FIELD_STYLE}
@@ -202,7 +204,7 @@ export function ExecutionSelect({
             <option key={mode} value={mode}>{t('chat:codex.modes.' + mode)}</option>
           ))}
         </select>
-      </ExecutionField>
+      </ExecutionField>}
       {needsAuthSetup && (
         <div
           role="status"

@@ -4,6 +4,7 @@ import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { AgentExecution } from '@/shared/index.js';
 
+import { validateDigestSettings } from './agent-digest-settings.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { openAssistantSession } from './agent-session.js';
 import { agentService, bounded, command, parseExecution, parseOptionalTaskExecution } from './agent.service.js';
@@ -40,8 +41,9 @@ export async function saveValidatedSettings(
       taskExecution.effort,
     );
   }
+  const digest = await validateDigestSettings(body.digest, previous.digest, workspacePath);
   const saved = runWebCommand(owner, 'settings.save', body, () =>
-    agentService.saveSettings(owner, body, selection, taskExecution),
+    agentService.saveSettings(owner, body, selection, taskExecution, digest),
   );
   void agentWorkspace.syncSettings(owner).catch((error) => {
     console.warn('[Assistant] Could not sync settings markdown files:', error);
