@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
-import { PI_ASSISTANT_EXCLUDED_COMMANDS } from '@/shared/constants';
+import { PI_ROZ_EXCLUDED_COMMANDS } from '@/shared/constants';
 import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
 import { useProjectSlashCommands } from '@/shared/hooks/useProjectSlashCommands';
@@ -54,7 +54,7 @@ function QuickSettingsPanelView({
   const provider = workspaceHost.execution?.provider ?? selectedProvider;
   const excludeCommands =
     workspaceHost.excludedSlashCommands
-    ?? (workspaceHost.mode === 'assistant' && provider === 'pi' ? PI_ASSISTANT_EXCLUDED_COMMANDS : undefined);
+    ?? (workspaceHost.mode === 'roz' && provider === 'pi' ? PI_ROZ_EXCLUDED_COMMANDS : undefined);
   const {
     commands,
     isLoading: isLoadingCommands,

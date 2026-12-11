@@ -173,15 +173,15 @@ test('renaming a session other than the selected one leaves the selection untouc
   assert.equal(result.current.projects[0].sessions?.[1].summary, 'Other renamed');
 });
 
-test('renaming an assistant session A -> B -> A clears assistantTitleOverride back to A', async () => {
+test('renaming an assistant session A -> B -> A clears rozTitleOverride back to A', async () => {
   renameSessionResponse.mockResolvedValue({ ok: true, json: async () => ({}) });
   projectsResponse.mockResolvedValue({ ok: true, json: async () => [buildProject()] });
 
-  const assistantSelection = {
+  const rozSelection = {
     project: {
       projectId: 'assistant-project',
-      path: '/assistant',
-      fullPath: '/assistant',
+      path: '/roz',
+      fullPath: '/roz',
       displayName: 'Assistant',
       isStarred: false,
       sessions: [],
@@ -197,7 +197,7 @@ test('renaming an assistant session A -> B -> A clears assistantTitleOverride ba
   const { result } = renderHook(() =>
     useProjectsState({
       sessionId: 'assistant-session-1',
-      assistantSelection,
+      rozSelection,
       navigate: vi.fn(),
       subscribe: () => () => {},
       isMobile: false,
@@ -214,7 +214,7 @@ test('renaming an assistant session A -> B -> A clears assistantTitleOverride ba
   });
   assert.equal(result.current.selectedSession?.summary, 'Title B');
 
-  // Renaming back to the original title while assistantSelection still holds 'Title A'
+  // Renaming back to the original title while rozSelection still holds 'Title A'
   // must clear the local override instead of leaving 'Title B' stuck in the header.
   await act(async () => {
     assert.equal(await result.current.renameSession('assistant-session-1', 'Title A'), true);

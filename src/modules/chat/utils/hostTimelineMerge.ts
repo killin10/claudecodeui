@@ -11,7 +11,7 @@ function readTimestampMs(value: unknown): number | null {
 }
 
 /**
- * Interleaves host-supplied timeline events (e.g. Personal Agent task cards)
+ * Interleaves host-supplied timeline events (e.g. Roz task cards)
  * with the currently loaded chat window.
  *
  * When earlier chat pages remain unloaded, host events older than the oldest

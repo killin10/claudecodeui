@@ -81,8 +81,8 @@ test('external URLs keep their browser navigation and encoding', () => {
 
 test.each([
   [
-    'file:///Users/shiwei/.gemini/antigravity-cli/brain/90800990/personal-agent-domain-review.md',
-    '/Users/shiwei/.gemini/antigravity-cli/brain/90800990/personal-agent-domain-review.md',
+    'file:///Users/shiwei/.gemini/antigravity-cli/brain/90800990/roz-domain-review.md',
+    '/Users/shiwei/.gemini/antigravity-cli/brain/90800990/roz-domain-review.md',
     null,
   ],
   [
@@ -126,7 +126,7 @@ test.each([
     12,
   ],
 ])('preserves file:// URIs, #L anchors, and bare filename:line href %s', (href, expected, line) => {
-  const { getByRole } = render(<Markdown>{`[personal-agent-domain-review.md](${href})`}</Markdown>);
+  const { getByRole } = render(<Markdown>{`[roz-domain-review.md](${href})`}</Markdown>);
   fireEvent.click(getByRole('link'));
   assert.deepEqual(openFileInEditor.mock.calls, [[expected, line]]);
   assert.equal(openDirectory.mock.calls.length, 0);
@@ -154,10 +154,12 @@ test.each([
 });
 
 test.each([
-  ['/assistant/tasks/87add1c5-5178-4f32-a505-e7d0c3cde69d', '/assistant/tasks/87add1c5-5178-4f32-a505-e7d0c3cde69d'],
-  ['/assistant/tasks/t1#artifact-a1', '/assistant/tasks/t1#artifact-a1'],
+  ['/roz/tasks/87add1c5-5178-4f32-a505-e7d0c3cde69d', '/roz/tasks/87add1c5-5178-4f32-a505-e7d0c3cde69d'],
+  ['/roz/tasks/t1#artifact-a1', '/roz/tasks/t1#artifact-a1'],
+  ['/roz#roz-event-42', '/roz#roz-event-42'],
+  ['/roz/settings', '/roz/settings'],
   ['/assistant#assistant-event-42', '/assistant#assistant-event-42'],
-  ['/assistant/settings', '/assistant/settings'],
+  ['/assistant/tasks/t1', '/assistant/tasks/t1'],
   ['/schedules', '/schedules'],
   ['/session/abc-123', '/session/abc-123'],
 ])('in-app route link %s navigates via React Router instead of opening the code editor', (href, expectedLocation) => {
@@ -167,7 +169,7 @@ test.each([
   }
 
   const { getByRole, getByTestId } = render(
-    <MemoryRouter initialEntries={['/assistant']}>
+    <MemoryRouter initialEntries={['/roz']}>
       <Markdown>{`[提醒已设好](${href})`}</Markdown>
       <LocationProbe />
     </MemoryRouter>,

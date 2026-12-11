@@ -1,7 +1,7 @@
 import { Clock, Settings, Sparkles, PanelLeftOpen, AlertTriangle } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
-import { AssistantSidebarCard } from '@/modules/personal-agent';
+import { RozSidebarCard } from '@/modules/roz';
 import { ScheduleLink } from '@/modules/schedules';
 
 type SidebarCollapsedProps = {
@@ -35,7 +35,7 @@ export default function SidebarCollapsed({
       </button>
 
       <div className="nav-divider my-1 w-6" />
-      <AssistantSidebarCard variant="collapsed" />
+      <RozSidebarCard variant="collapsed" />
 
       <ScheduleLink
         title={t('schedules:title')}

@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 
-import type { AgentTaskDisplayStatus } from '@shared/personal-agent';
+import type { RozTaskDisplayStatus } from '@shared/roz';
 import type { FileStatusCode, LLMProvider, McpProvider, SettingsMainTab, SubscriptionUsageProvider } from '@/shared/types';
 import type { UserPreferenceKey } from '@/shared/userSettings';
 
@@ -30,7 +30,7 @@ type GitStatusFileGroup = 'modified' | 'added' | 'deleted' | 'untracked';
 //----------------- ASSISTANT TASK PRESENTATION ------------
 
 /** Translation keys shared by task badges and run history. */
-export const ASSISTANT_TASK_STATUS_KEYS: Record<AgentTaskDisplayStatus, string> = {
+export const ROZ_TASK_STATUS_KEYS: Record<RozTaskDisplayStatus, string> = {
   scheduled: 'scheduled',
   awaitingResult: 'awaitingResult',
   queued: 'queued',
@@ -44,8 +44,8 @@ export const ASSISTANT_TASK_STATUS_KEYS: Record<AgentTaskDisplayStatus, string> 
   interrupted: 'schedules:states.interrupted',
 };
 
-/** Visual grouping and icon metadata for every personal-agent task status; shared by AssistantTasksView and TaskDetailView. */
-export const ASSISTANT_TASK_STATES = {
+/** Visual grouping and icon metadata for every roz task status; shared by RozTasksView and TaskDetailView. */
+export const ROZ_TASK_STATES = {
   waiting: { group: 'attention', icon: MessageCircle, color: 'text-amber-700 dark:text-amber-400' },
   failed: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
   interrupted: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
@@ -86,7 +86,7 @@ export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_V
 
 //----------------- ASSISTANT SETTINGS ------------
 /** Digest budget inputs and their inclusive bounds, also checked when saving from another section. */
-export const ASSISTANT_DIGEST_BUDGET_FIELDS = [
+export const ROZ_DIGEST_BUDGET_FIELDS = [
   ['idleMinutes', 'unitMinutes', 5, 240],
   ['backfillDays', 'unitDays', 1, 365],
   ['maxPerHour', 'unitCalls', 1, 120],
@@ -153,10 +153,10 @@ export const CLI_DEFAULT_SENTINEL_LABELS: Readonly<Record<string, string>> = {
 export const CLI_DEFAULT_SENTINELS: ReadonlySet<string> = new Set(Object.keys(CLI_DEFAULT_SENTINEL_LABELS));
 
 /**
- * Slash commands unavailable when Pi runs inside the Personal Agent host
+ * Slash commands unavailable when Pi runs inside the Roz host
  * (RPC compaction is disabled there). Shared by the chat composer and quick-settings Commands tab.
  */
-export const PI_ASSISTANT_EXCLUDED_COMMANDS: readonly string[] = ['/compact'];
+export const PI_ROZ_EXCLUDED_COMMANDS: readonly string[] = ['/compact'];
 
 // ---------------------------
 

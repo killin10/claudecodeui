@@ -11,15 +11,15 @@ import {
 import type { ProviderModelsDefinition } from '@/shared/types';
 
 const providerModelsMock = vi.hoisted(() => vi.fn());
-const personalAgentModelsMock = vi.hoisted(() => vi.fn());
+const rozModelsMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/shared/api', () => ({
   api: {
     providers: {
       models: providerModelsMock,
     },
-    personalAgent: {
-      models: personalAgentModelsMock,
+    roz: {
+      models: rozModelsMock,
     },
   },
 }));
@@ -37,7 +37,7 @@ const makeCatalog = (id: string, label: string): ProviderModelsDefinition => ({
 
 beforeEach(() => {
   providerModelsMock.mockReset();
-  personalAgentModelsMock.mockReset();
+  rozModelsMock.mockReset();
   setActiveAuthUserKey(null);
   resetProviderModelCatalogCacheForTests();
 });
@@ -53,23 +53,23 @@ describe('useProviderModelCatalog', () => {
     providerModelsMock.mockImplementationOnce(
       () => new Promise<Response>((resolve) => { resolveProviders = resolve; }),
     );
-    personalAgentModelsMock.mockResolvedValueOnce(
+    rozModelsMock.mockResolvedValueOnce(
       jsonResponse(makeCatalog('pa-claude', 'PA Claude')),
     );
 
     const first = fetchSharedProviderModels('providers', 'claude', '/repo-a');
     const second = fetchSharedProviderModels('providers', 'claude', '/repo-a');
-    const personalAgentPromise = fetchSharedProviderModels('personal-agent', 'claude', '/repo-a');
+    const rozPromise = fetchSharedProviderModels('roz', 'claude', '/repo-a');
 
     expect(providerModelsMock).toHaveBeenCalledTimes(1);
-    expect(personalAgentModelsMock).toHaveBeenCalledTimes(1);
+    expect(rozModelsMock).toHaveBeenCalledTimes(1);
 
     resolveProviders(jsonResponse({
       success: true,
       data: { models: makeCatalog('chat-claude', 'Chat Claude') },
     }));
 
-    const [a, b, pa] = await Promise.all([first, second, personalAgentPromise]);
+    const [a, b, pa] = await Promise.all([first, second, rozPromise]);
     expect(a?.DEFAULT).toBe('chat-claude');
     expect(b?.DEFAULT).toBe('chat-claude');
     expect(pa?.DEFAULT).toBe('pa-claude');
@@ -80,7 +80,7 @@ describe('useProviderModelCatalog', () => {
     expect(providerModelsMock).toHaveBeenCalledTimes(1);
   });
 
-  it('invalidates both providers and personal-agent scopes and notifies mounted subscribers to refresh', async () => {
+  it('invalidates both providers and roz scopes and notifies mounted subscribers to refresh', async () => {
     let version = 1;
     providerModelsMock.mockImplementation(async () => jsonResponse({
       success: true,
@@ -90,18 +90,18 @@ describe('useProviderModelCatalog', () => {
           : makeCatalog('claude-custom', 'Custom'),
       },
     }));
-    personalAgentModelsMock.mockImplementation(async () => jsonResponse(
+    rozModelsMock.mockImplementation(async () => jsonResponse(
       version === 1
         ? makeCatalog('claude-base', 'Base')
         : makeCatalog('claude-custom', 'Custom'),
     ));
 
     const providersHook = renderHook(() => useProviderModelCatalogEntry('providers', 'claude', '/repo'));
-    const personalAgentHook = renderHook(() => useProviderModelCatalogEntry('personal-agent', 'claude', '/repo'));
+    const rozHook = renderHook(() => useProviderModelCatalogEntry('roz', 'claude', '/repo'));
 
     await waitFor(() => {
       expect(providersHook.result.current.catalog?.DEFAULT).toBe('claude-base');
-      expect(personalAgentHook.result.current.catalog?.DEFAULT).toBe('claude-base');
+      expect(rozHook.result.current.catalog?.DEFAULT).toBe('claude-base');
     });
 
     // Invalidating another provider leaves Claude untouched.
@@ -109,7 +109,7 @@ describe('useProviderModelCatalog', () => {
       invalidateProviderModelCatalog('codex');
     });
     expect(providerModelsMock).toHaveBeenCalledTimes(1);
-    expect(personalAgentModelsMock).toHaveBeenCalledTimes(1);
+    expect(rozModelsMock).toHaveBeenCalledTimes(1);
 
     // Invalidating Claude evicts both scopes and triggers fresh loads across both mounted hooks.
     version = 2;
@@ -119,10 +119,10 @@ describe('useProviderModelCatalog', () => {
 
     await waitFor(() => {
       expect(providersHook.result.current.catalog?.DEFAULT).toBe('claude-custom');
-      expect(personalAgentHook.result.current.catalog?.DEFAULT).toBe('claude-custom');
+      expect(rozHook.result.current.catalog?.DEFAULT).toBe('claude-custom');
     });
     expect(providerModelsMock).toHaveBeenCalledTimes(2);
-    expect(personalAgentModelsMock).toHaveBeenCalledTimes(2);
+    expect(rozModelsMock).toHaveBeenCalledTimes(2);
   });
 
   it('prevents an in-flight pre-invalidation response from polluting the cache', async () => {
@@ -153,13 +153,13 @@ describe('useProviderModelCatalog', () => {
     setActiveAuthUserKey('user-a');
     let currentAccount = 'user-a';
 
-    personalAgentModelsMock.mockImplementation(async () => jsonResponse(
+    rozModelsMock.mockImplementation(async () => jsonResponse(
       currentAccount === 'user-a'
         ? makeCatalog('user-a-model', 'User A Model')
         : makeCatalog('user-b-model', 'User B Model'),
     ));
 
-    const { result } = renderHook(() => useProviderModelCatalogEntry('personal-agent', 'claude'));
+    const { result } = renderHook(() => useProviderModelCatalogEntry('roz', 'claude'));
     await waitFor(() => {
       expect(result.current.catalog?.DEFAULT).toBe('user-a-model');
     });
@@ -172,24 +172,24 @@ describe('useProviderModelCatalog', () => {
     await waitFor(() => {
       expect(result.current.catalog?.DEFAULT).toBe('user-b-model');
     });
-    expect(personalAgentModelsMock).toHaveBeenCalledTimes(2);
+    expect(rozModelsMock).toHaveBeenCalledTimes(2);
   });
 
   it('clears local state on sign-out without firing unauthenticated /models fetches, then reloads on next sign-in', async () => {
     setActiveAuthUserKey('user-a');
     let currentAccount: string | null = 'user-a';
 
-    personalAgentModelsMock.mockImplementation(async () => jsonResponse(
+    rozModelsMock.mockImplementation(async () => jsonResponse(
       currentAccount === 'user-a'
         ? makeCatalog('user-a-model', 'User A Model')
         : makeCatalog('user-b-model', 'User B Model'),
     ));
 
-    const { result } = renderHook(() => useProviderModelCatalogEntry('personal-agent', 'claude'));
+    const { result } = renderHook(() => useProviderModelCatalogEntry('roz', 'claude'));
     await waitFor(() => {
       expect(result.current.catalog?.DEFAULT).toBe('user-a-model');
     });
-    expect(personalAgentModelsMock).toHaveBeenCalledTimes(1);
+    expect(rozModelsMock).toHaveBeenCalledTimes(1);
 
     currentAccount = null;
     act(() => {
@@ -201,7 +201,7 @@ describe('useProviderModelCatalog', () => {
       expect(result.current.loading).toBe(false);
       expect(result.current.error).toBeNull();
     });
-    expect(personalAgentModelsMock).toHaveBeenCalledTimes(1);
+    expect(rozModelsMock).toHaveBeenCalledTimes(1);
 
     // Signing into a new account resumes fetching fresh models.
     currentAccount = 'user-b';
@@ -212,7 +212,7 @@ describe('useProviderModelCatalog', () => {
     await waitFor(() => {
       expect(result.current.catalog?.DEFAULT).toBe('user-b-model');
     });
-    expect(personalAgentModelsMock).toHaveBeenCalledTimes(2);
+    expect(rozModelsMock).toHaveBeenCalledTimes(2);
   });
 
   it('shares cache across workspacePath for non-project-scoped providers while scoping opencode by workspacePath', async () => {

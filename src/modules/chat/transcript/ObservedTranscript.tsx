@@ -21,7 +21,7 @@ type TranscriptProps = {
 };
 
 function Transcript({ sessionId, provider, title, expectLive, openFile }: TranscriptProps) {
-  const { t } = useTranslation('assistant');
+  const { t } = useTranslation('roz');
   const onToolFileOpen = useMemo(() => openFile && ((path: string) => openFile(path)), [openFile]);
   const { showThinking, showRawParameters } = useUiPreferences();
   const store = useSessionStore();
@@ -53,7 +53,7 @@ function Transcript({ sessionId, provider, title, expectLive, openFile }: Transc
   </TranscriptSessionContext.Provider>;
 }
 
-/** The personal-agent inspector shares chat's viewport, never its host, selection, composer or subscription. */
+/** The roz inspector shares chat's viewport, never its host, selection, composer or subscription. */
 export function ObservedTranscript(props: TranscriptProps) {
   return <ChatHostExtensionContext.Provider value={undefined}>
     <WebSocketProvider key={props.sessionId}><Transcript {...props} /></WebSocketProvider>

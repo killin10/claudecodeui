@@ -30,7 +30,7 @@ type UseRealtimePollingOptions = {
 };
 
 /**
- * Unified realtime synchronization hook used by schedules and personal-agent views.
+ * Unified realtime synchronization hook used by schedules and roz views.
  * Combines WebSocket event subscription (with optional debounce), visibility-aware
  * connected/disconnected polling, and coalesced focus/visibility refresh in one place.
  * Initial mount fetching remains the caller's responsibility.

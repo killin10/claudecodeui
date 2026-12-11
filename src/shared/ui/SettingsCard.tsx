@@ -8,7 +8,7 @@ type SettingsCardProps = {
   divided?: boolean;
 };
 
-/** Used by settings and personal-agent to group related rows in a card. */
+/** Used by settings and roz to group related rows in a card. */
 export function SettingsCard({ children, className, divided }: SettingsCardProps) {
   return (
     <div

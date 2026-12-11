@@ -115,7 +115,7 @@ export default function WorkspaceTabs({
         const displayLabel = tab.kind === 'plugin' ? tab.label : compact && tab.id === 'git' ? 'Git' : t(tab.labelKey);
 
         const unread = tab.id === 'chat' && chatUnread;
-        const description = unread ? displayLabel + ' · ' + t('assistant:unread') : displayLabel;
+        const description = unread ? displayLabel + ' · ' + t('roz:unread') : displayLabel;
         return (
           <Fragment key={`${tab.id}-${index}`}>
             {index === builtInTabs.length && pluginTabs.length > 0 && (

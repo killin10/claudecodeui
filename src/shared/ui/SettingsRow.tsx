@@ -11,7 +11,7 @@ type SettingsRowProps = {
   className?: string;
 };
 
-/** Used by settings and personal-agent to lay out one labelled setting and its control. */
+/** Used by settings and roz to lay out one labelled setting and its control. */
 export function SettingsRow({ label, htmlFor, description, children, className, wideControl }: SettingsRowProps) {
   return (
     <div className={cn('flex items-center justify-between gap-4 px-4 py-4', wideControl && 'flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:gap-4', className)}>

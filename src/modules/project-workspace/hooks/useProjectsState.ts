@@ -4,7 +4,7 @@ import type { NavigateFunction } from 'react-router-dom';
 import { api } from '@/shared/api';
 import { fetchSessionListPrefix } from '@/shared/utils';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
-import type { AssistantWorkspaceSelection, ServerEvent,
+import type { RozWorkspaceSelection, ServerEvent,
   AppTab,
   LLMProvider,
   LoadingProgress,
@@ -15,7 +15,7 @@ import { readSelectedProvider } from '@/shared/selectedProvider';
 
 type UseProjectsStateArgs = {
   sessionId?: string;
-  assistantSelection?: AssistantWorkspaceSelection;
+  rozSelection?: RozWorkspaceSelection;
   /** Keep the selection while global pages are open, but do not treat it as being read. */
   isSessionViewVisible?: boolean;
   navigate: NavigateFunction;
@@ -373,7 +373,7 @@ const readPersistedTab = (): AppTab => {
 
 export function useProjectsState({
   sessionId,
-  assistantSelection,
+  rozSelection,
   isSessionViewVisible = true,
   navigate,
   subscribe,
@@ -441,42 +441,42 @@ export function useProjectsState({
    * must read the latest values through refs instead of stale closures —
    * re-subscribing on every state change would risk missing events.
    */
-  // Holds a local rename for the private assistant session until `assistantSelection` catches up,
+  // Holds a local rename for the private assistant session until `rozSelection` catches up,
   // avoiding any mutation of the user's regular project/session selection state.
-  const [assistantTitleOverride, setAssistantTitleOverride] = useState<{
+  const [rozTitleOverride, setRozTitleOverride] = useState<{
     sessionId: string;
     baseSummary?: string;
     summary: string;
   } | null>(null);
-  const isAssistantSelectionActive = Boolean(
-    assistantSelection && assistantSelection.session.id === sessionId,
+  const isRozSelectionActive = Boolean(
+    rozSelection && rozSelection.session.id === sessionId,
   );
-  const effectiveSelectedProject = isAssistantSelectionActive
-    ? assistantSelection!.project
+  const effectiveSelectedProject = isRozSelectionActive
+    ? rozSelection!.project
     : selectedProject;
   const effectiveSelectedSession = useMemo(() => {
-    if (!isAssistantSelectionActive || !assistantSelection) {
+    if (!isRozSelectionActive || !rozSelection) {
       return selectedSession;
     }
-    const { session } = assistantSelection;
+    const { session } = rozSelection;
     if (
-      assistantTitleOverride
-      && assistantTitleOverride.sessionId === session.id
-      && assistantTitleOverride.baseSummary === session.summary
-      && assistantTitleOverride.summary !== session.summary
+      rozTitleOverride
+      && rozTitleOverride.sessionId === session.id
+      && rozTitleOverride.baseSummary === session.summary
+      && rozTitleOverride.summary !== session.summary
     ) {
-      return { ...session, summary: assistantTitleOverride.summary };
+      return { ...session, summary: rozTitleOverride.summary };
     }
     return session;
-  }, [assistantSelection, assistantTitleOverride, isAssistantSelectionActive, selectedSession]);
+  }, [rozSelection, rozTitleOverride, isRozSelectionActive, selectedSession]);
   const selectedSessionRef = useRef(selectedSession);
   selectedSessionRef.current = selectedSession;
   const effectiveSelectedSessionRef = useRef(effectiveSelectedSession);
   effectiveSelectedSessionRef.current = effectiveSelectedSession;
   const selectedProjectRef = useRef(selectedProject);
   selectedProjectRef.current = selectedProject;
-  const assistantSelectionRef = useRef(assistantSelection);
-  assistantSelectionRef.current = assistantSelection;
+  const rozSelectionRef = useRef(rozSelection);
+  rozSelectionRef.current = rozSelection;
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
   const sessionIdRef = useRef(sessionId);
@@ -992,7 +992,7 @@ export function useProjectsState({
 
   useEffect(() => {
     // The assistant owns a private session derived above without touching project selection state.
-    if (!sessionId || isAssistantSelectionActive) {
+    if (!sessionId || isRozSelectionActive) {
       return;
     }
 
@@ -1119,7 +1119,7 @@ export function useProjectsState({
           : resolvedSession,
       );
     })();
-  }, [isAssistantSelectionActive, navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__projectId, selectedSession?.__provider]);
+  }, [isRozSelectionActive, navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__projectId, selectedSession?.__provider]);
 
   const handleProjectSelect = useCallback(
     (project: Project) => {
@@ -1231,14 +1231,14 @@ export function useProjectsState({
       return changed ? nextProjects : previousProjects;
     });
 
-    const currentAssistantSession = assistantSelectionRef.current?.session;
-    if (currentAssistantSession?.id === sessionIdToRename) {
-      setAssistantTitleOverride(
-        currentAssistantSession.summary === trimmed
+    const currentRozSession = rozSelectionRef.current?.session;
+    if (currentRozSession?.id === sessionIdToRename) {
+      setRozTitleOverride(
+        currentRozSession.summary === trimmed
           ? null
           : {
             sessionId: sessionIdToRename,
-            baseSummary: currentAssistantSession.summary,
+            baseSummary: currentRozSession.summary,
             summary: trimmed,
           },
       );

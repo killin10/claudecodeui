@@ -13,12 +13,12 @@ function ProjectCommandPalette() {
     setActiveTab,
   } = useProjectCommandState();
   const workspaceHost = useWorkspaceHost();
-  const isAssistantHost = workspaceHost.mode === 'assistant';
+  const isRozHost = workspaceHost.mode === 'roz';
 
   return (
     <CommandPalette
       selectedProject={selectedProject}
-      onStartNewChat={isAssistantHost ? undefined : handleNewSession}
+      onStartNewChat={isRozHost ? undefined : handleNewSession}
       onOpenSettings={openSettings}
       onShowTab={workspaceHost.setActiveTab ?? setActiveTab}
     />

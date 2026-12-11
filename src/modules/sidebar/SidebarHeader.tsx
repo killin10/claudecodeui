@@ -5,7 +5,7 @@ import { Button, Input } from '@/shared/ui';
 import { CLOUDCLI_WORDMARK_FONT_FAMILY } from '@/shared/constants';
 import { IS_PLATFORM } from '@/shared/utils';
 import type { SidebarSearchMode } from '@/shared/types';
-import { AssistantSidebarCard } from '@/modules/personal-agent';
+import { RozSidebarCard } from '@/modules/roz';
 import GitHubStarBadge from '@/modules/sidebar/GitHubStarBadge';
 import SidebarModeTabs from '@/modules/sidebar/SidebarModeTabs';
 
@@ -136,7 +136,7 @@ export default function SidebarHeader({
           </div>
         </div>
 
-        <AssistantSidebarCard className="mt-2.5" />
+        <RozSidebarCard className="mt-2.5" />
 
         <GitHubStarBadge />
 
@@ -220,7 +220,7 @@ export default function SidebarHeader({
           </div>
         </div>
 
-        <AssistantSidebarCard className="mt-2.5" />
+        <RozSidebarCard className="mt-2.5" />
 
         {/* Mobile search */}
         {showSearchTools && (

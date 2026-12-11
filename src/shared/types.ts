@@ -2,26 +2,26 @@ import type { TFunction } from 'i18next';
 import type { CSSProperties, ReactNode } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
-import type { AgentTask } from '@shared/personal-agent';
+import type { RozTask } from '@shared/roz';
 
-//----------------- PERSONAL ASSISTANT ------------
+//----------------- ROZ ------------
 
 /** Highest-priority status to emphasize in the assistant's entry points. */
-export type AssistantVisualState = 'paused' | 'attention' | 'replying' | 'unread' | 'active' | 'scheduled' | 'idle';
+export type RozVisualState = 'paused' | 'attention' | 'replying' | 'unread' | 'active' | 'scheduled' | 'idle';
 
 /** Task groups and independent main-session signals shared by the sidebar and workspace header. */
-export type AssistantOverview = {
+export type RozOverview = {
   name: string;
-  groups: Record<'active' | 'attention' | 'scheduled', AgentTask[]>;
-  visualState: AssistantVisualState;
+  groups: Record<'active' | 'attention' | 'scheduled', RozTask[]>;
+  visualState: RozVisualState;
   mainSessionRunning: boolean;
   unread: boolean;
   attentionCount: number;
   activeCount: number;
   scheduledCount: number;
   paused: boolean;
-  stripTasks: AgentTask[];
-  sessionTasks: AgentTask[];
+  stripTasks: RozTask[];
+  sessionTasks: RozTask[];
   latestAttentionTitle: string;
   nextTrigger: { at: number; title: string } | null;
 };
@@ -154,7 +154,7 @@ export type ProjectSession = {
 };
 
 /** Native workspace selection supplied together when opening an assistant session. */
-export type AssistantWorkspaceSelection = { project: Project; session: ProjectSession };
+export type RozWorkspaceSelection = { project: Project; session: ProjectSession };
 
 /** Pagination metadata returned alongside a project's session page. */
 type ProjectSessionMeta = {
@@ -489,7 +489,7 @@ export type ChatHostExtension = {
   /** Optional host-owned pagination/retry control for read-only transcript rows. */
   historyControl?: ReactNode;
   timelineEvents?: ChatMessage[];
-  /** Optional anchor id from the host route (e.g. `assistant-event-42`) that requires loading older history if currently clipped. */
+  /** Optional anchor id from the host route (e.g. `roz-event-42`) that requires loading older history if currently clipped. */
   activeTimelineAnchorId?: string | null;
   renderTimelineEvent?: (
     message: ChatMessage,

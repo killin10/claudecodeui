@@ -346,7 +346,7 @@ function ChatInterface({
     isConnected,
     sendByCtrlEnter,
     supportsSteering,
-    isAssistantHost: Boolean(hostExecution),
+    isRozHost: Boolean(hostExecution),
     onSessionProcessing,
     onSessionEstablished: handleSessionEstablished,
     onFileOpen,

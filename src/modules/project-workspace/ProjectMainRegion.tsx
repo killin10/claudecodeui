@@ -3,8 +3,8 @@ import type { Dispatch, SetStateAction } from 'react';
 
 import { getPageTitle } from '@/shared/utils';
 import { SchedulesPage } from '@/modules/schedules';
-import { AssistantPage } from '@/modules/personal-agent';
-import type { useAssistantSession } from '@/modules/personal-agent';
+import { RozPage } from '@/modules/roz';
+import type { useRozSession } from '@/modules/roz';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
 import { useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import { useWorkspaceRouteMode } from '@/modules/project-workspace/hooks/useWorkspaceRouteMode';
@@ -19,13 +19,13 @@ import WorkspaceMain from '@/modules/project-workspace/WorkspaceMain';
 
 /** Rendered by ProjectWorkspaceShell to bind this module's project state to WorkspaceMain. */
 function ProjectMainRegion({
-  assistant,
+  roz,
   isMobile,
   ws,
   sendMessage,
   navigate,
-}: ProjectWorkspaceShellProps & { assistant?: ReturnType<typeof useAssistantSession> }) {
-  const { isSchedules, isAssistantConversation } = useWorkspaceRouteMode();
+}: ProjectWorkspaceShellProps & { roz?: ReturnType<typeof useRozSession> }) {
+  const { isSchedules, isRozConversation } = useWorkspaceRouteMode();
   const workspaceHost = useWorkspaceHost();
   const {
     selectedProject,
@@ -47,9 +47,9 @@ function ProjectMainRegion({
 
   // The sidebar list isn't mounted on every route or at every viewport width.
   const storedTitle = getPageTitle(selectedProject, selectedSession);
-  const showSessionTitle = isAssistantConversation && selectedSession && selectedSession.id === assistant?.id
-    && storedTitle !== assistant.execution?.initialTitle;
-  const pageTitle = assistant && !showSessionTitle ? assistant.displayName : storedTitle;
+  const showSessionTitle = isRozConversation && selectedSession && selectedSession.id === roz?.id
+    && storedTitle !== roz.execution?.initialTitle;
+  const pageTitle = roz && !showSessionTitle ? roz.displayName : storedTitle;
   useEffect(() => {
     document.title = pageTitle;
   }, [pageTitle]);
@@ -76,10 +76,10 @@ function ProjectMainRegion({
 
   const handleNavigateToSession = useCallback(
     (targetSessionId: string, options?: SessionNavigationOptions) => {
-      if (assistant?.id === targetSessionId) return;
+      if (roz?.id === targetSessionId) return;
       navigate(`/session/${targetSessionId}`, { replace: Boolean(options?.replace) });
     },
-    [assistant?.id, navigate],
+    [roz?.id, navigate],
   );
 
   const handleSessionEstablished = useCallback(
@@ -106,17 +106,17 @@ function ProjectMainRegion({
       selectedProject={selectedProject}
       selectedSession={selectedSession}
       routeSessionId={routeSessionId}
-      inspectSessionId={assistant ? null : routeSessionId}
-      isVisible={!assistant || (isAssistantConversation && assistant.ready)}
+      inspectSessionId={roz ? null : routeSessionId}
+      isVisible={!roz || (isRozConversation && roz.ready)}
       activeTab={currentTab}
       setActiveTab={handleSetActiveTab}
       ws={ws}
       sendMessage={sendMessage}
       isMobile={isMobile}
-      onMenuClick={assistant ? undefined : handleOpenSidebar}
-      isLoading={!assistant && isLoadingProjects}
+      onMenuClick={roz ? undefined : handleOpenSidebar}
+      isLoading={!roz && isLoadingProjects}
       onNavigateToSession={handleNavigateToSession}
-      onNewSession={assistant ? undefined : handleNewSession}
+      onNewSession={roz ? undefined : handleNewSession}
       onSessionEstablished={handleSessionEstablished}
       onShowSettings={openSettings}
       externalMessageUpdate={externalMessageUpdate}
@@ -126,29 +126,29 @@ function ProjectMainRegion({
       onRenameSession={renameSession}
     />
   );
-  if (!assistant) return workspace;
+  if (!roz) return workspace;
   const hasSession = Boolean(
-    assistant.id &&
-      selectedSession?.id === assistant.id &&
+    roz.id &&
+      selectedSession?.id === roz.id &&
       selectedProject &&
       selectedProject.projectId === selectedSession.__projectId,
   );
   return (
-    <AssistantPage
+    <RozPage
       activeTab={currentTab}
       onSelectChat={handleSelectChat}
       mobileMenu={isMobile && <MobileMenuButton onMenuClick={handleOpenSidebar} />}
       sessionState={{
-        sessionId: assistant.id,
+        sessionId: roz.id,
         hasSession,
-        ready: assistant.ready,
-        error: assistant.error,
-        execution: assistant.execution,
-        retry: assistant.retry,
+        ready: roz.ready,
+        error: roz.error,
+        execution: roz.execution,
+        retry: roz.retry,
       }}
     >
       {workspace}
-    </AssistantPage>
+    </RozPage>
   );
 }
 

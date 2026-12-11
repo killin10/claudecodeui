@@ -4,7 +4,7 @@ import type { AppTab, ChatExecutionOverride } from '@/shared/types';
 
 export type WorkspaceHostValue = {
   /** Which top-level host surface currently owns the workspace shell. */
-  mode: 'project' | 'assistant' | 'schedules';
+  mode: 'project' | 'roz' | 'schedules';
   /** Host-managed execution defaults (provider, model, effort, permissionMode) when active. */
   execution?: ChatExecutionOverride;
   /** Localized display title substituted when a hosted session still carries its initialTitle. */

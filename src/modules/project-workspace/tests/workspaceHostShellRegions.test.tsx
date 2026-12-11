@@ -10,8 +10,8 @@ import type { AppTab, Project, SlashCommand } from '@/shared/types';
 const projectCommandState = vi.hoisted(() => ({
   selectedProject: {
     projectId: 'assistant-project',
-    path: '/assistant',
-    fullPath: '/assistant',
+    path: '/roz',
+    fullPath: '/roz',
     displayName: 'Assistant',
   } as Project,
   handleNewSession: vi.fn(),
@@ -26,8 +26,8 @@ const paletteOps = vi.hoisted(() => ({
 const projectMainState = vi.hoisted(() => ({
   selectedProject: {
     projectId: 'assistant-project',
-    path: '/assistant',
-    fullPath: '/assistant',
+    path: '/roz',
+    fullPath: '/roz',
     displayName: 'Assistant',
   } as Project,
   selectedSession: null,
@@ -56,7 +56,7 @@ vi.mock('@/modules/project-workspace/context/ProjectsStateContext', () => ({
 }));
 
 vi.mock('@/modules/project-workspace/hooks/useWorkspaceRouteMode', () => ({
-  useWorkspaceRouteMode: () => ({ isSchedules: false, isAssistantConversation: true }),
+  useWorkspaceRouteMode: () => ({ isSchedules: false, isRozConversation: true }),
 }));
 
 vi.mock('@/modules/project-workspace/WorkspaceMain', () => ({
@@ -66,8 +66,8 @@ vi.mock('@/modules/project-workspace/WorkspaceMain', () => ({
   },
 }));
 
-vi.mock('@/modules/personal-agent', () => ({
-  AssistantPage: ({ children }: { children: React.ReactNode }) => (
+vi.mock('@/modules/roz', () => ({
+  RozPage: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="assistant-page">{children}</div>
   ),
 }));
@@ -129,11 +129,11 @@ describe('WorkspaceHostContext integration for shell regions', () => {
     paletteOps.insertComposerText.mockReset();
   });
 
-  it('ProjectQuickSettingsRegion switches to chat via WorkspaceHostContext.setActiveTab on /assistant', () => {
+  it('ProjectQuickSettingsRegion switches to chat via WorkspaceHostContext.setActiveTab on /roz', () => {
     const setHostTab = vi.fn();
 
     render(
-      <WorkspaceHostContext.Provider value={{ mode: 'assistant', activeTab: 'files', setActiveTab: setHostTab }}>
+      <WorkspaceHostContext.Provider value={{ mode: 'roz', activeTab: 'files', setActiveTab: setHostTab }}>
         <ProjectQuickSettingsRegion />
       </WorkspaceHostContext.Provider>,
     );
@@ -145,11 +145,11 @@ describe('WorkspaceHostContext integration for shell regions', () => {
     expect(paletteOps.insertComposerText).toHaveBeenCalledWith('/review ');
   });
 
-  it('ProjectCommandPalette uses WorkspaceHostContext.setActiveTab and disables Start New Chat on /assistant', () => {
+  it('ProjectCommandPalette uses WorkspaceHostContext.setActiveTab and disables Start New Chat on /roz', () => {
     const setHostTab = vi.fn();
 
     render(
-      <WorkspaceHostContext.Provider value={{ mode: 'assistant', activeTab: 'chat', setActiveTab: setHostTab }}>
+      <WorkspaceHostContext.Provider value={{ mode: 'roz', activeTab: 'chat', setActiveTab: setHostTab }}>
         <ProjectCommandPalette />
       </WorkspaceHostContext.Provider>,
     );
@@ -180,12 +180,12 @@ describe('WorkspaceHostContext integration for shell regions', () => {
     expect(projectCommandState.setActiveTab).toHaveBeenCalledWith('files');
   });
 
-  it('ProjectMainRegion omits onNewSession in Personal Agent mode so quotes stay inside the assistant conversation', () => {
+  it('ProjectMainRegion omits onNewSession in Roz mode so quotes stay inside the assistant conversation', () => {
     render(
-      <WorkspaceHostContext.Provider value={{ mode: 'assistant', activeTab: 'chat' }}>
+      <WorkspaceHostContext.Provider value={{ mode: 'roz', activeTab: 'chat' }}>
         <ProjectMainRegion
-          assistant={{
-            id: 'assistant-session',
+          roz={{
+            id: 'roz-session',
             ready: true,
             error: '',
             execution: { provider: 'claude', model: 'sonnet', effort: '', permissionMode: 'default' },

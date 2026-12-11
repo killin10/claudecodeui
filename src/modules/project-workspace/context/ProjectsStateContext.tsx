@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 import { useProjectsState } from '@/modules/project-workspace/hooks/useProjectsState';
-import type { AssistantWorkspaceSelection, IsSessionProcessing,ServerEvent } from '@/shared/types';
+import type { RozWorkspaceSelection, IsSessionProcessing,ServerEvent } from '@/shared/types';
 
 type ProjectsState = ReturnType<typeof useProjectsState>;
 
@@ -50,7 +50,7 @@ type ProjectActiveSessionState = {
 type ProjectsStateProviderProps = {
   children: ReactNode;
   sessionId?: string;
-  assistantSelection?: AssistantWorkspaceSelection;
+  rozSelection?: RozWorkspaceSelection;
   isSessionViewVisible?: boolean;
   navigate: NavigateFunction;
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
@@ -68,7 +68,7 @@ const ProjectActiveSessionContext = createContext<ProjectActiveSessionState | nu
 export function ProjectsStateProvider({
   children,
   sessionId,
-  assistantSelection,
+  rozSelection,
   isSessionViewVisible = true,
   navigate,
   subscribe,
@@ -77,7 +77,7 @@ export function ProjectsStateProvider({
 }: ProjectsStateProviderProps) {
   const state = useProjectsState({
     sessionId,
-    assistantSelection,
+    rozSelection,
     isSessionViewVisible,
     navigate,
     subscribe,

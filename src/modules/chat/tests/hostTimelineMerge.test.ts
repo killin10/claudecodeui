@@ -21,7 +21,7 @@ function makeHostEvent(id: number, timestamp: number): ChatMessage {
     timestamp,
     hostEvent: {
       id: String(id),
-      anchorId: `assistant-event-${id}`,
+      anchorId: `roz-event-${id}`,
       authorLabel: 'Personal Assistant',
       data: { id },
     },
@@ -50,7 +50,7 @@ describe('mergeHostTimelineEvents', () => {
     assert.equal(result.needsOlderHistoryForAnchor, false);
     assert.deepEqual(
       result.timeline.map((row) => row.hostEvent?.anchorId ?? row.id),
-      ['u2', 'assistant-event-3', 'a2', 'assistant-event-4'],
+      ['u2', 'roz-event-3', 'a2', 'roz-event-4'],
     );
   });
 
@@ -67,12 +67,12 @@ describe('mergeHostTimelineEvents', () => {
       visibleMessages,
       hostTimelineEvents,
       hasHiddenEarlierMessages: true,
-      targetAnchorId: 'assistant-event-184',
+      targetAnchorId: 'roz-event-184',
     });
     assert.equal(clipped.needsOlderHistoryForAnchor, true);
     assert.deepEqual(
       clipped.timeline.map((row) => row.hostEvent?.anchorId ?? row.id),
-      ['u2', 'assistant-event-218'],
+      ['u2', 'roz-event-218'],
     );
 
     // Once earlier pages are loaded, the anchor event appears in chronological order with surrounding messages.
@@ -84,12 +84,12 @@ describe('mergeHostTimelineEvents', () => {
       ],
       hostTimelineEvents,
       hasHiddenEarlierMessages: false,
-      targetAnchorId: 'assistant-event-184',
+      targetAnchorId: 'roz-event-184',
     });
     assert.equal(expanded.needsOlderHistoryForAnchor, false);
     assert.deepEqual(
       expanded.timeline.map((row) => row.hostEvent?.anchorId ?? row.id),
-      ['u1', 'assistant-event-184', 'a1', 'u2', 'assistant-event-218'],
+      ['u1', 'roz-event-184', 'a1', 'u2', 'roz-event-218'],
     );
   });
 
@@ -105,7 +105,7 @@ describe('mergeHostTimelineEvents', () => {
     });
     assert.deepEqual(
       emptyChat.timeline.map((row) => row.hostEvent?.anchorId),
-      ['assistant-event-1'],
+      ['roz-event-1'],
     );
 
     const fullChat = mergeHostTimelineEvents({
@@ -115,7 +115,7 @@ describe('mergeHostTimelineEvents', () => {
     });
     assert.deepEqual(
       fullChat.timeline.map((row) => row.hostEvent?.anchorId ?? row.id),
-      ['assistant-event-1', 'u1'],
+      ['roz-event-1', 'u1'],
     );
   });
 });

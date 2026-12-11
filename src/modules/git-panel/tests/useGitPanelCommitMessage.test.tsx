@@ -71,7 +71,7 @@ describe('useGitPanelController generateCommitMessage', () => {
       updateDefaults: () => {},
     };
     const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(WorkspaceHostContext.Provider, { value: { mode: 'assistant', execution } }, children);
+      createElement(WorkspaceHostContext.Provider, { value: { mode: 'roz', execution } }, children);
 
     const { result } = renderHook(
       () => useGitPanelController({ selectedProject: project, selectedSession: session, activeView: 'changes' }),
@@ -105,7 +105,7 @@ describe('useGitPanelController generateCommitMessage', () => {
       updateDefaults: () => {},
     };
     const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(WorkspaceHostContext.Provider, { value: { mode: 'assistant', execution } }, children);
+      createElement(WorkspaceHostContext.Provider, { value: { mode: 'roz', execution } }, children);
 
     const { result } = renderHook(
       () => useGitPanelController({ selectedProject: project, selectedSession: session, activeView: 'changes' }),

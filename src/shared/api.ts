@@ -712,40 +712,40 @@ export const api = {
   },
 
   // Personal assistant workspace, settings, tasks, events, and embedded session binding.
-  personalAgent: {
+  roz: {
     models: (provider: string, options: ApiRequestOptions & { workspacePath?: string } = {}) => {
       const { workspacePath, ...requestOptions } = options;
-      return get(`/api/personal-agent/models${query({ provider, ...(workspacePath ? { workspacePath } : {}) })}`, requestOptions);
+      return get(`/api/roz/models${query({ provider, ...(workspacePath ? { workspacePath } : {}) })}`, requestOptions);
     },
     archive: (session: string, before?: number, options: ApiRequestOptions = {}) =>
-      get(`/api/personal-agent/sessions/${encodeURIComponent(session)}/archive${query({ before })}`, options),
+      get(`/api/roz/sessions/${encodeURIComponent(session)}/archive${query({ before })}`, options),
     events: (after = 0, options: ApiRequestOptions = {}) =>
-      get(`/api/personal-agent/events${query({ after })}`, options),
+      get(`/api/roz/events${query({ after })}`, options),
     workspace: (options: ApiRequestOptions = {}) =>
-      get('/api/personal-agent/workspace', options),
+      get('/api/roz/workspace', options),
     previewWorkspaceMove: (target: string, options: ApiRequestOptions = {}) =>
-      post('/api/personal-agent/workspace/preview', { target }, options),
+      post('/api/roz/workspace/preview', { target }, options),
     moveWorkspace: (
       payload: { source: string; target: string; renames: Record<string, string> },
       options: ApiRequestOptions = {},
-    ) => post('/api/personal-agent/workspace/move', payload, options),
-    digestStatus: (options: ApiRequestOptions = {}) => get('/api/personal-agent/digests/status',options),
-    digestBackfill: (retryFailed: boolean) => post('/api/personal-agent/digests/backfill',{retryFailed}),
+    ) => post('/api/roz/workspace/move', payload, options),
+    digestStatus: (options: ApiRequestOptions = {}) => get('/api/roz/digests/status',options),
+    digestBackfill: (retryFailed: boolean) => post('/api/roz/digests/backfill',{retryFailed}),
     settings: (options: ApiRequestOptions = {}) =>
-      get('/api/personal-agent/settings', options),
+      get('/api/roz/settings', options),
     saveSettings: (payload: Record<string, unknown>, options: ApiRequestOptions = {}) =>
-      post('/api/personal-agent/settings', payload, options),
-    presence: (options: ApiRequestOptions = {}) => get('/api/personal-agent/presence', options),
+      post('/api/roz/settings', payload, options),
+    presence: (options: ApiRequestOptions = {}) => get('/api/roz/presence', options),
     openSession: (options: ApiRequestOptions = {}) =>
-      post('/api/personal-agent/session', {}, options),
+      post('/api/roz/session', {}, options),
     tasks: (options: ApiRequestOptions = {}) =>
-      get('/api/personal-agent/tasks', options),
+      get('/api/roz/tasks', options),
     taskDetail: (taskId: string, options: ApiRequestOptions = {}) =>
-      get(`/api/personal-agent/tasks/${encodeURIComponent(taskId)}`, options),
+      get(`/api/roz/tasks/${encodeURIComponent(taskId)}`, options),
     taskSession: (sessionId: string, options: ApiRequestOptions = {}) =>
-      get(`/api/personal-agent/sessions/${encodeURIComponent(sessionId)}/task`, options),
+      get(`/api/roz/sessions/${encodeURIComponent(sessionId)}/task`, options),
     taskCommand: (taskId: string, payload: Record<string, unknown>, options: ApiRequestOptions = {}) =>
-      post(`/api/personal-agent/tasks/${encodeURIComponent(taskId)}/commands`, payload, options),
+      post(`/api/roz/tasks/${encodeURIComponent(taskId)}/commands`, payload, options),
   },
 };
 

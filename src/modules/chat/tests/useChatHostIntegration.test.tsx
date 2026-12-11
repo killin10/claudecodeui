@@ -44,7 +44,7 @@ describe('useChatHostIntegration', () => {
   it('merges host timeline events and triggers loadAllMessages once per hidden anchor', async () => {
     const visibleMessages = [makeMessage('m2', '2026-12-10T10:10:00Z')];
     const chatMessages = [makeMessage('m1', '2026-12-10T10:00:00Z'), ...visibleMessages];
-    const hostEvent = makeHostEvent('assistant-event-1', '2026-12-10T10:05:00Z');
+    const hostEvent = makeHostEvent('roz-event-1', '2026-12-10T10:05:00Z');
     const loadAllMessages = vi.fn();
     const setInput = vi.fn();
     const textareaRef = { current: null };
@@ -52,7 +52,7 @@ describe('useChatHostIntegration', () => {
     const { result, rerender } = renderWithExtension(
       {
         timelineEvents: [hostEvent],
-        activeTimelineAnchorId: 'assistant-event-1',
+        activeTimelineAnchorId: 'roz-event-1',
       },
       {
         visibleMessages,
@@ -99,7 +99,7 @@ describe('useChatHostIntegration', () => {
     });
     expect(result.current.timeline.map((entry) => entry.hostEvent?.anchorId ?? entry.content)).toEqual([
       'm1',
-      'assistant-event-1',
+      'roz-event-1',
       'm2',
     ]);
   });

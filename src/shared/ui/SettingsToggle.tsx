@@ -7,7 +7,7 @@ type SettingsToggleProps = {
   disabled?: boolean;
 };
 
-/** Used by settings and personal-agent to render a boolean setting switch. */
+/** Used by settings and roz to render a boolean setting switch. */
 export function SettingsToggle({ checked, onChange, ariaLabel, disabled }: SettingsToggleProps) {
   return (
     <button

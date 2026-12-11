@@ -39,14 +39,14 @@ vi.mock('@/shared/api', () => ({
   },
 }));
 
-const assistantProject: Project = {
+const rozProject: Project = {
   projectId: 'assistant-proj',
-  path: '/assistant',
-  fullPath: '/assistant',
+  path: '/roz',
+  fullPath: '/roz',
   displayName: 'Assistant',
 };
 
-const assistantSession: ProjectSession = {
+const rozSession: ProjectSession = {
   id: 'assistant-session-1',
   summary: 'Personal Assistant',
   __provider: 'pi',
@@ -80,10 +80,10 @@ describe('useChatProviderState under assistant WorkspaceHostContext', () => {
       updateDefaults: vi.fn().mockResolvedValue(true),
     };
     const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(WorkspaceHostContext.Provider, { value: { mode: 'assistant', execution } }, children);
+      createElement(WorkspaceHostContext.Provider, { value: { mode: 'roz', execution } }, children);
 
     const { result } = renderHook(
-      () => useChatProviderState({ selectedSession: assistantSession, selectedProject: assistantProject }),
+      () => useChatProviderState({ selectedSession: rozSession, selectedProject: rozProject }),
       { wrapper },
     );
 
@@ -106,10 +106,10 @@ describe('useChatProviderState under assistant WorkspaceHostContext', () => {
       updateDefaults,
     };
     const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(WorkspaceHostContext.Provider, { value: { mode: 'assistant', execution } }, children);
+      createElement(WorkspaceHostContext.Provider, { value: { mode: 'roz', execution } }, children);
 
     const { result } = renderHook(
-      () => useChatProviderState({ selectedSession: assistantSession, selectedProject: assistantProject }),
+      () => useChatProviderState({ selectedSession: rozSession, selectedProject: rozProject }),
       { wrapper },
     );
 

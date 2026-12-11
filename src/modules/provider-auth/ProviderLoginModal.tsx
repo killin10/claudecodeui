@@ -70,7 +70,7 @@ const getProviderCommand = ({
   return 'claude --dangerously-skip-permissions /login';
 };
 
-/** Used by the onboarding, settings, and personal-agent modules to run a provider's CLI login command in an embedded shell. */
+/** Used by the onboarding, settings, and roz modules to run a provider's CLI login command in an embedded shell. */
 export default function ProviderLoginModal({
   isOpen,
   onClose,

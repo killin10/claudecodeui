@@ -166,8 +166,8 @@ export function useChatProviderState({
   newSessionTrigger,
   currentSessionId = null,
 }: UseChatProviderStateArgs) {
-  const assistant = useChatHostExecution();
-  const isAssistantHost = Boolean(assistant);
+  const rozExecution = useChatHostExecution();
+  const isRozHost = Boolean(rozExecution);
   // Bumped when selectPermissionMode or its rollback updates localStorage so resolvedPermissionMode re-evaluates.
   const [, setPermissionModeRevision] = useState(0);
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
@@ -176,14 +176,14 @@ export function useChatProviderState({
   // permission mode and the session in one commit.
   const [storedProvider, setStoredProvider] = useState<LLMProvider>(readSelectedProvider);
   const setProvider = useCallback((nextProvider: LLMProvider) => {
-    if (assistant) return;
+    if (rozExecution) return;
     setStoredProvider(nextProvider);
-  }, [assistant]);
+  }, [rozExecution]);
   // An open session runs under its own provider. Derived rather than synced
   // by an effect, so nothing ever sees the composer's previous provider for a
   // render after navigation and saves a selection under the wrong one.
   const provider = selectedSession?.__provider ?? storedProvider;
-  const effectiveProvider = assistant?.provider ?? provider;
+  const effectiveProvider = rozExecution?.provider ?? provider;
   const permissionScope = `${provider}:${selectedProject?.projectId ?? ''}:${selectedSession?.id ?? `draft-${newSessionTrigger ?? ''}`}`;
   // Preserve an explicit choice within the current scope visit through preference/capability
   // hydration, resetting on scope exit so returning later does not resurrect an earlier pick.
@@ -539,13 +539,13 @@ export function useChatProviderState({
 
   // Still remembered, so a new chat after this session starts with its provider.
   useEffect(() => {
-    if (isAssistantHost || !selectedSession?.__provider || selectedSession.__provider === storedProvider) {
+    if (isRozHost || !selectedSession?.__provider || selectedSession.__provider === storedProvider) {
       return;
     }
 
     setStoredProvider(selectedSession.__provider);
     writeSelectedProvider(selectedSession.__provider);
-  }, [isAssistantHost, storedProvider, selectedSession]);
+  }, [isRozHost, storedProvider, selectedSession]);
 
   // Permission prompts belong to a session, not to the transient provider
   // selection that is synchronized after navigation.
@@ -568,7 +568,7 @@ export function useChatProviderState({
   const supportsMessageEditing = Boolean(providerCapabilities?.[effectiveProvider]?.supportsMessageEditing);
   const supportsMessageForking = Boolean(providerCapabilities?.[effectiveProvider]?.supportsMessageForking ?? providerCapabilities?.[effectiveProvider]?.supportsSessionForking);
   const supportsSideQuestions = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSideQuestions);
-  const supportsSteering = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSteering) && !assistant;
+  const supportsSteering = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSteering) && !rozExecution;
   const supportsContextClearing = Boolean(providerCapabilities?.[effectiveProvider]?.supportsContextClearing);
   const usesNativeSlashCommands = Boolean(providerCapabilities?.[effectiveProvider]?.usesNativeSlashCommands);
 
@@ -732,7 +732,7 @@ export function useChatProviderState({
 
   // A new chat starts from what the project's latest session ran with.
   useEffect(() => {
-    if (isAssistantHost || selectedSessionId || !selectedProjectPath) {
+    if (isRozHost || selectedSessionId || !selectedProjectPath) {
       return;
     }
 
@@ -772,7 +772,7 @@ export function useChatProviderState({
     return () => {
       cancelled = true;
     };
-  }, [isAssistantHost, newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
+  }, [isRozHost, newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
 
   const activeSessionId = selectedSessionId ?? composerSession?.sessionId ?? null;
   const activeSessionPermissionMode = sessionSelection
@@ -789,7 +789,7 @@ export function useChatProviderState({
     subscribeToUserPreferences,
     () => readProviderConfiguredPermissionMode(provider),
   );
-  const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, assistant ? undefined : (selectedSessionId ?? undefined));
+  const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, rozExecution ? undefined : (selectedSessionId ?? undefined));
   const hasExplicitScopeChoice = explicitPermissionChoice.scope === permissionScope && explicitPermissionChoice.mode !== null;
   const scopedExplicitChoiceMode = hasExplicitScopeChoice ? explicitPermissionChoice.mode ?? undefined : undefined;
   const resolvedPermissionMode = resolveEffectivePermissionMode({
@@ -816,13 +816,13 @@ export function useChatProviderState({
     permissionMode: resolvedPermissionMode,
   });
 
-  const effectivePermissionMode = assistant
-    ? resolvePermissionModeForProvider(assistant.provider, assistant.permissionMode)
+  const effectivePermissionMode = rozExecution
+    ? resolvePermissionModeForProvider(rozExecution.provider, rozExecution.permissionMode)
     : resolvedPermissionMode;
 
   const selectPermissionMode = useCallback((nextMode: PermissionMode) => {
-    if (assistant) {
-      assistant.updateDefaults({ permissionMode: nextMode });
+    if (rozExecution) {
+      rozExecution.updateDefaults({ permissionMode: nextMode });
       return;
     }
     const trackedExplicitChoice = shouldTrackExplicitPermissionChoice(provider, Boolean(composerSessionRef.current));
@@ -910,7 +910,7 @@ export function useChatProviderState({
           if (permissionPickRef.current.get(target.sessionId) === pick) permissionPickRef.current.delete(target.sessionId);
         }),
     );
-  }, [assistant, clearProjectSelectionField, explicitPermissionChoice, hasExplicitScopeChoice, isComposerTarget, provider, trackSessionSave, permissionScope]);
+  }, [rozExecution, clearProjectSelectionField, explicitPermissionChoice, hasExplicitScopeChoice, isComposerTarget, provider, trackSessionSave, permissionScope]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(effectiveProvider);
@@ -926,7 +926,7 @@ export function useChatProviderState({
     const requestId = sessionSelectionLoadRequestIdRef.current + 1;
     sessionSelectionLoadRequestIdRef.current = requestId;
 
-    if (isAssistantHost) {
+    if (isRozHost) {
       return;
     }
 
@@ -1016,7 +1016,7 @@ export function useChatProviderState({
     return () => {
       abort.abort();
     };
-  }, [isAssistantHost, selectedSessionId, provider, waitForSessionSaves, sessionSelectionRevision]);
+  }, [isRozHost, selectedSessionId, provider, waitForSessionSaves, sessionSelectionRevision]);
 
   /**
    * Applies a model choice.
@@ -1026,11 +1026,11 @@ export function useChatProviderState({
    * session so reopening it later restores this model.
    */
   const selectProviderModel = useCallback(async (targetProvider: LLMProvider, model: string) => {
-    if (assistant) {
-      const saved = await assistant.updateDefaults({ model });
+    if (rozExecution) {
+      const saved = await rozExecution.updateDefaults({ model });
       if (saved === false) {
         const message = i18n.isInitialized
-          ? i18n.t('chat:misc.assistantModelSaveFailed', {
+          ? i18n.t('chat:misc.rozModelSaveFailed', {
             defaultValue: 'Could not save assistant model selection.',
           })
           : 'Could not save assistant model selection.';
@@ -1076,7 +1076,7 @@ export function useChatProviderState({
         }));
     }
     return { scope: 'session' as const, model: storedModel };
-  }, [assistant, clearProjectSelectionField, isComposerTarget, resolvePickTarget, setStoredProviderModel, trackSessionSave]);
+  }, [rozExecution, clearProjectSelectionField, isComposerTarget, resolvePickTarget, setStoredProviderModel, trackSessionSave]);
 
   /**
    * Applies an effort choice optimistically and persists it for the open
@@ -1084,9 +1084,9 @@ export function useChatProviderState({
    * the latest click.
    */
   const selectProviderEffort = useCallback(async (targetProvider: LLMProvider, effort: string) => {
-    if (assistant) {
+    if (rozExecution) {
       const normalizedEffort = effort === DEFAULT_EFFORT_VALUE ? '' : effort;
-      const saved = await assistant.updateDefaults({ effort: normalizedEffort });
+      const saved = await rozExecution.updateDefaults({ effort: normalizedEffort });
       if (saved === false) {
         throw new Error('Unable to change the reasoning effort for this session.');
       }
@@ -1156,7 +1156,7 @@ export function useChatProviderState({
       }
       throw error;
     }
-  }, [assistant, clearProjectSelectionField, isComposerTarget, projectModel, provider, resolvePickTarget, setStoredProviderEffort, trackSessionSave]);
+  }, [rozExecution, clearProjectSelectionField, isComposerTarget, projectModel, provider, resolvePickTarget, setStoredProviderEffort, trackSessionSave]);
 
   /**
    * Whether a model pick for a provider is saved on a session, for the /model
@@ -1170,13 +1170,13 @@ export function useChatProviderState({
   // The open session's model wins over the per-provider default, so switching
   // sessions shows (and sends) what each session actually runs with. What it
   // has not recorded comes from the project's latest session.
-  const currentProviderModel = assistant?.model ?? sessionModel ?? projectModel ?? providerModels[provider];
+  const currentProviderModel = rozExecution?.model ?? sessionModel ?? projectModel ?? providerModels[provider];
   const displayedProviderModels = useMemo(() => {
-    if (assistant) {
-      return { ...providerModels, [assistant.provider]: assistant.model };
+    if (rozExecution) {
+      return { ...providerModels, [rozExecution.provider]: rozExecution.model };
     }
     return projectModel ? { ...providerModels, [provider]: projectModel } : providerModels;
-  }, [assistant, projectModel, provider, providerModels]);
+  }, [rozExecution, projectModel, provider, providerModels]);
   const currentProviderEffortOptions = useMemo(() => {
     return getEffortOptionsForModel(effectiveProvider, currentProviderModel);
   }, [currentProviderModel, effectiveProvider, getEffortOptionsForModel]);
@@ -1421,12 +1421,12 @@ export function useChatProviderState({
     // The empty state reads this record, so it must show the model that is sent.
     providerModels: displayedProviderModels,
     setStoredProviderModel,
-    currentProviderEffort: assistant ? assistant.effort || DEFAULT_EFFORT_VALUE : currentProviderEffort,
+    currentProviderEffort: rozExecution ? rozExecution.effort || DEFAULT_EFFORT_VALUE : currentProviderEffort,
     currentProviderEffortOptions,
     currentProviderModel,
     currentProviderModelOptions,
     permissionMode: effectivePermissionMode,
-    permissionModeExplicit: Boolean(assistant) || permissionModeExplicit,
+    permissionModeExplicit: Boolean(rozExecution) || permissionModeExplicit,
     pendingPermissionRequests,
     setPendingPermissionRequests,
     availablePermissionModes,

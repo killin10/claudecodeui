@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, type Dispatch, type SetStateActi
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import { TaskSessionIdentity, TaskSessionObserver, useAssistantWorkspace, useTaskSession } from '@/modules/personal-agent';
+import { TaskSessionIdentity, TaskSessionObserver, useRozWorkspace, useTaskSession } from '@/modules/roz';
 import { ChatInterface } from '@/modules/chat';
 import { FileTree } from '@/modules/file-tree';
 import { StandaloneShell } from '@/modules/standalone-shell';
@@ -35,7 +35,7 @@ type WorkspaceMainProps = {
   onMenuClick?: () => void;
   isLoading: boolean;
   onNavigateToSession: (targetSessionId: string, options?: SessionNavigationOptions) => void;
-  /** Opens a blank new session in a project — used by the chat to take a quote into one; omitted in single-session hosts like Personal Agent. */
+  /** Opens a blank new session in a project — used by the chat to take a quote into one; omitted in single-session hosts like Roz. */
   onNewSession?: (project: Project) => void;
   onSessionEstablished: (sessionId: string, context: SessionEstablishedContext) => void;
   onShowSettings: (tab?: SettingsMainTab) => void;
@@ -74,8 +74,8 @@ function WorkspaceMain({
   onRenameSession,
 }: WorkspaceMainProps) {
   const { t } = useTranslation('common');
-  const assistant = useAssistantWorkspace();
-  const closeInspector = assistant?.close;
+  const roz = useRozWorkspace();
+  const closeInspector = roz?.close;
   const taskSession = useTaskSession(inspectSessionId);
   const context = taskSession.context;
   const openedExecution = useRef<string | null>(null);
@@ -183,10 +183,10 @@ function WorkspaceMain({
 
   return (
     <div className="flex h-full flex-col">
-      {assistant ? assistant.toolbar && createPortal(
-        <WorkspaceTabs compact chatUnread={assistant.unread} activeTab={activeTab} setActiveTab={setActiveTab}
+      {roz ? roz.toolbar && createPortal(
+        <WorkspaceTabs compact chatUnread={roz.unread} activeTab={activeTab} setActiveTab={setActiveTab}
           shouldShowTasksTab={shouldShowTasksTab} shouldShowBrowserTab={shouldShowBrowserTab} />,
-        assistant.toolbar,
+        roz.toolbar,
       ) : <WorkspaceHeader
         taskIdentity={context && <TaskSessionIdentity context={context} refresh={taskSession.refresh} />}
         activeTab={activeTab}
@@ -201,7 +201,7 @@ function WorkspaceMain({
       />}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded && !assistant?.selected ? 'hidden' : ''} flex-1`}>
+        <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded && !roz?.selected ? 'hidden' : ''} flex-1`}>
           <div className={`h-full ${activeTab === 'chat' ? 'block' : 'hidden'}`}>
             <WorkspaceErrorBoundary showDetails>
               <ChatInterface
@@ -281,7 +281,7 @@ function WorkspaceMain({
         </div>
 
         {/* Keep unsaved editor state mounted while the inspector occupies its space. */}
-        <EditorSidebar concealed={Boolean(assistant?.selected)}
+        <EditorSidebar concealed={Boolean(roz?.selected)}
           editingFile={editingFile}
           isMobile={isMobile}
           editorExpanded={editorExpanded}

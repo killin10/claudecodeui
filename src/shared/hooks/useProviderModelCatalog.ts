@@ -5,7 +5,7 @@ import { getActiveAuthUserKey, subscribeToAuthUserKey } from '@/shared/authToken
 import { isProjectScopedCatalog } from '@/shared/hooks/useProviderCapabilities';
 import type { LLMProvider, ProviderCapabilitiesMap, ProviderModelsDefinition } from '@/shared/types';
 
-type ProviderModelCatalogScope = 'providers' | 'personal-agent';
+type ProviderModelCatalogScope = 'providers' | 'roz';
 
 type ProviderModelCatalogInvalidationEvent = {
   provider?: LLMProvider;
@@ -36,7 +36,7 @@ type ProviderModelsEnvelope = {
   message?: unknown;
 };
 
-type PersonalAgentModelsPayload = ProviderModelsDefinition & {
+type RozModelsPayload = ProviderModelsDefinition & {
   success?: boolean;
   error?: unknown;
   details?: unknown;
@@ -95,7 +95,7 @@ const buildCatalogCacheKey = (
 };
 
 const matchesProviderKey = (cacheKey: string, provider: LLMProvider): boolean => (
-  cacheKey.startsWith(`providers:${provider}:`) || cacheKey.startsWith(`personal-agent:${provider}:`)
+  cacheKey.startsWith(`providers:${provider}:`) || cacheKey.startsWith(`roz:${provider}:`)
 );
 
 const notifyInvalidationListeners = (event: ProviderModelCatalogInvalidationEvent): void => {
@@ -186,8 +186,8 @@ export function fetchSharedProviderModels(
   const startProviderEpoch = providerCacheEpochs.get(provider) ?? 0;
 
   const requestPromise = (async (): Promise<ProviderModelsDefinition | null> => {
-    const response = scope === 'personal-agent'
-      ? await api.personalAgent.models(
+    const response = scope === 'roz'
+      ? await api.roz.models(
         provider,
         normalizedWorkspace ? { workspacePath: normalizedWorkspace } : undefined,
       )
@@ -203,8 +203,8 @@ export function fetchSharedProviderModels(
       throw new Error('Invalid JSON response');
     }
 
-    if (scope === 'personal-agent') {
-      const payload = body as PersonalAgentModelsPayload | null;
+    if (scope === 'roz') {
+      const payload = body as RozModelsPayload | null;
       if (response.ok === false || payload?.success === false) {
         throw new Error(extractErrorMessage(payload, response));
       }
@@ -246,7 +246,7 @@ export function fetchSharedProviderModels(
 }
 
 /**
- * Evicts cached model catalogs across both `'providers'` and `'personal-agent'` scopes
+ * Evicts cached model catalogs across both `'providers'` and `'roz'` scopes
  * for one provider (or all providers when omitted) and notifies mounted subscribers to refresh.
  */
 export function invalidateProviderModelCatalog(
