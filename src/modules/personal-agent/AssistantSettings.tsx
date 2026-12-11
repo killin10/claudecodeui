@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
 import { Button } from '@/shared/ui';
+import { applySavedAssistantName } from '@/modules/personal-agent/hooks/useAssistantOverview';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
 import { WorkspaceDirectory } from '@/modules/personal-agent/WorkspaceDirectory';
 import { createClientToken, isCliDefaultSentinel } from '@/shared/utils';
@@ -73,6 +74,7 @@ function PreferenceSection({
 export function AssistantSettings() {
   const { t } = useTranslation('assistant');
   const taskToggleId = useId();
+  const nameId = useId();
   // Compare edits with the last server-confirmed settings, including server normalization.
   const [saved, setSaved] = useState<AgentSettings>();
   // Controlled form draft edited locally before saving back to the server.
@@ -118,7 +120,8 @@ export function AssistantSettings() {
       </p>
     );
 
-  const dirty =
+  const nameChanged = (saved.name ?? '') !== (draft.name ?? '');
+  const otherSettingsChanged =
     !executionsEqual(saved, draft)
     || !executionsEqual(saved.taskExecution ?? null, draft.taskExecution ?? null)
     || saved.instructions !== draft.instructions
@@ -127,6 +130,8 @@ export function AssistantSettings() {
     || saved.paused !== draft.paused
     || saved.dailyRunLimit !== draft.dailyRunLimit
     || saved.maxConcurrentRuns !== draft.maxConcurrentRuns;
+
+  const dirty = nameChanged || otherSettingsChanged;
 
   function edit(patch: Partial<AgentSettings>) {
     saveTokenRef.current = null;
@@ -165,12 +170,12 @@ export function AssistantSettings() {
     setError('');
     saveTokenRef.current ??= createClientToken();
     try {
-      const payload: Record<string, unknown> = {
-        ...draft,
-        requestId: saveTokenRef.current,
-      };
+      const payload: Record<string, unknown> = otherSettingsChanged ? { ...draft } : {};
+      payload.requestId = saveTokenRef.current;
+      if (nameChanged) payload.name = draft.name;
+      else delete payload.name;
       if (draft.maxConcurrentRuns === saved?.maxConcurrentRuns) delete payload.maxConcurrentRuns;
-      if (draft.taskExecution !== undefined || saved?.taskExecution !== undefined) {
+      if (otherSettingsChanged && (draft.taskExecution !== undefined || saved?.taskExecution !== undefined)) {
         payload.taskExecution = draft.taskExecution ?? null;
       }
       const result = await readApiJson<AgentSettings>(
@@ -178,6 +183,7 @@ export function AssistantSettings() {
       );
       saveTokenRef.current = null;
       lastTaskExecutionRef.current = result.taskExecution ?? null;
+      applySavedAssistantName(result.name ?? '');
       setSaved(result);
       setDraft(result);
       setJustSaved(true);
@@ -202,6 +208,19 @@ export function AssistantSettings() {
             icon={SlidersHorizontal}
             accent="bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
           >
+            <div className="space-y-1 border-b border-border px-4 py-3 sm:px-5">
+              <label htmlFor={nameId} className="text-sm font-medium">{t('name')}</label>
+              <input
+                id={nameId}
+                type="text"
+                className="block w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                aria-describedby={nameId + '-hint'}
+                placeholder={t('title')}
+                value={draft.name ?? ''}
+                onChange={(event) => edit({ name: event.target.value })}
+              />
+              <p id={nameId + '-hint'} className="text-xs text-muted-foreground">{t('nameHint')}</p>
+            </div>
             <ExecutionSelect value={draft} change={edit} compact={false} />
           </PreferenceSection>
           <PreferenceSection

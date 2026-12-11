@@ -6,6 +6,8 @@ import { TaskGroupChip } from '@/modules/personal-agent/TaskGroupChip';
 import { TaskSessionIdentity } from '@/modules/personal-agent/TaskSessionControls';
 import type { AgentTask, AgentTaskSessionContext } from '@shared/personal-agent';
 
+vi.mock('@/shared/context/WebSocketContext', () => ({ useOptionalWebSocket: () => null }));
+vi.mock('@/shared/api', () => ({ api: { personalAgent: {} } }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const waiting = { id: 't1', title: 'Approve', provider: 'pi', model: 'test-model', status: 'waiting', latestSessionId: 'session1', questionEvent: 9 } as AgentTask;
 

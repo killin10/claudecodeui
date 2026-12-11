@@ -131,6 +131,7 @@ for (const name of Object.keys(titles)) {
     'UPDATE sessions SET user_id=1,provider_session_id=?,jsonl_path=?,model=? WHERE session_id=?',
   ).run(native, file, execution.model, sid);
   if (binding) personalAgentDb.attachRuntimeSession(binding, sid);
+  if (name === 'main') sessionControlDb.saveReceipt(1, 'create', 'assistant.' + binding, 'fixture', { sessionId: sid, title }, sid);
   if (task) {
     const run = agentService.detail(1, task.id).runs[0];
     personalAgentDb.setRunSession(run.id, sid);

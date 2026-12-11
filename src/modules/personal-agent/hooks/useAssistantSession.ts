@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
 import { api, readApiJson } from '@/shared/api';
 import { createClientToken } from '@/shared/utils';
 import type { AssistantWorkspaceSelection, ChatExecutionOverride, Project, ServerEvent } from '@/shared/types';
@@ -29,7 +30,7 @@ type AssistantSessionBinding =
     error: string;
   };
 
-type AssistantSessionState = AssistantSessionBinding & { retry: () => void };
+type AssistantSessionState = AssistantSessionBinding & { displayName: string; retry: () => void };
 
 const markNotReady = (previous: AssistantSessionBinding, error = ''): AssistantSessionBinding => ({
   ready: false,
@@ -48,7 +49,8 @@ export function useAssistantSession(
   open: boolean,
   subscribe: (listener: (event: ServerEvent) => void) => () => void,
 ): AssistantSessionState {
-  const { t } = useTranslation(['common', 'assistant']);
+  const { t } = useTranslation('common');
+  const { displayName } = useAssistantOverview();
   // Keep the last id mounted while another tab is open. Recheck it before enabling input
   // on return, since a model change in Settings may have allocated a different binding.
   // Discriminated on `ready`: when true, `id` (non-empty), `selection`, and `execution` are always defined.
@@ -128,7 +130,6 @@ export function useAssistantSession(
           __provider: execution.provider,
           __projectId: project.projectId,
         };
-        const displayTitle = t('assistant:title');
         setBinding((previous) => {
           // Preserve object identities on no-op focus revalidation so chat contexts do not churn.
           if (
@@ -141,15 +142,14 @@ export function useAssistantSession(
             previous.execution.model === execution.model &&
             previous.execution.effort === execution.effort &&
             previous.execution.permissionMode === execution.permissionMode &&
-            previous.execution.initialTitle === initialTitle &&
-            previous.execution.displayTitle === displayTitle
+            previous.execution.initialTitle === initialTitle
           ) {
             return previous;
           }
           return {
             id: sessionId,
             selection: { project, session },
-            execution: { ...execution, initialTitle, displayTitle, updateDefaults },
+            execution: { ...execution, initialTitle, updateDefaults },
             ready: true,
             error: '',
           };
@@ -173,7 +173,7 @@ export function useAssistantSession(
   useEffect(() => {
     if (!open) return;
     const unsubscribe = subscribe((event) => {
-      if (event.kind === 'assistant_settings_changed') retry();
+      if (event.kind === 'assistant_settings_changed' && event.executionChanged !== false) retry();
     });
     window.addEventListener('focus', retry);
     return () => {
@@ -182,5 +182,10 @@ export function useAssistantSession(
     };
   }, [open, retry, subscribe]);
 
-  return useMemo<AssistantSessionState>(() => ({ ...binding, retry }), [binding, retry]);
+  return useMemo<AssistantSessionState>(() => {
+    const state = { ...binding, retry, displayName };
+    return binding.execution
+      ? { ...state, execution: { ...binding.execution, displayTitle: displayName } }
+      : state;
+  }, [binding, retry, displayName]);
 }

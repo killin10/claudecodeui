@@ -22,6 +22,12 @@ export async function saveValidatedSettings(
   owner: number,
   body: Record<string, unknown>,
 ) {
+  // An identity-only edit must not depend on the availability of an executor or reopen its session.
+  if ('name' in body && Object.keys(body).every(key => key === 'name' || key === 'requestId')) {
+    const saved = runWebCommand(owner, 'settings.save', body, () => agentService.saveSettings(owner, body));
+    broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_settings_changed', executionChanged: false }), owner);
+    return saved;
+  }
   const previous = agentService.settings(owner);
   const selection = parseExecution(body, previous);
   const workspacePath = resolveAssistantModelWorkspace(owner);

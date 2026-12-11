@@ -84,7 +84,7 @@ test('system messages use the owner’s current language and fall back for unkno
   assert.match(error.messageFor(1), /記憶.*16000/);
   assert.match(error.messageFor(2), /Saved memories.*16000/);
   userPreferencesDb.savePreferences(1, { userLanguage: 'unknown' });
-  assert.equal(assistantStrings(1).title, 'My assistant');
+  assert.equal(assistantStrings(1).title, 'My Assistant');
 });
 
 test('pruneOldCommands retains only the newest command receipts per owner', () => {
@@ -226,6 +226,52 @@ test('a late foreground result honors end, while unverified cancellation stays i
   }
 });
 
+test('assistant name is owner-scoped, bounded after trim and reused for creation, retries and notifications', async (t) => {
+  const { personalAgentDb } = await import('@/modules/database/index.js');
+  const { buildNotificationPayload, registerAssistantNotificationTitleResolver } = await import('@/modules/notifications/index.js');
+  const { providerModelsService } = await import('@/modules/providers/index.js');
+  const { connectedClients } = await import('@/modules/websocket/index.js');
+  const { saveValidatedSettings } = await import('../agent-actions.js');
+  const { ensureRuntimeSession, assistantNotificationTitle } = await import('../agent-session.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('name-owner','unused')").run().lastInsertRowid);
+  userPreferencesDb.savePreferences(owner, { userLanguage: 'zh-CN' });
+  personalAgentDb.saveSettingsJson(owner, '{}'); // Existing record without a name.
+  assert.equal(agentService.settings(owner).name, '');
+  assert.equal(agentService.displayName(owner), '我的助理');
+  const events: string[] = [];
+  const client = { userId: owner, readyState: 1, send: (frame: string) => events.push(frame) };
+  connectedClients.add(client);
+  t.after(() => connectedClients.delete(client));
+  assert.equal((await saveValidatedSettings(owner, { name: '  小维  ', requestId: 'rename' })).name, '小维');
+  assert.deepEqual(events.map(frame => JSON.parse(frame)), [{ kind: 'assistant_settings_changed', executionChanged: false }]);
+  for (const invalid of [null, 42, '名'.repeat(41)]) {
+    await assert.rejects(saveValidatedSettings(owner, { name: invalid, requestId: 'invalid' }), AssistantError);
+  }
+  assert.equal(agentService.settings(owner).name, '小维');
+  assert.equal(events.length, 1);
+
+  t.mock.method(providerModelsService, 'getProviderModels', async () => ({
+    DEFAULT: 'fixture', OPTIONS: [{ value: 'fixture', label: 'Fixture' }],
+  }));
+  const binding = agentService.ensureAgentSession(owner, '', execution('fixture'));
+  const sessionId = await ensureRuntimeSession(owner, binding);
+  assert.equal(sessionsDb.getSessionName(sessionId, 'opencode'), '小维');
+  registerAssistantNotificationTitleResolver(assistantNotificationTitle);
+  const notification = () => buildNotificationPayload({ provider: 'opencode', sessionId, code: 'run.stopped' }, owner);
+  const nextName = '🤖'.repeat(40);
+  assert.equal(agentService.saveSettings(owner, { name: ' ' + nextName + ' ' }).name, nextName);
+  assert.equal(notification().title, nextName);
+  // Simulate allocation retry: the creation receipt must still match the original request.
+  db.prepare('UPDATE agent_sessions SET session_id=NULL WHERE id=?').run(binding);
+  assert.equal(await ensureRuntimeSession(owner, binding), sessionId);
+  assert.equal(agentService.saveSettings(owner, { name: '   ' }).name, '');
+  assert.equal(notification().title, '我的助理');
+  sessionsDb.updateSessionCustomName(sessionId, 'Manual');
+  assert.equal(notification().title, 'Manual');
+  assert.equal(assistantNotificationTitle(1, sessionId, 'opencode'), null);
+});
+
 test('opening a bound chat reuses its session and native sends use an owner-scoped MCP capability', async () => {
   const { openAssistantSession, runAssistantChat } = await import('../agent-session.js');
   const { sessionControlDb, sessionsDb } = await import(
@@ -243,6 +289,11 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   db.prepare('UPDATE agent_sessions SET session_id=? WHERE id=?').run(sessionId, id);
   assert.deepEqual(await openAssistantSession(1), { sessionId, execution: execution('test-chat-model'), initialTitle: undefined });
   assert.throws(() => agentService.saveSettings(1, { provider: 'opencode', permissionMode: 'auto' }), AssistantError);
+  const generation = () => db.prepare("SELECT count(*) AS count FROM agent_sessions WHERE owner=1 AND task_id IS NULL").get();
+  const beforeRename = generation();
+  agentService.saveSettings(1, { name: '小维' });
+  assert.equal((await openAssistantSession(1)).sessionId, sessionId);
+  assert.deepEqual(generation(), beforeRename);
   agentService.saveSettings(1, { permissionMode: 'plan' });
   assert.equal((await openAssistantSession(1)).sessionId, sessionId);
   assert.equal(sessionsDb.getPermissionMode(sessionId), 'plan');
@@ -253,6 +304,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
     assert.equal(selection.permissionMode, 'plan');
     const context = resolveActiveAssistantContext(directory, sessionId);
     assert.equal(JSON.parse(context!.context!).profile, 'test profile');
+    assert.equal(JSON.parse(context!.context!).assistantName, '小维');
     assert.match(context!.capability, /^[a-f0-9]{64}$/);
     output.send(
       createNormalizedMessage({

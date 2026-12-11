@@ -16,8 +16,13 @@ export type AgentTriggerSummary = {
   lastError: string | null;
 };
 
+/** Maximum number of Unicode code points in a trimmed assistant name. */
+export const ASSISTANT_NAME_LIMIT = 40;
+
 /** Local assistant state returned to the authenticated workspace. */
 export type AgentSettings = AgentExecution & {
+  /** Empty or absent uses the localized assistant title. */
+  name?: string;
   /** Optional dedicated execution defaults for newly created tasks. `null` inherits the main conversation executor. */
   taskExecution?: AgentExecution | null;
   instructions: string;

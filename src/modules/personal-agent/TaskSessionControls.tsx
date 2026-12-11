@@ -7,6 +7,7 @@ import { api, readApiJson } from '@/shared/api';
 import { LLMProviderLogo } from '@/shared/ui/LLMProviderLogo';
 import { assistantProviders } from '@shared/personal-agent';
 import { createClientToken, isCliDefaultSentinel } from '@/shared/utils';
+import { useAssistantOverview } from '@/modules/personal-agent/hooks/useAssistantOverview';
 import { TaskStatus } from '@/modules/personal-agent/TaskStatus';
 import { assistantReplyLink, assistantTaskLink } from '@/modules/personal-agent/utils/assistantNavigation';
 import type { AgentTaskSessionContext } from '@shared/personal-agent';
@@ -52,8 +53,9 @@ export function TaskProviderIcon({ provider, model, cwd }: Pick<AgentTaskSession
 /** One row of task controls in the full-page workspace header, not a second banner. */
 export function TaskSessionIdentity({ context, refresh }: { context: AgentTaskSessionContext; refresh: () => Promise<void> }) {
   const { t } = useTranslation('assistant');
+  const { displayName } = useAssistantOverview();
   return <>
-    <Link className="inline-flex shrink-0 rounded p-1 hover:bg-accent" to="/assistant" title={t('title')} aria-label={t('title')}><ArrowLeft size={15} /></Link>
+    <Link className="inline-flex shrink-0 rounded p-1 hover:bg-accent" to="/assistant" title={displayName} aria-label={displayName}><ArrowLeft size={15} /></Link>
     <TaskProviderIcon {...context} />
     <h2 aria-label={context.taskTitle} className="min-w-10 max-w-[18vw] truncate text-sm font-semibold sm:max-w-44">
       <Link to={assistantTaskLink(context.taskId)} aria-label={t('taskDetails')} title={context.taskTitle + ' · ' + t('taskDetails')} className="hover:underline">{context.taskTitle}</Link>
