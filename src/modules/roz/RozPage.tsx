@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
-import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, Sparkles } from 'lucide-react';
+import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, Sparkles, WifiOff } from 'lucide-react';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
@@ -283,9 +283,17 @@ export function RozPage({
             <h1 title={overview.displayName} className={`truncate text-sm font-semibold tracking-tight text-foreground ${overview.mainSessionRunning ? 'sr-only sm:not-sr-only' : ''}`}>
               {overview.displayName}
             </h1>
-            <span role="img" aria-label={t(connection === 'connected' ? 'common:status.chatConnected' : 'common:status.reconnecting')}
-              title={t(connection === 'connected' ? 'common:status.chatConnected' : 'common:status.reconnecting')}
-              className={'size-2 shrink-0 rounded-full ' + (connection === 'connected' ? 'bg-emerald-500' : 'bg-amber-500')} />
+            {connection === 'disconnected' && (
+              <span
+                role="status"
+                aria-label={t('common:status.chatConnectionLost')}
+                title={t('common:status.chatConnectionLost')}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+              >
+                <WifiOff aria-hidden="true" className="h-3 w-3 shrink-0" />
+                <span className="hidden sm:inline">{t('common:status.reconnecting')}</span>
+              </span>
+            )}
             {overview.mainSessionRunning && (
               <span role="status" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />

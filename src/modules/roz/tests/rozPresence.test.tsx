@@ -11,13 +11,18 @@ import type { ServerEvent } from '@/shared/types';
 const fixture = vi.hoisted(() => ({
   latestId: 10, sessionId: 'main', busy: new Set<string>(), background: new Set<string>(),
   listeners: new Set<(event: ServerEvent) => void>(), presence: vi.fn(),
+  connectionStatus: 'connected' as 'connecting' | 'connected' | 'disconnected',
 }));
 const subscribe = (listener: (event: ServerEvent) => void) => {
   fixture.listeners.add(listener);
   return () => fixture.listeners.delete(listener);
 };
 vi.mock('@/shared/context/WebSocketContext', () => ({
-  useOptionalWebSocket: () => ({ subscribe, isConnected: true }),
+  useOptionalWebSocket: () => ({
+    subscribe,
+    isConnected: fixture.connectionStatus === 'connected',
+    connectionStatus: fixture.connectionStatus,
+  }),
 }));
 vi.mock('@/modules/auth', () => ({ useAuth: () => ({ user: { id: 7 } }) }));
 vi.mock('@/shared/context/SessionProtectionContext', () => ({
@@ -63,6 +68,7 @@ beforeEach(() => {
   fixture.background.clear();
   fixture.sessionId = 'main';
   fixture.latestId = 10;
+  fixture.connectionStatus = 'connected';
   fixture.presence.mockReset().mockImplementation(async () =>
     Response.json({ sessionId: fixture.sessionId, latestId: fixture.latestId }));
 });
@@ -142,4 +148,23 @@ it('restores unread across reload, treats hidden chat as away, and clears on vis
   fireEvent.click(screen.getByRole('link', { name: 'common:navigation.settings' }));
   emit('roz_main_turn_settled', 12);
   expect(dot()).toBeNull();
+});
+
+it('hides connection indicator while connected or connecting, and surfaces a reconnecting status only when disconnected', async () => {
+  const connected = mount();
+  await waitFor(() => expect(screen.getByRole('heading', { name: '小维' })).toBeTruthy());
+  expect(screen.queryByRole('img', { name: 'common:status.chatConnected' })).toBeNull();
+  expect(screen.queryByRole('status', { name: 'common:status.chatConnectionLost' })).toBeNull();
+  connected.unmount();
+
+  fixture.connectionStatus = 'connecting';
+  const connecting = mount();
+  await waitFor(() => expect(screen.getByRole('heading', { name: '小维' })).toBeTruthy());
+  expect(screen.queryByRole('status', { name: 'common:status.chatConnectionLost' })).toBeNull();
+  connecting.unmount();
+
+  fixture.connectionStatus = 'disconnected';
+  mount();
+  const warning = await screen.findByRole('status', { name: 'common:status.chatConnectionLost' });
+  expect(within(warning).getByText('common:status.reconnecting')).toBeTruthy();
 });
