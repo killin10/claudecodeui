@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DEFAULT_AGENT_DIGEST, DIGEST_PROVIDERS } from '@shared/personal-agent';
 import type { AgentDigestSettings } from '@shared/personal-agent';
 import { api, readApiJson } from '@/shared/api';
-import { Button } from '@/shared/ui';
+import { ASSISTANT_DIGEST_BUDGET_FIELDS } from '@/shared/constants';
+import { Button, Input, SettingsCard, SettingsRow, SettingsSection, SettingsToggle } from '@/shared/ui';
 import { ExecutionSelect } from '@/modules/personal-agent/ExecutionSelect';
 
 type Status = {
@@ -21,13 +23,20 @@ type Status = {
 export function SessionDigestSettings({
   value = DEFAULT_AGENT_DIGEST,
   saved,
+  dirty,
   change,
 }: {
   value?: AgentDigestSettings;
   saved?: AgentDigestSettings;
+  dirty: boolean;
   change: (next: AgentDigestSettings) => void;
 }) {
   const { t } = useTranslation('assistant');
+  const id = useId();
+  // Leave budget controls out of the tab order until requested.
+  const [expanded, setExpanded] = useState(false);
+  // Status fetch failures should clear after a successful poll, independently of scan feedback.
+  const [statusError, setStatusError] = useState('');
   // Keep the most recent server counts visible while a scan is running.
   const [status, setStatus] = useState<Status>();
   // Distinguish queued work from errors; never claim an accepted scan finished.
@@ -39,9 +48,12 @@ export function SessionDigestSettings({
     async function refresh() {
       try {
         const data = await readApiJson<Status>(await api.personalAgent.digestStatus());
-        if (active) setStatus(data);
+        if (active) {
+          setStatus(data);
+          setStatusError('');
+        }
       } catch (err) {
-        if (active) setNotice((err as Error).message);
+        if (active) setStatusError((err as Error).message);
       }
     }
     void refresh();
@@ -62,67 +74,72 @@ export function SessionDigestSettings({
       setWorking(false);
     }
   }
+  const metrics = [
+    ['indexReady', status?.readyCount],
+    ['indexPending', status?.pendingCount],
+    ['indexFailed', status?.failedCount],
+    ['hourlyQuota', status && `${status.hourlyUsed} / ${status.maxPerHour}`],
+  ] as const;
   return (
-    <div className="space-y-3 p-4 text-sm">
-      {(['enabled', 'includeTaskSessions'] as const).map((key, i) => (
-        <label key={key} className="flex items-center justify-between gap-2">
-          {t(i ? 'digestTasks' : 'digestEnable')}
-          <input
-            type="checkbox"
-            checked={value[key]}
-            onChange={(e) => change({ ...value, [key]: e.target.checked })}
-          />
-        </label>
-      ))}
-      {value.enabled && (
-        <ExecutionSelect
-          draftProviders={DIGEST_PROVIDERS}
-          value={{ ...value, permissionMode: 'default' }}
-          change={({ provider, model, effort }) => change({ ...value, provider, model, effort })}
-        />
-      )}
-      <details>
-        <summary className="cursor-pointer">{t('digestAdvanced')}</summary>
-        {(
-          [
-            ['idleMinutes', 5, 240],
-            ['backfillDays', 1, 365],
-            ['maxPerHour', 1, 120],
-          ] as const
-        ).map(([key, min, max]) => (
-          <label key={key} className="mt-2 flex items-center justify-between gap-2">
-            {t(`digest_${key}`)}
-            <input
-              className="w-20 rounded border bg-background px-2"
-              type="number"
-              min={min}
-              max={max}
-              required
-              value={value[key]}
-              onChange={(e) => change({ ...value, [key]: Number(e.target.value) })}
-            />
-          </label>
-        ))}
-      </details>
-      {status && (
-        <p className="text-muted-foreground">
-          {t('digestCounts', status)} {status.lastError}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {[false, true].map((retry) => (
-          <Button
-            type="button"
-            variant="outline"
-            key={String(retry)}
-            disabled={!saved?.enabled || working}
-            onClick={() => void scan(retry)}
-          >
-            {t(retry ? 'digestRetry' : 'digestScan')}
-          </Button>
-        ))}
-      </div>
-      {notice && <p role="status">{notice}</p>}
-    </div>
+    <>
+      <SettingsSection title={t('autoIndex')}>
+        <SettingsCard divided>
+          {([['enabled', 'digestEnable'], ['includeTaskSessions', 'digestTasks']] as const).map(([key, label]) => (
+            <SettingsRow key={key} label={t(label)}>
+              <SettingsToggle ariaLabel={t(label)} checked={value[key]} onChange={enabled => change({ ...value, [key]: enabled })} />
+            </SettingsRow>
+          ))}
+          {value.enabled && (
+            <ExecutionSelect compact={false} draftProviders={DIGEST_PROVIDERS}
+              value={{ ...value, permissionMode: 'default' }}
+              change={({ provider, model, effort }) => change({ ...value, provider, model, effort })} />
+          )}
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={t('indexStatus')}>
+        <SettingsCard divided>
+          <dl className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4">
+            {metrics.map(([label, count]) => (
+              <div key={label} className="rounded-lg bg-muted/45 px-3 py-2.5">
+                <dt className="text-xs text-muted-foreground">{t(label)}</dt>
+                <dd className="mt-1 text-lg font-semibold tabular-nums">{count ?? '—'}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div role="status" className="min-w-0 space-y-1 break-words text-sm text-muted-foreground">
+              {(statusError || status?.lastError) && <p className="text-destructive">{statusError || status?.lastError}</p>}
+              {dirty ? t('saveDigestFirst') : notice}
+            </div>
+            <div className="ms-auto flex flex-wrap gap-2">
+              {[false, true].map(retry => (
+                <Button key={String(retry)} type="button" variant="outline" size="sm"
+                  disabled={!saved?.enabled || dirty || working} onClick={() => void scan(retry)}>
+                  {t(retry ? 'digestRetry' : 'digestScan')}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsCard>
+        <button type="button" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}
+          className="flex w-full items-center justify-between gap-2 rounded-xl p-4 text-start text-sm font-medium hover:bg-muted/30">
+          {t('digestAdvanced')}
+          <ChevronDown aria-hidden="true" size={16} className={expanded ? 'rotate-180' : ''} />
+        </button>
+        <div id={id} hidden={!expanded} className="divide-y divide-border border-t border-border">
+          {ASSISTANT_DIGEST_BUDGET_FIELDS.map(([key, unit, min, max]) => (
+            <SettingsRow key={key} htmlFor={id + key} label={t(`digest_${key}`)}>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Input id={id + key} type="number" className="w-20" min={min} max={max} required value={value[key]}
+                  onChange={event => change({ ...value, [key]: Number(event.target.value) })} />
+                <span>{t(unit)}</span>
+              </div>
+            </SettingsRow>
+          ))}
+        </div>
+      </SettingsCard>
+    </>
   );
 }

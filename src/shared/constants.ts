@@ -84,6 +84,16 @@ export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_V
 
 // ---------------------------
 
+//----------------- ASSISTANT SETTINGS ------------
+/** Digest budget inputs and their inclusive bounds, also checked when saving from another section. */
+export const ASSISTANT_DIGEST_BUDGET_FIELDS = [
+  ['idleMinutes', 'unitMinutes', 5, 240],
+  ['backfillDays', 'unitDays', 1, 365],
+  ['maxPerHour', 'unitCalls', 1, 120],
+] as const;
+
+// ---------------------------
+
 //----------------- SETTINGS NAVIGATION ------------
 
 /** Shape of one entry in `SETTINGS_MAIN_TABS`; only that constant needs it. */

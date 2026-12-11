@@ -130,6 +130,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: mockT, i18n: { language: 'en' } }),
 }));
 
+function renderSettings(section = '') {
+  return render(<MemoryRouter initialEntries={['/assistant/settings' + section]}><AssistantSettings /></MemoryRouter>);
+}
+
 describe('personal-agent UI', () => {
   beforeEach(() => {
     resetProviderModelCatalogCacheForTests();
@@ -314,7 +318,7 @@ describe('personal-agent UI', () => {
         ),
       );
 
-    const { findByLabelText, getByRole, findByText } = render(<AssistantSettings />);
+    const { findByLabelText, getByRole, findByText } = renderSettings('?section=execution');
     const executorSelect = await findByLabelText('executor');
     fireEvent.change(executorSelect, { target: { value: 'opencode' } });
 
@@ -349,7 +353,7 @@ describe('personal-agent UI', () => {
       DEFAULT: 'acp-default', OPTIONS: provider === 'antigravity' ? [{ value: 'agy-test', label: 'AGY test' }] : [],
     }));
     personalAgentApi.saveSettings.mockResolvedValue(Response.json(saved));
-    const view = render(<AssistantSettings />);
+    const view = renderSettings('?section=execution');
     const executor = await view.findByLabelText('executor');
     assert.equal((executor as HTMLSelectElement).value, 'opencode');
     fireEvent.change(executor, { target: { value: 'antigravity' } });
@@ -370,7 +374,7 @@ describe('personal-agent UI', () => {
       DEFAULT: 'pi-default', OPTIONS: [{ value: 'example/test', label: 'example/test' }],
     }));
     personalAgentApi.saveSettings.mockResolvedValue(Response.json({ ...initial, provider: 'pi', model: 'example/test' }));
-    const view = render(<AssistantSettings />);
+    const view = renderSettings('?section=execution');
     const executor = await view.findByLabelText('executor');
     assert.equal((executor as HTMLSelectElement).value, 'codex');
     fireEvent.change(executor, { target: { value: 'pi' } });
@@ -1108,17 +1112,17 @@ describe('personal-agent UI', () => {
       ],
     }));
 
-    const view = render(<AssistantSettings />);
+    const view = renderSettings('?section=execution');
     await view.findByRole('option', { name: 'Neon' });
-    const saveButton = view.getByRole('button', { name: 'saveSettings' }) as HTMLButtonElement;
-    assert.equal(saveButton.disabled, true);
+    const saveButton = () => view.queryByRole('button', { name: 'saveSettings' });
+    assert.equal(saveButton(), null);
 
     // Changing to a concrete model marks dirty; returning to default (`""`) clears dirty even though saved.model is `acp-default`.
     fireEvent.change(view.getByLabelText('model'), { target: { value: 'neon' } });
-    assert.equal(saveButton.disabled, false);
+    assert.ok(saveButton());
 
     fireEvent.change(view.getByLabelText('model'), { target: { value: '' } });
-    assert.equal(saveButton.disabled, true);
+    assert.equal(saveButton(), null);
   });
 
   it('ExecutionSelect refreshes its model dropdown when invalidateProviderModelCatalog fires for its provider', async () => {
@@ -1196,6 +1200,71 @@ describe('personal-agent UI', () => {
     unmount();
   });
 
+  it('keeps an invalid budget from being submitted from another form section', async () => {
+    personalAgentApi.settings.mockResolvedValue(Response.json({ name: 'Nova', provider: 'pi', profile: '', instructions: '', memory: '' }));
+    const view = renderSettings('?section=digest');
+    fireEvent.click(await view.findByRole('button', { name: 'digestAdvanced' }));
+    fireEvent.change(view.getByRole('spinbutton', { name: 'digest_idleMinutes' }), { target: { value: '2' } });
+    fireEvent.click(view.getAllByRole('button', { name: 'identityTab' })[0]);
+    const save = view.getByRole('button', { name: 'saveSettings' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(view.getByRole('alert').textContent).toContain('digest_idleMinutes');
+    fireEvent.click(view.getByRole('button', { name: 'discardChanges' }));
+    expect(view.queryByRole('alert')).toBeNull();
+  });
+
+  it('opens workspace migration even if the unrelated settings request fails', async () => {
+    personalAgentApi.settings.mockRejectedValue(new Error('Settings unavailable'));
+    personalAgentApi.workspace.mockResolvedValue(Response.json({ displayDirectory: '/ws' }));
+    const view = renderSettings('?section=workspace');
+    await view.findByText('/ws');
+    expect(view.queryByRole('alert')).toBeNull();
+    fireEvent.click(view.getAllByRole('button', { name: 'identityTab' })[0]);
+    await view.findByText('Settings unavailable');
+  });
+
+  it('retains edits across four sections, isolates migration, and discards all drafts together', async () => {
+    const initial = { name: 'Nova', paused: false, provider: 'pi', model: '', effort: '', permissionMode: 'default',
+      instructions: '', profile: '', memory: '' };
+    personalAgentApi.settings.mockResolvedValue(Response.json(initial));
+    personalAgentApi.workspace.mockResolvedValue(Response.json({ directory: '/ws' }));
+    personalAgentApi.models.mockImplementation(async () => Response.json({ DEFAULT: '', OPTIONS: [] }));
+    personalAgentApi.saveSettings.mockImplementation(async payload => Response.json({ ...initial, ...payload }));
+    const view = renderSettings();
+    const go = (name: string) => fireEvent.click(view.getAllByRole('button', { name })[0]);
+    const save = () => view.queryByRole('button', { name: 'saveSettings' });
+    const name = await view.findByLabelText('name');
+    expect(save()).toBeNull();
+    fireEvent.change(name, { target: { value: 'Sol' } });
+    expect(view.getByText('Sol')).toBeTruthy();
+    go('executionTab');
+    fireEvent.click(view.getByRole('switch', { name: 'pauseScheduling' }));
+    go('digestTitle');
+    expect(view.getAllByRole('button', { name: 'executionTab' })[0].querySelector('[role="img"]')).not.toBeNull();
+    expect(view.getAllByRole('button', { name: 'identityTab' })[0].querySelector('[role="img"]')).not.toBeNull();
+    await view.findByText('0 / 20');
+    expect(view.getAllByRole('term')).toHaveLength(4);
+    const advanced = view.getByRole('button', { name: 'digestAdvanced' });
+    expect(advanced.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(advanced);
+    expect(view.getAllByRole('spinbutton')).toHaveLength(3);
+    go('workDirectory');
+    await view.findByText('currentDirectory');
+    expect(save()).toBeNull();
+    go('identityTab');
+    expect((view.getByLabelText('name') as HTMLInputElement).value).toBe('Sol');
+    fireEvent.click(view.getByRole('button', { name: 'discardChanges' }));
+    expect(save()).toBeNull();
+    expect((view.getByLabelText('name') as HTMLInputElement).value).toBe('Nova');
+    go('executionTab');
+    const pause = view.getByRole('switch', { name: 'pauseScheduling' });
+    expect(pause.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(pause);
+    fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
+    await view.findByText('common:messages.savedSuccessfully');
+    expect(personalAgentApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ paused: true }));
+  });
+
   it('does not scan an unsaved digest configuration and retries against the saved settings', async () => {
     const initial = { provider: 'pi', model: 'fixture', effort: 'low', permissionMode: 'default',
       instructions: '', memory: '', profile: '' };
@@ -1204,8 +1273,8 @@ describe('personal-agent UI', () => {
     personalAgentApi.models.mockImplementation(async () => Response.json({ DEFAULT: 'fixture', OPTIONS: [{ value: 'fixture' }] }));
     personalAgentApi.saveSettings.mockImplementation(async payload => Response.json(payload));
     personalAgentApi.digestBackfill.mockImplementation(async () => Response.json({accepted:true}));
-    const view = render(<AssistantSettings />);
-    fireEvent.click(await view.findByRole('checkbox', {name:'digestEnable'}));
+    const view = renderSettings('?section=digest');
+    fireEvent.click(await view.findByRole('switch', {name:'digestEnable'}));
     const retry = view.getByRole('button',{name:'digestRetry'}) as HTMLButtonElement;
     assert.equal(retry.disabled,true);
     fireEvent.click(view.getByRole('button',{name:'saveSettings'}));
@@ -1213,6 +1282,9 @@ describe('personal-agent UI', () => {
     fireEvent.click(retry);
     await view.findByText('digestQueued');
     expect(personalAgentApi.digestBackfill).toHaveBeenCalledWith(true);
+    fireEvent.click(view.getByRole('switch', { name: 'digestTasks' }));
+    expect(retry.disabled).toBe(true);
+    expect(view.getByText('saveDigestFirst')).toBeTruthy();
   });
 
   it('can opt into a task limit and clear it to restore parallel execution', async () => {
@@ -1224,15 +1296,15 @@ describe('personal-agent UI', () => {
     personalAgentApi.saveSettings
       .mockResolvedValueOnce(Response.json({ ...initial, maxConcurrentRuns: 1 }))
       .mockResolvedValueOnce(Response.json(initial));
-    const view = render(<AssistantSettings />);
+    const view = renderSettings('?section=execution');
     const limit = await view.findByRole('spinbutton', { name: 'parallelTaskLimit' }) as HTMLInputElement;
-    const save = view.getByRole('button', { name: 'saveSettings' });
+    const save = () => view.getByRole('button', { name: 'saveSettings' });
     assert.equal(limit.value, '');
     fireEvent.change(limit, { target: { value: '1' } });
-    fireEvent.click(save);
+    fireEvent.click(save());
     await waitFor(() => expect(personalAgentApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ maxConcurrentRuns: 1 })));
     fireEvent.change(limit, { target: { value: '' } });
-    fireEvent.click(save);
+    fireEvent.click(save());
     await waitFor(() => expect(personalAgentApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ maxConcurrentRuns: 0 })));
   });
 
@@ -1275,15 +1347,15 @@ describe('personal-agent UI', () => {
       .mockResolvedValueOnce(Response.json(savedWithTask))
       .mockResolvedValueOnce(Response.json(initial));
 
-    const view = render(<AssistantSettings />);
-    const toggle = (await view.findByRole('switch', { name: 'taskExecutorSeparate' })) as HTMLInputElement;
-    assert.equal(toggle.checked, false);
+    const view = renderSettings('?section=execution');
+    const toggle = await view.findByRole('switch', { name: 'taskExecutorSeparate' });
+    assert.equal(toggle.getAttribute('aria-checked'), 'false');
     assert.ok(view.getByText('taskExecutorInheritHint'));
     assert.equal(view.getAllByLabelText('executor').length, 1);
 
     // Enable separate task executor and switch it to Codex / gpt-5.6-sol without changing main executor.
     fireEvent.click(toggle);
-    assert.equal(toggle.checked, true);
+    assert.equal(toggle.getAttribute('aria-checked'), 'true');
     const executorSelects = view.getAllByLabelText('executor');
     assert.equal(executorSelects.length, 2);
     fireEvent.change(executorSelects[1], { target: { value: 'codex' } });
@@ -1309,7 +1381,7 @@ describe('personal-agent UI', () => {
 
     // Disable separate task executor -> sends `taskExecution: null` to inherit main conversation defaults again.
     fireEvent.click(toggle);
-    assert.equal(toggle.checked, false);
+    assert.equal(toggle.getAttribute('aria-checked'), 'false');
     fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
     await waitFor(() => assert.equal(personalAgentApi.saveSettings.mock.calls.length, 2));
     expect(personalAgentApi.saveSettings.mock.calls[1][0]).toMatchObject({

@@ -8,8 +8,8 @@ type SettingsCardProps = {
   divided?: boolean;
 };
 
-/** Used by the settings module's appearance, browser-use, git and tasks tabs to group related rows in a card. */
-export default function SettingsCard({ children, className, divided }: SettingsCardProps) {
+/** Used by settings and personal-agent to group related rows in a card. */
+export function SettingsCard({ children, className, divided }: SettingsCardProps) {
   return (
     <div
       className={cn(
