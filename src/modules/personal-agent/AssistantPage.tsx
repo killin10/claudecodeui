@@ -13,6 +13,7 @@ import { AssistantWorkspaceContext } from '@/modules/personal-agent/context/Assi
 import { SessionInspector } from '@/modules/personal-agent/SessionInspector';
 import { TaskGroupChip } from '@/modules/personal-agent/TaskGroupChip';
 import { ActiveTaskStrip } from '@/modules/personal-agent/ActiveTaskStrip';
+import { AssistantMessageDot } from '@/modules/personal-agent/AssistantMessageDot';
 import { AssistantAvatar } from '@/modules/personal-agent/AssistantAvatar';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
 import {
@@ -225,7 +226,7 @@ export function AssistantPage({
     onSelectChat?.();
     setSelection(id);
   }, [onSelectChat]);
-  const host = useMemo(() => ({ toolbar, selected, observe: enabled ? observe : undefined, close }), [toolbar, selected, enabled, observe, close]);
+  const host = useMemo(() => ({ toolbar, unread: overview.unread, selected, observe: enabled ? observe : undefined, close }), [toolbar, overview.unread, selected, enabled, observe, close]);
   function quoteTask(task: AgentTaskSessionContext) {
     const event = task.questionEvent ?? task.conversationEvent;
     setQuote({ id: 'inspector:' + task.taskId, apply: value => replaceAssistantTaskReplyPrefix(value, event ?? task.taskId, task.taskTitle) });
@@ -272,19 +273,25 @@ export function AssistantPage({
   return (
     <AssistantWorkspaceContext.Provider value={host}>
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className="pwa-header-safe flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-gradient-to-r from-primary/[0.05] via-background to-background px-3 py-2 backdrop-blur-sm sm:px-4 xl:flex-nowrap">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <header className="pwa-header-safe flex shrink-0 flex-nowrap items-center justify-between gap-1.5 whitespace-nowrap border-b border-border/60 bg-gradient-to-r from-primary/[0.05] via-background to-background px-2 py-2 backdrop-blur-sm sm:px-4">
+        <div className="flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5 sm:max-w-none sm:shrink sm:gap-2.5">
           {mobileMenu}
-          <AssistantAvatar state={overview.visualState} size="sm" />
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 title={overview.displayName} className="truncate text-sm font-semibold tracking-tight text-foreground">
+          <AssistantAvatar state={overview.visualState} replying={overview.mainSessionRunning} size="sm" />
+          <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+            <h1 title={overview.displayName} className={`truncate text-sm font-semibold tracking-tight text-foreground ${overview.mainSessionRunning ? 'sr-only sm:not-sr-only' : ''}`}>
               {overview.displayName}
             </h1>
             <span role="img" aria-label={t(connection === 'connected' ? 'common:status.chatConnected' : 'common:status.reconnecting')}
               title={t(connection === 'connected' ? 'common:status.chatConnected' : 'common:status.reconnecting')}
               className={'size-2 shrink-0 rounded-full ' + (connection === 'connected' ? 'bg-emerald-500' : 'bg-amber-500')} />
+            {overview.mainSessionRunning && (
+              <span role="status" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
+                {t('replying')}
+              </span>
+            )}
             {statusChips.length > 0 ? (
-              <div className="flex min-w-0 flex-wrap items-center gap-1">
+              <div className="scrollbar-hide flex min-w-0 items-center gap-1 overflow-x-auto">
                 {statusChips.map(chip => chip.key === 'paused' ? (
                   <NavLink key={chip.key} to="/assistant/settings" className={`rounded-full border px-2 py-0.5 text-[11px] ${chip.tone}`}>{chip.label}</NavLink>
                 ) : (
@@ -292,12 +299,12 @@ export function AssistantPage({
                     observe={host.observe} onReply={onSelectChat} />
                 ))}
               </div>
-            ) : (
+            ) : !overview.mainSessionRunning && (
               <span className="hidden text-xs text-muted-foreground sm:inline">{t('ready')}</span>
             )}
           </div>
         </div>
-        {main && <div ref={setToolbar} className="scrollbar-hide order-last w-full min-w-0 overflow-x-auto xl:order-none xl:ms-auto xl:w-auto" />}
+        {main && <div ref={setToolbar} className="scrollbar-hide ms-auto min-w-8 overflow-x-auto" />}
         <nav
           aria-label={overview.displayName}
           className="flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/45 p-0.5"
@@ -319,15 +326,20 @@ export function AssistantPage({
                 end={url === '/assistant'}
                 key={url}
                 to={url}
+                title={label}
+                onClick={url === '/assistant' ? onSelectChat : undefined}
                 className={({ isActive }) =>
-                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs transition-all focus-visible:outline-offset-[-2px] sm:px-3 sm:text-sm ' +
+                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-xs transition-all focus-visible:outline-offset-[-2px] sm:px-3 sm:text-sm ' +
                   (isActive
                     ? 'bg-background font-semibold text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground')
                 }
               >
-                <Icon aria-hidden="true" size={14} className="hidden sm:block" />
-                {label}
+                <Icon aria-hidden="true" size={14} />
+                <span className="sr-only sm:not-sr-only">{label}</span>
+                {url === '/assistant' && overview.mainSessionRunning && <span role="img" aria-label={t('replying')} title={t('replying')}
+                  className="size-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse" />}
+                {url === '/assistant' && overview.unread && <AssistantMessageDot />}
                 {taskBadgeCount > 0 && (
                   <span
                     className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none ${

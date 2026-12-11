@@ -142,6 +142,8 @@
   "controlHint": "La ejecución actual puede terminar. Marcar la tarea como completada no genera otro resultado.",
   "nextCheck": "Próxima comprobación",
   "ready": "Ready",
+  "replying": "Respondiendo…",
+  "unread": "Nuevo mensaje",
   "standbySubtitle": "Personal AI · Ready",
   "pausedSubtitle": "Paused · Background runs off",
   "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",

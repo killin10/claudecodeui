@@ -142,6 +142,8 @@
   "controlHint": "Geçerli çalışma devam eder. Elle tamamlama yeni bir sonuç üretmez.",
   "nextCheck": "Sonraki kontrol",
   "ready": "Ready",
+  "replying": "Yanıtlıyor…",
+  "unread": "Yeni mesaj",
   "standbySubtitle": "Personal AI · Ready",
   "pausedSubtitle": "Paused · Background runs off",
   "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",

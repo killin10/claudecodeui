@@ -8,7 +8,7 @@ import {
   openAssistantSessionWithDetails,
   saveValidatedSettings,
 } from './agent-actions.js';
-import { archivedMainTurns, taskEvents } from './agent-events.js';
+import { archivedMainTurns, mainPresence, taskEvents } from './agent-events.js';
 import { AssistantError, assistantStrings } from './agent-i18n.js';
 import { agentWorkspace } from './agent-workspace.js';
 import { agentService } from './agent.service.js';
@@ -43,6 +43,7 @@ export function agentRouter() {
         typeof req.query.workspacePath === 'string' ? req.query.workspacePath : undefined,
       ),
     )));
+  router.get('/presence', (req, res) => res.json(mainPresence(owner(req))));
   router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0))));
   router.get('/sessions/:session/task', (req, res) => res.json(agentService.taskSession(owner(req), req.params.session)));
   router.get('/sessions/:session/archive', (req, res) => res.json(

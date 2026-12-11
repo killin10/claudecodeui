@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { personalAgentDb, projectsDb, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
 import { isProviderNativeHistoryAvailable, providerModelsService } from '@/modules/providers/index.js';
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
-import { chatRunRegistry } from '@/modules/websocket/index.js';
+import { broadcastToConnectedClients, chatRunRegistry } from '@/modules/websocket/index.js';
 import { dispatchIdentity, isOwnerScopedProvider } from '@/shared/index.js';
 import type { AgentExecution, ProviderRuntimeWriter, SessionSubmission } from '@/shared/index.js';
 
@@ -57,6 +57,9 @@ export async function ensureRuntimeSession(owner: number, id: string) {
     clientToken: token,
   }, attach);
   if (previousTitle !== undefined) attach(created.sessionId);
+  if (!agentSession.task) {
+    broadcastToConnectedClients(JSON.stringify({ kind: 'assistant_session_bound' }), owner);
+  }
   return created.sessionId;
 }
 

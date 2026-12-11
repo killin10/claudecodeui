@@ -142,6 +142,8 @@
   "controlHint": "暂停后当前轮仍会继续。标记为完成会关闭任务，不会生成新的交付结果。",
   "nextCheck": "下次检查",
   "ready": "随时待命",
+  "replying": "回复中",
+  "unread": "有新消息",
   "standbySubtitle": "个人助理 · 随时待命",
   "pausedSubtitle": "已暂停 · 后台调度已关闭",
   "pausedBanner": "后台自动调度已暂停，定时任务与提醒暂不会自动执行。",

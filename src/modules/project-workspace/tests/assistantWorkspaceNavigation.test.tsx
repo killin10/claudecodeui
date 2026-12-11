@@ -87,6 +87,7 @@ vi.mock('@/modules/project-workspace/hooks/useVisualViewportKeyboardOffset', () 
 }));
 
 vi.mock('@/modules/personal-agent', () => ({
+  AssistantPresenceProvider: Pass,
   useAssistantSession: (open: boolean) => ({
     id: open ? assistantSession.id : '',
     selection: open ? { project: assistantProject, session: assistantSession } : undefined,

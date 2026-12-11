@@ -142,6 +142,8 @@
   "controlHint": "Aktuální běh může doběhnout. Ruční dokončení zavře úkol bez nového výsledku.",
   "nextCheck": "Další kontrola",
   "ready": "Ready",
+  "replying": "Odpovídá…",
+  "unread": "Nová zpráva",
   "standbySubtitle": "Personal AI · Ready",
   "pausedSubtitle": "Paused · Background runs off",
   "pausedBanner": "Background scheduling is paused. Triggers and reminders will not run automatically.",

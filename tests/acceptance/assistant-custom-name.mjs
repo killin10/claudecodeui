@@ -47,7 +47,8 @@ await withInspectorFixture('assistant-custom-name', async ({ page: settings, ctx
     await capture(rail, prefix + '-collapsed');
     await chip.getByText(name, { exact: true }).waitFor();
     assert.equal(await chip.getAttribute('aria-label'), name);
-    assert.equal(await chip.getAttribute('title'), name);
+    // The fixture has a waiting task: the tooltip describes status without replacing the name.
+    assert.ok((await chip.getAttribute('title')).startsWith(name + ' · '));
     await capture(mobile, prefix + '-mobile');
     await task.locator('header a[href="/assistant"][aria-label="' + name + '"]:visible').waitFor();
     assert.equal(await back.getAttribute('title'), name);

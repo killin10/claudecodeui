@@ -31,6 +31,34 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test('presence reads the current main generation and only incoming owner timeline entries', async (t) => {
+  const { mainPresence } = await import('../agent-events.js');
+  const { personalAgentDb } = await import('@/modules/database/index.js');
+  const db = getConnection();
+  db.exec('SAVEPOINT presence_fixture');
+  t.after(() => db.exec('ROLLBACK TO presence_fixture; RELEASE presence_fixture'));
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('presence','unused')").run().lastInsertRowid);
+  assert.deepEqual(mainPresence(owner), { sessionId: null, latestId: 0 });
+  const task = agentService.create(owner, execution('fixture'), {
+    title: 'Fixture', requirement: 'Check', criteria: 'Done', requiresApproval: false,
+  });
+  personalAgentDb.insertMessage(owner, '', 'user', 'my request');
+  personalAgentDb.insertMessage(owner, task.id, 'assistant', 'private task session');
+  assert.deepEqual(mainPresence(owner), { sessionId: null, latestId: 0 });
+  for (const model of ['first', 'second']) {
+    const session = 'presence-' + model;
+    const binding = agentService.ensureAgentSession(owner, '', execution(model));
+    sessionsDb.createAppSession(session, 'opencode', root);
+    personalAgentDb.attachRuntimeSession(binding, session);
+    const latestId = personalAgentDb.insertMessage(owner, '', 'assistant', 'reply');
+    assert.deepEqual(mainPresence(owner), { sessionId: session, latestId });
+  }
+  const run = agentService.detail(owner, task.id).runs[0];
+  const latestId = personalAgentDb.insertTaskEventMessage({ ...run, owner, task: task.id } as AgentRun, 'delivery', 'Report', Date.now());
+  personalAgentDb.insertMessage(1, '', 'assistant', 'other owner');
+  assert.deepEqual(mainPresence(owner), { sessionId: 'presence-second', latestId });
+});
+
 test('archive pages include only earlier main turns, never the native session, another owner or task internals', async () => {
   const { archivedMainTurns } = await import('../agent-events.js');
   const { personalAgentDb } = await import('@/modules/database/index.js');

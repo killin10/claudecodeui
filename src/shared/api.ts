@@ -733,6 +733,7 @@ export const api = {
       get('/api/personal-agent/settings', options),
     saveSettings: (payload: Record<string, unknown>, options: ApiRequestOptions = {}) =>
       post('/api/personal-agent/settings', payload, options),
+    presence: (options: ApiRequestOptions = {}) => get('/api/personal-agent/presence', options),
     openSession: (options: ApiRequestOptions = {}) =>
       post('/api/personal-agent/session', {}, options),
     tasks: (options: ApiRequestOptions = {}) =>

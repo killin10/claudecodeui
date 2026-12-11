@@ -2,6 +2,32 @@ import type { TFunction } from 'i18next';
 import type { CSSProperties, ReactNode } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
+import type { AgentTask } from '@shared/personal-agent';
+
+//----------------- PERSONAL ASSISTANT ------------
+
+/** Highest-priority status to emphasize in the assistant's entry points. */
+export type AssistantVisualState = 'paused' | 'attention' | 'replying' | 'unread' | 'active' | 'scheduled' | 'idle';
+
+/** Task groups and independent main-session signals shared by the sidebar and workspace header. */
+export type AssistantOverview = {
+  name: string;
+  groups: Record<'active' | 'attention' | 'scheduled', AgentTask[]>;
+  visualState: AssistantVisualState;
+  mainSessionRunning: boolean;
+  unread: boolean;
+  attentionCount: number;
+  activeCount: number;
+  scheduledCount: number;
+  paused: boolean;
+  stripTasks: AgentTask[];
+  sessionTasks: AgentTask[];
+  latestAttentionTitle: string;
+  nextTrigger: { at: number; title: string } | null;
+};
+
+// ---------------------------
+
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */

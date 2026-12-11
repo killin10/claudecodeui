@@ -155,9 +155,9 @@ export function settle(
     const ending = personalAgentDb.isRunEndRequested(run.id);
     if (!personalAgentDb.settleActiveRun(run.id, state, ok ? '' : output, usage)) return;
     if (!run.task) {
-      personalAgentDb.insertMessage(run.owner, '', ok ? 'assistant' : 'error', output, '', run.id);
+      const eventId = personalAgentDb.insertMessage(run.owner, '', ok ? 'assistant' : 'error', output, '', run.id);
       if (ok) afterCommit(() => broadcastToConnectedClients(JSON.stringify({
-        kind: 'assistant_main_turn_settled', sessionId: run.session,
+        kind: 'assistant_main_turn_settled', sessionId: run.session, eventId,
       }), run.owner));
       return;
     }
