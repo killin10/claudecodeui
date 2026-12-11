@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, type Dispatch, type SetStateActi
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import { TaskSessionBanner, TaskSessionObserver, useAssistantWorkspace, useTaskSession } from '@/modules/personal-agent';
+import { TaskSessionIdentity, TaskSessionObserver, useAssistantWorkspace, useTaskSession } from '@/modules/personal-agent';
 import { ChatInterface } from '@/modules/chat';
 import { FileTree } from '@/modules/file-tree';
 import { StandaloneShell } from '@/modules/standalone-shell';
@@ -188,7 +188,7 @@ function WorkspaceMain({
           shouldShowTasksTab={shouldShowTasksTab} shouldShowBrowserTab={shouldShowBrowserTab} />,
         assistant.toolbar,
       ) : <WorkspaceHeader
-        taskTitle={context?.taskTitle}
+        taskIdentity={context && <TaskSessionIdentity context={context} refresh={taskSession.refresh} />}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         selectedProject={selectedProject}
@@ -200,7 +200,6 @@ function WorkspaceMain({
         onRenameSession={onRenameSession}
       />}
 
-      {context && <TaskSessionBanner key={context.runId} context={context} refresh={taskSession.refresh} />}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded && !assistant?.selected ? 'hidden' : ''} flex-1`}>
           <div className={`h-full ${activeTab === 'chat' ? 'block' : 'hidden'}`}>

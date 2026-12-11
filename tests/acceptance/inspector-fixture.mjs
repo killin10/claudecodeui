@@ -146,6 +146,18 @@ for (const name of Object.keys(titles)) {
   }
   meta[name] = { sid, native, task: task?.id };
 }
+// Additional task groups don't start any external process or compete with the seeded runs.
+for (const [key, title] of Object.entries({ scheduled: '检查明日计划', waiting: '确认工作范围' })) {
+  const task = agentService.create(1, execution, {
+    title, cwd, requirement: title, criteria: 'fixture', requiresApproval: true,
+    runAt: new Date(Date.now() + 86400000).toISOString(),
+  });
+  if (key === 'waiting') {
+    db.prepare("UPDATE agent_triggers SET enabled=0 WHERE task_id=?").run(task.id);
+    db.prepare("UPDATE agent_tasks SET status='waiting' WHERE id=?").run(task.id);
+  }
+  meta[key] = { task: task.id };
+}
 await import(base + 'index.js');
 while (!chatRunRegistry.isAcceptingRuns()) await new Promise((r) => setTimeout(r, 50));
 for (let i = 0; running.size < 2 && i < 120; i++) await new Promise((r) => setTimeout(r, 100));

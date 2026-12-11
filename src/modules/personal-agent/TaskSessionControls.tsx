@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Eye } from 'lucide-react';
+import { ArrowLeft, Eye, Square } from 'lucide-react';
 
 import { api, readApiJson } from '@/shared/api';
-import { createClientToken } from '@/shared/utils';
+import { LLMProviderLogo } from '@/shared/ui/LLMProviderLogo';
+import { assistantProviders } from '@shared/personal-agent';
+import { createClientToken, isCliDefaultSentinel } from '@/shared/utils';
 import { TaskStatus } from '@/modules/personal-agent/TaskStatus';
 import { assistantReplyLink, assistantTaskLink } from '@/modules/personal-agent/utils/assistantNavigation';
 import type { AgentTaskSessionContext } from '@shared/personal-agent';
@@ -32,27 +34,34 @@ export function TaskStopButton({ context, refresh }: { context: AgentTaskSession
   }
   if (context.runState !== 'active' || !['queued', 'running', 'waiting', 'paused'].includes(context.status)) return null;
   return <>
-    <button type="button" disabled={busy} onClick={stop} className="rounded border px-2 py-1 text-destructive hover:bg-destructive/10 disabled:opacity-50">{t('chat:input.stop')}</button>
+    <button type="button" disabled={busy} onClick={stop} aria-label={t('chat:input.stop')} title={t('chat:input.stop')}
+      className="inline-grid size-7 shrink-0 place-items-center rounded border text-destructive hover:bg-destructive/10 disabled:opacity-50"><Square size={12} /></button>
     {error && <span role="alert" className="text-destructive">{error}</span>}
   </>;
 }
 
-/** WorkspaceMain adds task navigation and revision-checked Stop above the execution transcript. */
-export function TaskSessionBanner({ context, refresh }: { context: AgentTaskSessionContext; refresh: () => Promise<void> }) {
+/** The same provider identity and hover metadata appear in both execution headers. */
+export function TaskProviderIcon({ provider, model, cwd }: Pick<AgentTaskSessionContext, 'provider' | 'model' | 'cwd'>) {
+  const name = assistantProviders[provider];
+  const metadata = [name, !isCliDefaultSentinel(model) && model, cwd].filter(Boolean).join(' · ');
+  return <span role="img" aria-label={name} title={metadata} className="inline-flex shrink-0">
+    <span aria-hidden="true"><LLMProviderLogo provider={provider} className="size-4" /></span>
+  </span>;
+}
+
+/** One row of task controls in the full-page workspace header, not a second banner. */
+export function TaskSessionIdentity({ context, refresh }: { context: AgentTaskSessionContext; refresh: () => Promise<void> }) {
   const { t } = useTranslation('assistant');
-  return <section aria-label={t('taskSession')} className="shrink-0 space-y-1 border-b bg-muted/35 px-4 py-2 text-xs">
-    <nav className="flex items-center gap-4 text-primary">
-      <Link className="inline-flex items-center gap-1 hover:underline" to={assistantTaskLink(context.taskId)}><ArrowLeft size={13} />{t('taskDetails')}</Link>
-      <Link className="inline-flex items-center gap-1 hover:underline" to="/assistant"><ArrowLeft size={13} />{t('title')}</Link>
-    </nav>
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <strong className="max-w-full truncate">{context.taskTitle}</strong>
-      <TaskStatus status={context.displayStatus} />
-      <span className="font-mono">{t('runNumber', { number: context.runNumber })}</span>
-      <code title={context.cwd} className="min-w-0 truncate text-muted-foreground">{context.cwd}</code>
-      <TaskStopButton context={context} refresh={refresh} />
-    </div>
-  </section>;
+  return <>
+    <Link className="inline-flex shrink-0 rounded p-1 hover:bg-accent" to="/assistant" title={t('title')} aria-label={t('title')}><ArrowLeft size={15} /></Link>
+    <TaskProviderIcon {...context} />
+    <h2 aria-label={context.taskTitle} className="min-w-10 max-w-[18vw] truncate text-sm font-semibold sm:max-w-44">
+      <Link to={assistantTaskLink(context.taskId)} aria-label={t('taskDetails')} title={context.taskTitle + ' · ' + t('taskDetails')} className="hover:underline">{context.taskTitle}</Link>
+    </h2>
+    <TaskStatus status={context.displayStatus} />
+    <span className="shrink-0 font-mono text-xs text-muted-foreground">{t('runNumber', { number: context.runNumber })}</span>
+    <TaskStopButton key={context.runId} context={context} refresh={refresh} />
+  </>;
 }
 
 /** Replaces the native chat composer in a background execution session. */

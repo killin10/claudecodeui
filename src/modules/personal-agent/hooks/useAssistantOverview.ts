@@ -9,6 +9,7 @@ import type { AgentSettings, AgentTask } from '@shared/personal-agent';
 export type AssistantVisualState = 'attention' | 'active' | 'paused' | 'idle';
 
 export type AssistantOverview = {
+  groups: Record<'active' | 'attention' | 'scheduled', AgentTask[]>;
   visualState: AssistantVisualState;
   attentionCount: number;
   activeCount: number;
@@ -21,6 +22,7 @@ export type AssistantOverview = {
 };
 
 const EMPTY_OVERVIEW: AssistantOverview = {
+  groups: { active: [], attention: [], scheduled: [] },
   visualState: 'idle',
   attentionCount: 0,
   activeCount: 0,
@@ -73,6 +75,7 @@ export function deriveAssistantOverview(
   }
 
   return {
+    groups: { active, attention, scheduled },
     visualState,
     attentionCount: attention.length,
     activeCount: active.length,

@@ -11,6 +11,7 @@ import { isCliDefaultSentinel } from '@/shared/utils';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { AssistantWorkspaceContext } from '@/modules/personal-agent/context/AssistantWorkspaceContext';
 import { SessionInspector } from '@/modules/personal-agent/SessionInspector';
+import { TaskGroupChip } from '@/modules/personal-agent/TaskGroupChip';
 import { ActiveTaskStrip } from '@/modules/personal-agent/ActiveTaskStrip';
 import { AssistantAvatar } from '@/modules/personal-agent/AssistantAvatar';
 import { AssistantSettings } from '@/modules/personal-agent/AssistantSettings';
@@ -234,7 +235,7 @@ export function AssistantPage({
     navigate(ASSISTANT_CONVERSATION_PATH, { replace: true, state: null });
   }, [main, navigate, openFileInEditor, outputPath, ready]);
 
-  const statusChips: Array<{ key: string; label: string; tone: string }> = [];
+  const statusChips: Array<{ key: keyof typeof overview.groups | 'paused'; label: string; tone: string }> = [];
   if (overview.paused) {
     statusChips.push({
       key: 'paused',
@@ -280,15 +281,12 @@ export function AssistantPage({
               title={t(connection === 'connected' ? 'common:status.chatConnected' : 'common:status.reconnecting')}
               className={'size-2 shrink-0 rounded-full ' + (connection === 'connected' ? 'bg-emerald-500' : 'bg-amber-500')} />
             {statusChips.length > 0 ? (
-              <div className="hidden items-center gap-1.5 sm:flex">
-                {statusChips.map((chip) => (
-                  <NavLink
-                    to={chip.key === 'paused' ? '/assistant/settings' : '/assistant/tasks?view=' + chip.key}
-                    key={chip.key}
-                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none ${chip.tone}`}
-                  >
-                    {chip.label}
-                  </NavLink>
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                {statusChips.map(chip => chip.key === 'paused' ? (
+                  <NavLink key={chip.key} to="/assistant/settings" className={`rounded-full border px-2 py-0.5 text-[11px] ${chip.tone}`}>{chip.label}</NavLink>
+                ) : (
+                  <TaskGroupChip key={chip.key} tasks={overview.groups[chip.key]} label={chip.label} tone={chip.tone}
+                    observe={host.observe} onReply={onSelectChat} />
                 ))}
               </div>
             ) : (

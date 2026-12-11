@@ -1,4 +1,4 @@
-export { TaskSessionBanner, TaskSessionObserver } from '@/modules/personal-agent/TaskSessionControls';
+export { TaskSessionIdentity, TaskSessionObserver } from '@/modules/personal-agent/TaskSessionControls';
 export { useTaskSession } from '@/modules/personal-agent/hooks/useTaskSession';
 export { useAssistantWorkspace } from '@/modules/personal-agent/context/AssistantWorkspaceContext';
 export { AssistantPage } from '@/modules/personal-agent/AssistantPage';

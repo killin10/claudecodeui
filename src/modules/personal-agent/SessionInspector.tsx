@@ -4,9 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
 import { ObservedTranscript } from '@/modules/chat';
-import { TaskExecutionLabel } from '@/modules/personal-agent/TaskExecutionLabel';
 import { TaskStatus } from '@/modules/personal-agent/TaskStatus';
-import { TaskStopButton } from '@/modules/personal-agent/TaskSessionControls';
+import { TaskProviderIcon, TaskStopButton } from '@/modules/personal-agent/TaskSessionControls';
 import { useTaskSession } from '@/modules/personal-agent/hooks/useTaskSession';
 import { assistantSessionLink } from '@/modules/personal-agent/utils/assistantNavigation';
 import type { AgentTask, AgentTaskSessionContext } from '@shared/personal-agent';
@@ -58,9 +57,9 @@ export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote
       }} onKeyUp={e => { if (e.key.startsWith('Arrow')) saveWidth(); }}>
       <span className="h-7 w-1 rounded-full bg-border" />
     </div>
-    <div className="shrink-0 space-y-1.5 border-b px-3 py-2 text-xs">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <label className="relative inline-flex min-w-0 max-w-[50%]">
+    <header className="scrollbar-hide flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap border-b px-2 text-xs">
+        {context && <TaskProviderIcon {...context} />}
+        <label className="relative inline-flex min-w-12 flex-1">
         <select style={{ backgroundImage: 'none' }} aria-label={t('taskSession')} value={sessionId} onChange={e => onObserve(e.target.value)}
           className="w-full appearance-none truncate rounded border bg-background py-1 ps-1.5 pe-5 font-semibold">
           {!tasks.some(task => task.latestSessionId === sessionId) && <option value={sessionId}>{context?.taskTitle ?? t('taskSession')}</option>}
@@ -69,14 +68,10 @@ export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote
         {context && <><span className="rounded-full border bg-muted/35 px-2 py-0.5"><TaskStatus status={context.displayStatus} /></span><span className="font-mono">{t('runNumber', { number: context.runNumber })}</span></>}
         <div className="ms-auto flex items-center gap-1.5">
           {context && <TaskStopButton key={context.runId} context={context} refresh={refresh} />}
-          <Link className="inline-flex items-center gap-1 rounded border px-2 py-1" to={assistantSessionLink(sessionId)}>{t('fullPage')}<ExternalLink size={12} /></Link>
+          <Link className="inline-grid size-7 shrink-0 place-items-center rounded border" to={assistantSessionLink(sessionId)} aria-label={t('fullPage')} title={t('fullPage')}><ExternalLink size={14} /></Link>
           <button type="button" className="rounded border p-1" aria-label={t('common:buttons.close')} onClick={onClose}><X size={14} /></button>
         </div>
-      </div>
-      {context && <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-        <span className="max-w-[50%] shrink-0"><TaskExecutionLabel provider={context.provider} model={context.model} /></span> · <code className="min-w-0 truncate" title={context.cwd}>{context.cwd}</code>
-      </div>}
-    </div>
+    </header>
     {context ? <ObservedTranscript key={sessionId + ':' + context.runId} provider={context.provider} sessionId={sessionId}
       expectLive={context.runState === 'active' && context.displayStatus === 'running'} />
       : <div role="status" className="flex-1 p-3 text-sm">{error ?? (context === null ? t('emptyProcess') : t('common:status.loading'))}

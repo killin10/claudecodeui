@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { AppTab, Project, ProjectSession } from '@/shared/types';
@@ -12,7 +12,7 @@ import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
 import WorkspaceTitle from '@/modules/project-workspace/WorkspaceTitle';
 
 type WorkspaceHeaderProps = {
-  taskTitle?: string;
+  taskIdentity?: ReactNode;
   activeTab: AppTab;
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   selectedProject: Project;
@@ -27,7 +27,7 @@ type WorkspaceHeaderProps = {
 
 /** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar. */
 export default function WorkspaceHeader({
-  taskTitle,
+  taskIdentity,
   activeTab,
   setActiveTab,
   selectedProject,
@@ -100,11 +100,12 @@ export default function WorkspaceHeader({
   };
 
   return (
-    <header className="pwa-header-safe flex-shrink-0 border-b border-border/60 bg-background/95 px-3 py-1.5 backdrop-blur-sm sm:px-4 sm:py-2">
-      <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-        <div className="flex min-w-0 items-center gap-2 sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]">
+    <header className={cn('pwa-header-safe flex-shrink-0 border-b border-border/60 bg-background/95 backdrop-blur-sm sm:px-4',
+      taskIdentity ? 'px-1.5 py-1' : 'px-3 py-1.5 sm:py-2')}>
+      <div className={taskIdentity ? 'scrollbar-hide flex min-w-0 items-center gap-2 overflow-x-auto whitespace-nowrap' : 'flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3'}>
+        <div className={taskIdentity ? 'flex shrink-0 items-center gap-1 sm:gap-1.5' : 'flex min-w-0 items-center gap-2 sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]'}>
           {isMobile && onMenuClick && <MobileMenuButton onMenuClick={onMenuClick} />}
-          {taskTitle && activeTab === 'chat' ? <h2 title={taskTitle} className="min-w-0 flex-1 truncate text-sm font-semibold">{taskTitle}</h2> : <WorkspaceTitle
+          {taskIdentity || <WorkspaceTitle
             activeTab={activeTab}
             selectedProject={selectedProject}
             selectedSession={selectedSession}
@@ -112,10 +113,10 @@ export default function WorkspaceHeader({
             onRenameSession={onRenameSession}
           />}
           <WorkspaceConnectionStatus />
-          {isMobile && onMenuClick && <AssistantHeaderChip className="ml-auto md:hidden" />}
+          {!taskIdentity && isMobile && onMenuClick && <AssistantHeaderChip className="ml-auto md:hidden" />}
         </div>
 
-        <div className="-mx-3 min-w-0 sm:mx-0 sm:flex-1">
+        <div className={taskIdentity ? 'min-w-20 flex-1' : '-mx-3 min-w-0 sm:mx-0 sm:flex-1'}>
           <div className="relative ml-auto w-fit max-w-full">
             {canScrollLeft && (
               <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 bg-gradient-to-r from-background via-background/90 to-transparent" />
@@ -124,11 +125,13 @@ export default function WorkspaceHeader({
               ref={scrollRef}
               onScroll={updateScrollState}
               className={cn(
-                'scrollbar-hide max-w-full scroll-smooth overflow-x-auto overscroll-x-contain px-3 [-webkit-overflow-scrolling:touch]',
+                'scrollbar-hide max-w-full scroll-smooth overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]',
+                !taskIdentity && 'px-3',
                 hasOverflow ? 'sm:px-9' : 'sm:pl-3 sm:pr-0',
               )}
             >
               <WorkspaceTabs
+                compact={Boolean(taskIdentity)}
                 activeTab={activeTab}
                 setActiveTab={setActiveTab}
                 shouldShowTasksTab={shouldShowTasksTab}
