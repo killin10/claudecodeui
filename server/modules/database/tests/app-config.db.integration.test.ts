@@ -84,6 +84,7 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     const before = snapshot();
     const names = new Set(before.map((row) => row.name));
     assert.ok(names.has('session_extensions'));
+    assert.ok(names.has('idx_session_digests_owner_activity'));
     assert.ok(names.has('session_messages'));
     assert.ok(names.has('idempotency_receipts'));
     assert.ok(names.has('idx_session_messages_session_seq'));

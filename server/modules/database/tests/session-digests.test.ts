@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 
 import { initializeDatabase, getConnection, closeConnection, sessionDigestsDb, sessionsDb, digestQueueDb } from '../index.js';
 
-test('task projection, trigram and literal short words follow transactions and ownership', async () => {
+test('live task search matches literal terms across fields and follows transactions and ownership', async () => {
   process.env.DATABASE_PATH = ':memory:';
   try {
     await initializeDatabase();
     const db = getConnection();
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'a','x'),(2,'b','x');
-      INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated) VALUES('t',1,'中文长词 周报 Pi','r','c',0,'m',1000)`);
+      INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated) VALUES('t',1,'中文长词 周报 Pi ÉCOLE','r','c',0,'m',1000)`);
     const hits = (query: string, owner = 1) =>
       sessionDigestsDb.search(owner, { query }).map((row) => row.ref_id);
-    for (const q of ['中文长词', '周报', 'Pi', '中文长词 Pi']) assert.deepEqual(hits(q), ['t']);
+    for (const q of ['中', '中文长词', '周报', 'pI', '中文长词 Pi', 'école', 'É']) assert.deepEqual(hits(q), ['t']);
     db.exec(`INSERT INTO agent_timeline_entries(owner,entry_kind,role,body,subject_task_id)
       VALUES(1,'task_event','delivery','text deliverable','t')`);
     assert.deepEqual(hits('deliverable'), ['t']);
@@ -40,7 +40,15 @@ test('task projection, trigram and literal short words follow transactions and o
     db.exec("UPDATE agent_timeline_entries SET body='later delivery' WHERE role='delivery'");
     for (const q of ['RozTaskEventCard', 'report', 'Audit trail', 'later delivery'])
       assert.deepEqual(hits(q), ['t']);
-    assert.equal(sessionDigestsDb.search(1, { query: 'RozTaskEventCard' })[0].summary, 'Business outcome');
+    const task = sessionDigestsDb.search(1, { query: 'outCOME  周 RozTask', kind: 'task' })[0];
+    assert.equal(task.summary, 'Business outcome');
+    assert.deepEqual(JSON.parse(task.artifacts_json), ['RozTaskEventCard.tsx', 'report']);
+    assert.deepEqual(hits('missing 周'), []);
+    assert.deepEqual(sessionDigestsDb.search(1, { kind: 'task', onlyOpenItems: true }), []);
+    db.prepare("UPDATE agent_tasks SET title=? WHERE id='t'").run(String.raw`Pi 25%_x\foo`);
+    assert.deepEqual(hits(String.raw`%_x\foo`), ['t']);
+    assert.deepEqual(hits('%_z'), []);
+    assert.deepEqual(hits('5__x'), []);
     db.exec("DELETE FROM agent_output_files WHERE task_id='t'");
     assert.deepEqual(hits('RozTaskEventCard'), []);
     db.exec(`DELETE FROM agent_tasks WHERE id='t'`);
@@ -64,21 +72,64 @@ test('task projection, trigram and literal short words follow transactions and o
   }
 });
 
-test('upgrade installs task digest and refreshes old search documents without running the model', async () => {
+test('upgrade removes the five-table projection without rewriting ready digests or checkpoints', async () => {
   process.env.DATABASE_PATH = ':memory:';
   try {
     await initializeDatabase();
     const db = getConnection();
-    // Recreate the pre-upgrade column set and an installed (stale) projection.
-    const triggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'digest_agent_*'").all() as { name: string }[];
-    for (const { name } of triggers) db.exec(`DROP TRIGGER "${name}"`);
+    db.exec(`CREATE TABLE IF NOT EXISTS digest_sweeps(owner INTEGER PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS digest_attempts(owner INTEGER, attempted_at INTEGER);
+      CREATE INDEX IF NOT EXISTS digest_hourly ON digest_attempts(owner, attempted_at);
+      CREATE TABLE IF NOT EXISTS activity_index(id TEXT,owner INTEGER,last_activity_at TEXT);
+      CREATE INDEX IF NOT EXISTS activity_recent ON activity_index(owner,last_activity_at DESC);
+      CREATE VIRTUAL TABLE IF NOT EXISTS activity_index_fts USING fts5(title,tokenize='trigram');`);
+    for (const [table, prefix, events] of [
+      ['activity_index', 'activity', ['insert', 'update', 'delete']],
+      ['session_digests', 'digest', ['delete']],
+      ['session_digests', 'digest_v2', ['INSERT', 'UPDATE']],
+      ...['tasks', 'runs', 'triggers', 'artifacts', 'output_files'].map(name =>
+        ['agent_' + name, 'digest_agent_' + name, ['INSERT', 'UPDATE', 'DELETE']] as const),
+      ['agent_assistants', 'digest_agent_opt', ['INSERT', 'UPDATE']],
+      ['agent_timeline_entries', 'digest_agent_delivery', ['INSERT', 'UPDATE', 'DELETE']],
+    ] as const) {
+      for (const event of events) {
+        db.exec(`CREATE TRIGGER IF NOT EXISTS ${prefix}_${event} AFTER ${event} ON ${table} BEGIN SELECT 1; END`);
+      }
+    }
+    const triggers = db.prepare(`SELECT name FROM sqlite_master WHERE type='trigger'
+      AND (name GLOB 'digest_*' OR name GLOB 'activity_*')`);
+    assert.equal(triggers.all().length, 26);
+    db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
+      INSERT INTO sessions(session_id,provider) VALUES('done','pi'),('partial','pi');
+      INSERT INTO session_digests(session_id,owner,digest_version,status,summary,last_cursor_kind,last_cursor_value,topics_json)
+        VALUES('done',1,2,'ready','Kept','byte_offset','4096','["迁移"]'),
+              ('partial',1,2,'pending','Checkpoint','message_index','22','[]');`);
+    const snapshot = db.prepare('SELECT * FROM session_digests ORDER BY session_id');
+    const before = snapshot.all();
+    await initializeDatabase();
+    await initializeDatabase();
+    assert.deepEqual(triggers.all(), []);
+    assert.deepEqual(db.prepare(`SELECT name FROM sqlite_master WHERE name GLOB 'activity_*' OR name GLOB 'digest_*'
+      OR name='session_digests'`).pluck().all(), ['session_digests']);
+    assert.deepEqual(snapshot.all(), before);
+    assert.deepEqual(sessionDigestsDb.search(1, { query: '迁 kept' }).map(row => row.ref_id), ['done']);
+  } finally {
+    closeConnection();
+    delete process.env.DATABASE_PATH;
+  }
+});
+
+test('very old digests normalize once and task search survives the digest column upgrade', async () => {
+  process.env.DATABASE_PATH = ':memory:';
+  try {
+    await initializeDatabase();
+    const db = getConnection();
+    // Pre-format-version installs used a write counter and marked partial slices ready.
     db.exec(`ALTER TABLE agent_tasks DROP COLUMN digest;
-      CREATE TRIGGER digest_agent_tasks_INSERT AFTER INSERT ON agent_tasks BEGIN SELECT 1; END;
       INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
       INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,summary)
         VALUES('t',1,'task','r','c',0,'m',1,'Full legacy summary');
       INSERT INTO agent_output_files(task_id,path,change) VALUES('t','/fixture/BeforeUpgrade.ts','created');
-      DROP TRIGGER digest_v2_INSERT;
       CREATE TRIGGER digest_INSERT AFTER INSERT ON session_digests BEGIN SELECT 1; END;
       INSERT INTO sessions(session_id,provider,updated_at) VALUES
         ('recent','pi',datetime('now','-1 hour')),('old','pi',datetime('now','-30 days')),('partial','pi',datetime('now','-1 hour'));
@@ -96,7 +147,7 @@ test('upgrade installs task digest and refreshes old search documents without ru
     await initializeDatabase();
     assert.deepEqual(digestQueueDb.candidates(1, 7, 30).map(c => c.id), ['partial']);
     assert.equal(sessionDigestsDb.search(1, { query: 'BeforeUpgrade' })[0].summary, 'Business result');
-    assert.equal(digestQueueDb.hourly(1), 0);
+    assert.equal(db.prepare("SELECT last_cursor_value FROM session_digests WHERE session_id='partial'").pluck().get(), '9');
   } finally {
     closeConnection();
     delete process.env.DATABASE_PATH;

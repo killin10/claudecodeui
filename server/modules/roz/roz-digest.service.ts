@@ -14,6 +14,32 @@ const MAX_SLICES_PER_CHAT = 5;
 type Candidate = ReturnType<typeof digestQueueDb.candidates>[number];
 // Rotate through otherwise-eligible rows; hot/running/deferred rows cannot starve the rest.
 const lastVisited = new Map<number, string>();
+const callsByOwner = new Map<number, number[]>();
+const lastSweep = new Map<number, { lastRunAt: string; lastError: string | null }>();
+
+function hourlyWindow(owner: number, now = Date.now()) {
+  const cutoff = now - 3_600_000;
+  // After restart we have only the most recent update per digest, not the exact call history.
+  const previous = callsByOwner.get(owner) ?? digestQueueDb.recentUpdatedTimestamps(owner, new Date(cutoff).toISOString());
+  const recent = previous.filter(at => at > cutoff);
+  callsByOwner.set(owner, recent);
+  return recent;
+}
+
+function reserveModelCall(owner: number, limit: number) {
+  const now = Date.now();
+  const window = hourlyWindow(owner, now);
+  if (window.length >= limit) return false;
+  window.push(now);
+  return true;
+}
+
+/** Roz worker tests use this to simulate a process restart without replacing the database. */
+export function resetDigestRuntimeState() {
+  callsByOwner.clear();
+  lastSweep.clear();
+  lastVisited.clear();
+}
 
 function parseSummary(text: string): Summary {
   const fenced = /(?:^|\n)```(?:json)?[ \t]*\n([\s\S]*?)\n```(?:$|\n)/i.exec(text.trim());
@@ -103,7 +129,7 @@ async function processSlice(
   signal?: AbortSignal,
 ) {
   const idle = async () => valid() && !(await io.running(owner, c.id)) && valid();
-  if (!(await idle()) || digestQueueDb.hourly(owner) >= settings.maxPerHour) return;
+  if (!(await idle()) || hourlyWindow(owner).length >= settings.maxPerHour) return;
   const page = await io.read(owner, {
     sessionId: c.id,
     direction: 'forward',
@@ -132,7 +158,7 @@ async function processSlice(
   if (trivial || increment.empty) {
     out = { ...old, summary: old.summary || increment.excerpt || 'Empty conversation.' };
   } else {
-    if (!digestQueueDb.reserve(owner, settings.maxPerHour)) return;
+    if (!reserveModelCall(owner, settings.maxPerHour)) return;
     out = parseSummary(redactSessionText(await io.draft(settings, increment.prompt, signal)));
     model = settings.model;
   }
@@ -186,12 +212,12 @@ export async function sweepDigests(
     lastVisited.get(owner),
     batch,
   )) {
-    if (!active() || signal?.aborted || digestQueueDb.hourly(owner) >= config.maxPerHour) break;
+    if (!active() || signal?.aborted || hourlyWindow(owner).length >= config.maxPerHour) break;
     lastVisited.set(owner, c.id);
     visited++;
     lastError = (await processChat(owner, c, io, active, signal)) ?? lastError;
   }
-  if (active() && !signal?.aborted) digestQueueDb.recordSweep(owner, lastError);
+  if (active() && !signal?.aborted) lastSweep.set(owner, { lastRunAt: new Date().toISOString(), lastError });
   return visited;
 }
 
@@ -206,9 +232,9 @@ export const rozDigestService = {
     return {
       enabled: config.enabled,
       ...digestQueueDb.counts(owner, config.backfillDays),
-      hourlyUsed: digestQueueDb.hourly(owner),
+      hourlyUsed: hourlyWindow(owner).length,
       maxPerHour: config.maxPerHour,
-      ...(digestQueueDb.lastSweep(owner) ?? { lastRunAt: null, lastError: null }),
+      ...(lastSweep.get(owner) ?? { lastRunAt: null, lastError: null }),
     };
   },
   list(owner: number, input: Record<string, unknown>) {
