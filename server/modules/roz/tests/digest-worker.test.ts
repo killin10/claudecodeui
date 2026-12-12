@@ -15,7 +15,7 @@ test('worker advances only consumed messages, rolls up open items and charges ac
     await initializeDatabase();
     const db = getConnection();
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
-      INSERT INTO sessions(session_id,provider,updated_at) VALUES('chat','pi',datetime('now','-1 hour'))`);
+      INSERT INTO sessions(session_id,provider_session_id,provider,updated_at) VALUES('chat','native-chat','pi',datetime('now','-1 hour'))`);
     db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,?,?)').run(
       'a',
       JSON.stringify({ digest: { ...DEFAULT_ROZ_DIGEST, enabled: true, model: 'test', maxPerHour: 2 } }),
@@ -75,7 +75,7 @@ test('worker advances only consumed messages, rolls up open items and charges ac
       digest_version: 2,
     });
     assert.equal(rozDigestService.status(1).hourlyUsed, 2);
-    db.exec("INSERT INTO sessions(session_id,provider,updated_at) VALUES('another','pi',datetime('now','-1 hour'))");
+    db.exec("INSERT INTO sessions(session_id,provider_session_id,provider,updated_at) VALUES('another','native-another','pi',datetime('now','-1 hour'))");
     await sweepDigests(1, 7, io);
     assert.equal(modelCalls, 2);
     db.exec("DELETE FROM sessions WHERE session_id='chat'");
@@ -94,7 +94,7 @@ test('roll-up checkpoints stay private across the five-slice cap, hourly limit a
     await initializeDatabase();
     const db = getConnection();
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
-      INSERT INTO sessions(session_id,provider,updated_at) VALUES('long','pi',datetime('now','-1 hour'));
+      INSERT INTO sessions(session_id,provider_session_id,provider,updated_at) VALUES('long','native-long','pi',datetime('now','-1 hour'));
       INSERT INTO session_digests(session_id,owner,source_updated_at,status,digest_version,last_cursor_value,summary)
         SELECT session_id,1,updated_at,'ready',1,'24','legacy noise' FROM sessions;`);
     db.exec("UPDATE session_digests SET updated_at='2000-01-01T00:00:00.000Z'");
@@ -119,6 +119,11 @@ test('roll-up checkpoints stay private across the five-slice cap, hourly limit a
         assert.ok(prompt.length <= 16000);
         assert.ok(!prompt.includes('legacy noise'));
         const slice = cursors.at(-1)! / 3 + 1;
+        const status = rozDigestService.status(1);
+        assert.equal(status.running, true);
+        assert.equal(status.activeJob?.sessionId, 'long');
+        assert.equal(status.activeJob?.cursor, cursors.at(-1));
+        assert.equal(status.activeJob?.total, 24);
         if (slice > 1) assert.ok(prompt.includes('slice ' + (slice - 1)));
         calls++;
         if (abort) controller.abort();
@@ -128,6 +133,9 @@ test('roll-up checkpoints stay private across the five-slice cap, hourly limit a
     const state = () => db.prepare('SELECT status,source_msg_count FROM session_digests').get();
     const sweep = () => sweepDigests(1, 7, io, () => true, 3, controller.signal);
     await sweep();
+    assert.equal(rozDigestService.status(1).recentEvents[0].outcome, 'partial');
+    assert.equal(rozDigestService.status(1).activeJob, null);
+    assert.equal(rozDigestService.status(1).running, false);
     assert.deepEqual(cursors, [0, 3, 6, 9, 12]);
     assert.deepEqual(state(), { status: 'pending', source_msg_count: 15 });
     assert.deepEqual(rozDigestService.list(1, {}).items, []);
@@ -165,7 +173,7 @@ test('digest limits reject one-over outputs with a specific retryable error, and
     await initializeDatabase();
     const db = getConnection();
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
-      INSERT INTO sessions(session_id,provider,updated_at) VALUES('limits','pi',datetime('now','-1 hour'))`);
+      INSERT INTO sessions(session_id,provider_session_id,provider,updated_at) VALUES('limits','native-limits','pi',datetime('now','-1 hour'))`);
     db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,?,?)').run(
       'a', JSON.stringify({ digest: { ...DEFAULT_ROZ_DIGEST, enabled: true, model: 'test', maxPerHour: 20 } }),
     );

@@ -1,64 +1,92 @@
 import { digestQueueDb } from '@/modules/database/index.js';
 
-import { sweepDigests } from './roz-digest.service.js';
+import { setDigestDeadline, rozDigestService, sweepDigests } from './roz-digest.service.js';
+import { RozError } from './roz-i18n.js';
+import { rozService } from './roz.service.js';
 
+const PERIOD = 15 * 60_000;
 const waiting = new Map<number, { days?: number; retryFailed?: boolean }>();
+const targets = new Map<number, Set<string>>();
+const continuations = new Map<number, ReturnType<typeof setTimeout>>();
 let timer: ReturnType<typeof setInterval> | undefined;
 let work: Promise<void> | undefined;
 let periodic = false;
 let controller: AbortController | undefined;
 let lastOwner = 0;
 
+function cancelContinuation(owner: number) {
+  clearTimeout(continuations.get(owner));
+  continuations.delete(owner);
+  setDigestDeadline(null, owner);
+}
+
+async function scan(owner: number, batch: number, days?: number, target?: string) {
+  cancelContinuation(owner);
+  const signal = controller?.signal;
+  const processed = await sweepDigests(owner, days, undefined, () => !!timer && !signal?.aborted, batch, signal, target);
+  if (timer && !signal?.aborted && processed && rozDigestService.canContinue(owner, days)) {
+    setDigestDeadline(Date.now() + 30_000, owner);
+    continuations.set(owner, setTimeout(() => {
+      cancelContinuation(owner);
+      rozDigestWorker.backfill(owner, days);
+    }, 30_000).unref());
+  }
+  return processed;
+}
+
 async function drain() {
-  while (timer && (periodic || waiting.size)) {
-    if (periodic) {
+  while (timer && (targets.size || periodic || waiting.size)) {
+    if (targets.size) {
+      const [owner, ids] = targets.entries().next().value!;
+      const id = ids.values().next().value!;
+      ids.delete(id);
+      if (!ids.size) targets.delete(owner);
+      await scan(owner, 1, undefined, id);
+    } else if (periodic) {
       periodic = false;
       let remaining = 3;
-      const owners = digestQueueDb
-        .owners()
-        .sort((a, b) => Number(b.owner > lastOwner) - Number(a.owner > lastOwner) || a.owner - b.owner);
-      for (const { owner } of owners) {
+      const owners = digestQueueDb.owners().sort((a,b) => Number(b.owner>lastOwner)-Number(a.owner>lastOwner) || a.owner-b.owner);
+      for (const {owner} of owners) {
         if (!timer || remaining <= 0) break;
         lastOwner = owner;
-        remaining -= await sweepDigests(
-          owner,
-          undefined,
-          undefined,
-          () => Boolean(timer),
-          remaining,
-          controller?.signal,
-        );
+        remaining -= await scan(owner, remaining);
       }
     } else {
       const [owner, requested] = waiting.entries().next().value!;
       waiting.delete(owner);
       if (requested.retryFailed) digestQueueDb.retry(owner);
-      await sweepDigests(owner, requested.days, undefined, () => Boolean(timer), 3, controller?.signal);
+      await scan(owner, 3, requested.days);
     }
   }
 }
 
 function wake() {
-  if (!work)
-    work = Promise.resolve()
-      .then(drain)
-      .catch((error) => console.warn('[Digest] Sweep failed:', error))
-      .finally(() => {
-        work = undefined;
-        if (timer && (periodic || waiting.size)) wake();
-      });
+  if (!work) work = Promise.resolve().then(drain).catch(() => console.warn('[Digest] outcome=sweep_failed'))
+    .finally(() => {
+      work = undefined;
+      if (timer && (targets.size || periodic || waiting.size)) wake();
+    });
 }
 
-/** Owned by rozWorker's startup/shutdown; backfills coalesce without a concurrent model turn. */
+/** Owned by rozWorker; immediate requests and continuations share the serial model-call lane. */
 export const rozDigestWorker = {
   start() {
     if (timer) return;
     controller = new AbortController();
+    setDigestDeadline(Date.now() + PERIOD);
     timer = setInterval(() => {
+      setDigestDeadline(Date.now() + PERIOD);
       periodic = true;
       wake();
-    }, 15 * 60_000);
-    timer.unref();
+    }, PERIOD).unref();
+  },
+  rerun(owner: number, id: string) {
+    if (!timer) throw new RozError('toolsOffline',503);
+    if (!rozService.settings(owner).digest?.enabled) throw new RozError('actionUnavailable',400);
+    rozDigestService.control(owner,id,'rerun');
+    if (!targets.has(owner)) targets.set(owner,new Set());
+    targets.get(owner)!.add(id);
+    wake();
   },
   backfill(owner: number, days?: number, retryFailed = false) {
     if (!timer) throw new Error('Digest worker is offline.');
@@ -70,10 +98,10 @@ export const rozDigestWorker = {
     controller?.abort();
     clearInterval(timer);
     timer = undefined;
-    waiting.clear();
+    setDigestDeadline(null);
+    for (const owner of continuations.keys()) cancelContinuation(owner);
+    waiting.clear(); targets.clear();
     periodic = false;
   },
-  async drain() {
-    await work;
-  },
+  async drain() { await work; },
 };

@@ -20,6 +20,18 @@ export type RozTriggerSummary = {
 export type RozDigestSettings = Pick<RozExecution, 'provider'|'model'|'effort'> & {
   enabled: boolean; idleMinutes: number; backfillDays: number; maxPerHour: number; includeTaskSessions: boolean;
 };
+/** Live owner-scoped progress shared by the digest worker, API and settings view. */
+export type RozDigestJob = {sessionId:string;title:string;provider:string;cursor:number;total:number;slice:number;maxSlices:number;startedAt:string};
+/** Bounded in-memory history; no transcript or prompt is included. */
+export type RozDigestEvent = Pick<RozDigestJob,'sessionId'|'title'|'provider'|'cursor'|'total'> & {
+  at:string; outcome:'ready'|'partial'|'skipped'|'failed'|'rate_limited'; mode:'model'|'rule'|null;
+  model:string|null; durationMs:number; reason:string|null;
+};
+/** Settings detail projection for a visible ordinary session, including not-yet-indexed sessions. */
+export type RozDigestItem = {sessionId:string;title:string;provider:string;projectPath:string|null;status:string;excluded:boolean;
+  summary:string;topics:string[];decisions:string[];artifacts:string[];openItems:string[];modelUsed:string|null;sourceMsgCount:number;
+  retryCount:number;nextRetryAt:string|null;lastError:string|null;lastActivityAt:string;updatedAt:string|null;link:string};
+
 export const DEFAULT_ROZ_DIGEST: RozDigestSettings = {
   enabled: false, provider: 'pi', model: '', effort: 'low', idleMinutes: 30, backfillDays: 7,
   maxPerHour: 20, includeTaskSessions: true,

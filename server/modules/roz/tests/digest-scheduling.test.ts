@@ -63,6 +63,8 @@ test('candidate admission, zero-token rules, bounded retries and manual retry re
       source.run(id, 1);
     source.run('foreign', 2);
     source.run('unassigned', null);
+    db.exec("UPDATE sessions SET provider_session_id=session_id");
+    source.run('shell', 1);
     db.exec(`UPDATE sessions SET isArchived=1 WHERE session_id='archived';
       UPDATE sessions SET updated_at=CURRENT_TIMESTAMP WHERE session_id='hot';
       UPDATE sessions SET updated_at=datetime('now','-8 days') WHERE session_id='old';
@@ -77,6 +79,10 @@ test('candidate admission, zero-token rules, bounded retries and manual retry re
     );
     const initial = rozDigestService.status(1);
     assert.equal(initial.lastRunAt, null);
+    assert.equal(initial.coolingCount, 1);
+    assert.equal(initial.excludedCount, 1);
+    assert.equal(initial.pendingCount, 3);
+    assert.ok(!rozDigestService.list(1, {}).pendingHotSessions.some(s => s.sessionId==='shell'));
     assert.equal(initial.lastError, null);
     assert.equal(initial.hourlyUsed, 1); // The excluded row also has a recent updated_at.
     let calls = 0;
@@ -114,6 +120,7 @@ test('candidate admission, zero-token rules, bounded retries and manual retry re
       await sweepDigests(1, 7, io);
       assert.equal(calls, i + 1);
       const status = rozDigestService.status(1);
+      assert.equal(status.retryingCount,1);
       assert.match(status.lastError!, /valid JSON/);
       assert.ok(status.lastRunAt);
       assert.equal(status.hourlyUsed, initial.hourlyUsed + calls);

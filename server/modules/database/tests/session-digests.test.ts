@@ -42,7 +42,9 @@ test('live task search matches literal terms across fields and follows transacti
       assert.deepEqual(hits(q), ['t']);
     const task = sessionDigestsDb.search(1, { query: 'outCOME  周 RozTask', kind: 'task' })[0];
     assert.equal(task.summary, 'Business outcome');
-    assert.deepEqual(JSON.parse(task.artifacts_json), ['RozTaskEventCard.tsx', 'report']);
+    assert.deepEqual(JSON.parse(task.artifacts_json), ['report', 'RozTaskEventCard.tsx']);
+    for (let n = 0; n < 15; n++) db.prepare("INSERT INTO roz_output_files(task_id,path,change) VALUES('t',?,'created')").run('/tmp/0-' + n + '.log');
+    assert.deepEqual(JSON.parse(sessionDigestsDb.search(1, {kind:'task'})[0].artifacts_json).slice(0,2), ['report','RozTaskEventCard.tsx']);
     assert.deepEqual(hits('missing 周'), []);
     assert.deepEqual(sessionDigestsDb.search(1, { kind: 'task', onlyOpenItems: true }), []);
     db.prepare("UPDATE roz_tasks SET title=? WHERE id='t'").run(String.raw`Pi 25%_x\foo`);
@@ -135,6 +137,7 @@ test('very old digests normalize once and task search survives the digest column
         ('recent','pi',datetime('now','-1 hour')),('old','pi',datetime('now','-30 days')),('partial','pi',datetime('now','-1 hour'));
       INSERT INTO session_digests(session_id,owner,status,source_updated_at,digest_version,last_cursor_value,summary)
         SELECT session_id,1,'ready',CASE WHEN session_id<>'partial' THEN updated_at END,7,'9','old format' FROM sessions;`);
+    db.exec('UPDATE sessions SET provider_session_id=session_id');
     await initializeDatabase();
     const task = sessionDigestsDb.search(1, { query: 'BeforeUpgrade' });
     assert.equal(task[0].summary, 'Full legacy summary');

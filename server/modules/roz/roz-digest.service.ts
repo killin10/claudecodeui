@@ -3,8 +3,9 @@ import { generateDigestDraft } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { redactSessionText } from '@/shared/index.js';
 
-import type { RozDigestSettings } from '../../../shared/roz.js';
+import type { RozDigestItem, RozDigestEvent, RozDigestJob, RozDigestSettings } from '../../../shared/roz.js';
 
+import { RozError } from './roz-i18n.js';
 import { rozSessionReader } from './roz-session-reader.service.js';
 import { rozService } from './roz.service.js';
 
@@ -16,6 +17,19 @@ type Candidate = ReturnType<typeof digestQueueDb.candidates>[number];
 const lastVisited = new Map<number, string>();
 const callsByOwner = new Map<number, number[]>();
 const lastSweep = new Map<number, { lastRunAt: string; lastError: string | null }>();
+
+const running = new Set<number>();
+const jobs = new Map<number, RozDigestJob>();
+const events = new Map<number, RozDigestEvent[]>();
+const continuations = new Map<number, number>();
+let periodicAt: number | null = null;
+
+/** Worker publishes the deadline when it arms (or cancels) a timer. */
+export function setDigestDeadline(at: number | null, owner?: number) {
+  if (owner === undefined) periodicAt = at;
+  else if (at === null) continuations.delete(owner);
+  else continuations.set(owner, at);
+}
 
 function hourlyWindow(owner: number, now = Date.now()) {
   const cutoff = now - 3_600_000;
@@ -36,6 +50,7 @@ function reserveModelCall(owner: number, limit: number) {
 
 /** Roz worker tests use this to simulate a process restart without replacing the database. */
 export function resetDigestRuntimeState() {
+  running.clear(); jobs.clear(); events.clear(); continuations.clear(); periodicAt = null;
   callsByOwner.clear();
   lastSweep.clear();
   lastVisited.clear();
@@ -120,16 +135,23 @@ function buildIncrement(page: Awaited<ReturnType<typeof deps.read>>, start: numb
   };
 }
 
+type Result = Pick<RozDigestEvent,'outcome'|'reason'|'mode'|'model'>;
+
 async function processSlice(
   owner: number,
   c: Candidate,
   io: typeof deps,
   settings: RozDigestSettings,
   valid: () => boolean,
+  job: RozDigestJob,
+  result: Result,
   signal?: AbortSignal,
 ) {
   const idle = async () => valid() && !(await io.running(owner, c.id)) && valid();
-  if (!(await idle()) || hourlyWindow(owner).length >= settings.maxPerHour) return;
+  if (hourlyWindow(owner).length >= settings.maxPerHour) {
+    result.outcome = 'rate_limited'; result.reason = 'hourly_quota'; return;
+  }
+  if (!(await idle())) return;
   const page = await io.read(owner, {
     sessionId: c.id,
     direction: 'forward',
@@ -138,6 +160,7 @@ async function processSlice(
     includeTools: true,
     maxCharsPerMessage: 4000,
   });
+  job.total = page.total;
   if (page.total < c.cursor) throw new Error('History shortened before the saved cursor.');
   const old = previous(c);
   const increment = buildIncrement(page, c.cursor, old);
@@ -158,11 +181,22 @@ async function processSlice(
   if (trivial || increment.empty) {
     out = { ...old, summary: old.summary || increment.excerpt || 'Empty conversation.' };
   } else {
-    if (!reserveModelCall(owner, settings.maxPerHour)) return;
+    if (!reserveModelCall(owner, settings.maxPerHour)) {
+      result.outcome = 'rate_limited'; result.reason = 'hourly_quota'; return;
+    }
+    result.mode = 'model'; result.model = redactSessionText(settings.model);
     out = parseSummary(redactSessionText(await io.draft(settings, increment.prompt, signal)));
     model = settings.model;
   }
-  if (await idle()) return digestQueueDb.save(owner, c, out, increment, model);
+  if (await idle()) {
+    result.mode = trivial || increment.empty ? 'rule' : 'model';
+    result.model = result.mode === 'rule' ? null : redactSessionText(model);
+    const next = digestQueueDb.save(owner, c, out, increment, model);
+    job.cursor = increment.cursor;
+    result.outcome = increment.complete ? 'ready' : 'partial';
+    result.reason = null;
+    return next;
+  }
 }
 
 async function processChat(
@@ -173,23 +207,38 @@ async function processChat(
   signal?: AbortSignal,
 ) {
   const settings = rozService.settings(owner).digest!;
+  const start = Date.now();
+  const job: RozDigestJob = {sessionId:redactSessionText(initial.id), title:redactSessionText(initial.title),
+    provider:redactSessionText(initial.provider),cursor:initial.cursor,total:initial.cursor,slice:1,
+    maxSlices:MAX_SLICES_PER_CHAT,startedAt:new Date(start).toISOString()};
+  jobs.set(owner, job);
+  const result: Result = {mode:null,model:null,outcome:'skipped',reason:'not_idle_or_changed'};
   let checkpoint = initial;
   const valid = () => active() && !signal?.aborted && settings.enabled &&
     JSON.stringify(rozService.settings(owner).digest) === JSON.stringify(settings) &&
     digestQueueDb.current(owner, checkpoint);
   try {
     for (let slice = 0; slice < MAX_SLICES_PER_CHAT; slice++) {
-      const next = await processSlice(owner, checkpoint, io, settings, valid, signal);
+      job.slice = slice + 1;
+      const next = await processSlice(owner, checkpoint, io, settings, valid, job, result, signal);
       if (!next) break;
       checkpoint = next;
     }
   } catch (error) {
-    if (!valid()) return null;
-    const message = redactSessionText(error instanceof Error ? error.message : 'Digest generation failed.').slice(0, 300);
-    digestQueueDb.fail(owner, checkpoint, message);
-    return message;
+    if (valid()) {
+      const message = redactSessionText(error instanceof Error ? error.message : 'Digest generation failed.').slice(0,300);
+      digestQueueDb.fail(owner, checkpoint, message);
+      result.outcome = 'failed'; result.reason = message;
+    }
+  } finally {
+    const {sessionId,title,provider,cursor,total} = job;
+    const durationMs = Date.now() - start;
+    const event = {at:new Date().toISOString(),sessionId,title,provider,cursor,total,durationMs,...result};
+    events.set(owner,[event,...(events.get(owner) ?? [])].slice(0,20));
+    console.info(`[Digest] owner=${owner} session=${encodeURIComponent(sessionId)} provider=${encodeURIComponent(provider)} outcome=${result.outcome} mode=${result.mode} cursor=${cursor}/${total} durationMs=${durationMs}`);
+    jobs.delete(owner);
   }
-  return null;
+  return result;
 }
 
 /** Serial worker entry point. Injected I/O lets tests exercise the real watermark and projection without a model account. */
@@ -200,25 +249,33 @@ export async function sweepDigests(
   active = () => true,
   batch = 3,
   signal?: AbortSignal,
+  target?: string,
 ) {
   const config = rozService.settings(owner).digest!;
-  if (!config.enabled || !active()) return 0;
+  if (!config.enabled || !active() || running.has(owner)) return 0;
+  const start = Date.now();
   let lastError: string | null = null;
-  let visited = 0;
-  for (const c of digestQueueDb.candidates(
-    owner,
-    days ?? config.backfillDays,
-    config.idleMinutes,
-    lastVisited.get(owner),
-    batch,
-  )) {
-    if (!active() || signal?.aborted || hourlyWindow(owner).length >= config.maxPerHour) break;
-    lastVisited.set(owner, c.id);
-    visited++;
-    lastError = (await processChat(owner, c, io, active, signal)) ?? lastError;
+  let processed = 0, visited = 0;
+  running.add(owner);
+  try {
+    for (const c of digestQueueDb.candidates(owner, days ?? config.backfillDays, config.idleMinutes, lastVisited.get(owner), batch, target)) {
+      if (!active() || signal?.aborted) break;
+      lastVisited.set(owner, c.id);
+      visited++;
+      const result = await processChat(owner, c, io, active, signal);
+      if (result.outcome==='failed') lastError = result.reason;
+      if (result.outcome==='rate_limited') break;
+      if (result.outcome!=='skipped') processed++;
+    }
+    return processed;
+  } catch (error) {
+    lastError = redactSessionText(error instanceof Error ? error.message : 'Digest sweep failed.').slice(0,300);
+    throw error;
+  } finally {
+    running.delete(owner);
+    if (active() && !signal?.aborted) lastSweep.set(owner,{lastRunAt:new Date().toISOString(),lastError});
+    console.info(`[Digest] owner=${owner} outcome=sweep visited=${visited} processed=${processed} durationMs=${Date.now()-start}`);
   }
-  if (active() && !signal?.aborted) lastSweep.set(owner, { lastRunAt: new Date().toISOString(), lastError });
-  return visited;
 }
 
 function labels(json: string): string[] {
@@ -231,11 +288,35 @@ export const rozDigestService = {
     const config = rozService.settings(owner).digest!;
     return {
       enabled: config.enabled,
-      ...digestQueueDb.counts(owner, config.backfillDays),
+      ...digestQueueDb.counts(owner, config.backfillDays, config.idleMinutes),
+      running:running.has(owner), activeJob:jobs.get(owner) ?? null, recentEvents:events.get(owner) ?? [],
+      nextRunAt:config.enabled && periodicAt!==null ? new Date(Math.min(periodicAt,continuations.get(owner) ?? Infinity)).toISOString() : null,
       hourlyUsed: hourlyWindow(owner).length,
       maxPerHour: config.maxPerHour,
       ...(lastSweep.get(owner) ?? { lastRunAt: null, lastError: null }),
     };
+  },
+  canContinue(owner: number, days?: number) {
+    const config = rozService.settings(owner).digest!;
+    return config.enabled && hourlyWindow(owner).length < config.maxPerHour &&
+      digestQueueDb.candidates(owner, days ?? config.backfillDays, config.idleMinutes, '', 1).length > 0;
+  },
+  items(owner: number, filter: string, limit: number): RozDigestItem[] {
+    return digestQueueDb.items(owner,rozService.settings(owner).digest!.backfillDays,filter,limit).map(r => ({
+      sessionId:r.id,title:redactSessionText(r.title),provider:redactSessionText(r.provider),projectPath:r.project && redactSessionText(r.project),
+      status:r.state,excluded:r.state==='excluded',summary:redactSessionText(r.summary ?? ''),topics:labels(r.topics || '[]'),
+      decisions:labels(r.decisions || '[]'),artifacts:labels(r.artifacts || '[]'),openItems:labels(r.openItems || '[]'),
+      modelUsed:r.modelUsed && redactSessionText(r.modelUsed),sourceMsgCount:r.sourceMsgCount,retryCount:r.retry,
+      nextRetryAt:r.nextRetryAt,lastError:r.lastError && redactSessionText(r.lastError),lastActivityAt:new Date(r.time).toISOString(),
+      updatedAt:r.updatedAt,link:'/session/'+encodeURIComponent(r.id),
+    }));
+  },
+  control(owner: number, id: string, action: 'rerun'|boolean) {
+    if (action!==true && jobs.get(owner)?.sessionId===redactSessionText(id)) throw new RozError('waitStop',409);
+    hourlyWindow(owner); // Seed before the first manual write, which is not a model call.
+    const outcome = digestQueueDb.control(owner,id,action);
+    if (outcome==='missing') throw new RozError('denied',404);
+    if (outcome==='excluded') throw new RozError('digestRestoreFirst',400);
   },
   list(owner: number, input: Record<string, unknown>) {
     const config = rozService.settings(owner).digest!;

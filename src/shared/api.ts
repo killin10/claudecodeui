@@ -729,6 +729,9 @@ export const api = {
       payload: { source: string; target: string; renames: Record<string, string> },
       options: ApiRequestOptions = {},
     ) => post('/api/roz/workspace/move', payload, options),
+    digestItems: (status: string) => get(`/api/roz/digests/items${query({status})}`),
+    digestRerun: (id: string) => post(`/api/roz/digests/sessions/${encodeURIComponent(id)}/rerun`,{}),
+    digestExclude: (id: string, excluded: boolean) => patch(`/api/roz/digests/sessions/${encodeURIComponent(id)}`,{excluded}),
     digestStatus: (options: ApiRequestOptions = {}) => get('/api/roz/digests/status',options),
     digestBackfill: (retryFailed: boolean) => post('/api/roz/digests/backfill',{retryFailed}),
     settings: (options: ApiRequestOptions = {}) =>

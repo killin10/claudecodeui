@@ -37,7 +37,7 @@ const rozApi = vi.hoisted(() => ({
   moveWorkspace: vi.fn(),
   settings: vi.fn(),
   digestStatus: vi.fn(),
-  digestBackfill: vi.fn(),
+  digestBackfill: vi.fn(), digestItems: vi.fn(), digestExclude: vi.fn(), digestRerun: vi.fn(),
   saveSettings: vi.fn(),
   tasks: vi.fn(),
   taskCommand: vi.fn(),
@@ -1265,7 +1265,7 @@ describe('roz UI', () => {
     expect(view.getAllByRole('button', { name: 'executionTab' })[0].querySelector('[role="img"]')).not.toBeNull();
     expect(view.getAllByRole('button', { name: 'identityTab' })[0].querySelector('[role="img"]')).not.toBeNull();
     await view.findByText('0 / 20');
-    expect(view.getAllByRole('term')).toHaveLength(4);
+    for (const key of ['digestCooling','digestRetrying','digestExcluded']) expect(view.getByText(key)).toBeTruthy();
     const advanced = view.getByRole('button', { name: 'digestAdvanced' });
     expect(advanced.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(advanced);
@@ -1307,6 +1307,58 @@ describe('roz UI', () => {
       digest: expect.objectContaining({ enabled: false, provider: 'pi', model: 'fixture/light', effort: 'medium' }),
     }));
     expect((view.getByRole('button', { name: 'digestScan' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('polls running summaries every three seconds, then returns to fifteen seconds', async () => {
+    rozApi.settings.mockResolvedValue(Response.json({provider:'pi',model:'fixture',digest:{enabled:true}}));
+    rozApi.workspace.mockResolvedValue(Response.json({directory:'',target:'',error:''}));
+    rozApi.models.mockImplementation(async () => Response.json({DEFAULT:'fixture',OPTIONS:[{value:'fixture'}]}));
+    let running=true;
+    rozApi.digestStatus.mockClear().mockImplementation(async () => Response.json({running,
+      activeJob:running ? {title:'Active fixture',provider:'pi',cursor:12,total:24,slice:2,maxSlices:5} : null}));
+    vi.useFakeTimers();
+    try {
+      const view=renderSettings('?section=digest');
+      await act(async () => {await vi.advanceTimersByTimeAsync(0);});
+      expect(view.getByText(/Active fixture/)).toBeTruthy();
+      running=false;
+      await act(async () => {await vi.advanceTimersByTimeAsync(2999);});
+      expect(rozApi.digestStatus).toHaveBeenCalledTimes(1);
+      await act(async () => {await vi.advanceTimersByTimeAsync(1);});
+      expect(view.getByText('digestIdle')).toBeTruthy();
+      await act(async () => {await vi.advanceTimersByTimeAsync(14999);});
+      expect(rozApi.digestStatus).toHaveBeenCalledTimes(2);
+      await act(async () => {await vi.advanceTimersByTimeAsync(1);});
+      expect(rozApi.digestStatus).toHaveBeenCalledTimes(3);
+      view.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('refreshes expanded summary rows, controls and recent events', async () => {
+    const initial = { provider:'pi',model:'fixture',effort:'low',permissionMode:'default',digest:{enabled:true} };
+    rozApi.settings.mockResolvedValue(Response.json(initial));
+    rozApi.workspace.mockResolvedValue(Response.json({directory:'',target:'',error:''}));
+    rozApi.models.mockImplementation(async () => Response.json({DEFAULT:'fixture',OPTIONS:[{value:'fixture'}]}));
+    const row={sessionId:'s',title:'Weekly',provider:'pi',status:'ready',summary:'Outcome',topics:['Topic'],
+      decisions:[],artifacts:[],openItems:[],link:'/session/s',excluded:false};
+    rozApi.digestItems.mockImplementation(async () => Response.json({items:[row]}));
+    rozApi.digestExclude.mockImplementation(async (_id,value) => {row.excluded=value;return Response.json({excluded:value});});
+    rozApi.digestRerun.mockImplementation(async () => Response.json({accepted:true}));
+    const view=renderSettings('?section=digest');
+    fireEvent.click(await view.findByRole('button',{name:'digestDetails'}));
+    fireEvent.click(await view.findByText('Weekly'));
+    expect(view.getByText('Topic')).toBeTruthy();
+    expect(view.getByRole('link',{name:'openSession'}).getAttribute('href')).toBe('/session/s');
+    fireEvent.click(view.getByRole('button',{name:'digestIgnore'}));
+    fireEvent.click(await view.findByRole('button',{name:'digestRestore'}));
+    await view.findByText('digestRestored');
+    await waitFor(()=>expect((view.getByRole('button',{name:'digestRerun'}) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(view.getByRole('button',{name:'digestRerun'}));
+    await view.findByText('digestQueued');
+    fireEvent.change(view.getByRole('combobox',{name:'digestDetails'}),{target:{value:'failed'}});
+    await waitFor(()=>expect(rozApi.digestItems).toHaveBeenCalledWith('failed'));
+    fireEvent.change(view.getByRole('combobox',{name:'digestDetails'}),{target:{value:'events'}});
+    await view.findByText('digestEmpty');
   });
 
   it('does not scan an unsaved digest configuration and retries against the saved settings', async () => {

@@ -1,16 +1,21 @@
 import { getConnection } from '../connection.js';
 
-import { ownerVisibilityFilter } from './session-visibility.js';
-
 const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const eligible = `s.isArchived=0 AND NOT EXISTS(SELECT 1 FROM roz_sessions a WHERE a.session_id=s.session_id)
-  AND COALESCE(d.excluded,0)=0 AND (d.owner IS NULL OR d.owner=@owner)
+  AND (NULLIF(s.provider_session_id,'') IS NOT NULL OR NULLIF(s.jsonl_path,'') IS NOT NULL
+    OR EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.session_id)
+    OR EXISTS(SELECT 1 FROM superseded_provider_sessions h WHERE h.session_id=s.session_id))
+  AND (d.owner IS NULL OR d.owner=@owner)
   AND (s.user_id=@owner OR (s.user_id IS NULL AND s.provider<>'antigravity'
     AND @owner=(SELECT min(id) FROM users WHERE is_active=1 HAVING count(*)=1)))`;
-const source = `FROM sessions s LEFT JOIN session_digests d ON d.session_id=s.session_id WHERE ${eligible}`;
+const visible = `FROM sessions s LEFT JOIN session_digests d ON d.session_id=s.session_id WHERE ${eligible}`;
+const source = visible + ' AND COALESCE(d.excluded,0)=0';
+const withinWindow = "julianday(s.updated_at)>=julianday('now')-@days";
 const CURRENT_DIGEST_VERSION = 2;
 const dirty = `(d.source_updated_at IS NULL OR d.source_updated_at<>s.updated_at
   OR (d.digest_version<${CURRENT_DIGEST_VERSION} AND d.status IN ('ready','pending')))`;
+const status = `CASE WHEN d.excluded=1 THEN 'excluded' WHEN d.status IN ('failed','skipped') THEN d.status
+  WHEN d.status IS NULL OR d.status='pending' OR ${dirty} THEN 'pending' ELSE 'ready' END`;
 type Candidate = {
   id: string;
   title: string;
@@ -53,14 +58,14 @@ export const digestQueueDb = {
       )
       .all() as { owner: number }[];
   },
-  candidates(owner: number, days: number, idle: number, after = '', limit = 3) {
+  candidates(owner: number, days: number, idle: number, after = '', limit = 3, target: string | null = null) {
     const rows = getConnection()
       .prepare(
-        `SELECT ${columns} ${source} AND ${dirty} AND COALESCE(d.status,'pending')<>'failed'
-      AND julianday(s.updated_at) BETWEEN julianday('now')-@days AND julianday('now')-@idle/1440.0
+        `SELECT ${columns} ${source} AND ${status}='pending'
+      AND ((@target IS NULL AND julianday(s.updated_at) BETWEEN julianday('now')-@days AND julianday('now')-@idle/1440.0) OR s.session_id=@target)
       AND (d.next_retry_at IS NULL OR julianday(d.next_retry_at)<=julianday('now')) ORDER BY (s.session_id>@after) DESC,s.session_id LIMIT @limit`,
       )
-      .all({ owner, days, idle, after, limit }) as Candidate[];
+      .all({ owner, days, idle, after, limit, target }) as Candidate[];
     // Re-read the transcript on format upgrades; rolling up from the old end cursor would just copy v1.
     return rows.map((c) => {
       if (c.version >= CURRENT_DIGEST_VERSION) return c;
@@ -155,35 +160,51 @@ export const digestQueueDb = {
       .pluck().all(owner, sinceIso) as string[];
     return timestamps.map(value => Date.parse(value));
   },
-  counts(owner: number, days: number) {
-    return getConnection()
-      .prepare(
-        `SELECT count(*) FILTER(WHERE d.status='ready' AND NOT ${dirty}) AS readyCount,
-      count(*) FILTER(WHERE ${dirty} AND COALESCE(d.status,'pending') NOT IN ('failed','skipped') AND julianday(s.updated_at)>=julianday('now')-@days) AS pendingCount,
-      count(*) FILTER(WHERE d.status='failed') AS failedCount,count(*) FILTER(WHERE d.status='skipped') AS skippedCount ${source}`,
-      )
-      .get({ owner, days }) as Record<'readyCount' | 'pendingCount' | 'failedCount' | 'skippedCount', number>;
+  counts(owner: number, days: number, idle: number) {
+    return getConnection().prepare(`SELECT count(*) FILTER(WHERE state='ready') AS readyCount,
+      count(*) FILTER(WHERE state='pending') AS pendingCount, count(*) FILTER(WHERE state='failed') AS failedCount,
+      count(*) FILTER(WHERE state='skipped') AS skippedCount, count(*) FILTER(WHERE state='excluded') AS excludedCount,
+      count(*) FILTER(WHERE state='pending' AND julianday(updated)>julianday('now')-@idle/1440.0) AS coolingCount,
+      count(*) FILTER(WHERE state='pending' AND julianday(retry)>julianday('now')) AS retryingCount
+      FROM (SELECT ${status} AS state,s.updated_at AS updated,d.next_retry_at AS retry ${visible} AND ${withinWindow})`)
+      .get({owner,days,idle}) as Record<'readyCount'|'pendingCount'|'failedCount'|'skippedCount'|'excludedCount'|'coolingCount'|'retryingCount',number>;
+  },
+  items(owner: number, days: number, filter: string, limit: number) {
+    return getConnection().prepare(`SELECT ${columns},${status} AS state,d.model_used AS modelUsed,
+      COALESCE(d.source_msg_count,0) AS sourceMsgCount,d.next_retry_at AS nextRetryAt,d.last_error AS lastError,d.updated_at AS updatedAt
+      ${visible} AND ${withinWindow} AND (@filter='all' OR ${status}=@filter)
+      ORDER BY julianday(s.updated_at) DESC,s.session_id LIMIT @limit`).all({owner,days,filter,limit}) as
+      Array<Candidate & {state:string;modelUsed:string|null;sourceMsgCount:number;nextRetryAt:string|null;lastError:string|null;updatedAt:string|null}>;
+  },
+  control(owner: number, id: string, action: 'rerun' | boolean) {
+    const db = getConnection();
+    return db.transaction(() => {
+      const row = db.prepare(`SELECT COALESCE(d.excluded,0) AS excluded ${visible} AND s.session_id=@id`).get({owner,id}) as {excluded:number}|undefined;
+      if (!row) return 'missing';
+      if (action==='rerun' && row.excluded) return 'excluded';
+      if (action === false && row.excluded) {
+        // Keep the last good summary/checkpoint; only an explicit rerun discards it.
+        db.prepare(`UPDATE session_digests SET excluded=0,source_updated_at=NULL,status='pending',
+          next_retry_at=NULL,retry_count=0,last_error=NULL WHERE session_id=? AND owner=?`).run(id,owner);
+        return 'ok';
+      }
+      if (action==='rerun') {
+        // Replace only this owner's row to reset every checkpoint and failure field together.
+        db.prepare('DELETE FROM session_digests WHERE session_id=? AND owner=?').run(id,owner);
+      }
+      db.prepare(`INSERT INTO session_digests(session_id,owner,excluded) VALUES(?,?,?)
+        ON CONFLICT(session_id) DO UPDATE SET excluded=excluded.excluded`).run(id,owner,Number(action===true));
+      return 'ok';
+    })();
   },
   hot(owner: number, input: { since?: string; until?: string; projectPath?: string }, days: number) {
-    const visible = ownerVisibilityFilter(owner, { alias: 's', excludeRozSessions: true });
     return getConnection()
       .prepare(
         `SELECT s.session_id AS sessionId,COALESCE(s.custom_name,s.session_id) AS title,s.provider,s.project_path AS projectPath,s.updated_at AS updatedAt
-      FROM sessions s LEFT JOIN session_digests d ON d.session_id=s.session_id AND d.owner=? WHERE s.isArchived=0 ${visible.clause}
-      AND COALESCE(d.excluded,0)=0 AND ${dirty} AND julianday(s.updated_at)>=julianday('now')-?
-      AND (? IS NULL OR s.project_path=?) AND (? IS NULL OR julianday(s.updated_at)>=julianday(?)) AND (? IS NULL OR julianday(s.updated_at)<=julianday(?))
-      ORDER BY julianday(s.updated_at) DESC LIMIT 10`,
+      ${source} AND ${status}='pending' AND ${withinWindow}
+      AND (@project IS NULL OR s.project_path=@project) AND (@since IS NULL OR julianday(s.updated_at)>=julianday(@since))
+      AND (@until IS NULL OR julianday(s.updated_at)<=julianday(@until)) ORDER BY julianday(s.updated_at) DESC LIMIT 10`,
       )
-      .all(
-        owner,
-        ...visible.params,
-        days,
-        input.projectPath ?? null,
-        input.projectPath ?? null,
-        input.since ?? null,
-        input.since ?? null,
-        input.until ?? null,
-        input.until ?? null,
-      ) as Array<{ sessionId: string; title: string }>;
+      .all({ owner, days, project: input.projectPath ?? null, since: input.since ?? null, until: input.until ?? null }) as Array<{ sessionId: string; title: string }>;
   },
 };

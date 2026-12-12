@@ -86,8 +86,16 @@ function taskLabels(taskId: string) {
   return `WITH RECURSIVE names(name) AS (
     SELECT replace(path,char(92),'/') FROM roz_output_files WHERE task_id=${taskId}
     UNION ALL SELECT substr(name,instr(name,'/')+1) FROM names WHERE instr(name,'/')>0
-  ) SELECT name AS label FROM names WHERE name<>'' AND instr(name,'/')=0
-    UNION SELECT title FROM roz_artifacts WHERE task_id=${taskId}`;
+  ), ranked(label, priority) AS (
+    SELECT title,0 FROM roz_artifacts WHERE task_id=${taskId}
+    UNION ALL SELECT name,CASE
+      WHEN lower(name) GLOB '*.log' OR lower(name) GLOB 'candidate*.json' OR lower(name) GLOB 'candidate*.txt'
+        OR lower(name) IN ('receipt.txt','final-status.json','active-release.json','merge.txt','treefingerprint','treefingerprint.txt') THEN 3
+      WHEN lower(substr(name,-3)) IN ('.ts','.js','.md','.py','.go','.rs')
+        OR lower(substr(name,-4)) IN ('.tsx','.jsx','.pdf','.css','.sql','.yml','.cpp')
+        OR lower(substr(name,-5)) IN ('.docx','.html','.java','.yaml','.json') THEN 1 ELSE 2 END
+      FROM names WHERE name<>'' AND instr(name,'/')=0
+  ) SELECT label,min(priority) AS priority FROM ranked GROUP BY label`;
 }
 
 const chatText = `digest_search_text(d.title,d.summary,d.topics_json,d.decisions_json,d.artifacts_json,d.open_items_json,
@@ -165,7 +173,7 @@ export const sessionDigestsDb = {
     const session = withTasks ? `CASE WHEN kind='task' THEN (SELECT r.session_id FROM roz_runs r
       WHERE r.task_id=p.ref_id AND r.owner=? AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) ELSE ref_id END` : 'ref_id';
     const artifacts = withTasks ? `CASE WHEN kind='task' THEN (SELECT json_group_array(label)
-      FROM (${taskLabels('p.ref_id')} ORDER BY label LIMIT 12)) ELSE artifacts_json END` : 'artifacts_json';
+      FROM (${taskLabels('p.ref_id')} ORDER BY priority,label LIMIT 12)) ELSE artifacts_json END` : 'artifacts_json';
     return getConnection().prepare(`
       WITH activity AS (${branches.map(branch => branch.sql).join(' UNION ALL ')}),
       page AS MATERIALIZED (SELECT id,kind,ref_id,provider,project_path,title,status,summary,topics_json,decisions_json,

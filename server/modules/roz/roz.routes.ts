@@ -67,6 +67,23 @@ export function rozRouter() {
   }));
   router.get('/settings', (req, res) => res.json(rozService.settings(owner(req))));
   router.get('/digests/status', (req,res)=>res.json(rozDigestService.status(owner(req))));
+  router.get('/digests/items', (req,res) => {
+    const id = owner(req), filter = req.query.status ?? 'all';
+    const limit = positive(req.query.limit,30);
+    if (!limit || typeof filter!=='string' || !['all','ready','pending','failed','excluded'].includes(filter))
+      throw new RozError('badRange',400);
+    res.json({items:rozDigestService.items(id,filter,Math.min(limit,100))});
+  });
+  router.post('/digests/sessions/:sessionId/rerun',(req,res) => {
+    rozDigestWorker.rerun(owner(req),req.params.sessionId);
+    res.status(202).json({accepted:true});
+  });
+  router.patch('/digests/sessions/:sessionId',(req,res) => {
+    const id = owner(req), {excluded} = plainBody(req);
+    if (typeof excluded!=='boolean') throw new RozError('invalidField',400,{name:'excluded',max:1});
+    rozDigestService.control(id,req.params.sessionId,excluded);
+    res.json({excluded});
+  });
   router.post('/digests/backfill', (req,res)=>{
     const id=owner(req), body=plainBody(req);
     const days=body.days === undefined ? undefined : positive(body.days,7,365);
