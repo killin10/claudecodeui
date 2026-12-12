@@ -11,7 +11,7 @@ import type { RozTask, RozTaskDisplayStatus } from '@shared/roz';
 function stripDotTone(status: RozTaskDisplayStatus): string {
   if (status === 'waiting') return 'bg-amber-500';
   if (status === 'failed' || status === 'interrupted') return 'bg-destructive';
-  if (status === 'running') return 'bg-primary/75 motion-safe:animate-pulse';
+  if (status === 'running') return 'bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85';
   return 'bg-muted-foreground/60';
 }
 
@@ -39,10 +39,10 @@ export function ActiveTaskStrip({ tasks, selected, onObserve, onClose }: {
           const isAttention = status === 'waiting' || status === 'failed' || status === 'interrupted';
           const style = 'inline-flex h-7 max-w-96 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-2.5 transition-colors ' +
             (active
-              ? 'border-primary/40 bg-primary/[0.08] text-foreground'
+              ? 'border-teal-600/40 bg-teal-600/[0.08] text-foreground dark:border-teal-400/40 dark:bg-teal-400/10'
               : isAttention
                 ? 'border-amber-500/35 bg-card hover:border-amber-500/55'
-                : 'border-border/80 bg-card hover:border-border');
+                : 'border-border/80 bg-card hover:border-teal-600/30 dark:hover:border-teal-400/30');
           const label = <>
             <span aria-hidden className={'size-1.5 shrink-0 rounded-full ' + stripDotTone(status)} />
             <strong title={task.title} className="max-w-40 truncate font-medium text-foreground">{task.title}</strong>
@@ -57,7 +57,7 @@ export function ActiveTaskStrip({ tasks, selected, onObserve, onClose }: {
       {onObserve && <button type="button" aria-pressed={Boolean(selected)} disabled={!selected && !first}
         className={'inline-flex shrink-0 items-center gap-1 rounded border px-2 py-1 transition-colors disabled:opacity-50 ' +
           (selected
-            ? 'border-primary/35 bg-primary/[0.08] text-primary'
+            ? 'border-teal-600/35 bg-teal-600/[0.08] text-teal-700 dark:border-teal-400/35 dark:bg-teal-400/12 dark:text-teal-300'
             : 'border-border/80 bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground')}
         onClick={() => selected ? onClose?.() : first && onObserve(first)}>
         <Columns2 size={13} />{t(selected ? 'splitOn' : 'splitOff')}

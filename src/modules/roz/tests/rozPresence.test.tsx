@@ -176,7 +176,16 @@ it('keeps idle entries free of status dots and deduplicates active/replying indi
   await waitFor(() => expect(screen.getByRole('heading', { name: '小维' })).toBeTruthy());
   expect(idle.container.querySelector('[class*="bg-emerald"]')).toBeNull();
   expect(idle.container.querySelector('[class*="animate-pulse"]')).toBeNull();
+  const [expandedCard] = screen.getAllByRole('link', { name: '小维' });
+  expect(expandedCard.className).toContain('border-teal-600/45');
   idle.unmount();
+
+  const unselected = mount('/projects/demo');
+  await waitFor(() => expect(screen.getAllByRole('link', { name: '小维' })).toHaveLength(3));
+  const [unselectedCard] = screen.getAllByRole('link', { name: '小维' });
+  expect(unselectedCard.className).not.toContain('border-teal-600/45');
+  expect(unselectedCard.className).toContain('border-border/80');
+  unselected.unmount();
 
   fixture.busy.add('main');
   const replyingMain = mount('/roz');

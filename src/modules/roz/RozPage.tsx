@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
-import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, Sparkles, WifiOff } from 'lucide-react';
+import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff } from 'lucide-react';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
@@ -14,7 +14,7 @@ import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { TaskGroupChip } from '@/modules/roz/TaskGroupChip';
 import { ActiveTaskStrip } from '@/modules/roz/ActiveTaskStrip';
 import { RozMessageDot } from '@/modules/roz/RozMessageDot';
-import { RozAvatar } from '@/modules/roz/RozAvatar';
+import { RozAvatar, RozRobotIcon } from '@/modules/roz/RozAvatar';
 import { RozSettings } from '@/modules/roz/RozSettings';
 import {
   RozTaskEventCard,
@@ -299,7 +299,7 @@ export function RozPage({
             )}
             {overview.mainSessionRunning && (
               <span role="status" className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-primary/75 motion-safe:animate-pulse" />
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85" />
                 {t('replying')}
               </span>
             )}
@@ -355,7 +355,7 @@ export function RozPage({
                     role="img"
                     aria-label={t('replying')}
                     title={t('replying')}
-                    className="size-1.5 shrink-0 rounded-full bg-primary/75 motion-safe:animate-pulse"
+                    className="size-1.5 shrink-0 rounded-full bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85"
                   />
                 )}
                 {url === '/roz' && overview.unread && !overview.paused && <RozMessageDot />}
@@ -422,9 +422,9 @@ export function RozPage({
                   </div>
                 ) : (
                   <div role="status" className="flex flex-col items-center gap-4 motion-safe:animate-[settings-fade-in_180ms_ease-out_150ms_both]">
-                    <span aria-hidden="true" className="relative grid h-14 w-14 place-items-center rounded-full bg-primary/10 text-primary">
-                      <span className="absolute inset-0 rounded-full border-2 border-primary/10 border-t-primary/70 motion-safe:animate-[spin_1.6s_linear_infinite]" />
-                      <Sparkles className="h-6 w-6" strokeWidth={1.6} />
+                    <span aria-hidden="true" className="relative grid h-14 w-14 place-items-center rounded-full bg-teal-600/10 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300">
+                      <span className="absolute inset-0 rounded-full border-2 border-teal-600/15 border-t-teal-600/75 motion-safe:animate-[spin_1.6s_linear_infinite] dark:border-teal-400/15 dark:border-t-teal-400/75" />
+                      <RozRobotIcon className="h-6 w-6" />
                     </span>
                     <span className="text-sm font-medium text-muted-foreground">{t('openConversation')}</span>
                   </div>

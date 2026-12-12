@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { NavLink, useInRouterContext } from 'react-router-dom';
 
 import { RozMessageDot } from '@/modules/roz/RozMessageDot';
-import { RozAvatar } from '@/modules/roz/RozAvatar';
+import { RozAvatar, RozRobotIcon } from '@/modules/roz/RozAvatar';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import type { RozOverview } from '@/shared/types';
 import { ROZ_CONVERSATION_PATH } from '@/modules/roz/utils/rozNavigation';
@@ -80,7 +80,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
         className={({ isActive }) =>
           `relative flex h-9 w-9 items-center justify-center rounded-xl transition-all ${
             isActive
-              ? 'bg-card ring-1 ring-border shadow-sm'
+              ? 'bg-card ring-1 ring-teal-600/45 shadow-sm dark:ring-teal-400/45'
               : 'hover:bg-card/80'
           } ${className}`
         }
@@ -92,7 +92,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
         {!overview.unread && !overview.attentionCount && isWorking && (
           <span
             aria-hidden="true"
-            className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-primary/80 ring-2 ring-background motion-safe:animate-pulse"
+            className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-teal-600/80 ring-2 ring-background motion-safe:animate-pulse dark:bg-teal-400/85"
           />
         )}
         {overview.attentionCount > 0 && (
@@ -119,11 +119,11 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
         const surface =
           overview.visualState === 'attention'
             ? isActive
-              ? 'border-amber-500/40 bg-gradient-to-br from-amber-500/[0.08] via-card to-card shadow-sm'
+              ? 'border-amber-500/45 bg-gradient-to-br from-amber-500/[0.08] via-card to-card shadow-sm ring-1 ring-amber-500/15'
               : 'border-amber-500/35 bg-gradient-to-br from-amber-500/[0.08] via-card/90 to-card hover:border-amber-500/50 hover:shadow-sm'
             : isActive
-              ? 'border-border bg-card shadow-sm'
-              : 'border-border/80 bg-card/60 hover:border-border hover:bg-card hover:shadow-sm';
+              ? 'border-teal-600/45 bg-gradient-to-br from-teal-500/[0.06] via-card to-card shadow-sm ring-1 ring-teal-600/15 dark:border-teal-400/45 dark:from-teal-400/10 dark:ring-teal-400/15'
+              : 'border-border/80 bg-card/65 hover:border-teal-600/30 hover:bg-card hover:shadow-sm dark:hover:border-teal-400/30';
         return `group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-all duration-150 ${surface} ${className}`;
       }}
     >
@@ -148,7 +148,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
         </div>
         <p className={`mt-0.5 flex items-center gap-1.5 text-xs leading-tight ${subtitleTone}`}>
           {isWorking && (
-            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary/75 motion-safe:animate-pulse" />
+            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85" />
           )}
           <span className="truncate">{subtitle}</span>
         </p>
@@ -174,12 +174,14 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
   const surface =
     overview.visualState === 'attention'
       ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-      : 'border-border/80 bg-card/80 text-foreground hover:bg-card';
-  const showDot =
-    overview.visualState === 'attention' ||
-    overview.visualState === 'paused' ||
-    overview.mainSessionRunning ||
-    overview.activeCount > 0;
+      : 'border-teal-600/25 bg-card/85 text-foreground hover:border-teal-600/40 hover:bg-card dark:border-teal-400/25 dark:hover:border-teal-400/40';
+  const iconTone =
+    overview.visualState === 'attention'
+      ? 'text-amber-700 dark:text-amber-300'
+      : overview.visualState === 'paused'
+        ? 'text-muted-foreground'
+        : 'text-teal-700 dark:text-teal-300';
+  const isWorking = !overview.paused && overview.visualState !== 'attention' && (overview.mainSessionRunning || overview.activeCount > 0);
 
   return (
     <NavLink
@@ -190,17 +192,9 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
       className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-1 text-xs font-medium transition-colors ${surface} ${className}`}
     >
       {overview.unread && !overview.paused && <RozMessageDot className="absolute -right-0.5 -top-0.5" />}
-      {showDot && (
-        <span
-          aria-hidden="true"
-          className={`size-1.5 rounded-full ${
-            overview.visualState === 'attention'
-              ? 'bg-amber-500'
-              : overview.visualState === 'paused'
-                ? 'bg-muted-foreground/60'
-                : 'bg-primary/80 motion-safe:animate-pulse'
-          }`}
-        />
+      <RozRobotIcon className={`h-3.5 w-3.5 shrink-0 ${iconTone}`} />
+      {isWorking && (
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85" />
       )}
       <span className="max-w-[5.5rem] truncate">{title}</span>
       {overview.visualState === 'replying' && <span className="text-muted-foreground">{t('replying')}</span>}
