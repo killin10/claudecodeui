@@ -681,12 +681,12 @@ test('queued() uses session_submissions_queue without temp sort and history prun
   assert.ok(!plan.some((step) => step.detail.includes('USE TEMP B-TREE FOR ORDER BY')));
 
   // Receipts: preserve assistant create receipts while pruning expired and excess ordinary receipts.
-  sessionControlDb.saveReceipt(userId, 'create', 'assistant.bind-1', 'fp-a', { sessionId: session.sessionId, title: 'Assistant' });
+  sessionControlDb.saveReceipt(userId, 'create', 'roz.bind-1', 'fp-a', { sessionId: session.sessionId, title: 'Assistant' });
   sessionControlDb.saveReceipt(userId, 'send', 'tok-expired', 'fp-0', { sessionId: session.sessionId, submissionId: 's0' });
   sessionControlDb.saveReceipt(userId, 'send', 'tok-1', 'fp-1', { sessionId: session.sessionId, submissionId: 's1' });
   sessionControlDb.saveReceipt(userId, 'send', 'tok-2', 'fp-2', { sessionId: session.sessionId, submissionId: 's2' });
   sessionControlDb.saveReceipt(userId, 'send', 'tok-3', 'fp-3', { sessionId: session.sessionId, submissionId: 's3' });
-  db.prepare("UPDATE idempotency_receipts SET created_at = '2020-01-01T00:00:00.000Z' WHERE token IN ('assistant.bind-1', 'tok-expired')").run();
+  db.prepare("UPDATE idempotency_receipts SET created_at = '2020-01-01T00:00:00.000Z' WHERE token IN ('roz.bind-1', 'tok-expired')").run();
   db.prepare("UPDATE idempotency_receipts SET created_at = '2026-06-01T00:00:01.000Z' WHERE token = 'tok-1'").run();
   db.prepare("UPDATE idempotency_receipts SET created_at = '2026-06-01T00:00:02.000Z' WHERE token = 'tok-2'").run();
   db.prepare("UPDATE idempotency_receipts SET created_at = '2026-06-01T00:00:03.000Z' WHERE token = 'tok-3'").run();
@@ -696,7 +696,7 @@ test('queued() uses session_submissions_queue without temp sort and history prun
   assert.equal(storedReceipt.session_id, session.sessionId);
   assert.equal(storedReceipt.created_at, '2026-06-01T00:00:02.000Z');
   assert.equal(sessionControlDb.pruneOldReceipts(2, 30, Date.parse('2026-06-02T00:00:00.000Z')), 2);
-  assert.ok(sessionControlDb.receipt(userId, 'create', 'assistant.bind-1'));
+  assert.ok(sessionControlDb.receipt(userId, 'create', 'roz.bind-1'));
   assert.equal(sessionControlDb.receipt(userId, 'send', 'tok-expired'), undefined);
   assert.equal(sessionControlDb.receipt(userId, 'send', 'tok-1'), undefined);
   assert.ok(sessionControlDb.receipt(userId, 'send', 'tok-2'));
@@ -724,10 +724,10 @@ test('queued() uses session_submissions_queue without temp sort and history prun
      VALUES ('run-1', 'sched-1', ?, 'k1', '2026-01-01T00:00:00.000Z', 'manual', 'queued', NULL, ?, '{}', '2026-01-01T00:00:00.000Z')`,
   ).run(session.sessionId, scheduleSub.submissionId);
   db.prepare(
-    `INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id) VALUES ('bind-1', ?, NULL, 'm', '/tmp/bind-1', ?)`,
+    `INSERT INTO roz_sessions(id, owner, task_id, model, directory, session_id) VALUES ('bind-1', ?, NULL, 'm', '/tmp/bind-1', ?)`,
   ).run(userId, session.sessionId);
   db.prepare(
-    `INSERT INTO agent_runs(id, seq, owner, kind, task_id, revision, model, input, agent_session_id, state, session_id, submission_id)
+    `INSERT INTO roz_runs(id, seq, owner, kind, task_id, revision, model, input, roz_session_id, state, session_id, submission_id)
      VALUES ('arun-1', 1, ?, 'main', NULL, 1, 'm', '{}', 'bind-1', 'succeeded', ?, ?)`,
   ).run(userId, session.sessionId, agentSub.submissionId);
 

@@ -2498,14 +2498,14 @@ test('Pi Roz keeps userPrompt clean, uses persistent reportToken, unwraps legacy
   const taskId = 'task-pi-1';
   const now = Date.now();
   db.prepare(
-    `INSERT INTO agent_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
+    `INSERT INTO roz_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
      VALUES (?, ?, 'T', 'Req', 'Crit', 0, 'pi-default', 1, 'running', '', ?, ?, 'pi', 'auto', '')`,
   ).run(taskId, ownerId, now, workspaceDir);
   const rozSessionId = 'agent-sess-pi-1';
   const reportToken = 'a'.repeat(64);
   const turnCapability = 'b'.repeat(64);
   db.prepare(
-    `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
+    `INSERT INTO roz_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
      VALUES (?, ?, ?, 1, 1, 'pi', 'pi-default', 'auto', '', ?, ?, ?, ?)`,
   ).run(rozSessionId, ownerId, taskId, workspaceDir, workspaceDir, appSessionId, reportToken);
   const submissionId = 'sub-pi-pa-1';
@@ -2522,7 +2522,7 @@ test('Pi Roz keeps userPrompt clean, uses persistent reportToken, unwraps legacy
     updatedAt: new Date(now).toISOString(),
   });
   db.prepare(
-    `INSERT INTO agent_runs (id, seq, owner, task_id, kind, priority, revision, agent_session_id, state, session_id, submission_id, provider, model, permission_mode, effort, input, capability, reporting_mode)
+    `INSERT INTO roz_runs (id, seq, owner, task_id, kind, priority, revision, roz_session_id, state, session_id, submission_id, provider, model, permission_mode, effort, input, capability, reporting_mode)
      VALUES ('run-pi-pa-1', 1, ?, ?, 'task', 50, 1, ?, 'active', ?, ?, 'pi', 'pi-default', 'auto', '', ?, ?, 'tools')`,
   ).run(
     ownerId,

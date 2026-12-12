@@ -382,7 +382,7 @@ test('hasRozSessionsTable caches positive detection per connection without cachi
   process.env.DATABASE_PATH = databasePath;
   try {
     assert.equal(hasRozSessionsTable(), false);
-    getConnection().exec('CREATE TABLE agent_sessions (id TEXT PRIMARY KEY, session_id TEXT)');
+    getConnection().exec('CREATE TABLE roz_sessions (id TEXT PRIMARY KEY, session_id TEXT)');
     assert.equal(hasRozSessionsTable(), true);
     assert.equal(hasRozSessionsTable(), true);
   } finally {
@@ -427,7 +427,7 @@ test('session lookups use julianday sorting, hide assistant bindings, and parame
     sessionsDb.createSession('visible-session', 'claude', project, 'Visible');
     sessionsDb.createSession('roz-session', 'claude', project, 'Assistant');
     db.prepare(
-      "INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id) VALUES ('b1', ?, NULL, 'm1', '/tmp/asst', 'roz-session')",
+      "INSERT INTO roz_sessions(id, owner, task_id, model, directory, session_id) VALUES ('b1', ?, NULL, 'm1', '/tmp/asst', 'roz-session')",
     ).run(owner);
     assert.deepEqual(
       sessionsDb.getSessionsByProjectPath(project, owner).map((row) => row.session_id),
@@ -528,15 +528,15 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
       scheduledFor: new Date('2026-12-11T00:00:00.000Z'),
     });
     db.prepare(
-      `INSERT INTO agent_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
+      `INSERT INTO roz_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
        VALUES ('task-rep-1', ?, 'T', 'R', 'C', 0, 'm1', 1, 'running', '', 100, ?, 'opencode', 'default', '')`,
     ).run(owner, project);
     db.prepare(
-      `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id)
+      `INSERT INTO roz_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id)
        VALUES ('asess-rep-1', ?, 'task-rep-1', 1, 1, 'opencode', 'm1', 'default', '', '/tmp/asess-rep-1', ?, ?)`,
     ).run(owner, project, watcherId);
     db.prepare(
-      `INSERT INTO agent_runs (id, seq, owner, task_id, kind, priority, revision, agent_session_id, state, session_id, submission_id, provider, model, permission_mode, effort, input)
+      `INSERT INTO roz_runs (id, seq, owner, task_id, kind, priority, revision, roz_session_id, state, session_id, submission_id, provider, model, permission_mode, effort, input)
        VALUES ('arun-rep-1', 1, ?, 'task-rep-1', 'task', 50, 1, 'asess-rep-1', 'active', ?, 'sub-dup-1', 'opencode', 'm1', 'default', '', '{}')`,
     ).run(owner, watcherId);
     idempotencyReceiptsDb.save(owner, 'create', 'tok-rep-1', 'fp-1', { sessionId: watcherId, ok: true }, watcherId);
@@ -546,7 +546,7 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
     assert.equal(sessionsDb.getSessionById(watcherId), null);
     assert.equal(sessionsDb.getSessionById(appId)?.provider_session_id, watcherId);
 
-    // Messages, submissions, schedules, schedule_runs, scheduled_messages, agent_sessions, agent_runs, extensions, pins, receipts all survived and moved to appId.
+    // Messages, submissions, schedules, schedule_runs, scheduled_messages, roz_sessions, roz_runs, extensions, pins, receipts all survived and moved to appId.
     const movedHistory = await sessionMessagesDb.fetchHistory(appId);
     assert.equal(movedHistory.total, 1);
     assert.equal(movedHistory.messages[0]?.sessionId, appId);
@@ -562,10 +562,10 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
       [scheduledMsg.id],
     );
     assert.equal(
-      (db.prepare('SELECT session_id FROM agent_sessions WHERE id = ?').get('asess-rep-1') as { session_id: string | null }).session_id,
+      (db.prepare('SELECT session_id FROM roz_sessions WHERE id = ?').get('asess-rep-1') as { session_id: string | null }).session_id,
       appId,
     );
-    const movedAgentRun = db.prepare('SELECT session_id, submission_id FROM agent_runs WHERE id = ?').get('arun-rep-1') as {
+    const movedAgentRun = db.prepare('SELECT session_id, submission_id FROM roz_runs WHERE id = ?').get('arun-rep-1') as {
       session_id: string | null;
       submission_id: string | null;
     };
@@ -622,9 +622,9 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
     assert.equal(sessionPinsDb.list(owner).some((pin) => pin.session_id === 'app-fork-canonical'), true);
 
     // 3. Fresh DB Roz DDL cascades cleanly on task and user deletion under PRAGMA foreign_keys = ON.
-    db.prepare('DELETE FROM agent_tasks WHERE id = ?').run('task-rep-1');
-    assert.equal(db.prepare('SELECT count(*) AS n FROM agent_sessions WHERE task_id = ?').pluck().get('task-rep-1'), 0);
-    assert.equal(db.prepare('SELECT count(*) AS n FROM agent_runs WHERE task_id = ?').pluck().get('task-rep-1'), 0);
+    db.prepare('DELETE FROM roz_tasks WHERE id = ?').run('task-rep-1');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM roz_sessions WHERE task_id = ?').pluck().get('task-rep-1'), 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM roz_runs WHERE task_id = ?').pluck().get('task-rep-1'), 0);
     db.prepare('DELETE FROM users WHERE id = ?').run(owner);
     assert.equal(db.prepare('SELECT count(*) AS n FROM users WHERE id = ?').pluck().get(owner), 0);
   });
@@ -649,11 +649,11 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
     sessionsDb.assignOwner('vis-alice-agy', alice);
     sessionsDb.createAppSession('vis-alice-assistant', 'codex', sharedProject, 'Alice Assistant');
     db.prepare(
-      `INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id)
+      `INSERT INTO roz_sessions(id, owner, task_id, model, directory, session_id)
        VALUES ('as-vis-1', ?, NULL, 'm1', ?, 'vis-alice-assistant')`,
     ).run(alice, rozDirActive);
     db.prepare(
-      `INSERT INTO agent_sessions(id, owner, task_id, generation, is_current, model, directory, session_id)
+      `INSERT INTO roz_sessions(id, owner, task_id, generation, is_current, model, directory, session_id)
        VALUES ('as-vis-2', ?, NULL, 2, 0, 'm1', ?, NULL)`,
     ).run(alice, rozDirArchived);
 
@@ -694,7 +694,7 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
     assert.equal(canAccessIndexedSession('vis-alice-assistant', 'not-a-number'), false);
 
     // Project assistant exclusion hides both active and archived assistant workspace directories.
-    assert.match(projectRozExclusionClause(), /NOT EXISTS \(SELECT 1 FROM agent_sessions/);
+    assert.match(projectRozExclusionClause(), /NOT EXISTS \(SELECT 1 FROM roz_sessions/);
     assert.deepEqual(
       projectsDb.getProjectPaths().map((p) => p.project_path),
       [sharedProject],

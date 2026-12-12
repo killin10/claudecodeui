@@ -52,7 +52,7 @@ export type RozMainRunInput = RozRunInputBase & {
   quotedEvent?: { taskId: string; kind: string; reference: string; body: string };
 };
 
-/** Discriminated input JSON stored on `agent_runs.input` (task run vs main conversation run). Used within `roz`. */
+/** Discriminated input JSON stored on `roz_runs.input` (task run vs main conversation run). Used within `roz`. */
 export type RozRunInput = RozTaskRunInput | RozMainRunInput;
 
 /** Type guard narrowing an `RozRunInput` to a task-scoped run payload. Used by `roz-worker.ts` and `roz-results.ts`. */
@@ -60,12 +60,12 @@ export function isTaskRunInput(input: RozRunInput): input is RozTaskRunInput {
   return Boolean(input.task);
 }
 
-/** Serializes a typed `RozRunInput` into the JSON stored on `agent_runs.input`. Used by `roz.service.ts`, `roz-session.ts`, and `roz-worker.ts`. */
+/** Serializes a typed `RozRunInput` into the JSON stored on `roz_runs.input`. Used by `roz.service.ts`, `roz-session.ts`, and `roz-worker.ts`. */
 export function serializeRozRunInput(input: RozRunInput): string {
   return JSON.stringify(input);
 }
 
-/** Parses and validates the persisted JSON stored on `agent_runs.input`. Used by `roz-worker.ts`, `roz-results.ts`, and `roz-mcp.ts`. */
+/** Parses and validates the persisted JSON stored on `roz_runs.input`. Used by `roz-worker.ts`, `roz-results.ts`, and `roz-mcp.ts`. */
 export function parseRozRunInput(raw: string): RozRunInput {
   const parsed: unknown = JSON.parse(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {

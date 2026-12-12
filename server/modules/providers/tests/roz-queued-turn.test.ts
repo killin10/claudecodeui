@@ -95,7 +95,7 @@ for (const provider of ['pi', 'antigravity', 'codex'] as const) {
       rozWorker.start();
       await t.waitFor(() => assert.equal(frames.filter(f => f.kind === 'roz_main_turn_settled' && f.sessionId === sessionId).length, 2));
       const rows = getConnection().prepare(`SELECT r.id, r.submission_id, r.tokens_used, r.cost_usd, e.body
-        FROM agent_runs r JOIN agent_timeline_entries e ON e.run_id = r.id
+        FROM roz_runs r JOIN roz_timeline_entries e ON e.run_id = r.id
         WHERE r.session_id = ? AND r.state = 'succeeded' ORDER BY r.seq`).all(sessionId) as Array<{
           id: string; submission_id: string; tokens_used: number; cost_usd: number | null; body: string;
         }>;
@@ -131,7 +131,7 @@ test('a controlled background task dispatch uses its claimed submission, not the
   rozDb.attachRuntimeSession('binding', sessionId);
   const { submissionId } = sessionControlService.enqueue(owner, sessionId, 'report', { allowRoz: true, unattended: true });
   rozDb.insertRun({ id: 'task-run', owner, task, revision: 1, input: '{}', rozSessionId: 'binding', ...selection });
-  getConnection().prepare("UPDATE agent_runs SET state='active', submission_id=?, session_id=?, capability='task-cap' WHERE id='task-run'").run(submissionId, sessionId);
+  getConnection().prepare("UPDATE roz_runs SET state='active', submission_id=?, session_id=?, capability='task-cap' WHERE id='task-run'").run(submissionId, sessionId);
 
   t.mock.method(sessionsService, 'listRunningSessions', async () => []);
   t.mock.method(providerRegistry.resolveProvider('pi').runtime, 'run', async (_command: string, options: Record<string, unknown>, writer: ProviderRuntimeWriter) => {
@@ -144,7 +144,7 @@ test('a controlled background task dispatch uses its claimed submission, not the
   try {
     await dispatchIdentity.run('unrelated-wakeup', () => dispatcher.poll());
     await t.waitFor(() => assert.equal(sessionControlDb.get(submissionId, owner)?.state, 'succeeded'));
-    assert.deepEqual(getConnection().prepare('SELECT id FROM agent_runs WHERE session_id=?').all(sessionId), [{ id: 'task-run' }]);
+    assert.deepEqual(getConnection().prepare('SELECT id FROM roz_runs WHERE session_id=?').all(sessionId), [{ id: 'task-run' }]);
     // Calling the interceptor directly with the same (now terminal) identity must still be rejected.
     await assert.rejects(dispatchIdentity.run(submissionId, () => providerRuntimeService.run(
       'pi', 'late', { sessionId, cwd: directory }, { userId: owner, send() {} },

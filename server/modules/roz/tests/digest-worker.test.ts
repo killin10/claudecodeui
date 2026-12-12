@@ -16,7 +16,7 @@ test('worker advances only consumed messages, rolls up open items and charges ac
     const db = getConnection();
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
       INSERT INTO sessions(session_id,provider,updated_at) VALUES('chat','pi',datetime('now','-1 hour'))`);
-    db.prepare('INSERT INTO agent_assistants(owner,identity,settings) VALUES(1,?,?)').run(
+    db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,?,?)').run(
       'a',
       JSON.stringify({ digest: { ...DEFAULT_ROZ_DIGEST, enabled: true, model: 'test', maxPerHour: 2 } }),
     );
@@ -98,7 +98,7 @@ test('roll-up checkpoints stay private across the five-slice cap, hourly limit a
       INSERT INTO session_digests(session_id,owner,source_updated_at,status,digest_version,last_cursor_value,summary)
         SELECT session_id,1,updated_at,'ready',1,'24','legacy noise' FROM sessions;`);
     db.exec("UPDATE session_digests SET updated_at='2000-01-01T00:00:00.000Z'");
-    db.prepare('INSERT INTO agent_assistants(owner,identity,settings) VALUES(1,?,?)').run(
+    db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,?,?)').run(
       'a', JSON.stringify({ digest: { ...DEFAULT_ROZ_DIGEST, enabled: true, model: 'test', maxPerHour: 6 } }),
     );
     const cursors: number[] = [];
@@ -166,7 +166,7 @@ test('digest limits reject one-over outputs with a specific retryable error, and
     const db = getConnection();
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
       INSERT INTO sessions(session_id,provider,updated_at) VALUES('limits','pi',datetime('now','-1 hour'))`);
-    db.prepare('INSERT INTO agent_assistants(owner,identity,settings) VALUES(1,?,?)').run(
+    db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,?,?)').run(
       'a', JSON.stringify({ digest: { ...DEFAULT_ROZ_DIGEST, enabled: true, model: 'test', maxPerHour: 20 } }),
     );
     const empty = { summary: 'x'.repeat(600), topics: [], decisions: [], artifacts: [], openItems: [] };

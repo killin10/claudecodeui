@@ -131,7 +131,7 @@ for (const name of Object.keys(titles)) {
     'UPDATE sessions SET user_id=1,provider_session_id=?,jsonl_path=?,model=? WHERE session_id=?',
   ).run(native, file, execution.model, sid);
   if (binding) rozDb.attachRuntimeSession(binding, sid);
-  if (name === 'main') sessionControlDb.saveReceipt(1, 'create', 'assistant.' + binding, 'fixture', { sessionId: sid, title }, sid);
+  if (name === 'main') sessionControlDb.saveReceipt(1, 'create', 'roz.' + binding, 'fixture', { sessionId: sid, title }, sid);
   if (task) {
     const run = rozService.detail(1, task.id).runs[0];
     rozDb.setRunSession(run.id, sid);
@@ -149,12 +149,12 @@ for (const name of Object.keys(titles)) {
       createdAt: now,
       updatedAt: now,
     });
-    db.prepare("UPDATE agent_runs SET state='active',started_at=?,submission_id=? WHERE id=?").run(
+    db.prepare("UPDATE roz_runs SET state='active',started_at=?,submission_id=? WHERE id=?").run(
       now,
       submissionId,
       run.id,
     );
-    db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(task.id);
+    db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(task.id);
     rozDb.insertTaskEventMessage(
       { ...run, owner: 1, task: task.id },
       'progress',
@@ -171,8 +171,8 @@ for (const [key, title] of Object.entries({ scheduled: '检查明日计划', wai
     runAt: new Date(Date.now() + 86400000).toISOString(),
   });
   if (key === 'waiting') {
-    db.prepare("UPDATE agent_triggers SET enabled=0 WHERE task_id=?").run(task.id);
-    db.prepare("UPDATE agent_tasks SET status='waiting' WHERE id=?").run(task.id);
+    db.prepare("UPDATE roz_triggers SET enabled=0 WHERE task_id=?").run(task.id);
+    db.prepare("UPDATE roz_tasks SET status='waiting' WHERE id=?").run(task.id);
   }
   meta[key] = { task: task.id };
 }

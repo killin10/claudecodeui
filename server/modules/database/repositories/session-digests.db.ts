@@ -84,10 +84,10 @@ type Activity = {
 // Keep the same de-duplicated labels in search and in the (bounded) MCP list.
 function taskLabels(taskId: string) {
   return `WITH RECURSIVE names(name) AS (
-    SELECT replace(path,char(92),'/') FROM agent_output_files WHERE task_id=${taskId}
+    SELECT replace(path,char(92),'/') FROM roz_output_files WHERE task_id=${taskId}
     UNION ALL SELECT substr(name,instr(name,'/')+1) FROM names WHERE instr(name,'/')>0
   ) SELECT name AS label FROM names WHERE name<>'' AND instr(name,'/')=0
-    UNION SELECT title FROM agent_artifacts WHERE task_id=${taskId}`;
+    UNION SELECT title FROM roz_artifacts WHERE task_id=${taskId}`;
 }
 
 const chatText = `digest_search_text(d.title,d.summary,d.topics_json,d.decisions_json,d.artifacts_json,d.open_items_json,
@@ -109,7 +109,7 @@ function chatBranch(owner: number, searching: boolean, onlyOpenItems?: boolean) 
 const taskSummary = "COALESCE(NULLIF(t.digest,''),t.summary)";
 const taskText = `digest_search_text(t.title,${taskSummary},t.summary,t.cwd,t.provider,t.status,
       (SELECT group_concat(label,' ') FROM (${taskLabels('t.id')})),
-      (SELECT e.body FROM agent_timeline_entries e WHERE e.subject_task_id=t.id AND e.owner=t.owner
+      (SELECT e.body FROM roz_timeline_entries e WHERE e.subject_task_id=t.id AND e.owner=t.owner
         AND e.entry_kind='task_event' AND e.role='delivery' ORDER BY e.id DESC LIMIT 1))`;
 
 function taskBranch(searching: boolean) {
@@ -117,14 +117,14 @@ function taskBranch(searching: boolean) {
     t.title, t.status, ${taskSummary} AS summary, NULL AS topics_json, NULL AS decisions_json,
     NULL AS artifacts_json, '[]' AS open_items_json, strftime('%Y-%m-%dT%H:%M:%fZ',t.updated/1000.0,'unixepoch') AS last_activity_at,
     ${searching ? taskText : 'NULL'} AS search_text
-    FROM agent_tasks t WHERE t.owner=? AND NOT t.deletion
-    AND NOT EXISTS(SELECT 1 FROM agent_assistants cfg WHERE cfg.owner=t.owner AND json_extract(cfg.settings,'$.digest.includeTaskSessions')=0)
+    FROM roz_tasks t WHERE t.owner=? AND NOT t.deletion
+    AND NOT EXISTS(SELECT 1 FROM roz_profiles cfg WHERE cfg.owner=t.owner AND json_extract(cfg.settings,'$.digest.includeTaskSessions')=0)
     AND (
-      NOT EXISTS(SELECT 1 FROM agent_triggers tr WHERE tr.task_id=t.id AND tr.kind='once')
-      OR EXISTS(SELECT 1 FROM agent_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron')
-      OR EXISTS(SELECT 1 FROM agent_triggers tr WHERE tr.task_id=t.id AND tr.kind='once' AND json_extract(tr.spec_json,'$.reminderOnly')=0)
-      OR EXISTS(SELECT 1 FROM agent_artifacts a WHERE a.task_id=t.id)
-      OR EXISTS(SELECT 1 FROM agent_output_files f WHERE f.task_id=t.id))`;
+      NOT EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once')
+      OR EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron')
+      OR EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once' AND json_extract(tr.spec_json,'$.reminderOnly')=0)
+      OR EXISTS(SELECT 1 FROM roz_artifacts a WHERE a.task_id=t.id)
+      OR EXISTS(SELECT 1 FROM roz_output_files f WHERE f.task_id=t.id))`;
 }
 
 function searchFilters(input: Search, terms: string[]) {
@@ -162,7 +162,7 @@ export const sessionDigestsDb = {
 
     const filters = searchFilters(input, terms);
     // Only resolve the latest run and the bounded artifact list for tasks in the final page.
-    const session = withTasks ? `CASE WHEN kind='task' THEN (SELECT r.session_id FROM agent_runs r
+    const session = withTasks ? `CASE WHEN kind='task' THEN (SELECT r.session_id FROM roz_runs r
       WHERE r.task_id=p.ref_id AND r.owner=? AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) ELSE ref_id END` : 'ref_id';
     const artifacts = withTasks ? `CASE WHEN kind='task' THEN (SELECT json_group_array(label)
       FROM (${taskLabels('p.ref_id')} ORDER BY label LIMIT 12)) ELSE artifacts_json END` : 'artifacts_json';

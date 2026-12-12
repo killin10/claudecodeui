@@ -9,35 +9,35 @@ test('live task search matches literal terms across fields and follows transacti
     await initializeDatabase();
     const db = getConnection();
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'a','x'),(2,'b','x');
-      INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated) VALUES('t',1,'中文长词 周报 Pi ÉCOLE','r','c',0,'m',1000)`);
+      INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated) VALUES('t',1,'中文长词 周报 Pi ÉCOLE','r','c',0,'m',1000)`);
     const hits = (query: string, owner = 1) =>
       sessionDigestsDb.search(owner, { query }).map((row) => row.ref_id);
     for (const q of ['中', '中文长词', '周报', 'pI', '中文长词 Pi', 'école', 'É']) assert.deepEqual(hits(q), ['t']);
-    db.exec(`INSERT INTO agent_timeline_entries(owner,entry_kind,role,body,subject_task_id)
+    db.exec(`INSERT INTO roz_timeline_entries(owner,entry_kind,role,body,subject_task_id)
       VALUES(1,'task_event','delivery','text deliverable','t')`);
     assert.deepEqual(hits('deliverable'), ['t']);
-    db.exec(`INSERT INTO agent_assistants(owner,identity,settings) VALUES(1,'a','{"digest":{"includeTaskSessions":false}}')`);
+    db.exec(`INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,'a','{"digest":{"includeTaskSessions":false}}')`);
     assert.deepEqual(hits('deliverable'), []);
-    db.exec(`UPDATE agent_assistants SET settings='{"digest":{"includeTaskSessions":true}}' WHERE owner=1`);
+    db.exec(`UPDATE roz_profiles SET settings='{"digest":{"includeTaskSessions":true}}' WHERE owner=1`);
     assert.deepEqual(hits('deliverable'), ['t']);
     assert.deepEqual(hits('%'), []);
     assert.deepEqual(hits('Pi', 2), []);
-    db.exec(`BEGIN; UPDATE agent_tasks SET title='部署' WHERE id='t';`);
+    db.exec(`BEGIN; UPDATE roz_tasks SET title='部署' WHERE id='t';`);
     assert.deepEqual(hits('部署'), ['t']);
     assert.deepEqual(hits('中文长词'), []);
     db.exec('ROLLBACK');
     assert.deepEqual(hits('部署'), []);
-    db.exec(`INSERT INTO agent_triggers(id,owner,task_id,kind) VALUES('r',1,'t','once')`);
+    db.exec(`INSERT INTO roz_triggers(id,owner,task_id,kind) VALUES('r',1,'t','once')`);
     assert.deepEqual(hits('Pi'), []);
-    db.exec(`UPDATE agent_triggers SET spec_json='{"reminderOnly":false}' WHERE id='r'`);
+    db.exec(`UPDATE roz_triggers SET spec_json='{"reminderOnly":false}' WHERE id='r'`);
     assert.deepEqual(hits('Pi'), ['t']); // A deferred text report is not a pure reminder.
-    db.exec(`UPDATE agent_triggers SET spec_json='{"reminderOnly":true}' WHERE id='r'`);
+    db.exec(`UPDATE roz_triggers SET spec_json='{"reminderOnly":true}' WHERE id='r'`);
     assert.deepEqual(hits('Pi'), []);
-    db.exec(`INSERT INTO agent_artifacts(id,task_id,version,title,body) VALUES('a','t',1,'report','result')`);
+    db.exec(`INSERT INTO roz_artifacts(id,task_id,version,title,body) VALUES('a','t',1,'report','result')`);
     assert.deepEqual(hits('Pi'), ['t']);
-    db.exec("UPDATE agent_tasks SET summary='Audit trail',digest='Business outcome' WHERE id='t'");
-    db.exec("INSERT INTO agent_output_files(task_id,path,change) VALUES('t','/src/RozTaskEventCard.tsx','created')");
-    db.exec("UPDATE agent_timeline_entries SET body='later delivery' WHERE role='delivery'");
+    db.exec("UPDATE roz_tasks SET summary='Audit trail',digest='Business outcome' WHERE id='t'");
+    db.exec("INSERT INTO roz_output_files(task_id,path,change) VALUES('t','/src/RozTaskEventCard.tsx','created')");
+    db.exec("UPDATE roz_timeline_entries SET body='later delivery' WHERE role='delivery'");
     for (const q of ['RozTaskEventCard', 'report', 'Audit trail', 'later delivery'])
       assert.deepEqual(hits(q), ['t']);
     const task = sessionDigestsDb.search(1, { query: 'outCOME  周 RozTask', kind: 'task' })[0];
@@ -45,13 +45,13 @@ test('live task search matches literal terms across fields and follows transacti
     assert.deepEqual(JSON.parse(task.artifacts_json), ['RozTaskEventCard.tsx', 'report']);
     assert.deepEqual(hits('missing 周'), []);
     assert.deepEqual(sessionDigestsDb.search(1, { kind: 'task', onlyOpenItems: true }), []);
-    db.prepare("UPDATE agent_tasks SET title=? WHERE id='t'").run(String.raw`Pi 25%_x\foo`);
+    db.prepare("UPDATE roz_tasks SET title=? WHERE id='t'").run(String.raw`Pi 25%_x\foo`);
     assert.deepEqual(hits(String.raw`%_x\foo`), ['t']);
     assert.deepEqual(hits('%_z'), []);
     assert.deepEqual(hits('5__x'), []);
-    db.exec("DELETE FROM agent_output_files WHERE task_id='t'");
+    db.exec("DELETE FROM roz_output_files WHERE task_id='t'");
     assert.deepEqual(hits('RozTaskEventCard'), []);
-    db.exec(`DELETE FROM agent_tasks WHERE id='t'`);
+    db.exec(`DELETE FROM roz_tasks WHERE id='t'`);
     assert.deepEqual(hits('Pi'), []);
     sessionsDb.createSession('native', 'codex', '/fixture', 'Reparent');
     sessionsDb.createAppSession('app', 'codex', '/fixture');
@@ -88,9 +88,9 @@ test('upgrade removes the five-table projection without rewriting ready digests 
       ['session_digests', 'digest', ['delete']],
       ['session_digests', 'digest_v2', ['INSERT', 'UPDATE']],
       ...['tasks', 'runs', 'triggers', 'artifacts', 'output_files'].map(name =>
-        ['agent_' + name, 'digest_agent_' + name, ['INSERT', 'UPDATE', 'DELETE']] as const),
-      ['agent_assistants', 'digest_agent_opt', ['INSERT', 'UPDATE']],
-      ['agent_timeline_entries', 'digest_agent_delivery', ['INSERT', 'UPDATE', 'DELETE']],
+        ['roz_' + name, 'digest_agent_' + name, ['INSERT', 'UPDATE', 'DELETE']] as const),
+      ['roz_profiles', 'digest_agent_opt', ['INSERT', 'UPDATE']],
+      ['roz_timeline_entries', 'digest_agent_delivery', ['INSERT', 'UPDATE', 'DELETE']],
     ] as const) {
       for (const event of events) {
         db.exec(`CREATE TRIGGER IF NOT EXISTS ${prefix}_${event} AFTER ${event} ON ${table} BEGIN SELECT 1; END`);
@@ -125,11 +125,11 @@ test('very old digests normalize once and task search survives the digest column
     await initializeDatabase();
     const db = getConnection();
     // Pre-format-version installs used a write counter and marked partial slices ready.
-    db.exec(`ALTER TABLE agent_tasks DROP COLUMN digest;
+    db.exec(`ALTER TABLE roz_tasks DROP COLUMN digest;
       INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
-      INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated,summary)
+      INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated,summary)
         VALUES('t',1,'task','r','c',0,'m',1,'Full legacy summary');
-      INSERT INTO agent_output_files(task_id,path,change) VALUES('t','/fixture/BeforeUpgrade.ts','created');
+      INSERT INTO roz_output_files(task_id,path,change) VALUES('t','/fixture/BeforeUpgrade.ts','created');
       CREATE TRIGGER digest_INSERT AFTER INSERT ON session_digests BEGIN SELECT 1; END;
       INSERT INTO sessions(session_id,provider,updated_at) VALUES
         ('recent','pi',datetime('now','-1 hour')),('old','pi',datetime('now','-30 days')),('partial','pi',datetime('now','-1 hour'));
@@ -138,12 +138,12 @@ test('very old digests normalize once and task search survives the digest column
     await initializeDatabase();
     const task = sessionDigestsDb.search(1, { query: 'BeforeUpgrade' });
     assert.equal(task[0].summary, 'Full legacy summary');
-    assert.equal(db.prepare('SELECT digest FROM agent_tasks').pluck().get(), '');
+    assert.equal(db.prepare('SELECT digest FROM roz_tasks').pluck().get(), '');
     assert.deepEqual(sessionDigestsDb.search(1, { kind: 'chat' }).map(row => row.ref_id).sort(), ['old','recent']);
     assert.deepEqual(digestQueueDb.candidates(1, 7, 30).map(c => [c.id, c.cursor, c.version]), [
       ['partial', 0, 1], ['recent', 0, 1],
     ]);
-    db.exec("UPDATE agent_tasks SET digest='Business result'; UPDATE session_digests SET digest_version=2 WHERE session_id='recent'");
+    db.exec("UPDATE roz_tasks SET digest='Business result'; UPDATE session_digests SET digest_version=2 WHERE session_id='recent'");
     await initializeDatabase();
     assert.deepEqual(digestQueueDb.candidates(1, 7, 30).map(c => c.id), ['partial']);
     assert.equal(sessionDigestsDb.search(1, { query: 'BeforeUpgrade' })[0].summary, 'Business result');

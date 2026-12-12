@@ -17,7 +17,7 @@ import { ensureRozRuntimeDefaults } from './roz-runtime-interceptor.js';
 
 function initialSessionTitle(owner: number, rozSessionId: string): string | undefined {
   // The persisted creation receipt is also used when resuming pre-Roz sessions.
-  const receipt = sessionControlDb.receipt(owner, 'create', 'assistant.' + rozSessionId);
+  const receipt = sessionControlDb.receipt(owner, 'create', 'roz.' + rozSessionId);
   return receipt ? JSON.parse(receipt.response).title : undefined;
 }
 
@@ -40,7 +40,7 @@ export async function ensureRuntimeSession(owner: number, id: string) {
   if (isOwnerScopedProvider(rozSession.provider) && !projectsDb.getProjectPath(rozSession.directory)) {
     projectsDb.createProjectPath(rozSession.directory);
   }
-  const token = 'assistant.' + id;
+  const token = 'roz.' + id;
   // A retry must use the original creation title even if the owner has since changed language or Roz name.
   const previousTitle = initialSessionTitle(owner, id);
   const title = previousTitle ?? (rozSession.task

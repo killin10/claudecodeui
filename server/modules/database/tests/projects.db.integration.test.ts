@@ -81,7 +81,7 @@ test('projectsDb.getArchivedProjectPaths excludes assistant-bound directories', 
     const owner = Number(userDb.createUser('proj-arch-owner', 'hash').id);
     getConnection()
       .prepare(
-        "INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id) VALUES ('b-arch', ?, NULL, 'm1', '/workspace/assistant-archived', NULL)",
+        "INSERT INTO roz_sessions(id, owner, task_id, model, directory, session_id) VALUES ('b-arch', ?, NULL, 'm1', '/workspace/assistant-archived', NULL)",
       )
       .run(owner);
 
