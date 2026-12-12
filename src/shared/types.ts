@@ -6,7 +6,7 @@ import type { RozTask } from '@shared/roz';
 
 //----------------- ROZ ------------
 
-/** Highest-priority status to emphasize in the assistant's entry points. */
+/** Highest-priority status to emphasize in Roz entry points. */
 export type RozVisualState = 'paused' | 'attention' | 'replying' | 'unread' | 'active' | 'scheduled' | 'idle';
 
 /** Task groups and independent main-session signals shared by the sidebar and workspace header. */
@@ -153,7 +153,7 @@ export type ProjectSession = {
   [key: string]: unknown;
 };
 
-/** Native workspace selection supplied together when opening an assistant session. */
+/** Native workspace selection supplied together when opening a Roz session. */
 export type RozWorkspaceSelection = { project: Project; session: ProjectSession };
 
 /** Pagination metadata returned alongside a project's session page. */
@@ -453,7 +453,7 @@ export type SubagentInfo = {
   activityCount?: number;
 };
 
-/** Synthetic timeline entry injected by an embedding host (such as the personal assistant) without coupling Chat to feature domain types. */
+/** Synthetic timeline entry injected by an embedding host (such as Roz) without coupling Chat to feature domain types. */
 type ChatHostTimelineEvent = {
   id: string;
   anchorId: string;
@@ -461,7 +461,7 @@ type ChatHostTimelineEvent = {
   data: unknown;
 };
 
-/** Execution defaults supplied by an embedding host (such as the personal assistant). */
+/** Execution defaults supplied by an embedding host (such as Roz). */
 export type ChatExecutionOverride = {
   provider: LLMProvider;
   model: string;

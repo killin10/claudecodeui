@@ -65,7 +65,7 @@ test('expanded sidebar elevates assistant to header, footer retains settings and
   verifyRozNavigation();
   cleanup();
 
-  // Footer alone should no longer render the assistant link.
+  // Footer alone should no longer render the Roz link.
   render(
     <MemoryRouter>
       <SidebarFooter {...actions} currentVersion="1.37.7" releaseInfo={null} latestVersion={null} />

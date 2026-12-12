@@ -444,7 +444,7 @@ export function useProjectsState({
    * must read the latest values through refs instead of stale closures —
    * re-subscribing on every state change would risk missing events.
    */
-  // Holds a local rename for the private assistant session until `rozSelection` catches up,
+  // Holds a local rename for the private Roz session until `rozSelection` catches up,
   // avoiding any mutation of the user's regular project/session selection state.
   const [rozTitleOverride, setRozTitleOverride] = useState<{
     sessionId: string;
@@ -994,7 +994,7 @@ export function useProjectsState({
   }, [clearSessionAttention, effectiveSelectedSession?.id, isSessionViewVisible, sessionId]);
 
   useEffect(() => {
-    // The assistant owns a private session derived above without touching project selection state.
+    // Roz owns a private session derived above without touching project selection state.
     if (!sessionId || isRozSelectionActive) {
       return;
     }

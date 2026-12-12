@@ -18,7 +18,7 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
   const owned = new Map<string, NonNullable<ReturnType<typeof chatRunRegistry.getRun>>>();
   const trackers = new Map<string, ReturnType<typeof createSubmissionResult>>();
   const executing = new Set<string>();
-  // Preserve the existing protection for non-assistant CLI/scheduled submissions.
+  // Preserve the existing protection for non-Roz CLI/scheduled submissions.
   const ordinaryExecuting = new Set<string>();
   const cancellations = new Map<string, Promise<boolean>>();
   let timer: ReturnType<typeof setInterval> | undefined;

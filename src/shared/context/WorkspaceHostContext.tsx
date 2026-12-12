@@ -9,11 +9,11 @@ export type WorkspaceHostValue = {
   execution?: ChatExecutionOverride;
   /** Localized display title substituted when a hosted session still carries its initialTitle. */
   displayTitle?: string;
-  /** Host-owned active tab override (for example, the assistant's independent chat/files/git tab). */
+  /** Host-owned active tab override (for example, Roz's independent chat/files/git tab). */
   activeTab?: AppTab;
   /** Host-owned active tab setter paired with `activeTab`. */
   setActiveTab?: (tab: AppTab) => void;
-  /** Slash commands hidden by the host for its active provider (for example, `/compact` on Pi assistant). */
+  /** Slash commands hidden by the host for its active provider (for example, `/compact` in a Pi-backed Roz session). */
   excludedSlashCommands?: readonly string[];
 };
 

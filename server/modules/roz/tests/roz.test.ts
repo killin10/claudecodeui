@@ -418,7 +418,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   const { rozWorkspace } = await import('../roz-workspace.js');
   const db = getConnection();
   const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('workspace-owner','unused')").run().lastInsertRowid);
-  const destination = await fs.realpath(await mkdtemp(path.join(tmpdir(),'assistant-destination-')));
+  const destination = await fs.realpath(await mkdtemp(path.join(tmpdir(),'roz-destination-')));
   t.after(() => rm(destination,{recursive:true,force:true}));
   const initial = execution('native-model');
   const main = rozService.ensureRozSession(owner,'',initial);
@@ -471,7 +471,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   const syncTriggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'agent_sync_%'").all();
   assert.deepEqual(syncTriggers, []);
   await assert.rejects(rozWorkspace.preview(owner,path.join(destination,'child')),RozError);
-  const second = await fs.realpath(await mkdtemp(path.join(tmpdir(),'assistant-next-')));
+  const second = await fs.realpath(await mkdtemp(path.join(tmpdir(),'roz-next-')));
   t.after(() => rm(second,{recursive:true,force:true}));
   await rozWorkspace.request(owner,second,destination);
   closeConnection();
@@ -910,7 +910,7 @@ test('deleting a task with artifacts before configuring a custom workspace still
   const owner = Number(
     db.prepare("INSERT INTO users(username,password_hash) VALUES ('pre-workspace-delete-owner','unused')").run().lastInsertRowid,
   );
-  const destination = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-pre-delete-dest-')));
+  const destination = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'roz-pre-delete-dest-')));
   t.after(() => rm(destination, { recursive: true, force: true }));
 
   const item = rozService.create(owner, execution('pre-workspace'), {
@@ -953,7 +953,7 @@ test('deleting a task with artifacts before configuring a custom workspace still
   const rogueOwner = Number(
     db.prepare("INSERT INTO users(username,password_hash) VALUES ('rogue-meta-owner','unused')").run().lastInsertRowid,
   );
-  const rogueDest = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-rogue-dest-')));
+  const rogueDest = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'roz-rogue-dest-')));
   t.after(() => rm(rogueDest, { recursive: true, force: true }));
   const rogueSession = rozService.ensureRozSession(rogueOwner, '', execution('rogue'));
   const { directory: rogueDir } = db.prepare('SELECT directory FROM roz_sessions WHERE id=?').get(rogueSession) as { directory: string };
@@ -972,8 +972,8 @@ test('artifact paths are omitted while a workspace move is active and restored o
   const owner = Number(
     db.prepare("INSERT INTO users(username,password_hash) VALUES ('move-artifact-owner','unused')").run().lastInsertRowid,
   );
-  const firstDir = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-move-a-')));
-  const secondDir = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-move-b-')));
+  const firstDir = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'roz-move-a-')));
+  const secondDir = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'roz-move-b-')));
   t.after(() => Promise.all([rm(firstDir, { recursive: true, force: true }), rm(secondDir, { recursive: true, force: true })]));
 
   await rozWorkspace.request(owner, firstDir, '');
@@ -1262,12 +1262,12 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
   // Bound session is intercepted by Roz and given the active run context.
   const boundPromise = interceptor(
     fakeProvider,
-    'hello assistant',
+    'hello Roz',
     { sessionId: boundSessionId, projectPath: '/wrong/path' },
     { userId: owner, send() {} },
     fakeCreateRuntimeContext,
   );
-  assert.ok(boundPromise, 'bound assistant session should be intercepted');
+  assert.ok(boundPromise, 'bound Roz session should be intercepted');
   await boundPromise;
   assert.equal(seenRuns.length, 1);
   assert.equal(seenRuns[0]?.sessionId, boundSessionId);

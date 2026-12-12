@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { closeConnection, getConnection, initializeDatabase, rozDb, userDb } from '@/modules/database/index.js';
 
-const root = await mkdtemp(path.join(tmpdir(), 'assistant-parallel-'));
+const root = await mkdtemp(path.join(tmpdir(), 'roz-parallel-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
 await writeFile(process.env.DATABASE_PATH, '');
 const { rozService, queueDueChecks } = await import('../roz.service.js');

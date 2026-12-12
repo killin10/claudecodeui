@@ -168,7 +168,7 @@ function normalizeProjectPathForProvider(provider: string, projectPath: string):
 export const sessionsDb = {
   /**
    * Authorizes access to any indexed session: ordinary workspaces are shared,
-   * while owner-scoped providers (`antigravity`) and assistant sessions require
+   * while owner-scoped providers (`antigravity`) and Roz sessions require
    * a matching authenticated owner id.
    * Used by providers, projects, schedules, session-control, and websocket modules.
    */
@@ -871,7 +871,7 @@ export const sessionsDb = {
     return normalizeSessionRow(row) ?? null;
   },
 
-  /** Canonical, owner-visible metadata used by the assistant reader. Never accept native IDs here. */
+  /** Canonical, owner-visible metadata used by the Roz session reader. Never accept native IDs here. */
   inspectionRows(owner: number, filter: {
     id?: string; ids?: string[]; since?: string; until?: string; projectPath?: string; provider?: string;
     kind?: string; includeMainHistory?: boolean; includeArchived?: boolean; limit?: number; offset?: number;

@@ -669,7 +669,7 @@ test('acknowledged cancel settles as cancelled across microtask unwind depths wi
   }
 });
 
-test('queued() uses session_submissions_queue without temp sort and history pruning preserves assistant and referenced rows', async (t) => {
+test('queued() uses session_submissions_queue without temp sort and history pruning preserves Roz receipts and referenced rows', async (t) => {
   const { create, userId } = await fixture(t);
   const session = await create();
   const db = getConnection();
@@ -680,8 +680,8 @@ test('queued() uses session_submissions_queue without temp sort and history prun
   assert.ok(plan.some((step) => step.detail.includes('session_submissions_queue')));
   assert.ok(!plan.some((step) => step.detail.includes('USE TEMP B-TREE FOR ORDER BY')));
 
-  // Receipts: preserve assistant create receipts while pruning expired and excess ordinary receipts.
-  sessionControlDb.saveReceipt(userId, 'create', 'roz.bind-1', 'fp-a', { sessionId: session.sessionId, title: 'Assistant' });
+  // Receipts: preserve Roz create receipts while pruning expired and excess ordinary receipts.
+  sessionControlDb.saveReceipt(userId, 'create', 'roz.bind-1', 'fp-a', { sessionId: session.sessionId, title: 'Roz' });
   sessionControlDb.saveReceipt(userId, 'send', 'tok-expired', 'fp-0', { sessionId: session.sessionId, submissionId: 's0' });
   sessionControlDb.saveReceipt(userId, 'send', 'tok-1', 'fp-1', { sessionId: session.sessionId, submissionId: 's1' });
   sessionControlDb.saveReceipt(userId, 'send', 'tok-2', 'fp-2', { sessionId: session.sessionId, submissionId: 's2' });

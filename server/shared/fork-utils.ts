@@ -8,7 +8,7 @@ import { AppError } from '@/shared/utils.js';
 //----------------- EXECUTION DISPATCH CONTEXT ------------
 /**
  * Async context carrying the active submission id across runtime dispatch.
- * Used by Session Control, Roz, and Providers assistant context lookups
+ * Used by Session Control, Roz, and provider adapters
  * to verify which dispatched submission owns the current provider turn.
  */
 export const dispatchIdentity = new AsyncLocalStorage<string>();

@@ -514,7 +514,7 @@ test('Pi effort args, JSONL anchor forking, and relocation maintain valid v3 ses
     /missing or ambiguous/,
   );
 
-  // Relocating a Pi assistant thread rewrites header.cwd atomically.
+  // Relocating a Pi Roz thread rewrites header.cwd atomically.
   assert.equal(await relocatePiRozThread('native-1', '/relocated/dir'), true);
   assert.equal((await parsePiSessionFile(sourceFile)).header.cwd, '/relocated/dir');
   assert.equal(await relocatePiRozThread('nonexistent-id', '/relocated/dir'), false);
@@ -2357,7 +2357,7 @@ test('Pi extension omits exit_plan_mode wording in Roz/unattended plan mode and 
   const secondaryEntry = await readPiAuthStatus(agentDir, { env: {} });
   assert.deepEqual(secondaryEntry, { authenticated: true, method: 'api_key' });
 
-  // 4. Plan-mode block reason omits exit_plan_mode for unattended/assistant runs.
+  // 4. Plan-mode block reason omits exit_plan_mode for unattended/Roz runs.
   const runPlanBlock = async (binding: Record<string, unknown>) => {
     const scopePath = path.join(root, `scope-${Math.random().toString(36).slice(2)}.json`);
     await writeFile(scopePath, JSON.stringify(binding), 'utf8');

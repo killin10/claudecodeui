@@ -55,7 +55,7 @@ const TASKS_TAB: BuiltInTab = {
   icon: ClipboardCheck,
 };
 
-/** Rendered by WorkspaceHeader and the assistant's compact toolbar to show the built-in workspace tabs plus any enabled plugin tabs. */
+/** Rendered by WorkspaceHeader and Roz's compact toolbar to show the built-in workspace tabs plus any enabled plugin tabs. */
 export default function WorkspaceTabs({
   compact = false,
   chatUnread = false,

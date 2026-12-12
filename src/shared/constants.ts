@@ -34,7 +34,7 @@ export const PROJECT_DRAFT_PATH = '/workspace';
 
 // ---------------------------
 
-//----------------- ASSISTANT TASK PRESENTATION ------------
+//----------------- ROZ TASK PRESENTATION ------------
 
 /** Translation keys shared by task badges and run history. */
 export const ROZ_TASK_STATUS_KEYS: Record<RozTaskDisplayStatus, string> = {
@@ -91,7 +91,7 @@ export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_V
 
 // ---------------------------
 
-//----------------- ASSISTANT SETTINGS ------------
+//----------------- ROZ SETTINGS ------------
 /** Digest budget inputs and their inclusive bounds, also checked when saving from another section. */
 export const ROZ_DIGEST_BUDGET_FIELDS = [
   ['idleMinutes', 'unitMinutes', 5, 240],

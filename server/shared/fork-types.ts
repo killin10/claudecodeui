@@ -395,7 +395,7 @@ export type ProviderTokenUsageLookupArgs = {
 };
 
 // ---------------------------
-//----------------- PROVIDER RUNTIME INTERCEPTOR & ASSISTANT HOOKS ------------
+//----------------- PROVIDER RUNTIME INTERCEPTOR & ROZ HOOKS ------------
 /**
  * Generic interception seam invoked by `providerRuntimeService.run` before
  * dispatching to a provider's native runtime. Returning a Promise short-circuits
@@ -414,9 +414,9 @@ export type RuntimeRunInterceptor = (
 ) => Promise<unknown> | null;
 
 /**
- * Active assistant run metadata resolved for a dispatched provider turn.
+ * Active Roz run metadata resolved for a dispatched provider turn.
  *
- * Used by Providers assistant adapters (`roz-mcp-bridge.service.ts`,
+ * Used by Roz provider adapters (`roz-mcp-bridge.service.ts`,
  * `roz-turn-preflight.ts`, Codex/OpenCode/Pi/Antigravity hosts) and
  * Roz (`roz-runtime-interceptor.ts`).
  */
@@ -429,7 +429,7 @@ export type ActiveRozRunContext = {
 };
 
 /**
- * Localized error and status strings surfaced by provider-side assistant hosts.
+ * Localized error and status strings surfaced by provider-side Roz hosts.
  *
  * Used by Providers (`roz-mcp-bridge.service.ts`) and Roz (`roz-i18n.ts`).
  */
@@ -442,7 +442,7 @@ export type RozHostStrings = {
 };
 
 /**
- * In-process JSON-RPC handler for assistant MCP tool calls, avoiding loopback HTTP
+ * In-process JSON-RPC handler for Roz MCP tool calls, avoiding loopback HTTP
  * when the provider host and Roz run in the same Node process.
  *
  * Used by Providers (`roz-mcp-bridge.service.ts`) and Roz (`roz-mcp.ts`).
@@ -454,7 +454,7 @@ export type RozMcpJsonRpcHandler = (
 
 /**
  * Provider-side hook contract registered by Roz so provider adapters
- * can resolve active assistant context, verify MCP tools, and fetch instructions
+ * can resolve active Roz context, verify MCP tools, and fetch instructions
  * without importing Roz or querying Roz tables directly.
  *
  * Used by Providers (`roz-mcp-bridge.service.ts`) and Roz (`index.ts`).

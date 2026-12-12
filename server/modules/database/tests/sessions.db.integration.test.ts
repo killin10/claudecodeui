@@ -422,7 +422,7 @@ test('session lookups use julianday sorting, hide assistant bindings, and parame
       ['newer-space', 'older-iso'],
     );
 
-    // getSessionsByProjectPath excludes assistant-bound sessions.
+    // getSessionsByProjectPath excludes Roz-bound sessions.
     const owner = Number(userDb.createUser('asst-vis-owner', 'hash').id);
     sessionsDb.createSession('visible-session', 'claude', project, 'Visible');
     sessionsDb.createSession('roz-session', 'claude', project, 'Assistant');
@@ -657,7 +657,7 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
        VALUES ('as-vis-2', ?, NULL, 2, 0, 'm1', ?, NULL)`,
     ).run(alice, rozDirArchived);
 
-    // Owner-scoped and assistant visibility filters fail closed for null/omitted userId.
+    // Owner-scoped and Roz visibility filters fail closed for null/omitted userId.
     assert.deepEqual(
       sessionsDb.getAllSessions().map((r) => r.session_id),
       ['vis-shared-claude'],
@@ -674,7 +674,7 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
       sessionsDb.getAllSessions(alice).map((r) => r.session_id).sort(),
       ['vis-alice-agy', 'vis-alice-assistant', 'vis-shared-claude'],
     );
-    // Sidebar / project queries exclude assistant-bound sessions even for their owner.
+    // Sidebar / project queries exclude Roz-bound sessions even for their owner.
     assert.deepEqual(
       sessionsDb.getSessionsByProjectPath(sharedProject, alice).map((r) => r.session_id).sort(),
       ['vis-alice-agy', 'vis-shared-claude'],
@@ -684,7 +684,7 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
       { clause: '', params: [] },
     );
 
-    // Per-session authorization helper enforces owner-scoped and assistant ownership.
+    // Per-session authorization helper enforces owner-scoped and Roz ownership.
     assert.equal(canAccessIndexedSession('vis-shared-claude', null), true);
     assert.equal(canAccessIndexedSession('vis-alice-agy', alice), true);
     assert.equal(canAccessIndexedSession('vis-alice-agy', bob), false);
@@ -693,7 +693,7 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
     assert.equal(canAccessIndexedSession('vis-alice-assistant', bob), false);
     assert.equal(canAccessIndexedSession('vis-alice-assistant', 'not-a-number'), false);
 
-    // Project assistant exclusion hides both active and archived assistant workspace directories.
+    // Project queries hide both active and archived Roz workspace directories.
     assert.match(projectRozExclusionClause(), /NOT EXISTS \(SELECT 1 FROM roz_sessions/);
     assert.deepEqual(
       projectsDb.getProjectPaths().map((p) => p.project_path),

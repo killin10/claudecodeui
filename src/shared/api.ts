@@ -711,7 +711,7 @@ export const api = {
     update: () => post('/api/system/update'),
   },
 
-  // Personal assistant workspace, settings, tasks, events, and embedded session binding.
+  // Roz workspace, settings, tasks, events, and embedded session binding.
   roz: {
     models: (provider: string, options: ApiRequestOptions & { workspacePath?: string } = {}) => {
       const { workspacePath, ...requestOptions } = options;

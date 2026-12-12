@@ -459,12 +459,12 @@ describe('roz UI', () => {
     rozApi.openSession.mockResolvedValue(
       new Response(
         JSON.stringify({
-          sessionId: 'assistant-1',
-          initialTitle: 'Personal Assistant',
+          sessionId: 'roz-1',
+          initialTitle: 'Roz',
           execution: { provider: 'codex', model: 'gpt-5', effort: 'high', permissionMode: 'default' },
           details: {
-            project: { projectId: 'proj-a', displayName: 'Assistant', fullPath: '/roz' },
-            summary: 'Personal Assistant',
+            project: { projectId: 'proj-a', displayName: 'Roz', fullPath: '/roz' },
+            summary: 'Roz',
             createdAt: null,
             lastActivity: null,
           },
@@ -478,7 +478,7 @@ describe('roz UI', () => {
       name = next;
       act(() => wsListeners.forEach(listener => listener({ kind: 'roz_settings_changed', executionChanged: false })));
       await waitFor(() => assert.equal(result.current.execution?.displayTitle, next || 'roz:title'));
-      assert.equal(result.current.execution?.initialTitle, 'Personal Assistant');
+      assert.equal(result.current.execution?.initialTitle, 'Roz');
       assert.equal(rozApi.openSession.mock.calls.length, 1);
     }
   });
@@ -632,12 +632,12 @@ describe('roz UI', () => {
     rozApi.openSession.mockResolvedValue(
       new Response(
         JSON.stringify({
-          sessionId: 'assistant-1',
-          initialTitle: 'Personal Assistant',
+          sessionId: 'roz-1',
+          initialTitle: 'Roz',
           execution: { provider: 'codex', model: 'gpt-5', effort: 'high', permissionMode: 'default' },
           details: {
-            project: { projectId: 'proj-a', displayName: 'Assistant', fullPath: '/roz' },
-            summary: 'Personal Assistant',
+            project: { projectId: 'proj-a', displayName: 'Roz', fullPath: '/roz' },
+            summary: 'Roz',
             createdAt: null,
             lastActivity: null,
           },
@@ -658,8 +658,8 @@ describe('roz UI', () => {
           sessionId: '',
           execution: { provider: 'codex', model: 'gpt-5', effort: 'high', permissionMode: 'default' },
           details: {
-            project: { projectId: 'proj-a', displayName: 'Assistant', fullPath: '/roz' },
-            summary: 'Personal Assistant',
+            project: { projectId: 'proj-a', displayName: 'Roz', fullPath: '/roz' },
+            summary: 'Roz',
             createdAt: null,
             lastActivity: null,
           },

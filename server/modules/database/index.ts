@@ -41,7 +41,7 @@ export { sessionControlDb } from './repositories/session-control.db.js';
 
 // Used by the built-in schedule service for task and trigger persistence.
 export { schedulesDb } from './repositories/schedules.db.js';
-// Used by Providers, Session Control, Schedules, and WebSocket to identify assistant sessions/workspaces and look up active contexts.
+// Used by Providers, Session Control, Schedules, and WebSocket to identify Roz sessions/workspaces and look up active contexts.
 export {
   rozHistoryRequest,
   rozSession,
