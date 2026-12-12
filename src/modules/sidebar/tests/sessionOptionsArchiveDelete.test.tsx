@@ -7,8 +7,15 @@ import { test, vi } from 'vitest';
 
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 
+const policy = vi.hoisted(() => ({
+  digestExclusion: vi.fn(async () => Response.json({excluded:true,reason:'project',override:null})),
+  digestExclude: vi.fn(async () => Response.json({excluded:false,reason:null,override:false})),
+}));
+
 vi.mock('@/shared/api', () => ({
+  readApiJson: (res: Response) => res.json(),
   api: {
+    roz: policy,
     providerSessionId: async () => ({
       ok: true,
       json: async () => ({ data: { sessionId: 'native-session-1' } }),
@@ -49,6 +56,17 @@ const openMenu = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Session options for Session one' }));
   });
 };
+
+test('reads policy only on open and overrides an excluded project on restore', async () => {
+  policy.digestExclusion.mockClear();
+  render(<SessionOptions {...optionsProps()} />);
+  assert.equal(policy.digestExclusion.mock.calls.length,0);
+  await openMenu();
+  assert.equal(policy.digestExclusion.mock.calls.length,1);
+  await act(async () => fireEvent.click(screen.getByRole('menuitem',{name:'roz:digestIncludeSession'})));
+  assert.deepEqual(policy.digestExclude.mock.calls,[['session-1',false]]);
+  assert.ok(screen.getByRole('menuitem',{name:'roz:digestExcludeSession'}));
+});
 
 test('the desktop menu offers archive and delete as separate items', async () => {
   render(<SessionOptions {...optionsProps()} />);

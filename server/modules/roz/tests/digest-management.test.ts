@@ -47,6 +47,7 @@ test('ordinary digest control routes require owner, hide managed/foreign rows an
   });
   assert.equal((await call('items','GET',undefined,'')).status,401);
   for (const id of ['managed','foreign','shell']) {
+    assert.equal((await call(`sessions/${id}`)).status,404);
     assert.equal((await call(`sessions/${id}`,'PATCH',{excluded:true})).status,404);
     assert.equal((await call(`sessions/${id}/rerun`,'POST')).status,404);
   }
@@ -60,11 +61,33 @@ test('ordinary digest control routes require owner, hide managed/foreign rows an
   assert.equal((await call('sessions/chat/rerun','POST')).status,400);
   assert.equal((await call('sessions/chat','PATCH',{excluded:false})).status,200);
   assert.equal((await page('pending'))[0].sourceMsgCount,0);
+  const get = async () => (await call('sessions/chat')).json();
+  const patch = async (excluded: boolean | null) => (await call('sessions/chat','PATCH',{excluded})).json();
+  assert.deepEqual(await get(),{excluded:false,override:false,reason:null});
+  const db = getConnection();
+  db.exec(`UPDATE roz_profiles SET settings='{"digest":{"enabled":true,"excludedProjects":["/a/b"],"excludeScheduledSessions":true}}';
+    INSERT INTO projects(project_id,project_path) VALUES('child','/a/foo/../b/child'),('boundary','/a/bc');
+    UPDATE sessions SET project_path='/a/foo/../b/child' WHERE session_id='chat';
+    INSERT INTO schedules(id,user_id,session_id,name,message,timezone,misfire_policy,enabled,revision,created_at,updated_at)
+      VALUES('sc',1,'chat','scheduled','hello','UTC','skip',0,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`);
+  assert.deepEqual(await patch(null),{excluded:true,override:null,reason:'project'});
+  assert.equal((await page('excluded'))[0].excludeReason,'project');
+  assert.deepEqual(await patch(true),{excluded:true,override:true,reason:'manual'});
+  db.exec("UPDATE sessions SET project_path='/a/bc' WHERE session_id='chat'");
+  assert.deepEqual(await patch(null),{excluded:true,override:null,reason:'scheduled'});
+  assert.equal((await call('sessions/chat/rerun','POST')).status,400);
+  assert.deepEqual(await patch(false),{excluded:false,override:false,reason:null});
+  db.exec("UPDATE schedules SET deleted=1 WHERE id='sc'");
+  assert.deepEqual(await patch(null),{excluded:false,override:null,reason:null});
   getConnection().exec("UPDATE sessions SET updated_at=CURRENT_TIMESTAMP WHERE session_id='chat'");
   assert.equal((await call('sessions/chat/rerun','POST')).status,202);
   await rozDigestWorker.drain();
   assert.equal((await page('ready'))[0].summary,'hello');
   const event = rozDigestService.status(1).recentEvents[0];
+  assert.deepEqual(await patch(true),{excluded:true,override:true,reason:'manual'});
+  assert.deepEqual(rozDigestService.list(1,{}).items,[]);
+  await patch(false);
+  assert.equal((await page('ready'))[0].summary,'hello');
   assert.equal(event.mode,'rule'); assert.equal(event.title,'work [REDACTED]');
   assert.deepEqual(rozDigestService.status(2).recentEvents,[]);
 });

@@ -267,8 +267,10 @@ test('session_extensions follows session lifecycle across fork, dedup replacemen
       { [JSON.stringify(['gpt-5.4', 258400])]: 272000 },
       { provider: 'codex', merge: true, latestWindow: 272000 },
     );
+    sessionExtensionsDb.setDigestExcluded('native-codex',false);
     sessionsDb.createAppSession('app-codex', 'codex', '/workspace/life');
     sessionsDb.assignProviderSessionId('app-codex', 'native-codex');
+    assert.equal(sessionExtensionsDb.getDigestExcluded('app-codex'),false);
     assert.equal(sessionExtensionsDb.getContextWindow('app-codex'), 272000);
     assert.deepEqual(sessionExtensionsDb.getContextWindowMeta('app-codex'), {
       [JSON.stringify(['gpt-5.4', 258400])]: 272000,
@@ -279,6 +281,7 @@ test('session_extensions follows session lifecycle across fork, dedup replacemen
     sessionsDb.assignOwner('agy-src', owner);
     sessionsDb.assignProviderSessionId('agy-src', 'agy-native-src');
     sessionExtensionsDb.saveUsage('agy-src', 500, 1000000);
+    sessionExtensionsDb.setDigestExcluded('agy-src',true);
     sessionExtensionsDb.startTerminalCheckpoint('agy-src', 'agy-native-src', 2, 'abc123');
     sessionMessagesDb.save({
       provider: 'antigravity',
@@ -300,16 +303,15 @@ test('session_extensions follows session lifecycle across fork, dedup replacemen
       model: null,
       effort: null,
     });
+    assert.equal(sessionExtensionsDb.getDigestExcluded('agy-fork'),null);
+    sessionExtensionsDb.setDigestExcluded('agy-fork',true);
     assert.deepEqual(sessionExtensionsDb.readUsage('agy-fork'), { used: 500, total: 1000000 });
     assert.equal(sessionExtensionsDb.getTerminalCheckpoint('agy-fork'), undefined);
 
     // 3. Clearing context clears context fields and prunes empty rows.
     assert.equal(sessionsDb.clearProviderSessionContext('app-codex'), true);
     assert.equal(sessionExtensionsDb.getContextWindow('app-codex'), undefined);
-    assert.equal(
-      db.prepare('SELECT 1 FROM session_extensions WHERE session_id = ?').get('app-codex'),
-      undefined,
-    );
+    assert.equal(sessionExtensionsDb.getDigestExcluded('app-codex'),false);
 
     // 4. Deleting a session cascades to session_extensions.
     db.prepare('DELETE FROM sessions WHERE session_id = ?').run('agy-fork');

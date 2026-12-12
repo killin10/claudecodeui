@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { supportsDigestDraft } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 
@@ -19,8 +21,8 @@ export async function validateDigestSettings(
     throw new RozError('invalidField', 400, { name: 'digest.' + name, max: 500 });
   };
   if (input !== undefined && (!input || Array.isArray(input) || typeof input !== 'object')) invalid('settings');
-  const next = { ...previous, ...(input as Partial<RozDigestSettings>) };
-  for (const field of ['enabled', 'includeTaskSessions'] as const)
+  const next = { ...DEFAULT_ROZ_DIGEST, ...previous, ...(input as Partial<RozDigestSettings>) };
+  for (const field of ['enabled', 'includeTaskSessions', 'excludeScheduledSessions'] as const)
     if (typeof next[field] !== 'boolean') invalid(field);
   for (const [key, min, max] of [
     ['idleMinutes', 5, 240],
@@ -29,6 +31,9 @@ export async function validateDigestSettings(
   ] as const) {
     if (!Number.isSafeInteger(next[key]) || next[key] < min || next[key] > max) invalid(key);
   }
+  if (!Array.isArray(next.excludedProjects) || next.excludedProjects.length > 256 ||
+    next.excludedProjects.some(p => typeof p !== 'string' || p.length > 4096 || p.includes('\0') || !path.isAbsolute(p))) invalid('excludedProjects');
+  next.excludedProjects = [...new Set(next.excludedProjects.map(p => path.resolve(p)))];
   if (!Object.hasOwn(rozProviders, next.provider)) invalid('provider');
   for (const key of ['model', 'effort'] as const)
     if (typeof next[key] !== 'string' || next[key].length > 500) invalid(key);

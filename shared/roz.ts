@@ -18,6 +18,7 @@ export type RozTriggerSummary = {
 
 /** Per-owner opt-in configuration for background, tool-free session summaries. */
 export type RozDigestSettings = Pick<RozExecution, 'provider'|'model'|'effort'> & {
+  excludedProjects: string[]; excludeScheduledSessions: boolean;
   enabled: boolean; idleMinutes: number; backfillDays: number; maxPerHour: number; includeTaskSessions: boolean;
 };
 /** Live owner-scoped progress shared by the digest worker, API and settings view. */
@@ -27,14 +28,17 @@ export type RozDigestEvent = Pick<RozDigestJob,'sessionId'|'title'|'provider'|'c
   at:string; outcome:'ready'|'partial'|'skipped'|'failed'|'rate_limited'; mode:'model'|'rule'|null;
   model:string|null; durationMs:number; reason:string|null;
 };
+/** Effective per-session policy. Null override follows the owner’s rules. */
+export type RozDigestExclusion = { excluded: boolean; override: boolean | null; reason: 'manual' | 'project' | 'scheduled' | null };
 /** Settings detail projection for a visible ordinary session, including not-yet-indexed sessions. */
 export type RozDigestItem = {sessionId:string;title:string;provider:string;projectPath:string|null;status:string;excluded:boolean;
+  excludeReason: RozDigestExclusion['reason']; excludeOverride: boolean | null;
   summary:string;topics:string[];decisions:string[];artifacts:string[];openItems:string[];modelUsed:string|null;sourceMsgCount:number;
   retryCount:number;nextRetryAt:string|null;lastError:string|null;lastActivityAt:string;updatedAt:string|null;link:string};
 
 export const DEFAULT_ROZ_DIGEST: RozDigestSettings = {
   enabled: false, provider: 'pi', model: '', effort: 'low', idleMinutes: 30, backfillDays: 7,
-  maxPerHour: 20, includeTaskSessions: true,
+  maxPerHour: 20, includeTaskSessions: true, excludedProjects: [], excludeScheduledSessions: false,
 };
 /** Only Pi currently guarantees no native session, no MCP and no tools on its draft path. */
 export const DIGEST_PROVIDERS: readonly RozExecution['provider'][] = ['pi'];

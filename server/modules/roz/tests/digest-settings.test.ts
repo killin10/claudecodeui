@@ -15,8 +15,10 @@ test('legacy settings stay off and opt-in requires a stateless adapter, valid mo
     },
   );
   assert.deepEqual(await validateDigestSettings(undefined), DEFAULT_ROZ_DIGEST);
+  assert.deepEqual((await validateDigestSettings({excludedProjects:['/a/b/','/a/c/../b']})).excludedProjects,['/a/b']);
   for (const edit of [
-    { idleMinutes: 4 },
+    { excludedProjects: ['relative'] }, { excludedProjects: ['/a\0'] }, { excludedProjects: Array(257).fill('/a') },
+    { excludeScheduledSessions: 1 }, { idleMinutes: 4 },
     { backfillDays: 0 },
     { maxPerHour: 121 },
     { includeTaskSessions: 1 },

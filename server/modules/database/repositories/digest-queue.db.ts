@@ -1,3 +1,6 @@
+import type { RozDigestExclusion } from '../../../../shared/roz.js';
+import { digestReason, digestRuleJoins } from './digest-exclusion.js';
+import { sessionExtensionsDb } from './session-extensions.db.js';
 import { getConnection } from '../connection.js';
 
 const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -8,13 +11,13 @@ const eligible = `s.isArchived=0 AND NOT EXISTS(SELECT 1 FROM roz_sessions a WHE
   AND (d.owner IS NULL OR d.owner=@owner)
   AND (s.user_id=@owner OR (s.user_id IS NULL AND s.provider<>'antigravity'
     AND @owner=(SELECT min(id) FROM users WHERE is_active=1 HAVING count(*)=1)))`;
-const visible = `FROM sessions s LEFT JOIN session_digests d ON d.session_id=s.session_id WHERE ${eligible}`;
-const source = visible + ' AND COALESCE(d.excluded,0)=0';
+const visible = `FROM sessions s LEFT JOIN session_digests d ON d.session_id=s.session_id ${digestRuleJoins('@owner')} WHERE ${eligible}`;
+const source = visible + ` AND ${digestReason} IS NULL`;
 const withinWindow = "julianday(s.updated_at)>=julianday('now')-@days";
 const CURRENT_DIGEST_VERSION = 2;
 const dirty = `(d.source_updated_at IS NULL OR d.source_updated_at<>s.updated_at
   OR (d.digest_version<${CURRENT_DIGEST_VERSION} AND d.status IN ('ready','pending')))`;
-const status = `CASE WHEN d.excluded=1 THEN 'excluded' WHEN d.status IN ('failed','skipped') THEN d.status
+const status = `CASE WHEN ${digestReason} IS NOT NULL THEN 'excluded' WHEN d.status IN ('failed','skipped') THEN d.status
   WHEN d.status IS NULL OR d.status='pending' OR ${dirty} THEN 'pending' ELSE 'ready' END`;
 type Candidate = {
   id: string;
@@ -170,31 +173,35 @@ export const digestQueueDb = {
       .get({owner,days,idle}) as Record<'readyCount'|'pendingCount'|'failedCount'|'skippedCount'|'excludedCount'|'coolingCount'|'retryingCount',number>;
   },
   items(owner: number, days: number, filter: string, limit: number) {
-    return getConnection().prepare(`SELECT ${columns},${status} AS state,d.model_used AS modelUsed,
+    return getConnection().prepare(`SELECT ${columns},${status} AS state,${digestReason} AS reason,e.digest_excluded AS flag,d.model_used AS modelUsed,
       COALESCE(d.source_msg_count,0) AS sourceMsgCount,d.next_retry_at AS nextRetryAt,d.last_error AS lastError,d.updated_at AS updatedAt
       ${visible} AND ${withinWindow} AND (@filter='all' OR ${status}=@filter)
       ORDER BY julianday(s.updated_at) DESC,s.session_id LIMIT @limit`).all({owner,days,filter,limit}) as
-      Array<Candidate & {state:string;modelUsed:string|null;sourceMsgCount:number;nextRetryAt:string|null;lastError:string|null;updatedAt:string|null}>;
+      Array<Candidate & {state:string;reason:RozDigestExclusion['reason'];flag:number|null;modelUsed:string|null;sourceMsgCount:number;nextRetryAt:string|null;lastError:string|null;updatedAt:string|null}>;
   },
-  control(owner: number, id: string, action: 'rerun' | boolean) {
+  exclusion(owner: number, id: string): RozDigestExclusion | undefined {
+    const row = getConnection().prepare(`SELECT ${digestReason} AS reason,e.digest_excluded AS flag
+      ${visible} AND s.session_id=@id`).get({owner,id}) as {reason:RozDigestExclusion['reason'];flag:number|null} | undefined;
+    if (row) return {excluded:row.reason !== null, override:row.flag === null ? null : Boolean(row.flag), reason:row.reason};
+  },
+  control(owner: number, id: string, action: 'rerun' | boolean | null) {
     const db = getConnection();
     return db.transaction(() => {
-      const row = db.prepare(`SELECT COALESCE(d.excluded,0) AS excluded ${visible} AND s.session_id=@id`).get({owner,id}) as {excluded:number}|undefined;
-      if (!row) return 'missing';
-      if (action==='rerun' && row.excluded) return 'excluded';
-      if (action === false && row.excluded) {
-        // Keep the last good summary/checkpoint; only an explicit rerun discards it.
-        db.prepare(`UPDATE session_digests SET excluded=0,source_updated_at=NULL,status='pending',
-          next_retry_at=NULL,retry_count=0,last_error=NULL WHERE session_id=? AND owner=?`).run(id,owner);
-        return 'ok';
-      }
-      if (action==='rerun') {
-        // Replace only this owner's row to reset every checkpoint and failure field together.
+      const before = this.exclusion(owner,id);
+      if (!before) return 'missing';
+      if (action === 'rerun') {
+        if (before.excluded) return 'excluded';
         db.prepare('DELETE FROM session_digests WHERE session_id=? AND owner=?').run(id,owner);
+        return before;
       }
-      db.prepare(`INSERT INTO session_digests(session_id,owner,excluded) VALUES(?,?,?)
-        ON CONFLICT(session_id) DO UPDATE SET excluded=excluded.excluded`).run(id,owner,Number(action===true));
-      return 'ok';
+      sessionExtensionsDb.setDigestExcluded(id,action);
+      const after = this.exclusion(owner,id)!;
+      if (before.excluded && !after.excluded) {
+        db.prepare(`UPDATE session_digests SET status='pending',next_retry_at=NULL,retry_count=0,last_error=NULL
+          WHERE session_id=? AND owner=? AND NOT (status='ready' AND digest_version>=?
+            AND source_updated_at IS (SELECT updated_at FROM sessions WHERE session_id=?))`).run(id,owner,CURRENT_DIGEST_VERSION,id);
+      }
+      return after;
     })();
   },
   hot(owner: number, input: { since?: string; until?: string; projectPath?: string }, days: number) {

@@ -731,7 +731,8 @@ export const api = {
     ) => post('/api/roz/workspace/move', payload, options),
     digestItems: (status: string) => get(`/api/roz/digests/items${query({status})}`),
     digestRerun: (id: string) => post(`/api/roz/digests/sessions/${encodeURIComponent(id)}/rerun`,{}),
-    digestExclude: (id: string, excluded: boolean) => patch(`/api/roz/digests/sessions/${encodeURIComponent(id)}`,{excluded}),
+    digestExclusion: (id: string) => get(`/api/roz/digests/sessions/${encodeURIComponent(id)}`),
+    digestExclude: (id: string, excluded: boolean | null) => patch(`/api/roz/digests/sessions/${encodeURIComponent(id)}`,{excluded}),
     digestStatus: (options: ApiRequestOptions = {}) => get('/api/roz/digests/status',options),
     digestBackfill: (retryFailed: boolean) => post('/api/roz/digests/backfill',{retryFailed}),
     settings: (options: ApiRequestOptions = {}) =>

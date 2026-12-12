@@ -81,6 +81,7 @@ export const rozDigestWorker = {
     }, PERIOD).unref();
   },
   rerun(owner: number, id: string) {
+    if (rozDigestService.exclusion(owner,id).excluded) throw new RozError('digestRestoreFirst',400);
     if (!timer) throw new RozError('toolsOffline',503);
     if (!rozService.settings(owner).digest?.enabled) throw new RozError('actionUnavailable',400);
     rozDigestService.control(owner,id,'rerun');

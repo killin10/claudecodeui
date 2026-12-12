@@ -68,7 +68,7 @@ test('candidate admission, zero-token rules, bounded retries and manual retry re
     db.exec(`UPDATE sessions SET isArchived=1 WHERE session_id='archived';
       UPDATE sessions SET updated_at=CURRENT_TIMESTAMP WHERE session_id='hot';
       UPDATE sessions SET updated_at=datetime('now','-8 days') WHERE session_id='old';
-      INSERT INTO session_digests(session_id,owner,excluded) VALUES('excluded',1,1);
+      INSERT INTO session_extensions(session_id,digest_excluded) VALUES('excluded',1);
       INSERT INTO roz_sessions(id,owner,session_id,task_id,directory,model) VALUES('m',1,'main',NULL,'/m','m'),('t',1,'task','t','/t','m');`);
     assert.deepEqual(
       digestQueueDb
@@ -84,7 +84,7 @@ test('candidate admission, zero-token rules, bounded retries and manual retry re
     assert.equal(initial.pendingCount, 3);
     assert.ok(!rozDigestService.list(1, {}).pendingHotSessions.some(s => s.sessionId==='shell'));
     assert.equal(initial.lastError, null);
-    assert.equal(initial.hourlyUsed, 1); // The excluded row also has a recent updated_at.
+    assert.equal(initial.hourlyUsed, 0); // An exclusion is not a digest attempt.
     let calls = 0;
     const io = {
       running: async () => false,

@@ -46,6 +46,8 @@ Use the stable CloudCLI session ID. Provider-native IDs are returned as metadata
 
 Creating a session does not run a model. Provider and project path are required. Model and permission mode default to the server's settings and the response reports the selected configuration. Permission values are `default`, `auto`, `accept-edits`, `bypass-permissions` and `plan`, subject to provider capabilities. Unsupported models and modes fail validation.
 
+Use `session create --no-digest` to exclude the new session from summaries. The flag takes no value. `session show` reports `digestExcluded: true` only for an explicit exclusion; it does not report project or schedule rules. Omitting the flag keeps existing create tokens replayable. Reusing a token with a different opt-out conflicts.
+
 Use `session create --effort high` to set the session’s reasoning level. The server validates the level against the selected model in the project catalog. `session show` reports the stored `effort`.
 
 A send snapshots the stored model, effort and permission mode when it enters the queue. Use `session send --effort high` to override the level for one submission, including a follow-up in an existing session. UI runs also record their explicitly supplied permission mode for subsequent CLI sends. A browser-only selection that has not been sent is not yet server state. Queued submissions retain their captured settings.

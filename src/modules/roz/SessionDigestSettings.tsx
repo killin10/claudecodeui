@@ -7,6 +7,7 @@ import type { RozDigestItem, RozDigestJob, RozDigestEvent, RozDigestSettings } f
 import { api, readApiJson } from '@/shared/api';
 import { ROZ_DIGEST_BUDGET_FIELDS } from '@/shared/constants';
 import { Button, Input, SettingsCard, SettingsRow, SettingsSection, SettingsToggle } from '@/shared/ui';
+import { DigestProjectRules } from '@/modules/roz/DigestProjectRules';
 import { DigestDetails } from '@/modules/roz/DigestDetails';
 import { ExecutionSelect } from '@/modules/roz/ExecutionSelect';
 
@@ -109,6 +110,11 @@ export function SessionDigestSettings({
               <SettingsToggle ariaLabel={t(label)} checked={value[key]} onChange={enabled => change({ ...value, [key]: enabled })} />
             </SettingsRow>
           ))}
+          <SettingsRow label={t('digestSkipScheduled')}>
+            <SettingsToggle ariaLabel={t('digestSkipScheduled')} checked={value.excludeScheduledSessions ?? false}
+              onChange={excludeScheduledSessions => change({...value, excludeScheduledSessions})} />
+          </SettingsRow>
+          <DigestProjectRules excluded={value.excludedProjects ?? []} change={excludedProjects => change({...value, excludedProjects})} />
           <ExecutionSelect compact={false} draftProviders={DIGEST_PROVIDERS}
             value={{ ...value, permissionMode: 'default' }}
             change={({ provider, model, effort }) => change({ ...value, provider, model, effort })} />
@@ -151,7 +157,7 @@ export function SessionDigestSettings({
           {details && <DigestDetails items={items} events={status?.recentEvents ?? []} filter={filter}
             select={key => {setItems([]);setFilter(key);}} busy={working} canRun={!!saved?.enabled && !dirty}
             act={(id,action) => void perform(() => action==='rerun' ? api.roz.digestRerun(id) : api.roz.digestExclude(id,action),
-              action==='rerun' ? 'digestQueued' : action ? 'digestExcluded' : 'digestRestored')} />}
+              action==='rerun' ? 'digestQueued' : action === null ? 'digestFollowRules' : action ? 'digestExcluded' : 'digestRestored')} />}
         </SettingsCard>
       </SettingsSection>
       <SettingsCard>

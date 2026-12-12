@@ -6,7 +6,7 @@ import { Button } from '@/shared/ui';
 /** Settings detail panel: expanded rows keep their identity across background refreshes. */
 export function DigestDetails({items, events, filter, select, busy, canRun, act}: {
   items: RozDigestItem[]; events: RozDigestEvent[]; filter: string; select: (key: string) => void;
-  busy: boolean; canRun: boolean; act: (id: string, action: 'rerun' | boolean) => void;
+  busy: boolean; canRun: boolean; act: (id: string, action: 'rerun' | boolean | null) => void;
 }) {
   const { t } = useTranslation('roz');
   const labels: Record<string,string> = {all:'digestAll',pending:'indexPending',failed:'indexFailed',ready:'indexReady',
@@ -19,7 +19,8 @@ export function DigestDetails({items, events, filter, select, busy, canRun, act}
       <strong>{e.title}</strong> · {e.provider} · {t(labels[e.outcome])} · {e.cursor} / {e.total}
       <div className="text-xs text-muted-foreground">{new Date(e.at).toLocaleString()} · {e.durationMs} ms · {e.model ?? e.mode ?? '—'} {e.reason}</div>
     </li>)}</ul> : items.map(item => <details key={item.sessionId} className="min-w-0 rounded border p-3">
-      <summary className="cursor-pointer break-words"><strong>{item.title}</strong> · {item.provider} · {t(labels[item.status])}</summary>
+      <summary className="cursor-pointer break-words"><strong>{item.title}</strong> · {item.provider} · {t(labels[item.status])}
+        {item.excludeReason && <span className="ms-2 rounded bg-muted px-2 py-0.5 text-xs">{t('digestReason_' + item.excludeReason)}</span>}</summary>
       <div className="mt-3 space-y-2 break-words">
         <p className="whitespace-pre-wrap">{item.summary || '—'}</p>
         {([['digestTopics',item.topics],['digestDecisions',item.decisions],['outputs',item.artifacts],['digestOpen',item.openItems]] as const).map(([label,values]) =>
@@ -31,7 +32,9 @@ export function DigestDetails({items, events, filter, select, busy, canRun, act}
         <div className="flex flex-wrap items-center gap-2">
           <a className="underline" href={item.link}>{t('openSession')}</a>
           <Button type="button" size="sm" variant="outline" disabled={busy || item.excluded || !canRun} onClick={() => act(item.sessionId,'rerun')}>{t('digestRerun')}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(item.sessionId,!item.excluded)}>{t(item.excluded ? 'digestRestore' : 'digestIgnore')}</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(item.sessionId,!item.excluded)}>{t(item.excluded ? 'digestIncludeSession' : 'digestIgnore')}</Button>
+          {item.excludeOverride != null && <Button type="button" size="sm" variant="outline" disabled={busy}
+            onClick={() => act(item.sessionId,null)}>{t('digestFollowRules')}</Button>}
         </div>
       </div>
     </details>)}

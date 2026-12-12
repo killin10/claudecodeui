@@ -1,3 +1,4 @@
+import { digestReason, digestRuleJoins } from './digest-exclusion.js';
 import type { Database } from 'better-sqlite3';
 
 import { getConnection } from '@/modules/database/connection.js';
@@ -904,7 +905,7 @@ export const sessionsDb = {
       CASE WHEN a.id IS NULL THEN 'chat' WHEN a.task_id IS NULL THEN 'roz_main' ELSE 'roz_task' END AS kind,
       s.provider, COALESCE(s.custom_name, t.title, s.session_id) AS title, s.project_path AS projectPath,
       strftime('%Y-%m-%dT%H:%M:%fZ',s.created_at) AS createdAt, strftime('%Y-%m-%dT%H:%M:%fZ',s.updated_at) AS updatedAt,
-      s.isArchived, EXISTS(SELECT 1 FROM session_digests d WHERE d.owner=? AND d.session_id=s.session_id AND d.status='ready' AND d.digest_version>0 AND d.excluded=0) AS hasDigest ${from}
+      s.isArchived, EXISTS(SELECT 1 FROM session_digests d ${digestRuleJoins('d.owner')} WHERE d.owner=? AND d.session_id=s.session_id AND d.status='ready' AND d.digest_version>0 AND ${digestReason} IS NULL) AS hasDigest ${from}
       ORDER BY julianday(s.updated_at) DESC,s.session_id LIMIT ? OFFSET ?`).all(owner,...params, filter.limit ?? -1, filter.offset ?? 0) as Array<{
         sessionId: string; taskId: string | null; kind: 'chat'|'roz_main'|'roz_task'; provider: string;
         title: string; projectPath: string | null; updatedAt: string; createdAt: string; isArchived: number; hasDigest: number;

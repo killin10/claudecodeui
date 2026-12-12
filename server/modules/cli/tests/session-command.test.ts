@@ -24,6 +24,16 @@ test('mutations require explicit IDs and permanent intent; message sources are e
   assert.equal(parseSessionCommand(['send', '--session-id', 'a', '--message', '$(literal)']).options.message, '$(literal)');
 });
 
+test('create --no-digest is a valueless option limited to creation', () => {
+  const create = ['create','--project-path','/tmp','--provider','pi'];
+  assert.equal(parseSessionCommand([...create,'--no-digest']).options['no-digest'],true);
+  for (const extra of [['--no-digest','false'],['--no-digest=true'],['--no-digest','--no-digest']]) {
+    assert.throws(() => parseSessionCommand([...create,...extra]));
+  }
+  assert.throws(() => parseSessionCommand(['show','--session-id','s','--no-digest']));
+  assert.match(sessionHelp('create'),/--no-digest/);
+});
+
 test('help documents return codes, credentials and timeout behavior', () => {
   assert.equal(parseSessionCommand(['--help']).options.help, true);
   const help = sessionHelp('submission wait');

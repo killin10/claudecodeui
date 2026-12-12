@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { digestReason, digestRuleJoins } from './digest-exclusion.js';
 import type { Database } from 'better-sqlite3';
 
 import { getConnection } from '../connection.js';
@@ -17,16 +19,21 @@ CREATE TABLE IF NOT EXISTS session_digests (
   artifacts_json TEXT NOT NULL DEFAULT '[]', open_items_json TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','ready','skipped','failed')),
   skip_reason TEXT, model_used TEXT, retry_count INTEGER NOT NULL DEFAULT 0, next_retry_at TEXT, last_error TEXT,
-  excluded INTEGER NOT NULL DEFAULT 0, last_activity_at TEXT, updated_at TEXT NOT NULL DEFAULT (${timestamp})
-);
-CREATE INDEX IF NOT EXISTS idx_session_digests_owner_activity ON session_digests(owner, last_activity_at DESC)
-  WHERE status='ready' AND digest_version>0 AND excluded=0;
+  last_activity_at TEXT, updated_at TEXT NOT NULL DEFAULT (${timestamp})
+);`;
+const activityIndex = `CREATE INDEX IF NOT EXISTS idx_session_digests_owner_activity ON session_digests(owner, last_activity_at DESC)
+  WHERE status='ready' AND digest_version>0;
 `;
 
 /** Database initialization calls this after Roz migrations, for both new and existing databases. */
 export function initializeSessionDigests(db: Database) {
   // SQLite LOWER only folds ASCII. Normalize searchable fields like the bound LIKE patterns;
   // don't override LOWER for unrelated queries on this connection.
+  db.function('digest_project_contains', { deterministic: true }, (root, project) => {
+    if (typeof root !== 'string' || typeof project !== 'string' || !path.isAbsolute(project) || !path.isAbsolute(root)) return 0;
+    const relative = path.relative(root, project);
+    return Number(relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
+  });
   db.function('digest_search_text', { deterministic: true, varargs: true },
     (...fields: (string | null)[]) => fields.join(' ').toLowerCase());
   db.transaction(() => {
@@ -52,6 +59,17 @@ export function initializeSessionDigests(db: Database) {
       DROP TABLE IF EXISTS activity_index;
       DROP TABLE IF EXISTS digest_sweeps;
       DROP TABLE IF EXISTS digest_attempts;`);
+    const legacy = db.prepare("SELECT 1 FROM pragma_table_info('session_digests') WHERE name='excluded'").get();
+    if (legacy) {
+      db.exec(`INSERT INTO session_extensions(session_id,digest_excluded)
+        SELECT session_id,1 FROM session_digests WHERE excluded=1
+        ON CONFLICT(session_id) DO UPDATE SET digest_excluded=1;
+        DELETE FROM session_digests WHERE excluded=1 AND digest_version=0 AND summary='' AND status='pending' AND last_error IS NULL;
+        DROP INDEX IF EXISTS idx_session_digests_owner_activity;
+        ALTER TABLE session_digests DROP COLUMN excluded;`);
+    }
+    db.exec(activityIndex);
+    if (legacy && db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Foreign key violation during digest migration');
   })();
 }
 
@@ -108,7 +126,8 @@ function chatBranch(owner: number, searching: boolean, onlyOpenItems?: boolean) 
       d.title, d.status, d.summary, d.topics_json, d.decisions_json, d.artifacts_json, d.open_items_json, d.last_activity_at,
       ${searching ? chatText : 'NULL'} AS search_text
       FROM session_digests d JOIN sessions s ON s.session_id=d.session_id
-      WHERE d.owner=? AND d.status='ready' AND d.digest_version>0 AND d.excluded=0 AND s.isArchived=0
+      ${digestRuleJoins('d.owner')}
+      WHERE d.owner=? AND d.status='ready' AND d.digest_version>0 AND ${digestReason} IS NULL AND s.isArchived=0
       ${visible.clause} ${onlyOpenItems ? "AND d.open_items_json<>'[]'" : ''}`,
     args: [owner, ...visible.params],
   };

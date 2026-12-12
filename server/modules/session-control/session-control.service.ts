@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { rozSession, getConnection, sessionControlDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
+import { rozSession, getConnection, sessionControlDb, sessionExtensionsDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { providerCapabilitiesService, providerModelsService, providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import {
@@ -173,7 +173,7 @@ export const sessionControlService = {
   },
   async show(userId: number, id: string) {
     visibleSession(id, userId);
-    return describe(id, userId, await busyIds());
+    return { ...describe(id, userId, await busyIds()), digestExcluded: sessionExtensionsDb.getDigestExcluded(id) === true };
   },
   async create(userId: number, input: Record<string, unknown>, beforeAnnouncement?: (sessionId:string) => void) {
     const provider = enumField(input.provider, 'provider', LLM_PROVIDERS);
@@ -187,7 +187,8 @@ export const sessionControlService = {
     const allowedModes = [...new Set([...Object.keys(AUTOMATION_PERMISSION_MODE_MAP), ...NATIVE_MODES])];
     const mode = input.permissionMode === undefined ? undefined : enumField(input.permissionMode, 'permissionMode', allowedModes);
     const token = stringField(input.clientToken, 'clientToken');
-    const request = { provider, projectPath: path.resolve(projectPath), title, model: requestedModel, effort, permissionMode: mode ? permissionOption(resolveNativeMode(mode)!) : undefined };
+    if (input.digestExcluded !== undefined && typeof input.digestExcluded !== 'boolean') invalid('digestExcluded must be boolean.');
+    const request = { ...(input.digestExcluded === true ? {digestExcluded:true} : {}), provider, projectPath: path.resolve(projectPath), title, model: requestedModel, effort, permissionMode: mode ? permissionOption(resolveNativeMode(mode)!) : undefined };
     // Check receipts before filesystem/catalog probes: retries must retain the original result even after deletion.
     const replayed = peekReceipt<ReturnType<typeof describe>>({
       userId,
@@ -213,6 +214,7 @@ export const sessionControlService = {
     const result = receipt(userId, 'create', token, request, () => getConnection().transaction(() => {
       const created = sessionsService.createAppSession(provider, request.projectPath, title ?? 'New session', id => {
         if (isOwnerScopedProvider(provider)) sessionsDb.assignOwner(id, userId);
+        if (request.digestExcluded) sessionExtensionsDb.setDigestExcluded(id,true);
         beforeAnnouncement?.(id);
       });
       if (title) {
@@ -221,7 +223,7 @@ export const sessionControlService = {
       providerModelsService.setSessionModel(provider, created.sessionId, model);
       if (effort) providerModelsService.setSessionEffort(provider, created.sessionId, effort);
       sessionsDb.setSessionPermissionMode(created.sessionId, nativeMode);
-      return describe(created.sessionId, userId, new Set());
+      return { ...describe(created.sessionId, userId, new Set()), digestExcluded: request.digestExcluded === true };
     })());
     void broadcastSessionUpserted(result.sessionId).catch((error) => console.error('[SessionControl] Broadcast failed', error));
     return result;

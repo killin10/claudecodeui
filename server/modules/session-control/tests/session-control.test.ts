@@ -112,6 +112,17 @@ test('create uses named settings, rejects bad models, and deduplicates even afte
   assert.equal((await sessionControlService.list(userId, { projectPath: root })).items.length, 0);
 });
 
+test('digest opt-out is atomic and only true changes the legacy create fingerprint', async t => {
+  const {create,userId} = await fixture(t);
+  const normal = await create({clientToken:'old'});
+  assert.deepEqual(await create({clientToken:'old',digestExcluded:false}),normal);
+  assert.equal((await sessionControlService.show(userId,normal.sessionId)).digestExcluded,false);
+  await assert.rejects(create({clientToken:'old',digestExcluded:true}),/different input/);
+  const hidden = await create({clientToken:'new',digestExcluded:true});
+  assert.equal((await sessionControlService.show(userId,hidden.sessionId)).digestExcluded,true);
+  await assert.rejects(create({digestExcluded:1}),/boolean/);
+});
+
 test('send validates effort against the model and binds it to the idempotency receipt', async (t) => {
   const { create, userId } = await fixture(t);
   const session = await create({ effort: 'high', clientToken: 'create-high' });

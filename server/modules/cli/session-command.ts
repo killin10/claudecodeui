@@ -4,7 +4,7 @@ import { kebabToCamelCase, MESSAGE_SOURCE_OPTIONS } from './cli-command-framewor
 const SESSION_COMMANDS: Record<string, CliCommandDefinition> = {
   list: { options: ['provider', 'project-path', 'search', 'archive-state', 'execution-state', 'max-items', 'starting-token'], description: 'List sessions (automatically follows pagination unless max-items is set).' },
   show: { options: ['session-id'], required: ['session-id'], description: 'Show one CloudCLI session.' },
-  create: { options: ['provider', 'project-path', 'model', 'effort', 'title', 'permission-mode', 'client-token'], required: ['provider', 'project-path'], description: 'Create an empty session without starting a model.' },
+  create: { options: ['provider', 'project-path', 'model', 'effort', 'title', 'permission-mode', 'client-token', 'no-digest'], required: ['provider', 'project-path'], description: 'Create an empty session without starting a model.' },
   send: { options: ['session-id', ...MESSAGE_SOURCE_OPTIONS, 'effort', 'if-busy', 'client-token'], required: ['session-id'], description: 'Accept a durable message submission; return without waiting for execution.' },
   archive: { options: ['session-id'], required: ['session-id'], description: 'Archive an idle session without deleting its native data.' },
   restore: { options: ['session-id'], required: ['session-id'], description: 'Restore an archived session.' },
@@ -18,9 +18,10 @@ const SESSION_COMMANDS: Record<string, CliCommandDefinition> = {
 // Consumed by session-cli.ts to register the `cloudcli session` command family.
 export const SESSION_COMMAND_FAMILY: CliCommandFamily = {
   commands: SESSION_COMMANDS,
-  booleans: ['stdin', 'permanent'],
+  booleans: ['stdin', 'permanent', 'no-digest'],
   listQueryKeys: ['provider', 'project-path', 'search', 'archive-state', 'execution-state', 'starting-token'],
   helpLines: [
+    'create: --no-digest excludes the new session from summaries.',
     'create: --effort sets the session reasoning level. send: --effort overrides it for one submission.',
     'send: --if-busy queue|reject (default queue). --client-token deduplicates create/send requests.',
     'wait: --timeout-seconds defaults to 1800; timeout or Ctrl-C never cancels the server job.',
@@ -39,11 +40,11 @@ export const SESSION_COMMAND_FAMILY: CliCommandFamily = {
       case 'create': return context.request(
         'POST',
         '/sessions',
-        Object.fromEntries(
+        { ...(options['no-digest'] ? { digestExcluded: true } : {}), ...Object.fromEntries(
           ['provider', 'project-path', 'model', 'effort', 'title', 'permission-mode', 'client-token']
             .filter((key) => options[key] !== undefined)
             .map((key) => [kebabToCamelCase(key), options[key]]),
-        ),
+        ) },
       );
       case 'send': return context.request('POST', session + '/messages', {
         message: await context.message(options),

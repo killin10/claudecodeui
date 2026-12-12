@@ -5,6 +5,7 @@ import { getConnection } from '@/modules/database/connection.js';
 const SESSION_EXTENSIONS_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS session_extensions (
   session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+  digest_excluded INTEGER CHECK(digest_excluded IN (0, 1)),
   context_used INTEGER,
   context_window INTEGER,
   context_window_meta TEXT,
@@ -21,6 +22,7 @@ const ACP_COST_USD_META_KEY = '__acp_cost_usd';
 
 type SessionExtensionRow = {
   session_id: string;
+  digest_excluded: number | null;
   context_used: number | null;
   context_window: number | null;
   context_window_meta: string | null;
@@ -132,6 +134,7 @@ function pruneIfEmpty(db: Database, sessionId: string): void {
   db.prepare(
     `DELETE FROM session_extensions
      WHERE session_id = ?
+       AND digest_excluded IS NULL
        AND context_used IS NULL
        AND context_window IS NULL
        AND context_window_meta IS NULL
@@ -221,6 +224,9 @@ function migrateLegacyAppConfigWindows(db: Database): void {
 export function initializeSessionExtensionsSchema(db: Database): void {
   db.transaction(() => {
     db.exec(SESSION_EXTENSIONS_SCHEMA_SQL);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('session_extensions') WHERE name='digest_excluded'").get()) {
+      db.exec('ALTER TABLE session_extensions ADD COLUMN digest_excluded INTEGER CHECK(digest_excluded IN (0, 1))');
+    }
 
     if (tableExists(db, 'acp_context_usage')) {
       db.exec(`
@@ -261,6 +267,15 @@ export function initializeSessionExtensionsSchema(db: Database): void {
  * Consumed by `session-messages.db.ts`, `sessions.db.ts`, and `providers` runtime/usage adapters.
  */
 export const sessionExtensionsDb = {
+  getDigestExcluded(sessionId: string): boolean | null {
+    const value = getConnection().prepare('SELECT digest_excluded FROM session_extensions WHERE session_id=?').pluck().get(sessionId);
+    return value == null ? null : value === 1;
+  },
+  setDigestExcluded(sessionId: string, value: boolean | null) {
+    getConnection().prepare(`INSERT INTO session_extensions(session_id,digest_excluded) VALUES(?,?)
+      ON CONFLICT(session_id) DO UPDATE SET digest_excluded=excluded.digest_excluded,
+      updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`).run(sessionId,value === null ? null : Number(value));
+  },
   /** Returns persisted `{ used, total }` token usage for a session (used by ACP/Antigravity). */
   readUsage(sessionId: string): { used: number; total: number } | undefined {
     const row = getConnection()
@@ -598,7 +613,7 @@ export const sessionExtensionsDb = {
     return getConnection()
       .prepare(
         `SELECT session_id, context_used, context_window, context_window_meta, previous_agent,
-                terminal_native_id, terminal_event_count, terminal_digest
+                digest_excluded, terminal_native_id, terminal_event_count, terminal_digest
          FROM session_extensions WHERE session_id = ?`,
       )
       .get(sourceSessionId) as SessionExtensionRow | undefined;
@@ -611,8 +626,8 @@ export const sessionExtensionsDb = {
       .prepare(
         `INSERT INTO session_extensions (
            session_id, context_used, context_window, context_window_meta, previous_agent,
-           terminal_native_id, terminal_event_count, terminal_digest
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           digest_excluded, terminal_native_id, terminal_event_count, terminal_digest
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id) DO UPDATE SET
            context_used = COALESCE(session_extensions.context_used, excluded.context_used),
            context_window = COALESCE(session_extensions.context_window, excluded.context_window),
@@ -620,6 +635,7 @@ export const sessionExtensionsDb = {
            previous_agent = COALESCE(session_extensions.previous_agent, excluded.previous_agent),
            terminal_native_id = COALESCE(session_extensions.terminal_native_id, excluded.terminal_native_id),
            terminal_event_count = COALESCE(session_extensions.terminal_event_count, excluded.terminal_event_count),
+           digest_excluded = COALESCE(session_extensions.digest_excluded, excluded.digest_excluded),
            terminal_digest = COALESCE(session_extensions.terminal_digest, excluded.terminal_digest),
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
       )
@@ -629,6 +645,7 @@ export const sessionExtensionsDb = {
         captured.context_window,
         captured.context_window_meta,
         captured.previous_agent,
+        captured.digest_excluded,
         captured.terminal_native_id,
         captured.terminal_event_count,
         captured.terminal_digest,

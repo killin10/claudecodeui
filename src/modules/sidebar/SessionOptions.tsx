@@ -1,6 +1,6 @@
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 import { useEffect, useRef } from 'react';
-import { Archive, Clock, Check, Edit2, GitBranch, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { Archive, BookOpen, Clock, Check, Edit2, GitBranch, MoreHorizontal, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu } from '@/shared/ui';
@@ -9,6 +9,7 @@ import type { LLMProvider } from '@/shared/types';
 import { useSessionForkingProviders } from '@/shared/hooks/useProviderCapabilities';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import { PROVIDER_LABELS } from '@/modules/sidebar/utils/sidebarProjectFormatting';
+import { useDigestExclusion } from '@/modules/sidebar/hooks/useDigestExclusion';
 import SessionPinButton from '@/modules/sidebar/SessionPinButton';
 
 type SessionOptionsProps = {
@@ -69,6 +70,7 @@ function SessionOptionsContent({
   t,
 }: SessionOptionsProps & { onSchedule: () => void }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const digest = useDigestExclusion(sessionId);
   const showRename = isEditing;
   const providerLabel = PROVIDER_LABELS[provider];
   const { copyState, copyLabel, setOptionsOpen, handleCopyAction, isCopyPending, CopyStateIcon } =
@@ -157,7 +159,7 @@ function SessionOptionsContent({
           portal
           variant="ghost"
           size="icon"
-          onOpenChange={setOptionsOpen}
+          onOpenChange={open => { setOptionsOpen(open); digest.open(open); }}
           triggerClassName="h-7 w-7 text-muted-foreground opacity-70 hover:bg-muted hover:opacity-100"
           menuClassName="w-[260px] rounded-xl p-1.5 shadow-xl"
           header={(
@@ -175,6 +177,12 @@ function SessionOptionsContent({
               icon: Clock,
               onSelect: onSchedule,
             },
+            ...(digest.state ? [{
+              key: 'digest', icon: BookOpen,
+              label: t(digest.state.excluded ? 'roz:digestIncludeSession' : 'roz:digestExcludeSession'),
+              description: digest.error, disabled: digest.busy, closeOnSelect: false,
+              onSelect: digest.toggle,
+            }] : []),
             ...(projectId !== null ? [{
               key: 'rename',
               label: 'Rename session',

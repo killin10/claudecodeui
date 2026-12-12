@@ -78,11 +78,13 @@ export function rozRouter() {
     rozDigestWorker.rerun(owner(req),req.params.sessionId);
     res.status(202).json({accepted:true});
   });
+  router.get('/digests/sessions/:sessionId',(req,res) => {
+    res.json(rozDigestService.exclusion(owner(req),req.params.sessionId));
+  });
   router.patch('/digests/sessions/:sessionId',(req,res) => {
     const id = owner(req), {excluded} = plainBody(req);
-    if (typeof excluded!=='boolean') throw new RozError('invalidField',400,{name:'excluded',max:1});
-    rozDigestService.control(id,req.params.sessionId,excluded);
-    res.json({excluded});
+    if (excluded!==null && typeof excluded!=='boolean') throw new RozError('invalidField',400,{name:'excluded',max:1});
+    res.json(rozDigestService.control(id,req.params.sessionId,excluded));
   });
   router.post('/digests/backfill', (req,res)=>{
     const id=owner(req), body=plainBody(req);

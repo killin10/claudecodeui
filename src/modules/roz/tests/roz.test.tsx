@@ -56,6 +56,7 @@ const providerAuthStatusApi = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/api', () => ({
   api: {
     roz: rozApi,
+    projects: async () => Response.json([{fullPath:"/fixture/project"}]),
     providers: { authStatus: providerAuthStatusApi },
   },
   readApiJson: async (response: Response) => {
@@ -1297,6 +1298,8 @@ describe('roz UI', () => {
     const view = renderSettings('?section=digest');
     const toggle = await view.findByRole('switch', { name: 'digestEnable' });
     expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(view.getByRole('switch',{name:'digestSkipScheduled'}));
+    fireEvent.click(await view.findByRole('checkbox',{name:'/fixture/project'}));
     expect((view.getByLabelText('executor') as HTMLSelectElement).value).toBe('pi');
     await view.findByRole('option', { name: 'Light model' });
     fireEvent.change(view.getByLabelText('model'), { target: { value: 'fixture/light' } });
@@ -1304,7 +1307,7 @@ describe('roz UI', () => {
     fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
     await view.findByText('common:messages.savedSuccessfully');
     expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
-      digest: expect.objectContaining({ enabled: false, provider: 'pi', model: 'fixture/light', effort: 'medium' }),
+      digest: expect.objectContaining({ excludeScheduledSessions:true, excludedProjects:['/fixture/project'], enabled: false, provider: 'pi', model: 'fixture/light', effort: 'medium' }),
     }));
     expect((view.getByRole('button', { name: 'digestScan' }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -1350,7 +1353,7 @@ describe('roz UI', () => {
     expect(view.getByText('Topic')).toBeTruthy();
     expect(view.getByRole('link',{name:'openSession'}).getAttribute('href')).toBe('/session/s');
     fireEvent.click(view.getByRole('button',{name:'digestIgnore'}));
-    fireEvent.click(await view.findByRole('button',{name:'digestRestore'}));
+    fireEvent.click(await view.findByRole('button',{name:'digestIncludeSession'}));
     await view.findByText('digestRestored');
     await waitFor(()=>expect((view.getByRole('button',{name:'digestRerun'}) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(view.getByRole('button',{name:'digestRerun'}));

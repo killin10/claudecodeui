@@ -108,12 +108,22 @@ test('upgrade removes the five-table projection without rewriting ready digests 
               ('partial',1,2,'pending','Checkpoint','message_index','22','[]');`);
     const snapshot = db.prepare('SELECT * FROM session_digests ORDER BY session_id');
     const before = snapshot.all();
+    db.exec(`ALTER TABLE session_extensions DROP COLUMN digest_excluded;
+      ALTER TABLE session_digests ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0;
+      DROP INDEX idx_session_digests_owner_activity;
+      CREATE INDEX idx_session_digests_owner_activity ON session_digests(owner,last_activity_at DESC)
+        WHERE status='ready' AND digest_version>0 AND excluded=0;
+      UPDATE session_digests SET excluded=1 WHERE session_id='partial';
+      INSERT INTO sessions(session_id,provider) VALUES('placeholder','pi');
+      INSERT INTO session_digests(session_id,owner,excluded) VALUES('placeholder',1,1)`);
     await initializeDatabase();
     await initializeDatabase();
     assert.deepEqual(triggers.all(), []);
     assert.deepEqual(db.prepare(`SELECT name FROM sqlite_master WHERE name GLOB 'activity_*' OR name GLOB 'digest_*'
       OR name='session_digests'`).pluck().all(), ['session_digests']);
     assert.deepEqual(snapshot.all(), before);
+    assert.deepEqual(db.prepare('SELECT session_id FROM session_extensions WHERE digest_excluded=1 ORDER BY session_id').pluck().all(), ['partial','placeholder']);
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
     assert.deepEqual(sessionDigestsDb.search(1, { query: '迁 kept' }).map(row => row.ref_id), ['done']);
   } finally {
     closeConnection();

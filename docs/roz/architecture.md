@@ -59,16 +59,19 @@
 
 ## 普通会话摘要
 
-在 Roz 设置的「会话摘要」页可以查看当前分片进度、上次和下次扫描时间，或展开明细处理某个会话。冷却中和退避重试中是待处理会话的子集，不应与待处理数相加。最近 20 条运行记录按账号保存在内存中，重启会清空；摘要、游标、排除标记和重试时间保存在原有的 `session_digests` 表中。
+在 Roz 设置的「会话摘要」页可以查看当前分片进度、上次和下次扫描时间，或展开明细处理某个会话。冷却中和退避重试中是待处理会话的子集，不应与待处理数相加。最近 20 条运行记录按账号保存在内存中，重启会清空；摘要、游标和重试时间保存在 `session_digests`；忽略会话不再创建摘要占位行。
+
+`session_extensions.digest_excluded` 保存单会话覆盖：1 强制排除，0 强制参与，NULL（含没有扩展行）跟随规则。去重合并保留覆盖，分叉不继承。账号的摘要设置中，`excludedProjects` 默认空数组，匹配绝对目录及其子目录而非同名前缀；`excludeScheduledSessions` 默认 false，打开后跳过绑定未删除定时任务的会话。两条规则同时命中时显示项目规则。侧栏菜单可改变单会话覆盖；在摘要明细中选择「恢复跟随规则」即可清除覆盖。
 
 以下接口都需要登录，限定当前账号可见的普通会话，不包含 Roz 主会话和任务会话：
 
 | 接口（前缀 `/api/roz/digests`） | 用途 |
 | --- | --- |
 | `GET /status` | 返回回溯窗口内的计数、小时配额、`running`、`activeJob`、扫描时间、最近错误与流水。 |
-| `GET /items?status=pending&limit=30` | 返回 `{items}`；支持 all、pending、ready、failed、excluded，最多 100 条。pending 包含还没有摘要行的会话。 |
+| `GET /items?status=pending&limit=30` | 返回 `{items}`；支持 all、pending、ready、failed、excluded，最多 100 条。pending 包含还没有摘要行的会话；每行的 excludeReason 和 excludeOverride 分别给出排除来源及显式覆盖。 |
 | `POST /sessions/:sessionId/rerun` | 清除游标和失败状态，立即优先排队。202 表示已受理，不表示生成完成；已忽略的会话须先恢复。 |
-| `PATCH /sessions/:sessionId` | 提交 `{"excluded":true}` 忽略会话，或提交 false 恢复。 |
+| `GET /sessions/:sessionId` | 返回 `{excluded, override, reason}`；reason 为 manual、project、scheduled 或 null。只允许读取可见的普通会话。 |
+| `PATCH /sessions/:sessionId` | `excluded` 传 true 强制排除，false 强制参与（即使命中规则），null 清除覆盖；返回与 GET 相同的最新状态。 |
 | `POST /backfill` | 立即扫描，`retryFailed:true` 会重新排队失败条目。 |
 
 常规扫描间隔为 15 分钟。每个会话一轮最多处理 5 片；本轮有进展、仍有可处理候选且小时配额未用尽时，worker 在 30 秒后续跑。主动重跑不等冷却，但仍检查会话是否正在对话并遵守模型配额。服务端每次会话处理和扫描结束各输出一行 `[Digest]` 日志，不记录标题、提示词或正文。

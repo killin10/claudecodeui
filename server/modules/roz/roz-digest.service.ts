@@ -304,6 +304,7 @@ export const rozDigestService = {
   items(owner: number, filter: string, limit: number): RozDigestItem[] {
     return digestQueueDb.items(owner,rozService.settings(owner).digest!.backfillDays,filter,limit).map(r => ({
       sessionId:r.id,title:redactSessionText(r.title),provider:redactSessionText(r.provider),projectPath:r.project && redactSessionText(r.project),
+      excludeReason:r.reason,excludeOverride:r.flag === null ? null : Boolean(r.flag),
       status:r.state,excluded:r.state==='excluded',summary:redactSessionText(r.summary ?? ''),topics:labels(r.topics || '[]'),
       decisions:labels(r.decisions || '[]'),artifacts:labels(r.artifacts || '[]'),openItems:labels(r.openItems || '[]'),
       modelUsed:r.modelUsed && redactSessionText(r.modelUsed),sourceMsgCount:r.sourceMsgCount,retryCount:r.retry,
@@ -311,12 +312,18 @@ export const rozDigestService = {
       updatedAt:r.updatedAt,link:'/session/'+encodeURIComponent(r.id),
     }));
   },
-  control(owner: number, id: string, action: 'rerun'|boolean) {
+  exclusion(owner: number, id: string) {
+    const state = digestQueueDb.exclusion(owner,id);
+    if (!state) throw new RozError('denied',404);
+    return state;
+  },
+  control(owner: number, id: string, action: 'rerun'|boolean|null) {
     if (action!==true && jobs.get(owner)?.sessionId===redactSessionText(id)) throw new RozError('waitStop',409);
     hourlyWindow(owner); // Seed before the first manual write, which is not a model call.
     const outcome = digestQueueDb.control(owner,id,action);
     if (outcome==='missing') throw new RozError('denied',404);
     if (outcome==='excluded') throw new RozError('digestRestoreFirst',400);
+    return outcome;
   },
   list(owner: number, input: Record<string, unknown>) {
     const config = rozService.settings(owner).digest!;

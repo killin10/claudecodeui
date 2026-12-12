@@ -35,7 +35,7 @@ export function createSessionControlRouter(dispatcher: ReturnType<typeof createS
     res.json(await sessionControlService.list(user(res), input));
   }));
   router.post('/sessions', asyncHandler(async (req, res) => {
-    const input = body(req, ['provider', 'projectPath', 'model', 'effort', 'title', 'permissionMode', 'clientToken']);
+    const input = body(req, ['provider', 'projectPath', 'model', 'effort', 'title', 'permissionMode', 'clientToken', 'digestExcluded']);
     res.status(201).json(await sessionControlService.create(user(res), input));
   }));
   router.get('/sessions/:sessionId', asyncHandler(async (req, res) => res.json(await sessionControlService.show(user(res), id(req)))));
