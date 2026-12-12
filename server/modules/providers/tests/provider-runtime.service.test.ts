@@ -158,7 +158,7 @@ test('fails closed on Roz sessions and workspaces when Roz runtime hooks are unr
   const prevDb = process.env.DATABASE_PATH;
   const root = await mkdtemp(path.join(os.tmpdir(), 'provider-runtime-fail-closed-'));
   const ordinaryDir = path.join(root, 'ordinary-project');
-  const rozWorkspaceDir = path.join(root, 'assistant-workspaces', 'owner');
+  const rozWorkspaceDir = path.join(root, 'roz-workspaces', 'owner');
   await mkdir(ordinaryDir, { recursive: true });
   await mkdir(rozWorkspaceDir, { recursive: true });
 

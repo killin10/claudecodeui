@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase, rozDb, sessionControlDb, sessionDigestsDb } from '../index.js';
+import { fingerprint } from '@/shared/index.js';
+
+import {
+  closeConnection, getConnection, initializeDatabase, projectsDb, rozDb, rozSession, rozWorkspace,
+  sessionControlDb, sessionDigestsDb,
+} from '../index.js';
 import { INIT_SCHEMA_SQL } from '../schema.js';
 
 const fixture = new URL('../../../../tests/fixtures/roz-storage-eed4f0ac.sql', import.meta.url);
@@ -28,7 +33,10 @@ async function withLegacyStore(run: (root: string) => Promise<void>) {
         (1,'agent.command','cmd','fp','{}',NULL),
         (1,'create','assistant.main','fp-create','{"sessionId":"runtime","title":"Initial title"}','runtime'),
         (1,'agent.command','duplicate','obsolete','{}',NULL),
-        (1,'roz.command','duplicate','canonical','{}',NULL);
+        (1,'roz.command','duplicate','canonical','{}',NULL),
+        (1,'create','assistant.duplicate','obsolete','{}',NULL),
+        (1,'create','roz.duplicate','canonical','{}',NULL),
+        (1,'unrelated','assistant.other','unrelated','{}',NULL);
     `);
     db.prepare("INSERT INTO projects(project_id,project_path) VALUES('project',?)").run(directory);
     db.prepare("INSERT INTO sessions(session_id,provider,custom_name,project_path,user_id) VALUES('runtime','claude','Initial title',?,1)").run(directory);
@@ -37,6 +45,12 @@ async function withLegacyStore(run: (root: string) => Promise<void>) {
     db.exec(`INSERT INTO agent_runs(id,owner,task_id,revision,agent_session_id,model,input,session_id)
       VALUES('run',1,'task',1,'main','m','{}','runtime');
       UPDATE agent_artifacts SET run_id='run'`);
+    const meta = path.join(directory, '.cloudcli-assistant');
+    await mkdir(path.join(meta, 'artifacts', 'task'), { recursive: true });
+    await writeFile(path.join(meta, 'artifacts', 'task', '1.md'), 'original');
+    for (const file of ['identity', 'instructions.md', 'memory.md', 'profile.md']) {
+      await writeFile(path.join(meta, file), file);
+    }
     await run(root);
   } finally {
     closeConnection();
@@ -47,24 +61,125 @@ async function withLegacyStore(run: (root: string) => Promise<void>) {
 }
 
 test('upgrades the eed4f0ac store without breaking references, search or command replay', async () => {
-  await withLegacyStore(async () => {
+  await withLegacyStore(async root => {
     const db = getConnection();
+    const original = path.join(root, 'assistant-workspaces', 'main');
+    const directory = path.join(root, 'roz-workspaces', 'main');
+    const request = { provider: 'claude', projectPath: original, title: 'Initial title', model: 'm', permissionMode: 'default' };
+    db.prepare("UPDATE idempotency_receipts SET fingerprint=?, response=? WHERE token='assistant.main'")
+      .run(fingerprint(request), JSON.stringify({ ...request, sessionId: 'runtime' }));
     const objects = (glob: string) => db.prepare('SELECT name FROM sqlite_master WHERE name GLOB ? ORDER BY name').pluck().all(glob) as string[];
-    const indexes = [...objects('idx_agent_*').map(name => name.replace('idx_agent_', 'idx_roz_').replace('runs_agent_session','runs_roz_session')), 'idx_roz_work', 'idx_roz_task_list'].sort();
+    const definitions = (where: string) => (db.prepare(`SELECT sql FROM sqlite_master WHERE ${where}`).pluck().all() as string[])
+      .map(sql => sql.replace(/\s+/g, ''));
+    const expectedDDL = definitions("type IN ('index','trigger') AND (name GLOB 'idx_agent_*' OR name GLOB 'agent_*')")
+      .map(sql => sql.replaceAll('agent_task_list', 'idx_roz_task_list').replaceAll('agent_work', 'idx_roz_work')
+        .replaceAll('agent_', 'roz_')).sort();
     for (let attempt = 0; attempt < 2; attempt++) {
       await initializeDatabase();
       assert.deepEqual(objects('agent_*'), []);
       assert.deepEqual(objects('idx_agent_*'), []);
-      assert.deepEqual(objects('idx_roz_*'), indexes);
+      assert.deepEqual(definitions("type IN ('index','trigger') AND (name GLOB 'idx_roz_*' OR name GLOB 'roz_*')").sort(), expectedDDL);
       assert.deepEqual(objects('roz_*'), ['roz_artifacts','roz_interactions','roz_output_files','roz_profiles','roz_runs','roz_session_directory','roz_sessions','roz_stop_tracking','roz_tasks','roz_timeline_entries','roz_triggers']);
       assert.deepEqual(db.pragma('foreign_key_check'), []);
       assert.equal(db.prepare('SELECT roz_session_id FROM roz_runs JOIN roz_artifacts ON run_id=roz_runs.id').pluck().get(), 'main');
       assert.equal(rozDb.getCommand(1, 'cmd')?.fingerprint, 'fp');
       assert.equal(rozDb.getCommand(1, 'duplicate')?.fingerprint, 'canonical');
-      assert.equal(sessionControlDb.receipt(1, 'create','roz.main')?.fingerprint, 'fp-create');
+      assert.equal(sessionControlDb.receipt(1, 'create', 'roz.duplicate')?.fingerprint, 'canonical');
+      assert.equal(sessionControlDb.receipt(1, 'create', 'assistant.duplicate'), undefined);
+      assert.ok(sessionControlDb.receipt(1, 'unrelated', 'assistant.other'));
+      assert.equal(rozDb.getWorkspacePath(1), directory);
+      assert.equal(db.prepare("SELECT project_path FROM projects WHERE project_id='project'").pluck().get(), directory);
+      assert.equal(db.prepare("SELECT project_path FROM sessions WHERE session_id='runtime'").pluck().get(), directory);
+      assert.equal(db.prepare("SELECT directory FROM roz_sessions WHERE id='main'").pluck().get(), directory);
+      assert.equal(rozWorkspace(directory), true);
+      assert.equal(rozSession('runtime'), true);
+      assert.ok(!projectsDb.getProjectPaths().some(row => row.project_path === directory));
+      await assert.rejects(access(original), { code: 'ENOENT' });
+      const meta = path.join(directory, '.cloudcli-roz');
+      assert.equal(await readFile(path.join(meta, 'artifacts', 'task', '1.md'), 'utf8'), 'original');
+      for (const file of ['identity', 'instructions.md', 'memory.md', 'profile.md']) {
+        assert.equal(await readFile(path.join(meta, file), 'utf8'), file);
+      }
+      const { registerRozRuntime } = await import('@/modules/roz/index.js');
+      const { buildNotificationPayload } = await import('@/modules/notifications/index.js');
+      registerRozRuntime();
+      assert.equal(buildNotificationPayload({ provider: 'claude', sessionId: 'runtime', code: 'run.stopped' }, 1).title, 'Current name');
+      const { sessionControlService } = await import('@/modules/session-control/index.js');
+      const replay = await sessionControlService.create(1, { ...request, projectPath: directory, clientToken: 'roz.main' });
+      assert.equal(replay.sessionId, 'runtime');
       assert.equal(db.prepare("SELECT count(*) FROM idempotency_receipts WHERE scope='agent.command' OR token='assistant.main'").pluck().get(), 0);
       assert.ok(sessionDigestsDb.search(1, { query: 'Historical task' }).some(row => row.ref_id === 'task'));
     }
+  });
+});
+
+test('merges disjoint children, preserves conflicts and never renames an outer custom workspace', async () => {
+  await withLegacyStore(async root => {
+    const db = getConnection();
+    const old = path.join(root, 'assistant-workspaces');
+    const current = path.join(root, 'roz-workspaces');
+    const custom = path.join(root, 'assistant-workspace');
+    const untouched = path.join(root, 'assistant-workspaces-other');
+    const legacyMeta = '.cloudcli-assistant';
+    const meta = '.cloudcli-roz';
+    for (const file of [
+      path.join(custom, legacyMeta, 'identity'), path.join(untouched, legacyMeta, 'identity'),
+      path.join(current, 'main', meta, 'identity'), path.join(old, 'disjoint', legacyMeta, 'identity'),
+      path.join(current, 'unrecorded', meta, 'identity'), path.join(current, 'unrecorded', legacyMeta, 'identity'),
+    ]) {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, file);
+    }
+    db.prepare('UPDATE agent_assistants SET directory=?, target=?').run(custom, path.join(old, 'disjoint'));
+    db.prepare("INSERT INTO projects(project_id,project_path) VALUES('unrelated',?)").run(untouched);
+    for (let i = 0; i < 2; i++) {
+      await initializeDatabase();
+      assert.equal(rozDb.getWorkspacePath(1), custom);
+      assert.equal(db.prepare('SELECT target FROM roz_profiles').pluck().get(), path.join(current, 'disjoint'));
+      assert.equal(db.prepare('SELECT directory FROM roz_sessions').pluck().get(), path.join(old, 'main'));
+      assert.equal(rozWorkspace(path.join(old, 'main')), true);
+      assert.equal(await readFile(path.join(old, 'main', meta, 'identity'), 'utf8'), 'identity');
+      for (const [file, original] of [
+        [path.join(custom, meta, 'identity'), path.join(custom, legacyMeta, 'identity')],
+        [path.join(current, 'disjoint', meta, 'identity'), path.join(old, 'disjoint', legacyMeta, 'identity')],
+        ...[path.join(current, 'main', meta, 'identity'), path.join(untouched, legacyMeta, 'identity'),
+          path.join(current, 'unrecorded', meta, 'identity'), path.join(current, 'unrecorded', legacyMeta, 'identity')].map(file => [file, file]),
+      ]) assert.equal(await readFile(file, 'utf8'), original);
+      assert.equal(db.prepare("SELECT project_path FROM projects WHERE project_id='unrelated'").pluck().get(), untouched);
+    }
+  });
+});
+
+test('a reserved session directory is a conflict even before its first filesystem write', async () => {
+  await withLegacyStore(async root => {
+    const db = getConnection();
+    const old = path.join(root, 'assistant-workspaces', 'main');
+    const next = path.join(root, 'roz-workspaces', 'main');
+    db.prepare(`INSERT INTO agent_sessions(id, owner, model, directory, is_current)
+      VALUES('reserved', 1, 'm', ?, 0)`).run(next);
+    await initializeDatabase();
+    assert.equal(rozDb.getWorkspacePath(1), old);
+    assert.equal(rozWorkspace(old), true);
+    await assert.rejects(access(next), { code: 'ENOENT' });
+    assert.equal(await readFile(path.join(old, '.cloudcli-roz', 'identity'), 'utf8'), 'identity');
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
+  });
+});
+
+test('resumes after the filesystem rename and coalesces colliding project paths without detaching sessions', async () => {
+  await withLegacyStore(async root => {
+    const db = getConnection();
+    const current = path.join(root, 'roz-workspaces');
+    const pathAfter = path.join(current, 'main');
+    await rename(path.join(root, 'assistant-workspaces'), current);
+    db.exec("UPDATE projects SET custom_project_name='Historical', isStarred=1");
+    db.prepare("INSERT INTO projects(project_id, project_path) VALUES('destination', ?)").run(pathAfter);
+    db.prepare('UPDATE agent_sessions SET cwd=directory').run();
+    await initializeDatabase();
+    assert.deepEqual(db.prepare('SELECT project_id,project_path,custom_project_name,isStarred FROM projects').all(),
+      [{ project_id: 'destination', project_path: pathAfter, custom_project_name: 'Historical', isStarred: 1 }]);
+    assert.equal(db.prepare("SELECT project_path FROM sessions WHERE session_id='runtime'").pluck().get(), pathAfter);
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
   });
 });
 

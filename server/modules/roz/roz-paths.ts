@@ -3,7 +3,7 @@ import path from 'node:path';
 import { getDatabasePath } from '@/modules/database/index.js';
 
 /** Metadata directory name inside a Roz workspace root. Used by `roz-workspace.ts` and `roz-paths.ts`. */
-export const ROZ_META_DIR = '.cloudcli-assistant';
+export const ROZ_META_DIR = '.cloudcli-roz';
 
 /** Canonical path to a task artifact markdown file inside a workspace root. Used by `roz.service.ts`, `roz-events.ts`, and `roz-workspace.ts`. */
 export function rozArtifactPath(root: string, taskId: string, version: number): string {
@@ -12,5 +12,5 @@ export function rozArtifactPath(root: string, taskId: string, version: number): 
 
 /** Root directory holding managed per-session Roz workspaces alongside the SQLite database. Used by `roz.service.ts` and `roz-workspace.ts`. */
 export function rozWorkspacesRoot(dbRoot = path.dirname(getDatabasePath())): string {
-  return path.join(dbRoot, 'assistant-workspaces');
+  return path.join(dbRoot, 'roz-workspaces');
 }

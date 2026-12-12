@@ -466,8 +466,8 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(bindingPath(external.id),root);
   rozService.saveSettings(owner,{profile:'hello'});
   await rozWorkspace.syncSettings(owner);
-  assert.equal(await read('.cloudcli-assistant/profile.md'),'hello');
-  await assert.rejects(read('.cloudcli-assistant/assistant.json'));
+  assert.equal(await read('.cloudcli-roz/profile.md'),'hello');
+  await assert.rejects(read('.cloudcli-roz/assistant.json'));
   const syncTriggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'agent_sync_%'").all();
   assert.deepEqual(syncTriggers, []);
   await assert.rejects(rozWorkspace.preview(owner,path.join(destination,'child')),RozError);
@@ -480,7 +480,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   await flush();
   assert.equal(rozWorkspace.status(owner).directory,second);
   assert.equal(await fs.readFile(path.join(second,'copied.md'),'utf8'),'old notes');
-  assert.equal(await fs.readFile(path.join(second,'.cloudcli-assistant/profile.md'),'utf8'),'hello');
+  assert.equal(await fs.readFile(path.join(second,'.cloudcli-roz/profile.md'),'utf8'),'hello');
   assert.equal(await read('copied.md'),'old notes');
 });
 
@@ -937,7 +937,7 @@ test('deleting a task with artifacts before configuring a custom workspace still
   assert.equal(await fs.readFile(rozArtifactPath(rozSession.directory, item.id, 1), 'utf8'), 'preserved artifact body');
 
   const preview = await rozWorkspace.preview(owner, destination);
-  assert.ok(!preview.files.some((file) => file.includes('.cloudcli-assistant')));
+  assert.ok(!preview.files.some((file) => file.includes('.cloudcli-roz')));
   await rozWorkspace.request(owner, destination, '');
   for (let i = 0; i < 200; i++) {
     rozWorkspace.tick();
@@ -949,7 +949,7 @@ test('deleting a task with artifacts before configuring a custom workspace still
   assert.equal(rozWorkspace.status(owner).directory, destination);
   assert.equal(await fs.readFile(rozArtifactPath(destination, item.id, 1), 'utf8'), 'preserved artifact body');
 
-  // An unrecognized `.cloudcli-assistant` directory in a legacy source must still fail preview.
+  // An unrecognized `.cloudcli-roz` directory in a legacy source must still fail preview.
   const rogueOwner = Number(
     db.prepare("INSERT INTO users(username,password_hash) VALUES ('rogue-meta-owner','unused')").run().lastInsertRowid,
   );
@@ -957,8 +957,8 @@ test('deleting a task with artifacts before configuring a custom workspace still
   t.after(() => rm(rogueDest, { recursive: true, force: true }));
   const rogueSession = rozService.ensureRozSession(rogueOwner, '', execution('rogue'));
   const { directory: rogueDir } = db.prepare('SELECT directory FROM roz_sessions WHERE id=?').get(rogueSession) as { directory: string };
-  await fs.mkdir(path.join(rogueDir, '.cloudcli-assistant'), { recursive: true });
-  await fs.writeFile(path.join(rogueDir, '.cloudcli-assistant', 'identity'), 'not-this-owner');
+  await fs.mkdir(path.join(rogueDir, '.cloudcli-roz'), { recursive: true });
+  await fs.writeFile(path.join(rogueDir, '.cloudcli-roz', 'identity'), 'not-this-owner');
   await assert.rejects(rozWorkspace.preview(rogueOwner, rogueDest));
 });
 

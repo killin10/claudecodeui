@@ -346,7 +346,7 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
 
   const db = getConnection();
   const ownerId = Number(userDb.createUser('agy-pa-owner', 'hash').id);
-  const workspaceDir = path.join(root, 'assistant-workspaces', 'owner');
+  const workspaceDir = path.join(root, 'roz-workspaces', 'owner');
   mkdirSync(workspaceDir, { recursive: true });
   const appSessionId = sessionsDb.createSession('agy-pa-session-1', 'antigravity', workspaceDir, 'AGY Task');
   rozDb.ensureWorkspace(ownerId, workspaceDir);

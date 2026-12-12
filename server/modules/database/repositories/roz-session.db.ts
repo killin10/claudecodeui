@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import { getConnection, getDatabasePath } from '../connection.js';
+import { isRetainedRozWorkspace } from '../roz-storage-directories.js';
 
 // Cache only positive existence per SQLite connection so migrations/tests that
 // create `roz_sessions` later on the same connection observe it immediately.
@@ -29,11 +30,10 @@ export function hasRozSessionsTable(): boolean {
  * Consumed by Providers, Projects, and WebSocket sidebar/watcher filters via `@/modules/database/index.js`.
  */
 export function rozWorkspace(directory: string | null | undefined): boolean {
-  return Boolean(
-    directory &&
-      path.dirname(path.resolve(directory)) ===
-        path.resolve(path.dirname(getDatabasePath()), 'assistant-workspaces'),
-  );
+  if (!directory) return false;
+  const dbRoot = path.dirname(getDatabasePath());
+  const resolved = path.resolve(directory);
+  return path.dirname(resolved) === path.resolve(dbRoot, 'roz-workspaces') || isRetainedRozWorkspace(dbRoot, resolved);
 }
 
 /**

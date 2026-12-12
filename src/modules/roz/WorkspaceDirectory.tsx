@@ -45,7 +45,7 @@ function hasUnresolvedConflicts(preview: Preview, renames: Record<string, string
   for (const file of preview.conflicts) {
     const name = renames[file];
     if (!name?.trim() || name === file.split('/').pop() || name.includes('/') ||
-        ['.', '..', '.cloudcli-assistant'].includes(name)) return true;
+        ['.', '..', '.cloudcli-roz'].includes(name)) return true;
   }
   const destinations = preview.files.map((file) => {
     const prefix = file.slice(0, file.lastIndexOf('/') + 1);

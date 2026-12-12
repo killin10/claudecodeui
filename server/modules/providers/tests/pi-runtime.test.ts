@@ -2491,7 +2491,7 @@ test('Pi Roz keeps userPrompt clean, uses persistent reportToken, unwraps legacy
   const db = getConnection();
   const user = userDb.createUser('pi-pa-owner', 'hash');
   const ownerId = Number(user.id);
-  const workspaceDir = path.join(root, 'assistant-workspaces', 'owner');
+  const workspaceDir = path.join(root, 'roz-workspaces', 'owner');
   await mkdir(workspaceDir, { recursive: true });
   const appSessionId = sessionsDb.createSession('pi-pa-session-1', 'pi', workspaceDir, 'Task session');
   rozDb.ensureWorkspace(ownerId, workspaceDir);

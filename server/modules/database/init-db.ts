@@ -3,6 +3,7 @@ import { runMigrations } from "@/modules/database/migrations.js";
 import { INIT_SCHEMA_SQL } from "@/modules/database/schema.js";
 
 import { initializeIdempotencyReceiptsSchema } from './repositories/idempotency-receipts.db.js';
+import { migrateRozDirectories } from './roz-storage-directories.js';
 import { initializeRoz } from './repositories/roz.db.js';
 import { initializeSessionDigests } from './repositories/session-digests.db.js';
 import { initializeSchedulesSchema } from './repositories/schedules.db.js';
@@ -23,6 +24,7 @@ export const initializeDatabase = async () => {
         initializeSessionControlSchema(db);
         initializeSchedulesSchema(db);
         initializeRoz(db);
+        migrateRozDirectories(db);
         initializeSessionDigests(db);
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
