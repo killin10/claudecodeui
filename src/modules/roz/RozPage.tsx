@@ -241,6 +241,7 @@ export function RozPage({
     navigate(ROZ_CONVERSATION_PATH, { replace: true, state: null });
   }, [main, navigate, openFileInEditor, outputPath, ready]);
 
+  const stripShowsActive = main && overview.stripTasks.length > 0;
   const statusChips: Array<{ key: keyof typeof overview.groups | 'paused'; label: string; tone: string }> = [];
   if (overview.paused) {
     statusChips.push({
@@ -256,11 +257,11 @@ export function RozPage({
         tone: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
       });
     }
-    if (overview.activeCount > 0) {
+    if (overview.activeCount > 0 && !stripShowsActive) {
       statusChips.push({
         key: 'active',
         label: t('statusActive', { count: overview.activeCount }),
-        tone: 'border-primary/25 bg-primary/10 text-primary',
+        tone: 'border-border/80 bg-muted/60 text-foreground',
       });
     }
     if (overview.scheduledCount > 0) {
@@ -271,14 +272,16 @@ export function RozPage({
       });
     }
   }
+  const showReadyHint =
+    statusChips.length === 0 && !overview.mainSessionRunning && overview.activeCount === 0 && !overview.paused;
 
   return (
     <RozWorkspaceContext.Provider value={host}>
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className="pwa-header-safe flex shrink-0 flex-nowrap items-center justify-between gap-1.5 whitespace-nowrap border-b border-border/60 bg-gradient-to-r from-primary/[0.05] via-background to-background px-2 py-2 backdrop-blur-sm sm:px-4">
+      <header className="pwa-header-safe flex shrink-0 flex-nowrap items-center justify-between gap-1.5 whitespace-nowrap border-b border-border/60 bg-background/95 px-2 py-2 backdrop-blur-sm sm:px-4">
         <div className="flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5 sm:max-w-none sm:shrink sm:gap-2.5">
           {mobileMenu}
-          <RozAvatar state={overview.visualState} replying={overview.mainSessionRunning} size="sm" />
+          <RozAvatar state={overview.visualState} size="sm" />
           <div className="flex min-w-0 items-center gap-1 sm:gap-2">
             <h1 title={overview.displayName} className={`truncate text-sm font-semibold tracking-tight text-foreground ${overview.mainSessionRunning ? 'sr-only sm:not-sr-only' : ''}`}>
               {overview.displayName}
@@ -295,8 +298,8 @@ export function RozPage({
               </span>
             )}
             {overview.mainSessionRunning && (
-              <span role="status" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
+              <span role="status" className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-primary/75 motion-safe:animate-pulse" />
                 {t('replying')}
               </span>
             )}
@@ -309,7 +312,7 @@ export function RozPage({
                     observe={host.observe} onReply={onSelectChat} />
                 ))}
               </div>
-            ) : !overview.mainSessionRunning && (
+            ) : showReadyHint && (
               <span className="hidden text-xs text-muted-foreground sm:inline">{t('ready')}</span>
             )}
           </div>
@@ -347,15 +350,21 @@ export function RozPage({
               >
                 <Icon aria-hidden="true" size={14} />
                 <span className="sr-only sm:not-sr-only">{label}</span>
-                {url === '/roz' && overview.mainSessionRunning && <span role="img" aria-label={t('replying')} title={t('replying')}
-                  className="size-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse" />}
-                {url === '/roz' && overview.unread && <RozMessageDot />}
+                {url === '/roz' && !main && overview.mainSessionRunning && (
+                  <span
+                    role="img"
+                    aria-label={t('replying')}
+                    title={t('replying')}
+                    className="size-1.5 shrink-0 rounded-full bg-primary/75 motion-safe:animate-pulse"
+                  />
+                )}
+                {url === '/roz' && overview.unread && !overview.paused && <RozMessageDot />}
                 {taskBadgeCount > 0 && (
                   <span
                     className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none ${
                       taskBadgeIsAttention
-                        ? 'bg-amber-500 text-white'
-                        : 'bg-primary/15 text-primary'
+                        ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-400/20 dark:text-amber-300'
+                        : 'bg-muted text-muted-foreground'
                     }`}
                   >
                     {taskBadgeCount > 9 ? '9+' : taskBadgeCount}

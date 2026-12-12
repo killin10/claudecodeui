@@ -1,8 +1,8 @@
 import { useTranslation } from 'react-i18next';
 
-/** Used by Roz entry points to distinguish an unread message from live work or a task warning. */
+/** Used by Roz entry points to signal an unread message without introducing an extra status hue. */
 export function RozMessageDot({ className = '' }: { className?: string }) {
   const { t } = useTranslation('roz');
   return <span role="img" aria-label={t('unread')} title={t('unread')}
-    className={`inline-block size-2 shrink-0 rounded-full bg-sky-500 ring-2 ring-background ${className}`} />;
+    className={`inline-block size-1.5 shrink-0 rounded-full bg-primary ring-2 ring-background ${className}`} />;
 }

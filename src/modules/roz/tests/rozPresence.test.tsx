@@ -11,6 +11,7 @@ import type { ServerEvent } from '@/shared/types';
 const fixture = vi.hoisted(() => ({
   latestId: 10, sessionId: 'main', busy: new Set<string>(), background: new Set<string>(),
   listeners: new Set<(event: ServerEvent) => void>(), presence: vi.fn(),
+  tasks: [] as Array<Record<string, unknown>>,
   connectionStatus: 'connected' as 'connecting' | 'connected' | 'disconnected',
 }));
 const subscribe = (listener: (event: ServerEvent) => void) => {
@@ -33,7 +34,7 @@ vi.mock('@/shared/api', async (original) => ({
   ...await original<Record<string, unknown>>(),
   api: { roz: {
     presence: fixture.presence,
-    tasks: async () => Response.json([]),
+    tasks: async () => Response.json(fixture.tasks),
     settings: async () => Response.json({ paused: false, name: '小维' }),
   } },
 }));
@@ -68,6 +69,7 @@ beforeEach(() => {
   fixture.background.clear();
   fixture.sessionId = 'main';
   fixture.latestId = 10;
+  fixture.tasks = [];
   fixture.connectionStatus = 'connected';
   fixture.presence.mockReset().mockImplementation(async () =>
     Response.json({ sessionId: fixture.sessionId, latestId: fixture.latestId }));
@@ -167,4 +169,39 @@ it('hides connection indicator while connected or connecting, and surfaces a rec
   mount();
   const warning = await screen.findByRole('status', { name: 'common:status.chatConnectionLost' });
   expect(within(warning).getByText('common:status.reconnecting')).toBeTruthy();
+});
+
+it('keeps idle entries free of status dots and deduplicates active/replying indicators on the main conversation', async () => {
+  const idle = mount('/roz');
+  await waitFor(() => expect(screen.getByRole('heading', { name: '小维' })).toBeTruthy());
+  expect(idle.container.querySelector('[class*="bg-emerald"]')).toBeNull();
+  expect(idle.container.querySelector('[class*="animate-pulse"]')).toBeNull();
+  idle.unmount();
+
+  fixture.busy.add('main');
+  const replyingMain = mount('/roz');
+  await screen.findByRole('status', { name: '' });
+  // Already on /roz: header shows replying, so the Conversation nav tab does not duplicate the dot.
+  expect(conversation().querySelector('[aria-label="replying"]')).toBeNull();
+  replyingMain.unmount();
+  fixture.busy.clear();
+
+  fixture.tasks = [{
+    id: 'task-1',
+    title: 'Simplify digests',
+    status: 'running',
+    latestSessionId: 'sess-1',
+    provider: 'claude',
+    model: 'claude-sonnet',
+    updated: 1000,
+  }];
+  const activeMain = mount('/roz');
+  await screen.findByText('Simplify digests');
+  // ActiveTaskStrip already displays the running task: header omits duplicate statusActive chip and ready hint.
+  expect(screen.queryByRole('button', { name: 'statusActive' })).toBeNull();
+  expect(screen.queryByText('ready')).toBeNull();
+  expect(activeMain.container.querySelector('[class*="bg-emerald"]')).toBeNull();
+  // Moving away from /roz hides ActiveTaskStrip and restores the header statusActive chip.
+  fireEvent.click(screen.getByRole('link', { name: 'common:navigation.settings' }));
+  await screen.findByRole('button', { name: 'statusActive' });
 });

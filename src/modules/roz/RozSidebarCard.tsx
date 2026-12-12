@@ -69,6 +69,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
   const subtitle = resolveSubtitle(overview, t, i18n.language);
 
   const tooltip = presenceDescription(title, subtitle, overview, t);
+  const isWorking = !overview.paused && overview.visualState !== 'attention' && (overview.mainSessionRunning || overview.activeCount > 0);
   if (variant === 'collapsed') {
     return (
       <NavLink
@@ -79,13 +80,21 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
         className={({ isActive }) =>
           `relative flex h-9 w-9 items-center justify-center rounded-xl transition-all ${
             isActive
-              ? 'ring-2 ring-primary/40 shadow-sm'
-              : 'hover:scale-[1.03] hover:brightness-105'
+              ? 'bg-card ring-1 ring-border shadow-sm'
+              : 'hover:bg-card/80'
           } ${className}`
         }
       >
-        <RozAvatar state={overview.visualState} replying={overview.mainSessionRunning} size="sm" />
-        {overview.unread && <RozMessageDot className={overview.attentionCount ? 'absolute right-0 top-3' : 'absolute right-0 top-0'} />}
+        <RozAvatar state={overview.visualState} size="sm" />
+        {overview.unread && !overview.paused && (
+          <RozMessageDot className={overview.attentionCount ? 'absolute right-0 top-3' : 'absolute -right-0.5 -top-0.5'} />
+        )}
+        {!overview.unread && !overview.attentionCount && isWorking && (
+          <span
+            aria-hidden="true"
+            className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-primary/80 ring-2 ring-background motion-safe:animate-pulse"
+          />
+        )}
         {overview.attentionCount > 0 && (
           <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-none text-white shadow-sm">
             {overview.attentionCount > 9 ? '9+' : overview.attentionCount}
@@ -98,9 +107,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
   const subtitleTone =
     overview.visualState === 'attention'
       ? 'text-amber-700 dark:text-amber-300'
-      : overview.visualState === 'active' || overview.visualState === 'replying'
-        ? 'text-primary'
-        : 'text-muted-foreground';
+      : 'text-muted-foreground';
 
   return (
     <NavLink
@@ -109,18 +116,18 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
       aria-description={tooltip}
       title={tooltip}
       className={({ isActive }) => {
-        const surface = isActive
-          ? 'border-primary/45 bg-gradient-to-br from-primary/[0.14] via-primary/[0.06] to-transparent shadow-sm ring-1 ring-primary/15'
-          : overview.visualState === 'attention'
-            ? 'border-amber-500/35 bg-gradient-to-br from-amber-500/[0.09] via-amber-500/[0.03] to-transparent hover:border-amber-500/50 hover:shadow-sm'
-            : 'border-primary/20 bg-gradient-to-br from-primary/[0.07] via-primary/[0.03] to-transparent hover:border-primary/35 hover:from-primary/[0.11] hover:shadow-sm';
+        const surface =
+          overview.visualState === 'attention'
+            ? isActive
+              ? 'border-amber-500/40 bg-gradient-to-br from-amber-500/[0.08] via-card to-card shadow-sm'
+              : 'border-amber-500/35 bg-gradient-to-br from-amber-500/[0.08] via-card/90 to-card hover:border-amber-500/50 hover:shadow-sm'
+            : isActive
+              ? 'border-border bg-card shadow-sm'
+              : 'border-border/80 bg-card/60 hover:border-border hover:bg-card hover:shadow-sm';
         return `group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-all duration-150 ${surface} ${className}`;
       }}
     >
-      <span className="relative inline-flex">
-        <RozAvatar state={overview.visualState} replying={overview.mainSessionRunning} size="md" />
-        {overview.unread && !overview.paused && <RozMessageDot className="absolute -right-0.5 -top-0.5" />}
-      </span>
+      <RozAvatar state={overview.visualState} size="md" />
       <div className="min-w-0 flex-1 text-left">
         <div className="flex items-center justify-between gap-1.5">
           <span className="truncate text-sm font-semibold tracking-tight text-foreground">
@@ -130,19 +137,20 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
             <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-amber-500/15 px-1.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
               {overview.attentionCount}
             </span>
-          ) : overview.activeCount > 0 ? (
-            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary/10 px-1.5 text-[11px] font-medium text-primary">
-              {overview.activeCount}
-            </span>
-          ) : (
+          ) : overview.unread && !overview.paused ? (
+            <RozMessageDot />
+          ) : !isWorking ? (
             <ChevronRight
               aria-hidden="true"
               className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
             />
-          )}
+          ) : null}
         </div>
-        <p className={`mt-0.5 truncate text-xs leading-tight ${subtitleTone}`}>
-          {subtitle}
+        <p className={`mt-0.5 flex items-center gap-1.5 text-xs leading-tight ${subtitleTone}`}>
+          {isWorking && (
+            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary/75 motion-safe:animate-pulse" />
+          )}
+          <span className="truncate">{subtitle}</span>
         </p>
       </div>
     </NavLink>
@@ -166,7 +174,12 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
   const surface =
     overview.visualState === 'attention'
       ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-      : 'border-primary/25 bg-primary/[0.08] text-foreground hover:bg-primary/[0.12]';
+      : 'border-border/80 bg-card/80 text-foreground hover:bg-card';
+  const showDot =
+    overview.visualState === 'attention' ||
+    overview.visualState === 'paused' ||
+    overview.mainSessionRunning ||
+    overview.activeCount > 0;
 
   return (
     <NavLink
@@ -176,21 +189,23 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
       title={chipTitle}
       className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-1 text-xs font-medium transition-colors ${surface} ${className}`}
     >
-      {overview.unread && <RozMessageDot className="absolute -right-0.5 -top-0.5" />}
-      <span
-        aria-hidden="true"
-        className={`h-2 w-2 rounded-full ${overview.mainSessionRunning || overview.activeCount ? 'motion-safe:animate-pulse' : ''} ${
-          overview.visualState === 'attention'
-            ? 'bg-amber-500'
-            : overview.visualState === 'paused'
-              ? 'bg-muted-foreground/60'
-              : overview.mainSessionRunning ? 'bg-primary' : 'bg-emerald-500'
-        }`}
-      />
+      {overview.unread && !overview.paused && <RozMessageDot className="absolute -right-0.5 -top-0.5" />}
+      {showDot && (
+        <span
+          aria-hidden="true"
+          className={`size-1.5 rounded-full ${
+            overview.visualState === 'attention'
+              ? 'bg-amber-500'
+              : overview.visualState === 'paused'
+                ? 'bg-muted-foreground/60'
+                : 'bg-primary/80 motion-safe:animate-pulse'
+          }`}
+        />
+      )}
       <span className="max-w-[5.5rem] truncate">{title}</span>
-      {overview.visualState === 'replying' && <span className="text-primary">{t('replying')}</span>}
+      {overview.visualState === 'replying' && <span className="text-muted-foreground">{t('replying')}</span>}
       {overview.attentionCount > 0 && (
-        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-none text-white">
+        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500/15 px-1 text-[10px] font-semibold leading-none text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
           {overview.attentionCount > 9 ? '9+' : overview.attentionCount}
         </span>
       )}

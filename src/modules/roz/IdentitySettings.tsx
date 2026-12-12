@@ -16,7 +16,7 @@ export function IdentitySettings({ draft, edit }: { draft: RozSettings; edit: (p
       <SettingsSection title={t('rozIdentity')}>
         <SettingsCard divided>
           <div className="flex items-center gap-3 rounded-t-xl bg-muted/30 p-4">
-            <RozAvatar state={online ? 'idle' : 'paused'} replying={false} />
+            <RozAvatar state={online ? 'idle' : 'paused'} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold">{draft.name || t('title')}</p>
               <p className="text-xs text-muted-foreground">{t(online ? 'common:status.chatConnected' : 'common:status.reconnecting')}</p>

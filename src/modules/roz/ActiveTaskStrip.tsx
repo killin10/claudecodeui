@@ -3,10 +3,23 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
-import { ROZ_TASK_STATUS_KEYS, ROZ_TASK_STATES } from '@/shared/constants';
+import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { rozSessionLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
 import { taskDisplayStatus } from '@shared/roz';
-import type { RozTask } from '@shared/roz';
+import type { RozTask, RozTaskDisplayStatus } from '@shared/roz';
+
+function stripDotTone(status: RozTaskDisplayStatus): string {
+  if (status === 'waiting') return 'bg-amber-500';
+  if (status === 'failed' || status === 'interrupted') return 'bg-destructive';
+  if (status === 'running') return 'bg-primary/75 motion-safe:animate-pulse';
+  return 'bg-muted-foreground/60';
+}
+
+function stripStatusTone(status: RozTaskDisplayStatus): string {
+  if (status === 'waiting') return 'text-amber-700 dark:text-amber-300';
+  if (status === 'failed' || status === 'interrupted') return 'text-destructive';
+  return 'text-muted-foreground';
+}
 
 /** RozPage keeps executing and attention-worthy tasks within one scrollable line. */
 export function ActiveTaskStrip({ tasks, selected, onObserve, onClose }: {
@@ -23,13 +36,18 @@ export function ActiveTaskStrip({ tasks, selected, onObserve, onClose }: {
           const status = taskDisplayStatus(task);
           const id = task.latestSessionId;
           const active = Boolean(id && id === selected);
-          const style = 'inline-flex h-7 max-w-96 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-2.5 hover:border-primary/55 ' +
-            (active ? 'border-primary/55 bg-primary/10 text-primary' : 'bg-card');
+          const isAttention = status === 'waiting' || status === 'failed' || status === 'interrupted';
+          const style = 'inline-flex h-7 max-w-96 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-2.5 transition-colors ' +
+            (active
+              ? 'border-primary/40 bg-primary/[0.08] text-foreground'
+              : isAttention
+                ? 'border-amber-500/35 bg-card hover:border-amber-500/55'
+                : 'border-border/80 bg-card hover:border-border');
           const label = <>
-            <span aria-hidden className={'size-2 shrink-0 rounded-full bg-current ' + ROZ_TASK_STATES[status].color} />
-            <strong title={task.title} className="max-w-40 truncate">{task.title}</strong>
+            <span aria-hidden className={'size-1.5 shrink-0 rounded-full ' + stripDotTone(status)} />
+            <strong title={task.title} className="max-w-40 truncate font-medium text-foreground">{task.title}</strong>
             <TaskExecutionLabel provider={task.provider} model={task.model} />
-            <span className={'shrink-0 text-[11px] ' + ROZ_TASK_STATES[status].color}>{t(ROZ_TASK_STATUS_KEYS[status])}</span>
+            <span className={'shrink-0 text-[11px] ' + stripStatusTone(status)}>{t(ROZ_TASK_STATUS_KEYS[status])}</span>
           </>;
           return id && onObserve
             ? <button key={task.id} type="button" aria-pressed={active} className={style} onClick={() => onObserve(id)}>{label}</button>
@@ -37,7 +55,10 @@ export function ActiveTaskStrip({ tasks, selected, onObserve, onClose }: {
         })}
       </div>
       {onObserve && <button type="button" aria-pressed={Boolean(selected)} disabled={!selected && !first}
-        className="inline-flex shrink-0 items-center gap-1 rounded border bg-card px-2 py-1 text-primary disabled:opacity-50"
+        className={'inline-flex shrink-0 items-center gap-1 rounded border px-2 py-1 transition-colors disabled:opacity-50 ' +
+          (selected
+            ? 'border-primary/35 bg-primary/[0.08] text-primary'
+            : 'border-border/80 bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground')}
         onClick={() => selected ? onClose?.() : first && onObserve(first)}>
         <Columns2 size={13} />{t(selected ? 'splitOn' : 'splitOff')}
       </button>}
