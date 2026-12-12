@@ -385,6 +385,8 @@ export type ProviderTokenUsageResult = {
 export type ProviderTokenUsageLookupArgs = {
   session: ProviderSessionRecord;
   providerSessionId: string;
+  /** Called only after a native store lookup misses; unbound app sessions may not have started yet. */
+  onMissingNativeSession: (code: string, message: string) => ProviderTokenUsageResult;
   tailBytes: number;
   getHomeDirectory: () => string;
   getOpenCodeDatabasePath: () => string;

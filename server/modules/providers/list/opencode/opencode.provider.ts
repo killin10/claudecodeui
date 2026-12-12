@@ -30,7 +30,6 @@ import type {
   IProviderSessions,
 } from '@/shared/interfaces.js';
 import type { ProviderTokenUsageLookupArgs, ProviderTokenUsageResult } from '@/shared/types.js';
-import { AppError } from '@/shared/utils.js';
 
 export class OpenCodeProvider extends AbstractProvider {
   readonly fork = new OpenCodeForkProvider();
@@ -51,22 +50,20 @@ export class OpenCodeProvider extends AbstractProvider {
       providerSessionId,
       getOpenCodeDatabasePath,
       fileExists,
+      onMissingNativeSession,
     }: ProviderTokenUsageLookupArgs): Promise<ProviderTokenUsageResult> {
       const databasePath = getOpenCodeDatabasePath();
       if (!fileExists(databasePath)) {
-        throw new AppError('OpenCode database was not found.', {
-          code: 'OPENCODE_DATABASE_NOT_FOUND',
-          statusCode: 404,
-        });
+        return onMissingNativeSession('OPENCODE_DATABASE_NOT_FOUND', 'OpenCode database was not found.');
       }
       const database = openOpenCodeDbReadonly(databasePath);
       if (!database) {
-        throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
+        return onMissingNativeSession('OPENCODE_SESSION_NOT_FOUND', 'OpenCode session was not found.');
       }
       try {
         const usage = await readOpenCodeHistoryUsage(database, providerSessionId, session.session_id);
         if (!usage) {
-          throw new AppError('OpenCode session was not found.', { code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404 });
+          return onMissingNativeSession('OPENCODE_SESSION_NOT_FOUND', 'OpenCode session was not found.');
         }
         return usage;
       } finally {

@@ -13,7 +13,7 @@ import type {
   ProviderTokenUsageLookupArgs,
   ProviderTokenUsageResult,
 } from '@/shared/types.js';
-import { AppError, readCodexContextUsage, readObjectRecord } from '@/shared/utils.js';
+import { readCodexContextUsage, readObjectRecord } from '@/shared/utils.js';
 
 import { resolveCodexCli } from './codex-cli.js';
 
@@ -195,10 +195,7 @@ export async function getCodexSessionTokenUsage(
   );
 
   if (!sessionFilePath) {
-    throw new AppError(`Codex session file for "${session.session_id}" was not found.`, {
-      code: 'CODEX_SESSION_FILE_NOT_FOUND',
-      statusCode: 404,
-    });
+    return args.onMissingNativeSession('CODEX_SESSION_FILE_NOT_FOUND', `Codex session file for "${session.session_id}" was not found.`);
   }
 
   const tail = await args.readTextFileTail(sessionFilePath, args.tailBytes);

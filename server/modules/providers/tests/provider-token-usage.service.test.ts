@@ -161,13 +161,61 @@ test('OpenCode token usage resolves its provider-native id from the session row'
       getOpenCodeDatabasePath: () => databasePath,
     });
 
-    assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
+    const mappedUsage = await service.getSessionTokenUsage('app-session');
+    const unbound = createProviderTokenUsageService({
+      getSessionById: (session_id) => createSessionRow({ session_id, provider: 'opencode', provider_session_id: null }),
+      getOpenCodeDatabasePath: () => databasePath,
+      isProviderSessionSuperseded: () => false,
+      hasClearedContext: () => false,
+    });
+    // A disk-discovered row uses its own id; a fresh app row has no native peer yet.
+    assert.deepEqual(await unbound.getSessionTokenUsage('provider-session'), mappedUsage);
+    assert.deepEqual(await unbound.getSessionTokenUsage('fresh-session'), {
+      used: 0, inputTokens: 0, outputTokens: 0, breakdown: { input: 0, output: 0 },
+    });
+    const missing = createProviderTokenUsageService({
+      getSessionById: () => createSessionRow({ provider: 'opencode', provider_session_id: 'missing' }),
+      getOpenCodeDatabasePath: () => databasePath,
+    });
+    await assert.rejects(missing.getSessionTokenUsage('app-session'), {
+      code: 'OPENCODE_SESSION_NOT_FOUND', statusCode: 404,
+    });
+    assert.deepEqual(mappedUsage, {
       used: 8, inputTokens: 6, outputTokens: 2, breakdown: { input: 6, output: 2 },
       contextUnavailable: false,
       cumulative: { used: 29, inputTokens: 19, outputTokens: 10, breakdown: { input: 19, output: 10 } },
     });
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
+test('fresh sessions have zero usage even when no native store has been created', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-empty-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  t.mock.method(sessionExtensionsDb, 'readUsage', () => null);
+  for (const [provider, missingCode] of [
+    ['opencode', 'OPENCODE_DATABASE_NOT_FOUND'],
+    ['codex', 'CODEX_SESSION_FILE_NOT_FOUND'],
+    ['claude', 'SESSION_FILE_NOT_FOUND'],
+    ['pi', null],
+    ['antigravity', null],
+  ] as const) {
+    await t.test(provider, async () => {
+      const service = createProviderTokenUsageService({
+        getSessionById: (id) => createSessionRow({
+          session_id: id, provider, project_path: home, provider_session_id: id === 'fresh' ? null : 'missing',
+        }),
+        getHomeDirectory: () => home,
+        getOpenCodeDatabasePath: () => path.join(home, 'opencode.db'),
+        isProviderSessionSuperseded: () => false,
+        hasClearedContext: () => false,
+      });
+      assert.equal((await service.getSessionTokenUsage('fresh')).used, 0);
+      if (missingCode) {
+        await assert.rejects(service.getSessionTokenUsage('bound'), { code: missingCode, statusCode: 404 });
+      }
+    });
   }
 });
 

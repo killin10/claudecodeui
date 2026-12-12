@@ -241,6 +241,10 @@ export function summarizeClaudeTokenUsage(
   };
 }
 
+function emptySessionUsage(): ProviderTokenUsageResult {
+  return { used: 0, inputTokens: 0, outputTokens: 0, breakdown: { input: 0, output: 0 } };
+}
+
 function parseClaudeUsageEntries(fileContent: string): AnyRecord[] {
   const entries: AnyRecord[] = [];
   for (const line of fileContent.trim().split('\n')) {
@@ -296,20 +300,22 @@ export function createProviderTokenUsageService(
           || dependencies.hasClearedContext(sessionId)
         )
       ) {
-        return {
-          used: 0,
-          inputTokens: 0,
-          outputTokens: 0,
-          breakdown: { input: 0, output: 0 },
-        };
+        return emptySessionUsage();
       }
 
+      // Try the disk-discovery fallback first. Only a miss with no recorded
+      // native id or transcript path is expected before the first turn.
+      const onMissingNativeSession = (code: string, message: string) => {
+        if (!session.provider_session_id && !session.jsonl_path) return emptySessionUsage();
+        throw new AppError(message, { code, statusCode: 404 });
+      };
       const providerSessionId = session.provider_session_id || sessionId;
       const customUsage = await dependencies.resolveProviderUsage(session.provider);
       if (customUsage) {
         return customUsage({
           session,
           providerSessionId,
+          onMissingNativeSession,
           tailBytes: TOKEN_USAGE_TAIL_BYTES,
           getHomeDirectory: dependencies.getHomeDirectory,
           getOpenCodeDatabasePath: dependencies.getOpenCodeDatabasePath,
@@ -336,10 +342,7 @@ export function createProviderTokenUsageService(
       let sessionFilePath = session.jsonl_path;
       if (!sessionFilePath) {
         if (!session.project_path) {
-          throw new AppError(`Session file for "${sessionId}" was not found.`, {
-            code: 'SESSION_FILE_NOT_FOUND',
-            statusCode: 404,
-          });
+          return onMissingNativeSession('SESSION_FILE_NOT_FOUND', `Session file for "${sessionId}" was not found.`);
         }
 
         const encodedProjectPath = session.project_path.replace(/[^a-zA-Z0-9-]/g, '-');
@@ -361,10 +364,7 @@ export function createProviderTokenUsageService(
       }
 
       if (!dependencies.fileExists(sessionFilePath)) {
-        throw new AppError(`Session file for "${sessionId}" was not found.`, {
-          code: 'SESSION_FILE_NOT_FOUND',
-          statusCode: 404,
-        });
+        return onMissingNativeSession('SESSION_FILE_NOT_FOUND', `Session file for "${sessionId}" was not found.`);
       }
 
       const tail = await dependencies.readTextFileTail(sessionFilePath, TOKEN_USAGE_TAIL_BYTES);
