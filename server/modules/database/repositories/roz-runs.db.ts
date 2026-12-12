@@ -8,7 +8,7 @@ type RozRunRow = {
   task_id: string | null;
   kind: 'main' | 'task' | 'heartbeat';
   revision: number;
-  agent_session_id: string;
+  roz_session_id: string;
   state: RozRun['state'];
   session_id: string | null;
   submission_id: string | null;
@@ -28,9 +28,9 @@ function toNullableId(value: string | null | undefined): string | null {
 
 // Reused inside the claim transaction: an earlier claim in the same scan may
 // have consumed the last opt-in slot or the last run in today's budget.
-const RUN_WITH_GOVERNANCE = `FROM agent_runs r
-LEFT JOIN agent_tasks t ON t.id = r.task_id AND t.owner = r.owner
-LEFT JOIN agent_assistants a ON a.owner = r.owner`;
+const RUN_WITH_GOVERNANCE = `FROM roz_runs r
+LEFT JOIN roz_tasks t ON t.id = r.task_id AND t.owner = r.owner
+LEFT JOIN roz_profiles a ON a.owner = r.owner`;
 const QUEUED_AND_READY = `r.state = 'queued'
   AND COALESCE(a.target, '') = ''
   AND (
@@ -40,13 +40,13 @@ const QUEUED_AND_READY = `r.state = 'queued'
       AND t.deletion = 0
       AND COALESCE(a.paused, 0) = 0
       AND (COALESCE(a.max_concurrent_runs, 0) = 0 OR (
-        SELECT COUNT(*) FROM agent_runs act
+        SELECT COUNT(*) FROM roz_runs act
         WHERE act.owner = r.owner AND act.task_id IS NOT NULL AND act.state = 'active'
       ) < a.max_concurrent_runs)
       AND (
         COALESCE(a.daily_run_limit, 0) = 0
         OR (
-          SELECT COUNT(*) FROM agent_runs daily
+          SELECT COUNT(*) FROM roz_runs daily
           WHERE daily.owner = r.owner AND daily.task_id IS NOT NULL
             AND daily.state <> 'cancelled' AND daily.started_at >= ?
         ) < a.daily_run_limit
@@ -54,7 +54,7 @@ const QUEUED_AND_READY = `r.state = 'queued'
     )
   )
   AND NOT EXISTS (
-    SELECT 1 FROM agent_runs earlier
+    SELECT 1 FROM roz_runs earlier
     WHERE earlier.owner = r.owner AND earlier.task_id IS r.task_id
       AND earlier.seq < r.seq AND earlier.state IN ('active', 'queued')
   )`;
@@ -67,7 +67,7 @@ function decodeRun(row: RozRunRow): RozRun {
     revision: row.revision,
     model: row.model,
     input: row.input,
-    rozSessionId: row.agent_session_id,
+    rozSessionId: row.roz_session_id,
     state: row.state,
     session: row.session_id ?? '',
     submission: row.submission_id ?? '',
@@ -80,7 +80,7 @@ function decodeRun(row: RozRunRow): RozRun {
 
 /**
  * Persistence for Roz sessions and execution runs
- * (`agent_sessions`, `agent_runs`, and their joins with `sessions` and `session_submissions`).
+ * (`roz_sessions`, `roz_runs`, and their joins with `sessions` and `session_submissions`).
  * Composed into `rozDb` for `server/modules/roz/`.
  */
 export const rozRunsDb = {
@@ -91,7 +91,7 @@ export const rozRunsDb = {
     return getConnection()
       .prepare(
         `SELECT id, provider, model, cwd, legacy_tools AS legacyTools
-         FROM agent_sessions
+         FROM roz_sessions
          WHERE owner = ? AND task_id IS ?
          ORDER BY is_current DESC, generation DESC
          LIMIT 1`,
@@ -116,12 +116,12 @@ export const rozRunsDb = {
     const reportToken = toNullableId(input.reportToken);
     db.transaction(() => {
       const next = db
-        .prepare('SELECT COALESCE(MAX(generation), 0) + 1 AS generation FROM agent_sessions WHERE owner = ? AND task_id IS ?')
+        .prepare('SELECT COALESCE(MAX(generation), 0) + 1 AS generation FROM roz_sessions WHERE owner = ? AND task_id IS ?')
         .get(input.owner, taskId) as { generation: number };
-      db.prepare('UPDATE agent_sessions SET is_current = 0 WHERE owner = ? AND task_id IS ? AND is_current = 1')
+      db.prepare('UPDATE roz_sessions SET is_current = 0 WHERE owner = ? AND task_id IS ? AND is_current = 1')
         .run(input.owner, taskId);
       db.prepare(
-        `INSERT INTO agent_sessions (
+        `INSERT INTO roz_sessions (
            id, owner, task_id, generation, is_current, provider, model, permission_mode,
            effort, directory, cwd, report_token, created_at
          ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -148,7 +148,7 @@ export const rozRunsDb = {
         `SELECT coalesce(nullif(cwd, ''), directory) AS directory, provider, model, effort,
                 permission_mode AS permissionMode, COALESCE(session_id, '') AS session,
                 COALESCE(task_id, '') AS task
-         FROM agent_sessions
+         FROM roz_sessions
          WHERE owner = ? AND id = ?`,
       )
       .get(owner, rozSessionId) as (RozExecution & { directory: string; session: string; task: string }) | undefined;
@@ -156,26 +156,26 @@ export const rozRunsDb = {
 
   attachRuntimeSession(rozSessionId: string, sessionId: string) {
     getConnection()
-      .prepare('UPDATE agent_sessions SET session_id = ? WHERE id = ?')
+      .prepare('UPDATE roz_sessions SET session_id = ? WHERE id = ?')
       .run(toNullableId(sessionId), rozSessionId);
   },
 
   getRozSessionRuntimeId(rozSessionId: string): string | undefined {
     const row = getConnection()
-      .prepare("SELECT COALESCE(session_id, '') AS session FROM agent_sessions WHERE id = ?")
+      .prepare("SELECT COALESCE(session_id, '') AS session FROM roz_sessions WHERE id = ?")
       .get(rozSessionId) as { session: string } | undefined;
     return row?.session;
   },
 
   getRozSessionRuntimeAndLegacy(rozSessionId: string): { session: string; legacyTools: number } | undefined {
     return getConnection()
-      .prepare("SELECT COALESCE(session_id, '') AS session, legacy_tools AS legacyTools FROM agent_sessions WHERE id = ?")
+      .prepare("SELECT COALESCE(session_id, '') AS session, legacy_tools AS legacyTools FROM roz_sessions WHERE id = ?")
       .get(rozSessionId) as { session: string; legacyTools: number } | undefined;
   },
 
   findMainRozSessionByRuntimeId(sessionId: string, owner: number) {
     return getConnection()
-      .prepare('SELECT id, provider, model, generation FROM agent_sessions WHERE session_id = ? AND owner = ? AND task_id IS NULL')
+      .prepare('SELECT id, provider, model, generation FROM roz_sessions WHERE session_id = ? AND owner = ? AND task_id IS NULL')
       .get(sessionId, owner) as (Pick<RozExecution, 'provider' | 'model'> & { id: string; generation: number }) | undefined;
   },
 
@@ -183,7 +183,7 @@ export const rozRunsDb = {
     return getConnection()
       .prepare(
         `SELECT id, directory, COALESCE(task_id, '') AS task
-         FROM agent_sessions
+         FROM roz_sessions
          WHERE owner = ? AND cwd = ''
          ORDER BY generation DESC, created_at DESC`,
       )
@@ -194,9 +194,9 @@ export const rozRunsDb = {
     return getConnection()
       .prepare(
         `SELECT b.id, COALESCE(b.session_id, '') AS session, b.provider, s.provider_session_id AS thread
-         FROM agent_sessions b
+         FROM roz_sessions b
          LEFT JOIN sessions s ON s.session_id = b.session_id
-         LEFT JOIN agent_tasks t ON t.id = b.task_id
+         LEFT JOIN roz_tasks t ON t.id = b.task_id
          WHERE b.owner = ? AND b.cwd = ? AND coalesce(t.cwd, '') = '' AND b.is_current = 1`,
       )
       .all(owner, currentDirectory) as Array<{
@@ -208,32 +208,32 @@ export const rozRunsDb = {
   },
 
   updateRozSessionCwd(rozSessionId: string, cwd: string) {
-    getConnection().prepare('UPDATE agent_sessions SET cwd = ? WHERE id = ?').run(cwd, rozSessionId);
+    getConnection().prepare('UPDATE roz_sessions SET cwd = ? WHERE id = ?').run(cwd, rozSessionId);
   },
 
   getFirstTaskRozSessionDirectory(owner: number, taskId: string): string | undefined {
     const row = getConnection()
-      .prepare('SELECT directory FROM agent_sessions WHERE owner = ? AND task_id = ? ORDER BY generation ASC LIMIT 1')
+      .prepare('SELECT directory FROM roz_sessions WHERE owner = ? AND task_id = ? ORDER BY generation ASC LIMIT 1')
       .get(owner, taskId) as { directory: string } | undefined;
     return row?.directory;
   },
 
   getLatestMainRozSessionDirectory(owner: number): string | undefined {
     const row = getConnection()
-      .prepare('SELECT directory FROM agent_sessions WHERE owner = ? AND task_id IS NULL ORDER BY is_current DESC, generation DESC LIMIT 1')
+      .prepare('SELECT directory FROM roz_sessions WHERE owner = ? AND task_id IS NULL ORDER BY is_current DESC, generation DESC LIMIT 1')
       .get(owner) as { directory: string } | undefined;
     return row?.directory;
   },
 
   ensureRozSessionReportToken(rozSessionId: string, reportToken: string) {
     getConnection()
-      .prepare('UPDATE agent_sessions SET report_token = ? WHERE id = ? AND report_token IS NULL')
+      .prepare('UPDATE roz_sessions SET report_token = ? WHERE id = ? AND report_token IS NULL')
       .run(toNullableId(reportToken), rozSessionId);
   },
 
   clearTaskRozSessionReportTokens(owner: number, taskId: string) {
     getConnection()
-      .prepare('UPDATE agent_sessions SET report_token = NULL WHERE owner = ? AND task_id = ?')
+      .prepare('UPDATE roz_sessions SET report_token = NULL WHERE owner = ? AND task_id = ?')
       .run(owner, taskId);
   },
 
@@ -241,7 +241,7 @@ export const rozRunsDb = {
     return getConnection()
       .prepare(
         `SELECT DISTINCT s.session_id, s.provider, s.provider_session_id
-         FROM agent_sessions b
+         FROM roz_sessions b
          JOIN sessions s ON s.session_id = b.session_id
          WHERE b.owner = ? AND b.task_id = ? AND b.session_id IS NOT NULL`,
       )
@@ -270,11 +270,11 @@ export const rozRunsDb = {
     const priority = input.priority ?? (taskId ? 50 : 100);
     getConnection()
       .prepare(
-        `INSERT INTO agent_runs (
-           id, seq, owner, task_id, kind, priority, revision, agent_session_id, trigger_id, provider, model,
+        `INSERT INTO roz_runs (
+           id, seq, owner, task_id, kind, priority, revision, roz_session_id, trigger_id, provider, model,
            permission_mode, effort, input, scheduled_for, created_at
          ) VALUES (
-           ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_runs),
+           ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM roz_runs),
            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          )`,
       )
@@ -314,11 +314,11 @@ export const rozRunsDb = {
     const now = new Date().toISOString();
     getConnection()
       .prepare(
-        `INSERT INTO agent_runs (
-           id, seq, owner, task_id, kind, priority, revision, agent_session_id, state, session_id, submission_id,
+        `INSERT INTO roz_runs (
+           id, seq, owner, task_id, kind, priority, revision, roz_session_id, state, session_id, submission_id,
            capability, provider, model, permission_mode, effort, input, created_at, started_at
          ) VALUES (
-           ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_runs),
+           ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM roz_runs),
            ?, NULL, 'main', 100, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          )`,
       )
@@ -346,7 +346,7 @@ export const rozRunsDb = {
         `SELECT id, state, provider, model, effort, permission_mode AS permissionMode, revision,
                 COALESCE(session_id, '') AS session, COALESCE(submission_id, '') AS submission, error,
                 created_at AS createdAt, scheduled_for AS scheduledFor, end_requested AS endRequested
-         FROM agent_runs
+         FROM roz_runs
          WHERE owner = ? AND task_id = ?
          ORDER BY seq DESC, created_at DESC`,
       )
@@ -357,16 +357,16 @@ export const rozRunsDb = {
   reassignPendingRunsRozSession(newRozSessionId: string, oldRozSessionId: string) {
     getConnection()
       .prepare(
-        `UPDATE agent_runs
-         SET agent_session_id = ?, session_id = NULL
-         WHERE agent_session_id = ? AND submission_id IS NULL AND state IN ('queued', 'active')`,
+        `UPDATE roz_runs
+         SET roz_session_id = ?, session_id = NULL
+         WHERE roz_session_id = ? AND submission_id IS NULL AND state IN ('queued', 'active')`,
       )
       .run(newRozSessionId, oldRozSessionId);
   },
 
   cancelQueuedTaskRuns(taskId: string) {
     getConnection()
-      .prepare("UPDATE agent_runs SET state = 'cancelled', finished_at = ? WHERE task_id = ? AND state = 'queued'")
+      .prepare("UPDATE roz_runs SET state = 'cancelled', finished_at = ? WHERE task_id = ? AND state = 'queued'")
       .run(new Date().toISOString(), taskId);
   },
 
@@ -381,14 +381,14 @@ export const rozRunsDb = {
       clauses.push('task_id IS ?');
       params.push(toNullableId(filter.task));
     }
-    return Boolean(getConnection().prepare(`SELECT 1 FROM agent_runs WHERE ${clauses.join(' AND ')} LIMIT 1`).get(...params));
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_runs WHERE ${clauses.join(' AND ')} LIMIT 1`).get(...params));
   },
 
   getLatestTaskRunStateAndProtocol(taskId: string): { state: string; protocol: string | null } | undefined {
     return getConnection()
       .prepare(
         `SELECT state, reporting_mode AS protocol
-         FROM agent_runs
+         FROM roz_runs
          WHERE task_id = ?
          ORDER BY seq DESC, created_at DESC
          LIMIT 1`,
@@ -398,16 +398,16 @@ export const rozRunsDb = {
 
   markActiveTaskRunEndRequested(taskId: string) {
     getConnection()
-      .prepare("UPDATE agent_runs SET end_requested = 1 WHERE task_id = ? AND state = 'active'")
+      .prepare("UPDATE roz_runs SET end_requested = 1 WHERE task_id = ? AND state = 'active'")
       .run(taskId);
   },
 
   listQueuedRunsForRozSessionCwd(owner: number, cwd: string) {
     const rows = getConnection()
       .prepare(
-        `SELECT r.id, r.owner, r.task_id, r.agent_session_id, r.provider, r.model, r.permission_mode, r.effort
-         FROM agent_runs r
-         JOIN agent_sessions b ON b.id = r.agent_session_id
+        `SELECT r.id, r.owner, r.task_id, r.roz_session_id, r.provider, r.model, r.permission_mode, r.effort
+         FROM roz_runs r
+         JOIN roz_sessions b ON b.id = r.roz_session_id
          WHERE r.owner = ? AND r.state = 'queued' AND b.cwd = ?
          ORDER BY r.seq ASC, r.created_at ASC`,
       )
@@ -415,7 +415,7 @@ export const rozRunsDb = {
       id: string;
       owner: number;
       task_id: string | null;
-      agent_session_id: string;
+      roz_session_id: string;
       provider: RozExecution['provider'];
       model: string;
       permission_mode: string;
@@ -425,7 +425,7 @@ export const rozRunsDb = {
       id: row.id,
       owner: row.owner,
       task: row.task_id ?? '',
-      rozSessionId: row.agent_session_id,
+      rozSessionId: row.roz_session_id,
       provider: row.provider,
       model: row.model,
       permissionMode: row.permission_mode,
@@ -434,15 +434,15 @@ export const rozRunsDb = {
   },
 
   updateRunRozSession(runId: string, rozSessionId: string) {
-    getConnection().prepare('UPDATE agent_runs SET agent_session_id = ? WHERE id = ?').run(rozSessionId, runId);
+    getConnection().prepare('UPDATE roz_runs SET roz_session_id = ? WHERE id = ?').run(rozSessionId, runId);
   },
 
   getLatestActiveMainRun(owner: number) {
     return getConnection()
       .prepare(
-        `SELECT session_id AS session, agent_session_id AS rozSessionId, provider, model, effort,
+        `SELECT session_id AS session, roz_session_id AS rozSessionId, provider, model, effort,
                 permission_mode AS permissionMode
-         FROM agent_runs
+         FROM roz_runs
          WHERE owner = ? AND task_id IS NULL AND state = 'active' AND session_id IS NOT NULL
          ORDER BY seq DESC, created_at DESC
          LIMIT 1`,
@@ -453,16 +453,16 @@ export const rozRunsDb = {
   findResumableRun(sessionId: string): RozRun | undefined {
     const row = getConnection()
       .prepare(
-        `SELECT r.* FROM agent_runs r
-         JOIN agent_sessions b ON b.id = r.agent_session_id AND b.session_id = r.session_id
+        `SELECT r.* FROM roz_runs r
+         JOIN roz_sessions b ON b.id = r.roz_session_id AND b.session_id = r.session_id
            AND b.owner = r.owner AND b.task_id IS r.task_id
          JOIN session_submissions s ON s.id = r.submission_id AND s.session_id = r.session_id AND s.user_id = r.owner
          JOIN users u ON u.id = r.owner
-         LEFT JOIN agent_tasks t ON t.id = r.task_id AND t.owner = r.owner
+         LEFT JOIN roz_tasks t ON t.id = r.task_id AND t.owner = r.owner
          WHERE r.session_id = ? AND r.state = 'active' AND r.reported = 0
            AND s.state IN ('running', 'interrupted', 'failed', 'cancelled')
            AND (r.task_id IS NULL OR (t.status IN ('running', 'queued') AND t.deletion = 0))
-           AND r.seq = (SELECT MAX(seq) FROM agent_runs WHERE session_id = r.session_id AND submission_id IS NOT NULL)`,
+           AND r.seq = (SELECT MAX(seq) FROM roz_runs WHERE session_id = r.session_id AND submission_id IS NOT NULL)`,
       )
       .get(sessionId) as RozRunRow | undefined;
     return row ? decodeRun(row) : undefined;
@@ -470,14 +470,14 @@ export const rozRunsDb = {
 
   markRunInterrupted(runId: string) {
     getConnection()
-      .prepare("UPDATE agent_runs SET state = 'interrupted', capability = NULL, finished_at = ? WHERE id = ?")
+      .prepare("UPDATE roz_runs SET state = 'interrupted', capability = NULL, finished_at = ? WHERE id = ?")
       .run(new Date().toISOString(), runId);
   },
 
   updateRunForRestart(runId: string, submissionId: string, capability: string, instruction: string) {
     getConnection()
       .prepare(
-        "UPDATE agent_runs SET submission_id = ?, capability = ?, input = json_set(input, '$.restartInstruction', ?) WHERE id = ?",
+        "UPDATE roz_runs SET submission_id = ?, capability = ?, input = json_set(input, '$.restartInstruction', ?) WHERE id = ?",
       )
       .run(toNullableId(submissionId), toNullableId(capability), instruction, runId);
   },
@@ -486,7 +486,7 @@ export const rozRunsDb = {
     return getConnection()
       .prepare(
         `SELECT provider, model, effort, permission_mode AS permissionMode
-         FROM agent_runs
+         FROM roz_runs
          WHERE session_id = ? AND submission_id = ? AND owner = ? AND state = 'active'`,
       )
       .get(sessionId, submissionId, owner) as RozExecution | undefined;
@@ -512,7 +512,7 @@ export const rozRunsDb = {
     return (
       getConnection()
         .prepare(
-          `UPDATE agent_runs
+          `UPDATE roz_runs
            SET state = 'active', input = ?, capability = ?, reporting_mode = COALESCE(?, reporting_mode),
                started_at = COALESCE(started_at, ?)
            WHERE id IN (SELECT r.id ${RUN_WITH_GOVERNANCE} WHERE r.id = ? AND ${QUEUED_AND_READY})`,
@@ -523,13 +523,13 @@ export const rozRunsDb = {
 
   setRunSession(runId: string, sessionId: string) {
     getConnection()
-      .prepare('UPDATE agent_runs SET session_id = ? WHERE id = ?')
+      .prepare('UPDATE roz_runs SET session_id = ? WHERE id = ?')
       .run(toNullableId(sessionId), runId);
   },
 
   setRunSubmission(runId: string, submissionId: string) {
     getConnection()
-      .prepare('UPDATE agent_runs SET submission_id = ? WHERE id = ?')
+      .prepare('UPDATE roz_runs SET submission_id = ? WHERE id = ?')
       .run(toNullableId(submissionId), runId);
   },
 
@@ -539,10 +539,10 @@ export const rozRunsDb = {
       getConnection()
         .prepare(
           `SELECT 1 WHERE
-            EXISTS (SELECT 1 FROM agent_runs WHERE state = 'active')
+            EXISTS (SELECT 1 FROM roz_runs WHERE state = 'active')
             OR EXISTS (
-              SELECT 1 FROM agent_runs r
-              LEFT JOIN agent_assistants a ON a.owner = r.owner
+              SELECT 1 FROM roz_runs r
+              LEFT JOIN roz_profiles a ON a.owner = r.owner
               WHERE r.state = 'queued'
                 AND (
                   r.task_id IS NULL
@@ -551,7 +551,7 @@ export const rozRunsDb = {
                     AND (
                       COALESCE(a.daily_run_limit, 0) = 0
                       OR (
-                        SELECT COUNT(*) FROM agent_runs daily
+                        SELECT COUNT(*) FROM roz_runs daily
                         WHERE daily.owner = r.owner AND daily.task_id IS NOT NULL
                           AND daily.state <> 'cancelled' AND daily.started_at >= ?
                       ) < a.daily_run_limit
@@ -559,26 +559,26 @@ export const rozRunsDb = {
                   )
                 )
             )
-            OR EXISTS (SELECT 1 FROM agent_tasks WHERE deletion = 1)
-            OR EXISTS (SELECT 1 FROM agent_assistants WHERE error = '' AND target <> '')`,
+            OR EXISTS (SELECT 1 FROM roz_tasks WHERE deletion = 1)
+            OR EXISTS (SELECT 1 FROM roz_profiles WHERE error = '' AND target <> '')`,
         )
         .get(dayStartIso),
     );
   },
 
   markRunReported(runId: string) {
-    getConnection().prepare('UPDATE agent_runs SET reported = 1 WHERE id = ?').run(runId);
+    getConnection().prepare('UPDATE roz_runs SET reported = 1 WHERE id = ?').run(runId);
   },
 
   isRunEndRequested(runId: string): boolean {
     return Boolean(
-      getConnection().prepare('SELECT 1 FROM agent_runs WHERE id = ? AND end_requested = 1').get(runId),
+      getConnection().prepare('SELECT 1 FROM roz_runs WHERE id = ? AND end_requested = 1').get(runId),
     );
   },
 
   /** The worker may attribute a session-wide usage snapshot only to its latest run. */
   isLatestSessionRun(sessionId: string, runId: string): boolean {
-    const latest = getConnection().prepare('SELECT id FROM agent_runs WHERE session_id = ? ORDER BY seq DESC LIMIT 1')
+    const latest = getConnection().prepare('SELECT id FROM roz_runs WHERE session_id = ? ORDER BY seq DESC LIMIT 1')
       .get(sessionId) as { id: string } | undefined;
     return latest?.id === runId;
   },
@@ -587,7 +587,7 @@ export const rozRunsDb = {
     if (tokensUsed == null && costUsd == null) return;
     getConnection()
       .prepare(
-        `UPDATE agent_runs
+        `UPDATE roz_runs
          SET tokens_used = COALESCE(?, tokens_used),
              cost_usd = COALESCE(?, cost_usd)
          WHERE id = ?`,
@@ -605,7 +605,7 @@ export const rozRunsDb = {
     const nowIso = new Date().toISOString();
     const settled = db
       .prepare(
-        `UPDATE agent_runs
+        `UPDATE roz_runs
          SET state = ?, capability = NULL, error = ?, finished_at = ?,
              tokens_used = COALESCE(?, tokens_used),
              cost_usd = COALESCE(?, cost_usd)
@@ -619,13 +619,13 @@ export const rozRunsDb = {
     if (settled.trigger_id) {
       if (state === 'succeeded') {
         db.prepare(
-          `UPDATE agent_triggers
+          `UPDATE roz_triggers
            SET last_succeeded_at = ?, last_error = NULL, updated_at = ?
            WHERE id = ?`,
         ).run(Date.now(), nowIso, settled.trigger_id);
       } else if (state === 'failed' || state === 'interrupted') {
         db.prepare(
-          `UPDATE agent_triggers
+          `UPDATE roz_triggers
            SET last_error = ?, updated_at = ?
            WHERE id = ?`,
         ).run(error || state, nowIso, settled.trigger_id);
@@ -636,19 +636,19 @@ export const rozRunsDb = {
 
   getRunReportedFlag(runId: string): number {
     const row = getConnection()
-      .prepare('SELECT reported FROM agent_runs WHERE id = ?')
+      .prepare('SELECT reported FROM roz_runs WHERE id = ?')
       .get(runId) as { reported: number } | undefined;
     return row?.reported ?? 0;
   },
 
   deleteTaskRuns(owner: number, taskId: string) {
-    getConnection().prepare('DELETE FROM agent_runs WHERE owner = ? AND task_id = ?').run(owner, taskId);
+    getConnection().prepare('DELETE FROM roz_runs WHERE owner = ? AND task_id = ?').run(owner, taskId);
   },
 
   findLiveRunByCapability(capability: string): (RozRun & { capability: string }) | undefined {
     const row = getConnection()
       .prepare(
-        `SELECT r.* FROM agent_runs r
+        `SELECT r.* FROM roz_runs r
          JOIN session_submissions s ON s.id = r.submission_id
          WHERE r.capability = ? AND s.user_id = r.owner AND s.session_id = r.session_id
            AND r.state = 'active' AND s.state IN ('running', 'waiting-for-input')`,
@@ -661,8 +661,8 @@ export const rozRunsDb = {
     const row = getConnection()
       .prepare(
         `SELECT r.*, b.report_token AS report_capability
-         FROM agent_sessions b
-         JOIN agent_runs r ON r.agent_session_id = b.id AND r.session_id = b.session_id
+         FROM roz_sessions b
+         JOIN roz_runs r ON r.roz_session_id = b.id AND r.session_id = b.session_id
            AND r.owner = b.owner AND r.task_id IS b.task_id
          WHERE b.report_token = ? AND b.task_id IS NOT NULL AND b.session_id IS NOT NULL
            AND b.is_current = 1 AND r.state IN ('active', 'succeeded')

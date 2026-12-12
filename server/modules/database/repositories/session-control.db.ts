@@ -178,7 +178,7 @@ export const sessionControlDb = {
   },
   /**
    * Retains the newest `keep` settled submissions that are no longer referenced by
-   * `schedule_runs` or `agent_runs`, keeping active work and linked run records intact.
+   * `schedule_runs` or `roz_runs`, keeping active work and linked run records intact.
    */
   pruneSettledSubmissions(keep = 2000): number {
     const db = getConnection();
@@ -187,13 +187,13 @@ export const sessionControlDb = {
       db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schedule_runs'").get(),
     );
     const hasAgentRuns = Boolean(
-      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_runs'").get(),
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roz_runs'").get(),
     );
     const scheduleGuard = hasScheduleRuns
       ? ' AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.submission_id = session_submissions.id)'
       : '';
     const agentGuard = hasAgentRuns
-      ? ' AND NOT EXISTS (SELECT 1 FROM agent_runs a WHERE a.submission_id = session_submissions.id)'
+      ? ' AND NOT EXISTS (SELECT 1 FROM roz_runs a WHERE a.submission_id = session_submissions.id)'
       : '';
     const eligible = `state NOT IN ('queued','running','waiting-for-input')${scheduleGuard}${agentGuard}`;
     return db

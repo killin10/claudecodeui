@@ -19,7 +19,7 @@ export function ownerVisibilityFilter(
   const ownerScopedSqlList = OWNER_SCOPED_PROVIDERS.map((provider) => `'${provider}'`).join(', ');
   if (userId === null || userId === undefined) {
     const rozClause = hasRozSessions
-      ? ` AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
+      ? ` AND NOT EXISTS (SELECT 1 FROM roz_sessions b WHERE b.session_id = ${prefix}session_id)`
       : '';
     return {
       clause: ` AND ${prefix}provider NOT IN (${ownerScopedSqlList})${rozClause}`,
@@ -29,8 +29,8 @@ export function ownerVisibilityFilter(
   const rozClause = !hasRozSessions
     ? ''
     : excludeRozSessions
-      ? `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id)`
-      : `AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.session_id = ${prefix}session_id AND b.owner <> ?)`;
+      ? `AND NOT EXISTS (SELECT 1 FROM roz_sessions b WHERE b.session_id = ${prefix}session_id)`
+      : `AND NOT EXISTS (SELECT 1 FROM roz_sessions b WHERE b.session_id = ${prefix}session_id AND b.owner <> ?)`;
   return {
     clause: ` AND (${prefix}provider NOT IN (${ownerScopedSqlList}) OR ${prefix}user_id = ?) ${rozClause}`,
     params: !hasRozSessions || excludeRozSessions ? [userId] : [userId, userId],
@@ -46,7 +46,7 @@ export function ownerVisibilityFilter(
 export function canAccessIndexedSession(session: string, owner: unknown): boolean {
   const query = hasRozSessionsTable()
     ? `SELECT s.provider, s.user_id, b.owner AS roz_owner
-       FROM sessions s LEFT JOIN agent_sessions b ON b.session_id = s.session_id
+       FROM sessions s LEFT JOIN roz_sessions b ON b.session_id = s.session_id
        WHERE s.session_id = ? OR s.provider_session_id = ?
        ORDER BY (s.session_id = ?) DESC LIMIT 1`
     : `SELECT s.provider, s.user_id, NULL AS roz_owner
@@ -75,6 +75,6 @@ export function canAccessIndexedSession(session: string, owner: unknown): boolea
  */
 export function projectRozExclusionClause(tableAlias = 'projects'): string {
   return hasRozSessionsTable()
-    ? ` AND NOT EXISTS (SELECT 1 FROM agent_sessions b WHERE b.directory=${tableAlias}.project_path)`
+    ? ` AND NOT EXISTS (SELECT 1 FROM roz_sessions b WHERE b.directory=${tableAlias}.project_path)`
     : '';
 }

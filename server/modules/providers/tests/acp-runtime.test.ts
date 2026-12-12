@@ -346,21 +346,21 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
 
   const db = getConnection();
   const ownerId = Number(userDb.createUser('agy-pa-owner', 'hash').id);
-  const workspaceDir = path.join(root, 'assistant-workspaces', 'owner');
+  const workspaceDir = path.join(root, 'roz-workspaces', 'owner');
   mkdirSync(workspaceDir, { recursive: true });
   const appSessionId = sessionsDb.createSession('agy-pa-session-1', 'antigravity', workspaceDir, 'AGY Task');
   rozDb.ensureWorkspace(ownerId, workspaceDir);
   const taskId = 'task-agy-1';
   const now = Date.now();
   db.prepare(
-    `INSERT INTO agent_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
+    `INSERT INTO roz_tasks (id, owner, title, requirement, criteria, approval, model, revision, status, summary, updated, cwd, provider, permission_mode, effort)
      VALUES (?, ?, 'T', 'Req', 'Crit', 0, 'acp-default', 1, 'running', '', ?, ?, 'antigravity', 'auto', '')`,
   ).run(taskId, ownerId, now, workspaceDir);
   const rozSessionId = 'agent-sess-agy-1';
   const reportToken = 'c'.repeat(64);
   const turnCapability = 'd'.repeat(64);
   db.prepare(
-    `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
+    `INSERT INTO roz_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
      VALUES (?, ?, ?, 1, 1, 'antigravity', 'acp-default', 'auto', '', ?, ?, ?, ?)`,
   ).run(rozSessionId, ownerId, taskId, workspaceDir, workspaceDir, appSessionId, reportToken);
   const submissionId = 'sub-agy-pa-1';
@@ -377,7 +377,7 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
     updatedAt: new Date(now).toISOString(),
   });
   db.prepare(
-    `INSERT INTO agent_runs (id, seq, owner, task_id, kind, priority, revision, agent_session_id, state, session_id, submission_id, provider, model, permission_mode, effort, input, capability, reporting_mode)
+    `INSERT INTO roz_runs (id, seq, owner, task_id, kind, priority, revision, roz_session_id, state, session_id, submission_id, provider, model, permission_mode, effort, input, capability, reporting_mode)
      VALUES ('run-agy-pa-1', 1, ?, ?, 'task', 50, 1, ?, 'active', ?, ?, 'antigravity', 'acp-default', 'auto', '', ?, ?, 'tools')`,
   ).run(
     ownerId,

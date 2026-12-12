@@ -20,7 +20,7 @@ test('Roz inspection scopes searches, rejects unknown/private ids and redacts ti
       INSERT INTO sessions(session_id,provider,user_id,custom_name) VALUES
       ('visible','claude',NULL,'work sk-sensitive'),('private','antigravity',2,'work private'),
       ('main','pi',1,'work main'),('past','pi',1,'work past');
-      INSERT INTO agent_sessions(id,owner,generation,is_current,directory,model,session_id) VALUES
+      INSERT INTO roz_sessions(id,owner,generation,is_current,directory,model,session_id) VALUES
       ('a',1,2,1,'/now','m','main'),('b',1,1,0,'/past','m','past');`);
     const listed = rozSessionReader.list(1, {});
     assert.equal(listed.total, 1);

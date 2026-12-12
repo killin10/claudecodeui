@@ -3,7 +3,7 @@ import type { Database } from 'better-sqlite3';
 import { ensureTrigger, getConnection } from '@/modules/database/connection.js';
 
 const DEFAULT_RECEIPT_TTL_DAYS = 30;
-const ROZ_COMMAND_SCOPE = 'agent.command';
+const ROZ_COMMAND_SCOPE = 'roz.command';
 
 const IDEMPOTENCY_RECEIPTS_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS idempotency_receipts (
@@ -130,14 +130,14 @@ export const idempotencyReceiptsDb = {
   /**
    * Prunes non-agent, non-assistant-create receipts older than `maxAgeDays` and retains at most
    * the newest `keep` remaining entries ordered by `created_at DESC, rowid DESC`.
-   * Assistant session creation receipts (`scope = 'create' AND token LIKE 'assistant.%'`)
+   * Assistant session creation receipts (`scope = 'create' AND token LIKE 'roz.%'`)
    * are preserved so retries after UI language changes keep matching the original fingerprint.
    */
   pruneSessionControl(keep = 2000, maxAgeDays = DEFAULT_RECEIPT_TTL_DAYS, nowMs = Date.now()): number {
     const db = getConnection();
     const limit = Math.max(0, Math.floor(keep));
     const cutoffIso = maxAgeDays > 0 ? new Date(nowMs - maxAgeDays * 24 * 60 * 60 * 1000).toISOString() : null;
-    const eligible = `scope <> '${ROZ_COMMAND_SCOPE}' AND NOT (scope = 'create' AND token LIKE 'assistant.%')`;
+    const eligible = `scope <> '${ROZ_COMMAND_SCOPE}' AND NOT (scope = 'create' AND token LIKE 'roz.%')`;
     return db.transaction(() => {
       let deleted = 0;
       if (cutoffIso) {
@@ -162,7 +162,7 @@ export const idempotencyReceiptsDb = {
   },
 
   /**
-   * Prunes Roz command receipts (`scope = 'agent.command'`) older than `maxAgeDays`
+   * Prunes Roz command receipts (`scope = 'roz.command'`) older than `maxAgeDays`
    * and retains at most the newest `keepPerOwner` entries per user.
    */
   pruneRozCommands(keepPerOwner = 1000, maxAgeDays = DEFAULT_RECEIPT_TTL_DAYS, nowMs = Date.now()): number {

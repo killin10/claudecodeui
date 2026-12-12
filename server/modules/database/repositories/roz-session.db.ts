@@ -1,13 +1,14 @@
 import path from 'node:path';
 
 import { getConnection, getDatabasePath } from '../connection.js';
+import { isRetainedRozWorkspace } from '../roz-storage-directories.js';
 
 // Cache only positive existence per SQLite connection so migrations/tests that
-// create `agent_sessions` later on the same connection observe it immediately.
+// create `roz_sessions` later on the same connection observe it immediately.
 const rozSessionsTableExists = new WeakMap<object, boolean>();
 
 /**
- * Checks whether the optional Roz `agent_sessions` table has been initialized.
+ * Checks whether the optional Roz `roz_sessions` table has been initialized.
  * Consumed by `session-visibility.ts` and `roz-session.db.ts` to gate optional roz-session SQL predicates.
  */
 export function hasRozSessionsTable(): boolean {
@@ -16,7 +17,7 @@ export function hasRozSessionsTable(): boolean {
     return true;
   }
   const exists = Boolean(
-    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_sessions'").get(),
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roz_sessions'").get(),
   );
   if (exists) {
     rozSessionsTableExists.set(db, true);
@@ -29,11 +30,10 @@ export function hasRozSessionsTable(): boolean {
  * Consumed by Providers, Projects, and WebSocket sidebar/watcher filters via `@/modules/database/index.js`.
  */
 export function rozWorkspace(directory: string | null | undefined): boolean {
-  return Boolean(
-    directory &&
-      path.dirname(path.resolve(directory)) ===
-        path.resolve(path.dirname(getDatabasePath()), 'assistant-workspaces'),
-  );
+  if (!directory) return false;
+  const dbRoot = path.dirname(getDatabasePath());
+  const resolved = path.resolve(directory);
+  return path.dirname(resolved) === path.resolve(dbRoot, 'roz-workspaces') || isRetainedRozWorkspace(dbRoot, resolved);
 }
 
 /**
@@ -45,7 +45,7 @@ export function rozSession(session: string | null | undefined): boolean {
   return Boolean(
     getConnection()
       .prepare(
-        `SELECT 1 FROM agent_sessions WHERE session_id = ? OR session_id = (
+        `SELECT 1 FROM roz_sessions WHERE session_id = ? OR session_id = (
            SELECT session_id FROM sessions WHERE provider_session_id = ? LIMIT 1)`,
       )
       .get(session, session),
@@ -74,8 +74,8 @@ export function findActiveRozContext(
                 THEN COALESCE(b.report_token, '') ELSE '' END AS reportToken,
               CASE WHEN @turnScoped = 1 OR json_extract(r.input, '$.interactive') = 1
                 OR json_type(r.input, '$.authorizedSources') = 'array' THEN r.input END AS context
-       FROM agent_runs r
-       JOIN agent_sessions b ON b.id = r.agent_session_id
+       FROM roz_runs r
+       JOIN roz_sessions b ON b.id = r.roz_session_id
        WHERE COALESCE(NULLIF(b.cwd, ''), b.directory) IN (@resolvedDirectory, @directory)
          AND b.session_id = @session
          AND r.submission_id = @submissionId
@@ -96,7 +96,7 @@ export function findActiveRozContext(
 /**
  * Resolves the displayable user request for Roz turns whose full JSON context
  * was stored as native prompt text (legacy runs and oversized-context fallbacks).
- * Matches strictly on `agent_runs.input` so user-pasted JSON is never misidentified
+ * Matches strictly on `roz_runs.input` so user-pasted JSON is never misidentified
  * or collided with another turn's `session_submissions.content`.
  * Consumed by Providers history readers via `@/modules/database/index.js`.
  */
@@ -105,7 +105,7 @@ export function rozHistoryRequest(session: string, content: string): string {
   const row = getConnection()
     .prepare(
       `SELECT json_extract(r.input, '$.request') AS request
-       FROM agent_runs r
+       FROM roz_runs r
        WHERE r.session_id = ? AND r.task_id IS NULL AND r.input = ?
        ORDER BY r.seq DESC
        LIMIT 1`,

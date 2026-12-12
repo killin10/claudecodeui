@@ -5,12 +5,12 @@ import type { RozWorkspaceRow } from '@/shared/index.js';
 
 import { idempotencyReceiptsDb } from './idempotency-receipts.db.js';
 
-const ROZ_COMMAND_SCOPE = 'agent.command';
+const ROZ_COMMAND_SCOPE = 'roz.command';
 const WORKSPACE_COLUMNS = 'owner, directory, target, renames, error, revision, saved, identity';
 
 /**
  * Persistence for Roz command receipts (backed by `idempotency_receipts`),
- * and the unified Roz profile/settings/workspace state (`agent_assistants`).
+ * and the unified Roz profile/settings/workspace state (`roz_profiles`).
  * Composed into `rozDb` for `server/modules/roz/`.
  */
 export const rozWorkspaceDb = {
@@ -33,7 +33,7 @@ export const rozWorkspaceDb = {
 
   getSettingsJson(owner: number): string | undefined {
     const row = getConnection()
-      .prepare('SELECT settings FROM agent_assistants WHERE owner = ?')
+      .prepare('SELECT settings FROM roz_profiles WHERE owner = ?')
       .get(owner) as { settings: string | null } | undefined;
     return row?.settings ?? undefined;
   },
@@ -41,7 +41,7 @@ export const rozWorkspaceDb = {
   saveSettingsJson(owner: number, settingsJson: string) {
     getConnection()
       .prepare(
-        `INSERT INTO agent_assistants (owner, identity, settings)
+        `INSERT INTO roz_profiles (owner, identity, settings)
          VALUES (?, ?, ?)
          ON CONFLICT(owner) DO UPDATE SET settings = excluded.settings`,
       )
@@ -50,7 +50,7 @@ export const rozWorkspaceDb = {
 
   getGovernance(owner: number): { paused: boolean; dailyRunLimit: number; maxConcurrentRuns: number } {
     const row = getConnection()
-      .prepare('SELECT paused, daily_run_limit, max_concurrent_runs FROM agent_assistants WHERE owner = ?')
+      .prepare('SELECT paused, daily_run_limit, max_concurrent_runs FROM roz_profiles WHERE owner = ?')
       .get(owner) as { paused: number; daily_run_limit: number; max_concurrent_runs: number } | undefined;
     return {
       paused: Boolean(row?.paused),
@@ -62,7 +62,7 @@ export const rozWorkspaceDb = {
   saveGovernance(owner: number, input: { paused: boolean; dailyRunLimit: number; maxConcurrentRuns: number }) {
     getConnection()
       .prepare(
-        `INSERT INTO agent_assistants (owner, identity, paused, daily_run_limit, max_concurrent_runs)
+        `INSERT INTO roz_profiles (owner, identity, paused, daily_run_limit, max_concurrent_runs)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(owner) DO UPDATE SET
            paused = excluded.paused,
@@ -76,15 +76,15 @@ export const rozWorkspaceDb = {
 
   ensureWorkspace(owner: number, identity: string): RozWorkspaceRow {
     const db = getConnection();
-    db.prepare('INSERT OR IGNORE INTO agent_assistants (owner, identity) VALUES (?, ?)').run(owner, identity);
+    db.prepare('INSERT OR IGNORE INTO roz_profiles (owner, identity) VALUES (?, ?)').run(owner, identity);
     return db
-      .prepare(`SELECT ${WORKSPACE_COLUMNS} FROM agent_assistants WHERE owner = ?`)
+      .prepare(`SELECT ${WORKSPACE_COLUMNS} FROM roz_profiles WHERE owner = ?`)
       .get(owner) as RozWorkspaceRow;
   },
 
   getWorkspacePath(owner: number): string {
     const row = getConnection()
-      .prepare('SELECT directory FROM agent_assistants WHERE owner = ?')
+      .prepare('SELECT directory FROM roz_profiles WHERE owner = ?')
       .get(owner) as { directory: string } | undefined;
     return row?.directory ?? '';
   },
@@ -92,14 +92,14 @@ export const rozWorkspaceDb = {
   isWorkspaceMoving(owner: number): boolean {
     return Boolean(
       getConnection()
-        .prepare("SELECT 1 FROM agent_assistants WHERE owner = ? AND target <> ''")
+        .prepare("SELECT 1 FROM roz_profiles WHERE owner = ? AND target <> ''")
         .get(owner),
     );
   },
 
   listOtherOwnerWorkspaces(owner: number): Array<{ directory: string; target: string }> {
     return getConnection()
-      .prepare('SELECT directory, target FROM agent_assistants WHERE owner <> ?')
+      .prepare('SELECT directory, target FROM roz_profiles WHERE owner <> ?')
       .all(owner) as Array<{ directory: string; target: string }>;
   },
 
@@ -107,7 +107,7 @@ export const rozWorkspaceDb = {
     return (
       getConnection()
         .prepare(
-          "UPDATE agent_assistants SET target = ?, renames = ?, error = '' WHERE owner = ? AND directory = ? AND (target = '' OR target = ?)",
+          "UPDATE roz_profiles SET target = ?, renames = ?, error = '' WHERE owner = ? AND directory = ? AND (target = '' OR target = ?)",
         )
         .run(target, renamesJson, owner, expectedDirectory, target).changes > 0
     );
@@ -115,19 +115,19 @@ export const rozWorkspaceDb = {
 
   completeWorkspaceMove(owner: number, revision: number) {
     getConnection()
-      .prepare("UPDATE agent_assistants SET directory = target, target = '', error = '', saved = ? WHERE owner = ?")
+      .prepare("UPDATE roz_profiles SET directory = target, target = '', error = '', saved = ? WHERE owner = ?")
       .run(revision, owner);
   },
 
   listPendingWorkspaceMoves(): RozWorkspaceRow[] {
     return getConnection()
-      .prepare(`SELECT ${WORKSPACE_COLUMNS} FROM agent_assistants WHERE error = '' AND target <> ''`)
+      .prepare(`SELECT ${WORKSPACE_COLUMNS} FROM roz_profiles WHERE error = '' AND target <> ''`)
       .all() as RozWorkspaceRow[];
   },
 
   failWorkspaceMove(owner: number, target: string, error: string) {
     getConnection()
-      .prepare("UPDATE agent_assistants SET target = '', error = ? WHERE owner = ? AND target = ?")
+      .prepare("UPDATE roz_profiles SET target = '', error = ? WHERE owner = ? AND target = ?")
       .run(error, owner, target);
   },
 };

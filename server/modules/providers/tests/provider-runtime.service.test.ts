@@ -158,7 +158,7 @@ test('fails closed on Roz sessions and workspaces when Roz runtime hooks are unr
   const prevDb = process.env.DATABASE_PATH;
   const root = await mkdtemp(path.join(os.tmpdir(), 'provider-runtime-fail-closed-'));
   const ordinaryDir = path.join(root, 'ordinary-project');
-  const rozWorkspaceDir = path.join(root, 'assistant-workspaces', 'owner');
+  const rozWorkspaceDir = path.join(root, 'roz-workspaces', 'owner');
   await mkdir(ordinaryDir, { recursive: true });
   await mkdir(rozWorkspaceDir, { recursive: true });
 
@@ -183,7 +183,7 @@ test('fails closed on Roz sessions and workspaces when Roz runtime hooks are unr
   rozDb.ensureWorkspace(ownerId, rozWorkspaceDir);
   getConnection()
     .prepare(
-      `INSERT INTO agent_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
+      `INSERT INTO roz_sessions (id, owner, task_id, generation, is_current, provider, model, permission_mode, effort, directory, cwd, session_id, report_token)
        VALUES ('agent-sess-locked', ?, NULL, 1, 1, 'claude', '', 'default', '', ?, ?, ?, '')`,
     )
     .run(ownerId, rozWorkspaceDir, rozWorkspaceDir, rozSessionId);

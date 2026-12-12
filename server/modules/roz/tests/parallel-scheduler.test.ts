@@ -42,11 +42,11 @@ async function upgradeLegacyOwners() {
   const limited = owner('legacy-opt-in');
   const parallel = owner('legacy-parallel');
   const db = getConnection();
-  db.exec(`ALTER TABLE agent_assistants DROP COLUMN max_concurrent_runs;
-    ALTER TABLE agent_assistants ADD COLUMN max_concurrent_runs INTEGER NOT NULL DEFAULT 1`);
-  db.prepare('INSERT INTO agent_assistants(owner, identity, daily_run_limit) VALUES (?, ?, 47)').run(legacy, 'keep');
-  db.prepare('INSERT INTO agent_assistants(owner, identity, max_concurrent_runs) VALUES (?, ?, 4)').run(limited, 'limited');
-  db.prepare('INSERT INTO agent_assistants(owner, identity) VALUES (?, ?)').run(parallel, 'parallel');
+  db.exec(`ALTER TABLE roz_profiles DROP COLUMN max_concurrent_runs;
+    ALTER TABLE roz_profiles ADD COLUMN max_concurrent_runs INTEGER NOT NULL DEFAULT 1`);
+  db.prepare('INSERT INTO roz_profiles(owner, identity, daily_run_limit) VALUES (?, ?, 47)').run(legacy, 'keep');
+  db.prepare('INSERT INTO roz_profiles(owner, identity, max_concurrent_runs) VALUES (?, ?, 4)').run(limited, 'limited');
+  db.prepare('INSERT INTO roz_profiles(owner, identity) VALUES (?, ?)').run(parallel, 'parallel');
   await initializeDatabase();
   return { legacy, limited, parallel };
 }
@@ -93,7 +93,7 @@ test('a whole trigger page over its daily budget does not starve another owner',
   rozService.create(limited, execution, args); // consumes today's enqueue budget
   // A fixed fixture day avoids crossing UTC midnight between creation and delivery.
   const now = Date.parse('2099-03-15T12:00:00Z');
-  getConnection().prepare('UPDATE agent_runs SET created_at = ? WHERE owner = ?').run(new Date(now).toISOString(), limited);
+  getConnection().prepare('UPDATE roz_runs SET created_at = ? WHERE owner = ?').run(new Date(now).toISOString(), limited);
   const reminder = (user: number, at: number) => rozService.create(user, execution, {
     ...args, runAt: new Date(at).toISOString(),
   });

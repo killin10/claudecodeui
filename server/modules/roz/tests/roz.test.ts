@@ -12,7 +12,7 @@ import type { RozExecution, RozRun } from '../../../../shared/roz.js';
 
 const execution = (model: string) => ({ provider: 'opencode' as const, model, effort: '', permissionMode: 'default' });
 const ROZ_RUN_COLS =
-  "id, owner, coalesce(task_id,'') AS task, revision, model, input, agent_session_id AS rozSessionId, state, coalesce(session_id,'') AS session, coalesce(submission_id,'') AS submission, error, provider, permission_mode AS permissionMode, effort";
+  "id, owner, coalesce(task_id,'') AS task, revision, model, input, roz_session_id AS rozSessionId, state, coalesce(session_id,'') AS session, coalesce(submission_id,'') AS submission, error, provider, permission_mode AS permissionMode, effort";
 const root = await mkdtemp(path.join(tmpdir(), 'cloudcli-agent-db-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
 await writeFile(process.env.DATABASE_PATH, '');
@@ -73,7 +73,7 @@ test('archive pages include only earlier main turns, never the native session, a
   };
   const turn = (binding: string, body: string) => {
     const revision = rozDb.insertMessage(owner, '', 'user', body);
-    db.prepare("INSERT INTO agent_runs(id,owner,kind,revision,agent_session_id,model,input) VALUES(?,?,'main',?,?,'fixture','{}')")
+    db.prepare("INSERT INTO roz_runs(id,owner,kind,revision,roz_session_id,model,input) VALUES(?,?,'main',?,?,'fixture','{}')")
       .run('archive-run-' + revision, owner, revision, binding);
     rozDb.insertMessage(owner, '', 'assistant', 'reply-' + revision);
     return revision;
@@ -121,7 +121,7 @@ test('pruneOldCommands retains only the newest command receipts per owner', () =
   }
   pruneOldCommands(2);
   const rows = getConnection()
-    .prepare("SELECT token FROM idempotency_receipts WHERE user_id=1 AND scope='agent.command' AND token LIKE 'prune-test-%' ORDER BY rowid")
+    .prepare("SELECT token FROM idempotency_receipts WHERE user_id=1 AND scope='roz.command' AND token LIKE 'prune-test-%' ORDER BY rowid")
     .all() as { token: string }[];
   assert.deepEqual(rows.map(row => row.token), ['prune-test-3', 'prune-test-4']);
 });
@@ -144,14 +144,14 @@ test('replay returns one task and only the owner can read or revise it', () => {
   );
   assert.equal(rozService.detail(1, first.id).runs.length, 2);
   const bindings = getConnection()
-    .prepare('SELECT DISTINCT agent_session_id FROM agent_runs WHERE task_id=?')
+    .prepare('SELECT DISTINCT roz_session_id FROM roz_runs WHERE task_id=?')
     .all(first.id);
   assert.equal(bindings.length, 1);
   const task = rozService.task(1, first.id);
   rozService.change(1, first.id, { action: 'model', model: 'model-b', revision: task.revision });
   rozService.reply(1, first.id, { revision: task.revision + 1, body: 'Next model' });
   assert.equal(
-    getConnection().prepare('SELECT DISTINCT agent_session_id FROM agent_runs WHERE task_id=?').all(first.id).length,
+    getConnection().prepare('SELECT DISTINCT roz_session_id FROM roz_runs WHERE task_id=?').all(first.id).length,
     2,
   );
 });
@@ -204,7 +204,7 @@ test('an in-flight supplement survives duplicate reconciliation and provider han
     requiresApproval: true,
   });
   const active = getConnection()
-    .prepare(`UPDATE agent_runs SET state='active', started_at=CURRENT_TIMESTAMP WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`)
+    .prepare(`UPDATE roz_runs SET state='active', started_at=CURRENT_TIMESTAMP WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`)
     .get(task.id) as RozRun;
   const changed = rozService.change(1, task.id, { action: 'model', revision: 1, model: 'B' });
   rozService.reply(1, task.id, { revision: changed.revision, body: 'Include the updated location' });
@@ -222,7 +222,7 @@ test('an in-flight supplement survives duplicate reconciliation and provider han
   assert.equal(saved.task.status, 'queued');
   assert.equal(saved.task.displayStatus, 'waiting');
   const next = getConnection()
-    .prepare("SELECT model FROM agent_runs WHERE task_id=? AND state='queued'")
+    .prepare("SELECT model FROM roz_runs WHERE task_id=? AND state='queued'")
     .get(task.id) as RozRun;
   assert.equal(next.model, 'B');
 });
@@ -239,12 +239,12 @@ test('a late foreground result honors end, while unverified cancellation stays i
       requiresApproval: false,
     });
     const run = getConnection()
-      .prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`)
+      .prepare(`UPDATE roz_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`)
       .get(task.id) as RozRun;
     rozService.change(1, task.id, { action: 'end', revision: 1 });
     assert.equal(rozService.detail(1, task.id).runs[0].endRequested, true);
     const endRow = getConnection()
-      .prepare('SELECT end_requested, error FROM agent_runs WHERE id = ?')
+      .prepare('SELECT end_requested, error FROM roz_runs WHERE id = ?')
       .get(run.id) as { end_requested: number; error: string };
     assert.deepEqual(endRow, { end_requested: 1, error: '' });
     settle(run, state, 'Stopped');
@@ -305,7 +305,7 @@ test('Roz name is owner-scoped, bounded after trim and reused for creation, retr
   assert.equal(rozService.saveSettings(owner, { name: ' ' + nextName + ' ' }).name, nextName);
   assert.equal(notification().title, nextName);
   // Simulate allocation retry: the creation receipt must still match the original request.
-  db.prepare('UPDATE agent_sessions SET session_id=NULL WHERE id=?').run(binding);
+  db.prepare('UPDATE roz_sessions SET session_id=NULL WHERE id=?').run(binding);
   assert.equal(await ensureRuntimeSession(owner, binding), sessionId);
   assert.equal(rozService.saveSettings(owner, { name: '   ' }).name, '');
   assert.equal(notification().title, 'Roz');
@@ -323,15 +323,15 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   rozService.saveSettings(1, { model: 'test-chat-model', profile: 'test profile' });
   const id = rozService.ensureRozSession(1, '', execution('test-chat-model'));
   const db = getConnection();
-  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(id) as {
+  const { directory } = db.prepare('SELECT directory FROM roz_sessions WHERE id=?').get(id) as {
     directory: string;
   };
   const sessionId = 'bound-native-chat';
   sessionsDb.createAppSession(sessionId, 'opencode', directory);
-  db.prepare('UPDATE agent_sessions SET session_id=? WHERE id=?').run(sessionId, id);
+  db.prepare('UPDATE roz_sessions SET session_id=? WHERE id=?').run(sessionId, id);
   assert.deepEqual(await openRozSession(1), { sessionId, execution: execution('test-chat-model'), initialTitle: undefined });
   assert.throws(() => rozService.saveSettings(1, { provider: 'opencode', permissionMode: 'auto' }), RozError);
-  const generation = () => db.prepare("SELECT count(*) AS count FROM agent_sessions WHERE owner=1 AND task_id IS NULL").get();
+  const generation = () => db.prepare("SELECT count(*) AS count FROM roz_sessions WHERE owner=1 AND task_id IS NULL").get();
   const beforeRename = generation();
   rozService.saveSettings(1, { name: '小维' });
   assert.equal((await openRozSession(1)).sessionId, sessionId);
@@ -369,7 +369,7 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
     output.send(createNormalizedMessage({ sessionId, provider: 'opencode', kind: 'complete', exitCode: 0 }));
   });
   const row = db
-    .prepare('SELECT submission_id AS submission, tokens_used, cost_usd FROM agent_runs WHERE session_id=?')
+    .prepare('SELECT submission_id AS submission, tokens_used, cost_usd FROM roz_runs WHERE session_id=?')
     .get(sessionId) as {
     submission: string;
     tokens_used: number | null;
@@ -398,7 +398,7 @@ test('executor switches preserve earlier run settings while effort changes resum
   const switched = change(low.revision + 1, { provider: 'opencode', model: initial.model, effort: '' });
   rozService.reply(1, task.id, { revision: switched.revision, body: 'Third draft' });
   const runs = getConnection()
-    .prepare('SELECT provider,model,effort,permission_mode AS permissionMode,agent_session_id AS binding FROM agent_runs WHERE task_id=? ORDER BY seq')
+    .prepare('SELECT provider,model,effort,permission_mode AS permissionMode,roz_session_id AS binding FROM roz_runs WHERE task_id=? ORDER BY seq')
     .all(task.id) as (RozExecution & { binding: string })[];
   assert.deepEqual(
     runs.map(({ provider, model, effort }) => [provider, model, effort]),
@@ -422,15 +422,15 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   t.after(() => rm(destination,{recursive:true,force:true}));
   const initial = execution('native-model');
   const main = rozService.ensureRozSession(owner,'',initial);
-  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(main) as {directory:string};
+  const { directory } = db.prepare('SELECT directory FROM roz_sessions WHERE id=?').get(main) as {directory:string};
   sessionsDb.createAppSession('workspace-move-main','opencode',directory);
-  db.prepare('UPDATE agent_sessions SET session_id=? WHERE id=?').run('workspace-move-main',main);
+  db.prepare('UPDATE roz_sessions SET session_id=? WHERE id=?').run('workspace-move-main',main);
   await fs.mkdir(directory,{recursive:true});
   await fs.writeFile(path.join(directory,'notes.md'),'old notes');
   await fs.writeFile(path.join(destination,'notes.md'),'keep mine');
   const run = 'workspace-move-active-run';
   db.prepare(
-    "INSERT INTO agent_runs(id,seq,owner,kind,task_id,revision,model,input,agent_session_id,state,provider,effort,permission_mode) VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM agent_runs),?,'main',NULL,1,?,'{}',?,'active',?,?,?)",
+    "INSERT INTO roz_runs(id,seq,owner,kind,task_id,revision,model,input,roz_session_id,state,provider,effort,permission_mode) VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM roz_runs),?,'main',NULL,1,?,'{}',?,'active',?,?,?)",
   ).run(run, owner, initial.model, main, initial.provider, initial.effort, initial.permissionMode);
   const job = rozService.create(owner,initial,{title:'Inherited',requirement:'Draft',criteria:'Text',requiresApproval:false});
   const external = rozService.create(owner,initial,{title:'External',requirement:'Draft',criteria:'Text',requiresApproval:false,cwd:root});
@@ -441,7 +441,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   await new Promise(resolve=>setTimeout(resolve,25));
   assert.equal(rozWorkspace.status(owner).directory,'');
   assert.equal(rozWorkspace.status(owner).target,destination);
-  db.prepare("UPDATE agent_runs SET state='succeeded' WHERE id=?").run(run);
+  db.prepare("UPDATE roz_runs SET state='succeeded' WHERE id=?").run(run);
   async function flush() {
     for (let i=0; i<200; i++) {
       rozWorkspace.tick();
@@ -461,13 +461,13 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(await read('notes.md'),'keep mine');
   assert.equal(await read('copied.md'),'old notes');
   assert.equal(await fs.readFile(path.join(directory,'notes.md'),'utf8'),'old notes');
-  const bindingPath = (task:string) => (db.prepare('SELECT b.cwd FROM agent_runs r JOIN agent_sessions b ON b.id=r.agent_session_id WHERE r.task_id=?').get(task) as {cwd:string}).cwd;
+  const bindingPath = (task:string) => (db.prepare('SELECT b.cwd FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id WHERE r.task_id=?').get(task) as {cwd:string}).cwd;
   assert.equal(bindingPath(job.id),destination);
   assert.equal(bindingPath(external.id),root);
   rozService.saveSettings(owner,{profile:'hello'});
   await rozWorkspace.syncSettings(owner);
-  assert.equal(await read('.cloudcli-assistant/profile.md'),'hello');
-  await assert.rejects(read('.cloudcli-assistant/assistant.json'));
+  assert.equal(await read('.cloudcli-roz/profile.md'),'hello');
+  await assert.rejects(read('.cloudcli-roz/assistant.json'));
   const syncTriggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'agent_sync_%'").all();
   assert.deepEqual(syncTriggers, []);
   await assert.rejects(rozWorkspace.preview(owner,path.join(destination,'child')),RozError);
@@ -480,18 +480,18 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   await flush();
   assert.equal(rozWorkspace.status(owner).directory,second);
   assert.equal(await fs.readFile(path.join(second,'copied.md'),'utf8'),'old notes');
-  assert.equal(await fs.readFile(path.join(second,'.cloudcli-assistant/profile.md'),'utf8'),'hello');
+  assert.equal(await fs.readFile(path.join(second,'.cloudcli-roz/profile.md'),'utf8'),'hello');
   assert.equal(await read('copied.md'),'old notes');
 });
 
 test('an obsolete Codex tool schema rotates once and preserves the old binding', () => {
   const selection = { ...execution('codex-tools'), provider: 'codex' as const };
   const old = rozService.ensureRozSession(1, '', selection);
-  getConnection().prepare('UPDATE agent_sessions SET legacy_tools=1 WHERE id=?').run(old);
+  getConnection().prepare('UPDATE roz_sessions SET legacy_tools=1 WHERE id=?').run(old);
   const fresh = rozService.ensureRozSession(1, '', selection);
   assert.notEqual(fresh, old);
   assert.equal(rozService.ensureRozSession(1, '', selection), fresh);
-  assert.ok(getConnection().prepare('SELECT id FROM agent_sessions WHERE id=?').get(old));
+  assert.ok(getConnection().prepare('SELECT id FROM roz_sessions WHERE id=?').get(old));
 });
 
 test('task questions survive supplements, validate references, and deliver a text-only answer once', async () => {
@@ -500,7 +500,7 @@ test('task questions survive supplements, validate references, and deliver a tex
   const item = rozService.create(1, execution('events'), {
     title: 'Delivery', requirement: 'Find a fact', criteria: 'Answer in chat', requiresApproval: false,
   });
-  const claim = () => db.prepare(`UPDATE agent_runs SET state='active' WHERE id=(SELECT id FROM agent_runs WHERE task_id=? AND state='queued' ORDER BY seq LIMIT 1) RETURNING ${ROZ_RUN_COLS}`)
+  const claim = () => db.prepare(`UPDATE roz_runs SET state='active' WHERE id=(SELECT id FROM roz_runs WHERE task_id=? AND state='queued' ORDER BY seq LIMIT 1) RETURNING ${ROZ_RUN_COLS}`)
     .get(item.id) as RozRun;
   const first = claim();
   reportResult(first, 'q1', { outcome: 'waiting', digest: 'Identified version ambiguity', question: 'Which version?', summary: 'Need version', artifacts: [] });
@@ -535,12 +535,12 @@ test('task questions survive supplements, validate references, and deliver a tex
   settle(final, 'succeeded', '');
   assert.equal(rozService.task(1, item.id).status, 'completed');
   const deliveries = taskEvents(1, question.id).filter(event => event.task === item.id && event.kind === 'delivery');
-  assert.equal(db.prepare('SELECT digest FROM agent_tasks WHERE id=?').pluck().get(item.id), 'Identified version ambiguity');
+  assert.equal(db.prepare('SELECT digest FROM roz_tasks WHERE id=?').pluck().get(item.id), 'Identified version ambiguity');
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0].body, '42');
   assert.deepEqual(taskEvents(2, 0), []);
   const interactionHistory = db
-    .prepare('SELECT id, status FROM agent_interactions WHERE task_id = ? ORDER BY rowid ASC')
+    .prepare('SELECT id, status FROM roz_interactions WHERE task_id = ? ORDER BY rowid ASC')
     .all(item.id);
   assert.deepEqual(interactionHistory, [
     { id: pending.questionId, status: 'cancelled' },
@@ -567,10 +567,10 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
     const { submissionId } = sessionControlService.enqueue(1, session, name);
     sessionControlDb.transition(submissionId, ['queued'], 'running');
     const capability = randomBytes(32).toString('hex');
-    db.prepare(`UPDATE agent_sessions SET session_id=?, cwd=? WHERE task_id=?`).run(session, root, task.id);
-    db.prepare(`UPDATE agent_runs SET session_id=?, submission_id=?, capability=?, state='active', reporting_mode='tools' WHERE id=?`)
+    db.prepare(`UPDATE roz_sessions SET session_id=?, cwd=? WHERE task_id=?`).run(session, root, task.id);
+    db.prepare(`UPDATE roz_runs SET session_id=?, submission_id=?, capability=?, state='active', reporting_mode='tools' WHERE id=?`)
       .run(session, submissionId, capability, run.id);
-    db.prepare(`UPDATE agent_tasks SET status='running' WHERE id=?`).run(task.id);
+    db.prepare(`UPDATE roz_tasks SET status='running' WHERE id=?`).run(task.id);
     return { session, submissionId, task, capability };
   }
   const first = start('first credential');
@@ -612,10 +612,10 @@ test('a bound task can report after its submission ends and retry a delivered oc
   });
   const db = getConnection();
   sessionsDb.createAppSession('background', 'opencode', root);
-  const run = db.prepare(`UPDATE agent_runs SET state='active',session_id='background',reporting_mode='tools',input=json_set(input,'$.reporting','tools') WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(row.id) as RozRun;
+  const run = db.prepare(`UPDATE roz_runs SET state='active',session_id='background',reporting_mode='tools',input=json_set(input,'$.reporting','tools') WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(row.id) as RozRun;
   const capability = randomBytes(32).toString('hex');
-  db.prepare("UPDATE agent_sessions SET session_id='background',report_token=? WHERE id=?").run(capability, run.rozSessionId);
-  db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(row.id);
+  db.prepare("UPDATE roz_sessions SET session_id='background',report_token=? WHERE id=?").run(capability, run.rozSessionId);
+  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(row.id);
   settle(run, 'succeeded', '{"outcome":"completed","summary":"only setup","artifacts":[]}');
   const events = () => taskEvents(1, 0).filter(e => e.task === row.id);
   assert.equal(events().length, 0);
@@ -673,8 +673,8 @@ test('deleting a task drains its run and keeps its conversation, reported files 
   const item = rozService.create(owner, execution('test'), {
     title: 'Draft', requirement: 'Write', criteria: 'Return two versions', requiresApproval: false,
   });
-  const run = db.prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
-  const rozSession = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(run.rozSessionId) as { directory: string };
+  const run = db.prepare(`UPDATE roz_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
+  const rozSession = db.prepare('SELECT directory FROM roz_sessions WHERE id=?').get(run.rozSessionId) as { directory: string };
   await mkdir(rozSession.directory, { recursive: true });
   const original = path.join(rozSession.directory, 'draft.txt');
   await writeFile(original, 'original');
@@ -714,14 +714,14 @@ test('restart continues an unfinished task once with its original session, execu
       title: 'Restart probe', requirement: 'Finish once', criteria: 'Deliver', requiresApproval: false,
     });
     const session = 'app-' + task.id;
-    const run = db.prepare(`SELECT ${ROZ_RUN_COLS} FROM agent_runs WHERE task_id=?`).get(task.id) as RozRun;
+    const run = db.prepare(`SELECT ${ROZ_RUN_COLS} FROM roz_runs WHERE task_id=?`).get(task.id) as RozRun;
     sessionsDb.createAppSession(session, 'opencode', root);
     sessionsDb.assignProviderSessionId(session, 'native-' + task.id);
     const prior = sessionControlService.enqueue(1, session, 'Original request');
     sessionControlDb.transition(prior.submissionId, ['queued'], 'failed', null, 'Provider did not complete successfully.');
-    db.prepare('UPDATE agent_tasks SET status=? WHERE id=?').run(status, task.id);
-    db.prepare('UPDATE agent_sessions SET session_id=?, cwd=? WHERE id=?').run(session, root, run.rozSessionId);
-    db.prepare(`UPDATE agent_runs SET session_id=?, submission_id=?, state='active', reported=?,
+    db.prepare('UPDATE roz_tasks SET status=? WHERE id=?').run(status, task.id);
+    db.prepare('UPDATE roz_sessions SET session_id=?, cwd=? WHERE id=?').run(session, root, run.rozSessionId);
+    db.prepare(`UPDATE roz_runs SET session_id=?, submission_id=?, state='active', reported=?,
       reporting_mode='tools', input=json_set(input,'$.reporting','tools') WHERE id=?`)
       .run(session, prior.submissionId, Number(reported), run.id);
     sessionsDb.setResumeAfterRestart(session, true);
@@ -772,7 +772,7 @@ test('restart reattaches a main conversation to its existing context and tool re
   const restartRozSession = rozService.ensureRozSession(owner, '', restartExec);
   const run = 'restart-main-active-run';
   db.prepare(
-    "INSERT INTO agent_runs(id,seq,owner,kind,task_id,revision,model,input,agent_session_id,state,provider,effort,permission_mode) VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM agent_runs),?,'main',NULL,1,?,?,?,'active',?,?,?)",
+    "INSERT INTO roz_runs(id,seq,owner,kind,task_id,revision,model,input,roz_session_id,state,provider,effort,permission_mode) VALUES (?,(SELECT COALESCE(MAX(seq),0)+1 FROM roz_runs),?,'main',NULL,1,?,?,?,'active',?,?,?)",
   ).run(
     run,
     owner,
@@ -787,8 +787,8 @@ test('restart reattaches a main conversation to its existing context and tool re
   sessionsDb.assignProviderSessionId(session, 'native-main');
   const original = sessionControlService.enqueue(owner, session, 'Original question');
   sessionControlDb.transition(original.submissionId, ['queued'], 'interrupted');
-  db.prepare('UPDATE agent_sessions SET session_id=?, cwd=? WHERE owner=?').run(session, root, owner);
-  db.prepare(`UPDATE agent_runs SET state='active', session_id=?, submission_id=?,
+  db.prepare('UPDATE roz_sessions SET session_id=?, cwd=? WHERE owner=?').run(session, root, owner);
+  db.prepare(`UPDATE roz_runs SET state='active', session_id=?, submission_id=?,
     input=json_set(input,'$.authorizedSources',json('[]')) WHERE id=?`).run(session, original.submissionId, run);
   sessionsDb.setResumeAfterRestart(session, true);
   await resumeSessionsAfterRestart();
@@ -807,13 +807,13 @@ test('a revision reuses the delivered task and binding; cancellation requires ex
     title: 'Research', requirement: 'Compare support', criteria: 'Report', requiresApproval: false,
   });
   const db = getConnection();
-  const first = db.prepare(`SELECT ${ROZ_RUN_COLS} FROM agent_runs WHERE task_id=?`).get(item.id) as RozRun;
-  db.prepare("UPDATE agent_runs SET state='active' WHERE id=?").run(first.id);
+  const first = db.prepare(`SELECT ${ROZ_RUN_COLS} FROM roz_runs WHERE task_id=?`).get(item.id) as RozRun;
+  db.prepare("UPDATE roz_runs SET state='active' WHERE id=?").run(first.id);
   reportResult(first, 'r1', { outcome: 'completed', summary: 'First report', artifacts: [{ title: 'Report', body: 'Original' }] });
   settle(first, 'succeeded', '');
   const delivered = rozService.task(1, item.id);
   const revised = rozService.reply(1, item.id, {revision:delivered.revision,body:'Add mobile support'});
-  const next = db.prepare(`SELECT ${ROZ_RUN_COLS} FROM agent_runs WHERE id=?`).get(revised.run) as RozRun;
+  const next = db.prepare(`SELECT ${ROZ_RUN_COLS} FROM roz_runs WHERE id=?`).get(revised.run) as RozRun;
   assert.equal(next.rozSessionId, first.rozSessionId);
   assert.equal(rozService.detail(1, item.id).artifacts[0].body, 'Original');
   const stopped = rozService.change(1, item.id, {action:'stop',revision:next.revision});
@@ -831,9 +831,9 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
   const db = getConnection();
   const label = () => rozService.detail(1, item.id).task.displayStatus;
   assert.equal(label(), 'queued'); // The initial check is immediate, despite the future cron.
-  const finish = () => db.prepare("UPDATE agent_runs SET state='succeeded' WHERE task_id=?").run(item.id);
+  const finish = () => db.prepare("UPDATE roz_runs SET state='succeeded' WHERE task_id=?").run(item.id);
   finish();
-  db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(item.id);
+  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(item.id);
   assert.equal(label(), 'scheduled');
   const after = new Date(item.nextCheck! + 7 * 86400000);
   queueDueChecks(after);
@@ -842,23 +842,23 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
   assert.equal(runs.length,2);
   assert.equal(runs[0].scheduledFor,new Date(item.nextCheck!).toISOString());
   const triggerLink = db
-    .prepare('SELECT r.trigger_id, tr.id AS expected_id FROM agent_runs r JOIN agent_triggers tr ON tr.task_id = r.task_id WHERE r.id = ?')
+    .prepare('SELECT r.trigger_id, tr.id AS expected_id FROM roz_runs r JOIN roz_triggers tr ON tr.task_id = r.task_id WHERE r.id = ?')
     .get(runs[0].id) as { trigger_id: string | null; expected_id: string };
   assert.equal(triggerLink.trigger_id, triggerLink.expected_id);
   assert.equal(label(), 'queued'); // The next cron has already advanced.
   const triggeredRun = db
-    .prepare(`UPDATE agent_runs SET state='active', started_at=CURRENT_TIMESTAMP, reporting_mode='tools' WHERE id=? RETURNING ${ROZ_RUN_COLS}`)
+    .prepare(`UPDATE roz_runs SET state='active', started_at=CURRENT_TIMESTAMP, reporting_mode='tools' WHERE id=? RETURNING ${ROZ_RUN_COLS}`)
     .get(runs[0].id) as RozRun;
   assert.equal(label(), 'running');
   settle(triggeredRun, 'succeeded', '', { tokensUsed: 320, costUsd: 0.015 });
   assert.equal(label(), 'scheduled');
   const triggerHealth = db
-    .prepare('SELECT last_succeeded_at, last_error FROM agent_triggers WHERE id = ?')
+    .prepare('SELECT last_succeeded_at, last_error FROM roz_triggers WHERE id = ?')
     .get(triggerLink.expected_id) as { last_succeeded_at: number | null; last_error: string | null };
   assert.ok(triggerHealth.last_succeeded_at && triggerHealth.last_succeeded_at > 0);
   assert.equal(triggerHealth.last_error, null);
   const settledUsage = db
-    .prepare('SELECT tokens_used, cost_usd FROM agent_runs WHERE id = ?')
+    .prepare('SELECT tokens_used, cost_usd FROM roz_runs WHERE id = ?')
     .get(runs[0].id) as { tokens_used: number | null; cost_usd: number | null };
   assert.deepEqual(settledUsage, { tokens_used: 320, cost_usd: 0.015 });
   const current = rozService.task(1,item.id);
@@ -919,8 +919,8 @@ test('deleting a task with artifacts before configuring a custom workspace still
     criteria: 'Save artifact',
     requiresApproval: false,
   });
-  const run = db.prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
-  const rozSession = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(run.rozSessionId) as { directory: string };
+  const run = db.prepare(`UPDATE roz_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
+  const rozSession = db.prepare('SELECT directory FROM roz_sessions WHERE id=?').get(run.rozSessionId) as { directory: string };
   await fs.mkdir(rozSession.directory, { recursive: true });
   await fs.writeFile(path.join(rozSession.directory, 'work.txt'), 'keep me');
   reportResult(run, 'early-art', {
@@ -937,7 +937,7 @@ test('deleting a task with artifacts before configuring a custom workspace still
   assert.equal(await fs.readFile(rozArtifactPath(rozSession.directory, item.id, 1), 'utf8'), 'preserved artifact body');
 
   const preview = await rozWorkspace.preview(owner, destination);
-  assert.ok(!preview.files.some((file) => file.includes('.cloudcli-assistant')));
+  assert.ok(!preview.files.some((file) => file.includes('.cloudcli-roz')));
   await rozWorkspace.request(owner, destination, '');
   for (let i = 0; i < 200; i++) {
     rozWorkspace.tick();
@@ -949,16 +949,16 @@ test('deleting a task with artifacts before configuring a custom workspace still
   assert.equal(rozWorkspace.status(owner).directory, destination);
   assert.equal(await fs.readFile(rozArtifactPath(destination, item.id, 1), 'utf8'), 'preserved artifact body');
 
-  // An unrecognized `.cloudcli-assistant` directory in a legacy source must still fail preview.
+  // An unrecognized `.cloudcli-roz` directory in a legacy source must still fail preview.
   const rogueOwner = Number(
     db.prepare("INSERT INTO users(username,password_hash) VALUES ('rogue-meta-owner','unused')").run().lastInsertRowid,
   );
   const rogueDest = await fs.realpath(await mkdtemp(path.join(tmpdir(), 'assistant-rogue-dest-')));
   t.after(() => rm(rogueDest, { recursive: true, force: true }));
   const rogueSession = rozService.ensureRozSession(rogueOwner, '', execution('rogue'));
-  const { directory: rogueDir } = db.prepare('SELECT directory FROM agent_sessions WHERE id=?').get(rogueSession) as { directory: string };
-  await fs.mkdir(path.join(rogueDir, '.cloudcli-assistant'), { recursive: true });
-  await fs.writeFile(path.join(rogueDir, '.cloudcli-assistant', 'identity'), 'not-this-owner');
+  const { directory: rogueDir } = db.prepare('SELECT directory FROM roz_sessions WHERE id=?').get(rogueSession) as { directory: string };
+  await fs.mkdir(path.join(rogueDir, '.cloudcli-roz'), { recursive: true });
+  await fs.writeFile(path.join(rogueDir, '.cloudcli-roz', 'identity'), 'not-this-owner');
   await assert.rejects(rozWorkspace.preview(rogueOwner, rogueDest));
 });
 
@@ -991,7 +991,7 @@ test('artifact paths are omitted while a workspace move is active and restored o
     criteria: 'Deliver',
     requiresApproval: false,
   });
-  const run = db.prepare(`UPDATE agent_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
+  const run = db.prepare(`UPDATE roz_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
 
   // Request a move while the run is active so `row.target` stays set until the run settles.
   await rozWorkspace.request(owner, secondDir, firstDir);
@@ -1047,7 +1047,7 @@ test('list and detail distinguish due, queued and started reminders with one exe
   check(repair.id, 'running');
   check(reminder.id, 'scheduled');
   const due = Date.now() - 1;
-  db.prepare('UPDATE agent_triggers SET next_fire_at = ? WHERE task_id = ?').run(due, reminder.id);
+  db.prepare('UPDATE roz_triggers SET next_fire_at = ? WHERE task_id = ?').run(due, reminder.id);
   check(reminder.id, 'queued'); // Due, before the dispatcher has inserted a run.
   queueDueChecks(new Date(due));
   assert.equal(rozService.task(owner, reminder.id).status, 'running');
@@ -1103,7 +1103,7 @@ test('one-shot runAt reminder waits until due, supports reschedule/pause/resume,
   assert.equal(detail.runs[0].scheduledFor, later);
   assert.equal(detail.task.nextCheck, 0);
   assert.equal(detail.triggers?.[0]?.enabled, false);
-  const priorityRow = db.prepare('SELECT priority FROM agent_runs WHERE id = ?').get(detail.runs[0].id) as { priority: number };
+  const priorityRow = db.prepare('SELECT priority FROM roz_runs WHERE id = ?').get(detail.runs[0].id) as { priority: number };
   assert.equal(priorityRow.priority, 80);
 });
 
@@ -1120,8 +1120,8 @@ test('deadline escalates locally to inbox without model run when owner is paused
     requiresApproval: false,
     deadline,
   });
-  db.prepare("UPDATE agent_runs SET state='succeeded', started_at=? WHERE task_id=?").run(new Date().toISOString(), item.id);
-  db.prepare("UPDATE agent_tasks SET status='running' WHERE id=?").run(item.id);
+  db.prepare("UPDATE roz_runs SET state='succeeded', started_at=? WHERE task_id=?").run(new Date().toISOString(), item.id);
+  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(item.id);
   assert.equal(rozService.task(owner, item.id).deadline, Date.parse(deadline));
 
   // Exhaust daily budget before deadline fires.
@@ -1149,11 +1149,11 @@ test('deadline escalates locally to inbox without model run when owner is paused
   });
   queueDueChecks(new Date());
   const hbRow = db
-    .prepare('SELECT next_fire_at, last_fired_at, last_succeeded_at FROM agent_triggers WHERE id = ?')
+    .prepare('SELECT next_fire_at, last_fired_at, last_succeeded_at FROM roz_triggers WHERE id = ?')
     .get('hb-trig-1') as { next_fire_at: number; last_fired_at: number | null; last_succeeded_at: number | null };
   assert.ok(hbRow.next_fire_at > hbDue);
   assert.ok(hbRow.last_fired_at && hbRow.last_succeeded_at);
-  const hbRuns = db.prepare('SELECT COUNT(*) AS c FROM agent_runs WHERE owner = ?').get(hbOwner) as { c: number };
+  const hbRuns = db.prepare('SELECT COUNT(*) AS c FROM roz_runs WHERE owner = ?').get(hbOwner) as { c: number };
   assert.equal(hbRuns.c, 0);
 });
 
@@ -1169,7 +1169,7 @@ test('scheduler enforces priority order, global pause, daily run limit, and per-
     criteria: 'Done',
     requiresApproval: false,
   });
-  db.prepare('UPDATE agent_runs SET priority = 50 WHERE task_id = ?').run(lowTask.id);
+  db.prepare('UPDATE roz_runs SET priority = 50 WHERE task_id = ?').run(lowTask.id);
 
   const highTask = rozService.create(owner, execution('gov-model'), {
     title: 'High task',
@@ -1188,7 +1188,7 @@ test('scheduler enforces priority order, global pause, daily run limit, and per-
 
   // Unpause with maxConcurrentRuns = 1: once one task run is active, no second task run is eligible.
   rozService.saveSettings(owner, { paused: false, maxConcurrentRuns: 1 });
-  db.prepare("UPDATE agent_runs SET state = 'active', started_at = ? WHERE task_id = ?").run(new Date().toISOString(), highTask.id);
+  db.prepare("UPDATE roz_runs SET state = 'active', started_at = ? WHERE task_id = ?").run(new Date().toISOString(), highTask.id);
   const whileOneActive = rozDb.listEligibleRuns().filter((r) => r.owner === owner && r.state === 'queued');
   assert.equal(whileOneActive.length, 0);
 
@@ -1216,10 +1216,10 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
     effort: '',
     permissionMode: 'plan',
   });
-  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id = ?').get(rozSessionId) as { directory: string };
+  const { directory } = db.prepare('SELECT directory FROM roz_sessions WHERE id = ?').get(rozSessionId) as { directory: string };
   const boundSessionId = 'ioc-bound-session';
   sessionsDb.createAppSession(boundSessionId, 'codex', directory);
-  db.prepare('UPDATE agent_sessions SET session_id = ? WHERE id = ?').run(boundSessionId, rozSessionId);
+  db.prepare('UPDATE roz_sessions SET session_id = ? WHERE id = ?').run(boundSessionId, rozSessionId);
 
   const ordinarySessionId = 'ioc-ordinary-session';
   sessionsDb.createAppSession(ordinarySessionId, 'codex', '/tmp/ordinary-project');
@@ -1303,12 +1303,12 @@ test('rozWorker wakes immediately on subscribeSubmissionTerminal instead of wait
     requiresApproval: false,
   });
   const activeRun = db
-    .prepare(`SELECT id, agent_session_id AS rozSessionId FROM agent_runs WHERE task_id = ?`)
+    .prepare(`SELECT id, roz_session_id AS rozSessionId FROM roz_runs WHERE task_id = ?`)
     .get(task.id) as { id: string; rozSessionId: string };
-  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id = ?').get(activeRun.rozSessionId) as { directory: string };
+  const { directory } = db.prepare('SELECT directory FROM roz_sessions WHERE id = ?').get(activeRun.rozSessionId) as { directory: string };
   const appSessionId = 'wake-session-1';
   sessionsDb.createAppSession(appSessionId, 'opencode', directory);
-  db.prepare('UPDATE agent_sessions SET session_id = ? WHERE id = ?').run(appSessionId, activeRun.rozSessionId);
+  db.prepare('UPDATE roz_sessions SET session_id = ? WHERE id = ?').run(appSessionId, activeRun.rozSessionId);
 
   const submissionId = 'wake-sub-1';
   const nowIso = new Date().toISOString();
@@ -1325,7 +1325,7 @@ test('rozWorker wakes immediately on subscribeSubmissionTerminal instead of wait
     updatedAt: nowIso,
   };
   sessionControlDb.insert(submissionRow);
-  db.prepare(`UPDATE agent_runs SET state = 'active', session_id = ?, submission_id = ? WHERE id = ?`)
+  db.prepare(`UPDATE roz_runs SET state = 'active', session_id = ?, submission_id = ? WHERE id = ?`)
     .run(appSessionId, submissionId, activeRun.id);
 
   const origListEligibleRuns = rozDb.listEligibleRuns.bind(rozDb);
@@ -1359,7 +1359,7 @@ test('rozWorker wakes immediately on subscribeSubmissionTerminal instead of wait
   // Worker must settle well before the 750ms poll interval.
   let settled = false;
   for (let i = 0; i < 40; i++) {
-    const runState = (db.prepare('SELECT state FROM agent_runs WHERE id = ?').get(activeRun.id) as { state: string }).state;
+    const runState = (db.prepare('SELECT state FROM roz_runs WHERE id = ?').get(activeRun.id) as { state: string }).state;
     if (runState === 'succeeded') {
       settled = true;
       break;
@@ -1453,10 +1453,10 @@ test('separate task default execution persists, survives partial main updates, v
   // 3. `create_task` uses configured `taskExecution` by default, allows explicit per-task override, and falls back to main run once cleared.
   const mainExecution = execution('opencode-main-2');
   const mainRozSessionId = rozService.ensureRozSession(owner, '', mainExecution);
-  const { directory } = db.prepare('SELECT directory FROM agent_sessions WHERE id = ?').get(mainRozSessionId) as { directory: string };
+  const { directory } = db.prepare('SELECT directory FROM roz_sessions WHERE id = ?').get(mainRozSessionId) as { directory: string };
   const appSessionId = 'task-exec-main-session';
   sessionsDb.createAppSession(appSessionId, 'opencode', directory);
-  db.prepare('UPDATE agent_sessions SET session_id = ? WHERE id = ?').run(appSessionId, mainRozSessionId);
+  db.prepare('UPDATE roz_sessions SET session_id = ? WHERE id = ?').run(appSessionId, mainRozSessionId);
   const submissionId = 'task-exec-sub-1';
   const nowIso = new Date().toISOString();
   sessionControlDb.insert({
@@ -1487,7 +1487,7 @@ test('separate task default execution persists, survives partial main updates, v
     scheduledFor: null,
     priority: 100,
   });
-  db.prepare(`UPDATE agent_runs SET state = 'active', session_id = ?, submission_id = ?, capability = ? WHERE id = ?`)
+  db.prepare(`UPDATE roz_runs SET state = 'active', session_id = ?, submission_id = ?, capability = ? WHERE id = ?`)
     .run(appSessionId, submissionId, capability, 'task-exec-main-run');
 
   const callCreateTask = async (args: Record<string, unknown>) => {

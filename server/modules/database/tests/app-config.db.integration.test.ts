@@ -93,37 +93,37 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     assert.ok(names.has('idx_idempotency_receipts_created'));
     assert.ok(names.has('idempotency_receipts_delete_session'));
     assert.ok(names.has('idx_schedule_runs_session'));
-    assert.ok(names.has('agent_assistants'));
-    assert.ok(names.has('agent_sessions'));
-    assert.ok(names.has('agent_triggers'));
-    assert.ok(names.has('agent_interactions'));
-    assert.ok(names.has('agent_timeline_entries'));
-    assert.ok(names.has('idx_agent_triggers_due'));
-    assert.ok(names.has('idx_agent_triggers_task'));
-    assert.ok(names.has('idx_agent_triggers_owner'));
-    assert.ok(names.has('idx_agent_interactions_task_status'));
-    assert.ok(names.has('idx_agent_interactions_owner_pending'));
-    assert.ok(names.has('idx_agent_interactions_run'));
-    assert.ok(names.has('idx_agent_interactions_entry'));
-    assert.ok(names.has('idx_agent_sessions_current_main'));
-    assert.ok(names.has('idx_agent_sessions_current_task'));
-    assert.ok(names.has('idx_agent_runs_agent_session'));
-    assert.ok(names.has('idx_agent_runs_trigger'));
-    assert.ok(names.has('idx_agent_runs_task'));
-    assert.ok(names.has('idx_agent_runs_session'));
-    assert.ok(names.has('idx_agent_runs_submission'));
-    assert.ok(names.has('idx_agent_timeline_stream'));
-    assert.ok(names.has('idx_agent_timeline_events'));
-    assert.ok(names.has('idx_agent_timeline_subject'));
-    assert.ok(names.has('idx_agent_timeline_run'));
-    assert.ok(names.has('idx_agent_timeline_interaction'));
-    assert.ok(names.has('idx_agent_artifacts_run'));
-    assert.ok(names.has('idx_agent_artifacts_entry'));
-    assert.ok(names.has('idx_agent_output_files_task'));
-    assert.ok(names.has('idx_agent_output_files_run'));
-    assert.ok(names.has('idx_agent_output_files_entry'));
-    assert.ok(names.has('agent_session_directory'));
-    assert.ok(names.has('agent_stop_tracking'));
+    assert.ok(names.has('roz_profiles'));
+    assert.ok(names.has('roz_sessions'));
+    assert.ok(names.has('roz_triggers'));
+    assert.ok(names.has('roz_interactions'));
+    assert.ok(names.has('roz_timeline_entries'));
+    assert.ok(names.has('idx_roz_triggers_due'));
+    assert.ok(names.has('idx_roz_triggers_task'));
+    assert.ok(names.has('idx_roz_triggers_owner'));
+    assert.ok(names.has('idx_roz_interactions_task_status'));
+    assert.ok(names.has('idx_roz_interactions_owner_pending'));
+    assert.ok(names.has('idx_roz_interactions_run'));
+    assert.ok(names.has('idx_roz_interactions_entry'));
+    assert.ok(names.has('idx_roz_sessions_current_main'));
+    assert.ok(names.has('idx_roz_sessions_current_task'));
+    assert.ok(names.has('idx_roz_runs_roz_session'));
+    assert.ok(names.has('idx_roz_runs_trigger'));
+    assert.ok(names.has('idx_roz_runs_task'));
+    assert.ok(names.has('idx_roz_runs_session'));
+    assert.ok(names.has('idx_roz_runs_submission'));
+    assert.ok(names.has('idx_roz_timeline_stream'));
+    assert.ok(names.has('idx_roz_timeline_events'));
+    assert.ok(names.has('idx_roz_timeline_subject'));
+    assert.ok(names.has('idx_roz_timeline_run'));
+    assert.ok(names.has('idx_roz_timeline_interaction'));
+    assert.ok(names.has('idx_roz_artifacts_run'));
+    assert.ok(names.has('idx_roz_artifacts_entry'));
+    assert.ok(names.has('idx_roz_output_files_task'));
+    assert.ok(names.has('idx_roz_output_files_run'));
+    assert.ok(names.has('idx_roz_output_files_entry'));
+    assert.ok(names.has('roz_session_directory'));
+    assert.ok(names.has('roz_stop_tracking'));
     assert.ok(!names.has('agent_workspaces'));
     assert.ok(!names.has('agent_settings'));
     assert.ok(!names.has('agent_bindings'));
@@ -417,7 +417,7 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
     assert.equal(receiptRow.scope, 'create');
     assert.equal(receiptRow.session_id, 'sched-mig');
     assert.ok(receiptRow.created_at.length > 0);
-    assert.deepEqual(idempotencyReceiptsDb.get(owner, 'agent.command', 'report:abc'), {
+    assert.deepEqual(idempotencyReceiptsDb.get(owner, 'roz.command', 'report:abc'), {
       fingerprint: 'fp-cmd',
       response: JSON.stringify({ eventId: 42 }),
     });
@@ -426,13 +426,13 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
       undefined,
     );
 
-    // agent_tasks.created_by_run_id tracks originating run independently of receipt pruning.
+    // roz_tasks.created_by_run_id tracks originating run independently of receipt pruning.
     db.prepare(
-      `INSERT INTO agent_sessions(id, owner, task_id, model, directory, session_id, cwd)
+      `INSERT INTO roz_sessions(id, owner, task_id, model, directory, session_id, cwd)
        VALUES ('b-origin', ?, NULL, 'm', '/tmp/b-origin', NULL, '')`,
     ).run(owner);
     db.prepare(
-      `INSERT INTO agent_runs(id, seq, owner, kind, task_id, revision, agent_session_id, state, model, input)
+      `INSERT INTO roz_runs(id, seq, owner, kind, task_id, revision, roz_session_id, state, model, input)
        VALUES ('run-origin-1', 1, ?, 'main', NULL, 1, 'b-origin', 'active', 'm', '{}')`,
     ).run(owner);
     rozDb.insertTask({
@@ -453,12 +453,12 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
     assert.equal(rozDb.isTaskCreatedByRun(owner, 'task-origin', 'run-origin-1'), true);
     assert.equal(rozDb.isTaskCreatedByRun(owner, 'task-origin', 'run-other'), false);
 
-    // agent_session_directory does not crash when agent_sessions.cwd is absent from projects,
+    // roz_session_directory does not crash when roz_sessions.cwd is absent from projects,
     // and enforces the bound cwd once that project exists.
     projectsDb.createProjectPath('/workspace/other');
-    db.prepare('UPDATE agent_sessions SET is_current = 0 WHERE id = ?').run('b-origin');
+    db.prepare('UPDATE roz_sessions SET is_current = 0 WHERE id = ?').run('b-origin');
     db.prepare(
-      `INSERT INTO agent_sessions(id, owner, task_id, generation, is_current, model, directory, session_id, cwd)
+      `INSERT INTO roz_sessions(id, owner, task_id, generation, is_current, model, directory, session_id, cwd)
        VALUES ('b-missing', ?, NULL, 2, 1, 'm', '/tmp/b-missing', 'sched-mig', '/workspace/not-in-projects')`,
     ).run(owner);
     assert.doesNotThrow(() => {
@@ -467,7 +467,7 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
     assert.equal(sessionsDb.getSessionById('sched-mig')?.project_path, '/workspace/other');
 
     projectsDb.createProjectPath('/workspace/real-cwd');
-    db.prepare("UPDATE agent_sessions SET cwd = '/workspace/real-cwd' WHERE id = 'b-missing'").run();
+    db.prepare("UPDATE roz_sessions SET cwd = '/workspace/real-cwd' WHERE id = 'b-missing'").run();
     db.prepare("UPDATE sessions SET project_path = '/workspace/ddl' WHERE session_id = 'sched-mig'").run();
     assert.equal(sessionsDb.getSessionById('sched-mig')?.project_path, '/workspace/real-cwd');
 
@@ -478,7 +478,7 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
   });
 });
 
-test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent_bindings, and agent_runs into agent_assistants, agent_sessions, and normalized agent_runs', async () => {
+test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent_bindings, and agent_runs into roz_profiles, roz_sessions, and normalized roz_runs', async () => {
   await withIsolatedDatabase(async () => {
     const db = getConnection();
     const owner = Number(userDb.createUser('legacy-pa-user', 'hash').id);
@@ -506,10 +506,10 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     // Simulate pre-Iteration-1 Roz tables.
     db.pragma('foreign_keys = OFF');
     db.exec(`
-      DROP TRIGGER IF EXISTS agent_session_directory;
-      DROP TABLE IF EXISTS agent_runs;
-      DROP TABLE IF EXISTS agent_sessions;
-      DROP TABLE IF EXISTS agent_assistants;
+      DROP TRIGGER IF EXISTS roz_session_directory;
+      DROP TABLE IF EXISTS roz_runs;
+      DROP TABLE IF EXISTS roz_sessions;
+      DROP TABLE IF EXISTS roz_profiles;
 
       CREATE TABLE agent_workspaces (
         owner INTEGER PRIMARY KEY,
@@ -595,7 +595,7 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
 
     assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name IN ('agent_workspaces','agent_settings','agent_bindings')").get(), undefined);
 
-    const assistant = db.prepare('SELECT directory, identity, settings FROM agent_assistants WHERE owner = ?').get(owner) as {
+    const assistant = db.prepare('SELECT directory, identity, settings FROM roz_profiles WHERE owner = ?').get(owner) as {
       directory: string;
       identity: string;
       settings: string;
@@ -612,7 +612,7 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     });
 
     const sessions = db
-      .prepare('SELECT id, task_id, session_id, generation, is_current, legacy_tools FROM agent_sessions WHERE owner = ? ORDER BY id')
+      .prepare('SELECT id, task_id, session_id, generation, is_current, legacy_tools FROM roz_sessions WHERE owner = ? ORDER BY id')
       .all(owner) as Array<{ id: string; task_id: string | null; session_id: string | null; generation: number; is_current: number; legacy_tools: number }>;
     assert.deepEqual(sessions, [
       { id: 'b-main-1', task_id: null, session_id: 'pa-main-sess', generation: 1, is_current: 1, legacy_tools: 0 },
@@ -621,13 +621,13 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     ]);
 
     const runs = db
-      .prepare('SELECT id, seq, kind, task_id, agent_session_id, session_id, submission_id, capability, error, end_requested, reporting_mode, scheduled_for, started_at, finished_at FROM agent_runs WHERE owner = ? ORDER BY seq')
+      .prepare('SELECT id, seq, kind, task_id, roz_session_id, session_id, submission_id, capability, error, end_requested, reporting_mode, scheduled_for, started_at, finished_at FROM roz_runs WHERE owner = ? ORDER BY seq')
       .all(owner) as Array<{
         id: string;
         seq: number;
         kind: string;
         task_id: string | null;
-        agent_session_id: string;
+        roz_session_id: string;
         session_id: string | null;
         submission_id: string | null;
         capability: string | null;
@@ -643,7 +643,7 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     assert.equal(runs[0].seq, 1);
     assert.equal(runs[0].kind, 'main');
     assert.equal(runs[0].task_id, null);
-    assert.equal(runs[0].agent_session_id, 'b-main-1');
+    assert.equal(runs[0].roz_session_id, 'b-main-1');
     assert.equal(runs[0].session_id, 'pa-main-sess');
     assert.equal(runs[0].submission_id, null);
     assert.equal(runs[0].capability, null);
@@ -656,7 +656,7 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     assert.equal(runs[1].seq, 2);
     assert.equal(runs[1].kind, 'task');
     assert.equal(runs[1].task_id, 'pa-task-1');
-    assert.equal(runs[1].agent_session_id, 'b-task-2');
+    assert.equal(runs[1].roz_session_id, 'b-task-2');
     assert.equal(runs[1].session_id, 'pa-task-sess');
     assert.equal(runs[1].submission_id, 'pa-sub-1');
     assert.equal(runs[1].capability, 'cap-1');
@@ -702,21 +702,21 @@ test('initializeDatabase migrates legacy agent_messages and colon-encoded artifa
       permissionMode: 'default',
       cwd: '/workspace/tl',
     });
-    db.prepare("UPDATE agent_tasks SET deletion = 2, status = 'stopped' WHERE id = 'tl-deleted'").run();
+    db.prepare("UPDATE roz_tasks SET deletion = 2, status = 'stopped' WHERE id = 'tl-deleted'").run();
     db.prepare(
-      `INSERT INTO agent_sessions(id, owner, task_id, model, directory, cwd)
+      `INSERT INTO roz_sessions(id, owner, task_id, model, directory, cwd)
        VALUES ('tl-sess-1', ?, 'tl-live', 'm1', '/workspace/tl/s1', '/workspace/tl')`,
     ).run(owner);
     db.prepare(
-      `INSERT INTO agent_runs(id, seq, owner, kind, task_id, revision, agent_session_id, state, model, input)
+      `INSERT INTO roz_runs(id, seq, owner, kind, task_id, revision, roz_session_id, state, model, input)
        VALUES ('tl-run-1', 1, ?, 'task', 'tl-live', 1, 'tl-sess-1', 'succeeded', 'm1', '{}')`,
     ).run(owner);
 
     db.pragma('foreign_keys = OFF');
     db.exec(`
-      DROP TABLE IF EXISTS agent_output_files;
-      DROP TABLE IF EXISTS agent_artifacts;
-      DROP TABLE IF EXISTS agent_timeline_entries;
+      DROP TABLE IF EXISTS roz_output_files;
+      DROP TABLE IF EXISTS roz_artifacts;
+      DROP TABLE IF EXISTS roz_timeline_entries;
 
       CREATE TABLE agent_messages (
         id INTEGER PRIMARY KEY,
@@ -778,7 +778,7 @@ test('initializeDatabase migrates legacy agent_messages and colon-encoded artifa
     assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'agent_messages'").get(), undefined);
 
     const entries = db
-      .prepare('SELECT id, stream_task_id, entry_kind, role, subject_task_id, run_id, report_key, files_reported FROM agent_timeline_entries WHERE owner = ? ORDER BY id')
+      .prepare('SELECT id, stream_task_id, entry_kind, role, subject_task_id, run_id, report_key, files_reported FROM roz_timeline_entries WHERE owner = ? ORDER BY id')
       .all(owner);
     assert.deepEqual(entries, [
       { id: 10, stream_task_id: null, entry_kind: 'message', role: 'user', subject_task_id: null, run_id: null, report_key: null, files_reported: 0 },
@@ -789,7 +789,7 @@ test('initializeDatabase migrates legacy agent_messages and colon-encoded artifa
     ]);
 
     const artifacts = db
-      .prepare('SELECT id, task_id, run_id, report_key, timeline_entry_id FROM agent_artifacts ORDER BY id')
+      .prepare('SELECT id, task_id, run_id, report_key, timeline_entry_id FROM roz_artifacts ORDER BY id')
       .all();
     assert.deepEqual(artifacts, [
       { id: 'art-del', task_id: 'tl-deleted', run_id: null, report_key: 'rep-del', timeline_entry_id: 13 },
@@ -797,7 +797,7 @@ test('initializeDatabase migrates legacy agent_messages and colon-encoded artifa
     ]);
 
     const files = db
-      .prepare('SELECT task_id, run_id, report_key, timeline_entry_id, path, change FROM agent_output_files ORDER BY path')
+      .prepare('SELECT task_id, run_id, report_key, timeline_entry_id, path, change FROM roz_output_files ORDER BY path')
       .all();
     assert.deepEqual(files, [
       { task_id: 'tl-live', run_id: 'tl-run-1', report_key: 'rep-live', timeline_entry_id: 12, path: '/tmp/a.md', change: 'created' },
@@ -808,17 +808,17 @@ test('initializeDatabase migrates legacy agent_messages and colon-encoded artifa
   });
 });
 
-test('initializeDatabase migrates embedded agent_tasks tracking and question columns into agent_triggers and agent_interactions', async () => {
+test('initializeDatabase migrates embedded agent_tasks tracking and question columns into roz_triggers and roz_interactions', async () => {
   await withIsolatedDatabase(async () => {
     const db = getConnection();
     const owner = Number(userDb.createUser('legacy-ti-user', 'hash').id);
 
     db.pragma('foreign_keys = OFF');
     db.exec(`
-      DROP TRIGGER IF EXISTS agent_stop_tracking;
-      DROP TABLE IF EXISTS agent_interactions;
-      DROP TABLE IF EXISTS agent_triggers;
-      DROP TABLE IF EXISTS agent_tasks;
+      DROP TRIGGER IF EXISTS roz_stop_tracking;
+      DROP TABLE IF EXISTS roz_interactions;
+      DROP TABLE IF EXISTS roz_triggers;
+      DROP TABLE IF EXISTS roz_tasks;
 
       CREATE TABLE agent_tasks (
         id TEXT PRIMARY KEY,
@@ -852,7 +852,7 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
          ('t-ask', ?, 'Ask Task', 'r', 'c', 1, 'm1', 'waiting', 'Approve draft?', 'legacy-q-1', 1700000000000, '', '', 0)`,
     ).run(owner, owner);
     db.prepare(
-      `INSERT INTO agent_timeline_entries(id, owner, stream_task_id, entry_kind, role, body, subject_task_id, report_key, event_time)
+      `INSERT INTO roz_timeline_entries(id, owner, stream_task_id, entry_kind, role, body, subject_task_id, report_key, event_time)
        VALUES (501, ?, NULL, 'task_event', 'question', 'Approve draft?', 't-ask', 'legacy-q-1', 1700000000000)`,
     ).run(owner);
     db.pragma('foreign_keys = ON');
@@ -860,7 +860,7 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
     await initializeDatabase();
     await initializeDatabase();
 
-    const taskCols = (db.pragma('table_info(agent_tasks)') as Array<{ name: string }>).map((c) => c.name);
+    const taskCols = (db.pragma('table_info(roz_tasks)') as Array<{ name: string }>).map((c) => c.name);
     assert.ok(!taskCols.includes('trackingCron'));
     assert.ok(!taskCols.includes('trackingZone'));
     assert.ok(!taskCols.includes('nextCheck'));
@@ -870,28 +870,28 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
     assert.ok(taskCols.includes('permission_mode'));
 
     // Also verify in-place column rename path when embedded columns are already gone.
-    db.exec('ALTER TABLE agent_tasks RENAME COLUMN permission_mode TO permissionMode');
+    db.exec('ALTER TABLE roz_tasks RENAME COLUMN permission_mode TO permissionMode');
     await initializeDatabase();
-    const renamedCols = (db.pragma('table_info(agent_tasks)') as Array<{ name: string }>).map((c) => c.name);
+    const renamedCols = (db.pragma('table_info(roz_tasks)') as Array<{ name: string }>).map((c) => c.name);
     assert.ok(!renamedCols.includes('permissionMode'));
     assert.ok(renamedCols.includes('permission_mode'));
 
     const triggers = db
-      .prepare('SELECT task_id, kind, cron, timezone, enabled, next_fire_at FROM agent_triggers WHERE owner = ?')
+      .prepare('SELECT task_id, kind, cron, timezone, enabled, next_fire_at FROM roz_triggers WHERE owner = ?')
       .all(owner);
     assert.deepEqual(triggers, [
       { task_id: 't-cron', kind: 'cron', cron: '0 9 * * *', timezone: 'Asia/Shanghai', enabled: 1, next_fire_at: 1800000000000 },
     ]);
 
     const interactions = db
-      .prepare('SELECT id, task_id, timeline_entry_id, kind, status, prompt FROM agent_interactions WHERE owner = ?')
+      .prepare('SELECT id, task_id, timeline_entry_id, kind, status, prompt FROM roz_interactions WHERE owner = ?')
       .all(owner);
     assert.deepEqual(interactions, [
       { id: 'legacy-q-1', task_id: 't-ask', timeline_entry_id: 501, kind: 'question', status: 'pending', prompt: 'Approve draft?' },
     ]);
 
     const linkedEntry = db
-      .prepare('SELECT interaction_id FROM agent_timeline_entries WHERE id = 501')
+      .prepare('SELECT interaction_id FROM roz_timeline_entries WHERE id = 501')
       .get() as { interaction_id: string | null };
     assert.equal(linkedEntry.interaction_id, 'legacy-q-1');
 
@@ -904,22 +904,22 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
     assert.equal(askTask?.question, 'Approve draft?');
     assert.equal(askTask?.questionId, 'legacy-q-1');
 
-    // Stopping a task disables its trigger via agent_stop_tracking trigger.
-    db.prepare("UPDATE agent_tasks SET status = 'stopped' WHERE id = 't-cron'").run();
+    // Stopping a task disables its trigger via roz_stop_tracking trigger.
+    db.prepare("UPDATE roz_tasks SET status = 'stopped' WHERE id = 't-cron'").run();
     const disabledTrigger = db
-      .prepare("SELECT enabled, next_fire_at FROM agent_triggers WHERE task_id = 't-cron'")
+      .prepare("SELECT enabled, next_fire_at FROM roz_triggers WHERE task_id = 't-cron'")
       .get() as { enabled: number; next_fire_at: number };
     assert.deepEqual(disabledTrigger, { enabled: 0, next_fire_at: 0 });
 
-    // Governance columns on agent_assistants and priority column + index on agent_runs exist.
-    const rozCols = (db.pragma('table_info(agent_assistants)') as Array<{ name: string }>).map((c) => c.name);
+    // Governance columns on roz_profiles and priority column + index on roz_runs exist.
+    const rozCols = (db.pragma('table_info(roz_profiles)') as Array<{ name: string }>).map((c) => c.name);
     assert.ok(rozCols.includes('paused'));
     assert.ok(rozCols.includes('daily_run_limit'));
     assert.ok(rozCols.includes('max_concurrent_runs'));
-    const runCols = (db.pragma('table_info(agent_runs)') as Array<{ name: string }>).map((c) => c.name);
+    const runCols = (db.pragma('table_info(roz_runs)') as Array<{ name: string }>).map((c) => c.name);
     assert.ok(runCols.includes('priority'));
     const workIdx = db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'agent_work'")
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_roz_work'")
       .get() as { sql: string };
     assert.match(workIdx.sql, /priority DESC/);
 
@@ -1012,7 +1012,7 @@ test('rozHistoryRequest unwraps legacy and interactive wrapped runs without coll
     assert.equal(rozHistoryRequest(sessionId, interactiveWrapped), '我有哪些未读的私聊消息？');
     // The turn where the user pasted the JSON must unwrap once to the pasted JSON, not lose it.
     assert.equal(rozHistoryRequest(sessionId, pastedTurnWrapped), interactiveWrapped);
-    // Arbitrary user-pasted JSON with a `request` field that was never an agent_runs.input stays intact.
+    // Arbitrary user-pasted JSON with a `request` field that was never an roz_runs.input stays intact.
     const arbitraryJson = JSON.stringify({ interactive: true, request: 'should stay verbatim' });
     assert.equal(rozHistoryRequest(sessionId, arbitraryJson), arbitraryJson);
     // Plain text bypasses lookup untouched.

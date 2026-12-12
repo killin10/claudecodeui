@@ -211,7 +211,7 @@ export type {
 } from '../../shared/roz.js';
 
 /**
- * Persisted workspace relocation row in `agent_assistants`, shared between
+ * Persisted workspace relocation row in `roz_profiles`, shared between
  * Database and Roz modules.
  */
 export type RozWorkspaceRow = {

@@ -64,8 +64,8 @@ function reparentSessionDependents(db: Database, sourceId: string, targetId: str
     'schedules',
     'schedule_runs',
     'scheduled_messages',
-    'agent_sessions',
-    'agent_runs',
+    'roz_sessions',
+    'roz_runs',
     'superseded_provider_sessions',
   ]) {
     if (tableExists(db, table)) {
@@ -895,10 +895,10 @@ export const sessionsDb = {
       clauses.push('s.session_id IN (SELECT value FROM json_each(?))');
       params.push(JSON.stringify(filter.ids));
     }
-    const from = `FROM sessions s LEFT JOIN agent_sessions a ON a.rowid=(
-      SELECT b.rowid FROM agent_sessions b WHERE b.session_id=s.session_id
+    const from = `FROM sessions s LEFT JOIN roz_sessions a ON a.rowid=(
+      SELECT b.rowid FROM roz_sessions b WHERE b.session_id=s.session_id
       ORDER BY (b.task_id IS NULL AND b.is_current=1) DESC,b.is_current DESC,b.generation DESC LIMIT 1)
-      LEFT JOIN agent_tasks t ON t.id=a.task_id WHERE ${clauses.join(' AND ')}`;
+      LEFT JOIN roz_tasks t ON t.id=a.task_id WHERE ${clauses.join(' AND ')}`;
     const db = getConnection();
     const sessions = db.prepare(`SELECT s.session_id AS sessionId, a.task_id AS taskId,
       CASE WHEN a.id IS NULL THEN 'chat' WHEN a.task_id IS NULL THEN 'roz_main' ELSE 'roz_task' END AS kind,

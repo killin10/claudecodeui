@@ -47,37 +47,37 @@ const TIMELINE_RUN_REF_SQL = `COALESCE(
 // Trigger admission counts queued reservations as well as turns already started.
 const TASK_RUN_IN_BUDGET_WINDOW = `task_id IS NOT NULL AND state <> 'cancelled' AND COALESCE(started_at, created_at) >= ?`;
 
-/** Shared SQL projection on `agent_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
+/** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
 const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model,
   t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.provider,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
-  (SELECT r.session_id FROM agent_runs r WHERE r.task_id = t.id AND r.owner = t.owner
+  (SELECT r.session_id FROM roz_runs r WHERE r.task_id = t.id AND r.owner = t.owner
     AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionId,
   COALESCE((
-    SELECT tr.cron FROM agent_triggers tr
+    SELECT tr.cron FROM roz_triggers tr
     WHERE tr.task_id = t.id AND tr.kind = 'cron' AND tr.enabled = 1
     ORDER BY tr.rowid DESC LIMIT 1
   ), '') AS trackingCron,
   COALESCE((
-    SELECT tr.timezone FROM agent_triggers tr
+    SELECT tr.timezone FROM roz_triggers tr
     WHERE tr.task_id = t.id AND tr.kind IN ('cron', 'once') AND tr.enabled = 1
     ORDER BY (tr.kind = 'cron') DESC, tr.rowid DESC LIMIT 1
   ), '') AS trackingZone,
   COALESCE((
-    SELECT MIN(tr.next_fire_at) FROM agent_triggers tr
+    SELECT MIN(tr.next_fire_at) FROM roz_triggers tr
     WHERE tr.task_id = t.id AND tr.kind IN ('cron', 'once') AND tr.enabled = 1 AND tr.next_fire_at > 0
   ), 0) AS nextCheck,
   COALESCE((
-    SELECT MIN(tr.next_fire_at) FROM agent_triggers tr
+    SELECT MIN(tr.next_fire_at) FROM roz_triggers tr
     WHERE tr.task_id = t.id AND tr.kind = 'deadline' AND tr.enabled = 1 AND tr.next_fire_at > 0
   ), 0) AS deadline,
   COALESCE((
-    SELECT i.prompt FROM agent_interactions i
+    SELECT i.prompt FROM roz_interactions i
     WHERE i.task_id = t.id AND i.status = 'pending'
     ORDER BY i.rowid DESC LIMIT 1
   ), '') AS question,
   COALESCE((
-    SELECT i.id FROM agent_interactions i
+    SELECT i.id FROM roz_interactions i
     WHERE i.task_id = t.id AND i.status = 'pending'
     ORDER BY i.rowid DESC LIMIT 1
   ), '') AS questionId`;
@@ -85,14 +85,14 @@ const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criter
 // Only inspect unfinished turns. A later queued follow-up must not hide an active turn,
 // and a completed report must not keep its old turn visible during executor cleanup.
 const TASK_DISPLAY_PROJECTION_SQL = `${ROZ_TASK_PROJECTION_SQL},
-  (SELECT r.state FROM agent_runs r WHERE r.task_id = t.id AND r.owner = t.owner
+  (SELECT r.state FROM roz_runs r WHERE r.task_id = t.id AND r.owner = t.owner
     AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionRunState,
-  (SELECT i.timeline_entry_id FROM agent_interactions i
+  (SELECT i.timeline_entry_id FROM roz_interactions i
     WHERE i.task_id = t.id AND i.owner = t.owner AND i.status = 'pending'
     ORDER BY i.rowid DESC LIMIT 1) AS questionEvent,
   CASE WHEN t.status IN ('running', 'queued') THEN (
     SELECT MAX(r.state = 'active' AND r.started_at IS NOT NULL AND s.state IS NOT 'queued')
-    FROM agent_runs r LEFT JOIN session_submissions s ON s.id = r.submission_id
+    FROM roz_runs r LEFT JOIN session_submissions s ON s.id = r.submission_id
     WHERE r.task_id = t.id AND r.state IN ('active', 'queued') AND r.reported = 0
   ) END AS startedOpenRun`;
 
@@ -116,8 +116,8 @@ function toNullableId(value: string | null | undefined): string | null {
 
 /**
  * Persistence for Roz tasks, triggers, interactions, timeline entries,
- * artifacts, and output files (`agent_tasks`, `agent_triggers`, `agent_interactions`,
- * `agent_timeline_entries`, `agent_artifacts`, `agent_output_files`).
+ * artifacts, and output files (`roz_tasks`, `roz_triggers`, `roz_interactions`,
+ * `roz_timeline_entries`, `roz_artifacts`, `roz_output_files`).
  * Composed into `rozDb` for `server/modules/roz/`.
  */
 export const rozTasksDb = {
@@ -125,13 +125,13 @@ export const rozTasksDb = {
 
   getTask(owner: number, id: string): RozTask | undefined {
     return getConnection()
-      .prepare(`SELECT ${ROZ_TASK_PROJECTION_SQL} FROM agent_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
+      .prepare(`SELECT ${ROZ_TASK_PROJECTION_SQL} FROM roz_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
       .get(id, owner) as RozTask | undefined;
   },
 
   getTaskForDisplay(owner: number, id: string): RozTask | undefined {
     const row = getConnection()
-      .prepare(`SELECT ${TASK_DISPLAY_PROJECTION_SQL} FROM agent_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
+      .prepare(`SELECT ${TASK_DISPLAY_PROJECTION_SQL} FROM roz_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
       .get(id, owner) as TaskDisplayRow | undefined;
     return row && withDisplayStatus(row, Date.now());
   },
@@ -141,8 +141,8 @@ export const rozTasksDb = {
     return getConnection().prepare(
       `SELECT r.task_id AS taskId, r.id AS runId, r.state AS runState, r.provider, r.model,
               COALESCE(NULLIF(b.cwd, ''), b.directory) AS cwd,
-              (SELECT COUNT(*) FROM agent_runs n WHERE n.task_id = r.task_id AND n.seq <= r.seq) AS runNumber
-       FROM agent_runs r JOIN agent_sessions b ON b.id = r.agent_session_id AND b.owner = r.owner AND b.task_id = r.task_id
+              (SELECT COUNT(*) FROM roz_runs n WHERE n.task_id = r.task_id AND n.seq <= r.seq) AS runNumber
+       FROM roz_runs r JOIN roz_sessions b ON b.id = r.roz_session_id AND b.owner = r.owner AND b.task_id = r.task_id
        WHERE r.session_id = ? AND r.owner = ? AND r.task_id IS NOT NULL AND r.kind = 'task'
        ORDER BY r.seq DESC LIMIT 1`,
     ).get(session, owner) as Pick<RozTaskSessionContext,
@@ -152,7 +152,7 @@ export const rozTasksDb = {
   isTaskCreatedByRun(owner: number, taskId: string, runId: string): boolean {
     return Boolean(
       getConnection()
-        .prepare('SELECT 1 FROM agent_tasks WHERE id = ? AND owner = ? AND created_by_run_id = ? LIMIT 1')
+        .prepare('SELECT 1 FROM roz_tasks WHERE id = ? AND owner = ? AND created_by_run_id = ? LIMIT 1')
         .get(taskId, owner, runId),
     );
   },
@@ -175,7 +175,7 @@ export const rozTasksDb = {
   }) {
     getConnection()
       .prepare(
-        `INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.id,
@@ -199,9 +199,9 @@ export const rozTasksDb = {
     const rows = getConnection()
       .prepare(
         `SELECT ${TASK_DISPLAY_PROJECTION_SQL},
-          (SELECT a.id FROM agent_artifacts a WHERE a.task_id=t.id ORDER BY a.version DESC LIMIT 1) AS latestArtifact,
-          (SELECT f.path FROM agent_output_files f WHERE f.task_id=t.id ORDER BY f.id DESC LIMIT 1) AS latestFile
-          FROM agent_tasks t WHERE t.owner=? AND t.deletion<>2 AND instr(lower(t.title),lower(?))>0 AND (?='' OR t.status=?)
+          (SELECT a.id FROM roz_artifacts a WHERE a.task_id=t.id ORDER BY a.version DESC LIMIT 1) AS latestArtifact,
+          (SELECT f.path FROM roz_output_files f WHERE f.task_id=t.id ORDER BY f.id DESC LIMIT 1) AS latestFile
+          FROM roz_tasks t WHERE t.owner=? AND t.deletion<>2 AND instr(lower(t.title),lower(?))>0 AND (?='' OR t.status=?)
         AND t.updated BETWEEN ? AND ? ORDER BY t.updated DESC, t.rowid DESC LIMIT ? OFFSET ?`,
       )
       .all(owner, query, status, status, since, until, limit, offset) as TaskDisplayRow[];
@@ -224,14 +224,14 @@ export const rozTasksDb = {
     const db = getConnection();
     const existing = db
       .prepare(
-        `SELECT id FROM agent_triggers
+        `SELECT id FROM roz_triggers
          WHERE owner = ? AND task_id IS ? AND kind = ? AND enabled = 1
          ORDER BY rowid DESC LIMIT 1`,
       )
       .get(input.owner, input.taskId, input.kind) as { id: string } | undefined;
     if (existing) {
       db.prepare(
-        `UPDATE agent_triggers
+        `UPDATE roz_triggers
          SET cron = ?, timezone = ?, next_fire_at = ?, spec_json = COALESCE(?, spec_json),
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?`,
@@ -239,7 +239,7 @@ export const rozTasksDb = {
       return existing.id;
     }
     db.prepare(
-      `INSERT INTO agent_triggers (id, owner, task_id, kind, cron, timezone, spec_json, enabled, next_fire_at)
+      `INSERT INTO roz_triggers (id, owner, task_id, kind, cron, timezone, spec_json, enabled, next_fire_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
     ).run(
       input.id,
@@ -259,7 +259,7 @@ export const rozTasksDb = {
     const placeholders = kinds.map(() => '?').join(',');
     getConnection()
       .prepare(
-        `UPDATE agent_triggers
+        `UPDATE roz_triggers
          SET enabled = 0, next_fire_at = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE owner = ? AND task_id = ? AND kind IN (${placeholders}) AND enabled = 1`,
       )
@@ -270,7 +270,7 @@ export const rozTasksDb = {
     const rows = getConnection()
       .prepare(
         `SELECT id, kind, cron, timezone, enabled, next_fire_at, last_fired_at, last_succeeded_at, last_error
-         FROM agent_triggers
+         FROM roz_triggers
          WHERE task_id = ?
          ORDER BY enabled DESC, next_fire_at ASC, rowid DESC`,
       )
@@ -325,9 +325,9 @@ export const rozTasksDb = {
            COALESCE(a.daily_run_limit, 0) AS dailyRunLimit,
            t.status AS taskStatus,
            t.title AS taskTitle
-         FROM agent_triggers tr
-         LEFT JOIN agent_tasks t ON t.id = tr.task_id
-         LEFT JOIN agent_assistants a ON a.owner = tr.owner
+         FROM roz_triggers tr
+         LEFT JOIN roz_tasks t ON t.id = tr.task_id
+         LEFT JOIN roz_profiles a ON a.owner = tr.owner
          WHERE tr.enabled = 1
            AND tr.next_fire_at > 0
            AND tr.next_fire_at <= ?
@@ -341,10 +341,10 @@ export const rozTasksDb = {
                    AND COALESCE(a.paused, 0) = 0
                    AND t.status = 'running'
                    AND (COALESCE(a.daily_run_limit, 0) = 0 OR (
-                     SELECT COUNT(*) FROM agent_runs WHERE owner = tr.owner AND ${TASK_RUN_IN_BUDGET_WINDOW}
+                     SELECT COUNT(*) FROM roz_runs WHERE owner = tr.owner AND ${TASK_RUN_IN_BUDGET_WINDOW}
                    ) < a.daily_run_limit)
-                   AND NOT EXISTS (SELECT 1 FROM agent_interactions i WHERE i.task_id = t.id AND i.status = 'pending')
-                   AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.task_id = t.id AND r.state IN ('queued', 'active')))
+                   AND NOT EXISTS (SELECT 1 FROM roz_interactions i WHERE i.task_id = t.id AND i.status = 'pending')
+                   AND NOT EXISTS (SELECT 1 FROM roz_runs r WHERE r.task_id = t.id AND r.state IN ('queued', 'active')))
                  OR (tr.kind = 'deadline' AND t.status NOT IN ('completed', 'stopped', 'stopping'))
                )
              )
@@ -394,14 +394,14 @@ export const rozTasksDb = {
     const advanced =
       db
         .prepare(
-          `UPDATE agent_triggers
+          `UPDATE roz_triggers
            SET next_fire_at = ?, last_fired_at = ?, enabled = ?${succeededSql},
                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
            WHERE id = ? AND enabled = 1 AND next_fire_at = ?`,
         )
         .run(...params).changes > 0;
     if (advanced && input.taskId) {
-      db.prepare('UPDATE agent_tasks SET revision = revision + 1, updated = ? WHERE id = ?').run(
+      db.prepare('UPDATE roz_tasks SET revision = revision + 1, updated = ? WHERE id = ?').run(
         input.nowMs,
         input.taskId,
       );
@@ -415,18 +415,18 @@ export const rozTasksDb = {
         .prepare(
           `SELECT 1 WHERE
             EXISTS (
-              SELECT 1 FROM agent_interactions i
-              JOIN agent_tasks t ON t.id = i.task_id
+              SELECT 1 FROM roz_interactions i
+              JOIN roz_tasks t ON t.id = i.task_id
               WHERE i.owner = ? AND i.status = 'pending' AND t.deletion = 0
                 AND t.status NOT IN ('completed', 'stopped', 'stopping')
             )
             OR EXISTS (
-              SELECT 1 FROM agent_tasks t
+              SELECT 1 FROM roz_tasks t
               WHERE t.owner = ? AND t.deletion = 0 AND t.status IN ('failed', 'interrupted')
             )
             OR EXISTS (
-              SELECT 1 FROM agent_triggers tr
-              JOIN agent_tasks t ON t.id = tr.task_id
+              SELECT 1 FROM roz_triggers tr
+              JOIN roz_tasks t ON t.id = tr.task_id
               WHERE tr.owner = ? AND tr.kind = 'deadline' AND tr.enabled = 1
                 AND tr.next_fire_at > 0 AND tr.next_fire_at <= ?
                 AND t.deletion = 0 AND t.status NOT IN ('completed', 'stopped', 'stopping')
@@ -440,7 +440,7 @@ export const rozTasksDb = {
     const row = getConnection()
       .prepare(
         `SELECT COUNT(*) AS count
-         FROM agent_runs
+         FROM roz_runs
          WHERE owner = ? AND ${TASK_RUN_IN_BUDGET_WINDOW}`,
       )
       .get(owner, sinceIso) as { count: number };
@@ -451,9 +451,9 @@ export const rozTasksDb = {
     const row = getConnection()
       .prepare(
         `SELECT MIN(tr.next_fire_at) AS nextCheck
-         FROM agent_triggers tr
-         LEFT JOIN agent_tasks t ON t.id = tr.task_id
-         LEFT JOIN agent_assistants a ON a.owner = tr.owner
+         FROM roz_triggers tr
+         LEFT JOIN roz_tasks t ON t.id = tr.task_id
+         LEFT JOIN roz_profiles a ON a.owner = tr.owner
          WHERE tr.enabled = 1
            AND tr.next_fire_at > 0
            AND (
@@ -462,7 +462,7 @@ export const rozTasksDb = {
                t.id IS NOT NULL AND t.deletion = 0
                AND (
                  (tr.kind IN ('cron', 'once') AND COALESCE(a.paused, 0) = 0 AND t.status = 'running'
-                   AND NOT EXISTS (SELECT 1 FROM agent_interactions i WHERE i.task_id = t.id AND i.status = 'pending'))
+                   AND NOT EXISTS (SELECT 1 FROM roz_interactions i WHERE i.task_id = t.id AND i.status = 'pending'))
                  OR (tr.kind = 'deadline' AND t.status NOT IN ('completed', 'stopped', 'stopping'))
                )
              )
@@ -489,7 +489,7 @@ export const rozTasksDb = {
   }): string {
     const db = getConnection();
     db.prepare(
-      `INSERT INTO agent_interactions (
+      `INSERT INTO roz_interactions (
          id, owner, task_id, run_id, timeline_entry_id, kind, status, prompt,
          target_account, target_object, payload_json, expires_at
        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
@@ -507,7 +507,7 @@ export const rozTasksDb = {
       input.expiresAt ?? null,
     );
     if (input.timelineEntryId != null) {
-      db.prepare('UPDATE agent_timeline_entries SET interaction_id = ? WHERE id = ?').run(
+      db.prepare('UPDATE roz_timeline_entries SET interaction_id = ? WHERE id = ?').run(
         input.id,
         input.timelineEntryId,
       );
@@ -522,7 +522,7 @@ export const rozTasksDb = {
   ) {
     getConnection()
       .prepare(
-        `UPDATE agent_interactions
+        `UPDATE roz_interactions
          SET status = ?, resolution_json = COALESCE(?, resolution_json), resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ? AND status = 'pending'`,
       )
@@ -532,7 +532,7 @@ export const rozTasksDb = {
   cancelPendingInteractions(taskId: string) {
     getConnection()
       .prepare(
-        `UPDATE agent_interactions
+        `UPDATE roz_interactions
          SET status = 'cancelled', resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE task_id = ? AND status = 'pending'`,
       )
@@ -540,37 +540,37 @@ export const rozTasksDb = {
   },
 
   clearTaskApproval(id: string) {
-    getConnection().prepare('UPDATE agent_tasks SET approval=0 WHERE id=?').run(id);
+    getConnection().prepare('UPDATE roz_tasks SET approval=0 WHERE id=?').run(id);
   },
 
   updateTaskAfterReply(id: string, status: string, updated: number) {
     getConnection()
-      .prepare('UPDATE agent_tasks SET revision = revision + 1, status = ?, updated = ? WHERE id = ?')
+      .prepare('UPDATE roz_tasks SET revision = revision + 1, status = ?, updated = ? WHERE id = ?')
       .run(status, updated, id);
   },
 
   markTaskDeleting(id: string, updated: number) {
     getConnection()
-      .prepare("UPDATE agent_tasks SET deletion=1,status='stopping',revision=revision+1,updated=? WHERE id=?")
+      .prepare("UPDATE roz_tasks SET deletion=1,status='stopping',revision=revision+1,updated=? WHERE id=?")
       .run(updated, id);
   },
 
   bumpTaskRevision(id: string, updated: number) {
     getConnection()
-      .prepare('UPDATE agent_tasks SET revision=revision+1,updated=? WHERE id=?')
+      .prepare('UPDATE roz_tasks SET revision=revision+1,updated=? WHERE id=?')
       .run(updated, id);
   },
 
   updateTaskCwd(id: string, cwd: string, updated: number) {
     getConnection()
-      .prepare('UPDATE agent_tasks SET cwd=?,revision=revision+1,updated=? WHERE id=?')
+      .prepare('UPDATE roz_tasks SET cwd=?,revision=revision+1,updated=? WHERE id=?')
       .run(cwd, updated, id);
   },
 
   updateTaskExecution(id: string, execution: RozExecution, updated: number) {
     getConnection()
       .prepare(
-        'UPDATE agent_tasks SET provider=?,model=?,effort=?,permission_mode=?,revision=revision+1,updated=? WHERE id=?',
+        'UPDATE roz_tasks SET provider=?,model=?,effort=?,permission_mode=?,revision=revision+1,updated=? WHERE id=?',
       )
       .run(execution.provider, execution.model, execution.effort, execution.permissionMode, updated, id);
   },
@@ -578,7 +578,7 @@ export const rozTasksDb = {
   clearTaskQuestion(id: string) {
     getConnection()
       .prepare(
-        `UPDATE agent_interactions
+        `UPDATE roz_interactions
          SET status = 'cancelled', resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE task_id = ? AND status = 'pending'`,
       )
@@ -587,52 +587,52 @@ export const rozTasksDb = {
 
   updateTaskStatus(id: string, status: RozStatus, updated: number) {
     getConnection()
-      .prepare('UPDATE agent_tasks SET status=?,revision=revision+1,updated=? WHERE id=?')
+      .prepare('UPDATE roz_tasks SET status=?,revision=revision+1,updated=? WHERE id=?')
       .run(status, updated, id);
   },
 
   markTaskRunningIfQueued(id: string) {
     getConnection()
-      .prepare("UPDATE agent_tasks SET status='running' WHERE id=? AND status IN ('queued','running') AND deletion=0")
+      .prepare("UPDATE roz_tasks SET status='running' WHERE id=? AND status IN ('queued','running') AND deletion=0")
       .run(id);
   },
 
   updateTaskReport(id: string, status: RozStatus, summary: string, updated: number, digest = '') {
     getConnection()
-      .prepare("UPDATE agent_tasks SET status=?, summary=?, digest=COALESCE(NULLIF(?,''),digest), updated=?, revision=revision+1 WHERE id=?")
+      .prepare("UPDATE roz_tasks SET status=?, summary=?, digest=COALESCE(NULLIF(?,''),digest), updated=?, revision=revision+1 WHERE id=?")
       .run(status, summary, digest, updated, id);
   },
 
   updateTaskSummary(owner: number, id: string, summary: string, updated: number) {
     getConnection()
-      .prepare('UPDATE agent_tasks SET summary=?,updated=? WHERE owner=? AND id=?')
+      .prepare('UPDATE roz_tasks SET summary=?,updated=? WHERE owner=? AND id=?')
       .run(summary, updated, owner, id);
   },
 
   completeTaskDeletion(owner: number, id: string) {
     const db = getConnection();
     db.prepare(
-      `UPDATE agent_interactions
+      `UPDATE roz_interactions
        SET status = 'cancelled', resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE task_id = ? AND status = 'pending'`,
     ).run(id);
     db.prepare(
-      `UPDATE agent_tasks SET deletion=2,status='stopped',requirement='',criteria='',summary='',
+      `UPDATE roz_tasks SET deletion=2,status='stopped',requirement='',criteria='',summary='',
        revision=revision+1 WHERE owner=? AND id=? AND deletion=1`,
     ).run(owner, id);
   },
 
   failTaskDeletion(id: string, summary: string, updated: number) {
     getConnection()
-      .prepare("UPDATE agent_tasks SET deletion=0,status='interrupted',summary=?,updated=?,revision=revision+1 WHERE id=?")
+      .prepare("UPDATE roz_tasks SET deletion=0,status='interrupted',summary=?,updated=?,revision=revision+1 WHERE id=?")
       .run(summary, updated, id);
   },
 
   listPendingDeletionTasks(): Array<{ id: string; owner: number }> {
     return getConnection()
       .prepare(
-        `SELECT id,owner FROM agent_tasks t WHERE deletion=1
-         AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE task_id=t.id AND state='active')`,
+        `SELECT id,owner FROM roz_tasks t WHERE deletion=1
+         AND NOT EXISTS(SELECT 1 FROM roz_runs WHERE task_id=t.id AND state='active')`,
       )
       .all() as Array<{ id: string; owner: number }>;
   },
@@ -641,9 +641,9 @@ export const rozTasksDb = {
     return Boolean(
       getConnection()
         .prepare(
-          `SELECT 1 FROM agent_tasks t WHERE t.status='running' AND EXISTS (
-             SELECT 1 FROM agent_runs r WHERE r.task_id=t.id AND r.provider=? AND r.state='succeeded'
-             AND r.reporting_mode='tools' AND r.seq=(SELECT max(seq) FROM agent_runs WHERE task_id=t.id)
+          `SELECT 1 FROM roz_tasks t WHERE t.status='running' AND EXISTS (
+             SELECT 1 FROM roz_runs r WHERE r.task_id=t.id AND r.provider=? AND r.state='succeeded'
+             AND r.reporting_mode='tools' AND r.seq=(SELECT max(seq) FROM roz_runs WHERE task_id=t.id)
            ) LIMIT 1`,
         )
         .get(provider),
@@ -658,7 +658,7 @@ export const rozTasksDb = {
       getConnection()
         .prepare(
           `SELECT id, COALESCE(stream_task_id, '') AS task, role, body, COALESCE(subject_task_id, '') AS card
-           FROM agent_timeline_entries
+           FROM roz_timeline_entries
            WHERE owner = ? AND stream_task_id IS ? AND id < ?
            ORDER BY id DESC LIMIT ?`,
         )
@@ -671,15 +671,15 @@ export const rozTasksDb = {
   listArchivedMainTurns(owner: number, generation: number, before: number, limit: number): RozArchivedMainTurn[] {
     return getConnection().prepare(`
       WITH boundary AS (
-        SELECT MIN(r.revision) AS firstNative FROM agent_sessions s
-        JOIN agent_runs r ON r.agent_session_id = s.id AND r.owner = s.owner
+        SELECT MIN(r.revision) AS firstNative FROM roz_sessions s
+        JOIN roz_runs r ON r.roz_session_id = s.id AND r.owner = s.owner
         WHERE s.owner = @owner AND s.task_id IS NULL AND s.generation >= @generation
           AND r.kind = 'main' AND r.task_id IS NULL
       )
       SELECT m.id, m.role, m.body, ROUND((julianday(m.created_at) - 2440587.5) * 86400000) AS time
-      FROM agent_timeline_entries m
-      LEFT JOIN agent_runs r ON r.id = m.run_id AND r.owner = m.owner
-      LEFT JOIN agent_sessions s ON s.id = r.agent_session_id AND s.owner = m.owner
+      FROM roz_timeline_entries m
+      LEFT JOIN roz_runs r ON r.id = m.run_id AND r.owner = m.owner
+      LEFT JOIN roz_sessions s ON s.id = r.roz_session_id AND s.owner = m.owner
       WHERE m.owner = @owner AND m.stream_task_id IS NULL AND m.subject_task_id IS NULL
         AND m.entry_kind = 'message' AND m.role IN ('user','assistant') AND m.body <> '' AND m.id < @before
         AND (
@@ -694,7 +694,7 @@ export const rozTasksDb = {
     return Number(
       getConnection()
         .prepare(
-          `INSERT INTO agent_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, run_id)
+          `INSERT INTO roz_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, run_id)
            VALUES (?, ?, 'message', ?, ?, ?, ?)`,
         )
         .run(owner, toNullableId(taskId), role, body, toNullableId(card), runId).lastInsertRowid,
@@ -704,7 +704,7 @@ export const rozTasksDb = {
   getLatestTaskConversationEventId(owner: number, taskId: string, questionId: string): number | undefined {
     const row = getConnection()
       .prepare(
-        `SELECT m.id FROM agent_timeline_entries m
+        `SELECT m.id FROM roz_timeline_entries m
          WHERE m.owner = ? AND m.subject_task_id = ? AND m.entry_kind = 'task_event'
          ORDER BY (m.role = 'question' AND ${TIMELINE_RUN_REF_SQL} = ?) DESC, m.id DESC
          LIMIT 1`,
@@ -717,7 +717,7 @@ export const rozTasksDb = {
     return getConnection()
       .prepare(
         `SELECT id, COALESCE(stream_task_id, '') AS task, role, body, COALESCE(subject_task_id, '') AS card
-         FROM agent_timeline_entries
+         FROM roz_timeline_entries
          WHERE owner = ? AND subject_task_id = ? AND entry_kind = 'task_event' AND role = 'question'
          ORDER BY id DESC LIMIT 200`,
       )
@@ -733,7 +733,7 @@ export const rozTasksDb = {
   ): number {
     const result = getConnection()
       .prepare(
-        `INSERT INTO agent_timeline_entries (
+        `INSERT INTO roz_timeline_entries (
            owner, stream_task_id, entry_kind, role, body, subject_task_id,
            run_id, report_key, event_time, event_provider, event_model
          ) VALUES (?, NULL, 'task_event', ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -753,13 +753,13 @@ export const rozTasksDb = {
   },
 
   markMessageFilesReported(eventId: number) {
-    getConnection().prepare('UPDATE agent_timeline_entries SET files_reported = 1 WHERE id = ?').run(eventId);
+    getConnection().prepare('UPDATE roz_timeline_entries SET files_reported = 1 WHERE id = ?').run(eventId);
   },
 
   insertDeletionIssueMessage(owner: number, taskId: string, body: string, nowMs: number) {
     getConnection()
       .prepare(
-        `INSERT INTO agent_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, event_time)
+        `INSERT INTO roz_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, event_time)
          VALUES (?, NULL, 'task_event', 'issue', ?, ?, ?)`,
       )
       .run(owner, body, taskId, nowMs);
@@ -768,9 +768,9 @@ export const rozTasksDb = {
   snapshotDeletedTaskEventMetadata(owner: number, taskId: string) {
     getConnection()
       .prepare(
-        `UPDATE agent_timeline_entries AS m
+        `UPDATE roz_timeline_entries AS m
          SET (event_provider, event_model) = (
-           SELECT r.provider, r.model FROM agent_runs r WHERE r.id = m.run_id
+           SELECT r.provider, r.model FROM roz_runs r WHERE r.id = m.run_id
          )
          WHERE m.owner = ? AND m.subject_task_id = ? AND m.entry_kind = 'task_event'
            AND m.event_provider IS NULL AND m.run_id IS NOT NULL`,
@@ -780,14 +780,14 @@ export const rozTasksDb = {
 
   deleteTaskMessages(owner: number, taskId: string) {
     getConnection()
-      .prepare('DELETE FROM agent_timeline_entries WHERE owner = ? AND stream_task_id = ?')
+      .prepare('DELETE FROM roz_timeline_entries WHERE owner = ? AND stream_task_id = ?')
       .run(owner, taskId);
   },
 
   /** Only incoming main-chat entries count: task creation cards and user edits are not messages to read. */
   latestIncomingEntryId(owner: number): number {
     const row = getConnection().prepare(
-      `SELECT COALESCE(MAX(id), 0) AS latest FROM agent_timeline_entries
+      `SELECT COALESCE(MAX(id), 0) AS latest FROM roz_timeline_entries
        WHERE owner = ? AND stream_task_id IS NULL AND (entry_kind = 'task_event'
          OR (role = 'assistant' AND subject_task_id IS NULL))`,
     ).get(owner) as { latest: number };
@@ -810,9 +810,9 @@ export const rozTasksDb = {
            ${TIMELINE_RUN_REF_SQL} AS run,
            COALESCE(m.event_provider, r.provider) AS provider,
            COALESCE(m.event_model, r.model) AS model
-         FROM agent_timeline_entries m
-         JOIN agent_tasks t ON t.id = m.subject_task_id AND t.owner = m.owner
-         LEFT JOIN agent_runs r ON r.id = m.run_id AND r.owner = m.owner AND r.task_id = m.subject_task_id
+         FROM roz_timeline_entries m
+         JOIN roz_tasks t ON t.id = m.subject_task_id AND t.owner = m.owner
+         LEFT JOIN roz_runs r ON r.id = m.run_id AND r.owner = m.owner AND r.task_id = m.subject_task_id
          WHERE m.owner = ? AND m.entry_kind = 'task_event' AND m.id > ?
          ORDER BY m.id
          LIMIT 100`,
@@ -832,10 +832,10 @@ export const rozTasksDb = {
            a.title,
            a.version,
            COALESCE(NULLIF(w.directory, ''), CASE WHEN t.deletion = 2 THEN
-             (SELECT directory FROM agent_sessions WHERE task_id = t.id ORDER BY generation ASC, rowid ASC LIMIT 1) END) AS baseDirectory
-         FROM agent_artifacts a
-         JOIN agent_tasks t ON t.id = a.task_id
-         LEFT JOIN agent_assistants w ON w.owner = t.owner
+             (SELECT directory FROM roz_sessions WHERE task_id = t.id ORDER BY generation ASC, rowid ASC LIMIT 1) END) AS baseDirectory
+         FROM roz_artifacts a
+         JOIN roz_tasks t ON t.id = a.task_id
+         LEFT JOIN roz_profiles w ON w.owner = t.owner
          WHERE a.timeline_entry_id IN (${placeholders})
          ORDER BY a.version`,
       )
@@ -848,7 +848,7 @@ export const rozTasksDb = {
     return getConnection()
       .prepare(
         `SELECT task_id AS task, timeline_entry_id AS timelineEntryId, path, change
-         FROM agent_output_files
+         FROM roz_output_files
          WHERE timeline_entry_id IN (${placeholders})
          ORDER BY id ASC`,
       )
@@ -865,7 +865,7 @@ export const rozTasksDb = {
         db
           .prepare(
             `SELECT m.subject_task_id AS taskId, ${TIMELINE_RUN_REF_SQL} AS run, m.role, m.body
-             FROM agent_timeline_entries m
+             FROM roz_timeline_entries m
              WHERE m.owner = ? AND m.entry_kind = 'task_event'
              ORDER BY m.id DESC LIMIT 16`,
           )
@@ -874,8 +874,8 @@ export const rozTasksDb = {
       questions: db
         .prepare(
           `SELECT i.task_id AS taskId, t.title, i.id AS questionId, i.prompt AS question, t.revision
-           FROM agent_interactions i
-           JOIN agent_tasks t ON t.id = i.task_id
+           FROM roz_interactions i
+           JOIN roz_tasks t ON t.id = i.task_id
            WHERE i.owner = ? AND i.status = 'pending'
              AND t.deletion = 0 AND t.status NOT IN ('completed', 'stopped', 'stopping')
            ORDER BY t.updated DESC`,
@@ -888,7 +888,7 @@ export const rozTasksDb = {
     return getConnection()
       .prepare(
         `SELECT m.subject_task_id AS taskId, m.role AS kind, ${TIMELINE_RUN_REF_SQL} AS reference, m.body
-         FROM agent_timeline_entries m
+         FROM roz_timeline_entries m
          WHERE m.id = ? AND m.owner = ? AND m.entry_kind = 'task_event'`,
       )
       .get(eventId, owner) as { taskId: string; kind: string; reference: string; body: string } | undefined;
@@ -898,13 +898,13 @@ export const rozTasksDb = {
 
   listTaskArtifacts(taskId: string): RozArtifact[] {
     return getConnection()
-      .prepare('SELECT id, version, title, body FROM agent_artifacts WHERE task_id = ? ORDER BY version DESC')
+      .prepare('SELECT id, version, title, body FROM roz_artifacts WHERE task_id = ? ORDER BY version DESC')
       .all(taskId) as RozArtifact[];
   },
 
   listTaskArtifactVersions(taskId: string): Array<{ version: number; body: string }> {
     return getConnection()
-      .prepare('SELECT version, body FROM agent_artifacts WHERE task_id = ? ORDER BY version')
+      .prepare('SELECT version, body FROM roz_artifacts WHERE task_id = ? ORDER BY version')
       .all(taskId) as Array<{ version: number; body: string }>;
   },
 
@@ -912,8 +912,8 @@ export const rozTasksDb = {
     return getConnection()
       .prepare(
         `SELECT a.task_id AS task, a.version, a.body
-         FROM agent_artifacts a
-         JOIN agent_tasks t ON t.id = a.task_id
+         FROM roz_artifacts a
+         JOIN roz_tasks t ON t.id = a.task_id
          WHERE t.owner = ?`,
       )
       .all(owner) as Array<{ task: string; version: number; body: string }>;
@@ -923,10 +923,10 @@ export const rozTasksDb = {
     return getConnection()
       .prepare(
         `SELECT a.title, a.body, a.version
-         FROM agent_artifacts a
+         FROM roz_artifacts a
          JOIN (
            SELECT timeline_entry_id, run_id, report_key
-           FROM agent_artifacts
+           FROM roz_artifacts
            WHERE task_id = ?
            ORDER BY version DESC
            LIMIT 1
@@ -951,9 +951,9 @@ export const rozTasksDb = {
   ): number {
     const inserted = getConnection()
       .prepare(
-        `INSERT INTO agent_artifacts (id, task_id, run_id, report_key, timeline_entry_id, version, title, body)
+        `INSERT INTO roz_artifacts (id, task_id, run_id, report_key, timeline_entry_id, version, title, body)
          SELECT ?, ?, ?, ?, ?, COALESCE(MAX(version), 0) + 1, ?, ?
-         FROM agent_artifacts WHERE task_id = ?
+         FROM roz_artifacts WHERE task_id = ?
          RETURNING version`,
       )
       .get(id, taskId, toNullableId(runId), toNullableId(reportKey), timelineEntryId, title, body, taskId) as {
@@ -964,7 +964,7 @@ export const rozTasksDb = {
 
   listTaskOutputFiles(taskId: string): NonNullable<RozDetail['files']> {
     return getConnection()
-      .prepare('SELECT path, change FROM agent_output_files WHERE task_id = ? ORDER BY id DESC')
+      .prepare('SELECT path, change FROM roz_output_files WHERE task_id = ? ORDER BY id DESC')
       .all(taskId) as NonNullable<RozDetail['files']>;
   },
 
@@ -978,7 +978,7 @@ export const rozTasksDb = {
   ) {
     getConnection()
       .prepare(
-        `INSERT INTO agent_output_files (task_id, run_id, report_key, timeline_entry_id, path, change)
+        `INSERT INTO roz_output_files (task_id, run_id, report_key, timeline_entry_id, path, change)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(task_id, timeline_entry_id, path) DO UPDATE SET
            run_id = excluded.run_id,

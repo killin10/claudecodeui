@@ -17,7 +17,7 @@ test('cold start seeds each owner once and releases a full window at the hour bo
     const now = Date.now();
     t.mock.timers.enable({ apis: ['Date'], now });
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x'),(2,'two','x');
-      INSERT INTO agent_assistants(owner,identity,settings)
+      INSERT INTO roz_profiles(owner,identity,settings)
         VALUES(1,'one','{"digest":{"enabled":true,"maxPerHour":1}}');
       INSERT INTO sessions(session_id,provider,user_id,updated_at)
         VALUES('old','pi',1,datetime('now','-1 hour')),('recent','pi',1,datetime('now','-1 hour')),
@@ -49,8 +49,8 @@ test('candidate admission, zero-token rules, bounded retries and manual retry re
     await initializeDatabase();
     const db = getConnection();
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','unused'),(2,'two','unused');
-      INSERT INTO agent_tasks(id,owner,title,requirement,criteria,approval,model,updated) VALUES('t',1,'Task output','r','c',0,'m',1);`);
-    db.prepare('INSERT INTO agent_assistants(owner,identity,settings) VALUES(1,?,?)').run(
+      INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated) VALUES('t',1,'Task output','r','c',0,'m',1);`);
+    db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,?,?)').run(
       'one',
       JSON.stringify({
         digest: { ...DEFAULT_ROZ_DIGEST, enabled: true, model: 'test', includeTaskSessions: false },
@@ -67,7 +67,7 @@ test('candidate admission, zero-token rules, bounded retries and manual retry re
       UPDATE sessions SET updated_at=CURRENT_TIMESTAMP WHERE session_id='hot';
       UPDATE sessions SET updated_at=datetime('now','-8 days') WHERE session_id='old';
       INSERT INTO session_digests(session_id,owner,excluded) VALUES('excluded',1,1);
-      INSERT INTO agent_sessions(id,owner,session_id,task_id,directory,model) VALUES('m',1,'main',NULL,'/m','m'),('t',1,'task','t','/t','m');`);
+      INSERT INTO roz_sessions(id,owner,session_id,task_id,directory,model) VALUES('m',1,'main',NULL,'/m','m'),('t',1,'task','t','/t','m');`);
     assert.deepEqual(
       digestQueueDb
         .candidates(1, 7, 30)

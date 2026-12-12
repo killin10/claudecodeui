@@ -3,7 +3,7 @@ import { getConnection } from '../connection.js';
 import { ownerVisibilityFilter } from './session-visibility.js';
 
 const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-const eligible = `s.isArchived=0 AND NOT EXISTS(SELECT 1 FROM agent_sessions a WHERE a.session_id=s.session_id)
+const eligible = `s.isArchived=0 AND NOT EXISTS(SELECT 1 FROM roz_sessions a WHERE a.session_id=s.session_id)
   AND COALESCE(d.excluded,0)=0 AND (d.owner IS NULL OR d.owner=@owner)
   AND (s.user_id=@owner OR (s.user_id IS NULL AND s.provider<>'antigravity'
     AND @owner=(SELECT min(id) FROM users WHERE is_active=1 HAVING count(*)=1)))`;
@@ -49,7 +49,7 @@ export const digestQueueDb = {
   owners() {
     return getConnection()
       .prepare(
-        `SELECT owner FROM agent_assistants JOIN users ON id=owner WHERE is_active AND json_valid(settings) AND json_extract(settings,'$.digest.enabled')=1`,
+        `SELECT owner FROM roz_profiles JOIN users ON id=owner WHERE is_active AND json_valid(settings) AND json_extract(settings,'$.digest.enabled')=1`,
       )
       .all() as { owner: number }[];
   },
