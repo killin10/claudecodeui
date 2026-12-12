@@ -140,6 +140,6 @@ test.each([
   });
   assert.equal(result.current.selectedSession, null);
   assert.equal(navigate.mock.calls.length, visible ? 1 : 0);
-  if (visible) assert.deepEqual(navigate.mock.calls[0], ['/']);
+  if (visible) assert.deepEqual(navigate.mock.calls[0], [target === 'project' ? '/roz' : '/workspace']);
   if (target === 'project') assert.equal(result.current.selectedProject, null);
 });

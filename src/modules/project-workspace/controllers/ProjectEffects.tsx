@@ -53,7 +53,7 @@ export default function ProjectEffects({
         return;
       }
 
-      navigate('/');
+      navigate('/roz');
     };
 
     navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);

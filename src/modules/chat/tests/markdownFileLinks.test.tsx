@@ -160,6 +160,8 @@ test.each([
   ['/roz/settings', '/roz/settings'],
   ['/assistant#assistant-event-42', '/assistant#assistant-event-42'],
   ['/assistant/tasks/t1', '/assistant/tasks/t1'],
+  ['/', '/'],
+  ['/workspace', '/workspace'],
   ['/schedules', '/schedules'],
   ['/session/abc-123', '/session/abc-123'],
 ])('in-app route link %s navigates via React Router instead of opening the code editor', (href, expectedLocation) => {

@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 
 import type { ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-import ProjectWorkspaceRoute from '@/modules/project-workspace/ProjectWorkspaceRoute';
+import App from '@/App';
+import { api } from '@/shared/api';
+import { useProjectSidebarState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { Project, ProjectSession } from '@/shared/types';
 
 function Pass({ children }: { children: ReactNode }) {
@@ -43,12 +45,19 @@ const rozProject: Project = {
   sessionMeta: { hasMore: false, total: 0 },
 };
 
+let rozReady = true;
 const rozSession: ProjectSession = {
   id: 'assistant-private-session',
   summary: 'Personal Assistant',
   __provider: 'codex',
   __projectId: rozProject.projectId,
 };
+
+vi.mock('@/shared/context/ThemeContext', () => ({ ThemeProvider: Pass }));
+vi.mock('@/shared/context/UiPreferencesContext', () => ({ UiPreferencesProvider: Pass }));
+vi.mock('@/modules/auth', () => ({ AuthProvider: Pass, ProtectedRoute: Pass }));
+vi.mock('@/modules/plugins', () => ({ PluginsProvider: Pass }));
+vi.mock('@/modules/task-master', () => ({ TaskMasterProvider: Pass, TasksSettingsProvider: Pass }));
 
 vi.mock('@/shared/api', () => ({
   api: {
@@ -60,6 +69,7 @@ vi.mock('@/shared/api', () => ({
 }));
 
 vi.mock('@/shared/context/WebSocketContext', () => ({
+  WebSocketProvider: Pass,
   useWebSocket: () => ({
     ws: null,
     sendMessage: () => {},
@@ -89,9 +99,10 @@ vi.mock('@/modules/project-workspace/hooks/useVisualViewportKeyboardOffset', () 
 vi.mock('@/modules/roz', () => ({
   RozPresenceProvider: Pass,
   useRozSession: (open: boolean) => ({
-    id: open ? rozSession.id : '',
-    selection: open ? { project: rozProject, session: rozSession } : undefined,
-    ready: open,
+    // The loading test leaves Roz unresolved while the ordinary project list arrives.
+    id: open && rozReady ? rozSession.id : '',
+    selection: open && rozReady ? { project: rozProject, session: rozSession } : undefined,
+    ready: open && rozReady,
     error: '',
     execution: undefined,
     retry: () => {},
@@ -116,9 +127,17 @@ vi.mock('@/modules/project-workspace/ProjectQuickSettingsRegion', () => ({
 vi.mock('@/modules/project-workspace/ProjectSidebarRegion', () => ({
   default: function MockSidebar() {
     const navigate = useNavigate();
+    const { sidebarSharedProps: { projects, onProjectSelect, onNewSession, onProjectDelete } } = useProjectSidebarState();
     return (
       <nav aria-label="Workspace nav">
-        <button type="button" onClick={() => navigate('/')}>Go home</button>
+        <button type="button" onClick={() => navigate('/workspace')}>Workspace</button>
+        {projects.map((p) => (
+          <div key={p.projectId}>
+            <button onClick={() => onProjectSelect(p)}>Select {p.displayName}</button>
+            <button onClick={() => onNewSession(p)}>New {p.displayName} session</button>
+            <button onClick={() => onProjectDelete(p.projectId)}>Delete {p.displayName}</button>
+          </div>
+        ))}
         <button type="button" onClick={() => navigate('/roz')}>Go assistant</button>
       </nav>
     );
@@ -144,37 +163,64 @@ vi.mock('@/modules/project-workspace/WorkspaceMain', () => ({
 
 beforeEach(() => {
   localStorage.clear();
+  rozReady = true;
 });
 
 afterEach(() => {
-  vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
-test('navigating from / to /assistant and back to / does not leak the private assistant workspace or session', async () => {
-  render(
-    <MemoryRouter initialEntries={['/']}>
-      <Routes>
-        <Route path="/*" element={<ProjectWorkspaceRoute />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+test('home replaces itself with Roz; leaving Roz does not leak its private selection', async () => {
+  window.history.replaceState({}, '', '/');
+  const historyLength = window.history.length;
+  render(<App />);
+  await screen.findByTestId('assistant-page');
+  assert.equal(window.location.pathname, '/roz');
+  assert.equal(window.history.length, historyLength);
+  assert.equal(screen.getByTestId('selected-project').textContent, rozProject.projectId);
+  assert.equal(screen.getByTestId('selected-session').textContent, rozSession.id);
 
+  fireEvent.click(screen.getByRole('button', { name: 'Workspace' }));
   await waitFor(() => {
-    assert.equal(screen.getByTestId('selected-project').textContent, 'none');
-    assert.equal(screen.getByTestId('selected-session').textContent, 'none');
-  });
-
-  fireEvent.click(screen.getByRole('button', { name: 'Go assistant' }));
-  await waitFor(() => {
-    assert.ok(screen.getByTestId('assistant-page'));
-    assert.equal(screen.getByTestId('selected-project').textContent, rozProject.projectId);
-    assert.equal(screen.getByTestId('selected-session').textContent, rozSession.id);
-  });
-
-  fireEvent.click(screen.getByRole('button', { name: 'Go home' }));
-  await waitFor(() => {
+    assert.equal(window.location.pathname, '/workspace');
     assert.equal(screen.queryByTestId('assistant-page'), null);
     assert.equal(screen.getByTestId('selected-project').textContent, 'none');
     assert.equal(screen.getByTestId('selected-session').textContent, 'none');
   });
+});
+
+test('a single project is auto-selected on the draft route, not while Roz is loading', async () => {
+  rozReady = false;
+  vi.spyOn(api, 'projects').mockResolvedValue(new Response(JSON.stringify([projectsList[0]])));
+  window.history.replaceState({}, '', '/');
+  render(<App />);
+  await screen.findByRole('button', { name: 'Select Alpha Repo' });
+  assert.equal(window.location.pathname, '/roz');
+  assert.equal(screen.getByTestId('selected-project').textContent, 'none');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Workspace' }));
+  await waitFor(() => assert.equal(screen.getByTestId('selected-project').textContent, projectsList[0].projectId));
+});
+
+test('selecting a project or starting a session opens its draft; deleting the current project returns to Roz', async () => {
+  window.history.replaceState({}, '', '/assistant');
+  render(<App />);
+  await screen.findByTestId('assistant-page');
+  assert.equal(window.location.pathname, '/roz');
+  const assertDraft = (project: Project) => {
+    assert.equal(window.location.pathname, '/workspace');
+    assert.equal(screen.queryByTestId('assistant-page'), null);
+    assert.equal(screen.getByTestId('selected-project').textContent, project.projectId);
+    assert.equal(screen.getByTestId('selected-session').textContent, 'none');
+  };
+  fireEvent.click(await screen.findByRole('button', { name: 'Select Alpha Repo' }));
+  assertDraft(projectsList[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Go assistant' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New Beta Repo session' }));
+  assertDraft(projectsList[1]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Beta Repo' }));
+  await screen.findByTestId('assistant-page');
+  assert.equal(window.location.pathname, '/roz');
+  assert.equal(screen.getByTestId('selected-session').textContent, rozSession.id);
 });

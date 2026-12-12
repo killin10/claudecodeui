@@ -27,6 +27,13 @@ import type { UserPreferenceKey } from '@/shared/userSettings';
 /** The four buckets the git changes view sorts working-tree files into. */
 type GitStatusFileGroup = 'modified' | 'added' | 'deleted' | 'untracked';
 
+//----------------- WORKSPACE ROUTING ------------
+
+/** Ordinary project draft view, distinct from the Roz home conversation. */
+export const PROJECT_DRAFT_PATH = '/workspace';
+
+// ---------------------------
+
 //----------------- ASSISTANT TASK PRESENTATION ------------
 
 /** Translation keys shared by task badges and run history. */

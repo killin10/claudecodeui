@@ -1,6 +1,7 @@
 import { BrowserRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { I18nextProvider } from 'react-i18next';
 
+import { PROJECT_DRAFT_PATH } from '@/shared/constants';
 import { ThemeProvider } from '@/shared/context/ThemeContext';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import { AuthProvider, ProtectedRoute } from '@/modules/auth';
@@ -129,7 +130,8 @@ export default function App() {
                       <Route path="/schedules" element={<ProjectWorkspaceRoute />} />
                       <Route path="/assistant/*" element={<LegacyRozRedirect />} />
                       <Route path="/roz/*" element={<ProjectWorkspaceRoute />} />
-                      <Route path="/" element={<ProjectWorkspaceRoute />} />
+                      <Route path="/" element={<Navigate replace to="/roz" />} />
+                      <Route path={PROJECT_DRAFT_PATH} element={<ProjectWorkspaceRoute />} />
                       <Route path="/session/:sessionId" element={<ProjectWorkspaceRoute />} />
                     </Routes>
                   </Router>

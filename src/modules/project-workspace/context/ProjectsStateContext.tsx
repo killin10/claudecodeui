@@ -49,6 +49,7 @@ type ProjectActiveSessionState = {
 
 type ProjectsStateProviderProps = {
   children: ReactNode;
+  autoSelectSingleProject: boolean;
   sessionId?: string;
   rozSelection?: RozWorkspaceSelection;
   isSessionViewVisible?: boolean;
@@ -67,6 +68,7 @@ const ProjectActiveSessionContext = createContext<ProjectActiveSessionState | nu
 /** Rendered by ProjectWorkspaceRoute to own the workspace's project and session state and expose it through this module's context hooks. */
 export function ProjectsStateProvider({
   children,
+  autoSelectSingleProject,
   sessionId,
   rozSelection,
   isSessionViewVisible = true,
@@ -76,6 +78,7 @@ export function ProjectsStateProvider({
   isSessionProcessing,
 }: ProjectsStateProviderProps) {
   const state = useProjectsState({
+    autoSelectSingleProject,
     sessionId,
     rozSelection,
     isSessionViewVisible,

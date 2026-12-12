@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
+import { PROJECT_DRAFT_PATH } from '@/shared/constants';
 import { api } from '@/shared/api';
 import { fetchSessionListPrefix } from '@/shared/utils';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
@@ -14,6 +15,7 @@ import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils
 import { readSelectedProvider } from '@/shared/selectedProvider';
 
 type UseProjectsStateArgs = {
+  autoSelectSingleProject?: boolean;
   sessionId?: string;
   rozSelection?: RozWorkspaceSelection;
   /** Keep the selection while global pages are open, but do not treat it as being read. */
@@ -372,6 +374,7 @@ const readPersistedTab = (): AppTab => {
 };
 
 export function useProjectsState({
+  autoSelectSingleProject = true,
   sessionId,
   rozSelection,
   isSessionViewVisible = true,
@@ -798,12 +801,12 @@ export function useProjectsState({
     void hydrateProjectTaskMaster(selectedProject.projectId);
   }, [hydrateProjectTaskMaster, selectedProject?.projectId]);
 
-  // Auto-select the project when there is only one, so the user lands on the new session page
+  // Only the ordinary draft route should acquire a project while no session is selected.
   useEffect(() => {
-    if (!isLoadingProjects && projects.length === 1 && !selectedProject && !sessionId) {
+    if (autoSelectSingleProject && !isLoadingProjects && projects.length === 1 && !selectedProject && !sessionId) {
       setSelectedProject(projects[0]);
     }
-  }, [isLoadingProjects, projects, selectedProject, sessionId]);
+  }, [autoSelectSingleProject, isLoadingProjects, projects, selectedProject, sessionId]);
 
   // Realtime sidebar updates. The backend pushes per-session deltas
   // (`session_upserted`) instead of full project snapshots, so each event is
@@ -1125,7 +1128,7 @@ export function useProjectsState({
     (project: Project) => {
       setSelectedProject(project);
       setSelectedSession(null);
-      navigate('/');
+      navigate(PROJECT_DRAFT_PATH);
 
       if (isMobile) {
         setSidebarOpen(false);
@@ -1167,7 +1170,7 @@ export function useProjectsState({
       setSelectedSession(null);
       setActiveTab('chat');
       setNewSessionTrigger((previous) => previous + 1);
-      navigate('/');
+      navigate(PROJECT_DRAFT_PATH);
 
       if (isMobile) {
         setSidebarOpen(false);
@@ -1182,7 +1185,7 @@ export function useProjectsState({
 
       if (selectedSessionRef.current?.id === sessionIdToDelete) {
         setSelectedSession(null);
-        if (isSessionViewVisible) navigate('/');
+        if (isSessionViewVisible) navigate(PROJECT_DRAFT_PATH);
       }
 
       setProjects((prevProjects) =>
@@ -1299,7 +1302,7 @@ export function useProjectsState({
       if (selectedProjectRef.current?.projectId === projectId) {
         setSelectedProject(null);
         setSelectedSession(null);
-        if (isSessionViewVisible) navigate('/');
+        if (isSessionViewVisible) navigate('/roz');
       }
 
       setProjects((prevProjects) => prevProjects.filter((project) => project.projectId !== projectId));

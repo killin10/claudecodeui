@@ -16,7 +16,7 @@ import ProjectWorkspaceShell from '@/modules/project-workspace/ProjectWorkspaceS
 
 const MemoizedProjectWorkspaceRouteContent = memo(ProjectWorkspaceRouteContent);
 
-/** This module's only public export: rendered by App for the session and schedules routes, sharing one persistent workspace shell. */
+/** This module's only public export: rendered by App for project drafts, sessions, schedules and Roz, sharing one persistent workspace shell. */
 export default function ProjectWorkspaceRoute() {
   return (
     <SessionProtectionProvider>
@@ -29,7 +29,7 @@ export default function ProjectWorkspaceRoute() {
 
 function ProjectWorkspaceRouteContent() {
   const navigate = useNavigate();
-  const { isSchedules, isRoz, isRozConversation } = useWorkspaceRouteMode();
+  const { isProjectDraft, isSchedules, isRoz, isRozConversation } = useWorkspaceRouteMode();
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage, subscribe } = useWebSocket();
@@ -40,6 +40,7 @@ function ProjectWorkspaceRouteContent() {
 
   return (
     <ProjectsStateProvider
+      autoSelectSingleProject={isProjectDraft}
       sessionId={isRoz ? roz.id || undefined : sessionId}
       rozSelection={isRoz ? roz.selection : undefined}
       isSessionViewVisible={isRozConversation || (!isSchedules && !isRoz)}
