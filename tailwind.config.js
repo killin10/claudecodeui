@@ -18,6 +18,10 @@ export default {
         sans: ['"Encode Sans"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', '"Helvetica Neue"', 'Arial', 'sans-serif'],
         serif: ['Merriweather', 'Georgia', 'Cambria', '"Times New Roman"', 'serif'],
       },
+      // Destructive copy needs independent contrast from filled buttons and badges.
+      textColor: {
+        destructive: { DEFAULT: "hsl(var(--destructive-text))" },
+      },
       colors: {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",

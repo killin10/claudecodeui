@@ -34,10 +34,11 @@
     --secondary: 44 15% 91%;
     --secondary-foreground: 36 15% 18%;
     --muted: 44 15% 91%;
-    --muted-foreground: 40 5% 44%;
+    --muted-foreground: 40 5% 38%;
     --accent: 44 15% 91%;
     --accent-foreground: 36 15% 18%;
-    --destructive: 0 84.2% 60.2%;
+    --destructive: 0 74% 38%;
+    --destructive-text: 0 74% 36%;
     --destructive-foreground: 210 40% 98%;
     --border: 44 14% 87%;
     --input: 44 14% 87%;
@@ -100,6 +101,7 @@
     --accent: 0 0% 17%;
     --accent-foreground: 40 8% 93%;
     --destructive: 0 62.8% 30.6%;
+    --destructive-text: 0 95% 76%;
     --destructive-foreground: 40 8% 93%;
     --border: 0 0% 17%;
     --input: 0 0% 23%;

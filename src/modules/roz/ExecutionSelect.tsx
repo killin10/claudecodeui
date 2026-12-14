@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ProviderLoginModal, useProviderAuthStatus } from '@/modules/provider-auth';
 import { api } from '@/shared/api';
+import { ROZ_DIGEST_CONTROL } from '@/shared/constants';
 import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
 import {
   invalidateProviderModelCatalog,
@@ -58,6 +59,7 @@ export function ExecutionSelect({
 }) {
   const { t } = useTranslation('roz');
   const id = useId();
+  const fieldStyle = draftProviders ? `block w-full min-w-0 pr-10 ${ROZ_DIGEST_CONTROL}` : FIELD_STYLE;
   const capabilities = useProviderCapabilities();
   const modes = capabilities?.[value.provider]?.permissionModes ?? [];
   const { providerAuthStatus, checkProviderAuthStatus } = useProviderAuthStatus({ initialLoading: false });
@@ -126,31 +128,37 @@ export function ExecutionSelect({
   return (
     <div className={compact ? 'grid gap-3 text-sm sm:grid-cols-2' : 'divide-y divide-border'}>
       <ExecutionField id={id + 'provider'} label={t('executor')} compact={compact}>
-        <select
-          id={id + 'provider'}
-          className={FIELD_STYLE}
-          value={value.provider}
-          onChange={(event) => {
-            const nextProvider = event.target.value as RozExecution['provider'];
-            change({
-              provider: nextProvider,
-              permissionMode: capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
-              model: '',
-              effort: '',
-            });
-          }}
-        >
-          {Object.entries(rozProviders).filter(([id]) => !draftProviders || draftProviders.some(p => p === id)).map(([providerId, label]) => (
-            <option key={providerId} value={providerId}>
-              {label}
-            </option>
-          ))}
-        </select>
+        {draftProviders?.length === 1 ? (
+          <output id={id + 'provider'} className="block text-sm font-medium sm:text-end">
+            {rozProviders[draftProviders[0]]}
+          </output>
+        ) : (
+          <select
+            id={id + 'provider'}
+            className={fieldStyle}
+            value={value.provider}
+            onChange={(event) => {
+              const nextProvider = event.target.value as RozExecution['provider'];
+              change({
+                provider: nextProvider,
+                permissionMode: capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
+                model: '',
+                effort: '',
+              });
+            }}
+          >
+            {Object.entries(rozProviders).filter(([id]) => !draftProviders || draftProviders.some(p => p === id)).map(([providerId, label]) => (
+              <option key={providerId} value={providerId}>
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
       </ExecutionField>
       <ExecutionField id={id + 'model'} label={t('model')} compact={compact}>
         <select
           id={id + 'model'}
-          className={FIELD_STYLE}
+          className={fieldStyle}
           disabled={!catalog}
           value={selectedModelValue}
           onChange={(event) => change({ ...selection, model: event.target.value, effort: '' })}
@@ -169,7 +177,7 @@ export function ExecutionSelect({
       <ExecutionField id={id + 'effort'} label={t('effort')} compact={compact}>
         <select
           id={id + 'effort'}
-          className={FIELD_STYLE}
+          className={fieldStyle}
           disabled={!efforts.length}
           value={value.effort}
           onChange={(event) =>

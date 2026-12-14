@@ -92,6 +92,9 @@ export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_V
 // ---------------------------
 
 //----------------- ROZ SETTINGS ------------
+/** Match the digest model selectors and numeric budget controls. */
+export const ROZ_DIGEST_CONTROL = 'h-10 rounded-lg border border-input bg-card px-3 text-sm text-foreground transition-colors hover:border-ring/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
+
 /** Digest budget inputs and their inclusive bounds, also checked when saving from another section. */
 export const ROZ_DIGEST_BUDGET_FIELDS = [
   ['idleMinutes', 'unitMinutes', 5, 240],

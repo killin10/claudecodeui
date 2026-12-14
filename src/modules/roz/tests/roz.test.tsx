@@ -52,11 +52,12 @@ const rozApi = vi.hoisted(() => ({
 const wsListeners = vi.hoisted(() => new Set<(event: { kind?: string; executionChanged?: boolean }) => void>());
 
 const providerAuthStatusApi = vi.hoisted(() => vi.fn());
+const projectsApi = vi.hoisted(() => vi.fn(async () => Response.json([{ fullPath: '/fixture/project' }])));
 
 vi.mock('@/shared/api', () => ({
   api: {
     roz: rozApi,
-    projects: async () => Response.json([{fullPath:"/fixture/project"}]),
+    projects: projectsApi,
     providers: { authStatus: providerAuthStatusApi },
   },
   readApiJson: async (response: Response) => {
@@ -1227,7 +1228,12 @@ describe('roz UI', () => {
     rozApi.settings.mockResolvedValue(Response.json({ name: 'Nova', provider: 'pi', profile: '', instructions: '', memory: '' }));
     const view = renderSettings('?section=digest');
     fireEvent.click(await view.findByRole('button', { name: 'digestAdvanced' }));
-    fireEvent.change(view.getByRole('spinbutton', { name: 'digest_idleMinutes' }), { target: { value: '2' } });
+    const idle = view.getByRole('spinbutton', { name: 'digest_idleMinutes' }) as HTMLInputElement;
+    fireEvent.change(idle, { target: { value: '' } });
+    expect(idle.value).toBe('');
+    expect(idle.validity.valueMissing).toBe(true);
+    expect((view.getByRole('button', { name: 'saveSettings' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(idle, { target: { value: '2' } });
     fireEvent.click(view.getAllByRole('button', { name: 'identityTab' })[0]);
     const save = view.getByRole('button', { name: 'saveSettings' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -1300,7 +1306,9 @@ describe('roz UI', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(view.getByRole('switch',{name:'digestSkipScheduled'}));
     fireEvent.click(await view.findByRole('checkbox',{name:'/fixture/project'}));
-    expect((view.getByLabelText('executor') as HTMLSelectElement).value).toBe('pi');
+    expect(view.queryByRole('combobox', { name: 'executor' })).toBeNull();
+    expect(view.getByLabelText('executor').textContent).toBe('Pi');
+    expect(view.getByText('digestDisabledHint')).toBeTruthy();
     await view.findByRole('option', { name: 'Light model' });
     fireEvent.change(view.getByLabelText('model'), { target: { value: 'fixture/light' } });
     fireEvent.change(view.getByLabelText('effort'), { target: { value: 'medium' } });
@@ -1310,6 +1318,46 @@ describe('roz UI', () => {
       digest: expect.objectContaining({ excludeScheduledSessions:true, excludedProjects:['/fixture/project'], enabled: false, provider: 'pi', model: 'fixture/light', effort: 'medium' }),
     }));
     expect((view.getByRole('button', { name: 'digestScan' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows saved exclusions even on project load failure, and a distinct empty state without rules', async () => {
+    rozApi.settings.mockResolvedValueOnce(Response.json({ provider: 'pi', digest: { excludedProjects: ['/saved/service'] } }));
+    rozApi.models.mockImplementation(async () => Response.json({ DEFAULT: '', OPTIONS: [] }));
+    projectsApi.mockRejectedValueOnce(new Error('Projects unavailable'));
+    const view = renderSettings('?section=digest');
+    const error = await view.findByText('Projects unavailable');
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.classList.contains('text-destructive')).toBe(true);
+    expect(view.getByText('service')).toBeTruthy();
+    fireEvent.click(view.getByRole('checkbox', { name: '/saved/service' }));
+    expect(view.queryByText('digestNoProjects')).toBeNull();
+    view.unmount();
+
+    rozApi.settings.mockResolvedValueOnce(Response.json({ provider: 'pi' }));
+    projectsApi.mockResolvedValueOnce(Response.json([]));
+    const empty = renderSettings('?section=digest');
+    await empty.findByText('digestNoProjects');
+    expect(empty.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('keeps missing project rules removable and separates scan errors from progress', async () => {
+    rozApi.settings.mockResolvedValue(Response.json({ provider: 'pi', digest: { enabled: true, excludedProjects: ['/gone/repo'] } }));
+    rozApi.models.mockImplementation(async () => Response.json({ DEFAULT: '', OPTIONS: [] }));
+    rozApi.digestBackfill.mockRejectedValueOnce(new Error('Scan unavailable'));
+    const view = renderSettings('?section=digest');
+    const scan = await view.findByRole('button', { name: 'digestScan' });
+    fireEvent.click(scan);
+    expect(view.getByText('digestScanning')).toBeTruthy();
+    const error = await view.findByText('Scan unavailable');
+    expect(error.tagName).toBe('P');
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.classList.contains('text-destructive')).toBe(true);
+    expect(view.queryByText('digestScanning')).toBeNull();
+    const missing = view.getByRole('checkbox', { name: '/gone/repo' }) as HTMLInputElement;
+    expect(missing.checked).toBe(true);
+    fireEvent.click(missing);
+    expect(view.queryByRole('checkbox', { name: '/gone/repo' })).toBeNull();
+    expect(view.getByRole('checkbox', { name: '/fixture/project' })).toBeTruthy();
   });
 
   it('polls running summaries every three seconds, then returns to fifteen seconds', async () => {
@@ -1324,6 +1372,7 @@ describe('roz UI', () => {
       const view=renderSettings('?section=digest');
       await act(async () => {await vi.advanceTimersByTimeAsync(0);});
       expect(view.getByText(/Active fixture/)).toBeTruthy();
+      expect(view.getByRole('progressbar').getAttribute('value')).toBe('12');
       running=false;
       await act(async () => {await vi.advanceTimersByTimeAsync(2999);});
       expect(rozApi.digestStatus).toHaveBeenCalledTimes(1);
@@ -1351,6 +1400,8 @@ describe('roz UI', () => {
     fireEvent.click(await view.findByRole('button',{name:'digestDetails'}));
     fireEvent.click(await view.findByText('Weekly'));
     expect(view.getByText('Topic')).toBeTruthy();
+    expect(view.queryByText('digestDecisions')).toBeNull();
+    expect(view.getByRole('button', { name: /Weekly/ }).getAttribute('aria-expanded')).toBe('true');
     expect(view.getByRole('link',{name:'openSession'}).getAttribute('href')).toBe('/session/s');
     fireEvent.click(view.getByRole('button',{name:'digestIgnore'}));
     fireEvent.click(await view.findByRole('button',{name:'digestIncludeSession'}));
@@ -1358,9 +1409,9 @@ describe('roz UI', () => {
     await waitFor(()=>expect((view.getByRole('button',{name:'digestRerun'}) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(view.getByRole('button',{name:'digestRerun'}));
     await view.findByText('digestQueued');
-    fireEvent.change(view.getByRole('combobox',{name:'digestDetails'}),{target:{value:'failed'}});
+    fireEvent.click(view.getByRole('button', { name: 'indexFailed' }));
     await waitFor(()=>expect(rozApi.digestItems).toHaveBeenCalledWith('failed'));
-    fireEvent.change(view.getByRole('combobox',{name:'digestDetails'}),{target:{value:'events'}});
+    fireEvent.click(view.getByRole('button', { name: 'digestEvents' }));
     await view.findByText('digestEmpty');
   });
 
