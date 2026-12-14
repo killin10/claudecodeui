@@ -15,6 +15,7 @@ import {
     initializeSessionsWatcher,
     providerRuntimeService,
     reapOrphanedOpenCodeServers,
+    shutdownOpenCodeServers,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
 
@@ -445,6 +446,7 @@ async function startServer() {
             shuttingDown = true;
             closeScheduledMessageDispatcher();
             await shutdownForkServices(providerRuntimeService);
+            await shutdownOpenCodeServers();
             try {
                 await closeSessionsWatcher();
             } catch (error) {

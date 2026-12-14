@@ -31,6 +31,7 @@ type Step =
   | { type: 'hang' };
 
 type Scenario = {
+  sessionSteps?: Record<string, Step[]>;
   /** Id given to a session created through POST /session. */
   newSessionId?: string;
   generateText?: string;
@@ -99,7 +100,7 @@ let modelReads = 0;
 let pluginReads = 0;
 let eventCounter = 0;
 let partCounter = 0;
-let turnAborted: (() => void) | null = null;
+const interrupts = new Map<string, () => void>();
 
 const forms = new Map<string, any>();
 const formDirectories = new Map<string, string>();
@@ -191,14 +192,15 @@ const readBody = (req: http.IncomingMessage) => new Promise<unknown>((resolve) =
 
 /** Runs the scripted turn the way OpenCode's session loop reports it. */
 async function runTurn(sessionID: string): Promise<void> {
+  const steps = scenario.sessionSteps?.[sessionID] ?? scenario.steps;
   const aborted = new Promise<'aborted'>((resolve) => {
-    turnAborted = () => resolve('aborted');
+    interrupts.set(sessionID, () => resolve('aborted'));
   });
   const now = Date.now();
   emit('message.updated', { sessionID, info: { id: 'msg_user', sessionID, role: 'user' } });
   emitPart(sessionID, { messageID: 'msg_user', type: 'text', text: 'the prompt' });
 
-  for (const step of scenario.steps) {
+  for (const step of steps) {
     if (step.type === 'error') {
       // A prompt that fails before its loop starts never reports busy/idle.
       emit('session.error', { sessionID, error: { name: step.name, data: { message: step.message } } });
@@ -215,7 +217,7 @@ async function runTurn(sessionID: string): Promise<void> {
   for (const event of scenario.events ?? []) emit(event.type, event.data, event.location);
   emit('message.updated', { sessionID, info: { id: 'msg_assistant', sessionID, role: 'assistant' } });
 
-  for (const step of scenario.steps) {
+  for (const step of steps) {
     if (step.type === 'background-shell' || step.type === 'detached-child') {
       const shell = step.type === 'background-shell';
       const taskID = shell ? step.shellID : step.childID;
@@ -260,7 +262,7 @@ async function runTurn(sessionID: string): Promise<void> {
       return;
     }
     if (step.type === 'form') {
-      const answer = new Promise((resolve) => waiting.set(step.form.id, resolve));
+      const answer = new Promise((resolve) => waiting.set(step.form.sessionID + ':' + step.form.id, resolve));
       forms.set(step.form.id, step.form);
       formDirectories.set(step.form.id, step.directory);
       emit('form.created', { form: step.form }, { directory: step.directory });
@@ -284,7 +286,7 @@ async function runTurn(sessionID: string): Promise<void> {
     }
 
     if (step.type === 'permission') {
-      const answer = new Promise<{ kind: string; value: unknown }>((resolve) => waiting.set(step.id, resolve));
+      const answer = new Promise<{ kind: string; value: unknown }>((resolve) => waiting.set((step.sessionID ?? sessionID) + ':' + step.id, resolve));
       emit('permission.asked', {
         id: step.id,
         sessionID: step.sessionID ?? sessionID,
@@ -316,7 +318,7 @@ async function runTurn(sessionID: string): Promise<void> {
 
     if (step.type === 'parallel-permissions') {
       const answers = step.requests.map((request) => {
-        const answer = new Promise<{ kind: string; value: unknown }>((resolve) => waiting.set(request.id, resolve));
+        const answer = new Promise<{ kind: string; value: unknown }>((resolve) => waiting.set(sessionID + ':' + request.id, resolve));
         emit('permission.asked', { ...request, sessionID, metadata: {} });
         return answer;
       });
@@ -328,9 +330,9 @@ async function runTurn(sessionID: string): Promise<void> {
       if (first.value === 'reject') {
         // OpenCode rejects every other pending request of the session too.
         for (const request of step.requests) {
-          const resolve = waiting.get(request.id);
+          const resolve = waiting.get(sessionID + ':' + request.id);
           if (resolve) {
-            waiting.delete(request.id);
+            waiting.delete(sessionID + ':' + request.id);
             emit('permission.replied', { sessionID, requestID: request.id, reply: 'reject' });
             resolve({ kind: 'permission', value: 'reject' });
           }
@@ -342,7 +344,7 @@ async function runTurn(sessionID: string): Promise<void> {
     }
 
     if (step.type === 'question') {
-      const answer = new Promise<{ kind: string; value: unknown }>((resolve) => waiting.set(step.id, resolve));
+      const answer = new Promise<{ kind: string; value: unknown }>((resolve) => waiting.set((step.sessionID ?? sessionID) + ':' + step.id, resolve));
       emit('question.asked', { id: step.id, sessionID: step.sessionID ?? sessionID, questions: step.questions });
       const outcome = await Promise.race([answer, aborted]);
       if (outcome === 'aborted') {
@@ -392,6 +394,11 @@ const server = http.createServer(async (req, res) => {
 
   const path = url.pathname.replace(/^\/api/, '');
   let match: RegExpExecArray | null;
+  if (path.startsWith('/experimental/session/') && path.includes('/instruction')) {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
 
   if (req.method === 'GET' && path === '/event') {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -494,7 +501,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (req.method === 'DELETE' && path.startsWith('/shell/')) {
-    turnAborted?.();
+    interrupts.values().next().value?.();
     res.writeHead(204);
     res.end();
     return;
@@ -546,14 +553,14 @@ const server = http.createServer(async (req, res) => {
     if (scenario.abortDelayMs) {
       await new Promise((resolve) => setTimeout(resolve, scenario.abortDelayMs));
     }
-    turnAborted?.();
+    (interrupts.get(match[1]) ?? interrupts.get(sessions.get(match[1])?.parentID ?? ''))?.();
     sendJson(res, 200, true);
     return;
   }
 
   if ((match = /^\/session\/([^/]+)\/(permission|form)\/([^/]+)(?:\/(reply))?$/.exec(path))) {
     const [, sessionID, kind, requestID] = match;
-    const resolve = waiting.get(requestID);
+    const resolve = waiting.get(sessionID + ':' + requestID);
     if (sessionID === 'global' && decodeURIComponent(String(directoryHeader ?? '')) !== formDirectories.get(requestID)) {
       sendJson(res, 404, { _tag: 'NotFoundError', message: 'Wrong form location' });
       return;
@@ -568,7 +575,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 400, { _tag: 'InvalidRequestError', message: 'The form answer failed native validation.' });
       return;
     }
-    waiting.delete(requestID);
+    waiting.delete(sessionID + ':' + requestID);
     const payload = body as any;
     const answers = forms.get(requestID)?.fields.map((field: any) => {
       const value = payload?.answer?.[field.key];
@@ -621,6 +628,6 @@ const server = http.createServer(async (req, res) => {
 server.listen(Number(readFlag('port') ?? 0), readFlag('hostname') ?? '127.0.0.1', () => {
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;
-  log({ started: true, pid: process.pid, port, args, passwordSet: Boolean(password) });
+  log({ started: true, pid: process.pid, port, args, roz: Boolean(process.env.OPENCODE_CONFIG_CONTENT?.includes('cloudcli_roz')), passwordSet: Boolean(password) });
   console.log(`server listening on http://${readFlag('hostname') ?? '127.0.0.1'}:${port}`);
 });

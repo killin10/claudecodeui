@@ -81,7 +81,9 @@ before(async () => {
   const pathKey = findEnvKey('PATH');
   setEnv(pathKey, `${binDir}${path.delimiter}${process.env[pathKey] || ''}`);
   // Token usage is read from ~/.local/share/opencode; keep the real one out of it.
+  setEnv('TSX_TSCONFIG_PATH', path.resolve('server/tsconfig.json'));
   setEnv('HOME', tempRoot);
+  setEnv('CLOUDCLI_OPENCODE_SHARED_IDLE_MS', '200');
   setEnv('USERPROFILE', tempRoot);
   setEnv('OPENCODE_SERVER_PASSWORD', undefined);
   setEnv('DATABASE_PATH', path.join(tempRoot, 'cloudcli.db'));
@@ -122,6 +124,8 @@ async function waitForExit(pid: number): Promise<boolean> {
 }
 
 type TurnOptions = {
+  logPath?: string;
+  projectPath?: string;
   scenario: Record<string, unknown>;
   appSessionId?: string;
   resumeSessionId?: string | null;
@@ -139,7 +143,7 @@ type TurnOptions = {
 };
 
 async function runTurn(options: TurnOptions) {
-  const logPath = path.join(tempRoot, `requests-${++logCounter}.jsonl`);
+  const logPath = options.logPath ?? path.join(tempRoot, `requests-${++logCounter}.jsonl`);
   setEnv('FAKE_OPENCODE_SCENARIO', JSON.stringify(options.scenario));
   setEnv('FAKE_OPENCODE_LOG', logPath);
 
@@ -182,6 +186,7 @@ async function runTurn(options: TurnOptions) {
   const running = opencodeRuntime.run(options.command ?? 'Hi', {
     sessionId: appSessionId,
     cwd: projectDir,
+    projectPath: options.projectPath ?? projectDir,
     model: 'github-copilot/gpt-5.6-terra',
     permissionMode: options.permissionMode,
     unattended: options.unattended,
@@ -244,7 +249,7 @@ test('cold catalog retries preserve the selected variant and send one prompt', a
 
 test('a turn records project model limits even when the nonempty catalog still reports built-in defaults', async () => {
   const turn = await runTurn({ scenario: {
-    steps: [],
+    steps: [permissionStep(['test'], [])],
     startupModels: [{ providerID: 'openai', id: 'astra', limit: { input: 922_000, context: 1_050_000 } }],
     models: [
       { providerID: 'zhipu', id: 'glm', limit: { context: 1_000_000 } },
@@ -254,8 +259,18 @@ test('a turn records project model limits even when the nonempty catalog still r
     configEntries: [500_000, 300_000].map((context) => ({
       type: 'document', info: { providers: { zhipu: { models: { glm: { limit: { context } } } } } },
     })),
+  }, onFrame(frame) {
+    if (frame.kind !== 'permission_request') return;
+    // Keep the turn alive while the cold plugin snapshot finishes after dispatch.
+    const approve = () => {
+      if (sessionExtensionsDb.getContextWindowMeta('app-session')) {
+        opencodeRuntime.permissions.resolve(frame.requestId, { allow: true });
+      } else if (opencodeRuntime.permissions.listPending('app-session').length) setTimeout(approve, 20);
+    };
+    setImmediate(approve);
   } });
   assert.equal(turn.error, null);
+  assert.ok(turn.requests.findIndex(r => r.path.endsWith('/prompt')) < turn.requests.findIndex(r => r.path === '/api/model'));
   assert.ok(!turn.requests.some((entry) => entry.method === 'PATCH' && entry.body?.metadata?.cloudcliModelInputWindows));
   assert.deepEqual(sessionExtensionsDb.getContextWindowMeta('app-session'), {
     'zhipu/glm': 300_000, 'other/glm': 400_000, 'openai/astra': 272_000,
@@ -263,11 +278,13 @@ test('a turn records project model limits even when the nonempty catalog still r
 });
 
 test('an unconfirmed plugin catalog does not overwrite session windows or block the prompt', async () => {
+  const start = performance.now();
   const turn = await runTurn({ scenario: { steps: [], plugins: [],
     models: [{ providerID: 'openai', id: 'astra', limit: { input: 922_000, context: 1_050_000 } }],
   } });
   assert.equal(turn.error, null);
   assert.ok(!turn.requests.some((entry) => entry.body?.metadata?.cloudcliModelInputWindows));
+  assert.ok(performance.now() - start < 2500, 'prompt must not wait for plugin discovery');
   assert.equal(sessionExtensionsDb.getContextWindowMeta('app-session'), undefined);
   assert.equal(turn.requests.filter((entry) => entry.path.endsWith('/prompt')).length, 1);
 });
@@ -347,6 +364,157 @@ const questionStep = {
     },
   ],
 };
+
+test('macOS requires exact managed argv, owner, port and instance before signalling', async () => {
+  const { darwinOrphanOwner } = await import('../list/opencode/opencode-process.provider.js');
+  const command = '/opt/homebrew/bin/opencode serve --hostname=127.0.0.1 --port=12345';
+  const marker = 'CLOUDCLI_OPENCODE_OWNER_PID=123';
+  const env = marker + ' CLOUDCLI_OPENCODE_INSTANCE=abc';
+  const record = { owner: 123, port: 12345, instance: 'abc' };
+  const check = (cmd: string, vars = env, alive = false) =>
+    darwinOrphanOwner(cmd, cmd + ' ' + vars, record, () => alive);
+  assert.equal(check(command), 123);
+  assert.equal(check(command, env, true), null);
+  assert.equal(check(command + ' --service'), null);
+  assert.equal(check('opencode'), null);
+  assert.equal(check(command.replace('12345', '22222')), null);
+  assert.equal(check(command, env.replace('123', '456')), null);
+  assert.equal(check(command, marker), null);
+  assert.equal(check(command, env + 'd'), null);
+  assert.equal(darwinOrphanOwner(command, command + ' ' + marker, undefined, () => false), null);
+  const password = 'x'.repeat(32);
+  const legacy = `${command} HOME=${os.homedir()} OPENCODE_PASSWORD=${password} OPENCODE_SERVER_PASSWORD=${password} ${marker}`;
+  assert.equal(darwinOrphanOwner(command, legacy, undefined, () => false), 123);
+  assert.equal(darwinOrphanOwner(command, legacy, undefined, () => true), null);
+  assert.equal(darwinOrphanOwner(command, legacy + ' CLOUDCLI_OPENCODE_INSTANCE=abc', undefined, () => false), null);
+});
+
+test('local OpenCode startup timeout is distinguished from an interrupted connection', async () => {
+  const { withOpenCodeStage } = await import('@/shared/utils.js');
+  for (const [message, expected] of [
+    ['Transport: The operation was aborted due to timeout', /local OpenCode.*startup.*timed out/i],
+    ['Transport: fetch failed', /local OpenCode.*startup.*interrupted/i],
+  ] as const) {
+    await assert.rejects(withOpenCodeStage('startup', async () => { throw new Error(message); }), expected);
+  }
+});
+
+test('ordinary turns reuse one warm process; Roz config and custom working directories stay private', async t => {
+  const logPath = path.join(tempRoot, 'warm.jsonl');
+  const url = 'http://127.0.0.1:1234/roz';
+  const scenario = { steps: [], configEntries: [{ type: 'document', info: {
+    mcp: { servers: { cloudcli_roz: { type: 'remote', url } } },
+  } }] };
+  const first = await runTurn({ logPath, scenario });
+  assert.equal(first.error, null);
+  const second = await runTurn({ logPath, scenario, resumeSessionId: 'ses_fake_new' });
+  assert.equal(second.error, null);
+  assert.equal(second.requests.filter(r => r.path.endsWith('/prompt')).length, 2);
+  const { registerRozProviderHooks } = await import('../services/roz-mcp-bridge.service.js');
+  t.after(() => registerRozProviderHooks(null));
+  registerRozProviderHooks({
+    getMcpEndpointUrl: () => url,
+    resolveActiveContext: (_, session) => session === 'app-roz'
+      ? { owner: 1, task: '', capability: 'test', reportToken: 'test', context: null } : null,
+    handleMcp: async () => ({ status: 200, payload: { result: { tools: [] } } }),
+  });
+  const roz = await runTurn({ logPath, scenario, appSessionId: 'app-roz', resumeSessionId: undefined });
+  assert.equal(roz.error, null);
+  const custom = await runTurn({ logPath, scenario, projectPath: tempRoot });
+  assert.equal(custom.error, null);
+  const starts = (await readFile(logPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line)).filter(r => r.started);
+  assert.deepEqual(starts.map(r => r.roz), [false, true, false]);
+  assert.ok(await waitForExit(starts[1].pid));
+  assert.ok(await waitForExit(starts[2].pid));
+});
+
+test('parallel chats isolate child permissions, questions and messages; interrupt A leaves B running', async () => {
+  const logPath = path.join(tempRoot, 'parallel.jsonl');
+  const scenario = { steps: [], sessions: { ses_A: {}, ses_B: {}, ses_childB: { parentID: 'ses_B' } },
+    sessionSteps: {
+      ses_A: [{ type: 'text', text: 'only A' }, permissionStep(['a'], [], 'shell', 'per_A')],
+      ses_B: [{ ...permissionStep(['b'], [], 'shell', 'per_B'), sessionID: 'ses_childB' },
+        questionStep, { type: 'text', text: 'only B' }],
+    } };
+  const pending = new Set<string>();
+  const onFrame = (frame: Frame) => {
+    if (frame.kind !== 'permission_request') return;
+    if (frame.requestId === questionStep.id) return { allow: true, updatedInput: { answers: [['Red'], ['Small']] } };
+    pending.add(frame.requestId);
+    if (pending.size === 2) {
+      void opencodeRuntime.abort('app-A').then(() => {
+        opencodeRuntime.permissions.resolve('per_B', { allow: true, sessionId: 'app-B' });
+      });
+    }
+  };
+  const [a, b] = await Promise.all(['A', 'B'].map(id =>
+    runTurn({ logPath, scenario, appSessionId: 'app-' + id, resumeSessionId: 'ses_' + id, onFrame })));
+  assert.equal(a.error, null);
+  assert.equal(b.error, null);
+  const prompts = (frames: Frame[]) => frames.filter(f => f.kind === 'permission_request').map(f => f.requestId);
+  assert.deepEqual(prompts(a.frames), ['per_A']);
+  assert.deepEqual(prompts(b.frames), ['per_B', questionStep.id]);
+  assert.ok(!JSON.stringify(b.frames).includes('only A'));
+  assert.ok(b.frames.some(f => f.content === 'only B'));
+  assert.deepEqual(b.requests.filter(r => r.path.endsWith('/interrupt')).map(r => r.path), ['/api/session/ses_A/interrupt']);
+  assert.ok(findRequest(b.requests, 'POST', /ses_childB\/permission\/per_B\/reply$/));
+  assert.equal(b.requests.filter(r => r.path === '/api/info').length, 1);
+});
+
+test('identical native request IDs on different turns cannot replace or settle one another', async () => {
+  const ready = new Set<string>();
+  const turns = await Promise.all(['left', 'right'].map(id => runTurn({
+    appSessionId: id,
+    resumeSessionId: 'ses_' + id,
+    logPath: path.join(tempRoot, 'same-request.jsonl'),
+    scenario: { sessions: { ses_left: {}, ses_right: {} }, steps: [permissionStep(['both'], [], 'shell', 'per_same')] },
+    onFrame(frame) {
+      if (frame.kind !== 'permission_request') return;
+      ready.add(id);
+      if (ready.size !== 2) return;
+      opencodeRuntime.permissions.resolve('per_same', { allow: false });
+      for (const sessionId of ready) opencodeRuntime.permissions.resolve('per_same', { allow: true, sessionId });
+    },
+  })));
+  for (const turn of turns) {
+    assert.equal(turn.error, null);
+    assert.equal(findRequest(turn.requests, 'POST', /permission\/per_same\/reply$/)?.body.decision, 'once');
+  }
+});
+
+test('warm catalog skips model and plugin RPCs; a new variant gets authoritative validation', async t => {
+  const { openCodeModels } = await import('../list/opencode/opencode-models.provider.js');
+  t.after(() => openCodeModels.invalidateCatalogs());
+  const model = { id: 'gpt-5.6-terra', providerID: 'github-copilot', name: 'Fixture', enabled: true,
+    variants: [{ id: 'deep' }], limit: { context: 64000 } };
+  setEnv('FAKE_OPENCODE_LOG', path.join(tempRoot, 'picker.jsonl'));
+  setEnv('FAKE_OPENCODE_SCENARIO', JSON.stringify({ steps: [], models: [model] }));
+  await openCodeModels.getSupportedModels(projectDir);
+  const hit = await runTurn({ effort: 'deep', scenario: { steps: [] } });
+  assert.equal(hit.error, null);
+  assert.equal(hit.requests.filter(r => ['/api/model', '/api/plugin'].includes(r.path)).length, 0);
+  assert.equal(sessionExtensionsDb.getContextWindowMeta('app-session')?.['github-copilot/gpt-5.6-terra'], 64000);
+  const miss = await runTurn({ effort: 'new', scenario: { steps: [], models: [{ ...model, variants: [{ id: 'new' }] }] } });
+  assert.equal(miss.error, null);
+  assert.ok(findRequest(miss.requests, 'GET', /\/model$/));
+});
+
+for (const [timeoutPath, stage] of [
+  ['/model', 'model catalog'], ['/session', 'session preparation'], ['/session/ses_fake_new/prompt', 'prompt'],
+]) {
+  test('reports local OpenCode ' + stage + ' timeouts', async t => {
+    const fetch = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+      if (new URL(String(url)).pathname === '/api' + timeoutPath) {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      }
+      return fetch(url, init);
+    });
+    const turn = await runTurn({ scenario: { steps: [] }, effort: timeoutPath === '/model' ? 'deep' : undefined });
+    assert.match(turn.error?.message ?? '', new RegExp('local OpenCode.*' + stage + '.*timed out', 'i'));
+    assert.doesNotMatch(JSON.stringify(turn.frames), /Transport:/);
+  });
+}
 
 test('requests from an existing nested child are routed without a session.created event', async () => {
   const turn = await runTurn({
@@ -432,7 +600,7 @@ test('an external V2 interruption terminates the run instead of waiting for sess
   assert.equal(turn.frames.at(-1)?.exitCode, 1);
 });
 
-test('a new session runs on a private, authenticated server that stops with the turn', async () => {
+test('a new session runs on an authenticated server that stops after idling', async () => {
   const turn = await runTurn({
     scenario: { newSessionId: 'ses_new', steps: [{ type: 'reasoning', text: 'thinking it over' }, { type: 'text', text: 'assistant response' }] },
   });
@@ -879,6 +1047,30 @@ test('an error reported before the turn runs ends it with that error, once', asy
   assert.match(String(turn.error?.message), /Model not found/);
   assert.equal(turn.frames.filter((frame) => frame.kind === 'error').length, 1);
   assert.equal(turn.frames.at(-1)?.exitCode, 1);
+});
+
+test('shutdown drains active private servers and shared leases without waiting for idle', async () => {
+  const { shutdownOpenCodeServers, acquireSharedOpenCodeServer } = await import('../list/opencode/opencode-server.provider.js');
+  setEnv('FAKE_OPENCODE_LOG', path.join(tempRoot, 'stop-hosts.jsonl'));
+  setEnv('FAKE_OPENCODE_SCENARIO', JSON.stringify({ steps: [] }));
+  const signal = AbortSignal.timeout(10_000);
+  const [privateHost, shared] = await Promise.all([startOpenCodeServer(signal), acquireSharedOpenCodeServer(signal)]);
+  await shutdownOpenCodeServers();
+  await Promise.all([privateHost.server.closed, shared.server.closed]);
+  shared.server.close();
+  shared.server.close();
+});
+
+test('a crashed shared host is evicted before the next turn', async () => {
+  const logPath = path.join(tempRoot, 'restart.jsonl');
+  const scenario = { steps: [], sessions: { ses_crash: {}, ses_ok: {} }, sessionSteps: { ses_crash: [{ type: 'crash' }] } };
+  const first = await runTurn({ logPath, scenario, resumeSessionId: 'ses_crash' });
+  assert.ok(first.error);
+  const next = await runTurn({ logPath, scenario, resumeSessionId: 'ses_ok' });
+  assert.equal(next.error, null);
+  const starts = (await readFile(logPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line)).filter(r => r.started);
+  assert.equal(starts.length, 2);
+  assert.notEqual(starts[0].pid, starts[1].pid);
 });
 
 test('a server that dies mid-turn fails the turn', async () => {

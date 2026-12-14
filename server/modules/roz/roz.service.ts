@@ -602,6 +602,21 @@ function checkRevision(owner: number, id: string, revision: unknown) {
   return item;
 }
 
+// An ordinary chat probes for an owner-visible task. A negative result is
+// normal; callers requesting the task resource still get a 404.
+function taskSession(owner: number, session: string): RozTaskSessionContext;
+function taskSession(owner: number, session: string, optional: boolean): RozTaskSessionContext | null;
+function taskSession(owner: number, session: string, optional = false): RozTaskSessionContext | null {
+  const run = rozDb.findTaskSessionRun(owner, session);
+  if (!run) return optional ? null : invalid('taskMissing', 404);
+  const item = rozDb.getTaskForDisplay(owner, run.taskId) ?? invalid('taskMissing', 404);
+  const conversationEvent = rozDb.getLatestTaskConversationEventId(owner, item.id, item.questionId) ?? null;
+  return {
+    ...run, taskTitle: item.title, status: item.status, displayStatus: item.displayStatus ?? item.status,
+    revision: item.revision, conversationEvent, questionEvent: item.questionEvent ?? null,
+  };
+}
+
 /** Used by authenticated HTTP routes, MCP handlers and the dispatcher. Mutations run atomically with post-commit side effects. */
 export const rozService = {
   settings,
@@ -609,15 +624,7 @@ export const rozService = {
   ensureRozSession,
   list,
   detail,
-  taskSession(owner: number, session: string): RozTaskSessionContext {
-    const run = rozDb.findTaskSessionRun(owner, session) ?? invalid('taskMissing', 404);
-    const item = rozDb.getTaskForDisplay(owner, run.taskId) ?? invalid('taskMissing', 404);
-    const conversationEvent = rozDb.getLatestTaskConversationEventId(owner, item.id, item.questionId) ?? null;
-    return {
-      ...run, taskTitle: item.title, status: item.status, displayStatus: item.displayStatus ?? item.status,
-      revision: item.revision, conversationEvent, questionEvent: item.questionEvent ?? null,
-    };
-  },
+  taskSession,
   task,
   replaceRozSession(run: RozExecution & { owner: number; task: string; rozSessionId: string }) {
     return runCommittedTransaction(() => {

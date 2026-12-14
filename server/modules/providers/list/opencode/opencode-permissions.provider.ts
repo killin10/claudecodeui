@@ -54,7 +54,8 @@ type RememberedApproval = {
   pattern: string;
 };
 
-const pendingPrompts = new Map<string, PendingOpenCodePrompt>();
+// Request IDs belong to native hosts. Never let another turn replace or settle our request.
+const pendingPrompts = new Set<PendingOpenCodePrompt>();
 // V2 persists approvals with explicit save resources in its project store.
 // This per-chat cache also covers requests without save resources; those
 // fallback approvals last only until CloudCLI restarts or evicts the chat.
@@ -217,7 +218,7 @@ export function readQuestionAnswers(
 
 /** Owns one turn's interactive requests; runtime owns routing and lifecycle, Settings revokes saved grants. */
 export class OpenCodePermissionGateway {
-  private readonly ids = new Set<string>();
+  private readonly pending = new Map<string, PendingOpenCodePrompt>();
   private readonly promptSessions = new Map<string, string>();
   private readonly forms = new Map<string, FormInfo>();
   private readonly formDirectories = new Map<string, string>();
@@ -248,12 +249,16 @@ export class OpenCodePermissionGateway {
     this.handleQuestionAsked(form);
   }
 
+  settlePermission(id: string, sessionId: string): void {
+    if (this.promptSessions.get(id) === sessionId) this.pending.get(id)?.settle();
+  }
+
   settleForm(id: string, sessionId: string): void {
-    if (this.forms.get(id)?.sessionID === sessionId) pendingPrompts.get(id)?.settle();
+    if (this.forms.get(id)?.sessionID === sessionId) this.pending.get(id)?.settle();
   }
 
   close(): void {
-    for (const id of this.ids) pendingPrompts.get(id)?.settle('cancelled');
+    for (const prompt of this.pending.values()) prompt.settle('cancelled');
   }
   private replyToPermission = async (requestId: string, reply: OpenCodePermissionReply) => {
     try {
@@ -292,7 +297,7 @@ export class OpenCodePermissionGateway {
       }
       // Validation and transport errors leave the native form open. Keep its
       // identity and answers so the same prompt can be corrected/retried.
-      const pending = pendingPrompts.get(requestId);
+      const pending = this.pending.get(requestId);
       if (pending) {
         pending.context = { ...pending.context, validationError: readOpenCodeErrorMessage(error) };
         this.context.send(createNormalizedMessage({
@@ -314,6 +319,7 @@ export class OpenCodePermissionGateway {
     onAnswer(decision: ProviderPermissionDecision): void | Promise<boolean>;
     onTimeout(): void;
   }) => {
+    if (this.pending.has(prompt.requestId)) return;
     let replying = false;
     const pending: PendingOpenCodePrompt = {
       requestId: prompt.requestId,
@@ -326,7 +332,7 @@ export class OpenCodePermissionGateway {
       receivedAt: new Date(),
       timer: undefined,
       answer: async (decision) => {
-        if (pendingPrompts.get(prompt.requestId) !== pending || replying) {
+        if (!pendingPrompts.has(pending) || replying) {
           return;
         }
         replying = true;
@@ -337,12 +343,9 @@ export class OpenCodePermissionGateway {
         }
       },
       settle: (reason) => {
-        if (pendingPrompts.get(prompt.requestId) !== pending) {
-          return;
-        }
+        if (!pendingPrompts.delete(pending)) return;
         clearTimeout(pending.timer);
-        pendingPrompts.delete(prompt.requestId);
-        this.ids.delete(prompt.requestId);
+        this.pending.delete(prompt.requestId);
         this.context.send(createNormalizedMessage({
           kind: reason ? 'permission_cancelled' : 'permission_resolved',
           requestId: prompt.requestId,
@@ -353,8 +356,8 @@ export class OpenCodePermissionGateway {
       },
     };
 
-    pendingPrompts.set(prompt.requestId, pending);
-    this.ids.add(prompt.requestId);
+    pendingPrompts.add(pending);
+    this.pending.set(prompt.requestId, pending);
     if (prompt.timeoutMs > 0) {
       pending.timer = setTimeout(() => {
         pending.settle('timeout');
@@ -374,7 +377,7 @@ export class OpenCodePermissionGateway {
   };
 
   handlePermissionAsked = (request: OpenCodePermissionRequest) => {
-    // A stopping or finished turn asks nobody; its server is about to go.
+    // The host can outlive a stopping turn; never reply on its behalf.
     if (this.host.aborted || this.context.stopped()) {
       return;
     }
@@ -465,9 +468,10 @@ export class OpenCodePermissionGateway {
 
 /** Runtime permission responses reach the gateway for the owning turn. */
 export function resolveOpenCodePrompt(requestId: string, decision: ProviderPermissionDecision): void {
-  const pending = pendingPrompts.get(requestId);
-  if (!pending) return;
-  if (decision.sessionId && pending.sessionId && decision.sessionId !== pending.sessionId) return;
+  const matches = Array.from(pendingPrompts).filter(prompt => prompt.requestId === requestId
+    && (!decision.sessionId || decision.sessionId === prompt.sessionId));
+  if (matches.length !== 1) return;
+  const [pending] = matches;
   if (decision.userId != null && pending.ownerUserId != null && String(decision.userId) !== String(pending.ownerUserId)) return;
   pending.answer(decision);
 }
@@ -487,11 +491,6 @@ export function getPendingOpenCodePrompts(sessionId: string) {
       sessionId,
       receivedAt: prompt.receivedAt,
     }));
-}
-
-/** Runtime routes native replies to the pending UI request. */
-export function settleOpenCodePermission(requestId: string): void {
-  pendingPrompts.get(requestId)?.settle();
 }
 
 /** Runtime abort withdraws all requests for the stopped conversation. */

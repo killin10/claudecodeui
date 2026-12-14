@@ -6,6 +6,7 @@ import path from 'node:path';
 import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser';
 import type { PermissionRule } from '@opencode/client';
 
+import { openCodeModels } from '@/modules/providers/list/opencode/opencode-models.provider.js';
 import { readOpenCodeSessionAgent } from '@/modules/providers/list/opencode/opencode-agent.provider.js';
 import { acquireSharedOpenCodeServer, type startOpenCodeServer } from '@/modules/providers/list/opencode/opencode-server.provider.js';
 import { clearOpenCodeRememberedApprovals } from '@/modules/providers/list/opencode/opencode-permissions.provider.js';
@@ -129,6 +130,7 @@ async function saveRules(input: unknown) {
       throw new AppError('OpenCode config changed. Reload before saving again.', { code: 'OPENCODE_CONFIG_CONFLICT', statusCode: 409 });
     }
     await rename(temporary, file.path);
+    openCodeModels.invalidateCatalogs();
   } finally {
     await rm(temporary, { force: true });
   }

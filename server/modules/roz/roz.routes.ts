@@ -47,7 +47,9 @@ export function rozRouter() {
     )));
   router.get('/presence', (req, res) => res.json(mainPresence(owner(req))));
   router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0))));
-  router.get('/sessions/:session/task', (req, res) => res.json(rozService.taskSession(owner(req), req.params.session)));
+  router.get('/sessions/:session/task', (req, res) => res.json(
+    rozService.taskSession(owner(req), req.params.session, req.query.optional === '1'),
+  ));
   router.get('/sessions/:session/archive', (req, res) => res.json(
     archivedMainTurns(owner(req), req.params.session, positive(req.query.before, Number.MAX_SAFE_INTEGER), 50),
   ));

@@ -14,6 +14,8 @@ import {
   stripTrailingCommas,
 } from '@/shared/utils.js';
 
+import { openCodeModels } from './opencode-models.provider.js';
+
 type OpenCodeConfigPath = {
   filePath: string;
   exists: boolean;
@@ -125,6 +127,7 @@ async function applyServerChanges(filePath: string, entries: Map<string, unknown
   }
   config.mcp = { ...('servers' in mcp || 'timeout' in mcp ? mcp : {}), servers: values };
   await writeOpenCodeConfig(filePath, config);
+  openCodeModels.invalidateCatalogs();
 }
 
 const resolveOpenCodeConfigPath = async (scope: McpScope, workspacePath: string): Promise<OpenCodeConfigPath> => {

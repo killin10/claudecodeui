@@ -268,12 +268,13 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   const setVisibleBuiltinModels = async (provider: LLMProvider, ids: string[], workspacePath?: string) => {
     const predefined = await resolveProvider(provider).models.getSupportedModels(workspacePath);
     settings.set(visibleKey(provider), JSON.stringify([...new Set(ids.map(id => id.trim()).filter(Boolean))]));
+    resolveProvider(provider).models.invalidateCatalogs?.();
     return readMergedCatalog(provider, predefined);
   };
 
   /**
    * Has the adapter list its models again where it lists them from outside
-   * the source tree (Claude and Codex on Amazon Bedrock), and returns the
+   * the source tree (Bedrock and OpenCode), and returns the
    * merged catalog. For every other adapter this reads the catalog as usual.
    */
   const refreshProviderModels = async (
@@ -299,6 +300,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   ): Promise<ProviderModelsDefinition> => {
     const predefined = await resolveProvider(provider).models.getSupportedModels(workspacePath);
     settings.set(customModelsOnlyConfigKey(provider), enabled ? 'true' : 'false');
+    resolveProvider(provider).models.invalidateCatalogs?.();
     return readMergedCatalog(provider, predefined);
   };
 
@@ -369,6 +371,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
 
     try {
       const created = catalog.createCustomProviderModel(provider, normalized);
+      resolveProvider(provider).models.invalidateCatalogs?.();
       return {
         model: toCustomProviderModelOption(created),
         models: readMergedCatalog(provider, predefined),
@@ -405,6 +408,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
         });
       }
 
+      resolveProvider(provider).models.invalidateCatalogs?.();
       return {
         model: toCustomProviderModelOption(updated),
         models: readMergedCatalog(provider, predefined),
@@ -455,6 +459,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
       });
     }
 
+    resolveProvider(provider).models.invalidateCatalogs?.();
     return {
       model: toCustomProviderModelOption(removed),
       models: readMergedCatalog(provider, predefined),

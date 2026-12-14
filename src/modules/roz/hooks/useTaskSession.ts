@@ -20,7 +20,7 @@ export function useTaskSession(sessionId?: string | null) {
       request = controller;
       try {
         const response = await api.roz.taskSession(id, { signal: controller.signal });
-        const context = response.status === 404 ? null : await readApiJson<RozTaskSessionContext>(response);
+        const context = response.status === 404 ? null : await readApiJson<RozTaskSessionContext | null>(response);
         if (!controller.signal.aborted) setResult({ id, context });
       } catch (cause) {
         if (!controller.signal.aborted) setResult({ id, error: (cause as Error).message });

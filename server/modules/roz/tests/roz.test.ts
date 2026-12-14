@@ -155,6 +155,27 @@ test('replay returns one task and only the owner can read or revise it', () => {
     2,
   );
 });
+test('ordinary session probes return JSON null without changing strict task lookup', async () => {
+  const { default: express } = await import('express');
+  const { rozRouter } = await import('../roz.routes.js');
+  const app = express();
+  app.use((req, _res, next) => { Object.assign(req, { user: { id: 1 } }); next(); });
+  app.use(rozRouter());
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = `http://127.0.0.1:${address.port}/sessions/ordinary/task`;
+    const probe = await fetch(url + '?optional=1');
+    assert.equal(probe.status, 200);
+    assert.equal(await probe.json(), null);
+    assert.equal((await fetch(url)).status, 404);
+  } finally {
+    server.close();
+  }
+});
+
 test('execution links use the last run with a session and isolate owner and event associations', async () => {
   const { taskEvents } = await import('../roz-events.js');
   const { rozDb } = await import('@/modules/database/index.js');
@@ -178,6 +199,8 @@ test('execution links use the last run with a session and isolate owner and even
   rozDb.setRunSession(next.id, session);
   assert.equal(rozService.taskSession(1, session).runId, next.id);
   assert.equal(rozService.taskSession(1, session).runNumber, 2);
+  assert.equal(rozService.taskSession(1, session, true)?.runId, next.id);
+  assert.equal(rozService.taskSession(2, session, true), null);
   assert.throws(() => rozService.taskSession(2, session), /not found/);
   assert.throws(() => rozService.taskSession(1, 'ordinary'), /not found/);
 });

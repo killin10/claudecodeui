@@ -13,6 +13,7 @@ import {
   buildDefaultProviderCurrentActiveModel,
   readObjectRecord,
   readOptionalString,
+  withOpenCodeStage,
 } from '@/shared/utils.js';
 
 import { readOpenCodeCatalogWithWindows } from './opencode-catalog.provider.js';
@@ -28,15 +29,16 @@ type NativeCatalog = {
 
 async function readNativeCatalog(directory: string): Promise<NativeCatalog> {
   const signal = AbortSignal.timeout(60_000);
-  const { client, server } = await acquireSharedOpenCodeServer(signal);
+  const { client, server } = await withOpenCodeStage('startup', () => acquireSharedOpenCodeServer(signal));
   try {
-    const location = { directory };
-    const catalog = await readOpenCodeCatalogWithWindows(client, directory, signal);
-    const selected = await client.model.default({ location }, { signal });
-    return {
-      ...catalog,
-      defaultId: selected.data ? `${selected.data.providerID}/${selected.data.id}` : undefined,
-    };
+    return await withOpenCodeStage('model catalog', async () => {
+      const catalog = await readOpenCodeCatalogWithWindows(client, directory, signal);
+      const selected = await client.model.default({ location: { directory } }, { signal });
+      return {
+        ...catalog,
+        defaultId: selected.data ? `${selected.data.providerID}/${selected.data.id}` : undefined,
+      };
+    });
   } finally {
     server.close();
   }
@@ -113,28 +115,55 @@ export class OpenCodeProviderModels implements IProviderModels {
     private readonly now: () => number = Date.now,
   ) {}
 
+  private cached(directory: string) {
+    const catalog = this.catalogs.get(path.resolve(directory));
+    return catalog && catalog.expiresAt > this.now() ? catalog : undefined;
+  }
+
+  /** The turn runtime may trust a positive variant match, never a cached absence. */
+  getCachedModels(directory: string) {
+    const value = this.cached(directory)?.value;
+    return value && structuredClone(value);
+  }
+
+  /** Live usage records a snapshot, independent of later catalog invalidation. */
+  getCachedContextWindows(directory: string) {
+    const windows = this.cached(directory)?.windows;
+    return windows && Object.keys(windows).length ? { ...windows } : undefined;
+  }
+
+  invalidateCatalogs(): void {
+    this.catalogs.clear();
+    this.pending.clear();
+  }
+
+  refreshSupportedModels(workspacePath?: string) {
+    this.invalidateCatalogs();
+    return this.getSupportedModels(workspacePath);
+  }
+
   /** History pages can reuse a resolved window without starting or waiting for a model server. */
   getCachedContextWindow(directory: string, model: string): number | undefined {
-    const catalog = this.catalogs.get(path.resolve(directory));
-    if (!catalog || catalog.expiresAt <= this.now()) return undefined;
-    return catalog.windows[model];
+    return this.cached(directory)?.windows[model];
   }
 
   async getSupportedModels(workspacePath?: string): Promise<ProviderModelsDefinition> {
     const directory = path.resolve(workspacePath || os.homedir());
-    const cached = this.catalogs.get(directory);
-    if (cached && cached.expiresAt > this.now()) return cached.value;
+    const cached = this.cached(directory);
+    if (cached) return cached.value;
     const existing = this.pending.get(directory);
     if (existing) return existing;
     const request = this.readModels(directory).then((native) => {
       const value = projectNativeCatalog(native);
       // A still-empty native response cannot distinguish slow startup from a genuinely empty project.
-      if (native.models.length === 0 || native.windows === null) return value;
+      if (native.models.length === 0 || native.windows === null || this.pending.get(directory) !== request) return value;
       this.catalogs.delete(directory);
-      this.catalogs.set(directory, { value, windows: native.windows ?? {}, expiresAt: this.now() + 60_000 });
+      this.catalogs.set(directory, { value, windows: native.windows ?? {}, expiresAt: this.now() + 5 * 60_000 });
       if (this.catalogs.size > 64) this.catalogs.delete(this.catalogs.keys().next().value!);
       return value;
-    }).finally(() => this.pending.delete(directory));
+    }).finally(() => {
+      if (this.pending.get(directory) === request) this.pending.delete(directory);
+    });
     this.pending.set(directory, request);
     return request;
   }
@@ -186,5 +215,5 @@ export class OpenCodeProviderModels implements IProviderModels {
   }
 }
 
-/** Shared project-scoped native catalog for the picker and historical usage. */
+/** Shared project-scoped native catalog for the picker, settings, turn validation and usage. */
 export const openCodeModels = new OpenCodeProviderModels();

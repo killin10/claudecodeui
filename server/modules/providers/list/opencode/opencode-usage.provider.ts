@@ -70,10 +70,15 @@ export async function recordOpenCodeContextWindows(
   directory: string,
   signal: AbortSignal,
   appSessionId?: string | null,
+  useProjectCache = true,
 ): Promise<void> {
-  const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) };
-  const { windows } = await readOpenCodeCatalogWithWindows(client, directory, options.signal);
-  if (!windows || Object.keys(windows).length === 0) return;
+  let windows = useProjectCache ? openCodeModels.getCachedContextWindows(directory) : undefined;
+  if (!windows) {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+    const catalog = await readOpenCodeCatalogWithWindows(client, directory, deadline);
+    if (deadline.aborted || !catalog.windows || !Object.keys(catalog.windows).length) return;
+    windows = catalog.windows;
+  }
   sessionExtensionsDb.setContextWindowMeta(sessionID, windows, {
     provider: 'opencode',
     appSessionId,

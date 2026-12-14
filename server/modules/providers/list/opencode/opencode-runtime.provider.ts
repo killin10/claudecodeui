@@ -2,12 +2,11 @@ import { readdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { resolveActiveRozContext } from '@/modules/providers/services/roz-mcp-bridge.service.js';
-import { rozHostConfig, prepareRozHost } from './roz-host.provider.js';
 import type {
   OpenCodeClient as OpencodeClient,
 } from '@opencode/client';
 
+import { resolveActiveRozContext } from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import { parseOpenCodeModel } from '@/modules/providers/list/opencode/opencode-config.js';
 import {
   normalizeAttachmentDescriptors,
@@ -22,6 +21,7 @@ import {
   createCompleteMessage,
   createNormalizedMessage,
   readOpenCodeErrorMessage,
+  withOpenCodeStage,
 } from '@/shared/utils.js';
 import type {
   AnyRecord,
@@ -29,6 +29,7 @@ import type {
   ProviderRuntimeWriter,
 } from '@/shared/types.js';
 
+import { rozHostConfig, prepareRozHost } from './roz-host.provider.js';
 import { askOpenCodeSideQuestion } from './opencode-side-question.provider.js';
 import { readOpenCodeModelCatalog } from './opencode-catalog.provider.js';
 import { prepareOpenCodeSession } from './opencode-agent.provider.js';
@@ -36,7 +37,9 @@ import { sendOpenCodeInput } from './opencode-inputs.provider.js';
 import { readOpenCodeCompletion } from './opencode-completion.provider.js';
 import { withOpenCodeDb } from './opencode-db.provider.js';
 import { OpenCodeBackgroundWork } from './opencode-background.provider.js';
-import { startOpenCodeServer } from './opencode-server.provider.js';
+import { openCodeModels } from './opencode-models.provider.js';
+import { reapDarwinOpenCodeServers } from './opencode-process.provider.js';
+import { acquireSharedOpenCodeServer, startOpenCodeServer } from './opencode-server.provider.js';
 import { readOpenCodeUsage, recordOpenCodeContextWindows } from './opencode-usage.provider.js';
 import { OpenCodeSteering } from './opencode-steering.provider.js';
 import { OpenCodeTurnEvents } from './opencode-turn-events.provider.js';
@@ -89,7 +92,7 @@ type OpenCodeTurn = {
   client: OpencodeClient | null;
   providerSessionId: string | null;
   aborted: boolean;
-  /** Settles once a requested stop has finished (session aborted, server stopped). */
+  /** Settles once a requested stop has finished (session interrupted, host released). */
   abortFinished: Promise<void> | null;
   /** Wakes a turn that is waiting for OpenCode to finish. */
   finish(): void;
@@ -157,12 +160,14 @@ const isProcessAlive = (pid: number): boolean => {
  * touched. The owner pid only means something inside the PID namespace that
  * issued it: a CloudCLI on the host also sees a container's processes in
  * /proc, and their owner pid would look dead from out here, so processes of
- * another (or an unreadable) namespace are skipped. Linux only: the
+ * another (or an unreadable) namespace are skipped. On macOS use local host
+ * records and Darwin process metadata instead. On Linux the
  * environment is read from /proc, which tests point at a fake tree.
  *
  * Used by the server entrypoint once at startup, through the providers module.
  */
 export async function reapOrphanedOpenCodeServers(procRoot = '/proc'): Promise<number> {
+  if (process.platform === 'darwin') return reapDarwinOpenCodeServers(isProcessAlive);
   if (process.platform !== 'linux') {
     return 0;
   }
@@ -254,6 +259,7 @@ class OpenCodeRun {
   private rootIdle = false;
   private foregroundStarted = false;
   private isRoz = false;
+  private shared = false;
   private completeSent = false;
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined;
   private reconciliationTimer: ReturnType<typeof setInterval> | undefined;
@@ -300,6 +306,9 @@ class OpenCodeRun {
     });
     this.events = new OpenCodeTurnEvents(this.turn, {
       directory: this.directory, gateway: this.gateway, sessionId: this.sessionId,
+      // Global MCP elicitation has no session ID. Never guess between concurrent chats.
+      ownsGlobalForm: () => !Array.from(liveTurns).some(other => other !== this.turn
+        && other.server?.url === this.turn.server?.url && path.resolve(other.directory) === path.resolve(this.directory)),
       normalize: (raw, sessionId) => context.normalizeMessage(raw, sessionId).map(row => ({
         ...row, steerMessageId: this.steering.messageId(row.id),
       })),
@@ -426,6 +435,11 @@ class OpenCodeRun {
     const reference = parseOpenCodeModel(model);
     if (!reference || !this.options.effort) return reference;
     if (this.options.effort === 'default') return { ...reference, variant: 'default' };
+    const cached = this.shared && openCodeModels.getCachedModels(this.directory);
+    if (cached && cached.OPTIONS.some(option => option.value === `${reference.providerID}/${reference.id}`
+      && option.effort?.values.some(entry => entry.value === this.options.effort))) {
+      return { ...reference, variant: this.options.effort };
+    }
     const signal = AbortSignal.any([this.turn.abortController.signal, AbortSignal.timeout(60_000)]);
     const models = await readOpenCodeModelCatalog(client, this.directory, signal);
     if (!models.length) throw new Error('OpenCode model catalog is empty after startup. Please retry.');
@@ -439,18 +453,20 @@ class OpenCodeRun {
     return { ...reference, variant };
   }
 
-  private async startHost(): Promise<OpencodeClient> {
+  private async startHost(roz: ReturnType<typeof resolveActiveRozContext>): Promise<OpencodeClient> {
     this.turn.abortController.signal.throwIfAborted();
-    const roz = resolveActiveRozContext(this.directory, this.appSessionId);
     this.isRoz = Boolean(roz);
     const config = roz ? rozHostConfig(roz) : undefined;
-    let started: Awaited<ReturnType<typeof startOpenCodeServer>>;
-    try {
-      started = await startOpenCodeServer(this.turn.abortController.signal, undefined, config);
-    } catch (error) {
+    const { cwd, projectPath } = this.options;
+    // Many callers supply only cwd as the project directory. V2 passes that via location.
+    const customCwd = cwd && projectPath && path.resolve(cwd) !== path.resolve(projectPath) ? cwd : undefined;
+    this.shared = !roz && !config && !customCwd;
+    const signal = this.turn.abortController.signal;
+    const start = () => this.shared ? acquireSharedOpenCodeServer(signal) : startOpenCodeServer(signal, customCwd, config);
+    const started = await start().catch(error => {
       if (this.turn.aborted || !isRetryableStartFailure(error)) throw error;
-      started = await startOpenCodeServer(this.turn.abortController.signal, undefined, config);
-    }
+      return start();
+    });
     this.turn.server = started.server;
     this.turn.client = started.client;
     this.turn.abortController.signal.throwIfAborted();
@@ -462,7 +478,7 @@ class OpenCodeRun {
     const ready = new Promise<void>((resolve) => { connected = resolve; });
     this.eventLoop = this.consumeEvents(client, connected);
     await Promise.race([
-      withTimeout(ready, EVENT_STREAM_CONNECT_TIMEOUT_MS, 'The OpenCode event stream did not connect.'),
+      withTimeout(ready, EVENT_STREAM_CONNECT_TIMEOUT_MS, 'The OpenCode event stream connection timed out.'),
       this.finished.then(() => { throw new Error(this.error ?? 'The OpenCode event stream ended before it connected.'); }),
     ]);
   }
@@ -470,19 +486,21 @@ class OpenCodeRun {
   private async consumeEvents(client: OpencodeClient, connected: () => void): Promise<void> {
     let streamError: unknown;
     try {
-      for await (const event of client.event.subscribe({ signal: this.turn.abortController.signal })) {
-        if (event.type === 'server.connected') {
-          connected();
-          void this.reconcileBackground();
-          continue;
-        }
-        try {
-          await this.events.handleEvent(event);
-        } catch (error) {
-          console.error('[OpenCode] Failed to handle an event:', event.type, error);
-          if (!this.turn.aborted) this.fail(`Cannot handle OpenCode event ${event.type}: ${readOpenCodeErrorMessage(error)}`);
-        }
-      }
+      await withOpenCodeStage('event stream', async () => {
+        for await (const event of client.event.subscribe({ signal: this.turn.abortController.signal })) {
+          if (event.type === 'server.connected') {
+            connected();
+            void this.reconcileBackground();
+            continue;
+          }
+          try {
+            await this.events.handleEvent(event);
+          } catch (error) {
+            console.error('[OpenCode] Failed to handle an event:', event.type, error);
+            if (!this.turn.aborted) this.fail(`Cannot handle OpenCode event ${event.type}: ${readOpenCodeErrorMessage(error)}`);
+          }
+          }
+      });
     } catch (error) {
       streamError = error;
     }
@@ -497,43 +515,43 @@ class OpenCodeRun {
       .map((file) => ({ uri: pathToFileURL(path.resolve(this.directory, file.path)).href, ...(file.name ? { name: file.name } : {}) }));
     const text = typeof this.command === 'string' ? this.command.trim() : '';
     if (!text && files.length === 0) throw new Error('OpenCode needs a message to run.');
-    const client = await this.startHost();
-    await this.connectEvents(client);
-    const model = await this.selectModel(client);
-    const signal = this.turn.abortController.signal;
     const roz = resolveActiveRozContext(this.directory, this.appSessionId);
-    const nativeSession = await prepareOpenCodeSession(client, {
+    const client = await withOpenCodeStage('startup', () => this.startHost(roz));
+    await withOpenCodeStage('event stream', () => this.connectEvents(client));
+    const model = await withOpenCodeStage('model catalog', () => this.selectModel(client));
+    const signal = this.turn.abortController.signal;
+    const nativeSession = await withOpenCodeStage('session preparation', () => prepareOpenCodeSession(client, {
       sessionID: this.turn.providerSessionId, appSessionId: this.appSessionId, directory: this.directory,
       permissionMode: this.options.permissionMode, permissionModeExplicit: this.options.permissionModeExplicit === true, model,
-    }, signal);
+    }, signal));
     this.projectId = nativeSession.projectID;
     const rozContextInjected = roz
-      ? await prepareRozHost(client, this.directory, nativeSession.id, roz, signal, this.appSessionId)
+      ? await withOpenCodeStage('session preparation', () => prepareRozHost(client, this.directory, nativeSession.id, roz, signal, this.appSessionId))
       : false;
     if (!this.turn.providerSessionId) this.registerSession(nativeSession.id);
     signal.throwIfAborted();
-    await recordOpenCodeContextWindows(client, this.turn.providerSessionId!, this.directory, signal, this.appSessionId)
-      .catch((error) => console.warn('[OpenCode] Could not record model context windows:', error));
-    if (roz) {
-      await client.session.prompt(
-        {
-          sessionID: this.turn.providerSessionId!,
-          text: rozContextInjected ? text : (roz.context ?? text),
-          ...(files.length ? { files } : {}),
-        },
-        { signal },
-      );
-      return;
-    }
-    await sendOpenCodeInput(client, this.directory, {
-      sessionID: this.turn.providerSessionId!, text, ...(files.length ? { files } : {}),
-    }, signal);
+    if (this.turn.aborted) return;
+    // Cached windows are persisted synchronously. Cold discovery is bounded by the turn signal.
+    void recordOpenCodeContextWindows(client, nativeSession.id, this.directory, signal, this.appSessionId, this.shared)
+      .catch(error => {
+        if (!signal.aborted) console.warn('[OpenCode] Could not record model context windows:', error);
+      });
+    const input = {
+      sessionID: nativeSession.id,
+      text: roz && !rozContextInjected ? (roz.context ?? text) : text,
+      ...(files.length ? { files } : {}),
+    };
+    await withOpenCodeStage('prompt', () => roz
+      ? client.session.prompt(input, { signal }).then(() => undefined)
+      : sendOpenCodeInput(client, this.directory, input, signal));
   }
 
   private async cleanup(): Promise<void> {
     this.ended = true;
     this.steering.close();
-    if (!this.turn.aborted && this.error && this.turn.work.tasks.size > 0) await interruptTurnWork(this.turn);
+    if (!this.turn.aborted && this.error && (this.foregroundStarted || this.turn.work.tasks.size > 0)) {
+      await interruptTurnWork(this.turn);
+    }
     clearTimeout(this.backgroundTimer);
     clearInterval(this.reconciliationTimer);
     this.gateway.close();
@@ -572,7 +590,7 @@ async function runOpenCodeTurn(command: string, options: AnyRecord = {}, writer:
 
 /**
  * Stops the turn running for a session: withdraws its open prompts, aborts the
- * OpenCode session so a running tool command ends too, then stops the server.
+ * OpenCode session so a running tool command ends too, then releases the host lease.
  * The caller sends the terminal `complete` (aborted: true) once this returns.
  */
 async function interruptTurnWork(turn: OpenCodeTurn): Promise<void> {
@@ -582,10 +600,11 @@ async function interruptTurnWork(turn: OpenCodeTurn): Promise<void> {
     try {
       const signal = AbortSignal.timeout(SESSION_ABORT_TIMEOUT_MS);
       if (!await turn.work.stop(turn.client!, sessionID, turn.directory, signal)) {
+        // V2 calls the native session abort operation interrupt; never dispose the host here.
         await turn.client!.session.interrupt({ sessionID }, { signal });
       }
     } catch (error) {
-      console.warn(`[OpenCode] Failed to interrupt ${sessionID}; stopping its server:`, error);
+      console.warn(`[OpenCode] Failed to interrupt ${sessionID}; releasing its host lease:`, error);
     }
   }));
 }

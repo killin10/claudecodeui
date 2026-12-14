@@ -1716,6 +1716,28 @@ export function readOpenCodeErrorMessage(error: unknown): string {
   return String(error);
 }
 
+/**
+ * OpenCode runtime and picker: identify local RPC failures by stage without
+ * replacing native validation messages or reporting credentials from transport errors.
+ * Callers handle deliberate user cancellation separately from service failures.
+ */
+export async function withOpenCodeStage<T>(
+  stage: 'startup' | 'model catalog' | 'session preparation' | 'prompt' | 'event stream',
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    const message = readOpenCodeErrorMessage(error);
+    const timeout = /^(?:Transport: )?(?:TimeoutError|timeout)\b|due to timeout|timed out|did not become ready within|ETIMEDOUT/i.test(message)
+      || (error instanceof Error && error.name === 'TimeoutError');
+    if (!timeout && !/Transport:|fetch failed|ECONNRESET|ECONNREFUSED|socket hang up|connection closed/i.test(message)
+      && !(error instanceof Error && error.name === 'AbortError')) throw error;
+    const detail = timeout ? 'timed out' : 'was interrupted';
+    throw new Error(`Local OpenCode ${stage} ${detail}. Check the local OpenCode service and retry.`, { cause: error });
+  }
+}
+
 /** Whether an SDK call failed because OpenCode no longer knows the request (already settled). */
 export function isOpenCodeNotFoundError(error: unknown): boolean {
   const cause = readObjectRecord(error instanceof Error ? error.cause : undefined);

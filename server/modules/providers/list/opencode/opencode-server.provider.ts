@@ -4,8 +4,19 @@ import net from 'node:net';
 import spawn from 'cross-spawn';
 import { OpenCode } from '@opencode/client';
 
+import { recordDarwinHost } from './opencode-process.provider.js';
+
 const START_TIMEOUT_MS = 60_000;
-const SHARED_HOST_IDLE_MS = 2_000;
+const SHARED_HOST_IDLE_MS = 5 * 60_000;
+
+function sharedIdleMs() {
+  const value = Number(process.env.CLOUDCLI_OPENCODE_SHARED_IDLE_MS?.trim() || NaN);
+  if (Number.isSafeInteger(value) && value >= 0 && value <= 0x7fffffff) return value;
+  // The child and its pipes (unlike the idle timer) keep Node test workers alive.
+  return process.env.NODE_TEST_CONTEXT ? 200 : SHARED_HOST_IDLE_MS;
+}
+
+const children = new Set<{ close(): void; closed: Promise<void> }>();
 
 function reservePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -22,6 +33,7 @@ function reservePort(): Promise<number> {
 }
 
 function spawnTurnServer(port: number, signal: AbortSignal | undefined, cwd?: string, config?: string) {
+  const instance = process.platform === 'darwin' ? crypto.randomBytes(16).toString('hex') : undefined;
   const password = crypto.randomBytes(24).toString('base64url');
   const url = `http://127.0.0.1:${port}`;
   const child = spawn('opencode', ['serve', '--hostname=127.0.0.1', `--port=${port}`], {
@@ -32,9 +44,17 @@ function spawnTurnServer(port: number, signal: AbortSignal | undefined, cwd?: st
       ...(config ? { OPENCODE_CONFIG_CONTENT: config } : {}),
       OPENCODE_PASSWORD: password,
       OPENCODE_SERVER_PASSWORD: password,
+      ...(instance ? { CLOUDCLI_OPENCODE_INSTANCE: instance } : {}),
       CLOUDCLI_OPENCODE_OWNER_PID: String(process.pid),
     },
   });
+  if (instance && child.pid) {
+    try {
+      child.once('exit', recordDarwinHost(child.pid, port, instance));
+    } catch (error) {
+      console.warn('[OpenCode] Could not record managed host:', error);
+    }
+  }
   let failure: Error | undefined;
   let output = '';
   const capture = (chunk: Buffer) => { output = (output + chunk.toString()).slice(-4096); };
@@ -63,8 +83,14 @@ function spawnTurnServer(port: number, signal: AbortSignal | undefined, cwd?: st
     baseUrl: url,
     headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
   });
-  const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
-  return { server: { url, close, closed }, client, failure: () => failure, output: () => output };
+  const closed = new Promise<void>(resolve => {
+    child.once('exit', () => resolve());
+    child.once('close', () => resolve());
+  });
+  const server = { url, close, closed };
+  children.add(server);
+  void closed.then(() => children.delete(server));
+  return { server, client, failure: () => failure, output: () => output };
 }
 
 async function awaitReady(running: ReturnType<typeof spawnTurnServer>, signal: AbortSignal): Promise<void> {
@@ -127,7 +153,7 @@ let backgroundHostRetryAt = 0;
 function sharedHostKey(): string {
   return Object.entries(process.env)
     .filter(([key]) =>
-      key === 'PATH'
+      key === 'PATH' || key === 'HOME' || key === 'USERPROFILE'
       || key.startsWith('XDG_')
       || key.startsWith('OPENCODE_')
       // Allow test suites switching fake opencode scenarios in-process to isolate host pools.
@@ -169,12 +195,16 @@ function releaseBackgroundHost(forceDispose = false): void {
   }
 }
 
-process.once('exit', () => {
+/** Server shutdown awaits all children, including private hosts that have not finished starting. */
+export async function shutdownOpenCodeServers(): Promise<void> {
   releaseBackgroundHost();
-  for (const entry of sharedHosts.values()) {
-    disposeSharedHost(entry);
-  }
-});
+  for (const entry of sharedHosts.values()) disposeSharedHost(entry);
+  for (const child of children) child.close();
+  await Promise.all(Array.from(children, child => child.closed));
+}
+
+// Signals are sent synchronously, even when process.exit skips the graceful path.
+process.once('exit', () => { void shutdownOpenCodeServers(); });
 
 /**
  * Keeps native OpenCode automations dispatchable after the last foreground host exits
@@ -220,7 +250,7 @@ export function maintainOpenCodeBackgroundHost(needed: boolean, shutdown = false
 
 /**
  * Ref-counted, idle-reaped shared OpenCode V2 host for standard (default-env, no custom config)
- * RPC operations such as model catalog, skill discovery, forks, deletions, side questions,
+ * RPC operations such as ordinary chat turns, model catalog, skill discovery, forks, deletions, side questions,
  * and saved-permission management. Calling `server.close()` releases the caller's lease.
  */
 export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
@@ -276,7 +306,7 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
         disposeSharedHost(entry);
         return;
       }
-      entry.idleTimer = setTimeout(() => disposeSharedHost(entry), SHARED_HOST_IDLE_MS);
+      entry.idleTimer = setTimeout(() => disposeSharedHost(entry), sharedIdleMs());
       entry.idleTimer.unref();
     }
   };
@@ -297,6 +327,8 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
         signal.addEventListener('abort', onAbort, { once: true });
       }),
     ]);
+    signal.throwIfAborted();
+    if (entry.closed) throw new Error('The shared OpenCode server stopped during startup.');
     return {
       client: host.client,
       server: {

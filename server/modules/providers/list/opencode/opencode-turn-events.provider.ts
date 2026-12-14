@@ -8,7 +8,7 @@ import { isOpenCodeNotFoundError, readOpenCodeErrorMessage } from '@/shared/util
 import { withOpenCodeDb } from './opencode-db.provider.js';
 import { OpenCodeEventProjector } from './opencode-events.provider.js';
 import type { OpenCodeBackgroundWork } from './opencode-background.provider.js';
-import { settleOpenCodePermission, type OpenCodePermissionGateway } from './opencode-permissions.provider.js';
+import type { OpenCodePermissionGateway } from './opencode-permissions.provider.js';
 
 const CHILD_ROOT_REFRESH_COALESCE_MS = 100;
 
@@ -25,6 +25,7 @@ function findShellMessageId(sessionId: string, shellId: string): string {
 export class OpenCodeTurnEvents {
   private readonly shellMessageIds = new Map<string, string>();
   private readonly ownedSessions = new Set<string>();
+  private readonly foreignSessions = new Set<string>();
   private messageQueue = Promise.resolve();
   private sawBusy = false;
   private readonly rootToolMessages = new Set<string>();
@@ -62,6 +63,7 @@ export class OpenCodeTurnEvents {
   }, private readonly context: {
     directory: string;
     gateway: OpenCodePermissionGateway;
+    ownsGlobalForm(): boolean;
     sessionId(): string;
     normalize: ProviderRuntimeContext['normalizeMessage'];
     send: ProviderRuntimeWriter['send'];
@@ -91,10 +93,12 @@ export class OpenCodeTurnEvents {
   // A resumed child emits no session.created event. Verify its ancestry before
   // routing requests; never accept an unrelated session just because it shares a server.
   private ownsSession = async (sessionID: string): Promise<boolean> => {
+    if (!this.host.providerSessionId) return false;
+    if (this.ownedSessions.has(sessionID)) return true;
     const ancestors = new Set<string>();
     let current: string | undefined = sessionID;
     while (current && !this.ownedSessions.has(current)) {
-      if (ancestors.has(current)) return false;
+      if (ancestors.has(current) || this.foreignSessions.has(current)) return false;
       ancestors.add(current);
       try {
         const session = await this.host.client!.session.get({ sessionID: current }, {
@@ -102,11 +106,19 @@ export class OpenCodeTurnEvents {
         });
         current = session.parentID;
       } catch (error) {
-        if (isOpenCodeNotFoundError(error)) return false;
-        throw error;
+        // An unknown ID may be another chat's disappearing session. A failed
+        // lookup must neither authorize the event nor terminate this run.
+        if (!isOpenCodeNotFoundError(error) && !this.host.abortController.signal.aborted) {
+          console.warn('[OpenCode] Could not verify session ancestry:', sessionID, readOpenCodeErrorMessage(error));
+        }
+        return false;
       }
     }
-    if (!current) return false;
+    if (!current) {
+      // A shared stream broadcasts every delta. Resolve unrelated ancestry just once.
+      for (const ancestor of ancestors) this.foreignSessions.add(ancestor);
+      return false;
+    }
     for (const ancestor of ancestors) this.ownedSessions.add(ancestor);
     return true;
   };
@@ -264,7 +276,10 @@ export class OpenCodeTurnEvents {
         if (data.sessionID === this.host.providerSessionId) this.context.fail(`OpenCode execution interrupted: ${event.data.reason}`);
         return;
       case 'session.idle':
-        if (data.sessionID === this.host.providerSessionId && this.sawBusy) this.context.foregroundFinished();
+        if (this.sawBusy) {
+          await this.messageQueue;
+          this.context.foregroundFinished();
+        }
         return;
       case 'session.status':
         if (data.sessionID !== this.host.providerSessionId) return;
@@ -272,7 +287,10 @@ export class OpenCodeTurnEvents {
           this.sawBusy = true;
           this.context.foregroundBusy();
         }
-        if (event.data.status.type === 'idle' && this.sawBusy) this.context.foregroundFinished();
+        if (event.data.status.type === 'idle' && this.sawBusy) {
+          await this.messageQueue;
+          this.context.foregroundFinished();
+        }
         return;
       default:
         return;
@@ -289,7 +307,7 @@ export class OpenCodeTurnEvents {
       const form = event.data.form;
       const directory = event.location?.directory;
       const belongs = form.sessionID === 'global'
-        ? directory && path.resolve(directory) === path.resolve(this.context.directory) && form.metadata?.kind === 'mcp-elicitation'
+        ? this.context.ownsGlobalForm() && directory && path.resolve(directory) === path.resolve(this.context.directory) && form.metadata?.kind === 'mcp-elicitation'
         : await this.ownsSession(form.sessionID);
       if (belongs) {
         this.context.gateway.askQuestion(form, directory ?? this.context.directory);
@@ -301,18 +319,17 @@ export class OpenCodeTurnEvents {
       return;
     }
     const data = event.data as AnyRecord;
-    if (event.type === 'permission.asked' && await this.ownsSession(event.data.sessionID)) {
+    if (typeof data.sessionID !== 'string') return;
+    if (!this.ownedSessions.has(data.sessionID) && !await this.ownsSession(data.sessionID)) return;
+    if (this.context.finished() || this.host.aborted) return;
+    if (event.type === 'permission.asked') {
       this.context.gateway.handlePermissionAsked(event.data);
       return;
     }
-    if (!this.ownedSessions.has(data.sessionID) && typeof data.sessionID === 'string') {
-      if (!await this.ownsSession(data.sessionID)) return;
-    }
-    if (!this.ownedSessions.has(data.sessionID) || this.context.finished()) return;
     if (event.type === 'session.synthetic') {
       this.host.work.notificationDelivered(data.sessionID, data.metadata, event.created);
     }
-    if (event.type === 'permission.replied') settleOpenCodePermission(event.data.requestID);
+    if (event.type === 'permission.replied') this.context.gateway.settlePermission(event.data.requestID, event.data.sessionID);
     if (data.sessionID !== this.host.providerSessionId) {
       await this.handleChildEvent(event);
       return;

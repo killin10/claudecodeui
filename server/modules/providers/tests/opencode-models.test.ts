@@ -105,8 +105,34 @@ test('catalog cache coalesces concurrent reads and stays isolated by workspace',
   await adapter.getSupportedModels('/one');
   assert.equal(calls.length, 2);
   now = 60_000;
+  assert.equal(adapter.getCachedModels('/one')?.DEFAULT, 'custom/one');
+  now = 300_000;
+  assert.equal(adapter.getCachedModels('/one'), undefined);
   await adapter.getSupportedModels('/one');
   assert.equal(calls.length, 3);
+  await adapter.refreshSupportedModels('/one');
+  assert.equal(calls.length, 4);
+  adapter.invalidateCatalogs();
+  assert.equal(adapter.getCachedModels('/one'), undefined);
+});
+
+test('a late discovery cannot overwrite a manual refresh or mutate the read-only snapshot', async () => {
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  let first = true;
+  const adapter = new OpenCodeProviderModels(async () => {
+    if (!first) return { models: [nativeModel('new')] };
+    first = false;
+    await blocked;
+    return { models: [nativeModel('old')] };
+  });
+  const old = adapter.getSupportedModels('/one');
+  await adapter.refreshSupportedModels('/one');
+  release();
+  await old;
+  const snapshot = adapter.getCachedModels('/one')!;
+  snapshot.OPTIONS.length = 0;
+  assert.equal(adapter.getCachedModels('/one')?.OPTIONS[0].value, 'custom/new');
 });
 
 test('failed native discovery is visible and retried rather than replaced by static models', async () => {

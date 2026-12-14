@@ -15,6 +15,8 @@ export { sessionsService } from './services/sessions.service.js';
 
 // reapOrphanedOpenCodeServers: used by the server entrypoint at startup to stop
 // OpenCode turn servers a killed CloudCLI process left running.
+// Server shutdown drains private and pooled OpenCode children before process.exit.
+export { shutdownOpenCodeServers } from './list/opencode/opencode-server.provider.js';
 export { reapOrphanedOpenCodeServers } from './list/opencode/opencode-runtime.provider.js';
 
 // resolveCodexCommandLine: used by the websocket module's Shell tab to start

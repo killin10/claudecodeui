@@ -161,12 +161,12 @@ describe('roz UI', () => {
     wsListeners.clear();
   });
 
-  it('keeps a task read-only through slow navigation and failed lookups; only 404 unlocks normal chat', async () => {
+  it('keeps a task read-only through slow navigation and failed lookups; a confirmed absence unlocks normal chat', async () => {
     let resolve!: (response: Response) => void;
     rozApi.taskSession.mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }))
       .mockResolvedValueOnce(Response.json({ taskId: 'B' }))
       .mockResolvedValueOnce(Response.json({ error: 'offline' }, { status: 503 }))
-      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+      .mockResolvedValueOnce(Response.json(null));
     const { result, rerender } = renderHook(({ id }) => useTaskSession(id), { initialProps: { id: 'A' } });
     assert.equal(result.current.checking, true);
     rerender({ id: 'B' });
