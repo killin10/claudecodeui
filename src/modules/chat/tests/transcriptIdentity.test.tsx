@@ -19,7 +19,7 @@ const tool = (timestamp: number, toolName = 'Read'): ChatMessage => ({
 const group = [tool(3), tool(4)];
 const noop = () => undefined;
 
-function renderPane(messages: ChatMessage[], author?: string) {
+function renderPane(messages: ChatMessage[], author?: string, showThinking = false) {
   return render(
     <UiPreferencesProvider>
       <ChatHostExtensionContext.Provider value={{ assistantAuthorLabel: author }}>
@@ -28,7 +28,7 @@ function renderPane(messages: ChatMessage[], author?: string) {
           readOnly provider="opencode" selectedSession={{ id: 'test' }} currentSessionId="test"
           scrollContainerRef={createRef<HTMLDivElement>()} onWheel={noop} onTouchMove={noop}
           chatMessages={messages} visibleMessages={messages} sessionMessagesCount={messages.length}
-          visibleMessageCount={messages.length} totalMessages={messages.length} showThinking={false}
+          visibleMessageCount={messages.length} totalMessages={messages.length} showThinking={showThinking}
           isLoadingSessionMessages={false} isLoadingMoreMessages={false} hasMoreMessages={false}
           allMessagesLoaded loadEarlierMessages={noop} loadAllMessages={noop} isLoadingAllMessages={false}
           loadAllJustFinished={false} showLoadAllOverlay={false} createDiff={() => []}
@@ -37,6 +37,26 @@ function renderPane(messages: ChatMessage[], author?: string) {
     </UiPreferencesProvider>,
   );
 }
+
+test.each([{ tools: [] }, { tools: group }])('visible reasoning defers the turn time to the reply even across grouped tools %#', ({ tools }) => {
+  const body = { ...reply, model: 'claude-opus-5', timestamp: 60000 };
+  const ui = renderPane([user, thinking, ...tools, body, { ...thinking, timestamp: 70000 }, { ...reply, timestamp: 80000 }], undefined, true);
+  expect(ui.getAllByText('OpenCode')).toHaveLength(1);
+  const rows = ui.container.querySelectorAll('.chat-message.assistant');
+  expect(rows[0].textContent).not.toContain(new Date(2).toLocaleTimeString());
+  const label = ui.getByTitle('Answered by claude-opus-5');
+  expect(label.parentElement?.textContent).toContain(new Date(60000).toLocaleTimeString());
+  expect(ui.queryByText(new Date(80000).toLocaleTimeString())).toBeNull();
+});
+
+test('thinking alone has no orphan footer, and export keeps time with the answer', () => {
+  const ui = renderPane([thinking], undefined, true);
+  expect(ui.queryByText(new Date(2).toLocaleTimeString())).toBeNull();
+  ui.unmount();
+  const doc = render(<TranscriptExportDocument messages={[thinking, { ...reply, timestamp: 60000 }]} createDiff={() => []} provider="pi" />);
+  expect(doc.queryByText(new Date(2).toLocaleTimeString())).toBeNull();
+  expect(doc.getByText(new Date(60000).toLocaleTimeString())).toBeTruthy();
+});
 
 test('the leading tool group owns the only author above its toggle, even when expanded', () => {
   const ui = renderPane([user, ...group, tool(5, 'Edit'), reply]);

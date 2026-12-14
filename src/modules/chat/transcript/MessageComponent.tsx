@@ -26,6 +26,8 @@ type MessageComponentProps = {
   toolAnchors?: boolean;
   /** An expanded tool group already shows the author above its toggle. */
   hideAuthor?: boolean;
+  /** A leading reasoning block already took the author, but not the turn time. */
+  deferredTime?: boolean;
   children?: React.ReactNode;
   message: ChatMessage;
   prevMessage: ChatMessage | null;
@@ -76,9 +78,10 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
+const MessageComponent = memo(({ toolAnchors = true, hideAuthor, deferredTime, children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   const isGrouped = isGroupedChatMessage(message, prevMessage);
+  const showTime = !message.isThinking && (!isGrouped || deferredTime);
   const toolAnchor = toolAnchors && message.toolId ? `tool-result-${message.toolId}` : undefined;
   const messageRef = useRef<HTMLDivElement | null>(null);
   const dismissSideQuestion = useDismissSideQuestion();
@@ -497,7 +500,7 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
               <MemoryCitations citations={message.memoryCitations} />
             )}
 
-            {(shouldShowAssistantCopyControl || !isGrouped) && (
+            {(shouldShowAssistantCopyControl || showTime) && (
               <div className="mt-1 flex w-full items-center gap-2 text-[11px] text-gray-400 dark:text-gray-500">
                 {shouldShowAssistantCopyControl && (
                   <MessageCopyControl content={assistantCopyContent} messageType="assistant" />
@@ -510,7 +513,7 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
                     copy and speak it is not gated on the copy control, and an
                     exported transcript keeps it wherever the footer renders. */}
                 <MessageModelLabel model={message.model} />
-                {!isGrouped && <span>{formattedTime}</span>}
+                {showTime && <span>{formattedTime}</span>}
               </div>
             )}
           </div>

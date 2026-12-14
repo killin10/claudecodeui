@@ -109,6 +109,8 @@
     "response": "Odpověď JSON"
   },
   "agentPrompts": {
+    "other": "Jiná odpověď…",
+    "selectMany": "Vyberte všechny vhodné možnosti",
     "needsInput": "{{agent}} potřebuje vaši odpověď",
     "dismiss": "Odmítnout",
     "alwaysAllow": "Vždy povolit",

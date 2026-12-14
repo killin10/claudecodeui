@@ -81,6 +81,8 @@
     "response": "Risposta JSON"
   },
   "agentPrompts": {
+    "other": "Altro…",
+    "selectMany": "Seleziona tutte le opzioni pertinenti",
     "needsInput": "{{agent}} ha bisogno di una tua risposta",
     "dismiss": "Rifiuta",
     "alwaysAllow": "Consenti sempre",

@@ -1,15 +1,24 @@
+import type { FormInfo } from '@opencode/client';
+
 import type { LLMProvider, PendingPermissionRequest, PermissionMode } from '@/shared/types';
 import { readUserPreference } from '@/shared/userSettings';
 
 /**
- * Reports whether a pending permission request carries an OpenCode structured
- * form payload, shared by the composer and permission banner so both route it
- * to the interactive form panel consistently.
+ * Only structured forms override the provider's AskUserQuestion tool name.
+ * Choice-only forms already have a native question panel in the composer.
  */
 export function isOpenCodeFormPermissionRequest(
   request: Pick<PendingPermissionRequest, 'input'>,
 ): boolean {
-  return Boolean((request.input as { form?: unknown } | undefined)?.form);
+  const form = (request.input as { form?: FormInfo } | undefined)?.form;
+  if (!form) return false;
+  return !form.fields?.length || form.fields.some((field) => {
+    if (field.type !== 'string' && field.type !== 'multiselect') return true;
+    if (!field.options?.length || field.hidden || field.when?.length) return true;
+    return field.type === 'string'
+      ? field.format !== undefined || field.pattern !== undefined || field.minLength !== undefined || field.maxLength !== undefined
+      : field.minItems !== undefined || field.maxItems !== undefined;
+  });
 }
 
 /**

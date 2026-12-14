@@ -75,6 +75,8 @@
     "response": "JSON 回應"
   },
   "agentPrompts": {
+    "other": "其他…",
+    "selectMany": "可選擇多項",
     "needsInput": "{{agent}} 需要你的輸入",
     "dismiss": "拒絕",
     "alwaysAllow": "一律允許",

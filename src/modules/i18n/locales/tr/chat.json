@@ -89,6 +89,8 @@
     "response": "JSON Yanıtı"
   },
   "agentPrompts": {
+    "other": "Diğer…",
+    "selectMany": "Uygun olanların tümünü seçin",
     "needsInput": "{{agent}} girdinizi bekliyor",
     "dismiss": "Reddet",
     "alwaysAllow": "Her zaman izin ver",

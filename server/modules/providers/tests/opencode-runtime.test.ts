@@ -1021,6 +1021,22 @@ test('a new turn retires the previous background host before running the same se
   assert.ok(await waitForExit(newer.serverPid!));
 });
 
+test('choice forms forward native values without translating custom text that matches a label', async () => {
+  const answer = { color: 'b', sizes: ['l', 'Large, wide'] };
+  const turn = await runTurn({
+    scenario: { steps: [{ type: 'form', directory: projectDir, form: {
+      id: 'frm_choices', sessionID: 'ses_fake_new', title: 'Questions',
+      fields: [
+        { key: 'color', type: 'string', custom: false, options: [{ label: 'Blue', value: 'b' }] },
+        { key: 'sizes', type: 'multiselect', custom: true, options: [{ label: 'Large, wide', value: 'l' }] },
+      ],
+    } }] },
+    onFrame: (frame) => frame.kind === 'permission_request' ? { allow: true, updatedInput: { answer } } : undefined,
+  });
+  assert.equal(turn.error, null);
+  assert.deepEqual(findRequest(turn.requests, 'POST', /\/form\/frm_choices\/reply$/)?.body, { answer });
+});
+
 test('invalid numeric answers retain the form and accept a corrected native answer', async () => {
   let attempts = 0;
   const turn = await runTurn({

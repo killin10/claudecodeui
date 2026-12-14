@@ -95,6 +95,8 @@
     "response": "Resposta JSON"
   },
   "agentPrompts": {
+    "other": "Outra resposta…",
+    "selectMany": "Selecione todas as opções aplicáveis",
     "needsInput": "{{agent}} precisa da sua resposta",
     "dismiss": "Recusar",
     "alwaysAllow": "Sempre permitir",

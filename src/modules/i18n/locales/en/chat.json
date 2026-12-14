@@ -93,6 +93,8 @@
     "response": "JSON Response"
   },
   "agentPrompts": {
+    "other": "Other...",
+    "selectMany": "Select all that apply",
     "needsInput": "{{agent}} needs your input",
     "dismiss": "Dismiss",
     "alwaysAllow": "Always allow",

@@ -91,6 +91,8 @@
     "response": "JSONレスポンス"
   },
   "agentPrompts": {
+    "other": "その他…",
+    "selectMany": "該当するものをすべて選択してください",
     "needsInput": "{{agent}} が入力を求めています",
     "dismiss": "却下",
     "alwaysAllow": "常に許可",

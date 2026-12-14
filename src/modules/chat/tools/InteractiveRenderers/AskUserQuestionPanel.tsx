@@ -1,8 +1,36 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { FormAnswer, FormInfo } from '@opencode/client';
 
+import { usePermissionPanelDecision } from '@/modules/chat/hooks/usePermissionPanelDecision';
 import type { PermissionPanelProps, Question } from '@/shared/types';
 import { safeHttpUrl } from '@/shared/utils';
+
+type PanelQuestion = Omit<Question, 'options'> & {
+  options: (Question['options'][number] & { nativeValue?: string })[];
+  defaults?: string[];
+};
+
+// Use native values for identity: labels can repeat, contain commas, or equal a typed answer.
+function formQuestions(form: FormInfo): PanelQuestion[] {
+  return form.fields.map((field) => {
+    if (field.type !== 'string' && field.type !== 'multiselect') throw new Error('Expected a choice field');
+    const defaults = field.default === undefined ? [] : [field.default].flat();
+    const options = field.options ?? [];
+    // Custom defaults are also selectable, including multi-value defaults.
+    const extra = defaults.filter((value) => !options.some((option) => option.value === value));
+    return {
+      question: field.description || field.title || field.key,
+      header: field.title || form.title,
+      options: [...options, ...extra.map((value) => ({ label: value, value }))].map((option) => ({
+        ...option, nativeValue: option.value,
+      })),
+      multiSelect: field.type === 'multiselect',
+      custom: field.custom,
+      defaults,
+    };
+  });
+}
 
 /** Stable fallback so the memoized handlers below are not invalidated on every
  *  render by a fresh `[]` literal when a request carries no questions. */
@@ -27,12 +55,15 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   onDecision,
 }) => {
   const { t } = useTranslation();
-  const input = request.input as { questions?: Question[] } | undefined;
-  const questions: Question[] = input?.questions ?? NO_QUESTIONS;
+  const { pending, decide, validationError } = usePermissionPanelDecision({ request, onDecision });
+  const input = request.input as { questions?: Question[]; form?: FormInfo } | undefined;
+  const form = input?.form;
+  const questions: PanelQuestion[] = useMemo(() => form ? formQuestions(form) : input?.questions ?? NO_QUESTIONS, [form, input?.questions]);
   const answersAsLabelLists = wantsLabelLists(request.context);
 
   const [currentStep, setCurrentStep] = useState(0);
-  const [selections, setSelections] = useState<Map<number, Set<string>>>(() => new Map());
+  // Keep picks by question across steps and initialize typed forms from their native defaults.
+  const [selections, setSelections] = useState(() => new Map(questions.map((q, i) => [i, new Set(q.defaults)])));
   const [otherTexts, setOtherTexts] = useState<Map<number, string>>(() => new Map());
   const [otherActive, setOtherActive] = useState<Map<number, boolean>>(() => new Map());
   const [mounted, setMounted] = useState(false);
@@ -46,44 +77,30 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
 
   // Focus the container for keyboard events when step changes
   useEffect(() => {
-    if (!otherActive.get(currentStep)) {
+    if (!pending && !otherActive.get(currentStep)) {
       containerRef.current?.focus();
     }
-  }, [currentStep, otherActive]);
+  }, [currentStep, otherActive, pending]);
 
   useEffect(() => {
-    if (otherActive.get(currentStep)) {
+    if (!pending && otherActive.get(currentStep)) {
       otherInputRef.current?.focus();
     }
-  }, [otherActive, currentStep]);
+  }, [otherActive, currentStep, pending]);
 
-  const toggleOption = useCallback((qIdx: number, label: string, multiSelect: boolean) => {
+  const toggleOption = useCallback((qIdx: number, value: string, multiSelect: boolean) => {
+    if (!multiSelect) setOtherActive(prev => new Map(prev).set(qIdx, false));
     setSelections(prev => {
-      const next = new Map(prev);
-      const current = new Set(next.get(qIdx) || []);
-      if (multiSelect) {
-        if (current.has(label)) current.delete(label);
-        else current.add(label);
-      } else {
-        current.clear();
-        current.add(label);
-        setOtherActive(p => { const n = new Map(p); n.set(qIdx, false); return n; });
-      }
-      next.set(qIdx, current);
-      return next;
+      const current = new Set(multiSelect ? prev.get(qIdx) : []);
+      if (current.has(value)) current.delete(value);
+      else current.add(value);
+      return new Map(prev).set(qIdx, current);
     });
   }, []);
 
   const toggleOther = useCallback((qIdx: number, multiSelect: boolean) => {
-    setOtherActive(prev => {
-      const next = new Map(prev);
-      const wasActive = next.get(qIdx) || false;
-      next.set(qIdx, !wasActive);
-      if (!multiSelect && !wasActive) {
-        setSelections(p => { const n = new Map(p); n.set(qIdx, new Set()); return n; });
-      }
-      return next;
-    });
+    if (!multiSelect) setSelections(prev => new Map(prev).set(qIdx, new Set()));
+    setOtherActive(prev => new Map(prev).set(qIdx, !prev.get(qIdx)));
   }, []);
 
   const setOtherText = useCallback((qIdx: number, text: string) => {
@@ -102,37 +119,48 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     return answers;
   }, [questions, selections, otherActive, otherTexts]);
 
-  // Picked labels in option order, then the typed answer, for each question.
-  const buildLabelLists = useCallback(() => questions.map((q, idx) => {
-    const selected = selections.get(idx) || new Set<string>();
-    const labels = q.options.map((option) => option.label).filter((label) => selected.has(label));
-    const otherText = (otherTexts.get(idx) || '').trim();
-    if (q.custom !== false && otherActive.get(idx) && otherText) labels.push(otherText);
-    return labels;
-  }), [questions, selections, otherActive, otherTexts]);
+  // V2 submits the typed answer directly. Legacy OpenCode still expects ordered label lists.
+  const buildLists = useCallback(() => questions.map((q, idx) => {
+    const selected = selections.get(idx);
+    const values = q.options.map((option) => option.nativeValue ?? option.label).filter((value) => selected?.has(value));
+    const otherText = otherTexts.get(idx) ?? '';
+    if (q.custom !== false && otherActive.get(idx) && otherText.trim()) values.push(form ? otherText : otherText.trim());
+    return values;
+  }), [questions, selections, otherActive, otherTexts, form]);
 
   const handleSubmit = useCallback(() => {
-    if (answersAsLabelLists) {
-      onDecision(request.requestId, { allow: true, updatedInput: { answers: buildLabelLists() } });
-      return;
+    if (form) {
+      const answer: FormAnswer = {};
+      buildLists().forEach((values, index) => {
+        const field = form.fields[index];
+        if (field.type === 'multiselect' && (values.length || field.default !== undefined)) answer[field.key] = values;
+        else if (values.length) answer[field.key] = values[0];
+      });
+      decide({ allow: true, updatedInput: { answer } });
+    } else if (answersAsLabelLists) {
+      decide({ allow: true, updatedInput: { answers: buildLists() } });
+    } else {
+      decide({ allow: true, updatedInput: { ...input, answers: buildAnswers() } });
     }
-    onDecision(request.requestId, { allow: true, updatedInput: { ...input, answers: buildAnswers() } });
-  }, [onDecision, request.requestId, input, buildAnswers, buildLabelLists, answersAsLabelLists]);
+  }, [decide, input, form, buildAnswers, buildLists, answersAsLabelLists]);
 
-  // Claude carries on without answers; a dismissed OpenCode question is
-  // rejected, which ends that turn as OpenCode's own Dismiss does.
+  // Claude carries on without answers; OpenCode dismisses the form.
+  const dismissible = Boolean(form || answersAsLabelLists);
   const handleSkip = useCallback(() => {
-    if (answersAsLabelLists) {
-      onDecision(request.requestId, { allow: false });
-      return;
-    }
-    onDecision(request.requestId, { allow: true, updatedInput: { ...input, answers: {} } });
-  }, [onDecision, request.requestId, input, answersAsLabelLists]);
+    decide(dismissible ? { allow: false } : { allow: true, updatedInput: { ...input, answers: {} } });
+  }, [decide, input, dismissible]);
+
+  const selected = selections.get(currentStep) ?? new Set<string>();
+  const isOtherOn = otherActive.get(currentStep) || false;
+  const hasCurrentSelection = selected.size > 0 || (isOtherOn && Boolean(otherTexts.get(currentStep)?.trim()));
+  const currentField = form?.fields[currentStep];
+  const missingRequired = Boolean(currentField && 'required' in currentField && currentField.required && !hasCurrentSelection);
+  const canAdvance = !pending && !missingRequired;
 
   // Keyboard handler for number keys and navigation
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Don't capture keys when typing in the "Other" input
-    if (e.target instanceof HTMLInputElement) return;
+    if (pending || e.nativeEvent.isComposing || e.target instanceof HTMLInputElement) return;
 
     const q = questions[currentStep];
     if (!q) return;
@@ -143,7 +171,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     const num = parseInt(e.key);
     if (!isNaN(num) && num >= 1 && num <= optCount) {
       e.preventDefault();
-      toggleOption(currentStep, q.options[num - 1].label, multi);
+      toggleOption(currentStep, q.options[num - 1].nativeValue ?? q.options[num - 1].label, multi);
       return;
     }
 
@@ -157,6 +185,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     // Enter to advance / submit
     if (e.key === 'Enter') {
       e.preventDefault();
+      if (!canAdvance) return;
       const isLast = currentStep === questions.length - 1;
       if (isLast) handleSubmit();
       else setCurrentStep(s => s + 1);
@@ -169,7 +198,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
       handleSkip();
       return;
     }
-  }, [currentStep, questions, toggleOption, toggleOther, handleSubmit, handleSkip]);
+  }, [canAdvance, pending, currentStep, questions, toggleOption, toggleOther, handleSubmit, handleSkip]);
 
   if (questions.length === 0) return null;
 
@@ -178,16 +207,14 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   const q = questions[currentStep];
   const multi = q.multiSelect || false;
   const externalUrl = safeHttpUrl(q.externalUrl);
-  const selected = selections.get(currentStep) || new Set<string>();
-  const isOtherOn = otherActive.get(currentStep) || false;
   const isLast = currentStep === total - 1;
   const isFirst = currentStep === 0;
-  const hasCurrentSelection = selected.size > 0 || (isOtherOn && (otherTexts.get(currentStep) || '').trim().length > 0);
 
   return (
     <div
       ref={containerRef}
       tabIndex={-1}
+      aria-busy={pending}
       onKeyDown={handleKeyDown}
       className={`w-full outline-none transition-all duration-500 ease-out ${
         mounted ? 'translate-y-0 opacity-100' : 'translate-y-3 opacity-0'
@@ -239,6 +266,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                 <button
                   key={i}
                   type="button"
+                  disabled={pending}
                   onClick={() => setCurrentStep(i)}
                   className={`h-[3px] rounded-full transition-all duration-300 ${
                     i === currentStep
@@ -256,13 +284,14 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
           <p className="text-[14px] font-medium leading-snug text-gray-900 dark:text-gray-100">
             {q.question}
           </p>
+          {validationError && <p role="alert" className="mt-2 text-sm text-destructive">{validationError}</p>}
           {externalUrl && (
             <a href={externalUrl} target="_blank" rel="noopener noreferrer" className="block break-all text-sm text-blue-600 underline dark:text-blue-400">
               {externalUrl}
             </a>
           )}
           {multi && (
-            <span className="text-[10px] text-gray-400 dark:text-gray-500">Select all that apply</span>
+            <span className="text-[10px] text-gray-400 dark:text-gray-500">{t('chat:agentPrompts.selectMany')}</span>
           )}
         </div>
 
@@ -270,12 +299,15 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
         <div className="scrollbar-thin max-h-48 overflow-y-auto px-4 pb-2" role={multi ? 'group' : 'radiogroup'} aria-label={q.question}>
           <div className="space-y-1">
             {q.options.map((opt, optIdx) => {
-              const isSelected = selected.has(opt.label);
+              const value = opt.nativeValue ?? opt.label;
+              const isSelected = selected.has(value);
               return (
                 <button
-                  key={opt.label}
+                  key={value}
+                  aria-pressed={isSelected}
+                  disabled={pending}
                   type="button"
-                  onClick={() => toggleOption(currentStep, opt.label, multi)}
+                  onClick={() => toggleOption(currentStep, value, multi)}
                   className={`group flex w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-all duration-150 ${
                     isSelected
                       ? 'border-blue-300 bg-blue-50/80 ring-1 ring-blue-200/50 dark:border-blue-600 dark:bg-blue-900/25 dark:ring-blue-700/30'
@@ -291,7 +323,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                     {optIdx + 1}
                   </kbd>
 
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
                     <div className={`text-[13px] leading-tight transition-colors duration-150 ${
                       isSelected
                         ? 'font-medium text-gray-900 dark:text-gray-100'
@@ -302,8 +334,8 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                     {opt.description && (
                       <div className={`text-[11px] leading-snug transition-colors duration-150 ${
                         isSelected
-                          ? 'text-blue-600/70 dark:text-blue-300/70'
-                          : 'text-gray-400 dark:text-gray-500'
+                          ? 'text-blue-800 dark:text-blue-200'
+                          : 'text-gray-600 dark:text-gray-300'
                       }`}>
                         {opt.description}
                       </div>
@@ -324,6 +356,8 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
             {q.custom !== false && (
               <button
                 type="button"
+                disabled={pending}
+                aria-pressed={isOtherOn}
                 onClick={() => toggleOther(currentStep, multi)}
                 className={`group flex w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-all duration-150 ${
                   isOtherOn
@@ -343,7 +377,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                     ? 'font-medium text-gray-900 dark:text-gray-100'
                     : 'text-gray-500 dark:text-gray-400'
                 }`}>
-                  Other...
+                  {t('chat:agentPrompts.other')}
                 </span>
                 {isOtherOn && (
                   <svg className="ml-auto h-4 w-4 flex-shrink-0 text-blue-500 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}>
@@ -359,11 +393,12 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                 <div className="relative">
                   <input
                     ref={otherInputRef}
+                    disabled={pending}
                     type="text"
                     value={otherTexts.get(currentStep) || ''}
                     onChange={(e) => setOtherText(currentStep, e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (canAdvance && !e.nativeEvent.isComposing && e.key === 'Enter') {
                         e.preventDefault();
                         if (isLast) handleSubmit();
                         else setCurrentStep(s => s + 1);
@@ -387,10 +422,11 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
         <div className="flex items-center justify-between gap-2 border-t border-gray-100 bg-gray-50/50 px-4 py-2 dark:border-gray-700/50 dark:bg-gray-800/50">
           <button
             type="button"
+            disabled={pending}
             onClick={handleSkip}
             className="text-[11px] text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
           >
-            {answersAsLabelLists
+            {dismissible
               ? t('chat:agentPrompts.dismiss', { defaultValue: 'Dismiss' })
               : isSingle ? t('chat:misc.skipOne') : t('chat:misc.skipAll')}
             <span className="ml-1 text-[9px] text-gray-300 dark:text-gray-600">Esc</span>
@@ -400,13 +436,14 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
             {!isSingle && !isFirst && (
               <button
                 type="button"
+                disabled={pending}
                 onClick={() => setCurrentStep(s => s - 1)}
                 className="inline-flex items-center gap-0.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-gray-600 transition-all duration-150 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60"
               >
                 <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
                 </svg>
-                Back
+                {t('common:navigation.back')}
               </button>
             )}
 
@@ -414,19 +451,20 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={!hasCurrentSelection && !Object.keys(buildAnswers()).length}
+                disabled={!canAdvance || (!form && !hasCurrentSelection && !Object.keys(buildAnswers()).length)}
                 className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 px-3.5 py-1.5 text-[11px] font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none dark:from-blue-500 dark:to-blue-600"
               >
-                Submit
+                {t('chat:opencodeForm.submit')}
                 <span className="ml-0.5 font-mono text-[9px] opacity-70">Enter</span>
               </button>
             ) : (
               <button
                 type="button"
+                disabled={!canAdvance}
                 onClick={() => setCurrentStep(s => s + 1)}
                 className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 px-3.5 py-1.5 text-[11px] font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md dark:from-blue-500 dark:to-blue-600"
               >
-                Next
+                {t('common:navigation.next')}
                 <span className="ml-0.5 font-mono text-[9px] opacity-70">Enter</span>
               </button>
             )}

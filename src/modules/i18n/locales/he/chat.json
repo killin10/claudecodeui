@@ -73,6 +73,8 @@
     "response": "תגובת JSON"
   },
   "agentPrompts": {
+    "other": "אחר…",
+    "selectMany": "יש לבחור את כל האפשרויות המתאימות",
     "needsInput": "{{agent}} צריך את התשובה שלך",
     "dismiss": "דחייה",
     "alwaysAllow": "לאפשר תמיד",

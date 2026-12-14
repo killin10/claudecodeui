@@ -86,6 +86,8 @@
     "response": "JSON 响应"
   },
   "agentPrompts": {
+    "other": "其他…",
+    "selectMany": "可选择多项",
     "needsInput": "{{agent}} 需要你的输入",
     "dismiss": "拒绝",
     "alwaysAllow": "始终允许",

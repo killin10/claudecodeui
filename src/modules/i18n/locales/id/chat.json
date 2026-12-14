@@ -83,6 +83,8 @@
     "response": "Respons JSON"
   },
   "agentPrompts": {
+    "other": "Lainnya…",
+    "selectMany": "Pilih semua yang sesuai",
     "needsInput": "{{agent}} membutuhkan masukan Anda",
     "dismiss": "Tolak",
     "alwaysAllow": "Selalu izinkan",

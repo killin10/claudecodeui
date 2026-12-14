@@ -82,6 +82,8 @@
     "response": "Réponse JSON"
   },
   "agentPrompts": {
+    "other": "Autre…",
+    "selectMany": "Sélectionnez toutes les réponses qui conviennent",
     "needsInput": "{{agent}} a besoin de votre réponse",
     "dismiss": "Refuser",
     "alwaysAllow": "Toujours autoriser",

@@ -5,6 +5,7 @@ import type { ChatMessage, DiffLine, LLMProvider, Project } from '@/shared/types
 import { TranscriptRenderContext } from '@/modules/chat/context/TranscriptRenderContext';
 import MessageComponent from '@/modules/chat/transcript/MessageComponent';
 import ToolGroupContainer from '@/modules/chat/transcript/ToolGroupContainer';
+import { isGroupedChatMessage } from '@/shared/utils';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 
 type TranscriptExportDocumentProps = {
@@ -38,6 +39,7 @@ export function TranscriptExportDocument({
   // the on-screen toggle is about noise in a live conversation.
   const grouped = groupConsecutiveTools(messages, true);
   let previousMessage: ChatMessage | null = null;
+  let timePending = false;
 
   return (
     <I18nextProvider i18n={i18n}>
@@ -63,6 +65,9 @@ export function TranscriptExportDocument({
               );
             }
 
+            // Collapsed tool groups have no visible footer. Carry the time through them, not through a reply.
+            const deferredTime = timePending;
+            timePending = Boolean(item.isThinking && (timePending || !isGroupedChatMessage(item, previousMessage)));
             const messagePreviousMessage = previousMessage;
             previousMessage = item;
 
@@ -71,6 +76,7 @@ export function TranscriptExportDocument({
                 key={`message-${index}`}
                 message={item}
                 prevMessage={messagePreviousMessage}
+                deferredTime={deferredTime}
                 createDiff={createDiff}
                 showRawParameters={false}
                 showThinking

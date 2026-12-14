@@ -93,6 +93,8 @@
     "response": "JSON ответ"
   },
   "agentPrompts": {
+    "other": "Другое…",
+    "selectMany": "Выберите все подходящие варианты",
     "needsInput": "{{agent}} ждёт вашего ответа",
     "dismiss": "Отклонить",
     "alwaysAllow": "Всегда разрешать",
