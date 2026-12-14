@@ -430,9 +430,9 @@ export class OpenCodePermissionGateway {
     if (this.host.aborted || this.context.stopped()) {
       return;
     }
-    // Headless runs cannot supply user answers. Cancel the form explicitly.
     this.forms.set(request.id, request);
-    if (this.context.permissionMode === 'bypassPermissions' || this.context.unattended) {
+    // Bypassing tool approvals does not supply answers. Only headless runs must cancel.
+    if (this.context.unattended) {
       void this.replyToQuestion(request.id, { allow: false });
       return;
     }

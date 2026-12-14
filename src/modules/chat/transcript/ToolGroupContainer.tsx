@@ -3,6 +3,8 @@ import { ChevronRight } from 'lucide-react';
 
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,DiffStats,Project,ToolGroupItem } from '@/shared/types';
 import { getToolConfig } from '@/modules/chat/tools';
+import { isGroupedChatMessage } from '@/shared/utils';
+import { MessageAuthorHeader } from '@/modules/chat/transcript/MessageAuthorHeader';
 import MessageComponent from '@/modules/chat/transcript/MessageComponent';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { DiffStatsBadge } from '@/modules/chat/tools/DiffStatsBadge';
@@ -100,6 +102,7 @@ function ToolGroupContainer({
   const iconClass = config.colorScheme?.icon || 'text-muted-foreground';
   const icon = getToolGroupIcon(config.icon, group.toolName);
 
+  const firstMessage = group.messages[0];
   const preview = group.preview;
   const groupDiffStats = useGroupDiffStats(group.toolName, group.messages, createDiff);
 
@@ -117,6 +120,9 @@ function ToolGroupContainer({
 
   return (
     <div className="chat-message tool px-3 sm:px-0" data-message-timestamp={group.timestamp || undefined}>
+      {firstMessage && !isGroupedChatMessage(firstMessage, prevMessage) && (
+        <MessageAuthorHeader message={firstMessage} provider={provider} />
+      )}
       <button
         type="button"
         className={`group flex w-full items-center gap-2 border-l-2 ${borderClass} rounded-r-md bg-muted/25 px-3 py-2 text-left transition-colors hover:bg-muted/40 dark:bg-muted/10 dark:hover:bg-muted/20`}
@@ -149,6 +155,7 @@ function ToolGroupContainer({
             <MessageComponent
               key={messageKeys[index]}
               toolAnchors={toolAnchors}
+              hideAuthor
               message={message}
               prevMessage={index > 0 ? group.messages[index - 1] : prevMessage}
               createDiff={createDiff}

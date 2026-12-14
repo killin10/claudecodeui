@@ -128,6 +128,7 @@ type TurnOptions = {
   preserveExtensions?: boolean;
   command?: string;
   permissionMode?: string;
+  unattended?: boolean;
   permissionModeExplicit?: boolean;
   effort?: string;
   files?: unknown[];
@@ -183,6 +184,7 @@ async function runTurn(options: TurnOptions) {
     cwd: projectDir,
     model: 'github-copilot/gpt-5.6-terra',
     permissionMode: options.permissionMode,
+    unattended: options.unattended,
     permissionModeExplicit: options.permissionModeExplicit,
     effort: options.effort,
     files: options.files,
@@ -412,6 +414,7 @@ test('MCP global forms retain their location, question text and external acknowl
 test('headless runs cancel global MCP forms in their owning directory', async () => {
   const turn = await runTurn({
     permissionMode: 'bypassPermissions',
+    unattended: true,
     scenario: { steps: [{ type: 'form', directory: projectDir, form: {
       id: 'frm_headless', sessionID: 'global', title: 'Input', metadata: { kind: 'mcp-elicitation' },
       fields: [{ key: 'value', type: 'string' }],
@@ -575,20 +578,37 @@ test('an unanswered permission is rejected once its timeout runs out', async () 
   assert.deepEqual(findRequest(turn.requests, 'POST', /\/permission\/per_1\/reply$/)?.body, { decision: 'reject' });
 });
 
-test('bypassPermissions answers permissions and questions without asking anyone', async () => {
+test('interactive bypassPermissions approves tools but waits for a question answer', async () => {
   const turn = await runTurn({
     permissionMode: 'bypassPermissions',
     scenario: { steps: [permissionStep(['npm test'], ['npm *']), questionStep, { type: 'text', text: 'carried on' }] },
+    onFrame: (frame) => (frame.kind === 'permission_request'
+      ? { allow: true, updatedInput: { answers: [['Blue'], ['Small']] } }
+      : undefined),
   });
 
   assert.equal(turn.error, null);
-  assert.equal(turn.frames.some((frame) => frame.kind === 'permission_request'), false);
+  const asked = turn.frames.filter((frame) => frame.kind === 'permission_request').map((frame) => frame.toolName);
+  assert.deepEqual(asked, ['AskUserQuestion']);
   assert.deepEqual(findRequest(turn.requests, 'POST', /\/permission\/per_1\/reply$/)?.body, { decision: 'once' });
-  // Unanswered, so the agent carries on instead of the turn ending.
-  assert.ok(findRequest(turn.requests, 'DELETE', /\/form\/que_1$/));
+  assert.deepEqual(findRequest(turn.requests, 'POST', /\/form\/que_1\/reply$/)?.body, { answer: { q0: 'Blue', q1: ['Small'] } });
+  assert.equal(findRequest(turn.requests, 'DELETE', /\/form\/que_1$/), undefined);
+  assert.ok(turn.frames.some((frame) => frame.kind === 'text' && frame.content === 'carried on'));
+  assert.equal(turn.frames.at(-1)?.kind, 'complete');
   // A bypassed turn does not touch the session's question rule.
   assert.ok(turn.requests.filter((request) => request.method === 'PATCH').every((request) => !request.body?.permission));
 });
+
+for (const permissionMode of ['default', 'bypassPermissions']) {
+  test(`unattended ${permissionMode} cancels questions without waiting for chat`, async () => {
+    const turn = await runTurn({ permissionMode, unattended: true, scenario: { steps: [questionStep] } });
+
+    assert.equal(turn.error, null);
+    assert.equal(turn.frames.some((frame) => frame.kind === 'permission_request'), false);
+    assert.ok(findRequest(turn.requests, 'DELETE', /\/form\/que_1$/));
+    assert.equal(turn.frames.at(-1)?.kind, 'complete');
+  });
+}
 
 test('acceptEdits approves file edits and still asks for everything else', async () => {
   const turn = await runTurn({

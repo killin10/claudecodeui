@@ -387,6 +387,11 @@ function ChatMessagesPane({
                 );
               }
 
+              // Invisible reasoning must neither start a turn nor split a visible one.
+              if (item.isThinking && !showThinking) {
+                return null;
+              }
+
               const hostEvent = item.hostEvent;
               if (hostEvent && renderHostEvent) {
                 prevMessage = null;

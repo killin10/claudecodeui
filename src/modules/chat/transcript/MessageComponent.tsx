@@ -1,12 +1,12 @@
-import { memo, useCallback, useContext, useMemo, useRef } from 'react';
+import { memo, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
 
-import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
+import { isGroupedChatMessage } from '@/shared/utils';
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider, DiffLine, Project, QuoteReference } from '@/shared/types';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
 import { ToolRenderer, ToolErrorDisplay, SubagentPanel, WorkflowPanel, shouldHideToolResult } from '@/modules/chat/tools';
-import { LLMProviderLogo, Shimmer } from '@/shared/ui';
+import { Shimmer } from '@/shared/ui';
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/modules/chat/transcript/Reasoning';
 import ChatMessageImages from '@/modules/chat/transcript/ChatMessageImages';
 import ChatMessageFiles from '@/modules/chat/transcript/ChatMessageFiles';
@@ -15,7 +15,7 @@ import StreamingMarkdown from '@/modules/chat/transcript/StreamingMarkdown';
 import MessageCopyControl from '@/modules/chat/transcript/MessageCopyControl';
 import MessageModelLabel from '@/modules/chat/transcript/MessageModelLabel';
 import MessageSpeakControl from '@/modules/chat/transcript/MessageSpeakControl';
-import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
+import { MessageAuthorHeader } from '@/modules/chat/transcript/MessageAuthorHeader';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { MemoryCitations } from '@/modules/chat/transcript/MemoryCitations';
 import { OpenCodePermissionRecovery } from '@/modules/chat/modals/OpenCodePermissionRecovery';
@@ -24,6 +24,8 @@ import { useDismissSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
 type MessageComponentProps = {
   /** Document-level tool anchors belong to the main timeline, never a side-by-side observer. */
   toolAnchors?: boolean;
+  /** An expanded tool group already shows the author above its toggle. */
+  hideAuthor?: boolean;
   children?: React.ReactNode;
   message: ChatMessage;
   prevMessage: ChatMessage | null;
@@ -74,16 +76,9 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ toolAnchors = true, children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
+const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
-  const hostAuthor = useContext(ChatHostExtensionContext)?.assistantAuthorLabel;
-  // A side question never groups with its neighbours: it is drawn as its own
-  // tinted aside regardless of what came before or after it.
-  const isGrouped = Boolean(prevMessage) && !message.sideQuestion && !prevMessage?.sideQuestion && prevMessage?.type === message.type &&
-    ((prevMessage?.type === 'assistant') ||
-      (prevMessage?.type === 'user') ||
-      (prevMessage?.type === 'tool') ||
-      (prevMessage?.type === 'error'));
+  const isGrouped = isGroupedChatMessage(message, prevMessage);
   const toolAnchor = toolAnchors && message.toolId ? `tool-result-${message.toolId}` : undefined;
   const messageRef = useRef<HTMLDivElement | null>(null);
   const dismissSideQuestion = useDismissSideQuestion();
@@ -319,32 +314,7 @@ const MessageComponent = memo(({ toolAnchors = true, children, message, prevMess
       ) : (
         /* Claude/Error/Tool messages on the left */
         <div className="w-full">
-          {!isGrouped && (
-            <div className="mb-2 flex items-center space-x-3">
-              {message.type === 'error' ? (
-                <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-red-600 text-sm text-white">
-                  !
-                </div>
-              ) : message.type === 'tool' ? (
-                <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-gray-600 text-sm text-white dark:bg-gray-700">
-                  🔧
-                </div>
-              ) : (
-                <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full p-1 text-sm text-foreground">
-                  {message.hostEvent && !provider ? <Bot className="h-full w-full" /> : <LLMProviderLogo provider={provider} className="h-full w-full" />}
-                </div>
-              )}
-              <div className="text-sm font-medium text-gray-900 dark:text-white">
-                {message.type === 'error'
-                  ? t('messageTypes.error')
-                  : message.type === 'tool'
-                    ? t('messageTypes.tool')
-                    : message.hostEvent?.authorLabel ?? hostAuthor ?? t(`messageTypes.${provider || 'claude'}`, {
-                      defaultValue: PROVIDER_DISPLAY_NAMES[(provider || 'claude') as LLMProvider] ?? provider,
-                    })}
-              </div>
-            </div>
-          )}
+          {!isGrouped && !hideAuthor && <MessageAuthorHeader message={message} provider={provider} />}
 
           <div className="w-full">
 

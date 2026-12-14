@@ -4,7 +4,20 @@ import type { i18n as I18n } from 'i18next';
 import { twMerge } from 'tailwind-merge';
 
 import { CLI_DEFAULT_SENTINEL_LABELS, CLI_DEFAULT_SENTINELS, PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
-import type { LLMProvider, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
+import type { ChatMessage, LLMProvider, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
+
+//----------------- CHAT TRANSCRIPT ------------
+
+/** Share an author across consecutive rows of the same type, never across notices or side questions. */
+export function isGroupedChatMessage(message: ChatMessage, previous: ChatMessage | null): boolean {
+  if (!previous || previous.type !== message.type || message.sideQuestion || previous.sideQuestion
+    || previous.compact || previous.contextCleared || previous.isTaskNotification) {
+    return false;
+  }
+  return message.type === 'assistant' || message.type === 'user' || message.type === 'tool' || message.type === 'error';
+}
+
+// ---------------------------
 
 //----------------- DEPLOYMENT MODE ------------
 
