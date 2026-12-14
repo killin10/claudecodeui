@@ -1,3 +1,4 @@
+import { AgentModelsContent } from '@/modules/settings/tabs/agents-settings/sections/content/AgentModelsContent';
 import type { AgentCategory, AgentContextByProvider, AgentProvider, AgentSettingsProject, ClaudePermissionsState, CodexPermissionMode, CursorPermissionsState, SkillsProject } from '@/shared/types';
 import { ProviderSkills } from '@/modules/skills';
 import DefaultPermissionModeContent from '@/modules/settings/tabs/agents-settings/sections/content/DefaultPermissionModeContent';
@@ -34,6 +35,7 @@ export default function AgentCategoryContentSection({
 }: AgentCategoryContentSectionProps) {
   return (
     <div className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-4">
+      {selectedCategory === 'models' && <AgentModelsContent key={selectedAgent} provider={selectedAgent} />}
       {selectedCategory === 'account' && (
         <AccountContent
           agent={selectedAgent}

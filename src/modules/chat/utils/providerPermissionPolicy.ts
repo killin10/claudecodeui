@@ -1,4 +1,4 @@
-import type { LLMProvider, PendingPermissionRequest, PermissionMode, ProviderCapabilities } from '@/shared/types';
+import type { LLMProvider, PendingPermissionRequest, PermissionMode } from '@/shared/types';
 import { readUserPreference } from '@/shared/userSettings';
 
 /**
@@ -10,18 +10,6 @@ export function isOpenCodeFormPermissionRequest(
   request: Pick<PendingPermissionRequest, 'input'>,
 ): boolean {
   return Boolean((request.input as { form?: unknown } | undefined)?.form);
-}
-
-/**
- * Reports whether a provider only exposes native effort levels (no editable
- * per-model custom effort list), falling back to Antigravity and Pi until the
- * capability matrix loads.
- */
-export function usesNativeEffortLevelsOnly(
-  provider: LLMProvider,
-  capabilities: Partial<Record<LLMProvider, ProviderCapabilities>> | null,
-): boolean {
-  return capabilities?.[provider]?.nativeEffortLevelsOnly ?? (provider === 'antigravity' || provider === 'pi');
 }
 
 /**

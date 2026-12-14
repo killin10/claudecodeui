@@ -14,6 +14,7 @@ const noopActions: ProviderModelActions = {
   update: async () => {},
   remove: async () => {},
   setCustomModelsOnly: async () => {},
+  setVisibleBuiltinModels: async () => {},
   refresh: async () => {},
 };
 

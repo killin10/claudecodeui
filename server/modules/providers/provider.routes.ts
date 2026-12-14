@@ -734,6 +734,22 @@ router.post(
   }),
 );
 
+router.put(
+  '/:provider/models/visible-builtins',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    const ids: unknown = req.body?.modelIds;
+    if (!Array.isArray(ids) || ids.length > 4096 ||
+        ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 512)) {
+      throw new AppError('modelIds must contain at most 4096 non-empty strings of at most 512 characters.', {
+        code: 'INVALID_VISIBLE_BUILTINS', statusCode: 400,
+      });
+    }
+    const models = await providerModelsService.setVisibleBuiltinModels(provider, ids, readOptionalQueryString(req.query.workspacePath));
+    res.json(createApiSuccessResponse({ provider, models }));
+  }),
+);
+
 /** Turns "use only my models" on or off for one provider and returns its new catalog. */
 router.put(
   '/:provider/models/custom-only',

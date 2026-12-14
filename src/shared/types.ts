@@ -67,6 +67,10 @@ export type ProviderModelOption = {
  * The model library shows it next to a Refresh button.
  */
 export type ProviderModelsDefinition = {
+  /** Complete native choices for management, excluding derived presets. */
+  BUILTIN_OPTIONS?: ProviderModelOption[];
+  /** Provider-wide picker filter; empty means show every native option. */
+  VISIBLE_BUILTIN_MODELS?: string[];
   OPTIONS: ProviderModelOption[];
   DEFAULT: string;
   EFFORT_LEVELS?: string[];
@@ -104,6 +108,7 @@ export type ProviderModelActions = {
   ): Promise<void>;
   remove(provider: LLMProvider, existing: ProviderModelOption): Promise<void>;
   /** Turns the provider's "use only my models" flag on or off. */
+  setVisibleBuiltinModels(provider: LLMProvider, modelIds: string[]): Promise<void>;
   setCustomModelsOnly(provider: LLMProvider, enabled: boolean): Promise<void>;
   /** Has the server list the provider's models from Amazon Bedrock again. */
   refresh(provider: LLMProvider): Promise<void>;
@@ -1707,7 +1712,7 @@ export type SettingsMainTab = 'account' | 'agents' | 'mcp' | 'appearance' | 'git
 export type AgentProvider = LLMProvider;
 
 /** One category of per-agent configuration in the agents settings tab (account, permissions or skills); use it to key which panel the tab renders. MCP servers are cross-provider and have their own main tab. */
-export type AgentCategory = 'account' | 'permissions' | 'skills';
+export type AgentCategory = 'account' | 'permissions' | 'skills' | 'models';
 
 /** How much Codex may do without asking, from prompting on every edit to bypassing permission checks entirely; persisted as the Codex agent's permission setting. */
 export type CodexPermissionMode = 'default' | 'auto' | 'acceptEdits' | 'bypassPermissions' | 'plan';

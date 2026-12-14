@@ -10,6 +10,8 @@ type ProviderModelCatalogScope = 'providers' | 'roz';
 type ProviderModelCatalogInvalidationEvent = {
   provider?: LLMProvider;
   source?: unknown;
+  catalog?: ProviderModelsDefinition;
+  renamed?: { from: string; to: string };
   reason: 'invalidation' | 'account-switch' | 'sign-out';
 };
 
@@ -251,13 +253,18 @@ export function fetchSharedProviderModels(
  */
 export function invalidateProviderModelCatalog(
   provider?: LLMProvider,
-  options?: { source?: unknown },
+  options?: Pick<ProviderModelCatalogInvalidationEvent, 'source' | 'catalog' | 'renamed'> & { workspacePath?: string },
 ): void {
   if (provider) {
     clearProviderCatalogEntries(provider);
+    if (options?.catalog) {
+      catalogCache.set(buildCatalogCacheKey('providers', provider, options.workspacePath), options.catalog);
+      // Roz may resolve an implicit workspace of its own; don't reuse a scoped provider response there.
+      if (!isProjectScopedCatalog(provider)) catalogCache.set(buildCatalogCacheKey('roz', provider), options.catalog);
+    }
     notifyInvalidationListeners({
       provider,
-      source: options?.source,
+      ...options,
       reason: 'invalidation',
     });
     return;

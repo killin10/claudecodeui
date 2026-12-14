@@ -123,7 +123,9 @@ const mergeProviderModels = (
   predefined: ProviderModelsDefinition,
   custom: CustomProviderModelRecord[],
   customModelsOnly: boolean,
-  policy: ProviderModelCatalogPolicy = {},
+  policy: ProviderModelCatalogPolicy,
+  visibleBuiltinModels: string[],
+  purpose: 'picker' | 'execution' = 'picker',
 ): ProviderModelsDefinition => {
   const nativeById = new Map(predefined.OPTIONS.map((option) => [option.value, option]));
   const usesNativeOptions = Boolean(policy.usesNativeOptions);
@@ -142,18 +144,30 @@ const mergeProviderModels = (
   const visibleCustomOptions = usesNativeOptions
     ? customOptions : customOptions.filter((option) => !nativeById.has(option.value));
   const listOnlyCustomModels = customModelsOnly && customOptions.length > 0;
+  const builtins = predefined.OPTIONS.filter(option => !option.presetFor);
+  const selected = new Set(visibleBuiltinModels);
+  const filterBuiltins = selected.size > 0 && (
+    visibleCustomOptions.length > 0 || builtins.some(option => selected.has(option.value))
+  );
+  const merged = predefined.OPTIONS.filter(option => !usesNativeOptions || !customIds.has(option.value))
+    .map(option => ({ ...option, isCustom: false }));
+  const options = listOnlyCustomModels
+    ? [...customOptions, ...predefined.OPTIONS.filter(option => option.presetFor && customIds.has(option.presetFor))]
+    : [...merged.filter(option => !filterBuiltins || (option.presetFor
+      ? selected.has(option.presetFor) || customIds.has(option.presetFor)
+      : selected.has(option.value))), ...visibleCustomOptions];
   return {
     ...(nativeAliasOnly ? {
       NATIVE_MODEL_LIBRARY: { available: predefined.OPTIONS.filter((option) => !option.presetFor), saved: savedOptions },
     } : {}),
-    OPTIONS: listOnlyCustomModels
-      ? [...customOptions, ...predefined.OPTIONS.filter((option) => option.presetFor && customIds.has(option.presetFor))]
-      : [
-        ...predefined.OPTIONS.filter((option) => !usesNativeOptions || !customIds.has(option.value))
-          .map((option) => ({ ...option, isCustom: false })),
-        ...visibleCustomOptions,
-      ],
-    DEFAULT: listOnlyCustomModels ? customOptions[0].value : predefined.DEFAULT,
+    BUILTIN_OPTIONS: builtins,
+    VISIBLE_BUILTIN_MODELS: visibleBuiltinModels,
+    // Execution inherits the picker default, but explicit native IDs and presets remain valid.
+    OPTIONS: purpose === 'execution' && filterBuiltins && !listOnlyCustomModels
+      ? [...merged, ...visibleCustomOptions] : options,
+    DEFAULT: listOnlyCustomModels ? customOptions[0].value
+      : !filterBuiltins || options.some(option => option.value === predefined.DEFAULT)
+        ? predefined.DEFAULT : options[0]?.value ?? predefined.DEFAULT,
     // Copied so no caller can mutate the shared capability matrix.
     EFFORT_LEVELS: [...readCustomModelEffortLevels(provider)],
     CUSTOM_MODELS_ONLY: customModelsOnly,
@@ -225,20 +239,35 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   const catalogPolicyFor = (provider: LLMProvider): ProviderModelCatalogPolicy =>
     resolveProvider(provider).models.catalogPolicy ?? {};
 
+  const visibleKey = (provider: LLMProvider) => `provider_models_visible_builtins:${provider}`;
+  const readVisible = (provider: LLMProvider): string[] => {
+    try {
+      const value: unknown = JSON.parse(settings.get(visibleKey(provider)) ?? '[]');
+      return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+    } catch { return []; }
+  };
+
   /** Merges the adapter catalog with the provider's stored custom rows and flag. */
   const readMergedCatalog = (
     provider: LLMProvider,
     predefined: ProviderModelsDefinition,
+    purpose: 'picker' | 'execution' = 'picker',
   ): ProviderModelsDefinition => mergeProviderModels(
     provider,
     predefined,
     catalog.listCustomProviderModels(provider),
     isCustomModelsOnly(provider),
-    catalogPolicyFor(provider),
+    catalogPolicyFor(provider), readVisible(provider), purpose,
   );
 
-  const getProviderModels = async (provider: LLMProvider, workspacePath?: string): Promise<ProviderModelsDefinition> => {
+  const getProviderModels = async (provider: LLMProvider, workspacePath?: string, purpose: 'picker' | 'execution' = 'picker'): Promise<ProviderModelsDefinition> => {
     const predefined = await resolveProvider(provider).models.getSupportedModels(workspacePath);
+    return readMergedCatalog(provider, predefined, purpose);
+  };
+
+  const setVisibleBuiltinModels = async (provider: LLMProvider, ids: string[], workspacePath?: string) => {
+    const predefined = await resolveProvider(provider).models.getSupportedModels(workspacePath);
+    settings.set(visibleKey(provider), JSON.stringify([...new Set(ids.map(id => id.trim()).filter(Boolean))]));
     return readMergedCatalog(provider, predefined);
   };
 
@@ -408,7 +437,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
       if (policy.directoryScopedFallback && definition.OPTIONS.some((option) => option.value === existing.modelId)) {
         return existing.modelId;
       }
-      return mergeProviderModels(provider, definition, remaining, isCustomModelsOnly(provider), policy).DEFAULT;
+      return mergeProviderModels(provider, definition, remaining, isCustomModelsOnly(provider), policy, readVisible(provider)).DEFAULT;
     };
     let fallback: string | Map<string, string> = fallbackFor(predefined);
     if (policy.directoryScopedFallback) {
@@ -691,6 +720,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
     getProviderModels,
     refreshProviderModels,
     setCustomModelsOnly,
+    setVisibleBuiltinModels,
     createCustomModel,
     updateCustomModel,
     deleteCustomModel,

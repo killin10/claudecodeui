@@ -1,6 +1,7 @@
 {
   "title": "Настройки",
   "tabs": {
+    "models": "Модели",
     "account": "Аккаунт",
     "permissions": "Разрешения",
     "mcpServers": "MCP серверы",

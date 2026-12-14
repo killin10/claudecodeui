@@ -478,6 +478,14 @@
     "close": "Kapat"
   },
   "modelLibrary": {
+    "filterSearch": "Yerleşik modelleri ara",
+    "filterNoMatch": "Eşleşen model yok.",
+    "filterAll": "{{total}} modelin tümü gösteriliyor",
+    "filterSelected": "{{total}} modelden {{selected}} tanesi gösteriliyor",
+    "filterReset": "Tüm modelleri göster",
+    "filterHint": "Seçicide yalnızca sık kullandığınız modelleri görmek için onları işaretleyin.",
+    "filterSaving": "Kaydediliyor…",
+    "filterUnavailable": "Seçilen modeller burada kullanılamıyor.",
     "effortLevels": "Akıl yürütme seviyeleri",
     "effortLevelsHint": "Bu modelin kabul ettiği akıl yürütme çabası seviyelerini seçin. Hiçbiri seçilmezse, yazma alanında bu model için seviye seçilemez.",
     "effortSummary": "Akıl yürütme: {{levels}}",

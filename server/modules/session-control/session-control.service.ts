@@ -56,7 +56,7 @@ const LEGACY_CLI_DEFAULT_SENTINELS = new Set(['acp-default', 'pi-default']);
 
 async function validatedModel(provider: LLMProvider, projectPath: string | undefined, requested?: string | null, effort?: string) {
   const capabilities = providerCapabilitiesService.getProviderCapabilities(provider);
-  const catalog = await providerModelsService.getProviderModels(provider, projectPath);
+  const catalog = await providerModelsService.getProviderModels(provider, projectPath, 'execution');
   const allowsCliDefault = Boolean(capabilities.catalogPolicy?.allowsCliDefault);
   const trimmedRequested = typeof requested === 'string' ? requested.trim() : requested;
   const cliDefaultOption = catalog.OPTIONS.find((entry) => entry.isCliDefault);

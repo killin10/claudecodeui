@@ -62,6 +62,7 @@
   },
   "title": "设置",
   "tabs": {
+    "models": "模型",
     "account": "账户",
     "permissions": "权限",
     "skills": "技能",

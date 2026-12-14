@@ -502,6 +502,14 @@
     "close": "閉じる"
   },
   "modelLibrary": {
+    "filterSearch": "組み込みモデルを検索",
+    "filterNoMatch": "一致するモデルはありません。",
+    "filterAll": "全 {{total}} 件を表示",
+    "filterSelected": "{{total}} 件中 {{selected}} 件を表示",
+    "filterReset": "すべて表示に戻す",
+    "filterHint": "よく使うモデルをチェックすると、選択欄にはそのモデルだけが表示されます。",
+    "filterSaving": "保存中…",
+    "filterUnavailable": "選択したモデルはここでは利用できません。",
     "effortLevels": "推論レベル",
     "effortLevelsHint": "このモデルが受け付ける推論エフォートのレベルを選択してください。何も選択しない場合、コンポーザーではこのモデルのレベルを選べません。",
     "effortSummary": "推論: {{levels}}",

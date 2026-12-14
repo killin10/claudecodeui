@@ -24,7 +24,7 @@ import {
 } from "@/shared/ui";
 import { useChatHostExecution } from '@/modules/chat/hooks/useChatHostIntegration';
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
-import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
+import ModelLibraryPanel from "@/shared/ui/ModelLibraryPanel";
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 import { formatModelDisplayLabel } from '@/shared/utils';

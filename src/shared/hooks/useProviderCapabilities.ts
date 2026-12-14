@@ -23,6 +23,18 @@ type CapabilitiesApiResponse = {
  * server process and multiple modules (sidebar, chat, schedules, MCP, roz)
  * read it. One shared request serves the whole page lifetime.
  */
+/**
+ * Reports whether a provider only exposes native effort levels (no editable
+ * per-model custom effort list), falling back to Antigravity and Pi until the
+ * capability matrix loads.
+ */
+export function usesNativeEffortLevelsOnly(
+  provider: LLMProvider,
+  capabilities: Partial<Record<LLMProvider, ProviderCapabilities>> | null,
+): boolean {
+  return capabilities?.[provider]?.nativeEffortLevelsOnly ?? (provider === 'antigravity' || provider === 'pi');
+}
+
 let cachedCapabilities: ProviderCapabilitiesMap | null = null;
 let cachedForkingProviders: Set<LLMProvider> | null = null;
 let inFlightRequest: Promise<ProviderCapabilitiesMap> | null = null;

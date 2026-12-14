@@ -480,6 +480,8 @@ export const api = {
       patch(`/api/providers/${provider}/models/${recordId}${query({ workspacePath })}`, input),
     deleteModel: (provider: string, recordId: string | number, workspacePath?: string) =>
       del(`/api/providers/${provider}/models/${recordId}${query({ workspacePath })}`),
+    setVisibleBuiltinModels: (provider: string, modelIds: string[], workspacePath?: string) =>
+      put(`/api/providers/${provider}/models/visible-builtins${query({ workspacePath })}`, { modelIds }),
     setCustomModelsOnly: (provider: string, enabled: boolean, workspacePath?: string) =>
       put(`/api/providers/${provider}/models/custom-only${query({ workspacePath })}`, { enabled }),
     refreshModels: (provider: string, workspacePath?: string) =>

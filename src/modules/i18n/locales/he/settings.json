@@ -1,6 +1,7 @@
 {
   "title": "הגדרות",
   "tabs": {
+    "models": "מודלים",
     "account": "חשבון",
     "permissions": "הרשאות",
     "mcpServers": "שרתי MCP",

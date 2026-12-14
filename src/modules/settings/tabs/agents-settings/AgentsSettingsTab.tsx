@@ -76,7 +76,7 @@ export default function AgentsSettingsTab({
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <AgentCategoryTabsSection
-          categories={['account', 'permissions', 'skills']}
+          categories={['account', 'permissions', 'skills', 'models']}
           selectedAgent={selectedAgent}
           selectedCategory={selectedCategory}
           onSelectCategory={setSelectedCategory}

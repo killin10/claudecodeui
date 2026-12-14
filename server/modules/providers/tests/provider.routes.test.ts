@@ -385,6 +385,24 @@ test('the refresh route forwards workspacePath query parameter to refreshProvide
   assert.deepEqual(seen, [{ provider: 'opencode', workspacePath: '/tmp/work-a' }]);
 });
 
+test('visible-builtins validates bounded string arrays before writing, and [] clears the filter', async () => {
+  await withProviderServer(async baseUrl => {
+    const put = (body: unknown) => fetch(`${baseUrl}/api/providers/codex/models/visible-builtins?workspacePath=/tmp/test`, {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    for (const ids of [undefined, false, [' '], [3], ['a'.repeat(513)], Array(4097).fill('a')]) {
+      assert.equal((await put({ modelIds: ids })).status, 400);
+    }
+    for (const ids of [[' unavailable '], []]) {
+      const response = await put({ modelIds: ids });
+      assert.equal(response.status, 200);
+      const body = await response.json() as { data: { models: { VISIBLE_BUILTIN_MODELS: string[]; BUILTIN_OPTIONS: unknown[] } } };
+      assert.deepEqual(body.data.models.VISIBLE_BUILTIN_MODELS, ids.map(id => id.trim()));
+      assert.ok(body.data.models.BUILTIN_OPTIONS.length);
+    }
+  });
+});
+
 test('the custom-only route restricts a provider catalog to its custom models', async () => {
   await withProviderServer(async (baseUrl) => {
     type Catalog = {

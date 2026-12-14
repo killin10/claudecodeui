@@ -179,6 +179,10 @@ export type ProviderModelsBedrockSource = {
  * Provider model catalog returned by `GET /api/providers/:provider/models`.
  */
 export type ProviderModelsDefinition = {
+  /** Complete native choices for management, excluding derived presets. */
+  BUILTIN_OPTIONS?: ProviderModelOption[];
+  /** Provider-wide picker filter; empty means show every native option. */
+  VISIBLE_BUILTIN_MODELS?: string[];
   OPTIONS: ProviderModelOption[];
   DEFAULT: string;
   /**

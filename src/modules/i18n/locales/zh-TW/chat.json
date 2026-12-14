@@ -337,6 +337,14 @@
     "dismiss": "關閉失敗提示"
   },
   "modelLibrary": {
+    "filterSearch": "搜尋內建模型",
+    "filterNoMatch": "沒有相符的模型。",
+    "filterAll": "顯示全部 {{total}} 項",
+    "filterSelected": "僅顯示 {{selected}} / {{total}} 項",
+    "filterReset": "恢復顯示全部",
+    "filterHint": "勾選常用模型後，選擇器將只顯示所選項目。",
+    "filterSaving": "儲存中…",
+    "filterUnavailable": "已選模型在目前的目錄中無法使用。",
     "effortLevels": "推理等級",
     "effortLevelsHint": "選擇此模型支援的推理強度等級。若未選擇任何等級，將無法在輸入框中為此模型選擇等級。",
     "effortSummary": "推理：{{levels}}",

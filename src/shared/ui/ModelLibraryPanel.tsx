@@ -4,9 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
   Check,
-  EyeOff,
   Loader2,
-  LockKeyhole,
   Pencil,
   Plus,
   RefreshCw,
@@ -14,9 +12,9 @@ import {
   X,
 } from 'lucide-react';
 
-import { usesNativeEffortLevelsOnly } from '@/modules/chat/utils/providerPermissionPolicy';
+import { BuiltinModelFilter } from '@/shared/ui/BuiltinModelFilter';
 import { ALL_PROVIDERS, PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
-import { useProviderCapabilities } from '@/shared/hooks/useProviderCapabilities';
+import { useProviderCapabilities, usesNativeEffortLevelsOnly } from '@/shared/hooks/useProviderCapabilities';
 import { Badge, Button, Input, LLMProviderLogo } from '@/shared/ui';
 import { isCliDefaultOption } from '@/shared/utils';
 import type {
@@ -36,23 +34,17 @@ type ModelLibraryPanelProps = {
   initialProvider: LLMProvider;
   providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
   actions: ProviderModelActions;
+  hideProviderSelector?: boolean;
   onDone?: () => void;
 };
 
-/**
- * Rendered by chat's ChatInterface, ProviderSelectionEmptyState, and
- * CommandResultModal so the user can browse each provider's model catalog and
- * add or remove custom models.
- *
- * It is dialog body rather than a dialog — it opens no overlay of its own, and
- * each consumer supplies the Dialog around it. That is why it sits in modals/
- * with no Dialog in the file.
- */
+/** Shared model manager for the chat dialogs and the selected agent in settings. */
 export default function ModelLibraryPanel({
   initialProvider,
   providerModelCatalog,
   actions,
   onDone,
+  hideProviderSelector = false,
 }: ModelLibraryPanelProps) {
   const { t } = useTranslation();
   const [selectedProvider, setSelectedProvider] = useState(initialProvider);
@@ -293,7 +285,7 @@ export default function ModelLibraryPanel({
         )}
       </div>
 
-      <div className="scrollbar-thin flex shrink-0 gap-1 overflow-x-auto rounded-xl border border-border/70 bg-muted/25 p-1">
+      {!hideProviderSelector && <div className="scrollbar-thin flex shrink-0 gap-1 overflow-x-auto rounded-xl border border-border/70 bg-muted/25 p-1">
         {PROVIDERS.map((provider) => {
           const selected = provider.id === selectedProvider;
           return (
@@ -313,9 +305,11 @@ export default function ModelLibraryPanel({
             </button>
           );
         })}
-      </div>
+      </div>}
 
-      <div className="scrollbar-thin grid min-h-0 flex-1 items-start gap-4 overflow-y-auto pr-1 lg:grid-cols-[minmax(16rem,0.8fr)_minmax(20rem,1.2fr)]">
+      <div className={`scrollbar-thin grid min-h-0 flex-1 items-start gap-4 overflow-y-auto pr-1 ${hideProviderSelector
+        ? 'grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))]'
+        : 'lg:grid-cols-[minmax(16rem,0.8fr)_minmax(20rem,1.2fr)]'}`}>
         <form
           onSubmit={handleSubmit}
           className="h-fit rounded-2xl border border-border/70 bg-muted/20 p-4 shadow-sm"
@@ -571,9 +565,6 @@ export default function ModelLibraryPanel({
                     : 'Maintained by CloudCLI and read-only'}
                 </p>
               </div>
-              {!builtInModelsHidden && (
-                <Badge variant="secondary" className="rounded-full text-[10px]">{predefinedModels.length}</Badge>
-              )}
             </div>
             {bedrockSource && (
               <div className="mb-2 rounded-2xl border border-border/70 bg-background/70 px-3 py-2.5">
@@ -611,26 +602,10 @@ export default function ModelLibraryPanel({
                 )}
               </div>
             )}
-            {builtInModelsHidden ? (
-              <div className="flex items-center gap-2 rounded-2xl border border-dashed border-border bg-background/60 px-4 py-3 text-xs text-muted-foreground">
-                <EyeOff className="h-3.5 w-3.5 shrink-0" />
-                {t('chat:modelLibrary.builtInModelsHidden')}
-              </div>
-            ) : (
-              <div className="overflow-hidden rounded-2xl border border-border/70 bg-background/70">
-                {predefinedModels.map((option) => (
-                  <div key={option.recordId ?? option.value} className="flex items-center gap-3 border-b border-border/60 px-3 py-2.5 last:border-b-0">
-                    <LockKeyhole className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium text-foreground">{option.label}</p>
-                      {!isCliDefaultOption(option) && (
-                        <p className="truncate font-mono text-[10px] text-muted-foreground">{option.value}</p>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            <BuiltinModelFilter key={selectedProvider} provider={selectedProvider}
+              options={providerModelCatalog[selectedProvider]?.BUILTIN_OPTIONS ?? predefinedModels}
+              saved={providerModelCatalog[selectedProvider]?.VISIBLE_BUILTIN_MODELS ?? []}
+              hasCustom={options.some(option => option.isCustom)} hidden={builtInModelsHidden} save={actions.setVisibleBuiltinModels} />
           </section>
         </div>
       </div>

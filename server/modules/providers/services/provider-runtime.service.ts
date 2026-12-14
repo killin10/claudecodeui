@@ -41,7 +41,7 @@ const defaultDependencies: ProviderRuntimeServiceDependencies = {
   resolveProviderSessionId: (sessionId) => sessionsService.resolveProviderSessionId(sessionId),
   resolveResumeModel: (provider, sessionId, requestedModel) =>
     providerModelsService.resolveResumeModel(provider, sessionId, requestedModel),
-  getProviderModels: (provider, workspacePath) => providerModelsService.getProviderModels(provider, workspacePath),
+  getProviderModels: (provider, workspacePath) => providerModelsService.getProviderModels(provider, workspacePath, 'execution'),
 };
 
 const runtimeRunInterceptors = new Set<RuntimeRunInterceptor>();

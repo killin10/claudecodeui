@@ -355,6 +355,14 @@
     }
   },
   "modelLibrary": {
+    "filterSearch": "Integrierte Modelle suchen",
+    "filterNoMatch": "Keine passenden Modelle.",
+    "filterAll": "Alle {{total}} sichtbar",
+    "filterSelected": "{{selected}} von {{total}} sichtbar",
+    "filterReset": "Alle Modelle anzeigen",
+    "filterHint": "Wähle häufig genutzte Modelle aus, um nur diese in der Modellauswahl zu sehen.",
+    "filterSaving": "Wird gespeichert…",
+    "filterUnavailable": "Die ausgewählten Modelle sind hier nicht verfügbar.",
     "effortLevels": "Reasoning-Stufen",
     "effortLevelsHint": "Wähle die Reasoning-Effort-Stufen, die dieses Modell akzeptiert. Ohne Auswahl lässt sich im Composer für dieses Modell keine Stufe wählen.",
     "effortSummary": "Reasoning: {{levels}}",

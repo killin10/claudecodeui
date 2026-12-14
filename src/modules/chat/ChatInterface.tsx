@@ -37,7 +37,7 @@ import { Button, Dialog, DialogContent, DialogTitle } from '@/shared/ui';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
-import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
+import ModelLibraryPanel from '@/shared/ui/ModelLibraryPanel';
 
 type ChatInterfaceProps = {
   composerReplacement?: React.ReactNode;

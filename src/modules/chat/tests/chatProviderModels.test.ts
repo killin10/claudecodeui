@@ -41,6 +41,7 @@ vi.mock('@/shared/api', () => ({
       updateModel: mocks.mutation,
       deleteModel: mocks.mutation,
       setCustomModelsOnly: mocks.mutation,
+      setVisibleBuiltinModels: mocks.mutation,
     },
   },
 }));
@@ -68,6 +69,19 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.resetModules();
+});
+
+test('a settings library mutation replaces mounted chat options without a refetch', async () => {
+  const { useProviderModelLibrary } = await import('@/shared/hooks/useProviderModelLibrary');
+  const chat = await renderProviderState();
+  const settings = renderHook(() => useProviderModelLibrary('claude'));
+  await waitFor(() => assert.equal(chat.result.current.providerModelsLoading, false));
+  const before = mocks.models.mock.calls.length;
+  const updated = { DEFAULT: 'selected', OPTIONS: [{ value: 'selected', label: 'Selected' }] };
+  mocks.mutation.mockImplementation(() => okJson({ success: true, data: { models: updated } }));
+  await act(async () => settings.result.current.actions.setVisibleBuiltinModels('claude', ['selected']));
+  assert.deepEqual(chat.result.current.providerModelCatalog.claude, updated);
+  assert.equal(mocks.models.mock.calls.length, before);
 });
 
 test('each provider gets its own model from its own storage key', async () => {

@@ -11,20 +11,19 @@ import {
   supportsLastPermissionModeFallback,
 } from '@/modules/chat/utils/providerPermissionPolicy';
 import { api } from '@/shared/api';
-import type { CustomProviderModelInput, LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, SessionEstablishedContext, ProviderModelActions, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
+import type { LLMProvider, PendingPermissionRequest, PermissionMode, Project, ProjectSession, SessionEstablishedContext, ProviderModelOption, ProviderModelsDefinition } from '@/shared/types';
 import { ALL_PROVIDERS, ANTIGRAVITY_PERMISSION_MODES, OPENCODE_PERMISSION_MODES, PI_PERMISSION_MODES, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
 import {
   isProjectScopedCatalog,
   useProviderCapabilities,
-  usesNativeAliasOnly,
   usesNativeOptions,
 } from '@/shared/hooks/useProviderCapabilities';
 import {
   fetchSharedProviderModels,
-  invalidateProviderModelCatalog,
   subscribeToProviderModelCatalogInvalidation,
 } from '@/shared/hooks/useProviderModelCatalog';
+import { useProviderModelActions } from '@/shared/hooks/useProviderModelLibrary';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { getProviderModelStorageKey, isCliDefaultSentinel } from '@/shared/utils';
 
@@ -101,17 +100,6 @@ type UseChatProviderStateArgs = {
    * selects it, and cleared on New Session or navigating away.
    */
   currentSessionId?: string | null;
-};
-
-type ProviderModelMutationApiResponse = {
-  success?: boolean;
-  data?: {
-    model?: ProviderModelOption;
-    models?: ProviderModelsDefinition;
-  };
-  error?: {
-    message?: string;
-  };
 };
 
 type SessionSelectionApiResponse = {
@@ -229,8 +217,6 @@ export function useChatProviderState({
   // Monotonic per-provider sequence numbers so overlapping single-provider invalidations
   // and full refreshes never let an older, slower response overwrite a newer catalog.
   const singleProviderRefreshSeqRef = useRef(new Map<LLMProvider, number>());
-  // Identifies this hook instance so self-emitted catalog invalidations do not trigger redundant refetches.
-  const catalogSubscriberIdRef = useRef<symbol>(Symbol('chat-provider-state'));
   const sessionSelectionLoadRequestIdRef = useRef(0);
   const sessionModelMutationIdRef = useRef(0);
   const sessionEffortMutationIdRef = useRef(0);
@@ -336,9 +322,6 @@ export function useChatProviderState({
 
   // Keep Chat's model catalog synchronized with external invalidations (e.g. post-login refresh or account switches).
   useEffect(() => subscribeToProviderModelCatalogInvalidation((event) => {
-    if (event.source === catalogSubscriberIdRef.current) {
-      return;
-    }
     if (event.reason === 'sign-out') {
       providerModelsRequestIdRef.current += 1;
       for (const targetProvider of ALL_PROVIDERS) {
@@ -357,6 +340,17 @@ export function useChatProviderState({
       const targetProvider = event.provider;
       const requestId = providerModelsRequestIdRef.current;
       const seq = bumpProviderRefreshSeq(targetProvider);
+      if (event.catalog) {
+        setSessionSelectionRevision(revision => revision + 1);
+        const rename = event.renamed;
+        if (rename) {
+          if (localStorage.getItem(providerModelStorageKey(targetProvider)) === rename.from) {
+            localStorage.setItem(providerModelStorageKey(targetProvider), rename.to);
+          }
+          setProjectSelection(current => current?.provider === targetProvider && current.model === rename.from
+            ? { ...current, model: rename.to } : current);
+        }
+      }
       void fetchSharedProviderModels(
         'providers',
         targetProvider,
@@ -430,7 +424,8 @@ export function useChatProviderState({
       return null;
     }
 
-    return definition.OPTIONS.find((option) => option.value === model) ?? null;
+    return definition.OPTIONS.find((option) => option.value === model)
+      ?? definition.BUILTIN_OPTIONS?.find(option => option.value === model) ?? null;
   }, [providerModelCatalog]);
 
   const getEffortOptionsForModel = useCallback((
@@ -1251,169 +1246,7 @@ export function useChatProviderState({
     [effectiveProvider, providerModelCatalog],
   );
 
-  const applyProviderCatalog = useCallback((
-    targetProvider: LLMProvider,
-    models: ProviderModelsDefinition,
-    requestId: number,
-  ) => {
-    setSessionSelectionRevision((revision) => revision + 1);
-    bumpProviderRefreshSeq(targetProvider);
-    invalidateProviderModelCatalog(targetProvider, { source: catalogSubscriberIdRef.current });
-    if (providerModelsRequestIdRef.current !== requestId) {
-      void refreshProviderModelsRef.current();
-      return false;
-    }
-    setProviderModelCatalog((previous) => ({
-      ...previous,
-      [targetProvider]: models,
-    }));
-    return true;
-  }, [bumpProviderRefreshSeq]);
-
-  const readModelMutationResponse = useCallback(async (
-    response: Response,
-  ): Promise<Required<Pick<NonNullable<ProviderModelMutationApiResponse['data']>, 'model' | 'models'>>> => {
-    const body = (await response.json()) as ProviderModelMutationApiResponse;
-    if (!response.ok || !body.success || !body.data?.model || !body.data.models) {
-      throw new Error(body.error?.message || 'Unable to save this model.');
-    }
-
-    return {
-      model: body.data.model,
-      models: body.data.models,
-    };
-  }, []);
-
-  const createCustomModel = useCallback(async (
-    targetProvider: LLMProvider,
-    input: CustomProviderModelInput,
-  ) => {
-    const requestId = providerModelsRequestIdRef.current;
-    const response = await api.providers.createModel(targetProvider, input, workspacePath);
-    const result = await readModelMutationResponse(response);
-    applyProviderCatalog(targetProvider, result.models, requestId);
-  }, [applyProviderCatalog, readModelMutationResponse, workspacePath]);
-
-  const updateCustomModel = useCallback(async (
-    targetProvider: LLMProvider,
-    existing: ProviderModelOption,
-    input: CustomProviderModelInput,
-  ) => {
-    if (!existing.recordId) {
-      throw new Error('This model cannot be edited.');
-    }
-
-    const requestId = providerModelsRequestIdRef.current;
-    const sessionKey = selectedSessionKey;
-    const response = await api.providers.updateModel(targetProvider, existing.recordId, input, workspacePath);
-    const result = await readModelMutationResponse(response);
-    if (!applyProviderCatalog(targetProvider, result.models, requestId)) return;
-
-    if (providerModels[targetProvider] === existing.value) {
-      setStoredProviderModel(targetProvider, result.model.value);
-    }
-    setProjectSelection((current) => (
-      current?.provider === targetProvider && current.model === existing.value
-        ? { ...current, model: result.model.value }
-        : current
-    ));
-    if (selectedSessionKeyRef.current === sessionKey && provider === targetProvider && sessionModel === existing.value) {
-      setSessionSelection((current) => current ? {
-        ...current,
-        model: result.model.value,
-      } : current);
-    }
-  }, [
-    applyProviderCatalog,
-    workspacePath,
-    provider,
-    providerModels,
-    readModelMutationResponse,
-    sessionModel,
-    selectedSessionKey,
-    setStoredProviderModel,
-  ]);
-
-  const removeCustomModel = useCallback(async (
-    targetProvider: LLMProvider,
-    existing: ProviderModelOption,
-  ) => {
-    if (!existing.recordId) {
-      throw new Error('This model cannot be deleted.');
-    }
-
-    const requestId = providerModelsRequestIdRef.current;
-    const sessionKey = selectedSessionKey;
-    const response = await api.providers.deleteModel(targetProvider, existing.recordId, workspacePath);
-    const result = await readModelMutationResponse(response);
-    if (!applyProviderCatalog(targetProvider, result.models, requestId)) return;
-
-    // Removing a native-alias display name leaves the underlying native model and session intact.
-    if (usesNativeAliasOnly(targetProvider, providerCapabilities)) return;
-
-    if (providerModels[targetProvider] === existing.value) {
-      setStoredProviderModel(targetProvider, result.models.DEFAULT);
-    }
-    if (selectedSessionKeyRef.current === sessionKey && provider === targetProvider && sessionModel === existing.value) {
-      setSessionSelection((current) => current ? {
-        ...current,
-        model: result.models.DEFAULT,
-      } : current);
-    }
-  }, [
-    applyProviderCatalog,
-    workspacePath,
-    provider,
-    providerCapabilities,
-    providerModels,
-    readModelMutationResponse,
-    sessionModel,
-    selectedSessionKey,
-    setStoredProviderModel,
-  ]);
-
-  /**
-   * Applies the server's catalog for the new flag. A remembered per-provider
-   * model that the catalog no longer lists is moved to its `DEFAULT` by the
-   * reconciliation effect above; an open session keeps its recorded model.
-   */
-  const setCustomModelsOnly = useCallback(async (
-    targetProvider: LLMProvider,
-    enabled: boolean,
-  ) => {
-    const requestId = providerModelsRequestIdRef.current;
-    const response = await api.providers.setCustomModelsOnly(targetProvider, enabled, workspacePath);
-    const body = (await response.json()) as ProviderModelMutationApiResponse;
-    if (!response.ok || !body.success || !body.data?.models) {
-      throw new Error(body.error?.message || 'Unable to change this setting.');
-    }
-
-    applyProviderCatalog(targetProvider, body.data.models, requestId);
-  }, [applyProviderCatalog, workspacePath]);
-
-  /**
-   * Applies the catalog the server built from a new Amazon Bedrock listing.
-   * A remembered model the listing no longer holds moves to `DEFAULT`, as it
-   * does after `setCustomModelsOnly`.
-   */
-  const refreshProviderModels = useCallback(async (targetProvider: LLMProvider) => {
-    const requestId = providerModelsRequestIdRef.current;
-    const response = await api.providers.refreshModels(targetProvider, workspacePath);
-    const body = (await response.json()) as ProviderModelMutationApiResponse;
-    if (!response.ok || !body.success || !body.data?.models) {
-      throw new Error(body.error?.message || 'Unable to refresh the model list.');
-    }
-
-    applyProviderCatalog(targetProvider, body.data.models, requestId);
-  }, [applyProviderCatalog, workspacePath]);
-
-  const providerModelActions = useMemo<ProviderModelActions>(() => ({
-    create: createCustomModel,
-    update: updateCustomModel,
-    remove: removeCustomModel,
-    setCustomModelsOnly,
-    refresh: refreshProviderModels,
-  }), [createCustomModel, refreshProviderModels, removeCustomModel, setCustomModelsOnly, updateCustomModel]);
+  const providerModelActions = useProviderModelActions(workspacePath);
 
   return {
     provider: effectiveProvider,

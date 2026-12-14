@@ -1,6 +1,7 @@
 {
   "title": "Ayarlar",
   "tabs": {
+    "models": "Modeller",
     "account": "Hesap",
     "permissions": "İzinler",
     "mcpServers": "MCP Sunucuları",

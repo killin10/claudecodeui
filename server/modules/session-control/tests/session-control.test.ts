@@ -46,6 +46,19 @@ async function fixture(t: test.TestContext) {
   return { root, userId, create };
 }
 
+test('session validation can still bind a legitimate native model hidden from pickers', async t => {
+  const realCatalog = providerModelsService.getProviderModels;
+  const { create } = await fixture(t);
+  providerModelsService.getProviderModels = realCatalog;
+  const native = (await realCatalog('codex')).BUILTIN_OPTIONS!;
+  assert.ok(native.length > 1);
+  const picker = await providerModelsService.setVisibleBuiltinModels('codex', [native[1].value]);
+  assert.ok(!picker.OPTIONS.some(option => option.value === native[0].value));
+  const { sessionId } = await create({ model: native[0].value });
+  assert.equal(sessionsDb.getSessionById(sessionId)?.model, native[0].value);
+  assert.equal(await providerModelsService.resolveResumeModel('codex', sessionId), native[0].value);
+});
+
 test('Antigravity automation runs for its owner and keeps its chat private', async t => {
   const { root, userId } = await fixture(t);
   projectsDb.createProjectPath(root);

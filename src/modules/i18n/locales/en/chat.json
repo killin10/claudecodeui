@@ -569,6 +569,14 @@
     }
   },
   "modelLibrary": {
+    "filterSearch": "Search built-in models",
+    "filterNoMatch": "No matching models.",
+    "filterAll": "Showing all {{total}}",
+    "filterSelected": "Showing {{selected}} / {{total}}",
+    "filterReset": "Show all models",
+    "filterHint": "Select your frequent models to show only those in the picker.",
+    "filterSaving": "Saving…",
+    "filterUnavailable": "Saved models are unavailable here.",
     "effortLevels": "Reasoning levels",
     "effortLevelsHint": "Select the reasoning-effort levels this model accepts. If none are selected, no effort level can be chosen for this model in the composer.",
     "effortSummary": "Reasoning: {{levels}}",

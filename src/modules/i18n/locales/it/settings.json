@@ -1,6 +1,7 @@
 {
   "title": "Impostazioni",
   "tabs": {
+    "models": "Modelli",
     "account": "Account",
     "permissions": "Permessi",
     "mcpServers": "Server MCP",

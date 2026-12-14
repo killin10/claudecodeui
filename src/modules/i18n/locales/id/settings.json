@@ -1,6 +1,7 @@
 {
   "title": "Pengaturan",
   "tabs": {
+    "models": "Model",
     "account": "Akun",
     "permissions": "Izin",
     "mcpServers": "Server MCP",

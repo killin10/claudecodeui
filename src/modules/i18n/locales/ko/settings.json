@@ -1,6 +1,7 @@
 {
   "title": "설정",
   "tabs": {
+    "models": "모델",
     "account": "계정",
     "permissions": "권한",
     "mcpServers": "MCP 서버",

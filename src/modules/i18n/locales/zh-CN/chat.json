@@ -403,6 +403,14 @@
     "dismiss": "关闭失败提示"
   },
   "modelLibrary": {
+    "filterSearch": "搜索内置模型",
+    "filterNoMatch": "没有匹配的模型。",
+    "filterAll": "显示全部 {{total}} 项",
+    "filterSelected": "仅显示 {{selected}} / {{total}} 项",
+    "filterReset": "恢复显示全部",
+    "filterHint": "勾选常用模型后，选择器将只显示所选项。",
+    "filterSaving": "保存中…",
+    "filterUnavailable": "已选模型在当前目录中不可用。",
     "effortLevels": "推理级别",
     "effortLevelsHint": "选择此模型支持的推理强度级别。若未选择任何级别，将无法在输入框中为此模型选择级别。",
     "effortSummary": "推理：{{levels}}",

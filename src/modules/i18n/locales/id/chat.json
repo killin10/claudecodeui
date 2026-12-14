@@ -392,6 +392,14 @@
     "close": "Tutup"
   },
   "modelLibrary": {
+    "filterSearch": "Cari model bawaan",
+    "filterNoMatch": "Tidak ada model yang cocok.",
+    "filterAll": "Menampilkan semua {{total}} model",
+    "filterSelected": "Menampilkan {{selected}} dari {{total}}",
+    "filterReset": "Tampilkan semua model",
+    "filterHint": "Centang model yang sering digunakan agar hanya model tersebut yang muncul di pemilih.",
+    "filterSaving": "Menyimpan…",
+    "filterUnavailable": "Model yang dipilih tidak tersedia di sini.",
     "effortLevels": "Tingkat penalaran",
     "effortLevelsHint": "Pilih tingkat upaya penalaran yang diterima model ini. Jika tidak ada yang dipilih, tidak ada tingkat yang bisa dipilih untuk model ini di composer.",
     "effortSummary": "Penalaran: {{levels}}",

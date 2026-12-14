@@ -438,6 +438,14 @@
     "close": "Zavřít"
   },
   "modelLibrary": {
+    "filterSearch": "Hledat vestavěné modely",
+    "filterNoMatch": "Žádné odpovídající modely.",
+    "filterAll": "Zobrazeny všechny ({{total}})",
+    "filterSelected": "Zobrazeno {{selected}} / {{total}}",
+    "filterReset": "Zobrazit všechny modely",
+    "filterHint": "Vyberte často používané modely. V nabídce se pak zobrazí jen vybrané.",
+    "filterSaving": "Ukládání…",
+    "filterUnavailable": "Vybrané modely zde nejsou dostupné.",
     "customModelsOnly": "Používat jen mé modely",
     "customModelsOnlyHint": "Skryje vestavěné modely {{provider}} ve všech výběrech modelu a nastaví váš první model jako výchozí. Vestavěné modely zůstanou v seznamu, dokud nepřidáte model.",
     "builtInModelsHidden": "Skryto ve výběrech modelu, dokud je zapnuto „Používat jen mé modely“.",

@@ -35,6 +35,7 @@ export default function AgentCategoryTabsSection({
                 : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
+            {category === 'models' && t('tabs.models')}
             {category === 'account' && t('tabs.account')}
             {category === 'permissions' && t('tabs.permissions')}
             {category === 'skills' && t('tabs.skills', {

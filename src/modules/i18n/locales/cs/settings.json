@@ -1,6 +1,7 @@
 {
   "title": "Nastavení",
   "tabs": {
+    "models": "Modely",
     "account": "Účet",
     "permissions": "Oprávnění",
     "mcpServers": "MCP servery",

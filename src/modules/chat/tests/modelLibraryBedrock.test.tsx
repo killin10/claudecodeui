@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { test } from 'vitest';
 
 import '@/modules/i18n';
-import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
+import ModelLibraryPanel from '@/shared/ui/ModelLibraryPanel';
 import type { LLMProvider, ProviderModelActions, ProviderModelsDefinition } from '@/shared/types';
 
 /**
@@ -33,6 +33,7 @@ const createActions = (refresh: ProviderModelActions['refresh']) => ({
   update: async () => {},
   remove: async () => {},
   setCustomModelsOnly: async () => {},
+  setVisibleBuiltinModels: async () => {},
   refresh,
 }) satisfies ProviderModelActions;
 

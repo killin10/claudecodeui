@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { usesNativeEffortLevelsOnly } from '@/shared/hooks/useProviderCapabilities';
+
 import {
   isPermissionModeExplicit,
   resolveEffectivePermissionMode,
   shouldTrackExplicitPermissionChoice,
   supportsLastPermissionModeFallback,
-  usesNativeEffortLevelsOnly,
 } from '@/modules/chat/utils/providerPermissionPolicy';
 
 describe('providerPermissionPolicy', () => {

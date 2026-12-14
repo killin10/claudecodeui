@@ -305,6 +305,14 @@
     "dismiss": "Ignora l'avviso di errore"
   },
   "modelLibrary": {
+    "filterSearch": "Cerca modelli integrati",
+    "filterNoMatch": "Nessun modello corrispondente.",
+    "filterAll": "Tutti i {{total}} modelli visibili",
+    "filterSelected": "Visibili {{selected}} su {{total}}",
+    "filterReset": "Mostra tutti i modelli",
+    "filterHint": "Seleziona i modelli che usi spesso per mostrare solo quelli nel selettore.",
+    "filterSaving": "Salvataggio…",
+    "filterUnavailable": "I modelli selezionati non sono disponibili qui.",
     "effortLevels": "Livelli di ragionamento",
     "effortLevelsHint": "Seleziona i livelli di sforzo di ragionamento accettati da questo modello. Senza selezione, nel composer non si potrà scegliere alcun livello per questo modello.",
     "effortSummary": "Ragionamento: {{levels}}",

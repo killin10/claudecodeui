@@ -139,6 +139,7 @@ const createTestService = (options: {
   activeModel?: (provider: LLMProvider, sessionId?: string) => string | undefined;
   nativeSelection?: ProviderCurrentActiveModel;
   nativeReadError?: Error;
+  definition?: ProviderModelsDefinition;
   onCatalogRead?: (provider: LLMProvider, workspacePath?: string) => void;
   defaultModel?: (workspacePath?: string) => string;
 } = {}) => {
@@ -154,7 +155,7 @@ const createTestService = (options: {
         catalogPolicy: providerRegistry.resolveProvider(provider).models.catalogPolicy,
         getSupportedModels: async (workspacePath) => {
           options.onCatalogRead?.(provider, workspacePath);
-          return createModels(options.defaultModel?.(workspacePath) ?? `${provider}-default`);
+          return options.definition ?? createModels(options.defaultModel?.(workspacePath) ?? `${provider}-default`);
         },
         getCurrentActiveModel: async (sessionId) => {
           if (options.nativeReadError) throw options.nativeReadError;
@@ -169,6 +170,30 @@ const createTestService = (options: {
 
   return { service, catalog, sessions, settings };
 };
+
+test('builtin filters narrow discovery, never explicit execution or the management list', async () => {
+  const definition = { DEFAULT: 'a', OPTIONS: [
+    { value: 'a', label: 'A' }, { value: 'b', label: 'B' },
+    { value: 'b.high', label: 'High', presetFor: 'b' },
+  ] };
+  const { service } = createTestService({ definition });
+  const visible = await service.setVisibleBuiltinModels('codex', [' b ', '', 'b']);
+  assert.deepEqual(visible.VISIBLE_BUILTIN_MODELS, ['b']);
+  assert.deepEqual(visible.BUILTIN_OPTIONS, definition.OPTIONS.slice(0, 2));
+  assert.deepEqual(visible.OPTIONS.map(o => o.value), ['b', 'b.high']);
+  assert.equal(visible.DEFAULT, 'b');
+  const execution = await service.getProviderModels('codex', undefined, 'execution');
+  assert.ok(execution.OPTIONS.some(o => o.value === 'a'));
+  assert.equal(execution.DEFAULT, 'b');
+  const stale = await service.setVisibleBuiltinModels('codex', ['gone']);
+  assert.deepEqual(stale.VISIBLE_BUILTIN_MODELS, ['gone']);
+  assert.equal(stale.OPTIONS.length, 3);
+  const created = await service.createCustomModel('codex', { id: 'custom', model: 'Custom' });
+  assert.deepEqual(created.models.OPTIONS.map(o => o.value), ['custom']);
+  assert.equal((await service.setCustomModelsOnly('codex', true)).BUILTIN_OPTIONS?.length, 2);
+  await service.setCustomModelsOnly('codex', false);
+  assert.equal((await service.setVisibleBuiltinModels('codex', [])).DEFAULT, 'a');
+});
 
 test('native session variants survive even when the model is the catalog default', async () => {
   const { service } = createTestService({ nativeSelection: { model: 'opencode-default', effort: 'deep', source: 'session' } });

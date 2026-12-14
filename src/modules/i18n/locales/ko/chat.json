@@ -368,6 +368,14 @@
     "dismiss": "실패 알림 닫기"
   },
   "modelLibrary": {
+    "filterSearch": "기본 제공 모델 검색",
+    "filterNoMatch": "일치하는 모델이 없습니다.",
+    "filterAll": "전체 {{total}}개 표시",
+    "filterSelected": "{{total}}개 중 {{selected}}개 표시",
+    "filterReset": "전체 모델 표시",
+    "filterHint": "자주 쓰는 모델을 체크하면 선택기에 해당 모델만 표시됩니다.",
+    "filterSaving": "저장 중…",
+    "filterUnavailable": "선택한 모델은 여기에서 사용할 수 없습니다.",
     "effortLevels": "추론 수준",
     "effortLevelsHint": "이 모델이 지원하는 추론 노력 수준을 선택하세요. 선택하지 않으면 작성기에서 이 모델의 수준을 고를 수 없습니다.",
     "effortSummary": "추론: {{levels}}",

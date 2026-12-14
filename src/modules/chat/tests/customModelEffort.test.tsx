@@ -4,7 +4,7 @@ import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library
 import { beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
-import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
+import ModelLibraryPanel from '@/shared/ui/ModelLibraryPanel';
 import { resetUserPreferences } from '@/shared/userSettings';
 import type {
   CustomProviderModelInput,
@@ -106,6 +106,7 @@ const createActions = () => {
     },
     remove: async () => {},
     setCustomModelsOnly: async () => {},
+    setVisibleBuiltinModels: async () => {},
     refresh: async () => {},
   };
   return { actions, created, updated };

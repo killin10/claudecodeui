@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
-import ModelLibraryPanel from '@/modules/chat/modals/ModelLibraryPanel';
+import ModelLibraryPanel from '@/shared/ui/ModelLibraryPanel';
 import ProviderSelectionEmptyState from '@/modules/chat/transcript/ProviderSelectionEmptyState';
 import { resetProviderModelCatalogCacheForTests } from '@/shared/hooks/useProviderModelCatalog';
 import { resetUserPreferences } from '@/shared/userSettings';
@@ -104,6 +104,7 @@ const createActions = (setCustomModelsOnly: ProviderModelActions['setCustomModel
   update: async () => {},
   remove: async () => {},
   setCustomModelsOnly,
+  setVisibleBuiltinModels: async () => {},
   refresh: async () => {},
 }) satisfies ProviderModelActions;
 
