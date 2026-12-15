@@ -1049,6 +1049,34 @@ test('an error reported before the turn runs ends it with that error, once', asy
   assert.equal(turn.frames.at(-1)?.exitCode, 1);
 });
 
+test('shared host idle delay defaults to 30 minutes, with short tests and explicit overrides', async t => {
+  const { acquireSharedOpenCodeServer, shutdownOpenCodeServers } = await import('../list/opencode/opencode-server.provider.js');
+  setEnv('FAKE_OPENCODE_LOG', path.join(tempRoot, 'idle-delay.jsonl'));
+  setEnv('FAKE_OPENCODE_SCENARIO', JSON.stringify({ steps: [] }));
+  const originalContext = process.env.NODE_TEST_CONTEXT;
+  const originalIdle = process.env.CLOUDCLI_OPENCODE_SHARED_IDLE_MS;
+  try {
+    for (const [context, override, expected] of [
+      [undefined, undefined, 1_800_000],
+      ['child-v8', undefined, 200],
+      ['child-v8', '45000', 45_000],
+    ] as const) {
+      const { server } = await acquireSharedOpenCodeServer(AbortSignal.timeout(10_000));
+      setEnv('NODE_TEST_CONTEXT', context);
+      setEnv('CLOUDCLI_OPENCODE_SHARED_IDLE_MS', override);
+      // Observe the last lease's timer directly rather than waiting for real time to pass.
+      const timer = t.mock.method(globalThis, 'setTimeout');
+      server.close();
+      timer.mock.restore();
+      assert.equal(timer.mock.calls[0]?.arguments[1], expected);
+    }
+  } finally {
+    setEnv('NODE_TEST_CONTEXT', originalContext);
+    setEnv('CLOUDCLI_OPENCODE_SHARED_IDLE_MS', originalIdle);
+    await shutdownOpenCodeServers();
+  }
+});
+
 test('shutdown drains active private servers and shared leases without waiting for idle', async () => {
   const { shutdownOpenCodeServers, acquireSharedOpenCodeServer } = await import('../list/opencode/opencode-server.provider.js');
   setEnv('FAKE_OPENCODE_LOG', path.join(tempRoot, 'stop-hosts.jsonl'));

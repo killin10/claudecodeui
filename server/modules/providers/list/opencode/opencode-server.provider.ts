@@ -7,7 +7,7 @@ import { OpenCode } from '@opencode/client';
 import { recordDarwinHost } from './opencode-process.provider.js';
 
 const START_TIMEOUT_MS = 60_000;
-const SHARED_HOST_IDLE_MS = 5 * 60_000;
+const SHARED_HOST_IDLE_MS = 30 * 60_000;
 
 function sharedIdleMs() {
   const value = Number(process.env.CLOUDCLI_OPENCODE_SHARED_IDLE_MS?.trim() || NaN);

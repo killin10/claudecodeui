@@ -80,7 +80,7 @@ test('acquireSharedOpenCodeServer honors an aborted signal without spawning', as
   await assert.rejects(() => acquireSharedOpenCodeServer(controller.signal), /cancelled/);
 });
 
-test('maintainOpenCodeBackgroundHost(false, true) immediately disposes a starting shared host without idling 2s', async (t) => {
+test('maintainOpenCodeBackgroundHost(false, true) immediately disposes a starting shared host without waiting for idle', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cloudcli-opencode-shutdown-'));
   const pidFile = path.join(dir, 'opencode.pid');
   const binPath = path.join(dir, 'opencode');
@@ -138,7 +138,7 @@ test('maintainOpenCodeBackgroundHost(false, true) immediately disposes a startin
   }
   const elapsedMs = Date.now() - shutdownAt;
   assert.equal(exited, true, 'starting shared host should be killed immediately on shutdown');
-  assert.ok(elapsedMs < 1200, `Expected immediate disposal without 2s idle timer, took ${elapsedMs}ms`);
+  assert.ok(elapsedMs < 1200, `Expected immediate disposal without waiting for the idle timer, took ${elapsedMs}ms`);
 });
 
 test('OpenCode task host keys background report instructions by appSessionId when supplied', async (t) => {
