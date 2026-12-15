@@ -334,6 +334,8 @@ export async function acquireSharedOpenCodeServer(signal: AbortSignal) {
       server: {
         url: host.server.url,
         close: release,
+        // A retained runtime may only accept a new prompt under the same host configuration.
+        isCurrent: () => !released && !entry.closed && sharedHostKey() === key,
         closed: host.server.closed,
       },
     };

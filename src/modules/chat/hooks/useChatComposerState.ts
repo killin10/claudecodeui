@@ -69,6 +69,7 @@ type UseChatComposerStateArgs = {
   sendByCtrlEnter?: boolean;
   /** From the capability matrix, like `supportsSideQuestions`: whether the provider can take a message into a running turn (`chat.steer`). Gates the send menu's Steer choice. */
   supportsSteering?: boolean;
+  preservesBackgroundWorkOnNewTurn?: boolean;
   onSessionProcessing?: MarkSessionProcessing;
   /**
    * Invoked with the freshly allocated session id when the user sends the
@@ -276,6 +277,7 @@ export function useChatComposerState({
   isRozHost = false,
   sendByCtrlEnter,
   supportsSteering = false,
+  preservesBackgroundWorkOnNewTurn = false,
   onSessionProcessing,
   onSessionEstablished,
   onFileOpen,
@@ -1494,13 +1496,10 @@ export function useChatComposerState({
         });
       }
 
-      // A new turn replaces the CLI process a session's background work runs
-      // under: the agents, workflows and commands it still has going are
-      // stopped, or finish where nothing is listening. Sending is the user's
-      // call, but not one to make for them — and queueing behind the work,
-      // which the server holds until it finishes, is the safe alternative.
+      // Unless the runtime explicitly supports handoff, a new turn can
+      // replace the process running these tasks. Keep the safe queue option.
       const backgroundActivity = processingSessionsRef.current?.get(targetSessionId);
-      if (backgroundActivity?.background) {
+      if (backgroundActivity?.background && preservesBackgroundWorkOnNewTurn !== true) {
         const work = ownBackgroundTasks(backgroundActivity.tasks ?? [])
           .map((task) => describeBackgroundTask(task, t));
         const choice = submitOptions?.presetBackgroundChoice ?? await askBeforeSendingOverBackgroundWork(work);
@@ -1629,6 +1628,7 @@ export function useChatComposerState({
       slashCommands,
       steerIntoRunningTurn,
       supportsSteering,
+      preservesBackgroundWorkOnNewTurn,
       refuseUnresolvedRouteSession,
       t,
       usesNativeSlashCommands,

@@ -208,6 +208,20 @@ test('turn running, cannot be interrupted: the menu Stop row is disabled', () =>
   assert.equal(onAbortSession.mock.calls.length, 0, 'a disabled Stop row does nothing');
 });
 
+test('a preserving provider keeps direct Send over background work but still offers foreground controls', () => {
+  const onSubmit = vi.fn((event) => event.preventDefault());
+  const composer = (isLoading: boolean) => <UiPreferencesProvider><ChatComposer {...props({
+    activity: BACKGROUND, isLoading, preservesBackgroundWorkOnNewTurn: true, onSubmit,
+  })} /></UiPreferencesProvider>;
+  const view = render(composer(false));
+  assert.equal(hasMenuTrigger(), false);
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  assert.equal(onSubmit.mock.calls.length, 1);
+  assert.equal(screen.queryByRole('dialog'), null);
+  view.rerender(composer(true));
+  assert.ok(hasMenuTrigger());
+});
+
 test('while only background work runs the send button is the menu, ending in Send anyway', () => {
   render(<UiPreferencesProvider><ChatComposer {...props({ activity: BACKGROUND })} /></UiPreferencesProvider>);
 

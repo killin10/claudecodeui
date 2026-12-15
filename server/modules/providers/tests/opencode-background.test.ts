@@ -190,6 +190,18 @@ function deliverShell(db: Database.Database, sessionId = 'ses_root', at = 30) {
     JSON.stringify({ time: { created: at }, metadata: { source: 'shell', shellID: 'sh_owned', state: 'completed', exit: 0 } }));
 }
 
+test('a shell upgraded to a detached model tool waits for delivery even after native exit', () => {
+  const work = new OpenCodeBackgroundWork();
+  const data = { sessionID: 'ses_root', shell: { id: 'sh_owned', command: 'pwd', metadata: { background: true } } };
+  work.trackNativeShell({ type: 'session.shell.started', data, created: 1 } as never, false);
+  work.track(shellMessage(), false, 'ses_root');
+  work.trackNativeShell({ type: 'session.shell.ended', data } as never, false);
+  assert.equal(work.pending, true);
+  work.notificationDelivered('ses_root', { source: 'shell', shellID: 'sh_owned' });
+  work.executionEnded('ses_root');
+  assert.equal(work.pending, false);
+});
+
 test('a shell delivery before its tool snapshot cannot resurrect work under a different tool ID', () => {
   const work = new OpenCodeBackgroundWork();
   const start = { type: 'session.shell.started', created: 1, data: {

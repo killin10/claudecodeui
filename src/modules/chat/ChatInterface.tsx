@@ -200,6 +200,7 @@ function ChatInterface({
     supportsMessageForking,
     supportsSideQuestions,
     supportsSteering,
+    preservesBackgroundWorkOnNewTurn,
     supportsContextClearing,
     usesNativeSlashCommands,
   } = useChatProviderState({
@@ -346,6 +347,7 @@ function ChatInterface({
     isConnected,
     sendByCtrlEnter,
     supportsSteering,
+    preservesBackgroundWorkOnNewTurn,
     isRozHost: Boolean(hostExecution),
     onSessionProcessing,
     onSessionEstablished: handleSessionEstablished,
@@ -763,6 +765,7 @@ function ChatInterface({
           onDeleteQueuedDraft={deleteQueuedDraft}
           onSendMenuChoice={handleSendMenuChoice}
           supportsSteering={supportsSteering}
+          preservesBackgroundWorkOnNewTurn={preservesBackgroundWorkOnNewTurn}
           pendingSteers={pendingSteers}
           attachedFiles={attachedFiles}
           onRemoveAttachment={(index) =>

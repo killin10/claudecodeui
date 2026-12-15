@@ -2,8 +2,8 @@ import path from 'node:path';
 
 import type { OpenCodeClient, OpenCodeEvent, SessionMessageInfo, JsonValue } from '@opencode/client';
 
-import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
-import { isOpenCodeNotFoundError, readOpenCodeErrorMessage } from '@/shared/utils.js';
+import type { AnyRecord, BackgroundTaskSummary, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
+import { createNormalizedMessage, isOpenCodeNotFoundError, readOpenCodeErrorMessage } from '@/shared/utils.js';
 
 import { withOpenCodeDb } from './opencode-db.provider.js';
 import { OpenCodeEventProjector } from './opencode-events.provider.js';
@@ -28,6 +28,7 @@ export class OpenCodeTurnEvents {
   private readonly foreignSessions = new Set<string>();
   private messageQueue = Promise.resolve();
   private sawBusy = false;
+  private readonly reportedTasks = new Map<string, BackgroundTaskSummary>();
   private readonly rootToolMessages = new Set<string>();
   private readonly settledChildren = new Set<string>();
   private readonly childToolIds = new Map<string, string>();
@@ -80,12 +81,40 @@ export class OpenCodeTurnEvents {
     if (host.providerSessionId) this.register(host.providerSessionId);
   }
 
+  resetForeground(): void {
+    // A trailing session.idle from the last execution is not the next reply.
+    this.sawBusy = false;
+  }
+
+  // The activity strip folds these onto the original tool call, even when
+  // completion arrives through another turn's writer or a reconciliation.
+  private publishTaskChanges(status = 'completed'): void {
+    const running = new Map(this.host.work.runningTasks.map(task => [task.taskId, task]));
+    for (const task of running.values()) {
+      if (this.reportedTasks.get(task.taskId)?.toolUseId === task.toolUseId) continue;
+      this.reportedTasks.set(task.taskId, task);
+      this.context.send(createNormalizedMessage({
+        kind: 'task_status', event: 'started', ...task, status: 'running',
+        provider: 'opencode', sessionId: this.context.sessionId(),
+      }));
+    }
+    for (const [id, task] of this.reportedTasks) {
+      if (running.has(id)) continue;
+      this.reportedTasks.delete(id);
+      this.context.send(createNormalizedMessage({
+        kind: 'task_status', event: 'notification', ...task, status,
+        provider: 'opencode', sessionId: this.context.sessionId(),
+      }));
+    }
+  }
+
   register(sessionId: string): void { this.ownedSessions.add(sessionId); }
 
   flush(): Promise<void> { return this.messageQueue; }
 
   /** Runtime reconciliation republishes cards after correcting missed terminal events. */
   async refreshBackgroundCards(): Promise<void> {
+    this.publishTaskChanges();
     for (const messageID of this.rootToolMessages) this.forwardMessage(messageID);
     await this.messageQueue;
   }
@@ -170,6 +199,7 @@ export class OpenCodeTurnEvents {
       for (const normalized of this.context.normalize({ type: 'session.message', message }, this.context.sessionId())) {
         this.projector.publish(parentToolUseId ? { ...normalized, parentToolUseId } : normalized);
       }
+      if (message.type === 'assistant' && message.content.some(part => part.type === 'tool')) this.publishTaskChanges();
     }).catch((error) => {
       if (!this.host.aborted) this.context.fail(`Cannot read OpenCode message: ${readOpenCodeErrorMessage(error)}`);
     });
@@ -183,6 +213,7 @@ export class OpenCodeTurnEvents {
       : this.shellMessageIds.get(key) ?? findShellMessageId(sessionID, shell.id);
     this.shellMessageIds.set(key, messageId);
     this.host.work.trackNativeShell(event, Boolean(parentToolUseId));
+    this.publishTaskChanges(event.type === 'session.shell.ended' && shell.exit !== 0 ? 'failed' : 'completed');
     this.forwardMessage(messageId, undefined, sessionID, parentToolUseId);
     if (event.type === 'session.shell.ended') void this.messageQueue.then(this.context.settleBackground);
   };
@@ -227,6 +258,8 @@ export class OpenCodeTurnEvents {
     if (event.type === 'session.execution.succeeded' || event.type === 'session.execution.failed' || event.type === 'session.execution.interrupted') {
       this.settledChildren.add(data.sessionID);
       this.host.work.executionEnded(data.sessionID);
+      this.publishTaskChanges(event.type === 'session.execution.failed' ? 'failed'
+        : event.type === 'session.execution.interrupted' ? 'stopped' : 'completed');
       this.context.settleBackground();
       this.flushRootToolRefresh();
       return;
@@ -270,7 +303,7 @@ export class OpenCodeTurnEvents {
       case 'session.execution.succeeded':
         await this.messageQueue;
         this.host.work.executionEnded(data.sessionID);
-        if (data.sessionID === this.host.providerSessionId) this.context.foregroundFinished();
+        if (this.sawBusy) this.context.foregroundFinished();
         return;
       case 'session.execution.interrupted':
         if (data.sessionID === this.host.providerSessionId) this.context.fail(`OpenCode execution interrupted: ${event.data.reason}`);
@@ -328,6 +361,7 @@ export class OpenCodeTurnEvents {
     }
     if (event.type === 'session.synthetic') {
       this.host.work.notificationDelivered(data.sessionID, data.metadata, event.created);
+      this.publishTaskChanges(data.metadata?.state);
     }
     if (event.type === 'permission.replied') this.context.gateway.settlePermission(event.data.requestID, event.data.sessionID);
     if (data.sessionID !== this.host.providerSessionId) {

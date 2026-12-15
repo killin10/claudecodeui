@@ -288,6 +288,8 @@ export type ProviderCapabilities = {
   supportsSideQuestions: boolean;
   /** Whether a message can be sent into a running turn (`chat.steer`). */
   supportsSteering: boolean;
+  /** True only when an ordinary new turn keeps the session's background tasks alive. */
+  preservesBackgroundWorkOnNewTurn?: boolean;
   /** What the provider's MCP config format can hold. */
   mcp: ProviderMcpCapabilities;
   /** Whether a session's context can be cleared while keeping earlier history readable. */

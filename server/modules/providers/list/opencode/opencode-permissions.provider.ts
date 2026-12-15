@@ -257,6 +257,17 @@ export class OpenCodePermissionGateway {
     if (this.forms.get(id)?.sessionID === sessionId) this.pending.get(id)?.settle();
   }
 
+  beginTurn(options: AnyRecord, userId?: string | number | null): void {
+    for (const [id, prompt] of this.pending) {
+      const owner = this.promptSessions.get(id) ?? this.forms.get(id)?.sessionID;
+      if (owner === this.host.providerSessionId || owner === 'global') prompt.settle('cancelled');
+    }
+    this.context.userId = userId ?? null;
+    this.context.permissionMode = options.permissionMode;
+    this.context.unattended = options.unattended === true;
+    this.context.sessionSummary = options.sessionSummary;
+  }
+
   close(): void {
     for (const prompt of this.pending.values()) prompt.settle('cancelled');
   }
@@ -320,6 +331,10 @@ export class OpenCodePermissionGateway {
     onTimeout(): void;
   }) => {
     if (this.pending.has(prompt.requestId)) return;
+    const owner = this.promptSessions.get(prompt.requestId) ?? this.forms.get(prompt.requestId)?.sessionID;
+    if (owner && owner !== 'global' && owner !== this.host.providerSessionId) {
+      prompt.context = { ...prompt.context, childSessionId: owner };
+    }
     let replying = false;
     const pending: PendingOpenCodePrompt = {
       requestId: prompt.requestId,

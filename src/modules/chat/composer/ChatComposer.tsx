@@ -106,6 +106,7 @@ type ChatComposerProps = {
   supportsSideQuestions?: boolean;
   /** Whether the provider can take a message into a running turn; gates the send menu's Steer row the same way `supportsSideQuestions` gates its row. */
   supportsSteering?: boolean;
+  preservesBackgroundWorkOnNewTurn?: boolean;
   /** Messages sent into the running turn that the agent has not read yet, each shown as a card above the composer until its echo lands in the transcript. */
   pendingSteers?: PendingSteer[];
   attachedFiles: File[];
@@ -192,6 +193,7 @@ export default function ChatComposer({
   onSendMenuChoice,
   supportsSideQuestions,
   supportsSteering = false,
+  preservesBackgroundWorkOnNewTurn = false,
   pendingSteers = NO_PENDING_STEERS,
   attachedFiles,
   onRemoveAttachment,
@@ -582,7 +584,7 @@ export default function ChatComposer({
               providerLabel={providerLabel}
             />
 
-            {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
+            {(isLoading || (activity?.background && preservesBackgroundWorkOnNewTurn !== true)) && hasAnyInput && !isRecording && !isTranscribing ? (
               // The caret-trigger menu only replaces the plain button when there is
               // something to send: an empty composer during a turn keeps the
               // one-tap ■ Stop below, and an empty composer during background

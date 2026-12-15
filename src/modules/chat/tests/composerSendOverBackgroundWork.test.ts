@@ -52,7 +52,7 @@ const backgroundOnly: SessionActivityMap = new Map([[
 
 const uploads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/assets/files'));
 
-const render = (processingSessions: SessionActivityMap) => {
+const render = (processingSessions: SessionActivityMap, preservesBackgroundWorkOnNewTurn?: boolean) => {
   const sent: Array<{ type: string }> = [];
   const view = renderHook(() =>
     useChatComposerState({
@@ -60,6 +60,7 @@ const render = (processingSessions: SessionActivityMap) => {
       selectedSession: SESSION,
       currentSessionId: SESSION.id,
       provider: 'claude',
+      preservesBackgroundWorkOnNewTurn,
       permissionMode: 'default',
       cyclePermissionMode: () => undefined,
       resolvePermissionModeForProvider: () => 'default' as PermissionMode,
@@ -102,6 +103,9 @@ const submitAndAnswer = async (view: View, choice: BackgroundSendChoice) => {
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).includes('/api/providers/capabilities')) {
+      return Response.json({ success: true, data: { providers: [] } });
+    }
     if (String(url).includes('/api/assets/files')) {
       return new Response(JSON.stringify({ attachments: [UPLOADED] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
@@ -122,6 +126,16 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+test('a preserving runtime sends immediately without asking or queueing', async () => {
+  const { view, sends } = render(backgroundOnly, true);
+  await act(async () => { view.result.current.setInput('continue'); });
+  const pending = startSubmit(view);
+  await waitFor(() => assert.equal(sends().length, 1));
+  await pending;
+  assert.equal(view.result.current.backgroundSendPrompt, null);
+  assert.equal(appendQueuedMessage.mock.calls.length, 0);
 });
 
 test('sending on a session with background work asks first, naming the session\'s own tasks', async () => {
@@ -178,7 +192,7 @@ test('queue persists the message behind the work with its uploaded files, sends 
 });
 
 test('send anyway sends the message', async () => {
-  const { view, sends } = render(backgroundOnly);
+  const { view, sends } = render(backgroundOnly, false);
   await act(async () => { view.result.current.setInput('hello'); });
 
   await submitAndAnswer(view, 'send');

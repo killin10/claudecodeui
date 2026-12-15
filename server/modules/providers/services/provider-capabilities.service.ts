@@ -31,6 +31,7 @@ function pickPublicCatalogPolicy(
 const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   pi: {
     provider: 'pi',
+    preservesBackgroundWorkOnNewTurn: false,
     permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsAbort: true,
@@ -53,6 +54,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   },
   antigravity: {
     provider: 'antigravity',
+    preservesBackgroundWorkOnNewTurn: false,
     permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: true,
@@ -75,6 +77,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   },
   claude: {
     provider: 'claude',
+    preservesBackgroundWorkOnNewTurn: false,
     permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: true,
@@ -99,6 +102,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   },
   cursor: {
     provider: 'cursor',
+    preservesBackgroundWorkOnNewTurn: false,
     permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: true,
@@ -117,6 +121,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   },
   codex: {
     provider: 'codex',
+    preservesBackgroundWorkOnNewTurn: true,
     permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
     defaultPermissionMode: 'default',
     supportsImages: true,
@@ -142,6 +147,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
   },
   opencode: {
     provider: 'opencode',
+    preservesBackgroundWorkOnNewTurn: true,
     // Mapped by the runtime onto OpenCode's controls: the `plan` agent (plan),
     // and its answers to OpenCode's permission requests — every request
     // approved once (bypassPermissions), file edits approved once

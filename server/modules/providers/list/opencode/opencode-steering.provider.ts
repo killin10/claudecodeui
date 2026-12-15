@@ -107,6 +107,7 @@ export class OpenCodeSteering {
         sessionID: this.context.sessionId(), inboxID: id, delivery: 'steer',
       }, { signal: AbortSignal.any([this.context.signal, AbortSignal.timeout(INBOX_WAKE_TIMEOUT_MS)]) })
         .catch(error => {
+          if (this.inputs.get(id) !== input || input.delivered) return;
           if (isNotFoundError(error)) {
             this.inputs.delete(id);
             if (!this.pending) {
@@ -131,6 +132,14 @@ export class OpenCodeSteering {
       this.wakeTimer = undefined;
     }
     this.context.settled();
+  }
+
+  /** Handoff is only allowed after every input has settled. */
+  reset(): void {
+    clearTimeout(this.wakeTimer);
+    this.wakeTimer = undefined;
+    this.inputs.clear();
+    this.submissions.clear();
   }
 
   close(): void {

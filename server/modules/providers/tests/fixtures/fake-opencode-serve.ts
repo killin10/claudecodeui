@@ -28,9 +28,14 @@ type Step =
   | { type: 'parallel-permissions'; requests: Array<{ id: string; permission: string; patterns: string[]; always: string[] }> }
   | { type: 'error'; name: string; message: string }
   | { type: 'crash' }
+  | { type: 'event'; name: string; data: Record<string, unknown> }
+  | { type: 'wait-for-steer' }
   | { type: 'hang' };
 
 type Scenario = {
+  turns?: Step[][];
+  /** A retained task can trigger a parent followup while the next prompt is being prepared. */
+  followupOnModelSwitch?: boolean;
   sessionSteps?: Record<string, Step[]>;
   /** Id given to a session created through POST /session. */
   newSessionId?: string;
@@ -146,7 +151,8 @@ const emit = (type: string, properties: Record<string, any>, location?: { direct
 
 const emitPart = (sessionID: string, part: Record<string, any>) => {
   if (part.messageID === 'msg_user') return;
-  const messageID = `msg_${++partCounter}`;
+  // Shell messages derive their ids from numeric event ids, not this counter.
+  const messageID = `msg_part_${++partCounter}`;
   const state = part.state;
   const content = part.type === 'tool' ? {
     type: 'tool', id: part.callID, name: part.tool,
@@ -192,7 +198,7 @@ const readBody = (req: http.IncomingMessage) => new Promise<unknown>((resolve) =
 
 /** Runs the scripted turn the way OpenCode's session loop reports it. */
 async function runTurn(sessionID: string): Promise<void> {
-  const steps = scenario.sessionSteps?.[sessionID] ?? scenario.steps;
+  const steps = scenario.turns?.shift() ?? scenario.sessionSteps?.[sessionID] ?? scenario.steps;
   const aborted = new Promise<'aborted'>((resolve) => {
     interrupts.set(sessionID, () => resolve('aborted'));
   });
@@ -218,6 +224,19 @@ async function runTurn(sessionID: string): Promise<void> {
   emit('message.updated', { sessionID, info: { id: 'msg_assistant', sessionID, role: 'assistant' } });
 
   for (const step of steps) {
+    if (step.type === 'event') {
+      if (step.name === 'permission.asked' || step.name === 'question.asked') {
+        waiting.set(`${step.data.sessionID ?? sessionID}:${step.data.id}`, () => {});
+      }
+      emit(step.name, { sessionID, ...step.data });
+      continue;
+    }
+    if (step.type === 'wait-for-steer') {
+      const submitted = new Promise<void>(resolve => { steeringSubmitted = resolve; });
+      emitPart(sessionID, { type: 'text', text: 'ready to steer' });
+      await Promise.race([submitted, aborted]);
+      continue;
+    }
     if (step.type === 'background-shell' || step.type === 'detached-child') {
       const shell = step.type === 'background-shell';
       const taskID = shell ? step.shellID : step.childID;
@@ -527,7 +546,7 @@ const server = http.createServer(async (req, res) => {
       emit('session.inbox.enqueued', { sessionID: match[1], inboxID: input.id, item: {
         type: 'user', payload: { text: input.text, files: input.files }, delivery: 'steer',
       } });
-      if (scenario.steering === 'normal') deliverSteering(match[1], input.id);
+      if (scenario.steering !== 'stranded') deliverSteering(match[1], input.id);
       sendJson(res, 200, { data: { id: input.id, sessionID: match[1], type: 'user' } });
       steeringSubmitted?.();
       return;
@@ -610,6 +629,11 @@ const server = http.createServer(async (req, res) => {
       session.agent = (body as { agent: string }).agent;
       emit('session.agent.selected', { sessionID: match[1], agent: session.agent, previous });
     } else {
+      if (scenario.followupOnModelSwitch) {
+        emit('session.execution.started', { sessionID: match[1] });
+        emit('session.execution.succeeded', { sessionID: match[1] });
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
       const previous = session.model;
       session.model = (body as { model: ModelRef }).model;
       if (previous?.id !== session.model.id || previous.providerID !== session.model.providerID

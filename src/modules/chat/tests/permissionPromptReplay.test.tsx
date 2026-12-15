@@ -38,7 +38,7 @@ const renderHandlers = () => {
     lastSeqRef: { current: new Map() },
     statusCheckSentAtRef: { current: new Map() },
     requestLatestMessages: async () => {},
-    sessionStore: { appendRealtime: () => {} } as unknown as SessionStore,
+    sessionStore: { appendRealtime: () => {}, finalizeStreaming: () => {} } as unknown as SessionStore,
   }));
 
   const dispatch = (event: ServerEvent) => listener?.(event);
@@ -75,6 +75,16 @@ test('a replayed request followed by its resolution leaves no pending prompt', (
   dispatch(requestEvent('req-answered', 1));
   dispatch(resolvedEvent('req-answered', 2));
 
+  assert.deepEqual(getPending(), []);
+});
+
+test('foreground completion leaves child prompts answerable until the runtime retracts them', () => {
+  const { dispatch, getPending } = renderHandlers();
+  dispatch(requestEvent('parent', 1));
+  dispatch({ ...requestEvent('child', 2), context: { childSessionId: 'ses_child' } });
+  dispatch({ kind: 'complete', sessionId: 'viewed-session', seq: 3 });
+  assert.deepEqual(getPending().map(request => request.requestId), ['child']);
+  dispatch(resolvedEvent('child', 4));
   assert.deepEqual(getPending(), []);
 });
 

@@ -564,6 +564,8 @@ export function useChatProviderState({
   const supportsMessageForking = Boolean(providerCapabilities?.[effectiveProvider]?.supportsMessageForking ?? providerCapabilities?.[effectiveProvider]?.supportsSessionForking);
   const supportsSideQuestions = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSideQuestions);
   const supportsSteering = Boolean(providerCapabilities?.[effectiveProvider]?.supportsSteering) && !rozExecution;
+  const preservesBackgroundWorkOnNewTurn = !rozExecution
+    && providerCapabilities?.[effectiveProvider]?.preservesBackgroundWorkOnNewTurn === true;
   const supportsContextClearing = Boolean(providerCapabilities?.[effectiveProvider]?.supportsContextClearing);
   const usesNativeSlashCommands = Boolean(providerCapabilities?.[effectiveProvider]?.usesNativeSlashCommands);
 
@@ -1277,6 +1279,7 @@ export function useChatProviderState({
     supportsMessageForking,
     supportsSideQuestions,
     supportsSteering,
+    preservesBackgroundWorkOnNewTurn,
     supportsContextClearing,
     usesNativeSlashCommands,
   };

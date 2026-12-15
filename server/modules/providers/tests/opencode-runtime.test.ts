@@ -22,7 +22,7 @@ import type { ProviderPermissionDecision, ProviderRuntimeContext } from '@/share
 // Read when the runtime module loads, so set before importing it — the
 // sessions provider imports the runtime too, so it is loaded dynamically as well.
 process.env.OPENCODE_TOOL_APPROVAL_TIMEOUT_MS = '1500';
-const { opencodeRuntime, reapOrphanedOpenCodeServers } = await import('@/modules/providers/list/opencode/opencode-runtime.provider.js');
+const { opencodeRuntime, isOpenCodeSessionActive, reapOrphanedOpenCodeServers } = await import('@/modules/providers/list/opencode/opencode-runtime.provider.js');
 const { isCoveredByApprovals, clearOpenCodeRememberedApprovals, readQuestionAnswers, resolveAutomaticPermissionReply, toOpenCodePermissionReply } = await import('@/modules/providers/list/opencode/opencode-permissions.provider.js');
 const { OpenCodeSessionsProvider } = await import('@/modules/providers/list/opencode/opencode-sessions.provider.js');
 const { prepareOpenCodeSession } = await import('@/modules/providers/list/opencode/opencode-agent.provider.js');
@@ -220,6 +220,7 @@ async function runTurn(options: TurnOptions) {
     frames,
     error,
     writer,
+    starts: requests.filter(entry => entry.started).length,
     requests: requests.filter((entry) => !entry.started),
     serverPid: started?.pid as number | undefined,
     started,
@@ -1219,7 +1220,105 @@ test('background children survive the foreground complete and can be stopped ind
   assert.ok(await waitForExit(turn.serverPid!));
 });
 
-test('a new turn retires the previous background host before running the same session again', async () => {
+test('continueRun retains both tasks, the stream and child prompts while steering the next turn', async () => {
+  const appSessionId = 'app-continue';
+  const childID = 'ses_child_live';
+  const logPath = path.join(tempRoot, 'continue.jsonl');
+  const shell = { id: 'shl_live', command: 'pwd', status: 'running', metadata: { background: true } };
+  const event = (name: string, data: Frame) => ({ type: 'event', name, data });
+  const permission = { permission: 'shell', patterns: ['pwd'], always: [] };
+  const scenario = {
+    steps: [],
+    sessions: { [childID]: { parentID: 'ses_fake_new' } },
+    followupOnModelSwitch: true,
+    models: [{ id: 'gpt-5.6-terra', providerID: 'github-copilot', enabled: true, variants: [{ id: 'high' }] }],
+    turns: [
+      [
+        event('session.shell.started', { shell }),
+        event('session.created', { sessionID: childID, parentID: 'ses_fake_new' }),
+        event('session.execution.started', { sessionID: childID }),
+        event('permission.asked', { id: 'per_parent', ...permission }),
+        event('permission.asked', { id: 'per_child', sessionID: childID, ...permission }),
+        event('question.asked', { id: 'frm_child', sessionID: childID, questions: [] }),
+        { type: 'text', text: 'first answer' },
+      ],
+      [
+        { type: 'wait-for-steer' },
+        { type: 'permission', id: 'per_next', ...permission },
+        event('session.shell.ended', { shell: { ...shell, status: 'exited', exit: 0 }, output: { output: 'done' } }),
+        event('session.execution.succeeded', { sessionID: childID }),
+        event('session.synthetic', { text: 'child done', metadata: { source: 'subagent', childID, state: 'completed' } }),
+        { type: 'text', text: 'second answer' },
+        { type: 'background-shell', shellID: 'shl_after' },
+      ],
+    ],
+  };
+  let ready!: () => void;
+  const complete = new Promise<void>(resolve => { ready = resolve; });
+  const first = runTurn({ appSessionId, logPath, scenario, onFrame(frame) {
+    if (frame.kind === 'complete') ready();
+  } });
+  await Promise.race([complete, first]);
+  assert.equal(opencodeRuntime.listBackgroundWork()[0]?.tasks.length, 2);
+  let steered: Promise<boolean> | undefined;
+  let pending: string[] = [];
+  let tasks: string[] = [];
+  const second = await runTurn({
+    appSessionId, logPath, scenario, resumeSessionId: 'ses_fake_new', command: 'continue', effort: 'high', permissionMode: 'bypassPermissions',
+    onFrame(frame) {
+      if (frame.content !== 'ready to steer') return;
+      tasks = opencodeRuntime.listBackgroundWork().flatMap(entry => entry.tasks.map(task => task.taskId));
+      pending = opencodeRuntime.permissions.listPending(appSessionId).map(prompt => prompt.requestId);
+      opencodeRuntime.permissions.resolve('per_child', { allow: true });
+      opencodeRuntime.permissions.resolve('frm_child', { allow: false });
+      steered = opencodeRuntime.steer(appSessionId, 'more', { messageId: 'steer-2' });
+    },
+  });
+  const previous = await first;
+  assert.equal(previous.error, null);
+  assert.equal(second.error, null);
+  assert.equal(previous.serverPid, second.serverPid);
+  assert.equal(second.starts, 1);
+  assert.equal(findRequest(second.requests, 'POST', /\/model$/)?.body.model.variant, 'high');
+  assert.equal(second.requests.filter(row => row.path?.endsWith('/event')).length, 1);
+  assert.ok(!second.requests.some(row => row.path?.endsWith('/interrupt') || row.path?.includes('/shell/')));
+  assert.deepEqual(tasks, ['shl_live', childID]);
+  assert.deepEqual(pending, ['per_child', 'frm_child']);
+  assert.ok(second.requests.some(row => row.path?.includes('/ses_child_live/permission/per_child') && row.body.decision === 'once'));
+  assert.ok(second.requests.some(row => row.path?.includes('/ses_child_live/form/frm_child')));
+  assert.ok(second.requests.some(row => row.path?.includes('/permission/per_next') && row.body.decision === 'once'));
+  assert.equal(await steered, true);
+  assert.ok(second.frames.some(frame => frame.steerMessageId === 'steer-2'));
+  assert.equal(previous.frames.filter(frame => frame.kind === 'complete').length, 1);
+  assert.equal(second.frames.filter(frame => frame.kind === 'complete').length, 1);
+  assert.ok(second.frames.some(frame => frame.content === 'second answer'));
+  assert.ok(second.frames.some(frame => frame.toolResult?.content === 'done'));
+  assert.ok(second.frames.some(frame => frame.content === 'Background result received'));
+  assert.ok(second.frames.some(frame => frame.taskId === 'shl_after' && frame.event === 'notification'));
+  assert.deepEqual(opencodeRuntime.listBackgroundWork(), []);
+  assert.equal(isOpenCodeSessionActive(appSessionId), false);
+  assert.ok(await waitForExit(second.serverPid!));
+});
+
+test('continueRun rejects only the new caller if preparing the prompt fails', async () => {
+  const appSessionId = 'app-continue-error';
+  const logPath = path.join(tempRoot, 'continue-error.jsonl');
+  const scenario = { steps: [{ type: 'background', childID: 'ses_continue_error_child' }] };
+  let ready!: () => void;
+  const complete = new Promise<void>(resolve => { ready = resolve; });
+  const first = runTurn({ appSessionId, logPath, scenario, onFrame(frame) { if (frame.kind === 'complete') ready(); } });
+  await Promise.race([complete, first]);
+  const second = await runTurn({ appSessionId, logPath, scenario, resumeSessionId: 'ses_fake_new', command: ' ' });
+  const previous = await first;
+  assert.equal(previous.error, null);
+  assert.equal(previous.frames.some(frame => frame.kind === 'error'), false);
+  assert.match(second.error?.message ?? '', /needs a message/);
+  assert.equal(second.frames.filter(frame => frame.kind === 'complete' && frame.exitCode === 1).length, 1);
+  assert.equal(isOpenCodeSessionActive(appSessionId), false);
+  assert.ok(await waitForExit(previous.serverPid!));
+});
+
+test('a missing native session id retires the previous background host before starting fresh', async () => {
   let foregroundDone!: () => void;
   const foreground = new Promise<void>((resolve) => { foregroundDone = resolve; });
   const older = runTurn({

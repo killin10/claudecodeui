@@ -13,6 +13,7 @@ import {
 } from '@/shared/image-attachments.js';
 import {
   createNotificationEvent,
+  notifyBackgroundWorkCompleted,
   notifyRunFailed,
   notifyRunStopped,
   notifyUserIfEnabled,
@@ -50,6 +51,7 @@ import { OpenCodePermissionGateway, resolveOpenCodePrompt, getPendingOpenCodePro
 // callers really pass.
 const notificationEvent = createNotificationEvent as (event: AnyRecord) => unknown;
 const reportRunStopped = notifyRunStopped as (input: AnyRecord) => void;
+const reportBackgroundCompleted = notifyBackgroundWorkCompleted as (input: AnyRecord) => void;
 const reportRunFailed = notifyRunFailed as (input: AnyRecord) => void;
 
 const PROVIDER = 'opencode';
@@ -81,10 +83,15 @@ const SESSION_ABORT_TIMEOUT_MS = 5_000;
 /** Repair missed background events without starting another native host. */
 const BACKGROUND_RECONCILE_INTERVAL_MS = 5_000;
 
-type OpenCodeServer = { url: string; close(): void };
+type OpenCodeServer = { url: string; close(): void; isCurrent?(): boolean };
+
+function customWorkingDirectory({ cwd, projectPath }: AnyRecord): string | undefined {
+  return cwd && projectPath && path.resolve(cwd) !== path.resolve(projectPath) ? cwd : undefined;
+}
 
 /** One live turn, including any background work retained after foreground completion. */
 type OpenCodeTurn = {
+  owner: OpenCodeRun;
   key: string;
   /** Ends the event stream and stops a server that is still starting. */
   abortController: AbortController;
@@ -245,7 +252,9 @@ const nextMacrotask = () => new Promise<void>((resolve) => setImmediate(resolve)
 
 /** One run owns its host, foreground completion, and any retained background work. */
 class OpenCodeRun {
-  private readonly startedAt = Date.now();
+  private startedAt = Date.now();
+  private caller!: { resolve(): void; reject(reason: unknown): void };
+  private lifetime!: Promise<void>;
   private readonly appSessionId: string | null;
   private readonly directory: string;
   private readonly turn: OpenCodeTurn;
@@ -258,9 +267,11 @@ class OpenCodeRun {
   private error: string | null = null;
   private rootIdle = false;
   private foregroundStarted = false;
+  private preparingContinuation = false;
   private isRoz = false;
   private shared = false;
   private completeSent = false;
+  private retainedBackground = false;
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined;
   private reconciliationTimer: ReturnType<typeof setInterval> | undefined;
   private reconciling = false;
@@ -268,8 +279,8 @@ class OpenCodeRun {
   private finish!: () => void;
   private readonly finished = new Promise<void>((resolve) => { this.finish = resolve; });
 
-  constructor(private readonly command: string, private readonly options: AnyRecord,
-    private readonly writer: ProviderRuntimeWriter, private readonly context: ProviderRuntimeContext) {
+  constructor(private command: string, private options: AnyRecord,
+    private writer: ProviderRuntimeWriter, private context: ProviderRuntimeContext) {
     this.appSessionId = typeof options.sessionId === 'string' && options.sessionId ? options.sessionId : null;
     this.directory = options.cwd || options.projectPath || process.cwd();
     const resolvedId = context.resolveProviderSessionId(this.appSessionId);
@@ -277,6 +288,7 @@ class OpenCodeRun {
     const pending = resolvedId === this.appSessionId && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(resolvedId ?? '');
     const nativeId = pending ? null : resolvedId;
     this.turn = {
+      owner: this,
       key: this.appSessionId ?? nativeId ?? `opencode-${Date.now()}`,
       abortController: new AbortController(), server: null, client: null,
       providerSessionId: nativeId, aborted: false, abortFinished: null,
@@ -309,20 +321,72 @@ class OpenCodeRun {
       // Global MCP elicitation has no session ID. Never guess between concurrent chats.
       ownsGlobalForm: () => !Array.from(liveTurns).some(other => other !== this.turn
         && other.server?.url === this.turn.server?.url && path.resolve(other.directory) === path.resolve(this.directory)),
-      normalize: (raw, sessionId) => context.normalizeMessage(raw, sessionId).map(row => ({
+      normalize: (raw, sessionId) => this.context.normalizeMessage(raw, sessionId).map(row => ({
         ...row, steerMessageId: this.steering.messageId(row.id),
       })),
       inboxDelivered: id => this.steering.delivered(id),
       inboxCancelled: id => this.steering.cancelled(id),
       send: this.send, finished: () => this.ended, fail: this.fail,
-      foregroundBusy: () => { this.rootIdle = false; this.foregroundStarted = true; }, foregroundFinished: this.finishForeground,
+      foregroundBusy: () => {
+        this.rootIdle = false;
+        this.foregroundStarted = !this.preparingContinuation;
+      },
+      foregroundFinished: this.finishForeground,
       settleBackground: this.settleBackground, sendTokenUsage: this.sendTokenUsage,
     });
   }
 
-  async run(): Promise<void> {
-    // Retire an earlier retained background host before opening a new turn.
-    if (Array.from(liveTurns).some((turn) => turn.key === this.turn.key)) await abortOpenCodeSession(this.turn.key);
+  canContinue(options: AnyRecord, context: ProviderRuntimeContext): boolean {
+    return this.shared && !this.isRoz && !this.ended && !this.error && !this.turn.aborted
+      && this.rootIdle && this.completeSent && this.turn.work.pending && !this.steering.pending
+      && !!this.appSessionId && options.sessionId === this.appSessionId && !!this.turn.providerSessionId
+      && context.resolveProviderSessionId(this.appSessionId) === this.turn.providerSessionId
+      && !this.options.config && !options.config && !customWorkingDirectory(options)
+      && path.resolve(options.cwd || options.projectPath || process.cwd()) === path.resolve(this.directory)
+      && this.turn.server?.isCurrent?.() === true && !resolveActiveRozContext(this.directory, this.appSessionId);
+  }
+
+  private nextCaller(): Promise<void> {
+    return new Promise<void>((resolve, reject) => { this.caller = { resolve, reject }; });
+  }
+
+  continueRun(command: string, options: AnyRecord, writer: ProviderRuntimeWriter, context: ProviderRuntimeContext): Promise<void> {
+    // The old complete is final. Only the new caller can inherit errors from here on.
+    this.caller.resolve();
+    const result = this.nextCaller();
+    clearTimeout(this.backgroundTimer);
+    this.backgroundTimer = undefined;
+    this.rootIdle = false;
+    this.completeSent = false;
+    this.foregroundStarted = false;
+    this.startedAt = Date.now();
+    this.command = command;
+    this.options = options;
+    this.writer = writer;
+    this.context = context;
+    this.steering.reset();
+    this.preparingContinuation = true;
+    this.gateway.beginTurn(options, writer.userId);
+    const caller = this.caller;
+    void this.prepareAndSend(this.turn.client!).catch(error => {
+      if (caller === this.caller && !this.turn.aborted && !this.ended) this.fail(readOpenCodeErrorMessage(error));
+    });
+    return result;
+  }
+
+  async retire(): Promise<void> {
+    if (!this.ended && !this.error) await abortOpenCodeTurn(this.turn);
+    // The previous caller owns any error. Wait for stream and lease cleanup before replacing it.
+    await this.lifetime;
+  }
+
+  run(): Promise<void> {
+    const result = this.nextCaller();
+    this.lifetime = this.runHost().then(() => this.caller.resolve(), error => this.caller.reject(error));
+    return result;
+  }
+
+  private async runHost(): Promise<void> {
     liveTurns.add(this.turn);
     installExitHook();
     try {
@@ -373,6 +437,9 @@ class OpenCodeRun {
   };
 
   private finishForeground = () => {
+    // A background delivery can run the parent while we are selecting the next
+    // model/agent. Its terminal event cannot acknowledge an unsent prompt.
+    if (this.preparingContinuation) return;
     this.rootIdle = true;
     this.sendTokenUsage();
     if (this.steering.pending) {
@@ -384,8 +451,11 @@ class OpenCodeRun {
       return;
     }
     if (!this.completeSent) {
-      this.send(createCompleteMessage({ provider: PROVIDER, sessionId: this.sessionId(), exitCode: 0 }));
       this.completeSent = true;
+      this.retainedBackground = true;
+      reportRunStopped({ ...this.notificationDetails(), stopReason: 'completed' });
+      this.send(createCompleteMessage({ provider: PROVIDER, sessionId: this.sessionId(), exitCode: 0 }));
+      if (!this.completeSent) return; // A synchronous writer may have handed off already.
     }
     // Background tools retain their event stream and permission gateway until delivery.
     this.backgroundTimer ??= setTimeout(() => this.fail('OpenCode background work exceeded the 30 minute limit.'), 30 * 60_000);
@@ -406,7 +476,8 @@ class OpenCodeRun {
           const rootCompletion = readOpenCodeCompletion(db, this.turn.providerSessionId!, this.startedAt);
           const updated = this.turn.work.reconcile(db);
           // A recovered host may still be processing the parent's followup.
-          this.rootIdle = Boolean(rootCompletion);
+          // Never let a previous idle snapshot complete a newly submitted foreground prompt.
+          if (this.completeSent) this.rootIdle = Boolean(rootCompletion);
           return updated;
         })(),
       ) ?? false;
@@ -457,9 +528,7 @@ class OpenCodeRun {
     this.turn.abortController.signal.throwIfAborted();
     this.isRoz = Boolean(roz);
     const config = roz ? rozHostConfig(roz) : undefined;
-    const { cwd, projectPath } = this.options;
-    // Many callers supply only cwd as the project directory. V2 passes that via location.
-    const customCwd = cwd && projectPath && path.resolve(cwd) !== path.resolve(projectPath) ? cwd : undefined;
+    const customCwd = customWorkingDirectory(this.options);
     this.shared = !roz && !config && !customCwd;
     const signal = this.turn.abortController.signal;
     const start = () => this.shared ? acquireSharedOpenCodeServer(signal) : startOpenCodeServer(signal, customCwd, config);
@@ -510,14 +579,14 @@ class OpenCodeRun {
     }
   }
 
-  private async prepareAndSend(): Promise<void> {
+  private async prepareAndSend(retainedClient?: OpencodeClient): Promise<void> {
     const files = [...normalizeAttachmentDescriptors(this.options.images), ...normalizeAttachmentDescriptors(this.options.files)]
       .map((file) => ({ uri: pathToFileURL(path.resolve(this.directory, file.path)).href, ...(file.name ? { name: file.name } : {}) }));
     const text = typeof this.command === 'string' ? this.command.trim() : '';
     if (!text && files.length === 0) throw new Error('OpenCode needs a message to run.');
-    const roz = resolveActiveRozContext(this.directory, this.appSessionId);
-    const client = await withOpenCodeStage('startup', () => this.startHost(roz));
-    await withOpenCodeStage('event stream', () => this.connectEvents(client));
+    const roz = retainedClient ? null : resolveActiveRozContext(this.directory, this.appSessionId);
+    const client = retainedClient ?? await withOpenCodeStage('startup', () => this.startHost(roz));
+    if (!retainedClient) await withOpenCodeStage('event stream', () => this.connectEvents(client));
     const model = await withOpenCodeStage('model catalog', () => this.selectModel(client));
     const signal = this.turn.abortController.signal;
     const nativeSession = await withOpenCodeStage('session preparation', () => prepareOpenCodeSession(client, {
@@ -541,6 +610,10 @@ class OpenCodeRun {
       text: roz && !rozContextInjected ? (roz.context ?? text) : text,
       ...(files.length ? { files } : {}),
     };
+    if (retainedClient) {
+      this.events.resetForeground();
+      this.preparingContinuation = false;
+    }
     await withOpenCodeStage('prompt', () => roz
       ? client.session.prompt(input, { signal }).then(() => undefined)
       : sendOpenCodeInput(client, this.directory, input, signal));
@@ -563,19 +636,24 @@ class OpenCodeRun {
     this.gateway.close();
   }
 
-  private async reportOutcome(): Promise<void> {
-    const details = { userId: this.writer.userId ?? null, provider: PROVIDER,
+  private notificationDetails() {
+    return { userId: this.writer.userId ?? null, provider: PROVIDER,
       sessionId: this.sessionId(), sessionName: this.options.sessionSummary };
+  }
+
+  private async reportOutcome(): Promise<void> {
+    const details = this.notificationDetails();
     if (this.turn.aborted) {
       // The websocket abort handler owns the terminal complete frame.
       await this.turn.abortFinished;
       await nextMacrotask();
-      reportRunStopped({ ...details, stopReason: 'aborted' });
+      if (!this.completeSent) reportRunStopped({ ...details, stopReason: 'aborted' });
       return;
     }
     if (!this.completeSent) this.send(createCompleteMessage({ provider: PROVIDER, sessionId: this.sessionId(), exitCode: this.error ? 1 : 0 }));
     if (!this.error) {
-      reportRunStopped({ ...details, stopReason: 'completed' });
+      if (!this.completeSent) reportRunStopped({ ...details, stopReason: 'completed' });
+      if (this.retainedBackground) reportBackgroundCompleted(details);
       return;
     }
     reportRunFailed({ ...details, error: this.error });
@@ -585,6 +663,11 @@ class OpenCodeRun {
 
 /** Runtime dispatcher entry point; the run instance owns setup, execution and cleanup. */
 async function runOpenCodeTurn(command: string, options: AnyRecord = {}, writer: ProviderRuntimeWriter, context: ProviderRuntimeContext): Promise<void> {
+  let previous: OpenCodeRun | undefined;
+  while ((previous = Array.from(liveTurns).find(turn => turn.key === options.sessionId)?.owner)) {
+    if (previous.canContinue(options, context)) return previous.continueRun(command, options, writer, context);
+    await previous.retire();
+  }
   return new OpenCodeRun(command, options, writer, context).run();
 }
 

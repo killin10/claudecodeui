@@ -377,6 +377,8 @@ export type ProviderCapabilities = {
   supportsMessageForking?: boolean;
   supportsSideQuestions?: boolean;
   supportsSteering?: boolean;
+  /** True only when an ordinary new turn keeps the session's background tasks alive. */
+  preservesBackgroundWorkOnNewTurn?: boolean;
   mcp?: ProviderMcpCapabilities;
   supportsContextClearing?: boolean;
   usesNativeSlashCommands?: boolean;

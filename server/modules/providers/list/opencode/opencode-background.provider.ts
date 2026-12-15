@@ -19,7 +19,9 @@ export class OpenCodeBackgroundWork {
   trackNativeShell(event: SessionShellStarted | SessionShellEnded, nested: boolean): void {
     const shell = event.data.shell;
     if (event.type === 'session.shell.ended') {
-      if (this.nativeShells.delete(shell.id)) this.tasks.delete(shell.id);
+      // A model snapshot may already have upgraded the native entry to a
+      // detached tool. That call still needs its synthetic delivery and followup.
+      if (this.nativeShells.delete(shell.id) && !this.detached.has(shell.id)) this.tasks.delete(shell.id);
       return;
     }
     if (shell.metadata.background !== true || this.tasks.has(shell.id)) return;

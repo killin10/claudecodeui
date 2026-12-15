@@ -36,6 +36,15 @@ test('capability effort levels cover every level a curated model declares', () =
 });
 
 
+test('only Codex and OpenCode retain background work on a new turn', () => {
+  const expected: Record<LLMProvider, boolean> = {
+    codex: true, opencode: true, claude: false, pi: false, antigravity: false, cursor: false,
+  };
+  for (const entry of providerCapabilitiesService.listAllProviderCapabilities()) {
+    assert.equal(entry.preservesBackgroundWorkOnNewTurn, expected[entry.provider], entry.provider);
+  }
+});
+
 test('side question availability matches each provider runtime', () => {
   // Cursor has no headless way to ask on the side; its menu then offers only
   // Queue · Stop / Send anyway.

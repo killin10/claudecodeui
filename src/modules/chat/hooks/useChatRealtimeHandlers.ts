@@ -10,6 +10,9 @@ import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { collectRunningBackgroundTasks, listRunningBackgroundLaunches, readBackgroundTaskId, readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
 import { applyTranscriptFrame } from '@/modules/chat/utils/applyTranscriptFrame';
 
+const isChildPrompt = (context: unknown) =>
+  typeof (context as { childSessionId?: unknown } | null)?.childSessionId === 'string';
+
 const isActionablePermissionRequest = (request: { toolName?: unknown } | null | undefined): boolean => {
   return request?.toolName !== 'ExitPlanMode' && request?.toolName !== 'exit_plan_mode';
 };
@@ -324,8 +327,10 @@ export function useChatRealtimeHandlers({
             onSessionIdle?.(sid);
           }
           if (sid === activeViewSessionId) {
-            pendingPermissionRequestsRef.current = [];
-            setPendingPermissionRequests([]);
+            // A retained child can still be awaiting input after the parent replies.
+            const pending = msg.aborted ? [] : pendingPermissionRequestsRef.current.filter(request => isChildPrompt(request.context));
+            pendingPermissionRequestsRef.current = pending;
+            setPendingPermissionRequests(pending);
           }
 
           if (msg.aborted) {
@@ -378,7 +383,7 @@ export function useChatRealtimeHandlers({
             pendingPermissionRequestsRef.current = nextPendingPermissionRequests;
             setPendingPermissionRequests(nextPendingPermissionRequests);
           }
-          if (sid) {
+          if (sid && !isChildPrompt(msg.context)) {
             onSessionProcessing?.(sid);
           }
           break;
