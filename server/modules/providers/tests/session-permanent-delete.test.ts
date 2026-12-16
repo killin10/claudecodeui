@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -163,24 +163,94 @@ test('file-backed deletion still removes Codex transcripts and keeps project fil
   });
 });
 
-test('Antigravity refuses a multi-conversation preview before submitting a delete', async () => {
+const agyId = '2d8f3e95-dcbc-4068-8a72-57cd2378ef25';
+const childId = '11111111-1111-4111-8111-111111111113';
+const otherId = '11111111-1111-4111-8111-111111111114';
+const single = 'Matched 1 conversation(s) to delete (23.1 MB on disk):';
+const tree = 'Matched 1 main conversation(s) and 2 subagent(s) to delete (25.5 MB on disk):';
+const main = `  ${agyId}     23.1 MB   2026-12-12  main      Example`;
+const branch = `  ├─ ${childId}  1.6 MB    2026-12-11  subagent  (untitled)`;
+const leaf = `  └─ ${otherId}  896.0 KB  2026-12-11  subagent  (untitled)`;
+
+async function fakeAgy(t: test.TestContext, summary: string | null, rows: readonly string[], confirmation = '') {
   const root = await mkdtemp(path.join(os.tmpdir(), 'agy-clean-preview-'));
   const originalPath = process.env.PATH;
-  const id = '2d8f3e95-dcbc-4068-8a72-57cd2378ef25';
-  try {
-    await writeFile(path.join(root, 'agy'), `#!/bin/sh
-case "$3" in
-  --dry-run) echo 'Matched 2 conversation(s) to delete (1 KB on disk):'; echo '  ${id} main';;
-  *) touch "${root}/unexpected-delete";;
-esac
-`, { mode: 0o700 });
-    process.env.PATH = root + path.delimiter + originalPath;
-    const remove = providerRegistry.resolveProvider('antigravity').sessions.deleteSessionData!;
-    await assert.rejects(remove(id), { code: 'AGY_DELETE_CONFLICT' });
-    await assert.rejects(remove(''), { code: 'INVALID_SESSION_ID' });
-    assert.equal(existsSync(path.join(root, 'unexpected-delete')), false);
-  } finally {
-    process.env.PATH = originalPath;
+  t.after(async () => {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
     await rm(root, { recursive: true, force: true });
-  }
+  });
+  const table = [summary, '  ID  SIZE  MODIFIED  ROLE  TITLE', ...rows].join('\n');
+  await writeFile(path.join(root, 'agy'), `#!${process.execPath}
+const args = process.argv.slice(2);
+require('node:fs').appendFileSync(__filename + '.calls', args.join(' ') + '\\n');
+if (${summary === null}) {
+  console.error('Error: conversation "' + args[3] + '" not found');
+  process.exit(1);
+}
+console.log(${JSON.stringify(table)});
+console.log(args[2] === '--dry-run' ? '\\nDry run only; no changes made.' : ${JSON.stringify(confirmation)});
+`, { mode: 0o700 });
+  process.env.PATH = root; // Never fall back to an installed agy.
+  return {
+    remove: providerRegistry.resolveProvider('antigravity').sessions.deleteSessionData!,
+    calls: () => readFile(path.join(root, 'agy.calls'), 'utf8'),
+  };
+}
+
+const dryRun = `conversations clean --dry-run ${agyId}\n`;
+for (const [summary, rows, confirmation] of [
+  [single, [main], 'Deleted 1 conversation(s), reclaimed 23.1 MB.'],
+  [tree, [main, branch, leaf], 'Deleted 3 conversation(s), reclaimed 25.5 MB.'],
+  [tree.replace('2 subagent', '1 subagent'), [main, leaf], 'Deleted 2 conversation(s), reclaimed 24.0 MB.'],
+] as const) {
+  test(`Antigravity deletes the target and its ${rows.length - 1} subagent(s)`, async (t) => {
+    const { remove, calls } = await fakeAgy(t, summary, rows, confirmation);
+    assert.equal(await remove(agyId), true);
+    assert.equal(await calls(), dryRun + `conversations clean --yes ${agyId}\n`);
+  });
+}
+
+const otherMain = main.replace(agyId, childId);
+for (const [reason, summary, rows] of [
+  ['multiple conversations', single.replace('Matched 1', 'Matched 2'), [main, otherMain]],
+  ['multiple trees', 'Matched 2 main conversation(s) and 1 subagent(s) to delete (48 MB on disk):', [main, leaf, otherMain]],
+  ['undeclared extra main', single, [main, otherMain]],
+  ['target missing', single, [otherMain]],
+  ['target only in a subtree', tree, [otherMain, branch.replace(childId, agyId), leaf]],
+  ['subagent role with main in title', single, [main.replace('main', 'subagent  main')]],
+  ['unmarked subagent', tree, [main, branch.replace('├─ ', ''), leaf]],
+  ['tree row marked main', tree, [main, branch.replace('subagent', 'main'), leaf]],
+  ['missing subagent', tree, [main, leaf]],
+  ['duplicate target', tree, [main, branch.replace(childId, agyId), leaf]],
+  ['zero subagents in tree', tree.replace('2 subagent', '0 subagent'), [main]],
+] as const) {
+  test(`Antigravity refuses deletion before --yes: ${reason}`, async (t) => {
+    const { remove, calls } = await fakeAgy(t, summary, rows);
+    await assert.rejects(remove(agyId), { statusCode: 409, code: 'AGY_DELETE_CONFLICT' });
+    assert.equal(await calls(), dryRun);
+  });
+}
+
+test('Antigravity requires confirmation of the total including subagents', async (t) => {
+  const { remove } = await fakeAgy(t, tree, [main, branch, leaf], 'Deleted 1 conversation(s), reclaimed 23.1 MB.');
+  await assert.rejects(remove(agyId), /did not confirm deletion/);
+});
+
+for (const [reason, confirmation] of [
+  ['missing', ''],
+  ['partial', 'Deleted 1 conversation(s) with errors'],
+  ['contradictory', 'Deleted 1 conversation(s)\nDeleted 2 conversation(s)'],
+]) {
+  test(`Antigravity rejects a ${reason} deletion confirmation`, async (t) => {
+    const { remove } = await fakeAgy(t, single, [main], confirmation);
+    await assert.rejects(remove(agyId), /did not confirm deletion/);
+  });
+}
+
+test('Antigravity rejects invalid IDs and returns false for an absent conversation', async (t) => {
+  const { remove, calls } = await fakeAgy(t, null, []);
+  await assert.rejects(remove(''), { code: 'INVALID_SESSION_ID' });
+  assert.equal(await remove(agyId), false);
+  assert.equal(await calls(), dryRun);
 });

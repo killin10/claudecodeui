@@ -71,21 +71,52 @@ export function launch(permissionMode?: string, bound = false) {
   return { executable, args: ['acp', ...sessionArgs, ...antigravityApprovalArgs(permissionMode)] };
 }
 
+const conversationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function previewDeletionCount(output: string, id: string): number | null {
+  const [summary, header, ...rows] = output.trim().split(/\r?\n/).filter(Boolean);
+  const match = /^Matched 1 (?:conversation\(s\)|main conversation\(s\) and ([1-9]\d*) subagent\(s\)) to delete \([^)]+ on disk\):$/.exec(summary);
+  if (!match || !/^\s*ID\s+SIZE\s+MODIFIED\s+ROLE\s+TITLE\s*$/.test(header)) return null;
+  if (rows.at(-1) === 'Dry run only; no changes made.') rows.pop();
+  if (rows.length !== 1 + Number(match[1] ?? 0)) return null;
+
+  // Only the first row may be a root. Read ROLE before TITLE, which can itself contain IDs or roles.
+  const seen = new Set<string>();
+  for (const [index, row] of rows.entries()) {
+    const fields = /^([ │]*[├└]─\s+)?(\S+)\s+\d+(?:\.\d+)?\s+[KMGT]?B\s+\d{4}-\d{2}-\d{2}\s+(\S+)/.exec(row.trim());
+    if (!fields) return null;
+    const [, branch, rowId, role] = fields;
+    if (!conversationId.test(rowId) || seen.has(rowId.toLowerCase())) return null;
+    if (index === 0) {
+      if (branch || rowId !== id || role !== 'main') return null;
+    } else if (!branch || role !== 'subagent') {
+      return null;
+    }
+    seen.add(rowId.toLowerCase());
+  }
+  return rows.length;
+}
+
 /** Permanently deletes one Antigravity native conversation by UUID. Used by Antigravity adapters and cleanup helpers. */
 export async function deleteNativeSession(id: string): Promise<boolean> {
   // agy clean also accepts filters and can select related conversations.
-  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+  if (!conversationId.test(id)) {
     throw new AppError('Expected a complete Antigravity conversation ID.', { statusCode: 400, code: 'INVALID_SESSION_ID' });
   }
   const { executable } = launch();
   try {
     const preview = await run(executable, ['conversations', 'clean', '--dry-run', id], { timeout: 15_000 });
-    if (!/^Matched 1 conversation\(s\) to delete /m.test(preview.stdout)
-      || !preview.stdout.split('\n').some(line => line.trimStart().split(/\s+/, 1)[0] === id)) {
+    const expectedCount = previewDeletionCount(preview.stdout, id);
+    if (expectedCount === null) {
       throw new AppError('Antigravity could not isolate this conversation for deletion.', { statusCode: 409, code: 'AGY_DELETE_CONFLICT' });
     }
     const result = await run(executable, ['conversations', 'clean', '--yes', id], { timeout: 15_000 });
-    if (!/^Deleted 1 conversation\(s\)/m.test(result.stdout)) throw new Error('Antigravity did not confirm deletion.');
+    // agy reports a single total for the main conversation and all its subagents.
+    const confirmations = result.stdout.split(/\r?\n/).filter(line => line.startsWith('Deleted '));
+    const deleted = /^Deleted ([1-9]\d*) conversation\(s\)(?:, reclaimed \d+(?:\.\d+)? [KMGT]?B\.)?$/.exec(confirmations[0]);
+    if (confirmations.length !== 1 || deleted?.[1] !== String(expectedCount)) {
+      throw new Error('Antigravity did not confirm deletion.');
+    }
     return true;
   } catch (error) {
     const failure = error as { code?: number; stderr?: string };
