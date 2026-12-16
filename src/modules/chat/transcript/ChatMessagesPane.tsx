@@ -13,7 +13,6 @@ import type { BackgroundTaskSummary,
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
-import { isGroupedChatMessage } from '@/shared/utils';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 import { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
 import LazyMessageRow from '@/modules/chat/transcript/LazyMessageRow';
@@ -349,7 +348,6 @@ function ChatMessagesPane({
 
           {(() => {
             let prevMessage: ChatMessage | null = null;
-            let timePending = false;
             const rowCount = groupedVisibleMessages.length;
 
             return groupedVisibleMessages.map((item, index) => {
@@ -397,7 +395,6 @@ function ChatMessagesPane({
               const hostEvent = item.hostEvent;
               if (hostEvent && renderHostEvent) {
                 prevMessage = null;
-                timePending = false;
                 const anchor = hostEvent.anchorId;
                 return (
                   <section id={anchor} key={anchor} data-quote-ignore="true">
@@ -407,9 +404,6 @@ function ChatMessagesPane({
                   </section>
                 );
               }
-              // Collapsed tool groups have no visible footer. Carry the time through them, not through a reply.
-              const deferredTime = timePending;
-              timePending = Boolean(item.isThinking && (timePending || !isGroupedChatMessage(item, prevMessage)));
               const messagePrevMessage = prevMessage;
               prevMessage = item;
 
@@ -427,7 +421,6 @@ function ChatMessagesPane({
                     toolAnchors={toolAnchors}
                     message={item}
                     prevMessage={messagePrevMessage}
-                    deferredTime={deferredTime}
                     createDiff={createDiff}
                     onFileOpen={onFileOpen}
                     onShowSettings={onShowSettings}

@@ -10,13 +10,13 @@ import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import type { ChatMessage } from '@/shared/types';
 
 const user: ChatMessage = { type: 'user', content: 'Review this', timestamp: 1 };
-const reply: ChatMessage = { type: 'assistant', content: 'Reviewed.', timestamp: 6 };
+const reply: ChatMessage = { type: 'assistant', content: 'Reviewed.', model: 'gpt-6.3-astra', timestamp: 60000 };
 const thinking: ChatMessage = { type: 'assistant', content: 'Hidden reasoning', isThinking: true, timestamp: 2 };
 const tool = (timestamp: number, toolName = 'Read'): ChatMessage => ({
   type: 'assistant', timestamp, isToolUse: true, toolName, toolId: String(timestamp),
   toolInput: { file_path: `/file-${timestamp}.ts` },
 });
-const group = [tool(3), tool(4)];
+const group = [tool(30000), tool(40000)];
 const noop = () => undefined;
 
 function renderPane(messages: ChatMessage[], author?: string, showThinking = false) {
@@ -38,41 +38,80 @@ function renderPane(messages: ChatMessage[], author?: string, showThinking = fal
   );
 }
 
-test.each([{ tools: [] }, { tools: group }])('visible reasoning defers the turn time to the reply even across grouped tools %#', ({ tools }) => {
-  const body = { ...reply, model: 'claude-opus-5', timestamp: 60000 };
-  const ui = renderPane([user, thinking, ...tools, body, { ...thinking, timestamp: 70000 }, { ...reply, timestamp: 80000 }], undefined, true);
+function renderExport(messages: ChatMessage[]) {
+  return render(<TranscriptExportDocument messages={messages} createDiff={() => []} provider="opencode" />);
+}
+
+function expectReplyTime(ui: ReturnType<typeof render>, timestamp: number) {
+  const time = ui.getByText(new Date(timestamp).toLocaleTimeString());
+  expect(time.parentElement?.textContent).toContain('gpt-6.3-astra');
+  expect(time.closest('.chat-message')?.getAttribute('data-message-timestamp')).toBe(String(timestamp));
+}
+
+test.each([
+  { view: 'chat with reasoning', show: (messages: ChatMessage[]) => renderPane(messages, undefined, true) },
+  { view: 'export', show: renderExport },
+])('$view keeps each reply time after reasoning and grouped tools', ({ show }) => {
+  const ui = show([thinking, ...group, reply, { ...reply, content: 'Details.', timestamp: 80000 }]);
   expect(ui.getAllByText('OpenCode')).toHaveLength(1);
-  const rows = ui.container.querySelectorAll('.chat-message.assistant');
-  expect(rows[0].textContent).not.toContain(new Date(2).toLocaleTimeString());
-  const label = ui.getByTitle('Answered by claude-opus-5');
-  expect(label.parentElement?.textContent).toContain(new Date(60000).toLocaleTimeString());
-  expect(ui.queryByText(new Date(80000).toLocaleTimeString())).toBeNull();
+  expect(ui.queryByText(new Date(2).toLocaleTimeString())).toBeNull();
+  expectReplyTime(ui, 60000);
+  expectReplyTime(ui, 80000);
 });
 
-test('thinking alone has no orphan footer, and export keeps time with the answer', () => {
+test('a reply directly after visible reasoning keeps its own time', () => {
+  const ui = renderPane([thinking, reply], undefined, true);
+  expect(ui.getAllByText('OpenCode')).toHaveLength(1);
+  expectReplyTime(ui, 60000);
+});
+
+test('thinking alone has no orphan footer', () => {
   const ui = renderPane([thinking], undefined, true);
   expect(ui.queryByText(new Date(2).toLocaleTimeString())).toBeNull();
-  ui.unmount();
-  const doc = render(<TranscriptExportDocument messages={[thinking, { ...reply, timestamp: 60000 }]} createDiff={() => []} provider="pi" />);
-  expect(doc.queryByText(new Date(2).toLocaleTimeString())).toBeNull();
-  expect(doc.getByText(new Date(60000).toLocaleTimeString())).toBeTruthy();
 });
 
-test('the leading tool group owns the only author above its toggle, even when expanded', () => {
-  const ui = renderPane([user, ...group, tool(5, 'Edit'), reply]);
+test.each([false, true])('a leading tool group owns only the author, not the reply time (showThinking=%s)', (showThinking) => {
+  const ui = renderPane([user, ...group, reply], undefined, showThinking);
   const toggle = ui.getByRole('button', { name: /x2/ });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   expect(toggle.previousElementSibling?.textContent).toBe('OpenCode');
   expect(ui.getAllByText('OpenCode')).toHaveLength(1);
+  expectReplyTime(ui, 60000);
   fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   expect(ui.getAllByText('OpenCode')).toHaveLength(1);
   expect(ui.getByText('Reviewed.')).toBeTruthy();
+  expect(ui.queryByText(new Date(30000).toLocaleTimeString())).toBeNull();
+  expectReplyTime(ui, 60000);
+});
+
+test.each([
+  { view: 'chat', show: renderPane },
+  { view: 'export', show: renderExport },
+])('$view shows time on the reply but not on a leading single tool', ({ show }) => {
+  const ui = show([tool(30000), reply]);
+  expect(ui.getAllByText('OpenCode')).toHaveLength(1);
+  expect(ui.queryByText(new Date(30000).toLocaleTimeString())).toBeNull();
+  expectReplyTime(ui, 60000);
+});
+
+test('consecutive errors show their own times', () => {
+  const error: ChatMessage = { type: 'error', content: 'Failed', timestamp: 60000 };
+  const ui = renderPane([error, { ...error, timestamp: 80000 }]);
+  const rows = ui.container.querySelectorAll('.chat-message.error');
+  expect(rows[0].textContent).toContain(new Date(60000).toLocaleTimeString());
+  expect(rows[1].textContent).toContain(new Date(80000).toLocaleTimeString());
+});
+
+test('an empty timestamp leaves the model label without a time', () => {
+  const ui = renderPane([{ ...reply, timestamp: '' }]);
+  expect(ui.getByText('gpt-6.3-astra').nextElementSibling).toBeNull();
 });
 
 test('a group after hidden reasoning shows the host author', () => {
-  const ui = renderPane([user, thinking, ...group, reply], 'Host author');
+  const ui = renderPane([user, thinking, ...group, tool(50000, 'Edit'), reply], 'Host author');
   expect(ui.queryByText('Hidden reasoning')).toBeNull();
+  expectReplyTime(ui, 60000);
   expect(ui.getByRole('button', { name: /x2/ }).previousElementSibling?.textContent).toBe('Host author');
   expect(ui.getAllByText('Host author')).toHaveLength(1);
 });
@@ -99,4 +138,6 @@ test('export expands tool details without moving or duplicating the group header
   expect(ui.container.querySelectorAll('.chat-message.tool .chat-message')).toHaveLength(2);
   expect(ui.getByRole('button', { name: /x2/ }).previousElementSibling?.textContent).toBe('Pi');
   expect(ui.getAllByText('Pi')).toHaveLength(1);
+  expect(ui.queryByText(new Date(30000).toLocaleTimeString())).toBeNull();
+  expectReplyTime(ui, 60000);
 });

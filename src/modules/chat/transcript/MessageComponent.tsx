@@ -26,8 +26,6 @@ type MessageComponentProps = {
   toolAnchors?: boolean;
   /** An expanded tool group already shows the author above its toggle. */
   hideAuthor?: boolean;
-  /** A leading reasoning block already took the author, but not the turn time. */
-  deferredTime?: boolean;
   children?: React.ReactNode;
   message: ChatMessage;
   prevMessage: ChatMessage | null;
@@ -78,10 +76,9 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ toolAnchors = true, hideAuthor, deferredTime, children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
+const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   const isGrouped = isGroupedChatMessage(message, prevMessage);
-  const showTime = !message.isThinking && (!isGrouped || deferredTime);
   const toolAnchor = toolAnchors && message.toolId ? `tool-result-${message.toolId}` : undefined;
   const messageRef = useRef<HTMLDivElement | null>(null);
   const dismissSideQuestion = useDismissSideQuestion();
@@ -129,8 +126,10 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, deferredTime, c
     !isCommandOrFileEditToolResponse &&
     !message.isThinking;
 
-
   const formattedTime = useMemo(() => message.timestamp === '' ? '' : new Date(message.timestamp).toLocaleTimeString(), [message.timestamp]);
+  // Grouping deduplicates author headers, not the time of each reply.
+  const showTime = (message.type === 'assistant' || message.type === 'error') &&
+    !message.isThinking && !message.isToolUse && formattedTime !== '';
   const shouldHideThinkingMessage = Boolean(message.isThinking && !showThinking);
 
   if (shouldHideThinkingMessage) {
