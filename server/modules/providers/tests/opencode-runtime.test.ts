@@ -1294,6 +1294,9 @@ test('continueRun retains both tasks, the stream and child prompts while steerin
   assert.ok(second.frames.some(frame => frame.content === 'second answer'));
   assert.ok(second.frames.some(frame => frame.toolResult?.content === 'done'));
   assert.ok(second.frames.some(frame => frame.content === 'Background result received'));
+  assert.deepEqual(second.frames.filter(frame => frame.kind === 'task_notification').map(frame => frame.taskId),
+    [childID, 'shl_after']);
+  assert.ok(!second.frames.some(frame => frame.content === 'child done' || frame.content === 'background finished'));
   assert.ok(second.frames.some(frame => frame.taskId === 'shl_after' && frame.event === 'notification'));
   assert.deepEqual(opencodeRuntime.listBackgroundWork(), []);
   assert.equal(isOpenCodeSessionActive(appSessionId), false);

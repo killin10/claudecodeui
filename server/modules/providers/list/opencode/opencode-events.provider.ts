@@ -17,7 +17,7 @@ function specialMessage(event: OpenCodeEvent) {
     case 'session.moved':
       return { ...base, type: 'location-switched', location: event.data.location };
     case 'session.synthetic':
-      return { ...base, type: 'synthetic', text: event.data.text };
+      return { ...base, type: 'synthetic', text: event.data.text, metadata: event.data.metadata };
     case 'session.instructions.updated':
       return event.data.text === undefined ? null : {
         ...base, type: 'system', text: event.data.text,

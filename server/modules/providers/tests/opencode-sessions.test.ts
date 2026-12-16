@@ -5,11 +5,14 @@ import path from 'node:path';
 import test from 'node:test';
 
 import Database from 'better-sqlite3';
+import type { OpenCodeEvent } from '@opencode/client';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { OpenCodeEventProjector } from '@/modules/providers/list/opencode/opencode-events.provider.js';
 import { OpenCodeSessionSynchronizer } from '@/modules/providers/list/opencode/opencode-session-synchronizer.provider.js';
 import { OpenCodeForkProvider } from '@/modules/providers/list/opencode/opencode-fork.provider.js';
 import { OpenCodeSessionsProvider } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
+import type { NormalizedMessage } from '@/shared/types.js';
 import { appendImagesInputTag } from '@/shared/image-attachments.js';
 
 const patchHomeDir = (nextHomeDir: string) => {
@@ -80,6 +83,74 @@ const createOpenCodeDatabase = async (homeDir: string, workspacePath: string): P
     db.close();
   }
 };
+
+test('synthetic events and SQLite history expose only compact receipts and system notices', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'opencode-synthetic-'));
+  const restore = patchHomeDir(root);
+  const sessionID = 'open-child-session-1';
+  const sessions = new OpenCodeSessionsProvider();
+  const live: NormalizedMessage[] = [];
+  const projector = new OpenCodeEventProjector(() => sessionID, row => live.push(row), sessions.normalizeMessage.bind(sessions));
+  const shell = { source: 'shell', shellID: 'sh_1', jobID: 'job_1', state: 'completed', truncated: true };
+  const script = '<background-result kind="shell" command="echo PRIVATE\nexit 1">PRIVATE</background-result>';
+  const rows = [
+    { text: script, metadata: { ...shell, exit: 0 } },
+    { text: script, metadata: { ...shell, exit: 143 } },
+    { text: '<shell id="sh_2" state="stopped" command="echo PRIVATE">PRIVATE</shell>' },
+    { text: '<background-result kind="subagent" sessionID="child">PRIVATE</background-result>',
+      metadata: { source: 'subagent', childID: 'child', agent: 'review', state: 'completed' } },
+    { text: '<subagent sessionID="legacy" agent="plan" state="failed">PRIVATE</subagent>' },
+    { text: '  <background-result state="failed" kind="shell" exit="2" command="PRIVATE">PRIVATE</background-result>' },
+    { text: '<background-result kind="subagent" agent="explore" state="completed">PRIVATE</background-result>' },
+    { text: '  <system-reminder>PRIVATE\nPlan mode</system-reminder>' },
+    { text: 'PRIVATE', metadata: { instruction: { paths: ['/repo/AGENTS.md'] } } },
+    { text: 'Instructions from: /repo/AGENTS.md\nPRIVATE' },
+    { text: 'background finished', metadata: { source: 'shell', state: 'stopped', signal: 'SIGTERM' } },
+    { text: '<shell state="completed" command=\'echo exit="5"\'>PRIVATE</shell>' },
+    { text: '<subagent agent="PRIVATE\nscript" state="failed">PRIVATE</subagent>' },
+    { text: 'Provider notice' },
+  ];
+  try {
+    await createOpenCodeDatabase(root, root);
+    const db = new Database(path.join(root, '.local/share/opencode/opencode.db'));
+    try {
+      const insert = db.prepare('INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)');
+      for (const [i, row] of rows.entries()) {
+        const created = 1700000000000 + i;
+        const event = { type: 'session.synthetic', id: `evt_${i}`, created, data: { sessionID, ...row } } as OpenCodeEvent;
+        assert.equal(projector.handle(event), true);
+        projector.handle(event);
+        insert.run(`msg_${i}`, sessionID, 'synthetic', i, JSON.stringify({ ...row, time: { created } }));
+      }
+    } finally {
+      db.close();
+    }
+    const history = await sessions.fetchHistory(sessionID);
+    assert.deepEqual(live, history.messages);
+    assert.equal(history.total, 11);
+    assert.doesNotMatch(JSON.stringify(live), /PRIVATE|background-result|system-reminder|AGENTS\.md/);
+    assert.deepEqual(live.slice(0, -1).map(({ kind, summary, status }) => [kind, summary, status]), [
+      ['task_notification', 'Shell · completed', 'completed'],
+      ['task_notification', 'Shell · completed · exit 143', 'failed'],
+      ['task_notification', 'Shell · stopped', 'stopped'],
+      ['task_notification', 'Subagent review · completed', 'completed'],
+      ['task_notification', 'Subagent plan · failed', 'failed'],
+      ['task_notification', 'Shell · failed · exit 2', 'failed'],
+      ['task_notification', 'Subagent explore · completed', 'completed'],
+      ['task_notification', 'Shell · stopped · SIGTERM', 'stopped'],
+      ['task_notification', 'Shell · completed', 'completed'],
+      ['task_notification', 'Subagent · failed', 'failed'],
+    ]);
+    assert.equal(live[0].taskId, 'sh_1');
+    assert.equal(live[3].taskId, 'child');
+    assert.equal(live.at(-1)?.role, 'system');
+    assert.equal(live.at(-1)?.content, 'Provider notice');
+    assert.ok(live.every(row => row.role !== 'assistant'));
+  } finally {
+    restore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('history preserves inline messages and restores split parts in ordinal order', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'opencode-split-history-'));

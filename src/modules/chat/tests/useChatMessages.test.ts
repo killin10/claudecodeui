@@ -21,6 +21,21 @@ function message(
   };
 }
 
+test('OpenCode task notifications keep native identity, status and summary across reloads', () => {
+  const receipt = message('msg_receipt_0', {
+    provider: 'opencode', kind: 'task_notification', role: undefined, content: undefined,
+    summary: 'Shell · completed · exit 143', status: 'failed',
+  });
+  const notice = message('notice', { provider: 'opencode', role: 'system' });
+  const live = normalizedToChatMessages([{ ...receipt, seq: 1 }, notice]);
+  assert.deepEqual(live, normalizedToChatMessages([receipt, notice]));
+  assert.equal(live[0].id, receipt.id);
+  assert.equal(live[0].isTaskNotification, true);
+  assert.equal(live[0].taskNotificationStatus, 'failed');
+  assert.equal(live[0].content, receipt.summary);
+  assert.equal(live[1].type, 'system');
+});
+
 test('preserves historical UI message identity when only the stream record changes', () => {
   const first = message('first', { content: 'First answer' });
   const second = message('second', { content: 'Second answer' });

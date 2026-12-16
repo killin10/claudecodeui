@@ -5,6 +5,7 @@ import { expect, test } from 'vitest';
 import '@/modules/i18n';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { TranscriptExportDocument } from '@/modules/chat/export/TranscriptExportDocument';
+import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import type { ChatMessage } from '@/shared/types';
@@ -57,6 +58,24 @@ test.each([
   expect(ui.queryByText(new Date(2).toLocaleTimeString())).toBeNull();
   expectReplyTime(ui, 60000);
   expectReplyTime(ui, 80000);
+});
+
+test.each([
+  { view: 'chat', show: renderPane },
+  { view: 'export', show: renderExport },
+])('$view renders OpenCode receipts without a copy bar or stealing the reply header', ({ show }) => {
+  const notifications = normalizedToChatMessages(['Shell · completed · exit 143', 'Subagent review · completed'].map((summary, i) => ({
+    id: String(i), sessionId: 'test', provider: 'opencode', kind: 'task_notification',
+    timestamp: new Date(10000 + i).toISOString(), summary, status: i ? 'completed' : 'failed',
+  })));
+  const ui = show([user, ...notifications, reply]);
+  for (const notification of notifications) {
+    const row = ui.getByText(notification.content!).closest('.chat-message');
+    expect(row?.textContent).toBe(notification.content);
+    expect(row?.querySelector('button')).toBeNull();
+  }
+  expect(ui.getByText('Reviewed.').closest('.chat-message')?.textContent).toContain('OpenCode');
+  expectReplyTime(ui, 60000);
 });
 
 test('a reply directly after visible reasoning keeps its own time', () => {

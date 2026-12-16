@@ -121,7 +121,56 @@ function nativeAttachments(value: unknown): { images: AnyRecord[]; files: AnyRec
   return result;
 }
 
-function normalizeSpecialMessage(part: AnyRecord, base: Pick<NormalizedMessage, 'id' | 'sessionId' | 'timestamp' | 'provider'>): NormalizedMessage | null {
+type MessageBase = Pick<NormalizedMessage, 'id' | 'sessionId' | 'timestamp' | 'provider'>;
+
+// Older deliveries have no metadata. Read only consecutive opening-tag attributes:
+// the command and result can contain arbitrary scripts, including attribute-like text.
+function receiptAttributes(text: string) {
+  const tag = /^<(background-result|shell|subagent)(?=[\s/>]|$)/.exec(text);
+  if (!tag) return undefined;
+  const attrs = new Map<string, string>();
+  const attribute = /\s+([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+  attribute.lastIndex = tag[0].length;
+  let match;
+  while ((match = attribute.exec(text))) {
+    if (match[1] !== 'command') attrs.set(match[1], match[2] ?? match[3]);
+  }
+  if (tag[1] !== 'background-result') attrs.set('kind', tag[1]);
+  return attrs;
+}
+
+function normalizeSynthetic(part: AnyRecord, base: MessageBase): NormalizedMessage | null {
+  const text = readOptionalString(part.text) ?? '';
+  const metadata = readObjectRecord(part.metadata) ?? {};
+  if (metadata.instruction || /^(?:<system-reminder\b|Instructions from:)/i.test(text)) return null;
+
+  const attrs = receiptAttributes(text);
+  const source = metadata.source === 'shell' || metadata.source === 'subagent' ? metadata.source : attrs?.get('kind');
+  if (!attrs && !source) {
+    return text ? createNormalizedMessage({ ...base, kind: 'text', role: 'system', content: text }) : null;
+  }
+
+  const field = (key: string, attribute = key) => {
+    const value = readOptionalString(metadata[key]) ?? readOptionalString(attrs?.get(attribute));
+    return value && value.length <= 64 && !/[<>\r\n]/.test(value) ? value : undefined;
+  };
+  const state = field('state') ?? 'updated';
+  const agent = field('agent');
+  const label = source === 'shell' ? 'Shell'
+    : source === 'subagent' ? (agent ? 'Subagent ' + agent : 'Subagent') : 'Background task';
+  const exit = typeof metadata.exit === 'number' ? metadata.exit : Number(field('exit'));
+  const nonzero = source === 'shell' && Number.isInteger(exit) && exit !== 0;
+  const signal = source === 'shell' && field('signal');
+  return createNormalizedMessage({
+    ...base, kind: 'task_notification',
+    taskId: source === 'shell' ? field('shellID', 'id') : field('childID', 'sessionID'),
+    status: (nonzero || signal) && state === 'completed' ? 'failed' : state,
+    summary: [label, state, nonzero && 'exit ' + exit, signal].filter(Boolean).join(' · '),
+  });
+}
+
+// null consumes a hidden message; only undefined falls through to ordinary parts.
+function normalizeSpecialMessage(part: AnyRecord, base: MessageBase): NormalizedMessage | null | undefined {
   switch (part.type) {
     case 'compaction': {
       const phase = part.status === 'running' ? 'running' : part.status === 'failed' ? 'failed' : 'done';
@@ -149,7 +198,7 @@ function normalizeSpecialMessage(part: AnyRecord, base: Pick<NormalizedMessage, 
         content: [part.text, readEventError(part.error)].filter(Boolean).join('\n'),
       });
     case 'synthetic':
-      return createNormalizedMessage({ ...base, kind: 'text', role: 'assistant', content: part.text ?? '' });
+      return normalizeSynthetic(part, base);
     case 'agent-switched':
       return createNormalizedMessage({ ...base, kind: 'text', role: 'assistant', content: `Agent: ${part.agent}` });
     case 'model-switched':
@@ -157,7 +206,7 @@ function normalizeSpecialMessage(part: AnyRecord, base: Pick<NormalizedMessage, 
     case 'location-switched':
       return createNormalizedMessage({ ...base, kind: 'text', role: 'assistant', content: `Directory: ${part.location?.directory ?? ''}` });
     default:
-      return null;
+      return undefined;
   }
 }
 
@@ -594,8 +643,8 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
       }
 
       const special = normalizeSpecialMessage(partData, { id: baseId, sessionId, timestamp, provider: PROVIDER });
-      if (special) {
-        normalized.push(special);
+      if (special !== undefined) {
+        if (special) normalized.push(special);
         continue;
       }
 
