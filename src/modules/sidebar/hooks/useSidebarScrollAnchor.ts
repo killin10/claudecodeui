@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
+import { useSidebarPointerGuard } from '@/modules/sidebar/hooks/useSidebarPointerGuard';
+
 type Anchor = { id: string; top: number };
 
 const MAX_ANCHORS = 3;
@@ -27,6 +29,7 @@ export function useSidebarScrollAnchor(viewKey: string, listRevision?: unknown) 
   const container = useRef<HTMLDivElement>(null);
   const previous = useRef<{ key: string; anchors: Anchor[]; scrollTop: number } | null>(null);
   const rafIdRef = useRef<number | null>(null);
+  const { pressed, onPointerDown } = useSidebarPointerGuard();
   const anchorRevision = listRevision === undefined ? Symbol() : listRevision;
 
   useEffect(() => {
@@ -43,15 +46,17 @@ export function useSidebarScrollAnchor(viewKey: string, listRevision?: unknown) 
         };
       });
     };
+    node.addEventListener('pointerdown', onPointerDown, true);
     node.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
+      node.removeEventListener('pointerdown', onPointerDown, true);
       node.removeEventListener('scroll', handleScroll);
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
     };
-  }, [viewKey]);
+  }, [onPointerDown, viewKey]);
 
   useLayoutEffect(() => {
     const node = container.current;
@@ -69,7 +74,8 @@ export function useSidebarScrollAnchor(viewKey: string, listRevision?: unknown) 
       return;
     }
     const saved = previous.current;
-    if (saved?.key === viewKey && saved.scrollTop > 0 && saved.anchors.length > 0) {
+    // Still snapshot the new layout below; never move a press target before click.
+    if (!pressed.current.size && saved?.key === viewKey && saved.scrollTop > 0 && saved.anchors.length > 0) {
       const wanted = new Map(saved.anchors.map((anchor, index) => [anchor.id, { anchor, index }]));
       let bestMatch: { row: HTMLElement; anchor: Anchor; index: number } | null = null;
       const elements = node.querySelectorAll<HTMLElement>('[data-sidebar-session-id]');
@@ -94,7 +100,7 @@ export function useSidebarScrollAnchor(viewKey: string, listRevision?: unknown) 
       scrollTop: node.scrollTop,
       anchors: captureVisibleAnchors(node),
     };
-  }, [viewKey, anchorRevision]);
+  }, [viewKey, anchorRevision, pressed]);
 
   return container;
 }

@@ -37,6 +37,7 @@ test('double-clicking a session title invokes the existing rename action', () =>
 
 test('a single click still selects the session without renaming', () => {
   const { title, rename, select } = renderRow();
+  assert.equal(title.closest('a')?.draggable, false);
   fireEvent.click(title);
   assert.equal(rename.mock.calls.length, 0);
   assert.deepEqual(select.mock.calls, [[session, 'project-1']]);

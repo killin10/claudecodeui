@@ -3,7 +3,7 @@ import type { NavigateFunction } from 'react-router-dom';
 
 import { PROJECT_DRAFT_PATH } from '@/shared/constants';
 import { api } from '@/shared/api';
-import { fetchSessionListPrefix } from '@/shared/utils';
+import { fetchSessionListPrefix, parseSessionActivity } from '@/shared/utils';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
 import type { RozWorkspaceSelection, ServerEvent,
   AppTab,
@@ -250,7 +250,7 @@ const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent)
   }
 
   // Keep the loaded window bounded when activity brings later-page rows forward.
-  nextSessions.sort((a, b) => new Date(b.lastActivity ?? 0).getTime() - new Date(a.lastActivity ?? 0).getTime()
+  nextSessions.sort((a, b) => parseSessionActivity(b.lastActivity) - parseSessionActivity(a.lastActivity)
     || (String(a.id) < String(b.id) ? 1 : String(a.id) > String(b.id) ? -1 : 0));
   nextSessions = nextSessions.slice(0, Math.max(20, sessions.length));
   const next: Project = { ...project, sessions: nextSessions };
@@ -1138,25 +1138,18 @@ export function useProjectsState({
   );
 
   const handleSessionSelect = useCallback(
-    (session: ProjectSession) => {
+    (session: ProjectSession, project?: Project) => {
       clearSessionAttention(session.id);
+      if (project) setSelectedProject(project);
       setSelectedSession(session);
 
       if (activeTab === 'tasks' || activeTab === 'browser') {
         setActiveTab('chat');
       }
 
-      if (isMobile) {
-        // Sessions are tagged with the owning project's DB `projectId` when
-        // picked from the sidebar (see useSidebarController); compare against
-        // the current selection's `projectId` so we know whether to collapse
-        // the sidebar after navigation.
-        const sessionProjectId = session.__projectId;
-        const currentProjectId = effectiveSelectedProject?.projectId;
-
-        if (sessionProjectId !== currentProjectId) {
-          setSidebarOpen(false);
-        }
+      // Direct conversation picks also close the drawer for same-project hits.
+      if (isMobile && (project || session.__projectId !== effectiveSelectedProject?.projectId)) {
+        setSidebarOpen(false);
       }
 
       navigate(`/session/${session.id}`);

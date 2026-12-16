@@ -360,6 +360,17 @@ export const getQuickSettingsTabId = (tab: QuickSettingsTab): string => `quick-s
 /** DOM id of the tabpanel a quick settings tab controls; pairs with `getQuickSettingsTabId`. */
 export const getQuickSettingsTabPanelId = (tab: QuickSettingsTab): string => `quick-settings-tabpanel-${tab}`;
 
+// ---------------------------
+
+//----------------- SESSION ACTIVITY ------------
+
+/** SQLite CURRENT_TIMESTAMP has no zone suffix but represents UTC, just like ISO Z activity times. */
+export function parseSessionActivity(value: string | null | undefined): number {
+  if (!value) return 0;
+  const sqlite = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value);
+  return Date.parse(sqlite ? `${value.replace(' ', 'T')}Z` : value);
+}
+
 /**
  * Used by sidebar and project-workspace to replace a loaded prefix from page zero.
  * Re-reading the prefix avoids gaps from using a locally mutated list length as

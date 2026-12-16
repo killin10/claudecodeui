@@ -84,6 +84,43 @@ afterEach(() => {
   vi.resetModules();
 });
 
+test('the project page keeps the same UTC activity order as recent conversations', async () => {
+  const project = buildProject({ sessions: [{ id: 'iso', lastActivity: '2026-09-22T09:30:00Z' }] });
+  respondWith([project]);
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.projects.length, 1));
+  const delta = {
+    kind: 'session_upserted', sessionId: 'pi-session', provider: 'pi', project,
+    session: { id: 'pi-session', lastActivity: '2026-09-22 09:30:01' },
+  };
+  act(() => emit(delta));
+  assert.deepEqual(result.current.projects[0].sessions?.map(row => row.id), ['pi-session', 'iso']);
+});
+
+test('mobile conversation selection goes straight to the session, including within the same project', async () => {
+  const { useProjectsState } = await import('@/modules/project-workspace/hooks/useProjectsState');
+  const navigate = vi.fn();
+  const project = buildProject();
+  respondWith([project, buildProject({ projectId: 'other' })]);
+  const { result } = renderHook(() => useProjectsState({
+    navigate, subscribe: () => () => {}, isMobile: true, isSessionProcessing: () => false,
+  }));
+  await waitFor(() => assert.equal(result.current.projects.length, 2));
+  for (const id of ['off-page', 'another']) {
+    act(() => result.current.setSidebarOpen(true));
+    const session = { id, __projectId: project.projectId };
+    act(() => result.current.sidebarSharedProps.onSessionSelect(session, project));
+    assert.equal(result.current.selectedProject?.projectId, project.projectId);
+    assert.equal(result.current.selectedSession, session);
+    assert.equal(result.current.sidebarOpen, false);
+    assert.deepEqual(navigate.mock.calls, [[`/session/${id}`]]);
+    navigate.mockClear();
+  }
+  act(() => result.current.handleProjectSelect(project));
+  assert.equal(result.current.selectedSession, null);
+  assert.deepEqual(navigate.mock.calls, [['/workspace']]);
+});
+
 test('a refresh that renames the selected project updates the selected copy', async () => {
   respondWith([buildProject()]);
   const { result } = await renderProjectsState();

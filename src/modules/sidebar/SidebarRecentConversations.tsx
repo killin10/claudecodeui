@@ -9,6 +9,7 @@ import { cn } from '@/shared/utils';
 import type { ProjectSession, RecentConversationListItem, SessionRowActions } from '@/shared/types';
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
+import { useRecentConversationOrder } from '@/modules/sidebar/hooks/useRecentConversationOrder';
 import { useSessionPins } from '@/modules/sidebar/hooks/useSessionPins';
 
 type SidebarRecentConversationsProps = {
@@ -127,6 +128,7 @@ export default function SidebarRecentConversations({
   const visibleConversations = isPinnedList || !pins || !excludePinned
     ? conversations
     : conversations.filter((conversation) => !pins.pinnedIds.has(conversation.sessionId));
+  const { rows, handlers } = useRecentConversationOrder(visibleConversations);
   if (isLoading && conversations.length === 0) {
     return <RecentConversationSkeleton />;
   }
@@ -164,7 +166,11 @@ export default function SidebarRecentConversations({
   }
 
   return (
-    <div className="px-1" data-testid={isPinnedList ? 'pinned-conversations-list' : 'recent-conversations-list'}>
+    <div
+      className="px-1"
+      data-testid={isPinnedList ? 'pinned-conversations-list' : 'recent-conversations-list'}
+      {...(isPinnedList ? {} : handlers)}
+    >
       {!isPinnedList && (
         <div className="flex items-center justify-between px-2 pb-1.5 pt-0.5">
           <span className="text-[11px] font-medium text-muted-foreground">
@@ -177,7 +183,7 @@ export default function SidebarRecentConversations({
       )}
 
       <div className="space-y-0.5">
-        {visibleConversations.map((conversation) => {
+        {rows.map((conversation) => {
           const isSelected = String(selectedSession?.id ?? '') === conversation.sessionId;
           const age = formatCompactAge(conversation.lastActivity, currentTime);
           const hasBackgroundWork = sessionActions.backgroundSessionIds.has(conversation.sessionId);
@@ -226,6 +232,7 @@ export default function SidebarRecentConversations({
               <SidebarSessionTooltip name={conversation.sessionTitle}>
                 <a
                   href={`/session/${conversation.sessionId}`}
+                  draggable={false}
                   onClick={handleClick}
                   data-testid="recent-conversation-row"
                   className={cn(

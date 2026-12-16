@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 
+import { parseSessionActivity } from '@/shared/utils';
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import type {
   LLMProvider,
@@ -24,10 +25,10 @@ export const formatCompactAge = (
 ): string => {
   if (!dateString) return '';
 
-  const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) return '';
+  const timestamp = parseSessionActivity(dateString);
+  if (Number.isNaN(timestamp)) return '';
 
-  const minutes = Math.floor(Math.max(0, currentTime.getTime() - date.getTime()) / 60000);
+  const minutes = Math.floor(Math.max(0, currentTime.getTime() - timestamp) / 60000);
   if (minutes < 1) return '<1m';
   if (minutes < 60) return `${minutes}m`;
 
@@ -51,7 +52,7 @@ const getSessionProvider = (session: ProjectSession): LLMProvider => {
 };
 
 const getSessionDate = (session: SessionWithProvider): Date => {
-  return new Date(getUpdatedTimestamp(session) || getCreatedTimestamp(session) || 0);
+  return new Date(parseSessionActivity(getUpdatedTimestamp(session) || getCreatedTimestamp(session)));
 };
 
 const getSessionName = (session: SessionWithProvider, t: TFunction): string => {

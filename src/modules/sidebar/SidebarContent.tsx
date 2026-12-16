@@ -456,6 +456,7 @@ export default function SidebarContent({
           ) : null
         ) : searchMode === 'conversations' ? (
           <SidebarRecentConversations
+            key={searchFilter}
             excludePinned={!searchFilter.trim()}
             conversations={recentConversations}
             total={recentConversationsTotal}

@@ -265,6 +265,17 @@ test('mobile project pin is reachable directly and does not select the session',
   assert.deepEqual(mocks.save.mock.calls.map(([id, pinned]) => [id, pinned]), [['b', true]]);
 });
 
+test('a one-character search resets held recent order without requiring pointerleave', () => {
+  const props = contentProps('conversations');
+  const view = render(<SidebarContent {...props} />);
+  const first = () => view.getAllByTestId('recent-conversation-row')[0].getAttribute('href');
+  fireEvent.pointerDown(view.getByTestId('recent-conversations-list'));
+  view.rerender(<SidebarContent {...props} recentConversations={[B, A]} />);
+  assert.equal(first(), '/session/a');
+  view.rerender(<SidebarContent {...props} recentConversations={[B, A]} searchFilter="x" />);
+  assert.equal(first(), '/session/b');
+});
+
 test('search and archived views do not show unrelated pinned shortcuts', async () => {
   const props = contentProps('conversations');
   const { rerender } = render(<SessionPinsProvider projects={PROJECTS}><SidebarContent {...props} searchFilter="x" /></SessionPinsProvider>);

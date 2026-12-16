@@ -440,6 +440,7 @@ function SidebarSessionItem({
         <SidebarSessionTooltip name={isEditing ? '' : sessionView.sessionName}>
           <a
             href={`/session/${session.id}`}
+            draggable={false}
             role={isSelecting ? 'checkbox' : undefined}
             aria-checked={isSelecting ? isChecked : undefined}
             aria-disabled={isSelecting && !isSelectable ? true : undefined}

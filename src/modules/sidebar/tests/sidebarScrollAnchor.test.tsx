@@ -43,6 +43,19 @@ test('insertion and removal above the visible session retain its viewport positi
   view.unmount();
 });
 
+test.each(['pointerup', 'pointercancel', 'blur'])('does not compensate while pressed; resumes after %s', event => {
+  const view = render(<List ids={['pin', 'a', 'b', 'c']} />);
+  const node = view.getByTestId('list');
+  node.scrollTop = 35;
+  view.rerender(<List ids={['pin', 'a', 'b', 'c']} />);
+  node.children[1].dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  view.rerender(<List ids={['new', 'pin', 'a', 'b', 'c']} />);
+  expect(node.scrollTop).toBe(35);
+  window.dispatchEvent(new Event(event));
+  view.rerender(<List ids={['other', 'new', 'pin', 'a', 'b', 'c']} />);
+  expect(node.scrollTop).toBe(65);
+});
+
 test('coalesces rapid scroll events into one animation frame and cancels pending rAF on unmount', () => {
   const frames = new Map<number, FrameRequestCallback>();
   let nextId = 1;

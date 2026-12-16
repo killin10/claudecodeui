@@ -56,11 +56,13 @@ const makeActions = (overrides: Partial<SessionRowActions> = {}): SessionRowActi
   ...overrides,
 });
 
-const renderList = (
+const list = (
   conversations: RecentConversationListItem[],
-  sessionActions: SessionRowActions,
-) => render(
+  sessionActions: SessionRowActions = makeActions(),
+  listKind: 'recent' | 'pinned' = 'recent',
+) => (
   <SidebarRecentConversations
+    listKind={listKind}
     conversations={conversations}
     total={conversations.length}
     hasMore={false}
@@ -74,8 +76,102 @@ const renderList = (
     onLoadMore={noop}
     onRetry={noop}
     t={t}
-  />,
+  />
 );
+
+const renderList = (...args: Parameters<typeof list>) => render(list(...args));
+
+// jsdom has no PointerEvent constructor. Give React's enter/leave plugin real over/out events.
+function pointer(target: Element | Window, type: string, pointerType = 'mouse', pointerId = 1) {
+  fireEvent(target, Object.assign(new MouseEvent(type, { bubbles: true }), { pointerType, pointerId }));
+}
+
+function renderOrder() {
+  const a = conversation('a');
+  const b = conversation('b');
+  const view = renderList([a, b]);
+  const rows = () => view.getAllByTestId('recent-conversation-row');
+  const ids = () => rows().map(row => row.getAttribute('href')?.split('/').pop());
+  return { ...view, a, b, rows, ids, first: rows()[0] };
+}
+
+test('hover holds row positions, not titles, ages, activity, attention or removed sessions', () => {
+  const { a, b, rerender, first, ids, rows, getByRole } = renderOrder();
+  pointer(first, 'pointerover');
+  const updated = { ...a, sessionTitle: 'Edited', lastActivity: '2026-08-21 09:59:00' };
+  const next = [conversation('new'), b, updated, conversation('older')];
+  rerender(list(next, makeActions({ activeSessions: new Set(['b']), attentionSessionIds: new Set(['a']) })));
+  assert.deepEqual(ids().slice(0, 2), ['a', 'b']);
+  assert.equal(rows()[0], first);
+  assert.ok(first.textContent?.includes('Edited'));
+  assert.equal(first.querySelector('time')?.textContent, '1m');
+  assert.ok(rows()[1].querySelector('.animate-spin'));
+  assert.equal(getByRole('status').closest('[data-sidebar-session-id]')?.getAttribute('data-sidebar-session-id'), 'a');
+  assert.ok(ids().includes('older'));
+  rerender(list([next[0], b, next[3]]));
+  assert.equal(first.isConnected, false);
+  assert.equal(ids()[0], 'b');
+  pointer(rows()[0], 'pointerout');
+  assert.deepEqual(ids(), ['new', 'b', 'older']);
+});
+
+test('mouse release inside keeps the order until leave, even after a page was appended', () => {
+  const { a, b, first, rerender, ids } = renderOrder();
+  pointer(first, 'pointerover');
+  pointer(first, 'pointerdown');
+  rerender(list([b, a, conversation('older')]));
+  pointer(window, 'pointerup');
+  rerender(list([conversation('older'), b, a]));
+  assert.deepEqual(ids(), ['a', 'b', 'older']);
+  pointer(first, 'pointerout');
+  assert.deepEqual(ids(), ['older', 'b', 'a']);
+});
+
+test('leaving while pressed holds order through the last window pointerup', () => {
+  const { a, b, first, rerender, ids } = renderOrder();
+  pointer(first, 'pointerover');
+  pointer(first, 'pointerdown');
+  pointer(first, 'pointerdown', 'touch', 2);
+  pointer(first, 'pointerout');
+  rerender(list([b, a]));
+  assert.deepEqual(ids(), ['a', 'b']);
+  pointer(window, 'pointerup');
+  assert.deepEqual(ids(), ['a', 'b']);
+  pointer(window, 'pointerup', 'touch', 2);
+  assert.deepEqual(ids(), ['b', 'a']);
+});
+
+test.each(['blur', 'pointercancel'])('%s clears press and pen hover without a leave', (event) => {
+  const { a, b, first, rerender, ids } = renderOrder();
+  pointer(first, 'pointerover', 'pen');
+  rerender(list([b, a]));
+  assert.deepEqual(ids(), ['a', 'b']);
+  pointer(first, 'pointerdown', 'pen');
+  pointer(window, event, 'pen');
+  assert.deepEqual(ids(), ['b', 'a']);
+});
+
+test('touch only freezes from down to up, without requiring a matching leave', () => {
+  const { a, b, first, rerender, ids } = renderOrder();
+  pointer(first, 'pointerover', 'touch');
+  rerender(list([b, a]));
+  assert.deepEqual(ids(), ['b', 'a']);
+  pointer(first, 'pointerdown', 'touch');
+  rerender(list([a, b]));
+  assert.deepEqual(ids(), ['b', 'a']);
+  pointer(window, 'pointerup', 'touch');
+  assert.deepEqual(ids(), ['a', 'b']);
+});
+
+test('recent and pinned links disable drag; pinned rows follow pin order even during hover', () => {
+  const { a, b, first, rerender, ids, rows } = renderOrder();
+  assert.equal(first.draggable, false);
+  rerender(list([a, b], makeActions(), 'pinned'));
+  pointer(rows()[0], 'pointerover');
+  rerender(list([b, a], makeActions(), 'pinned'));
+  assert.deepEqual(ids(), ['b', 'a']);
+  assert.equal(rows()[0].draggable, false);
+});
 
 beforeEach(() => {
   recordedOptionsProps.length = 0;

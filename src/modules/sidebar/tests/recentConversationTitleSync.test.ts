@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { TFunction } from 'i18next';
 import { beforeEach, test, vi } from 'vitest';
 
-import type { Project, RecentConversationListItem } from '@/shared/types';
+import type { Project, RecentConversationListItem, ServerEvent } from '@/shared/types';
 
 /**
  * The Conversations list keeps its own copy of each session's title and is
@@ -46,7 +46,7 @@ const buildProject = (summaries: Record<string, string>): Project => ({
   sessionMeta: { hasMore: false, total: Object.keys(summaries).length },
 });
 
-const renderController = (initialProjects: Project[]) => renderHook(
+const renderController = (initialProjects: Project[], overrides: Partial<Parameters<typeof useSidebarController>[0]> = {}) => renderHook(
   ({ projects }: { projects: Project[] }) => useSidebarController({
     projects,
     selectedProject: null,
@@ -62,6 +62,7 @@ const renderController = (initialProjects: Project[]) => renderHook(
     setCurrentProject: vi.fn(),
     setSidebarVisible: vi.fn(),
     sidebarVisible: true,
+    ...overrides,
   }),
   { initialProps: { projects: initialProjects } },
 );
@@ -112,6 +113,40 @@ test('rows keep their identity, and an unnamed session keeps its id, when nothin
   rerender({ projects: [buildProject({ 'session-1': 'Original title', 'session-2': '' })] });
 
   assert.equal(result.current.recentConversations, rowsBefore);
+});
+
+test('conversation hits select the session with its project, never the draft action', async () => {
+  const project = buildProject({ 'session-1': 'Original title' });
+  const onSessionSelect = vi.fn();
+  const onProjectSelect = vi.fn();
+  const setCurrentProject = vi.fn();
+  const { result } = renderController([project], { onSessionSelect, onProjectSelect, setCurrentProject });
+  await waitFor(() => assert.equal(result.current.recentConversations.length, 2));
+  act(() => result.current.handleConversationResultClick(project.projectId, 'session-1', 'claude'));
+  act(() => result.current.handleConversationResultClick(project.projectId, 'off-page', 'pi', 'time', 'snippet'));
+  assert.equal(onProjectSelect.mock.calls.length, 0);
+  assert.deepEqual(setCurrentProject.mock.calls, [[project], [project]]);
+  assert.deepEqual(onSessionSelect.mock.calls, [
+    [{ ...project.sessions?.[0], __projectId: project.projectId, __searchTargetTimestamp: null, __searchTargetSnippet: null }, project],
+    [{ id: 'off-page', __provider: 'pi', __projectId: project.projectId, __searchTargetTimestamp: 'time', __searchTargetSnippet: 'snippet' }, project],
+  ]);
+});
+
+test('SQLite CURRENT_TIMESTAMP and ISO instants share the same UTC sort and stale-event guard', async () => {
+  let emit!: (event: ServerEvent) => void;
+  const { result } = renderController([], { subscribe(listener) { emit = listener; return () => {}; } });
+  await waitFor(() => assert.equal(result.current.recentConversations.length, 2));
+  const update = (lastActivity: string) => act(() => emit({
+    kind: 'session_upserted', sessionId: 'pi-session', provider: 'pi',
+    session: { id: 'pi-session', lastActivity },
+  }));
+  const ids = () => result.current.recentConversations.map(row => row.sessionId);
+  update('2026-09-22T09:29:59.999Z');
+  update('2026-09-22 09:30:01');
+  assert.equal(ids()[0], 'pi-session');
+  update('2026-09-22 09:30:01.123');
+  update('2026-09-22T09:30:01.122Z');
+  assert.equal(result.current.recentConversations[0].lastActivity, '2026-09-22 09:30:01.123');
 });
 
 test('live deltas add, reorder and remove conversations without fetching the feed', async () => {

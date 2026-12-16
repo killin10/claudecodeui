@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { TFunction } from 'i18next';
 
 import { api } from '@/shared/api';
-import { fetchSessionListPrefix } from '@/shared/utils';
+import { fetchSessionListPrefix, parseSessionActivity } from '@/shared/utils';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ServerEvent, ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
@@ -70,7 +70,7 @@ function applyConversationDelta(rows: RecentConversationListItem[], event: Serve
     existing?.lastActivity &&
     session.lastActivity &&
     !event.metadataOnly &&
-    new Date(existing.lastActivity).getTime() > new Date(session.lastActivity).getTime()
+    parseSessionActivity(existing.lastActivity) > parseSessionActivity(session.lastActivity)
   ) {
     return rows;
   }
@@ -81,7 +81,7 @@ function applyConversationDelta(rows: RecentConversationListItem[], event: Serve
     sessionTitle: session.summary?.trim() || existing?.sessionTitle || event.sessionId,
     lastActivity: session.lastActivity ?? null,
   });
-  return next.sort((a, b) => new Date(b.lastActivity ?? 0).getTime() - new Date(a.lastActivity ?? 0).getTime()
+  return next.sort((a, b) => parseSessionActivity(b.lastActivity) - parseSessionActivity(a.lastActivity)
     || (a.sessionId < b.sessionId ? 1 : a.sessionId > b.sessionId ? -1 : 0)).slice(0, Math.max(40, rows.length));
 }
 
@@ -98,7 +98,7 @@ type UseSidebarControllerArgs = {
   t: TFunction;
   onRefresh: () => Promise<void> | void;
   onProjectSelect: (project: Project) => void;
-  onSessionSelect: (session: ProjectSession) => void;
+  onSessionSelect: (session: ProjectSession, project?: Project) => void;
   onSessionDelete?: (sessionId: string) => void;
   onLoadMoreSessions?: (projectId: string) => Promise<void> | void;
   // `projectId` is the DB-assigned identifier; callbacks use that post-migration.
@@ -1210,6 +1210,28 @@ export function useSidebarController({
     [onProjectSelect, setCurrentProject],
   );
 
+  // Recent, pinned and search hits may belong to another project or fall outside its loaded page.
+  // Select both together: onProjectSelect is specifically the draft navigation action.
+  const handleConversationResultClick = useCallback((
+    projectId: string | null,
+    sessionId: string,
+    provider: string,
+    messageTimestamp?: string | null,
+    messageSnippet?: string | null,
+  ) => {
+    const project = projects.find(candidate => candidate.projectId === projectId);
+    const existing = project && getProjectSessions(project).find(session => session.id === sessionId);
+    if (project) setCurrentProject(project);
+    onSessionSelect({
+      ...existing,
+      id: sessionId,
+      __provider: existing?.__provider ?? ((provider || 'claude') as LLMProvider),
+      __projectId: projectId ?? undefined,
+      __searchTargetTimestamp: messageTimestamp || null,
+      __searchTargetSnippet: messageSnippet || null,
+    }, project);
+  }, [getProjectSessions, onSessionSelect, projects, setCurrentProject]);
+
   const openArchivedSession = useCallback((session: ArchivedSessionListItem) => {
     const activeProject = session.projectId
       ? projects.find((candidate) => candidate.projectId === session.projectId)
@@ -1428,6 +1450,7 @@ export function useSidebarController({
     requestProjectDelete,
     confirmDeleteProject,
     handleProjectSelect,
+    handleConversationResultClick,
     openArchivedSession,
     restoreArchivedProject,
     restoreArchivedSession,
