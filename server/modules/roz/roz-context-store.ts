@@ -4,7 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { getConnection, getDatabasePath, rozDb } from '@/modules/database/index.js';
-import { AppError, type RozWorkspaceRow } from '@/shared/index.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
+import { AppError, redactSessionText, type RozWorkspaceRow } from '@/shared/index.js';
+
+import type { RozContextSnapshot } from '../../../shared/roz.js';
 
 import { RozError } from './roz-i18n.js';
 import { ROZ_META_DIR as META } from './roz-paths.js';
@@ -78,7 +81,7 @@ function read(file: string, limit = 16384): string | null {
   }
 }
 
-function atomic(file: string, content: string, previous: string | null = null) {
+function atomic(file: string, content: string, previous: string | null = null, limit = 16384) {
   const temp = path.join(path.dirname(file), '.write-' + randomUUID());
   try {
     fs.writeFileSync(temp, content, { flag: 'wx', mode: 0o600 });
@@ -90,7 +93,7 @@ function atomic(file: string, content: string, previous: string | null = null) {
         throw err;
       }
     } else {
-      if (read(file) !== previous) conflict();
+      if (read(file, limit) !== previous) conflict();
       fs.renameSync(temp, file);
     }
   } finally {
@@ -171,14 +174,32 @@ function mainFiles(root: string) {
   return { instructions, profile, memory, contextVersion: hash(JSON.stringify([instructions, profile, memory])) };
 }
 
+const snapshotName = /^\d{13}-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.json$/;
 function snapshot(root: string, file: string, content: string | null, summary: string) {
   const dir = directory(path.join(root, META), 'history');
-  const names = fs.readdirSync(dir).filter(name => /^\d{13}-[a-f0-9-]{36}\.json$/.test(name)).sort();
+  const names = fs.readdirSync(dir).filter(name => snapshotName.test(name)).sort();
   const timestamp = Date.now();
   // Keep lexicographic order even for two updates within the same millisecond.
   const sequence = Math.max(timestamp, Number(names.at(-1)?.slice(0, 13) ?? 0) + 1);
-  atomic(path.join(dir, `${sequence}-${randomUUID()}.json`), JSON.stringify({ timestamp, summary, file: path.relative(root, file), content }));
+  const id = `${sequence}-${randomUUID()}.json`;
+  atomic(path.join(dir, id), JSON.stringify({ timestamp, summary, file: path.relative(root, file), content }));
   for (const name of names.slice(0, Math.max(0, names.length - 19))) fs.unlinkSync(path.join(dir, name));
+  return id;
+}
+
+function loadSnapshot(dir: string, id: string): RozContextSnapshot & { content: string | null } {
+  if (!snapshotName.test(id)) reject('Invalid snapshot id.');
+  const raw = read(path.join(dir, id), 128 * 1024);
+  if (!raw) reject('Missing snapshot.');
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { reject('Invalid snapshot.'); }
+  const { file, timestamp, summary, content } = parsed ?? {};
+  const topic = typeof file === 'string' && /^memory\/[a-z0-9][a-z0-9_-]{0,63}\.md$/.test(file);
+  if ((!topic && file !== 'memory.md' && file !== 'profile.md') || !Number.isSafeInteger(timestamp) ||
+    typeof summary !== 'string' || (content === null && !topic)) reject('Invalid snapshot target.');
+  validate(summary, 500);
+  if (content !== null) validate(content, file === 'profile.md' ? 8192 : 16384);
+  return { id, file, timestamp, summary: redactSessionText(summary), content };
 }
 
 function diff(before: string, after: string) {
@@ -194,14 +215,65 @@ function diff(before: string, after: string) {
   return [`@@ ${start + 1} @@`, excerpt(a, '-'), excerpt(b, '+')].filter(Boolean).join('\n');
 }
 
-function change(root: string, file: string, before: string | null, after: string | null, summary: string) {
-  if (before === after) return '';
-  snapshot(root, file, before, summary);
-  if (after === null) {
+function writeChange(file: string, before: string | null, after: string | null) {
+  if (after !== null) atomic(file, after, before);
+  else {
     if (read(file) !== before) conflict();
     fs.unlinkSync(file);
-  } else atomic(file, after, before);
-  return diff(before ?? '', after ?? '');
+  }
+}
+
+type Change = { file: string; before: string | null; after: string | null; summary: string };
+
+// Validate the entire batch before calling this. Snapshot all targets before the first rename.
+// On a late failure roll back already published files only if no other writer changed them.
+type Published = { id: string; file: string; diff: string; version: string | null };
+function commitChanges(root: string, changes: Change[], publish?: (results: Published[]) => void) {
+  const edits = changes.filter(c => c.before !== c.after);
+  const ids = edits.map(c => snapshot(root, c.file,
+    c.before === null && path.dirname(c.file) === root ? '' : c.before, c.summary));
+  const results = edits.map(({file,before,after}, i) => ({
+    id: ids[i], file: path.relative(root,file), diff: diff(before ?? '', after ?? ''),
+    version: after === null ? null : hash(after),
+  }));
+  const published: Change[] = [];
+  try {
+    for (const edit of edits) {
+      writeChange(edit.file, edit.before, edit.after);
+      published.push(edit);
+    }
+    publish?.(results);
+  } catch (error) {
+    for (const edit of published.reverse()) writeChange(edit.file, edit.after, edit.before);
+    throw error;
+  }
+  return results;
+}
+
+function prepare(root: string, field: 'profile' | 'memory', args: Record<string, unknown>): Change {
+  if (field !== 'memory' && field !== 'profile') reject('Read-only context.');
+  const { mode, topic, summary, oldText, newText } = args;
+  if (field === 'profile' && topic !== undefined) reject('Profile has no topics.');
+  if (typeof summary !== 'string' || !summary.trim()) reject('A change summary is required.');
+  validate(summary, 500);
+  const file = topic === undefined ? path.join(root, field + '.md') : topicFile(root, topic, mode === 'replace');
+  const before = read(file, limitFor(field));
+  if (args.version !== undefined && args.version !== (before === null ? null : hash(before))) conflict();
+  let after: string | null;
+  if (mode === 'delete' && topic !== undefined && before !== null) after = null;
+  else if (mode === 'replace') {
+    validate(args.content, limitFor(field));
+    after = args.content;
+  } else if (mode === 'patch' && before !== null && typeof oldText === 'string' && oldText && typeof newText === 'string') {
+    if (!before.includes(oldText) || before.indexOf(oldText) !== before.lastIndexOf(oldText)) reject('oldText must match exactly once.');
+    after = before.replace(oldText, () => newText);
+    validate(after, limitFor(field));
+  } else return reject('Expected replace + content, patch + oldText/newText or delete of an existing topic.');
+  return { file, before, after: before === null && topic === undefined && after === '' ? null : after, summary };
+}
+
+function contextChanged(owner: number) {
+  broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed', executionChanged: false }), owner);
 }
 
 /** Single file authority for settings, authenticated main tools, run inputs and relocation. */
@@ -229,7 +301,7 @@ export const rozContext = {
       const file = path.join(root, field + '.md');
       const before = read(file);
       if ((before ?? '') !== current[field]) conflict();
-      change(root, file, before, value, 'Settings: ' + field);
+      commitChanges(root, [{ file, before, after: value, summary: 'Settings: ' + field }]);
     }
   },
   read(owner: number, topic?: unknown) {
@@ -239,28 +311,64 @@ export const rozContext = {
     if (content === null) reject('Memory topic not found.', 'TOPIC_MISSING', 404);
     return { content, version: hash(content) };
   },
-  update(owner: number, field: 'profile' | 'memory', args: Record<string, unknown>) {
-    if (field !== 'memory' && field !== 'profile') reject('Read-only context.');
-    const { mode, topic, summary, oldText, newText } = args;
-    if (field === 'profile' && topic !== undefined) reject('Profile has no topics.');
-    if (typeof summary !== 'string' || !summary.trim()) reject('A change summary is required.');
-    validate(summary, 500);
+  // Consolidation deliberately reads neither instructions nor topic files.
+  pair(owner: number) {
+    const root = workspace(owner);
+    const load = (field: 'profile' | 'memory') => {
+      const content = read(path.join(root, field + '.md'), limitFor(field));
+      if (content) checkCredentials(content);
+      return { field, content: content ?? '', version: content === null ? null : hash(content) };
+    };
+    return [load('profile'), load('memory')];
+  },
+  consolidation(owner: number, next?: string, previous?: string | null) {
+    const file = path.join(workspace(owner, next !== undefined), META, 'consolidation.json');
+    if (next === undefined) return read(file, 65536);
+    if (Buffer.byteLength(next) > 65536) reject('Consolidation state too large.');
+    atomic(file, next, previous, 65536);
+    return next;
+  },
+  history(owner: number): RozContextSnapshot[] {
+    const dir = directory(path.join(workspace(owner), META), 'history');
+    return fs.readdirSync(dir).filter(name => snapshotName.test(name)).sort().reverse().flatMap(id => {
+      try {
+        const { file, timestamp, summary } = loadSnapshot(dir, id);
+        return [{ id, file, timestamp, summary }];
+      } catch { return []; } // Corrupt, linked or read-only targets are not restorable.
+    }).slice(0,20);
+  },
+  restore(owner: number, snapshotId: string | string[], undo?: {
+    versions: Record<string, string | null>; publish: () => void;
+  }) {
+    const root = workspace(owner,true);
+    const dir = directory(path.join(root, META), 'history');
+    const ids = Array.isArray(snapshotId) ? snapshotId : [snapshotId];
+    const changes = ids.map(id => {
+      const { file, content } = loadSnapshot(dir, id);
+      const target = file.startsWith('memory/') ? topicFile(root,file.slice(7,-3),true) : path.join(root,file);
+      const before = read(target, file === 'profile.md' ? 8192 : 16384);
+      if (undo && (file.startsWith('memory/') || undo.versions[file] !== (before === null ? null : hash(before)))) conflict();
+      return { file: target, before, after: content, summary: 'Restore: ' + file };
+    });
+    if (new Set(changes.map(c => c.file)).size !== changes.length) reject('Duplicate restore target.');
+    const results = commitChanges(root, changes, undo?.publish);
+    if (results.length) contextChanged(owner);
+    return { restored: results.map(r => r.file) };
+  },
+  update(owner: number, field: 'profile' | 'memory' | 'pair', args: Record<string, unknown>,
+    publish?: (results: Published[]) => void) {
     const root = workspace(owner, true);
-    const file = topic === undefined ? path.join(root, field + '.md') : topicFile(root, topic, mode === 'replace');
-    const before = read(file, limitFor(field));
-    if (args.version !== undefined && args.version !== (before === null ? null : hash(before))) conflict();
-    let after: string | null;
-    if (mode === 'delete' && topic !== undefined && before !== null) after = null;
-    else if (mode === 'replace') {
-      validate(args.content, limitFor(field));
-      after = args.content;
-    } else if (mode === 'patch' && before !== null && typeof oldText === 'string' && oldText && typeof newText === 'string') {
-      if (!before.includes(oldText) || before.indexOf(oldText) !== before.lastIndexOf(oldText)) reject('oldText must match exactly once.');
-      after = before.replace(oldText, () => newText);
-      validate(after, limitFor(field));
-    } else return reject('Expected replace + content, patch + oldText/newText or delete of an existing topic.');
-    const result = change(root, file, before, after, summary);
-    const long = field === 'memory' && topic === undefined && after && after.replace(/\n$/, '').split('\n').length > 200;
-    return { diff: result, version: after === null ? null : hash(after), ...(long && { hint: 'Over 200 lines. Consider condensing or splitting into topics.' }) };
+    const changes = field === 'pair'
+      ? (['profile','memory'] as const).map(key => prepare(root, key, {
+          mode: 'replace', summary: args.summary, content: args[key], version: args[key + 'Version'],
+        }))
+      : [prepare(root, field, args)];
+    const results = commitChanges(root, changes, publish);
+    if (results.length) contextChanged(owner);
+    const after = changes[0].after;
+    const long = field === 'memory' && args.topic === undefined && after && after.replace(/\n$/, '').split('\n').length > 200;
+    return { diff: results.map(r => r.diff).join('\n'),
+      version: after === null ? null : hash(after), snapshotIds: results.map(r => r.id),
+      ...(long && { hint: 'Over 200 lines. Consider condensing or splitting into topics.' }) };
   },
 };

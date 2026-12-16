@@ -21,6 +21,28 @@ export type RozDigestSettings = Pick<RozExecution, 'provider'|'model'|'effort'> 
   excludedProjects: string[]; excludeScheduledSessions: boolean;
   enabled: boolean; idleMinutes: number; backfillDays: number; maxPerHour: number; includeTaskSessions: boolean;
 };
+/** Daily local server hour; opt-in is independent of manual runs. */
+export type RozConsolidationSettings = { enabled: boolean; hour: number };
+export const DEFAULT_ROZ_CONSOLIDATION: RozConsolidationSettings = { enabled: false, hour: 3 };
+
+/** Owner-only status. Run times are epoch milliseconds; the cursor matches SQLite's UTC timestamp. */
+export type RozConsolidationStatus = {
+  running: boolean;
+  lastRunAt: number | null;
+  lastOutcome: 'updated' | 'unchanged' | 'skipped' | 'rejected' | 'conflict' | 'failed' | null;
+  reason: 'no_new_digests' | null;
+  lastSummary: string;
+  lastDiff: string;
+  lastError: string | null;
+  lastDigestUpdatedAt: string | null;
+  lastSnapshotIds: string[];
+  canUndo: boolean;
+  nextRunAt: number | null;
+};
+
+/** Metadata only; snapshot contents stay on disk. */
+export type RozContextSnapshot = { id: string; timestamp: number; file: string; summary: string };
+
 /** Live owner-scoped progress shared by the digest worker, API and settings view. */
 export type RozDigestJob = {sessionId:string;title:string;provider:string;cursor:number;total:number;slice:number;maxSlices:number;startedAt:string};
 /** Bounded in-memory history; no transcript or prompt is included. */
@@ -51,6 +73,7 @@ export type RozSettings = RozExecution & {
   /** Empty or absent uses the localized Roz title. */
   name?: string;
   digest?: RozDigestSettings;
+  consolidation?: RozConsolidationSettings;
   /** Optional dedicated execution defaults for newly created tasks. `null` inherits the main conversation executor. */
   taskExecution?: RozExecution | null;
   /** Local Markdown source and optimistic concurrency token returned by the settings API. */
@@ -163,7 +186,7 @@ export type RozArchivedMainPage = { turns: RozArchivedMainTurn[]; before: number
 
 /** Durable messages from background work shown in the Roz conversation. */
 export type RozTaskEvent = {
-  id: number; task: string; title: string; run: string; kind: RozTaskEventKind; body: string; time: number;
+  id: number; task: string; title: string; run: string; kind: RozTaskEventKind | 'system'; body: string; time: number;
   provider?: RozExecution['provider'] | null; model?: string | null;
   sessionId?: string | null;
   deleted?: number;

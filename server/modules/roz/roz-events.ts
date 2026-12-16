@@ -23,6 +23,12 @@ export function recordTaskEvent(
   return eventId;
 }
 
+/** Consolidation notifies the native transcript via its durable cursor, without scheduling a turn. */
+export function recordContextNotice(owner: number, body: string) {
+  const eventId = rozDb.insertContextNotice(owner, body);
+  broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', eventId }), owner);
+}
+
 /** Sidebar snapshot: unlike opening the conversation, observing it must never allocate a session. */
 export function mainPresence(owner: number) {
   const binding = rozDb.findLatestRozSession(owner, '');

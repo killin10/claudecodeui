@@ -61,6 +61,15 @@ export const digestQueueDb = {
       )
       .all() as { owner: number }[];
   },
+  // A secondary cursor prevents losing rows that share a millisecond at the batch boundary.
+  increments(owner: number, since: string, afterId: string) {
+    return getConnection().prepare(
+      `SELECT d.session_id AS id, d.updated_at AS updated, d.summary, d.decisions_json AS decisions, d.topics_json AS topics
+       ${source} AND d.status='ready' AND d.owner=@owner
+       AND (d.updated_at>@since OR (d.updated_at=@since AND d.session_id>@afterId))
+       ORDER BY d.updated_at,d.session_id LIMIT 50`,
+    ).all({ owner, since, afterId }) as { id:string; updated:string; summary:string; decisions:string; topics:string }[];
+  },
   candidates(owner: number, days: number, idle: number, after = '', limit = 3, target: string | null = null) {
     const rows = getConnection()
       .prepare(

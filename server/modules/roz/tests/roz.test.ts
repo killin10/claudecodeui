@@ -581,6 +581,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(await read('profile.md'),'hello');
   await fs.mkdir(path.join(destination, 'memory'), { recursive: true });
   await fs.writeFile(path.join(destination, 'memory/work.md'), 'Topic');
+  await fs.writeFile(path.join(destination,'.cloudcli-roz/consolidation.json'),'{"cursor":1}',{mode:0o600});
   const backups = await fs.readdir(path.join(destination, '.cloudcli-roz/history'));
   assert.ok(backups.length);
   await assert.rejects(read('.cloudcli-roz/assistant.json'));
@@ -606,6 +607,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(await fs.readFile(path.join(second,'profile.md'),'utf8'),'hello');
   assert.equal(await fs.readFile(path.join(second,'memory/work.md'),'utf8'),'Topic');
   assert.deepEqual(await fs.readdir(path.join(second,'.cloudcli-roz/history')), backups);
+  assert.equal(await fs.readFile(path.join(second,'.cloudcli-roz/consolidation.json'),'utf8'),'{"cursor":1}');
   assert.equal(await read('copied.md'),'old notes');
 });
 

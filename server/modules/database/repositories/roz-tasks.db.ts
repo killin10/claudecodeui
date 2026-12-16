@@ -724,6 +724,13 @@ export const rozTasksDb = {
       .all(owner, taskId) as RozMessage[];
   },
 
+  // Owner-scoped incoming event, deliberately not a task, run or provider message.
+  insertContextNotice(owner: number, body: string) {
+    return Number(getConnection().prepare(
+      `INSERT INTO roz_timeline_entries(owner,entry_kind,role,body,event_time) VALUES(?,'task_event','system',?,?)`,
+    ).run(owner, body, Date.now()).lastInsertRowid);
+  },
+
   insertTaskEventMessage(
     run: RozRun,
     kind: string,
@@ -799,8 +806,8 @@ export const rozTasksDb = {
       .prepare(
         `SELECT
            m.id,
-           m.subject_task_id AS task,
-           t.title,
+           COALESCE(m.subject_task_id,'') AS task,
+           COALESCE(t.title,'') AS title,
            (t.deletion = 2) AS deleted,
            r.session_id AS sessionId,
            m.files_reported AS filesReported,
@@ -811,9 +818,10 @@ export const rozTasksDb = {
            COALESCE(m.event_provider, r.provider) AS provider,
            COALESCE(m.event_model, r.model) AS model
          FROM roz_timeline_entries m
-         JOIN roz_tasks t ON t.id = m.subject_task_id AND t.owner = m.owner
+         LEFT JOIN roz_tasks t ON t.id = m.subject_task_id AND t.owner = m.owner
          LEFT JOIN roz_runs r ON r.id = m.run_id AND r.owner = m.owner AND r.task_id = m.subject_task_id
          WHERE m.owner = ? AND m.entry_kind = 'task_event' AND m.id > ?
+           AND (t.id IS NOT NULL OR m.role='system')
          ORDER BY m.id
          LIMIT 100`,
       )
@@ -866,7 +874,7 @@ export const rozTasksDb = {
           .prepare(
             `SELECT m.subject_task_id AS taskId, ${TIMELINE_RUN_REF_SQL} AS run, m.role, m.body
              FROM roz_timeline_entries m
-             WHERE m.owner = ? AND m.entry_kind = 'task_event'
+             WHERE m.owner = ? AND m.entry_kind = 'task_event' AND m.role <> 'system'
              ORDER BY m.id DESC LIMIT 16`,
           )
           .all(owner) as Array<{ taskId: string; run: string; role: string; body: string }>
@@ -889,7 +897,7 @@ export const rozTasksDb = {
       .prepare(
         `SELECT m.subject_task_id AS taskId, m.role AS kind, ${TIMELINE_RUN_REF_SQL} AS reference, m.body
          FROM roz_timeline_entries m
-         WHERE m.id = ? AND m.owner = ? AND m.entry_kind = 'task_event'`,
+         WHERE m.id = ? AND m.owner = ? AND m.entry_kind = 'task_event' AND m.role <> 'system'`,
       )
       .get(eventId, owner) as { taskId: string; kind: string; reference: string; body: string } | undefined;
   },

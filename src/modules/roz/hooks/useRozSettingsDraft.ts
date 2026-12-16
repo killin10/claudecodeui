@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { DEFAULT_ROZ_DIGEST } from '@shared/roz';
+import { DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST } from '@shared/roz';
 import type { RozExecution, RozSettings } from '@shared/roz';
 import { applySavedRozName } from '@/modules/roz/hooks/useRozOverview';
 import { api, readApiJson } from '@/shared/api';
@@ -41,13 +41,14 @@ function findInvalidField(draft?: RozSettings) {
 }
 
 function changedSections(saved?: RozSettings, draft?: RozSettings) {
-  if (!saved || !draft) return { name: false, context: false, execution: false, digest: false };
+  if (!saved || !draft) return { name: false, context: false, execution: false, digest: false, consolidation: false };
   return {
     name: (saved.name ?? '') !== (draft.name ?? ''),
     context: saved.instructions !== draft.instructions || saved.profile !== draft.profile || saved.memory !== draft.memory,
     execution: !executionsEqual(saved, draft) || !executionsEqual(saved.taskExecution, draft.taskExecution)
       || Boolean(saved.paused) !== Boolean(draft.paused) || saved.dailyRunLimit !== draft.dailyRunLimit
       || (saved.maxConcurrentRuns ?? 0) !== (draft.maxConcurrentRuns ?? 0),
+    consolidation: JSON.stringify(saved.consolidation ?? DEFAULT_ROZ_CONSOLIDATION) !== JSON.stringify(draft.consolidation ?? DEFAULT_ROZ_CONSOLIDATION),
     digest: JSON.stringify(saved.digest ?? DEFAULT_ROZ_DIGEST) !== JSON.stringify(draft.digest ?? DEFAULT_ROZ_DIGEST),
   };
 }
@@ -97,7 +98,7 @@ export function useRozSettingsDraft() {
   }, [justSaved]);
 
   const changed = changedSections(saved, draft);
-  const otherSettingsChanged = changed.context || changed.execution || changed.digest;
+  const otherSettingsChanged = changed.context || changed.execution || changed.digest || changed.consolidation;
   const dirty = changed.name || otherSettingsChanged;
   const invalidField = findInvalidField(draft);
   const subscribe = useOptionalWebSocket()?.subscribe;
@@ -142,7 +143,13 @@ export function useRozSettingsDraft() {
 
   function edit(patch: Partial<RozSettings>) {
     saveTokenRef.current = null;
-    setDraft((previous) => previous && { ...previous, ...patch });
+    setDraft(previous => {
+      if (!previous) return previous;
+      const next = { ...previous, ...patch };
+      if (patch.digest?.enabled === false && next.consolidation?.enabled)
+        next.consolidation = { ...next.consolidation, enabled: false };
+      return next;
+    });
     setError('');
     setJustSaved(false);
   }
@@ -173,6 +180,7 @@ export function useRozSettingsDraft() {
     saveTokenRef.current ??= createClientToken();
     try {
       const payload: Record<string, unknown> = changed.execution || changed.digest ? { ...draft } : {};
+      if (changed.consolidation) payload.consolidation = draft.consolidation;
       delete payload.workspacePath;
       delete payload.memoryTopics;
       for (const key of ['instructions', 'profile', 'memory'] as const) {

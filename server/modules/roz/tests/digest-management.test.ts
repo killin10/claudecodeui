@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
+
 import express from 'express';
 
 import { closeConnection, getConnection, initializeDatabase, sessionMessagesDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
+
 import { rozDigestWorker } from '../roz-digest-worker.js';
 import { resetDigestRuntimeState, rozDigestService } from '../roz-digest.service.js';
 import type { RozDigestItem } from '../../../../shared/roz.js';
@@ -46,6 +48,11 @@ test('ordinary digest control routes require owner, hide managed/foreign rows an
     method,headers:{owner,'content-type':'application/json'},body:JSON.stringify(body),
   });
   assert.equal((await call('items','GET',undefined,'')).status,401);
+  assert.equal((await call('../consolidation/status','GET',undefined,'')).status,401);
+  assert.equal((await call('../consolidation/status')).status,200);
+  assert.equal((await call('../consolidation/run','POST',{} ,'2')).status,400);
+  assert.equal((await call('../context/history')).status,200);
+  assert.equal((await call('../context/history/invalid/restore','POST',{})).status,400);
   for (const id of ['managed','foreign','shell']) {
     assert.equal((await call(`sessions/${id}`)).status,404);
     assert.equal((await call(`sessions/${id}`,'PATCH',{excluded:true})).status,404);

@@ -735,6 +735,11 @@ export const api = {
     digestRerun: (id: string) => post(`/api/roz/digests/sessions/${encodeURIComponent(id)}/rerun`,{}),
     digestExclusion: (id: string) => get(`/api/roz/digests/sessions/${encodeURIComponent(id)}`),
     digestExclude: (id: string, excluded: boolean | null) => patch(`/api/roz/digests/sessions/${encodeURIComponent(id)}`,{excluded}),
+    consolidationStatus: () => get('/api/roz/consolidation/status'),
+    consolidate: () => post('/api/roz/consolidation/run', {}),
+    undoConsolidation: () => post('/api/roz/consolidation/undo', {}),
+    contextHistory: () => get('/api/roz/context/history'),
+    restoreContext: (id: string) => post('/api/roz/context/history/' + encodeURIComponent(id) + '/restore', {}),
     digestStatus: (options: ApiRequestOptions = {}) => get('/api/roz/digests/status',options),
     digestBackfill: (retryFailed: boolean) => post('/api/roz/digests/backfill',{retryFailed}),
     settings: (options: ApiRequestOptions = {}) =>

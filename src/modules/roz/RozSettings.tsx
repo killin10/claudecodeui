@@ -69,7 +69,7 @@ export function RozSettings() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
       <SettingsNavigation active={section} select={next => setParams(next === 'identity' ? {} : { section: next }, { replace: true })}
-        changed={{ identity: changed.name || changed.context, execution: changed.execution, digest: changed.digest, workspace: false }} />
+        changed={{ identity: changed.name || changed.context || changed.consolidation, execution: changed.execution, digest: changed.digest, workspace: false }} />
       <div key={section} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         {section === 'workspace' ? (
           <div className="mx-auto max-w-3xl p-4 md:p-6">
@@ -82,7 +82,7 @@ export function RozSettings() {
         ) : (
           <form className="flex min-h-full flex-col" onSubmit={event => { event.preventDefault(); void submit(); }}>
             <fieldset disabled={saving} className="mx-auto w-full min-w-0 max-w-3xl flex-1 space-y-7 p-4 md:p-6">
-              {section === 'identity' && <IdentitySettings draft={draft} edit={edit} updateTopics={updateTopics} />}
+              {section === 'identity' && <IdentitySettings draft={draft} edit={edit} updateTopics={updateTopics} blocked={dirty || saving || conflict} reload={reload} />}
               {section === 'execution' && <ExecutionSettings draft={draft} edit={edit} toggleSeparate={toggleSeparateTaskExecutor} />}
               {section === 'digest' && <SessionDigestSettings value={draft.digest} saved={saved.digest} dirty={changed.digest} change={digest => edit({ digest })} />}
             </fieldset>

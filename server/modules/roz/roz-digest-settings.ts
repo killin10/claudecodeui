@@ -4,12 +4,27 @@ import { supportsDigestDraft } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 
 import {
+  DEFAULT_ROZ_CONSOLIDATION,
   DEFAULT_ROZ_DIGEST,
   rozProviders,
   type RozDigestSettings,
 } from '../../../shared/roz.js';
 
 import { RozError } from './roz-i18n.js';
+
+/** Settings writes validate the merged pair, including a digest-only disable. */
+export function validateConsolidationSettings(input: unknown, previous = DEFAULT_ROZ_CONSOLIDATION, digest = DEFAULT_ROZ_DIGEST) {
+  if (input !== undefined && (!input || typeof input !== 'object' || Array.isArray(input) ||
+    Object.keys(input).some(key => !Object.hasOwn(DEFAULT_ROZ_CONSOLIDATION, key)))) {
+    throw new RozError('invalidField', 400, { name: 'consolidation', max: 23 });
+  }
+  const { enabled, hour } = { ...previous, ...input as Partial<typeof previous> };
+  if (typeof enabled !== 'boolean' || !Number.isInteger(hour) || hour < 0 || hour > 23)
+    throw new RozError('invalidField', 400, { name: 'consolidation.enabled / hour', max: 23 });
+  if (enabled && (!digest.enabled || !digest.model || !supportsDigestDraft(digest.provider)))
+    throw new RozError('consolidationRequires', 400);
+  return { enabled, hour };
+}
 
 /** Validates a partial settings edit without enabling old installations or accepting arbitrary adapter IDs. */
 export async function validateDigestSettings(

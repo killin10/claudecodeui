@@ -158,7 +158,7 @@ export function RozTaskEventCard({
   const observed = Boolean(event.sessionId && inspector?.selected === event.sessionId);
   const cardRef = useRef<HTMLDivElement>(null);
   const anchorHash = rozEventHash(event.id);
-  const style = EVENT_STYLES[event.kind] ?? EVENT_STYLES.progress;
+  const style = event.kind === 'system' ? EVENT_STYLES.progress : EVENT_STYLES[event.kind];
   const KindIcon = style.icon;
 
   useEffect(() => {

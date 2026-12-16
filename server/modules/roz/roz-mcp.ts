@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 
 import { rozDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
-import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { rozProviders, type RozRun } from '@/shared/index.js';
 
 import { rozDigestService } from './roz-digest.service.js';
@@ -148,9 +147,7 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
   if (run.task) return report(run, name, args);
   if (name === 'read_memory') return rozContext.read(owner, args.topic);
   if (name === 'update_profile' || name === 'update_memory') {
-    const result = rozContext.update(owner, name === 'update_profile' ? 'profile' : 'memory', args);
-    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed', executionChanged: false }), owner);
-    return result;
+    return rozContext.update(owner, name === 'update_profile' ? 'profile' : 'memory', args);
   }
   if (name === 'list_activity_digests') return rozDigestService.list(owner,args);
   if (name === 'list_sessions') return rozSessionReader.list(owner, args);

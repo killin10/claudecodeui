@@ -37,6 +37,8 @@ const rozApi = vi.hoisted(() => ({
   moveWorkspace: vi.fn(),
   settings: vi.fn(),
   digestStatus: vi.fn(),
+  consolidationStatus: vi.fn(), consolidate: vi.fn(), undoConsolidation: vi.fn(),
+  contextHistory: vi.fn(), restoreContext: vi.fn(),
   digestBackfill: vi.fn(), digestItems: vi.fn(), digestExclude: vi.fn(), digestRerun: vi.fn(),
   saveSettings: vi.fn(),
   memoryTopic: vi.fn(), saveMemoryTopic: vi.fn(), deleteMemoryTopic: vi.fn(),
@@ -145,6 +147,8 @@ describe('roz UI', () => {
     rozApi.previewWorkspaceMove.mockReset();
     rozApi.moveWorkspace.mockReset();
     rozApi.settings.mockReset();
+    rozApi.consolidationStatus.mockImplementation(async () => Response.json({running:false}));
+    rozApi.contextHistory.mockImplementation(async () => Response.json([]));
     rozApi.digestStatus.mockImplementation(async () => Response.json({readyCount:0,pendingCount:0,failedCount:0,skippedCount:0,hourlyUsed:0,maxPerHour:20}));
     rozApi.saveSettings.mockReset();
     rozApi.tasks.mockReset();
@@ -1357,6 +1361,62 @@ describe('roz UI', () => {
     fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
     await view.findByText('common:messages.savedSuccessfully');
     expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ paused: true }));
+  });
+
+  it('saves the daily hour, refreshes both editors and diff, undoes together and restores a single snapshot', async () => {
+    let settings = { provider:'pi', model:'fixture', digest:{enabled:true, idleMinutes:30, backfillDays:7, maxPerHour:20},
+      profile:'original', memory:'before', instructions:'' };
+    let updated = false;
+    rozApi.settings.mockImplementation(async () => Response.json(settings));
+    rozApi.saveSettings.mockImplementation(async patch => Response.json(settings={...settings,...patch}));
+    rozApi.consolidationStatus.mockImplementation(async () => Response.json(updated
+      ? {lastRunAt:Date.now(),lastOutcome:'updated',lastDiff:'+new fact',lastSummary:'added',canUndo:true}
+      : {running:false}));
+    rozApi.contextHistory.mockImplementation(async () => Response.json([{id:'id',timestamp:1,file:'profile.md',summary:'snapshot'}]));
+    rozApi.consolidate.mockImplementation(async () => {
+      updated=true; settings={...settings,profile:'changed',memory:'after'};
+      return Response.json({accepted:true});
+    });
+    rozApi.undoConsolidation.mockImplementation(async () => {
+      updated=false; settings={...settings,profile:'original',memory:'before'};
+      return Response.json({});
+    });
+    rozApi.restoreContext.mockImplementation(async () => {
+      settings={...settings,profile:'restored'};
+      return Response.json({});
+    });
+    const view = renderSettings();
+    fireEvent.click(await view.findByRole('switch',{name:'consolidationTitle'}));
+    fireEvent.change(view.getByRole('combobox',{name:'consolidationHour'}),{target:{value:'19'}});
+    fireEvent.click(view.getByRole('button',{name:'saveSettings'}));
+    await waitFor(() => expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({consolidation:{enabled:true,hour:19}})));
+    const click = async (name:string) => {
+      const button = await view.findByRole('button',{name});
+      await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(button);
+    };
+    await click('consolidationRun');
+    await view.findByDisplayValue('changed');
+    expect(view.getByDisplayValue('after')).toBeTruthy();
+    fireEvent.click(view.getByText('consolidationDiff'));
+    expect(view.getByText('+new fact')).toBeTruthy();
+    await click('consolidationUndo');
+    await view.findByDisplayValue('original');
+    expect(view.getByDisplayValue('before')).toBeTruthy();
+    fireEvent.click(view.getByText(/^consolidationHistory/));
+    await click('consolidationRestore');
+    await view.findByDisplayValue('restored');
+    expect(rozApi.restoreContext).toHaveBeenCalledWith('id');
+  });
+
+  it('translates consolidation controls and outcomes in all 15 locales', () => {
+    const catalogs = Object.values(import.meta.glob<Record<string,string>>('../../../../shared/i18n/roz/*.json',{eager:true,import:'default'}));
+    expect(catalogs).toHaveLength(15);
+    for (const catalog of catalogs) {
+      const keys = Object.keys(catalogs[0]).filter(key=>key.startsWith('consolidation'));
+      expect(keys.length).toBeGreaterThanOrEqual(15);
+      for (const key of keys) expect(catalog[key]?.trim()).toBeTruthy();
+    }
   });
 
   it('preselects digest execution without enabling ordinary session summaries', async () => {

@@ -2,13 +2,16 @@ import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { RozSettings } from '@shared/roz';
+import { ConsolidationSettings } from '@/modules/roz/ConsolidationSettings';
 import { ContextEditor, MemoryTopics } from '@/modules/roz/MemoryTopics';
 import { RozAvatar } from '@/modules/roz/RozAvatar';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { Input, SettingsCard, SettingsRow, SettingsSection } from '@/shared/ui';
 
 /** Identity and context editors share RozSettings' unsaved draft. */
-export function IdentitySettings({ draft, edit, updateTopics }: {
+export function IdentitySettings({ draft, edit, updateTopics, blocked, reload }: {
+  blocked: boolean;
+  reload: () => Promise<void>;
   draft: RozSettings;
   edit: (patch: Partial<RozSettings>) => void;
   updateTopics: (topics: RozSettings['memoryTopics']) => void;
@@ -45,6 +48,7 @@ export function IdentitySettings({ draft, edit, updateTopics }: {
           ))}
           <MemoryTopics topics={draft.memoryTopics ?? []} update={updateTopics} />
         </SettingsCard>
+        <ConsolidationSettings draft={draft} edit={edit} blocked={blocked} reload={reload} />
       </SettingsSection>
     </>
   );

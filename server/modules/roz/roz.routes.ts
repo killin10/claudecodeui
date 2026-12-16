@@ -10,6 +10,7 @@ import {
   openRozSessionWithDetails,
   saveValidatedSettings,
 } from './roz-actions.js';
+import { rozConsolidation } from './roz-consolidation.service.js';
 import { rozDigestWorker } from './roz-digest-worker.js';
 import { rozDigestService } from './roz-digest.service.js';
 import { archivedMainTurns, mainPresence, taskEvents } from './roz-events.js';
@@ -71,6 +72,14 @@ export function rozRouter() {
     res.json(await rozWorkspace.request(owner(req), body.target, body.source, renames));
   }));
   router.get('/settings', (req, res) => res.json(rozService.settings(owner(req))));
+  router.get('/consolidation/status', (req,res) => res.json(rozDigestWorker.consolidationStatus(owner(req))));
+  router.post('/consolidation/run', asyncHandler(async (req,res) => {
+    await rozDigestWorker.runNow(owner(req));
+    res.status(202).json({accepted:true});
+  }));
+  router.post('/consolidation/undo', (req,res) => res.json(rozConsolidation.undo(owner(req))));
+  router.get('/context/history', (req,res) => res.json(rozContext.history(owner(req))));
+  router.post('/context/history/:id/restore', (req,res) => res.json(rozContext.restore(owner(req), req.params.id)));
   router.get('/digests/status', (req,res)=>res.json(rozDigestService.status(owner(req))));
   router.get('/digests/items', (req,res) => {
     const id = owner(req), filter = req.query.status ?? 'all';

@@ -136,7 +136,7 @@ async function plan(row: Workspace, input: unknown, renames: Record<string, unkn
       if (name === META) {
         await metadata(source, row.identity, false);
         if (source === contextRoot) {
-          for (const child of ['history', 'context-v1', 'artifacts']) {
+          for (const child of ['history', 'context-v1', 'consolidation.json', 'artifacts']) {
             const internal = path.join(source, META, child);
             if (await stat(internal)) entries.push({ source: internal, relative: path.join(META, child) });
           }

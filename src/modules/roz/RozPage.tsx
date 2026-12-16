@@ -113,7 +113,7 @@ function RozChatHostBridge({
       return { id: 'task:' + task.id, apply: (value: string) => replaceRozTaskReplyPrefix(value, task.id, task.title) };
     }
     const event = events.find((item) => item.id === replyEventId);
-    if (!event || event.deleted) return null;
+    if (!event || event.deleted || event.kind === 'system') return null;
     return {
       id: String(event.id),
       apply: (value: string) => replaceRozTaskReplyPrefix(value, event.id, event.title),
@@ -129,6 +129,13 @@ function RozChatHostBridge({
     (message, { onFileOpen, quoteIntoComposer }) => {
       const event = message.hostEvent?.data as RozTaskEvent | undefined;
       if (!event) return null;
+      if (event.kind === 'system') return (
+        <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm text-foreground">
+          <strong>{t('consolidationTitle')}</strong>
+          <pre dir="auto" className="whitespace-pre-wrap break-words text-xs">{event.body}</pre>
+          <NavLink className="inline-block text-primary underline" to="/roz/settings">{t('consolidationReview')}</NavLink>
+        </div>
+      );
       return (
         <RozTaskEventCard
           event={event}
@@ -139,7 +146,7 @@ function RozChatHostBridge({
         />
       );
     },
-    [],
+    [t],
   );
   const effectiveExecution = useMemo<ChatExecutionOverride | undefined>(
     () => (execution ? { ...execution, displayTitle: displayName } : undefined),

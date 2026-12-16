@@ -15,9 +15,10 @@ import {
   type RozTask,
 } from '@/shared/index.js';
 
-import { ROZ_NAME_LIMIT, DEFAULT_ROZ_DIGEST } from '../../../shared/roz.js';
+import { ROZ_NAME_LIMIT, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST } from '../../../shared/roz.js';
 import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
+import { validateConsolidationSettings } from './roz-digest-settings.js';
 import { rozContext } from './roz-context-store.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
@@ -220,7 +221,12 @@ function preferences(owner: number): RozSettings {
       ? parsed.taskExecution
       : null;
   const name = typeof parsed?.name === 'string' ? parsed.name.trim() : '';
-  return { ...defaults, ...parsed, instructions: '', profile: '', memory: '', name, digest: { ...DEFAULT_ROZ_DIGEST, ...parsed?.digest }, taskExecution, ...governance };
+  return {
+    ...defaults, ...parsed, instructions: '', profile: '', memory: '', name,
+    digest: { ...DEFAULT_ROZ_DIGEST, ...parsed?.digest },
+    consolidation: { ...DEFAULT_ROZ_CONSOLIDATION, ...parsed?.consolidation },
+    taskExecution, ...governance,
+  };
 }
 
 function settings(owner: number): RozSettings {
@@ -660,6 +666,7 @@ export const rozService = {
       name: input.name === undefined ? previous.name : parseName(input.name),
       taskExecution,
       digest: digest ?? previous.digest,
+      consolidation: validateConsolidationSettings(input.consolidation, previous.consolidation, digest ?? previous.digest),
     };
     runCommittedTransaction(() => {
       // Preserve the pre-migration JSON for rollback, never mirror edits into it.

@@ -4,8 +4,9 @@ import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozExecution } from '@/shared/index.js';
 
-import { validateDigestSettings } from './roz-digest-settings.js';
+import { validateConsolidationSettings, validateDigestSettings } from './roz-digest-settings.js';
 import { rozWorkspace } from './roz-workspace.js';
+import { RozError } from './roz-i18n.js';
 import { openRozSession } from './roz-session.js';
 import { rozService, bounded, command, parseExecution, parseOptionalTaskExecution } from './roz.service.js';
 
@@ -26,7 +27,15 @@ export async function saveValidatedSettings(
   // Initialize outside the command transaction: rolling back validation must not orphan a new file identity.
   const previous = rozService.settings(owner);
   // Identity and Markdown edits do not require a working executor or a new session.
-  if (Object.keys(body).every(key => ['name', 'requestId', 'contextVersion', 'instructions', 'profile', 'memory'].includes(key))) {
+  const personal = ['name', 'requestId', 'contextVersion', 'instructions', 'profile', 'memory', 'consolidation'];
+  if (Object.keys(body).every(key => personal.includes(key))) {
+    // Revoking consent must work offline. Never write back a stale digest after async validation.
+    if (body.consolidation !== undefined &&
+      validateConsolidationSettings(body.consolidation, previous.consolidation, previous.digest).enabled) {
+      await validateDigestSettings(undefined, previous.digest, resolveRozModelWorkspace(owner));
+      if (JSON.stringify(previous.digest) !== JSON.stringify(rozService.preferences(owner).digest))
+        throw new RozError('contextConflict',409);
+    }
     const saved = runWebCommand(owner, 'settings.save', body, () => rozService.saveSettings(owner, body));
     broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed', executionChanged: false }), owner);
     return saved;
