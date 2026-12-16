@@ -19,6 +19,7 @@ flowchart LR
 | Roz 与其他个人智能体有何不同？一句话交办后，怎样跟进和定稿？ | [01 产品设计](01-product-design.md) |
 | 谁能管理任务？新执行器必须提供什么能力？ | [02 架构与边界](02-architecture-and-boundaries.md) |
 | 一轮成功为何还在等结果？记录和文件各以什么为准？ | [03 领域与数据模型](03-domain-and-data-model.md) |
+| 哪些文件会注入主对话或后台任务？并发编辑怎样处理？ | [04 个人上下文运行契约](04-architecture-and-runtime.md) |
 | 断线、重启或同时回复，会不会把同一件事做两次？ | [04 运行可靠性](04-runtime-reliability.md) |
 | 怎样找回过去的工作？哪些会话可以摘要，谁能读？ | [05 会话感知、摘要与信任](05-memory-digest-and-trust.md) |
 

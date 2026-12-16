@@ -14,6 +14,7 @@ import { relocateRozThread } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, type RozWorkspaceRow } from '@/shared/index.js';
 
+import { rozContext } from './roz-context-store.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import {
   ROZ_META_DIR as META,
@@ -27,7 +28,7 @@ import { rozService, runCommittedTransaction } from './roz.service.js';
 type Workspace = RozWorkspaceRow;
 const processing = new Set<number>();
 const inFlightMigrations = new Set<Promise<void>>();
-const syncSettingsQueues = new Map<number, Promise<void>>();
+const managed = new Set(['instructions.md', 'profile.md', 'memory.md', 'memory']);
 
 async function findConflicts(entries: { source: string; relative: string }[], target: string): Promise<string[]> {
   const conflicts: string[] = [];
@@ -61,9 +62,11 @@ async function stat(file: string) {
 
 async function resolveDirectory(input: unknown, allowNew: boolean) {
   if (typeof input !== 'string' || !input.trim()) throw new RozError('workspacePath');
+  if (input.split(path.sep).includes('..')) throw new RozError('workspacePath');
   const expanded = input.startsWith('~/') ? path.join(os.homedir(), input.slice(2)) : input;
   if (!path.isAbsolute(expanded)) throw new RozError('workspacePath');
   const directory = path.resolve(expanded);
+  if (allowNew) rozContext.checkPath(directory);
   if (directory === path.dirname(directory)) throw new RozError('workspacePath');
   try {
     if (allowNew && !(await stat(directory)))
@@ -113,24 +116,31 @@ async function plan(row: Workspace, input: unknown, renames: Record<string, unkn
   const dbRoot = path.dirname(await fs.realpath(getDatabasePath()));
   checkOtherOwners(row.owner, target);
   const roots = sources(row);
+  const contextRoot = rozContext.initialize(row);
+  if (!row.directory) roots.push({ source: contextRoot, prefix: '' });
   const reserved = [...roots.map((item) => item.source), rozWorkspacesRoot(dbRoot)];
   if (
     contains(target, dbRoot) ||
+    /^roz-data(?:-[a-f0-9]{24})?(?:[\\/]|$)/i.test(path.relative(dbRoot, target)) ||
     reserved.some((dir) => dir && (contains(dir, target) || contains(target, dir)))
   )
     throw new RozError('workspaceOverlap');
   const entries: { source: string; relative: string }[] = [];
   for (const { source, prefix } of roots) {
     if (!(await stat(source)) && !row.directory) continue;
+    rozContext.checkPath(source);
     const canonicalSource = await fs.realpath(source);
     if (contains(canonicalSource, target) || contains(target, canonicalSource))
       throw new RozError('workspaceOverlap');
     for (const name of await fs.readdir(source)) {
       if (name === META) {
-        if (row.directory) continue;
-        // Deleting a task before configuring a custom workspace preserves artifacts under META;
-        // verify ownership so unrecognized `.cloudcli-roz` entries still fail loudly.
         await metadata(source, row.identity, false);
+        if (source === contextRoot) {
+          for (const child of ['history', 'context-v1', 'artifacts']) {
+            const internal = path.join(source, META, child);
+            if (await stat(internal)) entries.push({ source: internal, relative: path.join(META, child) });
+          }
+        }
         continue;
       }
       const original = path.join(prefix, name);
@@ -139,7 +149,8 @@ async function plan(row: Workspace, input: unknown, renames: Record<string, unkn
         typeof filename !== 'string' ||
         !filename.trim() ||
         filename !== path.basename(filename) ||
-        ['.', '..', META].includes(filename)
+        ['.', '..', META].includes(filename.toLowerCase()) ||
+        (filename !== name && (managed.has(name.toLowerCase()) || managed.has(filename.toLowerCase())))
       )
         throw new RozError('workspacePath');
       const relative = path.join(prefix, filename);
@@ -155,7 +166,25 @@ async function plan(row: Workspace, input: unknown, renames: Record<string, unkn
       entries.push({ source: path.join(source, name), relative });
     }
   }
+  if (await stat(path.join(target, META))) await metadata(target, row.identity, false);
+  for (const entry of entries) {
+    rozContext.checkPath(path.dirname(path.join(target, entry.relative)));
+    await verifyTree(entry.source);
+    await verifyTree(path.join(target, entry.relative));
+  }
+  // A pre-existing topic/history directory is unsafe even when the source has none.
+  for (const name of [...managed, path.join(META, 'history'), path.join(META, 'artifacts')]) {
+    if (!entries.some(entry => entry.relative === name)) await verifyTree(path.join(target, name));
+  }
   return { target, entries };
+}
+
+async function verifyTree(file: string): Promise<void> {
+  const info = await stat(file);
+  if (!info) return;
+  if (info.isDirectory()) {
+    for (const name of await fs.readdir(file)) await verifyTree(path.join(file, name));
+  } else if (!info.isFile() || info.nlink !== 1) throw new RozError('workspacePath');
 }
 
 async function hash(file: string) {
@@ -169,8 +198,6 @@ async function conflicting(source: string, target: string): Promise<boolean> {
   if (!existing) return false;
   const info = await fs.lstat(source);
   if (info.isFile() && existing.isFile()) return (await hash(source)) !== (await hash(target));
-  if (info.isSymbolicLink() && existing.isSymbolicLink())
-    return (await fs.readlink(source)) !== (await fs.readlink(target));
   if (!info.isDirectory() || !existing.isDirectory()) return true;
   for (const name of await fs.readdir(source)) {
     if (await conflicting(path.join(source, name), path.join(target, name))) return true;
@@ -183,6 +210,7 @@ async function ensureDirectory(directory: string) {
     if (error.code !== 'EEXIST') throw error;
   });
   if (!(await fs.lstat(directory)).isDirectory()) throw new Error(directory);
+  if (['memory', 'history', 'artifacts'].includes(path.basename(directory))) await fs.chmod(directory, 0o700);
 }
 
 // Publish each verified file exclusively. An interrupted copy can reuse identical files.
@@ -195,21 +223,20 @@ async function copyEntry(source: string, target: string): Promise<void> {
     return;
   }
   const existing = await stat(target);
-  if (info.isSymbolicLink()) {
-    const link = await fs.readlink(source);
-    if (existing?.isSymbolicLink() && (await fs.readlink(target)) === link) return;
-    await fs.symlink(link, target);
-    return;
-  }
-  if (!info.isFile()) throw new Error(source);
+  if (!info.isFile() || info.nlink !== 1) throw new RozError('workspacePath');
   if (existing) {
-    if (existing.isFile() && (await hash(source)) === (await hash(target))) return;
+    if (existing.isFile() && existing.nlink === 1 && (await hash(source)) === (await hash(target))) {
+      await fs.chmod(target, 0o600);
+      return;
+    }
     throw new Error(target);
   }
   await fs.copyFile(source, target, fs.constants.COPYFILE_EXCL);
+  await fs.chmod(target, 0o600);
 }
 
 async function metadata(root: string, identity: string, initialize: boolean) {
+  rozContext.checkPath(root);
   const directory = path.join(root, META);
   if (initialize && !(await stat(directory))) {
     const staged = await fs.mkdtemp(path.join(root, '.roz-init-'));
@@ -222,6 +249,7 @@ async function metadata(root: string, identity: string, initialize: boolean) {
   }
   if (
     !(await fs.lstat(directory)).isDirectory() ||
+    !(await stat(path.join(directory, 'identity')))?.isFile() ||
     (await fs.readFile(path.join(directory, 'identity'), 'utf8')) !== identity
   )
     throw new Error(directory);
@@ -230,16 +258,11 @@ async function metadata(root: string, identity: string, initialize: boolean) {
 
 async function syncWorkspaceFiles(row: Workspace, root: string, initialize: boolean) {
   const meta = await metadata(root, row.identity, initialize);
-  const data = runCommittedTransaction(() => ({
-    settings: rozService.settings(row.owner),
-    artifacts: rozDb.listOwnerArtifacts(row.owner),
-  }));
-  for (const field of ['instructions', 'profile', 'memory'] as const) {
-    await atomicFile(path.join(meta, field + '.md'), data.settings[field]);
-  }
+  rozContext.initialize(row, root);
+  const records = runCommittedTransaction(() => rozDb.listOwnerArtifacts(row.owner));
   const artifacts = path.join(meta, 'artifacts');
   await ensureDirectory(artifacts);
-  for (const artifact of data.artifacts) {
+  for (const artifact of records) {
     const file = rozArtifactPath(root, artifact.task, artifact.version);
     await ensureDirectory(path.dirname(file));
     await immutableText(file, artifact.body, Boolean(row.target));
@@ -317,28 +340,6 @@ async function process(row: Workspace) {
 
 /** The worker drains active runs before copying. Durable requests survive service restarts. Used by `roz`. */
 export const rozWorkspace = {
-  /** Updates human-readable settings markdown files serialized per owner to avoid concurrent write races. */
-  syncSettings(owner: number): Promise<void> {
-    const previous = syncSettingsQueues.get(owner) ?? Promise.resolve();
-    const next = previous
-      .catch(() => undefined)
-      .then(async () => {
-        const row = status(owner);
-        if (!row.directory || row.target) return;
-        const meta = await metadata(row.directory, row.identity, false);
-        const current = rozService.settings(owner);
-        for (const field of ['instructions', 'profile', 'memory'] as const) {
-          await atomicFile(path.join(meta, field + '.md'), current[field]);
-        }
-      });
-    const tracked = next.finally(() => {
-      if (syncSettingsQueues.get(owner) === tracked) {
-        syncSettingsQueues.delete(owner);
-      }
-    });
-    syncSettingsQueues.set(owner, tracked);
-    return tracked;
-  },
   /** Writes one immutable artifact markdown file into the owner's configured workspace directory if present. */
   async writeArtifact(owner: number, taskId: string, version: number, body: string) {
     const row = status(owner);
@@ -389,7 +390,7 @@ export const rozWorkspace = {
       source: row.directory,
       sources: sources(row).map((item) => item.source),
       target,
-      files: entries.map((e) => e.relative),
+      files: entries.map((e) => e.relative).filter(file => !file.startsWith(META + path.sep)),
       conflicts,
     };
   },
@@ -423,7 +424,7 @@ export const rozWorkspace = {
                 ? error.message
                 : rozStrings(row.owner).failed;
           rozDb.failWorkspaceMove(row.owner, row.target, safeError);
-          // Reconcile any artifacts/settings skipped while `target` was active back into the surviving directory.
+          // Reconcile any artifacts skipped while `target` was active back into the surviving directory.
           if (row.directory) {
             await syncWorkspaceFiles({ ...row, target: '' }, row.directory, false).catch((syncError) => {
               console.warn('[Roz] Could not reconcile workspace files after failed move:', syncError);
@@ -438,8 +439,8 @@ export const rozWorkspace = {
       inFlightMigrations.add(migration);
     }
   },
-  /** Waits for any in-flight workspace migrations or settings syncs to settle during shutdown. */
+  /** Waits for in-flight workspace migrations to settle during shutdown. */
   async drain(): Promise<void> {
-    await Promise.allSettled([...inFlightMigrations, ...syncSettingsQueues.values()]);
+    await Promise.allSettled(inFlightMigrations);
   },
 };

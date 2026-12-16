@@ -279,10 +279,8 @@ test('a late foreground result honors end, while unverified cancellation stays i
 
 test('settings save persists preselected digest execution while ordinary summaries are disabled', async (t) => {
   const { saveValidatedSettings } = await import('../roz-actions.js');
-  const { rozWorkspace } = await import('../roz-workspace.js');
   const { sessionControlService } = await import('@/modules/session-control/index.js');
   const owner = Number(getConnection().prepare("INSERT INTO users(username,password_hash) VALUES ('digest-preset','unused')").run().lastInsertRowid);
-  t.mock.method(rozWorkspace, 'syncSettings', async () => {});
   t.mock.method(sessionControlService, 'validateModel', async () => 'main/model');
   const digest = { enabled: false, provider: 'pi', model: 'fixture/light', effort: 'medium' };
   await saveValidatedSettings(owner, { ...execution('main/model'), digest, requestId: 'preselect' });
@@ -343,7 +341,10 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
     '@/modules/database/index.js'
   );
   const { resolveActiveRozContext } = await import('@/modules/providers/index.js');
-  rozService.saveSettings(1, { model: 'test-chat-model', profile: 'test profile' });
+  const files = rozService.saveSettings(1, { model: 'test-chat-model', profile: 'test profile', memory: 'main only' });
+  assert.equal(files.workspacePath, path.join(await (await import('node:fs/promises')).realpath(root), 'roz-data'));
+  const { rozContext } = await import('../roz-context-store.js');
+  rozContext.update(1, 'memory', { topic: 'project', mode: 'replace', summary: 'test', content: '\nTitle\nNot injected' });
   const id = rozService.ensureRozSession(1, '', execution('test-chat-model'));
   const db = getConnection();
   const { directory } = db.prepare('SELECT directory FROM roz_sessions WHERE id=?').get(id) as {
@@ -365,10 +366,14 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   assert.equal(sessionsDb.canAccessSession(sessionId, 2), false);
   const writer = { userId: 1, send() {} };
   await assert.rejects(runRozChat(sessionId, 2, 'private', writer, async () => {}));
+  await writeFile(path.join(files.workspacePath!, 'profile.md'), 'edited outside');
   await runRozChat(sessionId, 1, 'Hello', writer, async (output, selection) => {
     assert.equal(selection.permissionMode, 'plan');
     const context = resolveActiveRozContext(directory, sessionId);
-    assert.equal(JSON.parse(context!.context!).profile, 'test profile');
+    assert.equal(JSON.parse(context!.context!).profile, 'edited outside');
+    assert.equal(JSON.parse(context!.context!).memory, 'main only');
+    assert.equal(JSON.parse(context!.context!).memoryTopics[0].summary, 'Title');
+    assert.ok(!context!.context!.includes('Not injected'));
     assert.equal(JSON.parse(context!.context!).rozName, '小维');
     assert.match(context!.capability, /^[a-f0-9]{64}$/);
     output.send(
@@ -436,6 +441,91 @@ test('executor switches preserve earlier run settings while effort changes resum
   assert.notEqual(runs[1].binding, runs[2].binding);
 });
 
+test('file authority, migration, rolling backups, credential and link guards, settings and topic conflicts', async t => {
+  const fs = await import('node:fs/promises');
+  const { default: express } = await import('express');
+  const { rozRouter } = await import('../roz.routes.js');
+  const { rozDb } = await import('@/modules/database/index.js');
+  const owner = Number(getConnection().prepare("INSERT INTO users(username,password_hash) VALUES ('file-owner','unused')").run().lastInsertRowid);
+  const legacy = JSON.stringify({ profile: 'original', instructions: 'rules' });
+  rozDb.saveSettingsJson(owner, legacy);
+  const dir = path.join(root, 'fixture-context');
+  const meta = path.join(dir, '.cloudcli-roz');
+  await fs.mkdir(meta, {recursive: true});
+  const row = rozDb.ensureWorkspace(owner, 'unused');
+  await writeFile(path.join(meta, 'identity'), row.identity);
+  await writeFile(path.join(meta, 'memory.md'), 'old notes');
+  await writeFile(path.join(dir, 'instructions.md'), '');
+  getConnection().prepare('UPDATE roz_profiles SET directory=? WHERE owner=?').run(dir, owner);
+  const app = express();
+  app.use(express.json(), (req, _res, next) => { Object.assign(req, { user: { id: owner } }); next(); });
+  app.use(rozRouter());
+  app.use((error: { statusCode: number; code: string }, _req: import('express').Request, res: import('express').Response, _next: import('express').NextFunction) => {
+    res.status(error.statusCode || 500).json({ code: error.code });
+  });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const request = (route = '/settings', body?: object, method = body ? 'PUT' : 'GET') =>
+    fetch('http://127.0.0.1:' + address.port + route, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+  const first = await (await request()).json() as ReturnType<typeof rozService.settings>;
+  assert.equal(first.profile, 'original');
+  assert.equal(first.instructions, '');
+  assert.equal(first.memory, 'old notes');
+  assert.match(first.contextVersion!, /^[a-f0-9]{64}$/);
+  const profile = path.join(dir, 'profile.md');
+  await writeFile(profile, 'external');
+  const conflict = await request('/settings', { contextVersion: first.contextVersion, profile: 'stale' });
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json() as { code: string }).code, 'CONTEXT_CONFLICT');
+  const latest = rozService.settings(owner);
+  assert.equal(latest.profile, 'external');
+  assert.equal((await request('/settings', { contextVersion: latest.contextVersion, memory: 'new' })).status, 200);
+  assert.equal((await request('/settings', { profile: 'key', memory: 'password: bad' })).status, 400);
+  assert.equal(await fs.readFile(profile, 'utf8'), 'external');
+  assert.equal(JSON.parse(rozDb.getSettingsJson(owner)!).profile, 'original');
+  assert.throws(() => rozService.saveSettings(owner, { profile: '界'.repeat(2800) }));
+  const topic = '/memory/topic';
+  assert.equal((await request(topic, { content: 'Hello' })).status, 200);
+  const note = await (await request(topic)).json() as { version: string; content: string };
+  assert.equal(note.content, 'Hello');
+  assert.equal((await request(topic, { content: 'changed' })).status, 200);
+  assert.equal((await request(topic, { version: note.version }, 'DELETE')).status, 409);
+  assert.equal((await request(topic, {}, 'DELETE')).status, 200);
+  for (let i = 0; i < 23; i++) rozService.saveSettings(owner, { profile: String(i) });
+  const history = path.join(meta, 'history');
+  const names = (await fs.readdir(history)).sort();
+  assert.equal(names.length, 20);
+  assert.equal(JSON.parse(await fs.readFile(path.join(history, names.at(-1)!), 'utf8')).content, '21');
+  assert.equal((await fs.stat(profile)).mode & 0o777, 0o600);
+  assert.equal((await fs.stat(history)).mode & 0o777, 0o700);
+  await fs.rename(history, history + '-old');
+  await fs.symlink(root, history);
+  assert.throws(() => rozService.saveSettings(owner, { memory: 'unsafe' }));
+  assert.equal(rozService.settings(owner).memory, 'new');
+  await fs.unlink(history);
+  await fs.rename(history + '-old', history);
+  const linked = path.join(dir, 'memory', 'linked.md');
+  await fs.symlink(profile, linked);
+  assert.equal((await request('/memory/linked', { content: 'unsafe' })).status, 400);
+  assert.equal((await request('/memory/linked')).status, 400);
+  assert.equal(await fs.readFile(profile, 'utf8'), '22');
+  await fs.unlink(linked);
+  await fs.unlink(profile);
+  assert.equal(rozService.settings(owner).profile, '');
+  await fs.rm(path.join(dir, 'memory'), { recursive: true });
+  await fs.symlink(root, path.join(dir, 'memory'));
+  assert.notEqual((await request(topic, { content: 'escaped' })).status, 200);
+  await assert.rejects(fs.stat(path.join(root, 'topic.md')));
+  await fs.unlink(path.join(dir, 'memory'));
+  await fs.rm(profile, {force:true});
+  await fs.symlink(path.join(dir, 'instructions.md'), profile);
+  assert.throws(() => rozService.saveSettings(owner, { profile: 'forbidden' }));
+  assert.equal(await fs.readFile(path.join(dir, 'instructions.md'), 'utf8'), '');
+});
+
 test('workspace migration drains runs, preserves conflicts and task files, and snapshots subsequent changes', async t => {
   const fs = await import('node:fs/promises');
   const { rozWorkspace } = await import('../roz-workspace.js');
@@ -488,14 +578,24 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(bindingPath(job.id),destination);
   assert.equal(bindingPath(external.id),root);
   rozService.saveSettings(owner,{profile:'hello'});
-  await rozWorkspace.syncSettings(owner);
-  assert.equal(await read('.cloudcli-roz/profile.md'),'hello');
+  assert.equal(await read('profile.md'),'hello');
+  await fs.mkdir(path.join(destination, 'memory'), { recursive: true });
+  await fs.writeFile(path.join(destination, 'memory/work.md'), 'Topic');
+  const backups = await fs.readdir(path.join(destination, '.cloudcli-roz/history'));
+  assert.ok(backups.length);
   await assert.rejects(read('.cloudcli-roz/assistant.json'));
   const syncTriggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'agent_sync_%'").all();
   assert.deepEqual(syncTriggers, []);
   await assert.rejects(rozWorkspace.preview(owner,path.join(destination,'child')),RozError);
   const second = await fs.realpath(await mkdtemp(path.join(tmpdir(),'roz-next-')));
   t.after(() => rm(second,{recursive:true,force:true}));
+  await fs.symlink(root, path.join(second, 'memory'));
+  await assert.rejects(rozWorkspace.request(owner,second,destination));
+  await fs.unlink(path.join(second, 'memory'));
+  await fs.symlink(root, path.join(destination, 'memory', 'bad.md'));
+  await assert.rejects(rozWorkspace.preview(owner, second));
+  await fs.unlink(path.join(destination, 'memory', 'bad.md'));
+  await assert.rejects(rozWorkspace.preview(owner, second + '/../other'));
   await rozWorkspace.request(owner,second,destination);
   closeConnection();
   await initializeDatabase();
@@ -503,18 +603,26 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   await flush();
   assert.equal(rozWorkspace.status(owner).directory,second);
   assert.equal(await fs.readFile(path.join(second,'copied.md'),'utf8'),'old notes');
-  assert.equal(await fs.readFile(path.join(second,'.cloudcli-roz/profile.md'),'utf8'),'hello');
+  assert.equal(await fs.readFile(path.join(second,'profile.md'),'utf8'),'hello');
+  assert.equal(await fs.readFile(path.join(second,'memory/work.md'),'utf8'),'Topic');
+  assert.deepEqual(await fs.readdir(path.join(second,'.cloudcli-roz/history')), backups);
   assert.equal(await read('copied.md'),'old notes');
 });
 
-test('an obsolete Codex tool schema rotates once and preserves the old binding', () => {
+test('first context migration rotates an existing native Codex schema once and preserves the old binding', () => {
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('old-codex','unused')").run().lastInsertRowid);
   const selection = { ...execution('codex-tools'), provider: 'codex' as const };
-  const old = rozService.ensureRozSession(1, '', selection);
-  getConnection().prepare('UPDATE roz_sessions SET legacy_tools=1 WHERE id=?').run(old);
-  const fresh = rozService.ensureRozSession(1, '', selection);
+  const old = rozService.ensureRozSession(owner, '', selection);
+  sessionsDb.createAppSession('old-main-tools', 'codex', root);
+  db.prepare("UPDATE sessions SET provider_session_id='old-thread' WHERE session_id='old-main-tools'").run();
+  db.prepare("UPDATE roz_sessions SET session_id='old-main-tools' WHERE id=?").run(old);
+  rozService.settings(owner);
+  const fresh = rozService.ensureRozSession(owner, '', selection);
   assert.notEqual(fresh, old);
-  assert.equal(rozService.ensureRozSession(1, '', selection), fresh);
-  assert.ok(getConnection().prepare('SELECT id FROM roz_sessions WHERE id=?').get(old));
+  rozService.settings(owner);
+  assert.equal(rozService.ensureRozSession(owner, '', selection), fresh);
+  assert.ok(db.prepare('SELECT id FROM roz_sessions WHERE id=?').get(old));
 });
 
 test('task questions survive supplements, validate references, and deliver a text-only answer once', async () => {
@@ -607,6 +715,11 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
     assert.equal(bound?.task, turn.task.id);
     assert.equal(bound.capability, turn.capability);
     assert.equal(JSON.parse(bound.context!).task.id, turn.task.id);
+    assert.equal(JSON.parse(bound.context!).memory, '');
+    assert.equal(JSON.parse(bound.context!).memoryTopics, undefined);
+    const denied = await handleRozMcpJsonRpc(bound.capability, { id: 2, method: 'tools/call',
+      params: { name: 'update_memory', arguments: { mode: 'replace', content: 'no', summary: 'task' } } });
+    assert.equal(denied.payload?.result?.isError, true);
     const tools = (await list(bound.capability)).payload?.result?.tools as Array<{ name: string }>;
     assert.deepEqual(tools.map(tool => tool.name), ['notify_user', 'ask_user', 'deliver_result']);
   }
@@ -1513,6 +1626,39 @@ test('separate task default execution persists, survives partial main updates, v
   db.prepare(`UPDATE roz_runs SET state = 'active', session_id = ?, submission_id = ?, capability = ? WHERE id = ?`)
     .run(appSessionId, submissionId, capability, 'task-exec-main-run');
 
+  async function memoryTool(name: string, args: Record<string, unknown>, error = false) {
+    const reply = await handleRozMcpJsonRpc(capability, {
+      id: 1, method: 'tools/call', params: { name, arguments: { summary: 'test', ...args } },
+    });
+    const result = reply.payload!.result!;
+    const value = (result.content as { text: string }[])[0].text;
+    assert.equal(Boolean(result.isError), error, value);
+    return error ? value : JSON.parse(value);
+  }
+  const replace = { mode: 'replace', content: 'Alpha Alpha' };
+  assert.match((await memoryTool('update_profile', replace)).diff, /\+Alpha Alpha/);
+  const patch = { mode: 'patch', oldText: 'Alpha', newText: '$&' };
+  await memoryTool('update_profile', patch, true);
+  await memoryTool('update_profile', { ...patch, oldText: replace.content });
+  assert.equal(rozService.settings(owner).profile, '$&');
+  await memoryTool('update_instructions', replace, true);
+  await memoryTool('update_memory', { mode: 'delete' }, true);
+  for (const topic of ['../instructions', 'Work', '', 'a'.repeat(65), null]) {
+    await memoryTool('update_memory', { ...replace, topic }, true);
+  }
+  for (const content of ['api_key: xyz', 'password=xx', 'ghp_abcdefghijklmno', 'sk-123456789abcd',
+    'AKIA1234567890123456', '-----BEGIN RSA PRIVATE KEY-----', 'token = xyz', '{"secret":"abc"}']) {
+    assert.match(await memoryTool('update_memory', { ...replace, content }, true), /credential/i);
+  }
+  const topic = 'work';
+  await memoryTool('update_memory', { ...replace, topic, content: '\nHeading\nPrivate' });
+  assert.deepEqual((await memoryTool('read_memory', {})).memoryTopics, [{ topic, filename: 'work.md', summary: 'Heading' }]);
+  await memoryTool('update_memory', { ...patch, oldText: 'Private', topic });
+  assert.equal((await memoryTool('read_memory', { topic })).content, '\nHeading\n$&');
+  await memoryTool('update_memory', { mode: 'delete', topic });
+  assert.deepEqual((await memoryTool('read_memory', {})).memoryTopics, []);
+  assert.match((await memoryTool('update_memory', { ...replace, content: 'row\n'.repeat(201) })).hint, /200/);
+
   const callCreateTask = async (args: Record<string, unknown>) => {
     const response = await handleRozMcpJsonRpc(capability, {
       id: 1,
@@ -1535,6 +1681,10 @@ test('separate task default execution persists, survives partial main updates, v
 
   // 3a. No explicit override -> uses configured `taskExecution` (Pi).
   const defaultTaskRes = await callCreateTask({ title: 'Uses task default' });
+  const queued = JSON.parse((db.prepare('SELECT input FROM roz_runs WHERE task_id=?').get(defaultTaskRes.id) as { input: string }).input);
+  assert.equal(queued.profile, '$&');
+  assert.equal(queued.memory, '');
+  assert.equal(queued.memoryTopics, undefined);
   const defaultTask = rozService.task(owner, defaultTaskRes.id);
   assert.equal(defaultTask.provider, 'pi');
   assert.equal(defaultTask.model, 'anthropic/claude-sonnet-4');

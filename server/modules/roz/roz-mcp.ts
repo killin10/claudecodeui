@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 
 import { rozDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { rozProviders, type RozRun } from '@/shared/index.js';
 
 import { rozDigestService } from './roz-digest.service.js';
 import { rozSessionReader } from './roz-session-reader.service.js';
 import { reportResult } from './roz-results.js';
 import { recordTaskEvent, referencedEvent } from './roz-events.js';
+import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
 import { rozService, bounded, command, parseRozRunInput, parseExecution } from './roz.service.js';
 
@@ -25,7 +27,13 @@ function tool(
   };
 }
 const sessionFilters = { since: text, until: text, projectPath: text, provider: text, kind: {enum:['all','chat','roz_task']}, limit: {type:'integer'} };
+const topic = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' };
+const editFields = { mode: { enum: ['replace', 'patch'] }, content: text, oldText: text, newText: text, summary: text };
 const tools = [
+  tool('update_profile', 'With explicit consent, replace with content or patch a unique oldText with newText.', editFields, ['mode', 'summary']),
+  tool('update_memory', 'With explicit consent, replace with content, patch unique oldText with newText or delete a named topic. Omit topic for memory.md.',
+    { ...editFields, topic, mode: { enum: ['replace', 'patch', 'delete'] } }, ['mode', 'summary']),
+  tool('read_memory', 'List topics or read one by name without .md.', { topic }, []),
   tool('list_activity_digests','Find summarized work, task deliveries and recent sessions awaiting a digest.',{
     since:text,until:text,projectPath:text,query:text,kind:{enum:['all','chat','task']},onlyOpenItems:{type:'boolean'},limit:{type:'integer'},
   }, []),
@@ -138,6 +146,12 @@ function report(run: RozRun, name: string, args: Record<string, unknown>) {
 async function invoke(run: RozRun & { capability: string }, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
   if (run.task) return report(run, name, args);
+  if (name === 'read_memory') return rozContext.read(owner, args.topic);
+  if (name === 'update_profile' || name === 'update_memory') {
+    const result = rozContext.update(owner, name === 'update_profile' ? 'profile' : 'memory', args);
+    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed', executionChanged: false }), owner);
+    return result;
+  }
   if (name === 'list_activity_digests') return rozDigestService.list(owner,args);
   if (name === 'list_sessions') return rozSessionReader.list(owner, args);
   if (name === 'search_sessions') return rozSessionReader.search(owner, args);
@@ -157,7 +171,7 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
   if (name === 'create_task') {
     const cwd = args.cwd ? await rozWorkspace.resolveDirectory(args.cwd, false) : '';
     if (!liveRun(run.capability)) throw new Error('Roz turn has ended.');
-    const configuredTaskDefault = rozService.settings(owner).taskExecution ?? null;
+    const configuredTaskDefault = rozService.preferences(owner).taskExecution ?? null;
     const baseExecution = configuredTaskDefault ?? run;
     const selection = parseExecution({ provider: args.provider, model: args.model, effort: args.effort }, baseExecution);
     if (
@@ -294,5 +308,5 @@ export async function handleRozMcpJsonRpc(
 export function requiredRozTools(task: string): readonly string[] {
   return task
     ? ['notify_user', 'ask_user', 'deliver_result']
-    : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task', 'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session'];
+    : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task', 'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'update_profile', 'update_memory', 'read_memory'];
 }

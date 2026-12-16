@@ -53,6 +53,10 @@ export type RozSettings = RozExecution & {
   digest?: RozDigestSettings;
   /** Optional dedicated execution defaults for newly created tasks. `null` inherits the main conversation executor. */
   taskExecution?: RozExecution | null;
+  /** Local Markdown source and optimistic concurrency token returned by the settings API. */
+  workspacePath?: string;
+  contextVersion?: string;
+  memoryTopics?: { topic: string; filename: string; summary: string }[];
   instructions: string;
   profile: string;
   memory: string;

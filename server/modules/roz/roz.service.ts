@@ -18,6 +18,7 @@ import {
 import { ROZ_NAME_LIMIT, DEFAULT_ROZ_DIGEST } from '../../../shared/roz.js';
 import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
+import { rozContext } from './roz-context-store.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
 import { wakeRozWorker } from './roz-wake.js';
@@ -44,6 +45,7 @@ export type RozTaskRunInput = RozRunInputBase & {
 export type RozMainRunInput = RozRunInputBase & {
   task?: undefined;
   rozName?: string;
+  memoryTopics?: RozSettings['memoryTopics'];
   interactive?: true;
   taskUpdates?: {
     recent: Array<{ taskId: string; run: string; role: string; body: string }>;
@@ -209,7 +211,7 @@ const PRIORITY_USER = 100;
 const PRIORITY_DEADLINE_OR_ONCE = 80;
 const PRIORITY_CRON = 50;
 
-function settings(owner: number): RozSettings {
+function preferences(owner: number): RozSettings {
   const raw = rozDb.getSettingsJson(owner);
   const parsed = raw ? (JSON.parse(raw) as Partial<RozSettings>) : undefined;
   const governance = rozDb.getGovernance(owner);
@@ -218,10 +220,14 @@ function settings(owner: number): RozSettings {
       ? parsed.taskExecution
       : null;
   const name = typeof parsed?.name === 'string' ? parsed.name.trim() : '';
-  return { ...defaults, ...parsed, name, digest: { ...DEFAULT_ROZ_DIGEST, ...parsed?.digest }, taskExecution, ...governance };
+  return { ...defaults, ...parsed, instructions: '', profile: '', memory: '', name, digest: { ...DEFAULT_ROZ_DIGEST, ...parsed?.digest }, taskExecution, ...governance };
 }
 
-function displayName(owner: number, name = settings(owner).name): string {
+function settings(owner: number): RozSettings {
+  return { ...preferences(owner), ...rozContext.settings(owner) };
+}
+
+function displayName(owner: number, name = preferences(owner).name): string {
   return name || rozStrings(owner).title;
 }
 
@@ -294,7 +300,8 @@ function schedule(
   priority = PRIORITY_USER,
 ) {
   const run = randomUUID();
-  const context = settings(owner);
+  const main = id ? undefined : rozContext.settings(owner);
+  const context = main ?? rozContext.task(owner);
   const history = rozDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200).slice(-16);
   const baseInput: RozRunInputBase = {
     instructions: context.instructions,
@@ -307,7 +314,7 @@ function schedule(
   };
   const payload: RozRunInput = id
     ? { ...baseInput, task: task(owner, id) }
-    : { ...baseInput, rozName: displayName(owner, context.name) };
+    : { ...baseInput, rozName: displayName(owner), ...(main?.memoryTopics.length && { memoryTopics: main.memoryTopics }) };
   const input = serializeRozRunInput(payload);
   rozDb.insertRun({
     id: run,
@@ -620,6 +627,7 @@ function taskSession(owner: number, session: string, optional = false): RozTaskS
 /** Used by authenticated HTTP routes, MCP handlers and the dispatcher. Mutations run atomically with post-commit side effects. */
 export const rozService = {
   settings,
+  preferences,
   displayName,
   ensureRozSession,
   list,
@@ -652,16 +660,16 @@ export const rozService = {
       name: input.name === undefined ? previous.name : parseName(input.name),
       taskExecution,
       digest: digest ?? previous.digest,
-      instructions: bounded(input.instructions ?? previous.instructions, 'instructions', 8000, true),
-      profile: bounded(input.profile ?? previous.profile, 'profile', 8000, true),
-      memory: bounded(input.memory ?? previous.memory, 'memory', 16000, true),
     };
     runCommittedTransaction(() => {
-      rozDb.saveSettingsJson(owner, JSON.stringify(persisted));
+      // Preserve the pre-migration JSON for rollback, never mirror edits into it.
+      const legacy = JSON.parse(rozDb.getSettingsJson(owner) || '{}');
+      rozContext.save(owner, input);
+      rozDb.saveSettingsJson(owner, JSON.stringify({ ...legacy, ...persisted }));
       rozDb.saveGovernance(owner, governance);
       afterCommit(() => wakeRozWorker());
     });
-    return { ...persisted, ...governance };
+    return { ...persisted, ...governance, ...rozContext.settings(owner) };
   },
   create(owner: number, selection: RozExecution, args: Record<string, unknown>, createdByRunId?: string | null) {
     return runCommittedTransaction(() => {

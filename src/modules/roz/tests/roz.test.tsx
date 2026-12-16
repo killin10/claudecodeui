@@ -39,6 +39,7 @@ const rozApi = vi.hoisted(() => ({
   digestStatus: vi.fn(),
   digestBackfill: vi.fn(), digestItems: vi.fn(), digestExclude: vi.fn(), digestRerun: vi.fn(),
   saveSettings: vi.fn(),
+  memoryTopic: vi.fn(), saveMemoryTopic: vi.fn(), deleteMemoryTopic: vi.fn(),
   tasks: vi.fn(),
   taskCommand: vi.fn(),
   taskDetail: vi.fn(),
@@ -306,6 +307,68 @@ describe('roz UI', () => {
     assert.equal(queryByText('/stale'), null);
   });
 
+  it('counts UTF-8 limits, keeps a conflicting draft and explicitly reloads file contents', async () => {
+    const initial = { workspacePath: '/fixture', profile: 'old', memory: '', instructions: '', contextVersion: 'v1' };
+    rozApi.settings.mockResolvedValueOnce(Response.json(initial)).mockResolvedValueOnce(Response.json(initial))
+      .mockResolvedValueOnce(Response.json({ ...initial, profile: 'latest' }));
+    rozApi.saveSettings.mockResolvedValueOnce(Response.json({ code: 'CONTEXT_CONFLICT' }, { status: 409 }));
+    const view = renderSettings();
+    await view.findByText('/fixture');
+    const profile = view.getByLabelText('profile');
+    const save = () => view.getByRole('button', { name: 'saveSettings' }) as HTMLButtonElement;
+    fireEvent.change(profile, { target: { value: '界'.repeat(2800) } });
+    expect(save().disabled).toBe(true);
+    fireEvent.change(profile, { target: { value: 'draft' } });
+    fireEvent.click(save());
+    await view.findByText('contextConflict');
+    expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ contextVersion: 'v1', profile: 'draft' }));
+    expect(view.getByDisplayValue('draft')).toBeTruthy();
+    fireEvent.click(view.getByText('reloadContext'));
+    await view.findByDisplayValue('latest');
+  });
+
+  it('detects external changes before sending a known-stale draft and syncs live main tools when clean', async () => {
+    const initial = { profile: 'first', memory: '', instructions: '', contextVersion: 'v1' };
+    rozApi.settings.mockResolvedValueOnce(Response.json(initial))
+      .mockResolvedValueOnce(Response.json({ ...initial, profile: 'MCP', contextVersion: 'v2' }))
+      .mockResolvedValueOnce(Response.json({ ...initial, profile: 'disk', contextVersion: 'v3' }));
+    const view = renderSettings();
+    await view.findByDisplayValue('first');
+    act(() => wsListeners.forEach(listener => listener({ kind: 'roz_settings_changed', executionChanged: false })));
+    fireEvent.change(await view.findByDisplayValue('MCP'), { target: { value: 'draft' } });
+    fireEvent.click(view.getByText('saveSettings'));
+    await view.findByText('contextConflict');
+    expect(rozApi.saveSettings).not.toHaveBeenCalled();
+    expect(view.getByDisplayValue('draft')).toBeTruthy();
+  });
+
+  it('creates, reads, updates and deletes topics without saving the main form', async () => {
+    rozApi.settings.mockResolvedValue(Response.json({ profile: '', memory: '', instructions: '', memoryTopics: [] }));
+    rozApi.saveMemoryTopic.mockResolvedValueOnce(Response.json({ version: '1' })).mockResolvedValueOnce(Response.json({ version: '2' }));
+    rozApi.memoryTopic.mockImplementation(async () => Response.json({ content: 'one', version: '1' }));
+    rozApi.deleteMemoryTopic.mockResolvedValueOnce(Response.json({}));
+    const view = renderSettings();
+    fireEvent.click(await view.findByText('newTopic'));
+    const change = (label: string, value: string) => fireEvent.change(view.getByLabelText(label), { target: { value } });
+    change('topicName', '../bad');
+    expect((view.getByText('common:buttons.save').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    change('topicName', 'work');
+    change('topicBody', 'one');
+    fireEvent.click(view.getByText('common:buttons.save'));
+    fireEvent.click(await view.findByText('work.md'));
+    await view.findByDisplayValue('one');
+    change('topicBody', 'two');
+    fireEvent.click(view.getByText('common:buttons.save'));
+    await view.findByText('two');
+    expect(rozApi.saveMemoryTopic).toHaveBeenLastCalledWith('work', 'two', '1');
+    fireEvent.click(view.getByText('work.md'));
+    fireEvent.click(await view.findByText('common:buttons.delete'));
+    fireEvent.click(view.getByText('confirmTopicDelete'));
+    await view.findByText('noTopics');
+    expect(rozApi.deleteMemoryTopic).toHaveBeenCalledWith('work', '1');
+    expect(rozApi.saveSettings).not.toHaveBeenCalled();
+  });
+
   it('RozSettings retains idempotency requestId across retries and derives provider default permission mode', async () => {
     rozApi.workspace.mockResolvedValue(
       new Response(JSON.stringify({ displayDirectory: '/ws', directory: '/ws', target: '', error: '' })),
@@ -387,7 +450,9 @@ describe('roz UI', () => {
     assert.equal(rozApi.saveSettings.mock.calls.length, 0);
     fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
     await waitFor(() => assert.equal(rozApi.saveSettings.mock.calls.length, 1));
-    expect(rozApi.saveSettings.mock.calls[0][0]).toMatchObject(saved);
+    const payload = rozApi.saveSettings.mock.calls[0][0];
+    expect(payload).toMatchObject({ provider: saved.provider, model: saved.model, permissionMode: saved.permissionMode });
+    for (const key of ['instructions', 'profile', 'memory']) expect(payload).not.toHaveProperty(key);
   });
 
   it('saves Pi with a qualified model only after the user changes the Roz executor', async () => {

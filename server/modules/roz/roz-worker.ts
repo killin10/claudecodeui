@@ -14,6 +14,7 @@ import { rozProviders, type RozRun } from '@/shared/index.js';
 
 import { rozDigestWorker } from './roz-digest-worker.js';
 import { drainTaskDeletions, processTaskDeletions } from './roz-deletion.js';
+import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { ensureRuntimeSession } from './roz-session.js';
@@ -59,6 +60,18 @@ function claim(run: RozRun): boolean {
   const context = parseRozRunInput(run.input);
   let reportingMode: string | null = null;
   if (run.task && isTaskRunInput(context)) {
+    // Rebuild the allowed fields even for queued work from older releases.
+    context.memory = '';
+    Reflect.deleteProperty(context, 'memoryTopics');
+    try {
+      Object.assign(context, rozContext.task(run.owner));
+    } catch {
+      // A missing/unsafe workspace must not abort the scheduler or dispatch stale rules.
+      if (rozDb.claimQueuedRun(run.id, serializeRozRunInput(context), '')) {
+        settle(run, 'failed', rozStrings(run.owner).workspacePath);
+      }
+      return false;
+    }
     context.reporting = 'tools';
     reportingMode = 'tools';
     const current = rozService.task(run.owner, run.task);
@@ -84,6 +97,13 @@ function claim(run: RozRun): boolean {
 }
 
 async function submit(run: RozRun) {
+  if (run.task) {
+    // An active run recovered before enqueue may predate the queue filter.
+    const context = parseRozRunInput(run.input);
+    context.memory = '';
+    Reflect.deleteProperty(context, 'memoryTopics');
+    run.input = serializeRozRunInput(context);
+  }
   if (run.input.length > 1000000) throw new RozError('inputLimit');
   const rozSession = rozDb.getRozSessionRuntimeAndLegacy(run.rozSessionId);
   if (rozSession?.session) {

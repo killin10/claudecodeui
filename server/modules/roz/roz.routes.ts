@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import express from 'express';
 
 import { AppError, asyncHandler } from '@/shared/index.js';
@@ -12,6 +14,7 @@ import { rozDigestWorker } from './roz-digest-worker.js';
 import { rozDigestService } from './roz-digest.service.js';
 import { archivedMainTurns, mainPresence, taskEvents } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
+import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
 import { rozService } from './roz.service.js';
 
@@ -92,9 +95,23 @@ export function rozRouter() {
     const id=owner(req), body=plainBody(req);
     const days=body.days === undefined ? undefined : positive(body.days,7,365);
     if (days===0 || (body.retryFailed!==undefined && typeof body.retryFailed!=='boolean')) throw new RozError('badRange',400);
-    if (!rozService.settings(id).digest?.enabled) throw new RozError('invalidField',400,{name:'digest.enabled',max:1});
+    if (!rozService.preferences(id).digest?.enabled) throw new RozError('invalidField',400,{name:'digest.enabled',max:1});
     rozDigestWorker.backfill(id,days,body.retryFailed===true);
     res.status(202).json({accepted:true});
+  });
+  router.put('/settings', asyncHandler(async (req, res) =>
+    res.json(await saveValidatedSettings(owner(req), { requestId: randomUUID(), ...plainBody(req) }))));
+  router.get('/memory/:topic', (req, res) => res.json(rozContext.read(owner(req), req.params.topic)));
+  router.put('/memory/:topic', (req, res) => {
+    const { content, version } = plainBody(req);
+    res.json(rozContext.update(owner(req), 'memory', {
+      topic: req.params.topic, mode: 'replace', content, version, summary: 'Settings: save topic',
+    }));
+  });
+  router.delete('/memory/:topic', (req, res) => {
+    res.json(rozContext.update(owner(req), 'memory', {
+      topic: req.params.topic, mode: 'delete', version: req.body?.version, summary: 'Settings: delete topic',
+    }));
   });
   router.post('/settings', asyncHandler(async (req, res) =>
     res.json(await saveValidatedSettings(owner(req), plainBody(req)))));

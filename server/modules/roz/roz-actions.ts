@@ -23,13 +23,14 @@ export async function saveValidatedSettings(
   owner: number,
   body: Record<string, unknown>,
 ) {
-  // An identity-only edit must not depend on the availability of an executor or reopen its session.
-  if ('name' in body && Object.keys(body).every(key => key === 'name' || key === 'requestId')) {
+  // Initialize outside the command transaction: rolling back validation must not orphan a new file identity.
+  const previous = rozService.settings(owner);
+  // Identity and Markdown edits do not require a working executor or a new session.
+  if (Object.keys(body).every(key => ['name', 'requestId', 'contextVersion', 'instructions', 'profile', 'memory'].includes(key))) {
     const saved = runWebCommand(owner, 'settings.save', body, () => rozService.saveSettings(owner, body));
     broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed', executionChanged: false }), owner);
     return saved;
   }
-  const previous = rozService.settings(owner);
   const selection = parseExecution(body, previous);
   const workspacePath = resolveRozModelWorkspace(owner);
   await sessionControlService.validateModel(
@@ -51,9 +52,6 @@ export async function saveValidatedSettings(
   const saved = runWebCommand(owner, 'settings.save', body, () =>
     rozService.saveSettings(owner, body, selection, taskExecution, digest),
   );
-  void rozWorkspace.syncSettings(owner).catch((error) => {
-    console.warn('[Roz] Could not sync settings markdown files:', error);
-  });
   broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed' }), owner);
   return saved;
 }

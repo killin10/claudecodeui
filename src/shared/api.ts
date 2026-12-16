@@ -740,7 +740,12 @@ export const api = {
     settings: (options: ApiRequestOptions = {}) =>
       get('/api/roz/settings', options),
     saveSettings: (payload: Record<string, unknown>, options: ApiRequestOptions = {}) =>
-      post('/api/roz/settings', payload, options),
+      put('/api/roz/settings', payload, options),
+    memoryTopic: (topic: string) => get('/api/roz/memory/' + encodeURIComponent(topic)),
+    saveMemoryTopic: (topic: string, content: string, version: string | null) =>
+      put('/api/roz/memory/' + encodeURIComponent(topic), { content, version }),
+    deleteMemoryTopic: (topic: string, version: string) =>
+      del('/api/roz/memory/' + encodeURIComponent(topic), { version }),
     presence: (options: ApiRequestOptions = {}) => get('/api/roz/presence', options),
     openSession: (options: ApiRequestOptions = {}) =>
       post('/api/roz/session', {}, options),

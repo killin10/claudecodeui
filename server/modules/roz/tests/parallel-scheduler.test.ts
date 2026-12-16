@@ -146,8 +146,21 @@ test('worker and durable dispatcher enter independent executors while earlier tu
     create(fresh);
     create(legacy);
   }
+  // Simulate pre-upgrade queued payloads, then edit the rules before the worker claims them.
+  getConnection().prepare(`UPDATE roz_runs SET input=json_set(input,
+    '$.memory','old private memory','$.memoryTopics',json_array('secret')) WHERE owner=?`).run(fresh);
+  rozService.saveSettings(fresh, { instructions: 'current rules', profile: 'current profile', memory: 'new private memory' });
   rozWorker.start();
   await waitForEntries(34);
+  const claimed = getConnection().prepare('SELECT input FROM roz_runs WHERE owner=?').all(fresh) as { input: string }[];
+  assert.equal(claimed.length, 17);
+  for (const row of claimed) {
+    const input = JSON.parse(row.input);
+    assert.equal(input.instructions, 'current rules');
+    assert.equal(input.profile, 'current profile');
+    assert.equal(input.memory, '');
+    assert.equal(input.memoryTopics, undefined);
+  }
   resourceBusy = true;
   const later = create(fresh);
   const deadline = Date.now() + 4000;

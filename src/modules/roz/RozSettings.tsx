@@ -62,9 +62,9 @@ export function RozSettings() {
   const { t } = useTranslation('roz');
   const [params, setParams] = useSearchParams();
   const section = SECTIONS.find(([id]) => id === params.get('section'))?.[0] ?? 'identity';
-  const { saved, draft, saving, error, justSaved, changed, dirty, invalidField, edit, discard, submit, toggleSeparateTaskExecutor } = useRozSettingsDraft();
+  const { conflict, reload, updateTopics, saved, draft, saving, error, justSaved, changed, dirty, invalidField, edit, discard, submit, toggleSeparateTaskExecutor } = useRozSettingsDraft();
 
-  const formError = error || (invalidField && `${t('common:messages.invalidInput')}: ${t(invalidField)}`);
+  const formError = error || (conflict && t('contextConflict')) || (invalidField && `${t('common:messages.invalidInput')}: ${t(invalidField)}`);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
@@ -82,11 +82,11 @@ export function RozSettings() {
         ) : (
           <form className="flex min-h-full flex-col" onSubmit={event => { event.preventDefault(); void submit(); }}>
             <fieldset disabled={saving} className="mx-auto w-full min-w-0 max-w-3xl flex-1 space-y-7 p-4 md:p-6">
-              {section === 'identity' && <IdentitySettings draft={draft} edit={edit} />}
+              {section === 'identity' && <IdentitySettings draft={draft} edit={edit} updateTopics={updateTopics} />}
               {section === 'execution' && <ExecutionSettings draft={draft} edit={edit} toggleSeparate={toggleSeparateTaskExecutor} />}
               {section === 'digest' && <SessionDigestSettings value={draft.digest} saved={saved.digest} dirty={changed.digest} change={digest => edit({ digest })} />}
             </fieldset>
-            {(dirty || saving || justSaved || error) && (
+            {(dirty || saving || justSaved || error || conflict) && (
               <div className="sticky bottom-0 z-10 border-t border-border bg-background/95 backdrop-blur">
                 <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-6">
                   <p role={formError ? 'alert' : 'status'} className={cn('text-sm text-muted-foreground', formError && 'text-destructive')}>
@@ -94,7 +94,9 @@ export function RozSettings() {
                   </p>
                   <div className="ms-auto flex gap-2">
                     <Button type="button" variant="outline" disabled={!dirty || saving} onClick={discard}>{t('discardChanges')}</Button>
-                    <Button type="submit" disabled={!dirty || saving || Boolean(invalidField)}>{t(saving ? 'saving' : 'saveSettings')}</Button>
+                    {conflict
+                      ? <Button type="button" disabled={saving} onClick={() => void reload()}>{t('reloadContext')}</Button>
+                      : <Button type="submit" disabled={!dirty || saving || Boolean(invalidField)}>{t(saving ? 'saving' : 'saveSettings')}</Button>}
                   </div>
                 </div>
               </div>

@@ -86,6 +86,13 @@ function decodeRun(row: RozRunRow): RozRun {
 export const rozRunsDb = {
   //----------------- AGENT SESSIONS ------------
 
+  // Codex fixes dynamic tools at thread creation. Context migration retires only old main bindings.
+  markLegacyMainTools(owner: number) {
+    getConnection().prepare(`UPDATE roz_sessions SET legacy_tools=1
+      WHERE owner=? AND task_id IS NULL AND provider='codex'
+        AND session_id IN (SELECT session_id FROM sessions WHERE COALESCE(provider_session_id, '') <> '')`).run(owner);
+  },
+
   findLatestRozSession(owner: number, taskId: string) {
     const task = toNullableId(taskId);
     return getConnection()

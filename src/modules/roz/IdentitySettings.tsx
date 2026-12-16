@@ -2,12 +2,17 @@ import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { RozSettings } from '@shared/roz';
+import { ContextEditor, MemoryTopics } from '@/modules/roz/MemoryTopics';
 import { RozAvatar } from '@/modules/roz/RozAvatar';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { Input, SettingsCard, SettingsRow, SettingsSection } from '@/shared/ui';
 
 /** Identity and context editors share RozSettings' unsaved draft. */
-export function IdentitySettings({ draft, edit }: { draft: RozSettings; edit: (patch: Partial<RozSettings>) => void }) {
+export function IdentitySettings({ draft, edit, updateTopics }: {
+  draft: RozSettings;
+  edit: (patch: Partial<RozSettings>) => void;
+  updateTopics: (topics: RozSettings['memoryTopics']) => void;
+}) {
   const { t } = useTranslation('roz');
   const id = useId();
   const online = useOptionalWebSocket()?.isConnected ?? false;
@@ -30,13 +35,15 @@ export function IdentitySettings({ draft, edit }: { draft: RozSettings; edit: (p
       </SettingsSection>
       <SettingsSection title={t('personalization')}>
         <SettingsCard divided>
+          {draft.workspacePath && <p className="space-y-1 p-4 text-sm">
+            <span className="block font-medium">{t('workDirectory')}</span>
+            <code dir="ltr" className="block select-all break-all text-xs">{draft.workspacePath}</code>
+          </p>}
           {(['instructions', 'profile', 'memory'] as const).map(key => (
-            <SettingsRow key={key} label={t(key)} htmlFor={id + key} description={t(key + 'Hint')} wideControl>
-              <textarea id={id + key} aria-describedby={id + key + '-hint'} rows={3} value={draft[key]}
-                className="block w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onChange={e => edit({ [key]: e.target.value })} />
-            </SettingsRow>
+            <ContextEditor key={key} label={t(key)} hint={t(key + 'Hint')} filename={key + '.md'}
+              limit={key === 'memory' ? 16384 : 8192} value={draft[key] ?? ''} change={value => edit({ [key]: value })} />
           ))}
+          <MemoryTopics topics={draft.memoryTopics ?? []} update={updateTopics} />
         </SettingsCard>
       </SettingsSection>
     </>

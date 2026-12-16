@@ -60,6 +60,13 @@ export function resolveRozActiveContext(
       code: 'ROZ_SESSION_LOCKED',
     });
   }
+  // Recovered active runs can still contain pre-upgrade serialized context.
+  if (context.task && context.context) {
+    const input = JSON.parse(context.context);
+    input.memory = '';
+    delete input.memoryTopics;
+    return { ...context, context: JSON.stringify(input) };
+  }
   return context;
 }
 

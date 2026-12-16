@@ -206,7 +206,7 @@ async function processChat(
   active: () => boolean,
   signal?: AbortSignal,
 ) {
-  const settings = rozService.settings(owner).digest!;
+  const settings = rozService.preferences(owner).digest!;
   const start = Date.now();
   const job: RozDigestJob = {sessionId:redactSessionText(initial.id), title:redactSessionText(initial.title),
     provider:redactSessionText(initial.provider),cursor:initial.cursor,total:initial.cursor,slice:1,
@@ -215,7 +215,7 @@ async function processChat(
   const result: Result = {mode:null,model:null,outcome:'skipped',reason:'not_idle_or_changed'};
   let checkpoint = initial;
   const valid = () => active() && !signal?.aborted && settings.enabled &&
-    JSON.stringify(rozService.settings(owner).digest) === JSON.stringify(settings) &&
+    JSON.stringify(rozService.preferences(owner).digest) === JSON.stringify(settings) &&
     digestQueueDb.current(owner, checkpoint);
   try {
     for (let slice = 0; slice < MAX_SLICES_PER_CHAT; slice++) {
@@ -251,7 +251,7 @@ export async function sweepDigests(
   signal?: AbortSignal,
   target?: string,
 ) {
-  const config = rozService.settings(owner).digest!;
+  const config = rozService.preferences(owner).digest!;
   if (!config.enabled || !active() || running.has(owner)) return 0;
   const start = Date.now();
   let lastError: string | null = null;
@@ -285,7 +285,7 @@ function labels(json: string): string[] {
 /** Used by settings status and the main conversation activity MCP tool. */
 export const rozDigestService = {
   status(owner: number) {
-    const config = rozService.settings(owner).digest!;
+    const config = rozService.preferences(owner).digest!;
     return {
       enabled: config.enabled,
       ...digestQueueDb.counts(owner, config.backfillDays, config.idleMinutes),
@@ -297,12 +297,12 @@ export const rozDigestService = {
     };
   },
   canContinue(owner: number, days?: number) {
-    const config = rozService.settings(owner).digest!;
+    const config = rozService.preferences(owner).digest!;
     return config.enabled && hourlyWindow(owner).length < config.maxPerHour &&
       digestQueueDb.candidates(owner, days ?? config.backfillDays, config.idleMinutes, '', 1).length > 0;
   },
   items(owner: number, filter: string, limit: number): RozDigestItem[] {
-    return digestQueueDb.items(owner,rozService.settings(owner).digest!.backfillDays,filter,limit).map(r => ({
+    return digestQueueDb.items(owner,rozService.preferences(owner).digest!.backfillDays,filter,limit).map(r => ({
       sessionId:r.id,title:redactSessionText(r.title),provider:redactSessionText(r.provider),projectPath:r.project && redactSessionText(r.project),
       excludeReason:r.reason,excludeOverride:r.flag === null ? null : Boolean(r.flag),
       status:r.state,excluded:r.state==='excluded',summary:redactSessionText(r.summary ?? ''),topics:labels(r.topics || '[]'),
@@ -326,7 +326,7 @@ export const rozDigestService = {
     return outcome;
   },
   list(owner: number, input: Record<string, unknown>) {
-    const config = rozService.settings(owner).digest!;
+    const config = rozService.preferences(owner).digest!;
     for (const key of ['since', 'until', 'projectPath', 'query', 'kind']) {
       if (input[key] !== undefined && (typeof input[key] !== 'string' || (input[key] as string).length > 4096))
         throw new Error(`Invalid ${key}.`);

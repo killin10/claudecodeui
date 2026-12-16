@@ -207,13 +207,14 @@ export async function runRozChat(
       ? undefined
       : rozDb.listMessages(owner, '', Number.MAX_SAFE_INTEGER, 200).slice(-16);
     const revision = rozDb.insertMessage(owner, '', 'user', content);
-    const { instructions, profile, memory, name } = rozService.settings(owner);
+    const { instructions, profile, memory, memoryTopics, name } = rozService.settings(owner);
     const input = serializeRozRunInput({
       interactive: true,
       rozName: rozService.displayName(owner, name),
       instructions,
       profile,
       memory,
+      ...(memoryTopics?.length && { memoryTopics }),
       history,
       taskUpdates: taskContext(owner),
       quotedEvent: referencedEvent(owner, content),
