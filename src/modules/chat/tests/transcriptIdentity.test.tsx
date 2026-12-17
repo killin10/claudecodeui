@@ -78,6 +78,26 @@ test.each([
   expectReplyTime(ui, 60000);
 });
 
+test.each([
+  { view: 'chat', show: renderPane },
+  { view: 'export', show: renderExport },
+])('$view folds OpenCode Markdown under a single compaction header', ({ show }) => {
+  const base = {
+    sessionId: 'test', provider: 'opencode', timestamp: new Date(10000).toISOString(), kind: 'text', role: 'assistant',
+  } as const;
+  const ui = show(normalizedToChatMessages([
+    { ...base, id: 'msg_0', compact: { phase: 'done' }, content: 'Context compacted' },
+    { ...base, id: 'msg_0:summary', isCompactSummary: true, content: '## Objective\n\n**Details**' },
+  ]));
+  const row = ui.getByText('Context compacted').closest('.chat-message');
+  const details = row?.querySelector('details');
+  expect(details?.open).toBe(false);
+  expect(details?.querySelector('summary')?.textContent).toBe('full summary');
+  expect(details?.querySelector('h2')?.textContent).toBe('Objective');
+  expect(details?.querySelector('strong')?.textContent).toBe('Details');
+  expect(ui.container.querySelectorAll('.chat-message')).toHaveLength(1);
+});
+
 test('a reply directly after visible reasoning keeps its own time', () => {
   const ui = renderPane([thinking, reply], undefined, true);
   expect(ui.getAllByText('OpenCode')).toHaveLength(1);

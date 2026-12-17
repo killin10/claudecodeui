@@ -36,6 +36,21 @@ describe('compaction rows', () => {
     expect(converted[0].compactSummary).toBe('The summary body');
   });
 
+  it('pairs OpenCode summaries by ID even across a live notice or repeated summary text', () => {
+    const header = (id: string) => row({ ...boundary(), provider: 'opencode', id });
+    const companion = (id: string) => row({ ...summary(), provider: 'opencode', id: `${id}:summary` });
+    const converted = normalizedToChatMessages([
+      header('first'), row({ role: 'system', content: 'Notice' }), companion('first'),
+      header('second'), companion('second'),
+    ]);
+
+    expect(converted).toMatchObject([
+      { id: 'first', compactSummary: 'The summary body' },
+      { content: 'Notice' },
+      { id: 'second', compactSummary: 'The summary body' },
+    ]);
+  });
+
   it('draws a summary with no boundary of its own as a compaction all the same', () => {
     const converted = normalizedToChatMessages([summary()]);
 

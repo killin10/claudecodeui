@@ -1,6 +1,6 @@
 import { sessionControlDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import type { NormalizedMessage, SessionSubmission } from '@/shared/index.js';
+import { isAssistantReply, type NormalizedMessage, type SessionSubmission } from '@/shared/index.js';
 
 const ACTIVE: SessionSubmission['state'][] = ['running', 'waiting-for-input'];
 const TERMINAL_SUBMISSION_STATES = new Set<SessionSubmission['state']>(['succeeded', 'failed', 'cancelled']);
@@ -106,7 +106,7 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
     if (!event || typeof event.kind !== 'string' || terminal) {
       return;
     }
-    if (recordResult && event.kind === 'text' && event.role === 'assistant' && !event.parentToolUseId && !event.isCompactSummary) {
+    if (recordResult && isAssistantReply(event)) {
       recordText(event);
     }
     if (event.kind === 'error') {

@@ -19,7 +19,7 @@ test('output uses the final snapshot of each native assistant part', () => {
   assert.throws(() => rozOutputText([{ kind: 'history_truncated' } as NormalizedMessage]), /truncated/);
 });
 
-test('output ignores Pi compaction summary rows', () => {
+test('output ignores compaction headers and summaries even after the final answer', () => {
   const realAnswer = { id: 'a1', content: 'Final answer', role: 'assistant', kind: 'text' } as NormalizedMessage;
   const compactSummary = {
     id: 'compact-1:summary',
@@ -29,8 +29,10 @@ test('output ignores Pi compaction summary rows', () => {
     isCompactSummary: true,
   } as NormalizedMessage;
 
-  assert.equal(rozOutputText([realAnswer, compactSummary]), 'Final answer');
-  assert.equal(rozOutputText([realAnswer, compactSummary], true), 'Final answer');
+  const header: NormalizedMessage = { ...realAnswer, id: 'compact-1', content: 'Context compacted', compact: { phase: 'done' } };
+  const events = [realAnswer, header, compactSummary];
+  assert.equal(rozOutputText(events), 'Final answer');
+  assert.equal(rozOutputText(events, true), 'Final answer');
 });
 
 test('STATIC_REPORT_SCRIPT strips only Roz prefixes and leaves other tool names unchanged', async (t) => {

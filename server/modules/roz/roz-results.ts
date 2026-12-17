@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import type { RozRun, RozStatus, NormalizedMessage } from '@/shared/index.js';
+import { isAssistantReply, type RozRun, type RozStatus, type NormalizedMessage } from '@/shared/index.js';
 
 import { recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
@@ -22,8 +22,7 @@ import {
 function rozOutputParts(events: NormalizedMessage[]) {
   const parts = new Map<string, string>();
   for (const item of events) {
-    if (item.kind === 'text' && item.role === 'assistant' && !item.parentToolUseId && !item.isCompactSummary)
-      parts.set(item.id, item.content ?? '');
+    if (isAssistantReply(item)) parts.set(item.id, item.content ?? '');
   }
   return [...parts.values()];
 }

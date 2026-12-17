@@ -97,13 +97,13 @@ function formatCompactionTokenDelta(preTokens?: number, postTokens?: number): st
  * Only reported context sizes belong in pre/postTokens; request usage is not
  * a measurement of the context left after compaction. When token counts are
  * provided on a completed compaction, they are formatted concisely into the
- * single-line header. Optional summary text is appended only when passed directly.
+ * single-line header. Summary Markdown belongs in a separate isCompactSummary row.
  */
 export function createCompactionMessage(input: {
   id: string; sessionId: string | null; provider: NormalizedMessage['provider'];
-  timestamp?: string; compact: CompactionInfo; summary?: string;
+  timestamp?: string; compact: CompactionInfo;
 }): NormalizedMessage {
-  const { compact, summary, ...base } = input;
+  const { compact, ...base } = input;
   const label = compact.phase === 'running' ? 'Compacting conversation…'
     : compact.phase === 'failed' ? `Compaction failed: ${compact.error ?? 'Unknown error'}` : 'Context compacted';
   const tokens = compact.phase === 'done'
@@ -111,8 +111,37 @@ export function createCompactionMessage(input: {
     : '';
   const elapsed = compact.durationMs === undefined ? '' : ` · ${(compact.durationMs / 1000).toFixed(1)}s`;
   return createNormalizedMessage({ ...base, kind: 'text', role: 'assistant', compact,
-    content: `${label}${tokens}${elapsed}${summary ? `\n${summary}` : ''}` });
+    content: `${label}${tokens}${elapsed}` });
 }
+
+/**
+ * OpenCode live events and history use the same ordered pair. Only a completed
+ * boundary with nonblank Markdown has a companion; both share the start time
+ * and stable native identity so the transcript can reconcile them on refresh.
+ */
+export function createCompactionMessages(
+  input: Parameters<typeof createCompactionMessage>[0],
+  summary: unknown,
+): NormalizedMessage[] {
+  const header = createCompactionMessage(input);
+  const content = readOptionalString(summary);
+  if (input.compact.phase !== 'done' || !content) return [header];
+  return [header, createNormalizedMessage({
+    id: `${header.id}:summary`, sessionId: header.sessionId, provider: header.provider,
+    timestamp: header.timestamp, kind: 'text', role: 'assistant', content, isCompactSummary: true,
+  })];
+}
+
+/**
+ * Roz and Session Control collect top-level assistant replies, not nested tool
+ * output, compaction status updates or the model's internal continuation text.
+ */
+export function isAssistantReply(message: NormalizedMessage): boolean {
+  return message.kind === 'text' && message.role === 'assistant'
+    && !message.parentToolUseId && !message.compact && !message.isCompactSummary;
+}
+
+// ---------------------------
 
 //----------------- SECRET COMPARISON UTILITIES ------------
 /** Strip common credentials from untrusted transcript text before clipping or indexing it. Roz uses this for history, search windows and model drafts; never use the result for authentication. */

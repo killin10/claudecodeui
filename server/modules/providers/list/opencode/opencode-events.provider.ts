@@ -1,7 +1,7 @@
 import type { OpenCodeEvent } from '@opencode/client';
 
 import type { NormalizedMessage } from '@/shared/types.js';
-import { createCompactionMessage, createNormalizedMessage, readCompactionDuration } from '@/shared/utils.js';
+import { createCompactionMessages, createNormalizedMessage, normalizeProviderTimestamp, readCompactionDuration } from '@/shared/utils.js';
 
 function specialMessage(event: OpenCodeEvent) {
   if (!('created' in event)) return null;
@@ -86,13 +86,13 @@ export class OpenCodeEventProjector {
         const phase = event.type === 'session.compaction.started' ? 'running'
           : event.type === 'session.compaction.ended' ? 'done' : 'failed';
         const error = event.type === 'session.compaction.failed' ? event.data.error.message : undefined;
-        this.publish(createCompactionMessage({
+        const rows = createCompactionMessages({
           id: this.compactId, sessionId: this.sessionId(), provider: 'opencode',
-          timestamp: new Date(this.compactStartedAt ?? event.created).toISOString(),
-          summary: event.type === 'session.compaction.ended' ? event.data.text : undefined,
+          timestamp: normalizeProviderTimestamp(this.compactStartedAt ?? event.created),
           compact: { phase, trigger: event.data.reason, ...(error ? { error } : {}),
             ...(phase !== 'running' ? { durationMs: readCompactionDuration(this.compactStartedAt, event.created) } : {}) },
-        }));
+        }, event.type === 'session.compaction.ended' ? event.data.text : undefined);
+        for (const row of rows) this.publish(row);
         if (phase !== 'running') {
           this.compactId = undefined;
           this.compactStartedAt = undefined;

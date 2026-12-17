@@ -763,12 +763,16 @@ test('queued() uses session_submissions_queue without temp sort and history prun
   assert.ok(sessionControlDb.get(newSettled.submissionId, userId));
 });
 
-test('submission results ignore Pi compaction summary rows', async (t) => {
+test('submission results ignore compaction headers and summaries', async (t) => {
   const { create, userId } = await fixture(t);
   const session = await create();
   const dispatcher = createSubmissionDispatcher(fakeRuntime({
     run: async (provider, _content, options, writer) => {
       const sessionId = String(options.sessionId);
+      writer.send(createNormalizedMessage({
+        provider, sessionId, id: 'compact-1', kind: 'text', role: 'assistant',
+        compact: { phase: 'done' }, content: 'Context compacted',
+      }));
       writer.send(createNormalizedMessage({
         provider,
         sessionId,

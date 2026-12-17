@@ -34,6 +34,7 @@ test('OpenCode content search uses app IDs, snippets and visible sessions withou
     message('msg_reply', 'ses_visible', 'assistant', 2, { content: [{ type: 'text', text: 'Answer with NEEDLE ALPHA.' }] });
     message('msg_tool', 'ses_visible', 'assistant', 3, { content: [{ type: 'tool', name: 'shell', state: { status: 'completed', input: {}, content: [{ type: 'text', text: 'secretneedle' }] } }] });
     message('msg_internal', 'ses_visible', 'synthetic', 4, { text: 'secretneedle' });
+    message('msg_compact', 'ses_visible', 'compaction', 5, { status: 'completed', summary: 'secretneedle' });
     const progress: number[] = [];
     const result = await searchConversations('needle alpha', 50, (update) => progress.push(update.totalMatches));
     assert.equal(result.totalMatches, 2);
@@ -53,7 +54,7 @@ test('OpenCode content search uses app IDs, snippets and visible sessions withou
     assert.deepEqual(new Set(mixed.results.flatMap((project) => project.sessions.map((session) => session.provider))), new Set(['claude', 'opencode']));
 
     // A large unmatched session yields between pages so an abandoned search stops promptly.
-    for (let seq = 5; seq < 210; seq++) message(`msg_filler_${seq}`, 'ses_visible', 'user', seq, { text: seq === 209 ? 'lastneedle' : 'other text' });
+    for (let seq = 6; seq < 210; seq++) message(`msg_filler_${seq}`, 'ses_visible', 'user', seq, { text: seq === 209 ? 'lastneedle' : 'other text' });
     const abort = new AbortController();
     setImmediate(() => abort.abort());
     assert.equal((await searchConversations('lastneedle', 50, null, abort.signal)).totalMatches, 0);

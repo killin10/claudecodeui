@@ -58,6 +58,34 @@ async function loadPiSessionStore(initialHistory = BASE_HISTORY) {
 }
 
 describe('useSessionStore compaction live-to-history reconciliation', () => {
+  it('keeps one completed OpenCode row and summary across replay and a stale running refresh', async () => {
+    const { normalizedToChatMessages } = await import('@/modules/chat/hooks/useChatMessages');
+    const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
+    const { result } = renderHook(() => useSessionStore());
+    const base = { provider: 'opencode', sessionId: 'oc', id: 'msg_compact_0' } as const;
+    const running = createRow({ ...base, content: 'Compacting conversation…', compact: { phase: 'running' } });
+    const done = createRow({ ...base, content: 'Context compacted · 0.0s', compact: { phase: 'done' } });
+    const summary = createRow({ ...base, id: 'msg_compact_0:summary', content: '## Objective', isCompactSummary: true });
+    const check = (title: string) => {
+      const messages = result.current.getMessages('oc');
+      assert.deepEqual(messages.map(row => row.id), [base.id, summary.id]);
+      const rows = normalizedToChatMessages(messages);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].content, title);
+      assert.equal(rows[0].compactSummary, summary.content);
+    };
+    act(() => {
+      for (const row of [running, done, summary, done, summary]) result.current.appendRealtime('oc', row);
+    });
+    check(done.content!);
+    mockServerHistory([running]);
+    await act(async () => { await result.current.refreshLatestFromServer('oc'); });
+    check(done.content!);
+    mockServerHistory([{ ...done, content: 'Context compacted' }, { ...summary }]);
+    await act(async () => { await result.current.refreshLatestFromServer('oc'); });
+    check('Context compacted');
+  });
+
   it('prunes live compact row, live summary, and optimistic /compact bubble when a newly persisted compact row arrives', async () => {
     const { result } = await loadPiSessionStore();
 

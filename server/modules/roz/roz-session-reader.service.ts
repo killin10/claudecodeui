@@ -54,7 +54,9 @@ function messageBody(msg: NormalizedMessage, tools: boolean): string {
       msg.kind === 'tool_use' ? JSON.stringify(msg.toolInput) : (msg.toolResult?.content ?? msg.content);
     return `${label} ${detail || ''}`;
   }
-  return msg.kind === 'thinking' ? '' : (msg.content ?? msg.displayText ?? '');
+  // Keep the row for forward digest cursors, but don't summarize model context as conversation.
+  if (msg.kind === 'thinking' || msg.compact || msg.isCompactSummary) return '';
+  return msg.content ?? msg.displayText ?? '';
 }
 
 /** Owner-bound inspection methods consumed by main-turn MCP and the digest worker. */

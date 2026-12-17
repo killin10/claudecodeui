@@ -26,7 +26,7 @@ import type {
 } from '@/shared/types.js';
 import {
   createNormalizedMessage,
-  createCompactionMessage,
+  createCompactionMessages,
   getOpenCodeDatabasePath,
   normalizeProviderTimestamp,
   readObjectRecord,
@@ -172,14 +172,6 @@ function normalizeSynthetic(part: AnyRecord, base: MessageBase): NormalizedMessa
 // null consumes a hidden message; only undefined falls through to ordinary parts.
 function normalizeSpecialMessage(part: AnyRecord, base: MessageBase): NormalizedMessage | null | undefined {
   switch (part.type) {
-    case 'compaction': {
-      const phase = part.status === 'running' ? 'running' : part.status === 'failed' ? 'failed' : 'done';
-      const error = readEventError(part.error);
-      return createCompactionMessage({
-        ...base, summary: part.summary,
-        compact: { phase, trigger: part.reason, ...(error ? { error } : {}) },
-      });
-    }
     case 'shell':
       return createNormalizedMessage({
         ...base, kind: 'tool_use', toolName: 'Bash', toolId: part.shellID,
@@ -642,7 +634,17 @@ export class OpenCodeSessionsProvider implements IProviderSessions {
         continue;
       }
 
-      const special = normalizeSpecialMessage(partData, { id: baseId, sessionId, timestamp, provider: PROVIDER });
+      const base = { id: baseId, sessionId, timestamp, provider: PROVIDER } as const;
+      if (partType === 'compaction') {
+        const phase = partData.status === 'running' ? 'running' : partData.status === 'failed' ? 'failed' : 'done';
+        const error = readEventError(partData.error);
+        normalized.push(...createCompactionMessages({
+          ...base, compact: { phase, trigger: partData.reason, ...(error ? { error } : {}) },
+        }, partData.summary));
+        continue;
+      }
+
+      const special = normalizeSpecialMessage(partData, base);
       if (special !== undefined) {
         if (special) normalized.push(special);
         continue;

@@ -127,6 +127,18 @@ function appendCompactionRow(
   const content = msg.content || '';
   const text = content.trim();
 
+  // OpenCode updates the running header in place. Other events can arrive
+  // before its companion, and separate compactions can have identical text.
+  if (msg.isCompactSummary && msg.provider === 'opencode') {
+    for (let index = converted.length - 1; index >= 0; index -= 1) {
+      const row = converted[index];
+      if (row.compact && msg.id === `${row.id}:summary`) {
+        converted[index] = { ...row, compactSummary: content };
+        return true;
+      }
+    }
+  }
+
   // The second copy of a summary already folded into a row above.
   if (text && state.foldedSummaries.has(text)) {
     return true;

@@ -1197,15 +1197,14 @@ test('Pi history projects structured compaction entries, computes JSONL tokenUsa
   assert.equal(projected[1]?.isCompactSummary, true);
   assert.ok(projected[1]?.content?.includes('END_MARKER'), 'compaction summary must not be truncated at 120 chars');
 
-  // createCompactionMessage preserves backward-compatible summary when passed directly and formats pre/post token deltas.
+  // The header formats pre/post token deltas independently of the summary.
   const directCompact = createCompactionMessage({
     id: 'cmp-direct',
     sessionId: 's1',
     provider: 'opencode',
     compact: { phase: 'done', preTokens: 82100, postTokens: 12400, durationMs: 2500 },
-    summary: 'OpenCode summary',
   });
-  assert.equal(directCompact.content, 'Context compacted · 82.1k → 12.4k tokens · 2.5s\nOpenCode summary');
+  assert.equal(directCompact.content, 'Context compacted · 82.1k → 12.4k tokens · 2.5s');
 
   // External Pi JSONL session (no stored session_extensions usage) still returns tokenUsage in fetchPiSessionHistory.
   const nativeId = 'external-usage-1';

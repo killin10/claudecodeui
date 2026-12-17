@@ -68,6 +68,13 @@ test('Roz inspection scopes searches, rejects unknown/private ids and redacts ti
       (await rozSessionReader.read(1, { sessionId: 'mine', limit: 1 })).messages[0].content.length,
       1500,
     );
+    // Digest reads must advance past compaction metadata without feeding it back as conversation.
+    sessionMessagesDb.save({ ...base, id: 'c', kind: 'text', role: 'assistant', compact: { phase: 'done' }, content: 'Context compacted' });
+    sessionMessagesDb.save({ ...base, id: 'c:summary', kind: 'text', role: 'assistant', isCompactSummary: true, content: 'Internal summary' });
+    sessionMessagesDb.save({ ...base, id: '4', kind: 'text', role: 'assistant', content: 'Next answer' });
+    const page = await rozSessionReader.read(1, { sessionId: 'mine', direction: 'forward', cursor: 3, limit: 2 });
+    assert.deepEqual(page.messages.map(msg => msg.content), ['', '']);
+    assert.equal(page.nextCursor, 5);
     for (const sessionId of ['private', 'main', 'missing']) {
       await assert.rejects(rozSessionReader.read(1, { sessionId }), /not found/i);
     }

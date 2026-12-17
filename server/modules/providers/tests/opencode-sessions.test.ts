@@ -188,7 +188,7 @@ test('native compaction history remains readable without persisted timing metric
     const native = new Database(path.join(root, '.local/share/opencode/opencode.db'));
     native.prepare('INSERT INTO session_message(id,session_id,type,seq,data) VALUES(?,?,?,?,?)')
       .run('compact-1', 'open-session-1', 'compaction', 3, JSON.stringify({
-        status: 'completed', reason: 'auto', summary: 'Summary', time: { created: 1000 },
+        status: 'completed', reason: 'auto', summary: '  ## Objective\n\nSummary  ', time: { created: 1700000004000 },
         tokens: { input: 50000, output: 1000, reasoning: 0, cache: { read: 0, write: 0 } },
       }));
     native.close();
@@ -199,7 +199,12 @@ test('native compaction history remains readable without persisted timing metric
       const history = await new OpenCodeSessionsProvider().fetchHistory('app-compact', { providerSessionId: 'open-session-1' });
       const compact = history.messages.find(message => message.compact)!;
       assert.equal(compact.compact?.durationMs, undefined);
-      assert.equal(compact.content, 'Context compacted\nSummary');
+      assert.equal(compact.content, 'Context compacted');
+      assert.equal(compact.id, 'compact-1_0');
+      assert.deepEqual(history.messages.slice(history.messages.indexOf(compact) + 1), [{
+        id: 'compact-1_0:summary', sessionId: 'app-compact', provider: 'opencode', timestamp: compact.timestamp,
+        kind: 'text', role: 'assistant', content: '## Objective\n\nSummary', isCompactSummary: true,
+      }]);
       assert.equal(compact.compact?.preTokens, undefined);
       assert.equal(compact.compact?.postTokens, undefined);
       sessionsDb.deleteSessionById('app-compact');
@@ -732,6 +737,16 @@ test('V2 native attachments retain an attachment-only user turn and its edit anc
   assert.equal(rows[0].transcriptAnchorId, 'msg_attachments');
   assert.equal((rows[0].images as any[])[0].data, 'data:image/png;base64,AAAA');
   assert.equal((rows[0].files as any[])[0].data, 'data:application/pdf;base64,BBBB');
+});
+
+test('empty, missing and invalid summaries never create a second history row', () => {
+  const provider = new OpenCodeSessionsProvider();
+  for (const summary of ['  \n ', undefined, 42]) {
+    const rows = provider.normalizeMessage({ type: 'session.message', message: {
+      id: 'msg_record', type: 'compaction', status: 'completed', summary,
+    } }, 'app');
+    assert.deepEqual(rows.map(row => row.content), ['Context compacted']);
+  }
 });
 
 test('V2 compaction, shell and skill records remain visible in history projection', () => {

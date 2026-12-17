@@ -33,14 +33,31 @@ test('text and reasoning have independent ordinals and reconcile with persisted 
 test('compaction updates the same native history row from running to done', () => {
   const frames: NormalizedMessage[] = [];
   const projector = new OpenCodeEventProjector(() => 'app', (frame) => frames.push(frame), normalize);
-  projector.handle({ type: 'session.compaction.started', id: 'evt_start', created: 1,
+  projector.handle({ type: 'session.compaction.started', id: 'evt_start', created: 1700000000000,
     data: { sessionID: 'ses_1', inputID: 'msg_compact', reason: 'auto' } } as OpenCodeEvent);
-  projector.handle({ type: 'session.compaction.ended', id: 'evt_end', created: 2,
-    data: { sessionID: 'ses_1', reason: 'auto', text: 'Summary' } } as OpenCodeEvent);
-  assert.deepEqual(frames.map((frame) => frame.id), ['msg_compact_0', 'msg_compact_0']);
-  assert.deepEqual(frames.map((frame) => frame.compact?.phase), ['running', 'done']);
-  assert.equal(frames[1].content, 'Context compacted · 0.0s\nSummary');
+  projector.handle({ type: 'session.compaction.ended', id: 'evt_end', created: 1700000000001,
+    data: { sessionID: 'ses_1', reason: 'auto', text: '  ## Objective\n\n**Summary**  ' } } as OpenCodeEvent);
+  assert.deepEqual(frames.map((frame) => frame.id), ['msg_compact_0', 'msg_compact_0', 'msg_compact_0:summary']);
+  assert.deepEqual(frames.map((frame) => frame.compact?.phase), ['running', 'done', undefined]);
+  assert.equal(frames[1].content, 'Context compacted · 0.0s');
   assert.equal(frames[1].compact?.durationMs, 1);
+  assert.deepEqual(frames[2], {
+    id: 'msg_compact_0:summary', sessionId: 'app', provider: 'opencode', timestamp: frames[1].timestamp,
+    kind: 'text', role: 'assistant', content: '## Objective\n\n**Summary**', isCompactSummary: true,
+  });
+  const history = normalize({ type: 'session.message', message: {
+    id: 'msg_compact', type: 'compaction', status: 'completed', time: { created: 1700000000000 },
+    reason: 'auto', summary: '## Objective\n\n**Summary**',
+  } }, 'app');
+  assert.deepEqual(history[1], frames[2]);
+});
+
+test('compaction without a nonblank summary only emits a header', () => {
+  const frames: NormalizedMessage[] = [];
+  const projector = new OpenCodeEventProjector(() => 'app', (frame) => frames.push(frame), normalize);
+  projector.handle({ type: 'session.compaction.ended', id: 'evt_end', created: 1700000000000,
+    data: { sessionID: 'ses_1', reason: 'auto', text: ' \n ' } } as OpenCodeEvent);
+  assert.deepEqual(frames.map(frame => frame.content), ['Context compacted']);
 });
 
 test('durable notices share their history identity and replay does not duplicate them', () => {

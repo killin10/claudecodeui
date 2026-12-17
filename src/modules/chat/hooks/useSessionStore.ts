@@ -374,7 +374,7 @@ function pruneRealtimeSupersededByServer(
   }
 
   const { allowCompactionPrune = true, claimedSteerServerIds } = options;
-  const serverIds = new Set(serverMessages.map((message) => message.id));
+  const serverById = new Map(serverMessages.map((message) => [message.id, message]));
   // A previously seen native row must not acknowledge a second send of the same text.
   const knownIds = new Set(previousServerMessages.map((message) => message.id));
   for (const message of realtimeMessages) {
@@ -396,7 +396,15 @@ function pruneRealtimeSupersededByServer(
   );
 
   return reconciledRealtimeMessages.filter((message) => {
-    if (serverIds.has(message.id)) {
+    // A refresh started before OpenCode finished may still report the running
+    // snapshot. Keep the newer live pair until persisted history catches up.
+    if (message.provider === 'opencode' && (message.compact || message.isCompactSummary)) {
+      const headerId = message.isCompactSummary ? message.id.replace(/:summary$/, '') : message.id;
+      if (serverById.get(headerId)?.compact?.phase === 'running' && message.compact?.phase !== 'running') {
+        return true;
+      }
+    }
+    if (serverById.has(message.id)) {
       return false;
     }
 
