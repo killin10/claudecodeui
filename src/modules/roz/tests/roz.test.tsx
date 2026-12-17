@@ -1513,6 +1513,22 @@ describe('roz UI', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('links main discussion digests to Roz without offering ordinary session mutations', async () => {
+    rozApi.settings.mockResolvedValue(Response.json({provider:'pi',model:'fixture',digest:{enabled:true}}));
+    rozApi.workspace.mockResolvedValue(Response.json({directory:'',target:'',error:''}));
+    rozApi.models.mockImplementation(async () => Response.json({DEFAULT:'fixture',OPTIONS:[{value:'fixture'}]}));
+    rozApi.digestItems.mockImplementation(async () => Response.json({items:[{
+      sessionId:'roz-main:2026-01-01',title:'Roz · 2026-01-01',provider:'Roz',status:'ready',summary:'Decision',
+      topics:[],decisions:[],artifacts:[],openItems:[],link:'/roz',excluded:false,
+    }]}));
+    const view=renderSettings('?section=digest');
+    fireEvent.click(await view.findByRole('button',{name:'digestDetails'}));
+    fireEvent.click(await view.findByText('Roz · 2026-01-01'));
+    expect(view.getByRole('link',{name:'openSession'}).getAttribute('href')).toBe('/roz');
+    expect(view.queryByText('digestRerun')).toBeNull();
+    expect(view.queryByText('digestIgnore')).toBeNull();
+  });
+
   it('refreshes expanded summary rows, controls and recent events', async () => {
     const initial = { provider:'pi',model:'fixture',effort:'low',permissionMode:'default',digest:{enabled:true} };
     rozApi.settings.mockResolvedValue(Response.json(initial));

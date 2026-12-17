@@ -52,7 +52,7 @@ export type RozDigestEvent = Pick<RozDigestJob,'sessionId'|'title'|'provider'|'c
 };
 /** Effective per-session policy. Null override follows the owner’s rules. */
 export type RozDigestExclusion = { excluded: boolean; override: boolean | null; reason: 'manual' | 'project' | 'scheduled' | null };
-/** Settings detail projection for a visible ordinary session, including not-yet-indexed sessions. */
+/** Settings detail for an ordinary session or a read-only Roz discussion day (link /roz). */
 export type RozDigestItem = {sessionId:string;title:string;provider:string;projectPath:string|null;status:string;excluded:boolean;
   excludeReason: RozDigestExclusion['reason']; excludeOverride: boolean | null;
   summary:string;topics:string[];decisions:string[];artifacts:string[];openItems:string[];modelUsed:string|null;sourceMsgCount:number;

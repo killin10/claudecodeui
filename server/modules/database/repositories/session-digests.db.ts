@@ -1,9 +1,10 @@
 import path from 'node:path';
-import { digestReason, digestRuleJoins } from './digest-exclusion.js';
+
 import type { Database } from 'better-sqlite3';
 
 import { getConnection } from '../connection.js';
 
+import { digestReason, digestRuleJoins } from './digest-exclusion.js';
 import { ownerVisibilityFilter } from './session-visibility.js';
 
 const timestamp = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -134,6 +135,14 @@ function chatBranch(owner: number, searching: boolean, onlyOpenItems?: boolean) 
 }
 
 const taskSummary = "COALESCE(NULLIF(t.digest,''),t.summary)";
+const taskSource = `FROM roz_tasks t WHERE t.owner=? AND NOT t.deletion
+    AND NOT EXISTS(SELECT 1 FROM roz_profiles cfg WHERE cfg.owner=t.owner AND json_extract(cfg.settings,'$.digest.includeTaskSessions')=0)
+    AND (
+      NOT EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once')
+      OR EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron')
+      OR EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once' AND json_extract(tr.spec_json,'$.reminderOnly')=0)
+      OR EXISTS(SELECT 1 FROM roz_artifacts a WHERE a.task_id=t.id)
+      OR EXISTS(SELECT 1 FROM roz_output_files f WHERE f.task_id=t.id))`;
 const taskText = `digest_search_text(t.title,${taskSummary},t.summary,t.cwd,t.provider,t.status,
       (SELECT group_concat(label,' ') FROM (${taskLabels('t.id')})),
       (SELECT e.body FROM roz_timeline_entries e WHERE e.subject_task_id=t.id AND e.owner=t.owner
@@ -144,14 +153,7 @@ function taskBranch(searching: boolean) {
     t.title, t.status, ${taskSummary} AS summary, NULL AS topics_json, NULL AS decisions_json,
     NULL AS artifacts_json, '[]' AS open_items_json, strftime('%Y-%m-%dT%H:%M:%fZ',t.updated/1000.0,'unixepoch') AS last_activity_at,
     ${searching ? taskText : 'NULL'} AS search_text
-    FROM roz_tasks t WHERE t.owner=? AND NOT t.deletion
-    AND NOT EXISTS(SELECT 1 FROM roz_profiles cfg WHERE cfg.owner=t.owner AND json_extract(cfg.settings,'$.digest.includeTaskSessions')=0)
-    AND (
-      NOT EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once')
-      OR EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron')
-      OR EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once' AND json_extract(tr.spec_json,'$.reminderOnly')=0)
-      OR EXISTS(SELECT 1 FROM roz_artifacts a WHERE a.task_id=t.id)
-      OR EXISTS(SELECT 1 FROM roz_output_files f WHERE f.task_id=t.id))`;
+    ${taskSource}`;
 }
 
 function searchFilters(input: Search, terms: string[]) {
@@ -177,6 +179,14 @@ function searchFilters(input: Search, terms: string[]) {
 
 /** Unified owner-scoped activity search for Roz. Recheck mutable session visibility at read time. */
 export const sessionDigestsDb = {
+  // Delivery projection only: never read task transcripts or re-summarize task events.
+  taskIncrements(owner: number, since: number, afterId: string) {
+    return getConnection().prepare(`
+      SELECT t.id,t.updated,${taskSummary} AS summary ${taskSource}
+      AND t.status='completed' AND trim(${taskSummary})<>''
+      AND (t.updated,t.id)>(?,?) ORDER BY t.updated,t.id LIMIT 50
+    `).all(owner,since,afterId) as { id:string; updated:number; summary:string }[];
+  },
   search(owner: number, input: Search) {
     const terms = input.query?.trim().split(/\s+/).filter(Boolean) ?? [];
     const searching = terms.length > 0;

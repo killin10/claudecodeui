@@ -336,6 +336,14 @@ export const rozContext = {
     };
     return [load('profile'), load('memory')];
   },
+  mainDigests(owner: number, next?: string, previous?: string | null) {
+    const file = path.join(workspace(owner, next !== undefined), META, 'main-digests.json');
+    const limit = 1024 * 1024;
+    if (next === undefined) return read(file, limit);
+    if (Buffer.byteLength(next) > limit) reject('Main digests too large.');
+    atomic(file, next, previous, limit);
+    return next;
+  },
   consolidation(owner: number, next?: string, previous?: string | null) {
     const file = path.join(workspace(owner, next !== undefined), META, 'consolidation.json');
     if (next === undefined) return read(file, 65536);

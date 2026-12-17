@@ -84,10 +84,10 @@ function DigestRow({ item, busy, canRun, act }: { item: RozDigestItem } & RowAct
             {item.lastError && <p className="text-destructive">{item.lastError}</p>}
             <div className="flex flex-wrap items-center gap-2 [&>*]:h-auto [&>*]:min-h-9 [&>*]:whitespace-normal">
               <Link className={buttonVariants({ variant: 'outline', size: 'sm' })} to={item.link}>{t('openSession')}</Link>
-              <Button type="button" size="sm" variant="outline" disabled={busy || item.excluded || !canRun}
-                onClick={() => act(item.sessionId, 'rerun')}>{t('digestRerun')}</Button>
-              <Button type="button" size="sm" variant="outline" disabled={busy}
-                onClick={() => act(item.sessionId, !item.excluded)}>{t(item.excluded ? 'digestIncludeSession' : 'digestIgnore')}</Button>
+              {item.link !== '/roz' && <Button type="button" size="sm" variant="outline" disabled={busy || item.excluded || !canRun}
+                onClick={() => act(item.sessionId, 'rerun')}>{t('digestRerun')}</Button>}
+              {item.link !== '/roz' && <Button type="button" size="sm" variant="outline" disabled={busy}
+                onClick={() => act(item.sessionId, !item.excluded)}>{t(item.excluded ? 'digestIncludeSession' : 'digestIgnore')}</Button>}
               {item.excludeOverride != null && (
                 <Button type="button" size="sm" variant="outline" disabled={busy}
                   onClick={() => act(item.sessionId, null)}>{t('digestFollowRules')}</Button>
