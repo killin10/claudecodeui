@@ -11,8 +11,8 @@ vi.mock('react-i18next', () => ({
 }));
 
 /**
- * Text selected in a reply can be quoted two ways: from a toolbar that appears
- * beside the highlight, and from a menu a right-click on it opens.
+ * Text selected in a reply can be quoted from the selection toolbar or
+ * from the menu opened by right-clicking the highlight.
  *
  * The menu takes the place of the browser's own context menu, so the cases
  * that matter most for it are the ones where it must NOT open: the browser's
@@ -112,7 +112,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   window.getSelection()?.removeAllRanges();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -222,33 +224,70 @@ test('a selection made by touch gets the toolbar once it stops changing', () => 
   assert.deepEqual(toolbarButtons(), ['quote.reply', 'quote.replyInNewSession']);
 });
 
-test('a touch toolbar sits under the selection, clear of the system selection bar above it', () => {
+function setSelectionBounds(top: number, bottom: number) {
+  const box = { ...SELECTION_RECT, top, bottom, height: bottom - top } as DOMRect;
+  Range.prototype.getClientRects = () => [box] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => box;
+}
+
+function renderWithToolbarSize() {
   renderTranscript();
+  // The transcript has its own bounds. Give the portalled toolbar a real size too.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 40));
+}
+
+test.each([50, 300])('touch selection at y=%i docks at the bottom centre of the transcript', (top) => {
+  renderWithToolbarSize();
+  setSelectionBounds(top, top + 20);
   selectByTouch('reply');
 
-  const top = Number.parseFloat(screen.getByRole('toolbar').style.top);
-  assert.ok(top >= SELECTION_RECT.bottom, `toolbar top ${top} is under the selection`);
+  const { style } = screen.getByRole('toolbar');
+  assert.equal(style.left, '280px'); // (800 - 240) / 2, independent of the highlight
+  assert.equal(style.top, '552px'); // 600 - 40 - 8
 });
 
-test('a touch toolbar goes above the selection and the system bar when the transcript ends under it', () => {
-  const lastLine = { ...SELECTION_RECT, top: 570, bottom: 590 } as DOMRect;
-  Range.prototype.getClientRects = () => [lastLine] as unknown as DOMRectList;
-  Range.prototype.getBoundingClientRect = () => lastLine;
-  renderTranscript();
+test('touch docking switches edges on scroll and resize, leaving 16px for the selection', () => {
+  renderWithToolbarSize();
+  const transcript = screen.getByTestId('transcript');
+  transcript.getBoundingClientRect = () => new DOMRect(40, 64, 720, 536);
+  setSelectionBounds(517, 537);
   selectByTouch('reply');
 
-  const top = Number.parseFloat(screen.getByRole('toolbar').style.top);
-  assert.ok(top <= lastLine.top - 48, `toolbar top ${top} leaves the system bar its place above the selection`);
+  const toolbar = screen.getByRole('toolbar');
+  assert.equal(toolbar.style.top, '64px');
+  setSelectionBounds(516, 536);
+  fireEvent.scroll(transcript);
+  act(() => vi.advanceTimersByTime(20));
+  assert.equal(toolbar.style.top, '552px');
+
+  transcript.getBoundingClientRect = () => new DOMRect(40, 64, 600, 500);
+  fireEvent.resize(window);
+  act(() => vi.advanceTimersByTime(20));
+  assert.equal(toolbar.style.top, '64px');
+  assert.equal(toolbar.style.left, '220px');
 });
 
-test('a mouse toolbar sits above the selection when there is room', () => {
-  Range.prototype.getClientRects = () => [{ ...SELECTION_RECT, top: 300, bottom: 320 }] as unknown as DOMRectList;
-  Range.prototype.getBoundingClientRect = () => ({ ...SELECTION_RECT, top: 300, bottom: 320 }) as DOMRect;
-  renderTranscript();
+test('a full-height touch selection falls back to the bottom within the viewport', () => {
+  renderWithToolbarSize();
+  setSelectionBounds(0, 600);
+  selectByTouch('reply');
+
+  const toolbar = screen.getByRole('toolbar');
+  assert.equal(toolbar.style.top, '552px');
+  vi.stubGlobal('innerHeight', 500);
+  fireEvent.resize(window);
+  act(() => vi.advanceTimersByTime(20));
+  assert.equal(toolbar.style.top, '452px');
+});
+
+test.each([[300, '252px'], [50, '78px']])('mouse selection at y=%i stays anchored to the first line or just below', (top, expected) => {
+  renderWithToolbarSize();
+  setSelectionBounds(top, top + 20);
   selectWithMouse('reply');
 
-  const top = Number.parseFloat(screen.getByRole('toolbar').style.top);
-  assert.ok(top < 300, `toolbar top ${top} is above the selection`);
+  const { style } = screen.getByRole('toolbar');
+  assert.equal(style.left, '100px');
+  assert.equal(style.top, expected);
 });
 
 test('a tap on the toolbar still quotes when the tap itself cleared the selection', () => {
@@ -294,7 +333,9 @@ test('a right-click on the selection replaces the toolbar with the menu', () => 
   });
 
   assert.equal(isShown('toolbar'), false);
-  assert.equal(isShown('menu'), true);
+  const { style } = screen.getByRole('menu');
+  assert.equal(style.left, `${ON_SELECTION.clientX}px`);
+  assert.equal(style.top, `${ON_SELECTION.clientY}px`);
 });
 
 test('right-clicking text selected in a reply offers to quote it', () => {

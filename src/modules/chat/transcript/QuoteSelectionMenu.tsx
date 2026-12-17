@@ -13,22 +13,11 @@ const VIEWPORT_PADDING_PX = 8;
 /** How far outside the highlighted text a right-click still counts as on it. */
 const SELECTION_HIT_SLOP_PX = 3;
 
-/** The gap between highlighted text and the toolbar shown for it. */
+/** The gap beside a mouse or keyboard selection. */
 const TOOLBAR_GAP_PX = 8;
 
-/**
- * The gap under a selection made by touch. Larger than the mouse's because the
- * selection handles hang below the last line and the toolbar must not sit on
- * them.
- */
-const TOUCH_TOOLBAR_GAP_PX = 32;
-
-/**
- * The room left above a selection made by touch when the toolbar has to go
- * over it: the phone's own Copy / Select all bar sits right above the
- * highlight and the toolbar goes above that.
- */
-const TOUCH_TOOLBAR_CLEARANCE_ABOVE_PX = 64;
+/** Keep touch handles clear of the dock when either edge has room. */
+const TOUCH_SELECTION_MARGIN_PX = 16;
 
 /**
  * How long a selection has to stay unchanged before the toolbar is shown for
@@ -65,14 +54,13 @@ type SelectionAnchor = {
   /** The start of the first highlighted line; a mouse selection's toolbar sits above it. */
   firstLineLeft: number;
   firstLineTop: number;
-  /** The whole highlight; a touch selection's toolbar is centred under it. */
-  left: number;
-  right: number;
+  /** The lower edge of the whole selection, including wrapped lines. */
   bottom: number;
-  /** The visible part of the transcript, which the toolbar stays inside. */
+  /** The visible transcript bounds and the centre of its touch dock. */
+  centerX: number;
   limitTop: number;
   limitBottom: number;
-  /** Made with a finger or pen, so the system's own selection bar is above it. */
+  /** A finger or pen can bring up a native menu on either side of the text. */
   byTouch: boolean;
 };
 
@@ -151,11 +139,10 @@ function readSelectionAnchor(range: Range, container: HTMLElement, byTouch: bool
   return {
     firstLineLeft: firstLine.left,
     firstLineTop: firstLine.top,
-    left: box.left,
-    right: box.right,
     bottom: box.bottom,
+    centerX: (limits.left + limits.right) / 2,
     limitTop: limits.top,
-    limitBottom: limits.bottom,
+    limitBottom: byTouch ? Math.min(limits.bottom, window.innerHeight) : limits.bottom,
     byTouch,
   };
 }
@@ -168,15 +155,14 @@ const isSameAnchor = (first: SelectionAnchor, second: SelectionAnchor): boolean 
  * Rendered by chat's ChatMessagesPane: the actions offered on text selected in
  * a reply — quote it in this session, or in a new one.
  *
- * They are offered two ways. A toolbar appears beside the highlight as soon as
- * the selection is made, by mouse, keyboard or touch; and a right-click on the
- * highlight opens the same actions as a menu in place of the browser's own.
+ * A toolbar appears for mouse, keyboard and touch selections. Right-clicking
+ * the highlight opens the same actions in place of the browser's own menu.
  *
  * The browser's menu is only replaced for a right-click on text the user had
  * already selected. Everywhere else — no selection, a click beside it, the
  * user's own turns — it opens as usual, as it does with Shift held. On a
  * phone nothing of the system's is replaced: its selection bar keeps Copy and
- * the rest, and the toolbar is placed under the highlight to stay clear of it.
+ * the rest, and the toolbar docks at an edge of the transcript.
  */
 export default function QuoteSelectionMenu({
   containerRef,
@@ -185,7 +171,7 @@ export default function QuoteSelectionMenu({
 }: QuoteSelectionMenuProps) {
   const { t } = useTranslation('chat');
   // What is open and the text it acts on, or null while nothing is: the
-  // toolbar beside a selection, or the menu at a right-click. The text is
+  // selection toolbar, or the menu at a right-click. The text is
   // captured when it opens because the selection itself does not survive to
   // the click on an item in every browser.
   const [menu, setMenu] = useState<OpenMenu | null>(null);
@@ -195,8 +181,8 @@ export default function QuoteSelectionMenu({
   // word under a right-click before the menu event arrives, so without this a
   // right-click on any plain word would look like a selection to quote.
   const contextPressRef = useRef<{ selectedRange: Range | null } | null>(null);
-  // The kind of pointer last pressed anywhere. A finger's selection gets its
-  // toolbar underneath and never the right-click menu, which a long press
+  // The kind of pointer last pressed anywhere. A finger's selection gets a
+  // docked toolbar and never the right-click menu, which a long press
   // would otherwise open on top of the system's selection bar.
   const lastPointerTypeRef = useRef('mouse');
   // True while a mouse button is held outside the toolbar: the selection is
@@ -320,8 +306,7 @@ export default function QuoteSelectionMenu({
       }
     };
 
-    // The toolbar follows its text as the transcript scrolls, and leaves when
-    // the text has scrolled out of view.
+    // Recheck placement on scroll and hide the toolbar when the text leaves view.
     let scrollFrame: number | null = null;
     const handleReposition = () => {
       if (scrollFrame !== null) {
@@ -454,11 +439,7 @@ export default function QuoteSelectionMenu({
     };
   }, [closeMenu, openKind, openText]);
 
-  // Placed before paint, from the element's real size, so it never shows in
-  // the wrong place first. The menu opens at the pointer. The toolbar goes
-  // above the first highlighted line for a mouse and under the highlight for a
-  // finger, and takes the other side when its own has no room. Both are then
-  // kept inside the window.
+  // Measure before paint to account for buttons wrapping onto a second row.
   useLayoutEffect(() => {
     const element = menuRef.current;
     if (!menu || !element) {
@@ -475,18 +456,18 @@ export default function QuoteSelectionMenu({
       const { anchor } = menu;
       const highestTop = Math.max(anchor.limitTop, VIEWPORT_PADDING_PX);
       const lowestTop = anchor.limitBottom - height - VIEWPORT_PADDING_PX;
-      const gapAbove = anchor.byTouch ? TOUCH_TOOLBAR_CLEARANCE_ABOVE_PX : TOOLBAR_GAP_PX;
-      const gapBelow = anchor.byTouch ? TOUCH_TOOLBAR_GAP_PX : TOOLBAR_GAP_PX;
-      const topAbove = anchor.firstLineTop - height - gapAbove;
-      const topBelow = anchor.bottom + gapBelow;
-      const fitsAbove = topAbove >= highestTop;
-      const fitsBelow = topBelow <= lowestTop;
-
-      const goesBelow = anchor.byTouch ? fitsBelow || !fitsAbove : !fitsAbove;
-      left = anchor.byTouch ? (anchor.left + anchor.right - width) / 2 : anchor.firstLineLeft;
-      // A highlight that fills the transcript leaves no room on either side;
-      // the toolbar then sits at the bottom edge, over its last lines.
-      top = goesBelow ? Math.min(topBelow, lowestTop) : topAbove;
+      if (anchor.byTouch) {
+        // Native menus can open above or below the text. Prefer the thumb-side
+        // dock, even for a long selection that reaches both edges.
+        const overlapsBottom = anchor.bottom + TOUCH_SELECTION_MARGIN_PX > lowestTop;
+        const clearsTop = highestTop + height + TOUCH_SELECTION_MARGIN_PX < anchor.firstLineTop;
+        left = anchor.centerX - width / 2;
+        top = overlapsBottom && clearsTop ? highestTop : lowestTop;
+      } else {
+        const topAbove = anchor.firstLineTop - height - TOOLBAR_GAP_PX;
+        left = anchor.firstLineLeft;
+        top = topAbove >= highestTop ? topAbove : Math.min(anchor.bottom + TOOLBAR_GAP_PX, lowestTop);
+      }
     }
 
     left = Math.min(left, window.innerWidth - width - VIEWPORT_PADDING_PX);
