@@ -4,9 +4,9 @@
 
 | 入口 | 读取与注入 |
 | --- | --- |
-| 主对话 `runRozChat` | 每轮读取 `instructions`、`profile`、`memory`。有主题时附 `memoryTopics`：主题名、文件名和首个非空行的短摘要（最多 120 个 UTF-16 代码单元）。不自动附正文。 |
-| 任务 `schedule` 与 worker 认领 | 只注入 `instructions` 和 `profile`，`memory` 为空，不传主题索引。恢复旧运行时也过滤旧输入中的记忆。 |
-| 交办与补充 | 主对话把相关背景或约定摘录进 `create_task.requirement` 或 `reply_to_task.body`，不整份转交记忆。工具授权和整理流程见[摘要与信任](05-memory-digest-and-trust.md)。 |
+| 主对话 `runRozChat` | 每轮读取 `instructions`、`profile`、`memory`。有主题时附 `memoryTopics`：主题名、文件名和最多 120 个字符的摘要。不自动附主题正文。 |
+| 任务排队、认领与提交 | 读取 `instructions`、`profile` 和最新的 `memoryTopics`。索引为空时省略，`memory` 始终为空字符串。恢复旧运行时也会清空过期正文并刷新索引。 |
+| 交办与补充 | 主对话在 `create_task.requirement` 或 `reply_to_task.body` 中点名必读主题，任务用 `read_memory` 按需读取。工具授权和整理流程见[摘要与信任](05-memory-digest-and-trust.md)。 |
 
 Codex 在线程创建时固定工具列表。首次迁移将已有原生线程的 Codex 主绑定标为旧工具版本，下次打开时换绑。未创建原生线程的绑定和任务绑定不受影响。
 

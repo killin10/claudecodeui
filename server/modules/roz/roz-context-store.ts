@@ -7,7 +7,7 @@ import { getConnection, getDatabasePath, rozDb } from '@/modules/database/index.
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, redactSessionText, type RozWorkspaceRow } from '@/shared/index.js';
 
-import type { RozContextSnapshot } from '../../../shared/roz.js';
+import { summarizeMemoryTopic, type RozContextSnapshot } from '../../../shared/roz.js';
 
 import { RozError } from './roz-i18n.js';
 import { ROZ_META_DIR as META } from './roz-paths.js';
@@ -154,6 +154,12 @@ function topicFile(root: string, topic: unknown, create = false) {
   return path.join(dir, topic + '.md');
 }
 
+function readMemory(file: string) {
+  const content = read(file);
+  if (content) checkCredentials(content);
+  return content;
+}
+
 function topics(root: string) {
   const dir = path.join(root, 'memory');
   if (!stat(dir)) return [];
@@ -161,9 +167,8 @@ function topics(root: string) {
   return fs.readdirSync(dir).sort().flatMap(filename => {
     const topic = filename.slice(0, -3);
     if (!filename.endsWith('.md') || !topicPattern.test(topic)) return [];
-    const content = read(path.join(dir, filename));
-    const summary = content?.split(/\r?\n/).find(line => line.trim())?.trim().slice(0, 120) ?? '';
-    return [{ topic, filename, summary }];
+    const content = readMemory(path.join(dir, filename));
+    return content === null ? [] : [{ topic, filename, summary: summarizeMemoryTopic(content) }];
   });
 }
 
@@ -276,7 +281,7 @@ function contextChanged(owner: number) {
   broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed', executionChanged: false }), owner);
 }
 
-/** Single file authority for settings, authenticated main tools, run inputs and relocation. */
+/** File authority for settings, scoped Roz tools, run inputs and relocation. */
 export const rozContext = {
   initialize, checkPath,
   settings(owner: number) {
@@ -285,7 +290,14 @@ export const rozContext = {
   },
   task(owner: number) {
     const root = workspace(owner);
-    return { instructions: read(path.join(root, 'instructions.md'), 8192) ?? '', profile: read(path.join(root, 'profile.md'), 8192) ?? '', memory: '' };
+    const memoryTopics = topics(root);
+    return {
+      instructions: read(path.join(root, 'instructions.md'), 8192) ?? '',
+      profile: read(path.join(root, 'profile.md'), 8192) ?? '',
+      memory: '',
+      // Overwrite stale indexes on recovery; JSON omits an empty index.
+      memoryTopics: memoryTopics.length ? memoryTopics : undefined,
+    };
   },
   save(owner: number, input: Record<string, unknown>) {
     const root = workspace(owner, true);
@@ -304,10 +316,13 @@ export const rozContext = {
       commitChanges(root, [{ file, before, after: value, summary: 'Settings: ' + field }]);
     }
   },
-  read(owner: number, topic?: unknown) {
+  read(owner: number, topic?: unknown, main: unknown = false) {
+    if (typeof main !== 'boolean') reject('main must be a boolean.');
+    if (main && topic !== undefined) reject('topic and main: true are mutually exclusive.');
     const root = workspace(owner);
-    if (topic === undefined) return { memoryTopics: topics(root) };
-    const content = read(topicFile(root, topic));
+    if (!main && topic === undefined) return { memoryTopics: topics(root) };
+    const content = readMemory(main ? path.join(root, 'memory.md') : topicFile(root, topic));
+    if (main && !content) return { content: '', version: null };
     if (content === null) reject('Memory topic not found.', 'TOPIC_MISSING', 404);
     return { content, version: hash(content) };
   },

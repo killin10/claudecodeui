@@ -62,7 +62,7 @@ function claim(run: RozRun): boolean {
   if (run.task && isTaskRunInput(context)) {
     // Rebuild the allowed fields even for queued work from older releases.
     context.memory = '';
-    Reflect.deleteProperty(context, 'memoryTopics');
+    context.memoryTopics = undefined;
     try {
       Object.assign(context, rozContext.task(run.owner));
     } catch {
@@ -100,8 +100,8 @@ async function submit(run: RozRun) {
   if (run.task) {
     // An active run recovered before enqueue may predate the queue filter.
     const context = parseRozRunInput(run.input);
+    Object.assign(context, rozContext.task(run.owner));
     context.memory = '';
-    Reflect.deleteProperty(context, 'memoryTopics');
     run.input = serializeRozRunInput(context);
   }
   if (run.input.length > 1000000) throw new RozError('inputLimit');

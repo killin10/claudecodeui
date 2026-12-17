@@ -392,8 +392,7 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   // Missing required tool fails before spawning agy.
   registerRozRuntime();
   registerRozProviderHooks({
-    handleMcp: async () => ({ status: 200, payload: { result: { tools: [{ name: 'notify_user' }] } } }),
-    requiredTools: () => ['notify_user', 'ask_user', 'deliver_result'],
+    handleMcp: async () => ({ status: 200, payload: { result: { tools: ['notify_user', 'ask_user', 'deliver_result'].map(name => ({ name })) } } }),
     instructions: () => 'AGY_ROLE',
     strings: undefined,
   }, { merge: true });
@@ -411,12 +410,11 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
         status: 200,
         payload: {
           result: {
-            tools: [{ name: 'notify_user' }, { name: 'ask_user' }, { name: 'deliver_result' }],
+            tools: ['notify_user', 'ask_user', 'deliver_result', 'read_memory'].map(name => ({ name })),
           },
         },
       };
     },
-    requiredTools: () => ['notify_user', 'ask_user', 'deliver_result'],
     instructions: () => 'AGY_ROLE',
     backgroundReportInstructions: async (session, token) => {
       reportCalls.push({ session, token });
@@ -430,6 +428,7 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   assert.ok(binding);
   assert.deepEqual(reportCalls, [{ session: appSessionId, token: reportToken }]);
   assert.equal(binding.request, 'Run check');
+  assert.ok(binding.trustedTools?.includes('read_memory'));
   assert.equal(binding.promptPrefix[0]?.type, 'text');
   assert.match((binding.promptPrefix[0] as { text: string }).text, /AGY_ROLE/);
   assert.match((binding.promptPrefix[0] as { text: string }).text, /REPORT_SCRIPT\(cccccc\)/);

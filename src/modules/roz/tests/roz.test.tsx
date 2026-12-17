@@ -361,10 +361,12 @@ describe('roz UI', () => {
     fireEvent.click(view.getByText('common:buttons.save'));
     fireEvent.click(await view.findByText('work.md'));
     await view.findByDisplayValue('one');
-    change('topicBody', 'two');
+    const markdown = '---\ntitle: "发布"\ndescription: 回滚步骤\n---\nPrivate body';
+    change('topicBody', markdown);
     fireEvent.click(view.getByText('common:buttons.save'));
-    await view.findByText('two');
-    expect(rozApi.saveMemoryTopic).toHaveBeenLastCalledWith('work', 'two', '1');
+    await view.findByText('发布 · 回滚步骤');
+    expect(view.queryByText('---')).toBeNull();
+    expect(rozApi.saveMemoryTopic).toHaveBeenLastCalledWith('work', markdown, '1');
     fireEvent.click(view.getByText('work.md'));
     fireEvent.click(await view.findByText('common:buttons.delete'));
     fireEvent.click(view.getByText('confirmTopicDelete'));

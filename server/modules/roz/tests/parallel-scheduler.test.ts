@@ -108,6 +108,8 @@ test('worker and durable dispatcher enter independent executors while earlier tu
   const fresh = owner('parallel-default');
   const legacy = migrated.parallel;
   const started: string[] = [];
+  const inputs: string[] = [];
+  const topics = [{ topic: 'work', filename: 'work.md', summary: 'Current' }];
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let resourceBusy = false;
@@ -115,6 +117,7 @@ test('worker and durable dispatcher enter independent executors while earlier tu
     ...providerRuntimeService,
     hasBackgroundWork: () => resourceBusy,
     run: async (_provider, _command, options) => {
+      inputs.push(_command);
       started.push(String(options.sessionId));
       await gate;
     },
@@ -150,8 +153,17 @@ test('worker and durable dispatcher enter independent executors while earlier tu
   getConnection().prepare(`UPDATE roz_runs SET input=json_set(input,
     '$.memory','old private memory','$.memoryTopics',json_array('secret')) WHERE owner=?`).run(fresh);
   rozService.saveSettings(fresh, { instructions: 'current rules', profile: 'current profile', memory: 'new private memory' });
+  const { rozContext } = await import('../roz-context-store.js');
+  rozContext.update(fresh, 'memory', { topic: 'work', mode: 'replace', content: '# Current\nPrivate body', summary: 'add' });
   rozWorker.start();
   await waitForEntries(34);
+  assert.equal(inputs.filter(raw => JSON.parse(raw).memoryTopics).length, 17);
+  for (const raw of inputs) {
+    assert.doesNotMatch(raw, /private memory|Private body|secret/);
+    const input = JSON.parse(raw);
+    assert.equal(input.memory, '');
+    assert.deepEqual(input.memoryTopics, input.task.owner === fresh ? topics : undefined);
+  }
   const claimed = getConnection().prepare('SELECT input FROM roz_runs WHERE owner=?').all(fresh) as { input: string }[];
   assert.equal(claimed.length, 17);
   for (const row of claimed) {
@@ -159,7 +171,7 @@ test('worker and durable dispatcher enter independent executors while earlier tu
     assert.equal(input.instructions, 'current rules');
     assert.equal(input.profile, 'current profile');
     assert.equal(input.memory, '');
-    assert.equal(input.memoryTopics, undefined);
+    assert.deepEqual(input.memoryTopics, topics);
   }
   resourceBusy = true;
   const later = create(fresh);

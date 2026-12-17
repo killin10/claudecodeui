@@ -28,6 +28,7 @@ type RozRunInputBase = {
   instructions: string;
   profile: string;
   memory: string;
+  memoryTopics?: RozSettings['memoryTopics'];
   request: string;
   approvalQuestion?: string;
   scheduledFor?: string;
@@ -46,7 +47,6 @@ export type RozTaskRunInput = RozRunInputBase & {
 export type RozMainRunInput = RozRunInputBase & {
   task?: undefined;
   rozName?: string;
-  memoryTopics?: RozSettings['memoryTopics'];
   interactive?: true;
   taskUpdates?: {
     recent: Array<{ taskId: string; run: string; role: string; body: string }>;
@@ -306,13 +306,13 @@ function schedule(
   priority = PRIORITY_USER,
 ) {
   const run = randomUUID();
-  const main = id ? undefined : rozContext.settings(owner);
-  const context = main ?? rozContext.task(owner);
+  const context = id ? rozContext.task(owner) : rozContext.settings(owner);
   const history = rozDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200).slice(-16);
   const baseInput: RozRunInputBase = {
     instructions: context.instructions,
     profile: context.profile,
-    memory: context.memory,
+    memory: id ? '' : context.memory,
+    ...(context.memoryTopics?.length && { memoryTopics: context.memoryTopics }),
     request: body,
     approvalQuestion,
     scheduledFor,
@@ -320,7 +320,7 @@ function schedule(
   };
   const payload: RozRunInput = id
     ? { ...baseInput, task: task(owner, id) }
-    : { ...baseInput, rozName: displayName(owner), ...(main?.memoryTopics.length && { memoryTopics: main.memoryTopics }) };
+    : { ...baseInput, rozName: displayName(owner) };
   const input = serializeRozRunInput(payload);
   rozDb.insertRun({
     id: run,

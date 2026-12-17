@@ -28,11 +28,14 @@ function tool(
 const sessionFilters = { since: text, until: text, projectPath: text, provider: text, kind: {enum:['all','chat','roz_task']}, limit: {type:'integer'} };
 const topic = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' };
 const editFields = { mode: { enum: ['replace', 'patch'] }, content: text, oldText: text, newText: text, summary: text };
+const readMemoryTool = tool('read_memory',
+  'Read only: omit arguments to list topic summaries, pass topic without .md for one file, or main: true for memory.md. Do not combine topic and main: true.',
+  { topic, main: { type: 'boolean' } }, []);
 const tools = [
   tool('update_profile', 'With explicit consent, replace with content or patch a unique oldText with newText.', editFields, ['mode', 'summary']),
   tool('update_memory', 'With explicit consent, replace with content, patch unique oldText with newText or delete a named topic. Omit topic for memory.md.',
     { ...editFields, topic, mode: { enum: ['replace', 'patch', 'delete'] } }, ['mode', 'summary']),
-  tool('read_memory', 'List topics or read one by name without .md.', { topic }, []),
+  readMemoryTool,
   tool('list_activity_digests','Find summarized work, task deliveries and recent sessions awaiting a digest.',{
     since:text,until:text,projectPath:text,query:text,kind:{enum:['all','chat','task']},onlyOpenItems:{type:'boolean'},limit:{type:'integer'},
   }, []),
@@ -119,22 +122,30 @@ const reportFields = {
   } },
   artifacts: { type: 'array', items: { type: 'object', properties: { title: text, body: text }, required: ['title','body'] } },
 };
-const taskTools = [
+const reportTools = [
   tool('notify_user', 'Report progress to the main conversation while continuing the task.', { message: text, eventKey: reportFields.eventKey }, ['message','eventKey']),
   tool('ask_user', 'Ask the user a question and wait for feedback in the main conversation.', { ...reportFields, question: text }, ['eventKey','summary','question']),
   tool('deliver_result', 'Send the finished result to the main conversation and complete the task.', { ...reportFields, digest: { type: 'string', maxLength: 400 }, approvalDecision: text }, ['eventKey','summary']),
 ];
 
+const taskTools = [...reportTools, readMemoryTool];
+
+function requireRunningTask(run: RozRun) {
+  const task = rozService.task(run.owner, run.task);
+  const finishingPausedTurn = task.status === 'paused' && run.state === 'active' && Boolean(run.submission) &&
+    sessionControlService.submission(run.owner, run.session, run.submission).state === 'running';
+  if (task.deletion || (task.status !== 'running' && !finishingPausedTurn)) {
+    throw new Error('This task is no longer running. Read its current state.');
+  }
+}
+
 function report(run: RozRun, name: string, args: Record<string, unknown>) {
-  if (!taskTools.some(entry => entry.name === name)) throw new Error('Unknown task tool.');
+  if (!reportTools.some(entry => entry.name === name)) throw new Error('Unknown task tool.');
   const message = name === 'notify_user' ? bounded(args.message, 'message', 8000) : '';
   const key = bounded(args.eventKey ?? (message || undefined), 'eventKey', args.eventKey ? 300 : 8000);
   const id = createHash('sha256').update(JSON.stringify([run.rozSessionId, args.eventKey ? null : run.id, name, key])).digest('hex');
   return command(run.owner, 'report:' + id, args, () => {
-    const task = rozService.task(run.owner, run.task);
-    const finishingPausedTurn = task.status === 'paused' && run.state === 'active' && Boolean(run.submission) &&
-      sessionControlService.submission(run.owner, run.session, run.submission).state === 'running';
-    if (task.deletion || (task.status !== 'running' && !finishingPausedTurn)) throw new Error('This task is no longer running. Read its current state.');
+    requireRunningTask(run);
     if (name === 'notify_user') return { eventId: recordTaskEvent(run, 'progress', message) };
     const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
     return reportResult(run, id, { ...args, artifacts: args.artifacts ?? [],
@@ -144,8 +155,18 @@ function report(run: RozRun, name: string, args: Record<string, unknown>) {
 
 async function invoke(run: RozRun & { capability: string }, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
+  if (name === 'read_memory') {
+    if (run.task) {
+      // Report tokens outlive a submission for retries. Reads require a live task and its current binding.
+      requireRunningTask(run);
+      if (rozDb.findLatestRozSession(owner, run.task)?.id !== run.rozSessionId ||
+          rozDb.getRozSessionRuntimeId(run.rozSessionId) !== run.session) {
+        throw new Error('This task can no longer read memory.');
+      }
+    }
+    return rozContext.read(owner, args.topic, args.main);
+  }
   if (run.task) return report(run, name, args);
-  if (name === 'read_memory') return rozContext.read(owner, args.topic);
   if (name === 'update_profile' || name === 'update_memory') {
     return rozContext.update(owner, name === 'update_profile' ? 'profile' : 'memory', args);
   }
@@ -304,6 +325,6 @@ export async function handleRozMcpJsonRpc(
 /** Returns the required MCP tool names for the Roz role (`task` non-empty vs main conversation). Used by `roz/index.ts`. */
 export function requiredRozTools(task: string): readonly string[] {
   return task
-    ? ['notify_user', 'ask_user', 'deliver_result']
+    ? taskTools.map(tool => tool.name)
     : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task', 'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'update_profile', 'update_memory', 'read_memory'];
 }

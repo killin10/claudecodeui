@@ -31,6 +31,48 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test('memory summaries use top-level single-line frontmatter or the first body line', async () => {
+  const { summarizeMemoryTopic: summary } = await import('../../../../shared/roz.js');
+  assert.equal(summary('---\r\ndescription: "A: B"\r\ntitle: \'发布\'\r\n---\r\nPrivate'), '发布 · A: B');
+  assert.equal(summary('---\ntitle: Plain\n---'), 'Plain');
+  assert.equal(summary('---\ntitle: "C# docs" # comment\ndescription: |\n  block\n---'), 'C# docs');
+  assert.equal(summary('---\ntitle: ""\ndescription: details\n---'), 'details');
+  assert.equal(summary('---\nmeta:\n  title: nested\n---\n\n# Body\nPrivate'), 'Body');
+  assert.equal(summary('---\nother: x\n---'), '');
+  assert.equal(summary('  \n  ## Heading  \nMore'), 'Heading');
+  assert.equal(summary('No heading\n---\ntitle: fake\n---'), 'No heading');
+  assert.equal(summary('---\ntitle: not closed'), '---');
+  assert.equal(summary('  \n'), '');
+  assert.equal(summary('---\ntitle: ' + '界'.repeat(118) + '\ndescription: overflow\n---'), '界'.repeat(118) + ' ·');
+  assert.equal(summary('# ' + 'a'.repeat(130)), 'a'.repeat(120));
+});
+
+test('main and topic reads guard externally edited files and never index credentials', async () => {
+  const fs = await import('node:fs/promises');
+  const { rozContext } = await import('../roz-context-store.js');
+  const owner = Number(getConnection().prepare("INSERT INTO users(username,password_hash) VALUES ('memory-reader','unused')").run().lastInsertRowid);
+  const dir = rozContext.settings(owner).workspacePath;
+  const main = () => rozContext.read(owner, undefined, true);
+  assert.deepEqual(main(), { content: '', version: null });
+  await fs.unlink(path.join(dir, 'memory.md'));
+  assert.deepEqual(main(), { content: '', version: null });
+  assert.throws(() => rozContext.read(owner, 'absent'), /not found/);
+  await fs.mkdir(path.join(dir, 'memory'));
+  for (const topic of [undefined, 'work']) {
+    const file = path.join(dir, topic ? 'memory/work.md' : 'memory.md');
+    const read = () => rozContext.read(owner, topic, !topic);
+    await writeFile(file, 'token: unsafe');
+    assert.throws(read, /credential/);
+    if (topic) assert.throws(() => rozContext.task(owner), /credential/);
+    await writeFile(file, '界'.repeat(5462));
+    assert.throws(read, /16384/);
+    await fs.unlink(file);
+    await fs.symlink(path.join(dir, 'profile.md'), file);
+    assert.throws(read, /link/);
+    await fs.unlink(file);
+  }
+});
+
 test('presence reads the current main generation and only incoming owner timeline entries', async (t) => {
   const { mainPresence } = await import('../roz-events.js');
   const { rozDb } = await import('@/modules/database/index.js');
@@ -686,18 +728,28 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
   const { sessionControlDb } = await import('@/modules/database/index.js');
   const { resolveActiveRozContext } = await import('@/modules/providers/index.js');
   const { sessionControlService } = await import('@/modules/session-control/index.js');
-  const { handleRozMcpJsonRpc } = await import('../roz-mcp.js');
+  const { handleRozMcpJsonRpc, requiredRozTools } = await import('../roz-mcp.js');
+  const { rozContext } = await import('../roz-context-store.js');
   const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('task-reader','unused')").run().lastInsertRowid);
+  const topic = 'work';
+  const content = '---\ntitle: Work\ndescription: Rules\n---\nPrivate topic';
+  const memoryTopics = [{ topic, filename: 'work.md', summary: 'Work · Rules' }];
+  rozContext.save(owner, { memory: 'Private main' });
+  rozContext.update(owner, 'memory', { topic, content, mode: 'replace', summary: 'fixture' });
   function start(name: string) {
     const selection = { ...execution('acp-default'), provider: 'antigravity' as const };
-    const task = rozService.create(1, selection, {
+    const task = rozService.create(owner, selection, {
       title: name, requirement: name, criteria: 'Reply', requiresApproval: false,
     });
-    const [run] = rozService.detail(1, task.id).runs;
+    const [run] = rozService.detail(owner, task.id).runs;
     const session = `app-${task.id}`;
     sessionsDb.createAppSession(session, selection.provider, root);
-    sessionsDb.assignOwner(session, 1);
-    const { submissionId } = sessionControlService.enqueue(1, session, name);
+    sessionsDb.assignOwner(session, owner);
+    const { submissionId } = sessionControlService.enqueue(owner, session, name);
+    const queued = db.prepare('SELECT input FROM roz_runs WHERE id=?').pluck().get(run.id) as string;
+    assert.deepEqual(JSON.parse(queued).memoryTopics, memoryTopics);
+    assert.doesNotMatch(queued, /Private/);
     sessionControlDb.transition(submissionId, ['queued'], 'running');
     const capability = randomBytes(32).toString('hex');
     db.prepare(`UPDATE roz_sessions SET session_id=?, cwd=? WHERE task_id=?`).run(session, root, task.id);
@@ -718,13 +770,41 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
     assert.equal(bound.capability, turn.capability);
     assert.equal(JSON.parse(bound.context!).task.id, turn.task.id);
     assert.equal(JSON.parse(bound.context!).memory, '');
-    assert.equal(JSON.parse(bound.context!).memoryTopics, undefined);
-    const denied = await handleRozMcpJsonRpc(bound.capability, { id: 2, method: 'tools/call',
-      params: { name: 'update_memory', arguments: { mode: 'replace', content: 'no', summary: 'task' } } });
-    assert.equal(denied.payload?.result?.isError, true);
+    assert.deepEqual(JSON.parse(bound.context!).memoryTopics, memoryTopics);
+    assert.doesNotMatch(bound.context!, /Private/);
     const tools = (await list(bound.capability)).payload?.result?.tools as Array<{ name: string }>;
-    assert.deepEqual(tools.map(tool => tool.name), ['notify_user', 'ask_user', 'deliver_result']);
+    assert.deepEqual(tools.map(tool => tool.name), ['notify_user', 'ask_user', 'deliver_result', 'read_memory']);
+    assert.deepEqual(requiredRozTools(turn.task.id), tools.map(tool => tool.name));
   }
+  const call = async (name: string, args: object, error = false) => {
+    const reply = await handleRozMcpJsonRpc(second.capability, { id: 2, method: 'tools/call', params: { name, arguments: args } });
+    const result = reply.payload!.result!;
+    const text = (result.content as { text: string }[])[0].text;
+    assert.equal(Boolean(result.isError), error, text);
+    return error ? text : JSON.parse(text);
+  };
+  const before = rozService.detail(owner, second.task.id);
+  db.prepare('UPDATE roz_sessions SET session_id=? WHERE task_id=?').run(first.session, second.task.id);
+  await call('read_memory', {}, true);
+  db.prepare('UPDATE roz_sessions SET session_id=? WHERE task_id=?').run(second.session, second.task.id);
+  const changes = db.prepare('SELECT total_changes()').pluck();
+  const count = changes.get();
+  assert.deepEqual(await call('read_memory', {}), { memoryTopics });
+  assert.deepEqual(await call('read_memory', { topic }), rozContext.read(owner, topic));
+  const main = await call('read_memory', { main: true });
+  assert.equal(main.content, 'Private main');
+  assert.match(main.version, /^[a-f0-9]{64}$/);
+  assert.match(await call('read_memory', { topic, main: true }, true), /topic.*main|main.*topic/);
+  await call('read_memory', { main: 'false' }, true);
+  await call('read_memory', { topic: '../profile' }, true);
+  for (const name of ['update_profile', 'update_memory']) {
+    await call(name, { mode: 'replace', content: 'no', summary: 'task' }, true);
+  }
+  assert.equal(changes.get(), count);
+  assert.deepEqual(rozService.detail(owner, second.task.id), before);
+  rozContext.update(owner, 'memory', { topic, mode: 'delete', summary: 'removed' });
+  assert.deepEqual(await call('read_memory', {}), { memoryTopics: [] });
+  db.prepare("UPDATE roz_runs SET input=json_set(input,'$.memory','Private old') WHERE task_id=?").run(first.task.id);
   sessionControlDb.transition(first.submissionId, ['running'], 'interrupted');
   resumeRozRun(first.session, 'Continue without repeating finished work.');
   assert.equal((await list(first.capability)).status, 401);
@@ -735,6 +815,15 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
   const resumed = bind(replacement.submissionId, first.session)!;
   assert.notEqual(resumed.capability, first.capability);
   assert.equal(JSON.parse(resumed.context!).restartInstruction, replacement.content);
+  assert.equal(JSON.parse(resumed.context!).memory, '');
+  assert.equal(JSON.parse(resumed.context!).memoryTopics, undefined);
+  for (const deletion of [1, 2]) {
+    db.prepare('UPDATE roz_tasks SET deletion=? WHERE id=?').run(deletion, second.task.id);
+    await call('read_memory', { main: true }, true);
+  }
+  db.prepare('UPDATE roz_tasks SET deletion=0 WHERE id=?').run(second.task.id);
+  rozService.ensureRozSession(owner, second.task.id, execution('new binding'), true);
+  await call('read_memory', {}, true);
   assert.equal((await list(second.capability)).status, 200);
   sessionControlDb.transition(replacement.submissionId, ['running'], 'succeeded');
   assert.equal((await list(resumed.capability)).status, 401);
@@ -774,6 +863,8 @@ test('a bound task can report after its submission ends and retry a delivered oc
       return (await response.json() as { result: { isError?: boolean } }).result;
     };
     assert.ok((await call('list_tasks', {})).isError);
+    assert.ok(!(await call('read_memory', {})).isError);
+    assert.equal(events().length, 0);
     const progress = {eventKey:'observed-1',message:'still monitoring'};
     await call('notify_user', progress);
     await call('notify_user', progress);
@@ -794,6 +885,7 @@ test('a bound task can report after its submission ends and retry a delivered oc
     assert.deepEqual(Object.keys(delivery).sort(), ['kind','refId','sessionId','provider','projectPath','title',
       'status','summary','openItems','lastActivityAt','link','artifacts'].sort());
     assert.ok((await call('notify_user', {message:'late'})).isError);
+    assert.ok((await call('read_memory', { main: true })).isError);
     assert.deepEqual(events().map(e=>e.kind), ['progress','delivery']);
     assert.equal(rozService.task(1,row.id).status,'completed');
   } finally {
@@ -1660,6 +1752,8 @@ test('separate task default execution persists, survives partial main updates, v
   await memoryTool('update_memory', { mode: 'delete', topic });
   assert.deepEqual((await memoryTool('read_memory', {})).memoryTopics, []);
   assert.match((await memoryTool('update_memory', { ...replace, content: 'row\n'.repeat(201) })).hint, /200/);
+
+  assert.equal((await memoryTool('read_memory', { main: true })).content, 'row\n'.repeat(201));
 
   const callCreateTask = async (args: Record<string, unknown>) => {
     const response = await handleRozMcpJsonRpc(capability, {

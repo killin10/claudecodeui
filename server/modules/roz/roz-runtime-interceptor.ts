@@ -16,6 +16,8 @@ import type {
   RuntimeRunInterceptor,
 } from '@/shared/index.js';
 
+import { rozContext } from './roz-context-store.js';
+
 type RozChatRunner = (
   sessionId: string,
   owner: number,
@@ -63,8 +65,8 @@ export function resolveRozActiveContext(
   // Recovered active runs can still contain pre-upgrade serialized context.
   if (context.task && context.context) {
     const input = JSON.parse(context.context);
+    Object.assign(input, rozContext.task(context.owner));
     input.memory = '';
-    delete input.memoryTopics;
     return { ...context, context: JSON.stringify(input) };
   }
   return context;

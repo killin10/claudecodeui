@@ -68,6 +68,35 @@ export const DIGEST_PROVIDERS: readonly RozExecution['provider'][] = ['pi'];
 /** Maximum number of Unicode code points in a trimmed Roz name. */
 export const ROZ_NAME_LIMIT = 40;
 
+/** Shared by Roz's file index and settings editor. Only top-level, single-line YAML values are indexed. */
+export function summarizeMemoryTopic(content: string): string {
+  const lines = content.split(/\r?\n/);
+  const end = lines[0].trimEnd() === '---'
+    ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---')
+    : -1;
+  let title = '';
+  let description = '';
+  for (let i = 1; i < end; i++) {
+    const match = /^(title|description)\s*:\s+(.*)$/.exec(lines[i]);
+    if (!match) continue;
+    let value = match[2].trim();
+    if (value.startsWith('"') || value.startsWith("'")) {
+      const quoted = /^(["'])(.*)\1(?:\s+#.*)?$/.exec(value);
+      if (!quoted) continue;
+      value = quoted[2].trim();
+    } else {
+      if (/^[#|>]/.test(value)) continue;
+      value = value.replace(/\s+#.*$/, '').trim();
+    }
+    if (match[1] === 'title') title = value;
+    else description = value;
+  }
+  const summary = [title, description].filter(Boolean).join(' · ')
+    || lines.slice(end + 1).find(line => line.trim())?.trim().replace(/^#{1,6}\s+/, '')
+    || '';
+  return Array.from(summary).slice(0, 120).join('');
+}
+
 /** Local Roz state returned to the authenticated workspace. */
 export type RozSettings = RozExecution & {
   /** Empty or absent uses the localized Roz title. */

@@ -165,7 +165,7 @@ test('OpenCode task host keys background report instructions by appSessionId whe
       status: 200,
       payload: {
         result: {
-          tools: ['notify_user', 'ask_user', 'deliver_result'].map((name) => ({ name })),
+          tools: ['notify_user', 'ask_user', 'deliver_result', 'read_memory'].map((name) => ({ name })),
         },
       },
     }),

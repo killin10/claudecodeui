@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { RozSettings } from '@shared/roz';
+import { summarizeMemoryTopic, type RozSettings } from '@shared/roz';
 import { api, readApiJson } from '@/shared/api';
 import { Button, Input } from '@/shared/ui';
 
@@ -74,7 +74,7 @@ export function MemoryTopics({ topics, update }: {
       await readApiJson(response);
       const next = topics.filter(item => item.topic !== topic);
       if (action === 'save') {
-        const summary = draft.content.split(/\r?\n/).find(line => line.trim())?.trim().slice(0, 120) ?? '';
+        const summary = summarizeMemoryTopic(draft.content);
         next.push({ topic, filename: topic + '.md', summary });
       }
       update(next.sort((a, b) => a.topic.localeCompare(b.topic)));
