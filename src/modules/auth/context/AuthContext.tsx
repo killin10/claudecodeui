@@ -1,13 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 
 import { IS_PLATFORM } from '@/shared/utils';
-import { api, readApiErrorMessage } from '@/shared/api';
+import { api, readApiErrorMessage, readApiJson } from '@/shared/api';
 import {
   AUTH_SESSION_EXPIRED_EVENT,
   AUTH_TOKEN_REFRESHED_EVENT,
   getAuthTokenRefreshDelay,
+  getStoredAuthToken,
   isValidRefreshedToken,
   setActiveAuthUserKey,
   storeAuthToken,
@@ -24,7 +25,6 @@ type AuthUser = {
 const AUTH_TOKEN_STORAGE_KEY = 'auth-token';
 
 const AUTH_ERROR_MESSAGES = {
-  authStatusCheckFailed: 'errors.authStatusCheckFailed',
   loginFailed: 'errors.loginFailed',
   registrationFailed: 'errors.registrationFailed',
   networkError: 'errors.networkError',
@@ -54,6 +54,8 @@ type AuthContextValue = {
   user: AuthUser | null;
   token: string | null;
   isLoading: boolean;
+  authCheckFailed: boolean;
+  retryAuthCheck: () => void;
   needsSetup: boolean;
   hasCompletedOnboarding: boolean;
   error: string | null;
@@ -73,6 +75,32 @@ async function parseJsonSafely<T>(response: Response): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+const AUTH_RETRY_DELAYS_MS = [500, 1500];
+
+// Status is public: even a proxy rejection there says nothing about the JWT.
+// Only the authenticated user endpoint can reject the stored credential.
+async function readStartupSession(signal: AbortSignal) {
+  const status = await readApiJson<AuthStatusPayload>(await api.auth.status(signal));
+  signal.throwIfAborted();
+  if (typeof status?.needsSetup !== 'boolean') {
+    throw new Error('Invalid auth status');
+  }
+  if (status.needsSetup || !getStoredAuthToken()) {
+    return { needsSetup: status.needsSetup, user: null };
+  }
+
+  const response = await api.auth.user(signal);
+  signal.throwIfAborted();
+  if (response.status === 401) {
+    return null;
+  }
+  const payload = await readApiJson<AuthUserPayload>(response);
+  if (typeof payload?.user?.username !== 'string' || !payload.user.username) {
+    throw new Error('Invalid auth user');
+  }
+  return { needsSetup: false, user: payload.user };
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -105,12 +133,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const { t } = useTranslation('auth');
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(() => readStoredToken());
-  const [isLoading, setIsLoading] = useState(true);
+  // Only a startup check or a retry may replace the workspace with the loading screen.
+  const [authCheck, setAuthCheck] = useState<'checking' | 'failed' | 'ready'>('checking');
+  const isLoading = authCheck === 'checking';
+  const authCheckFailed = authCheck === 'failed';
   const [needsSetup, setNeedsSetup] = useState(false);
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const clearSession = useCallback(() => {
+    setAuthCheck('ready');
     setUser(null);
     setToken(null);
     clearStoredToken();
@@ -133,16 +165,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
     void hydrateChatDrafts();
   }, [userKey]);
 
-  const checkOnboardingStatus = useCallback(async () => {
+  const checkOnboardingStatus = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await api.user.onboardingStatus();
+      const response = await api.user.onboardingStatus(signal);
       if (!response.ok) {
         return;
       }
 
       const payload = await parseJsonSafely<OnboardingStatusPayload>(response);
+      if (signal?.aborted) return;
       setHasCompletedOnboarding(Boolean(payload?.hasCompletedOnboarding));
     } catch (caughtError) {
+      if (signal?.aborted) return;
       console.error('Error checking onboarding status:', caughtError);
       // Fail open to avoid blocking access on transient onboarding status errors.
       setHasCompletedOnboarding(true);
@@ -196,76 +230,68 @@ export function AuthProvider({ children }: AuthProviderProps) {
     };
   }, [clearSession, t]);
 
-  // The startup check below needs `t` only for its failure message.
-  // react-i18next gives `t` a new identity on every language change, so
-  // depending on it would re-run that check - and swap the whole app for the
-  // loading screen - whenever the language changes, including when sign-in
-  // adopts the language saved on another device.
-  const tRef = useRef(t);
-  useEffect(() => {
-    tRef.current = t;
-  }, [t]);
-
-  const checkAuthStatus = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-
-      const statusResponse = await api.auth.status();
-      const statusPayload = await parseJsonSafely<AuthStatusPayload>(statusResponse);
-
-      if (statusPayload?.needsSetup) {
-        setNeedsSetup(true);
-        return;
-      }
-
-      setNeedsSetup(false);
-
-      // Read the stored token instead of depending on `token` state: this
-      // bootstrap flips `isLoading`, which swaps the whole app for the loading
-      // screen, so it must run once on mount and not again on every
-      // X-Refreshed-Token rotation (each one remounted the workspace, #1269).
-      if (!readStoredToken()) {
-        return;
-      }
-
-      const userResponse = await api.auth.user();
-      if (!userResponse.ok) {
-        clearSession();
-        return;
-      }
-
-      const userPayload = await parseJsonSafely<AuthUserPayload>(userResponse);
-      if (!userPayload?.user) {
-        clearSession();
-        return;
-      }
-
-      setActiveAuthUserKey(getAuthUserKey(userPayload.user));
-      setUser(userPayload.user);
-      await checkOnboardingStatus();
-    } catch (caughtError) {
-      console.error('[Auth] Auth status check failed:', caughtError);
-      setError(tRef.current(AUTH_ERROR_MESSAGES.authStatusCheckFailed));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [checkOnboardingStatus, clearSession]);
+  const retryAuthCheck = useCallback(() => {
+    // Coalesce online, visibility and button events, including in the same tick.
+    setAuthCheck((state) => state === 'failed' ? 'checking' : state);
+  }, []);
 
   useEffect(() => {
-    if (IS_PLATFORM) {
-      const platformUser = { username: 'platform-user' };
-      setActiveAuthUserKey(getAuthUserKey(platformUser));
-      setUser(platformUser);
-      setNeedsSetup(false);
-      void checkOnboardingStatus().finally(() => {
-        setIsLoading(false);
-      });
-      return;
+    if (!authCheckFailed) return;
+    const retryWhenVisible = () => {
+      if (document.visibilityState === 'visible') retryAuthCheck();
+    };
+    window.addEventListener('online', retryAuthCheck);
+    document.addEventListener('visibilitychange', retryWhenVisible);
+    return () => {
+      window.removeEventListener('online', retryAuthCheck);
+      document.removeEventListener('visibilitychange', retryWhenVisible);
+    };
+  }, [authCheckFailed, retryAuthCheck]);
+
+  // Read storage on each attempt. Depending on token or translation state here
+  // would restart bootstrap on silent rotations or language changes (#1269).
+  useEffect(() => {
+    if (!isLoading) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let retryTimer: number | undefined;
+
+    async function checkAuthStatus(attempt: number) {
+      try {
+        const session = IS_PLATFORM
+          ? { needsSetup: false, user: { username: 'platform-user' } }
+          : await readStartupSession(signal);
+        if (signal.aborted) return;
+        if (!session) {
+          // A 401 with X-Auth-Error was already handled by authenticatedFetch.
+          if (readStoredToken()) clearSession();
+          setAuthCheck('ready');
+          return;
+        }
+        setNeedsSetup(session.needsSetup);
+        if (session.user) {
+          setActiveAuthUserKey(getAuthUserKey(session.user));
+          setUser(session.user);
+          await checkOnboardingStatus(signal);
+        }
+        if (!signal.aborted) setAuthCheck('ready');
+      } catch {
+        if (signal.aborted) return;
+        const delay = AUTH_RETRY_DELAYS_MS[attempt];
+        if (getStoredAuthToken() && delay !== undefined) {
+          retryTimer = window.setTimeout(() => void checkAuthStatus(attempt + 1), delay);
+          return;
+        }
+        setAuthCheck('failed');
+      }
     }
 
-    void checkAuthStatus();
-  }, [checkAuthStatus, checkOnboardingStatus]);
+    void checkAuthStatus(0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(retryTimer);
+    };
+  }, [isLoading, checkOnboardingStatus, clearSession]);
 
   useEffect(() => {
     if (IS_PLATFORM || !token || !user) {
@@ -376,6 +402,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
       user,
       token,
       isLoading,
+      authCheckFailed,
+      retryAuthCheck,
       needsSetup,
       hasCompletedOnboarding,
       error,
@@ -388,6 +416,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
       error,
       hasCompletedOnboarding,
       isLoading,
+      authCheckFailed,
+      retryAuthCheck,
       login,
       logout,
       needsSetup,

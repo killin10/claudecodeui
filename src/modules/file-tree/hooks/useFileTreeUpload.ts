@@ -125,7 +125,7 @@ const uploadFormDataWithProgress = (
       if (refreshedToken) {
         storeAuthToken(refreshedToken);
       }
-      if (xhr.getResponseHeader('X-Auth-Error')) {
+      if (xhr.status === 401 && xhr.getResponseHeader('X-Auth-Error')) {
         expireAuthSession();
       }
 

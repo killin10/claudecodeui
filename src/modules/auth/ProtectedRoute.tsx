@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { IS_PLATFORM } from '@/shared/utils';
+import { Button } from '@/shared/ui/Button';
+import AuthScreenLayout from '@/modules/auth/AuthScreenLayout';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 import { Onboarding } from '@/modules/onboarding';
 import AuthLoadingScreen from '@/modules/auth/AuthLoadingScreen';
@@ -13,7 +16,16 @@ type ProtectedRouteProps = {
 
 /** Used by App to gate the routed application behind setup, login and onboarding. */
 export default function ProtectedRoute({ children }: ProtectedRouteProps) {
-  const { user, isLoading, needsSetup, hasCompletedOnboarding, refreshOnboardingStatus } = useAuth();
+  const { t } = useTranslation('auth');
+  const {
+    user,
+    isLoading,
+    authCheckFailed,
+    retryAuthCheck,
+    needsSetup,
+    hasCompletedOnboarding,
+    refreshOnboardingStatus,
+  } = useAuth();
 
   if (isLoading) {
     return <AuthLoadingScreen />;
@@ -25,6 +37,20 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
     }
 
     return <>{children}</>;
+  }
+
+  if (authCheckFailed) {
+    return (
+      <AuthScreenLayout
+        title={t('reconnect.title')}
+        description={t('reconnect.description')}
+        footerText={t('reconnect.footerText')}
+      >
+        <Button type="button" size="lg" className="w-full rounded-xl" onClick={retryAuthCheck}>
+          {t('common:buttons.retry')}
+        </Button>
+      </AuthScreenLayout>
+    );
   }
 
   if (needsSetup) {

@@ -44,6 +44,8 @@ export const authenticatedFetch = (
       ...options.headers,
     },
   }).then((response) => {
+    // A response that raced cancellation no longer owns the session.
+    if (options.signal?.aborted) return response;
     const refreshedToken = response.headers.get('X-Refreshed-Token');
     if (refreshedToken) {
       storeAuthToken(refreshedToken);
@@ -219,7 +221,7 @@ const pluginAssetPath = (pluginName: string, assetFile: string) =>
 export const api = {
   // Auth endpoints (no token required)
   auth: {
-    status: () => fetch('/api/auth/status'),
+    status: (signal?: AbortSignal) => fetch('/api/auth/status', { cache: 'no-store', signal }),
     login: (username: string, password: string) => fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -233,7 +235,7 @@ export const api = {
     changePassword: (currentPassword: string, newPassword: string) =>
       post('/api/auth/password', { currentPassword, newPassword }),
     refresh: () => post('/api/auth/refresh'),
-    user: () => get('/api/auth/user'),
+    user: (signal?: AbortSignal) => get('/api/auth/user', { signal }),
   },
 
   // Protected endpoints
@@ -600,7 +602,7 @@ export const api = {
     gitConfig: () => get('/api/user/git-config'),
     updateGitConfig: (gitName: string, gitEmail: string) =>
       post('/api/user/git-config', { gitName, gitEmail }),
-    onboardingStatus: () => get('/api/user/onboarding-status'),
+    onboardingStatus: (signal?: AbortSignal) => get('/api/user/onboarding-status', { signal }),
     completeOnboarding: () => post('/api/user/complete-onboarding'),
 
     // Preferences and chat drafts live server-side so they follow the user

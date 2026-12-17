@@ -11,7 +11,7 @@ type AuthScreenLayoutProps = {
   logo?: ReactNode;
 };
 
-/** Wraps the auth module's LoginForm and SetupForm so both full-screen auth pages share one card layout. */
+/** Shared card for the auth module's login, setup and connection recovery screens. */
 export default function AuthScreenLayout({
   title,
   description,
