@@ -493,6 +493,19 @@ describe('roz UI', () => {
     ));
   });
 
+  it('uses a 00–23 clock for task updates and falls back to local time for unknown zones', () => {
+    const task = {
+      id: 'clock', revision: 1, title: 'Clock', criteria: '', requirement: '',
+      updated: new Date(2026, 0, 1, 0, 5).getTime(), status: 'running' as const,
+      nextCheck: new Date(2026, 0, 1, 14, 35).getTime(), trackingZone: 'Invalid/Zone',
+      model: '', provider: 'pi' as const, effort: '', permissionMode: 'default',
+      approval: 0, cwd: '', summary: '', question: '', questionId: '',
+    };
+    const view = render(<MemoryRouter><TaskDetailView detail={{ task, artifacts: [], runs: [], messages: [] }} refresh={async () => {}} /></MemoryRouter>);
+    expect(view.getByText(/00:05:00/, { selector: 'time' })).toBeTruthy();
+    expect(view.getByText(/14:35:00 · Invalid\/Zone/, { selector: 'time' })).toBeTruthy();
+  });
+
   it('task management saves a Pi override to that task without changing Roz defaults', async () => {
     const task = {
       id: 'task-pi', revision: 3, title: 'Choose executor', criteria: '', requirement: '', updated: 1,
@@ -662,9 +675,10 @@ describe('roz UI', () => {
 
   it('folds only superseded progress by task and id, retaining accessible times and quote boundaries', async () => {
     const today = new Date();
-    today.setHours(8, 5, 0, 0);
+    today.setHours(0, 5, 0, 0);
     const earlier = new Date(today);
     earlier.setDate(today.getDate() - 1);
+    earlier.setHours(14, 35);
     const events: RozTaskEvent[] = [];
     for (const [index, kind] of (['progress', 'delivery', 'question', 'issue', 'system'] as const).entries()) {
       const base = { task: String(index), title: 'Report', run: 'r', artifacts: [] };
@@ -697,9 +711,11 @@ describe('roz UI', () => {
     }
     expect(view.getByText('Details system')).toBeTruthy();
     const oldTime = view.container.querySelector<HTMLTimeElement>(`time[datetime="${earlier.toISOString()}"]`)!;
-    expect(oldTime.textContent).toMatch(/.+08:05/);
-    expect(oldTime.title).toBe(earlier.toLocaleString('en'));
-    expect(view.container.querySelector(`time[datetime="${today.toISOString()}"]`)?.textContent).toBe('08:05');
+    expect(oldTime.textContent).toMatch(/.+14:35/);
+    expect(oldTime.title).toMatch(/14:35:00$/);
+    const todayTime = view.container.querySelector<HTMLTimeElement>(`time[datetime="${today.toISOString()}"]`)!;
+    expect(todayTime.textContent).toBe('00:05');
+    expect(todayTime.title).toMatch(/00:05:00$/);
     fireEvent.click(view.getByText('Start progress'));
     expect(view.getByText('Details progress').closest('[data-quote-body]')?.getAttribute('data-quote-prefix'))
       .toBe('[Report](/roz#roz-event-1) ');
@@ -1489,9 +1505,9 @@ describe('roz UI', () => {
     rozApi.settings.mockImplementation(async () => Response.json(settings));
     rozApi.saveSettings.mockImplementation(async patch => Response.json(settings={...settings,...patch}));
     rozApi.consolidationStatus.mockImplementation(async () => Response.json(updated
-      ? {lastRunAt:Date.now(),lastOutcome:'updated',lastDiff:'memory/build.md\n+new fact',lastSummary:'added',canUndo:true}
+      ? {lastRunAt:new Date(2026, 0, 1, 0, 5).getTime(),lastOutcome:'updated',lastDiff:'memory/build.md\n+new fact',lastSummary:'added',canUndo:true}
       : {running:false}));
-    rozApi.contextHistory.mockImplementation(async () => Response.json([{id:'id',timestamp:1,file:'profile.md',summary:'snapshot'}]));
+    rozApi.contextHistory.mockImplementation(async () => Response.json([{id:'id',timestamp:new Date(2026, 0, 1, 14, 35).getTime(),file:'profile.md',summary:'snapshot'}]));
     rozApi.consolidate.mockImplementation(async () => {
       updated=true; settings={...settings,profile:'changed',memory:'after',memoryTopics:topics};
       return Response.json({accepted:true});
@@ -1518,6 +1534,8 @@ describe('roz UI', () => {
     await click('consolidationRun');
     await view.findByDisplayValue('changed');
     expect(view.getByDisplayValue('after')).toBeTruthy();
+    expect(view.getByText(/00:05:00 · consolidation_updated/)).toBeTruthy();
+    expect(view.getByText(/14:35:00 · snapshot/)).toBeTruthy();
     fireEvent.click(view.getByText('consolidationDiff'));
     expect(view.getByText(/memory\/build\.md\s+\+new fact/)).toBeTruthy();
     expect(view.getByText(topics[0].summary)).toBeTruthy();

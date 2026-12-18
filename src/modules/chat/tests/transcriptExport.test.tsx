@@ -44,6 +44,11 @@ const input = {
   createDiff,
 };
 
+it.each(['html', 'markdown'] as const)('%s metadata uses a 00–23 clock', async (format) => {
+  const content = await buildTranscriptExport(format, input, new Date(2026, 0, 1, 14, 35));
+  expect(content).toMatch(/messages · exported [^<\n]*14:35:00[<_]/);
+});
+
 describe('markdown export', () => {
   it('renders a tool call with its file, counts and diff', async () => {
     const markdown = await buildTranscriptExport('markdown', input, exportedAt);

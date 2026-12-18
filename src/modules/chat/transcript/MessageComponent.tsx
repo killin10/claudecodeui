@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
 
-import { isGroupedChatMessage } from '@/shared/utils';
+import { formatTime24, isGroupedChatMessage } from '@/shared/utils';
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider, DiffLine, Project, QuoteReference } from '@/shared/types';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
 import { ToolRenderer, ToolErrorDisplay, SubagentPanel, WorkflowPanel, shouldHideToolResult } from '@/modules/chat/tools';
@@ -126,7 +126,10 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
     !isCommandOrFileEditToolResponse &&
     !message.isThinking;
 
-  const formattedTime = useMemo(() => message.timestamp === '' ? '' : new Date(message.timestamp).toLocaleTimeString(), [message.timestamp]);
+  const formattedTime = useMemo(
+    () => message.timestamp === '' ? '' : formatTime24(new Date(message.timestamp), undefined, { timeStyle: 'medium' }),
+    [message.timestamp],
+  );
   // Grouping deduplicates author headers, not the time of each reply.
   const showTime = (message.type === 'assistant' || message.type === 'error') &&
     !message.isThinking && !message.isToolUse && formattedTime !== '';

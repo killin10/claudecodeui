@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next';
 
 import { useSubscriptionUsage } from '@/modules/chat/hooks/useSubscriptionUsage';
 import { PROVIDER_DISPLAY_NAMES, SUBSCRIPTION_PROVIDERS } from '@/shared/constants';
+import { formatDateTime24 } from '@/shared/utils';
 import { Badge, Button, LLMProviderLogo } from '@/shared/ui';
 import type { SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types';
 
@@ -102,7 +103,7 @@ function SubscriptionCard({ usage, now }: { usage: SubscriptionUsage; now: numbe
         {observedAt && !Number.isNaN(observedAt.getTime()) && (
           <span className="shrink-0 text-[11px] text-muted-foreground">
             {t('chat:subscriptionUsage.updatedAt', {
-              time: observedAt.toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+              time: formatDateTime24(observedAt, undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
             })}
           </span>
         )}

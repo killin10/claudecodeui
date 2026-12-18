@@ -43,8 +43,18 @@ function renderExport(messages: ChatMessage[]) {
   return render(<TranscriptExportDocument messages={messages} createDiff={() => []} provider="opencode" />);
 }
 
+const clock = (timestamp: number) => new Date(timestamp).toLocaleTimeString(undefined, { hourCycle: 'h23' });
+
+test('reply timestamps use a 00–23 clock even at midnight', () => {
+  const midnight = new Date(2026, 0, 1, 0, 5).getTime();
+  const afternoon = new Date(2026, 0, 1, 14, 35).getTime();
+  const view = renderPane([{ ...reply, timestamp: midnight }, { ...reply, timestamp: afternoon }]);
+  expect(view.getByText('00:05:00')).toBeTruthy();
+  expect(view.getByText('14:35:00')).toBeTruthy();
+});
+
 function expectReplyTime(ui: ReturnType<typeof render>, timestamp: number) {
-  const time = ui.getByText(new Date(timestamp).toLocaleTimeString());
+  const time = ui.getByText(clock(timestamp));
   expect(time.parentElement?.textContent).toContain('gpt-6.3-astra');
   expect(time.closest('.chat-message')?.getAttribute('data-message-timestamp')).toBe(String(timestamp));
 }
@@ -55,7 +65,7 @@ test.each([
 ])('$view keeps each reply time after reasoning and grouped tools', ({ show }) => {
   const ui = show([thinking, ...group, reply, { ...reply, content: 'Details.', timestamp: 80000 }]);
   expect(ui.getAllByText('OpenCode')).toHaveLength(1);
-  expect(ui.queryByText(new Date(2).toLocaleTimeString())).toBeNull();
+  expect(ui.queryByText(clock(2))).toBeNull();
   expectReplyTime(ui, 60000);
   expectReplyTime(ui, 80000);
 });
@@ -106,7 +116,7 @@ test('a reply directly after visible reasoning keeps its own time', () => {
 
 test('thinking alone has no orphan footer', () => {
   const ui = renderPane([thinking], undefined, true);
-  expect(ui.queryByText(new Date(2).toLocaleTimeString())).toBeNull();
+  expect(ui.queryByText(clock(2))).toBeNull();
 });
 
 test.each([false, true])('a leading tool group owns only the author, not the reply time (showThinking=%s)', (showThinking) => {
@@ -120,7 +130,7 @@ test.each([false, true])('a leading tool group owns only the author, not the rep
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   expect(ui.getAllByText('OpenCode')).toHaveLength(1);
   expect(ui.getByText('Reviewed.')).toBeTruthy();
-  expect(ui.queryByText(new Date(30000).toLocaleTimeString())).toBeNull();
+  expect(ui.queryByText(clock(30000))).toBeNull();
   expectReplyTime(ui, 60000);
 });
 
@@ -130,7 +140,7 @@ test.each([
 ])('$view shows time on the reply but not on a leading single tool', ({ show }) => {
   const ui = show([tool(30000), reply]);
   expect(ui.getAllByText('OpenCode')).toHaveLength(1);
-  expect(ui.queryByText(new Date(30000).toLocaleTimeString())).toBeNull();
+  expect(ui.queryByText(clock(30000))).toBeNull();
   expectReplyTime(ui, 60000);
 });
 
@@ -138,8 +148,8 @@ test('consecutive errors show their own times', () => {
   const error: ChatMessage = { type: 'error', content: 'Failed', timestamp: 60000 };
   const ui = renderPane([error, { ...error, timestamp: 80000 }]);
   const rows = ui.container.querySelectorAll('.chat-message.error');
-  expect(rows[0].textContent).toContain(new Date(60000).toLocaleTimeString());
-  expect(rows[1].textContent).toContain(new Date(80000).toLocaleTimeString());
+  expect(rows[0].textContent).toContain(clock(60000));
+  expect(rows[1].textContent).toContain(clock(80000));
 });
 
 test('an empty timestamp leaves the model label without a time', () => {
@@ -185,6 +195,6 @@ test('export expands tool details without moving or duplicating the group header
   expect(ui.container.querySelectorAll('.chat-message.tool .chat-message')).toHaveLength(2);
   expect(ui.getByRole('button', { name: /x2/ }).previousElementSibling?.textContent).toBe('Pi');
   expect(ui.getAllByText('Pi')).toHaveLength(1);
-  expect(ui.queryByText(new Date(30000).toLocaleTimeString())).toBeNull();
+  expect(ui.queryByText(clock(30000))).toBeNull();
   expectReplyTime(ui, 60000);
 });

@@ -7,6 +7,7 @@ import { useRozTasks } from '@/modules/roz/hooks/useRozTasks';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { TaskDetailView } from '@/modules/roz/TaskDetailView';
 import { ROZ_TASK_STATES } from '@/shared/constants';
+import { formatDateTime24 } from '@/shared/utils';
 import { TaskStatus } from '@/modules/roz/TaskStatus';
 import {
   ROZ_CONVERSATION_PATH,
@@ -43,7 +44,7 @@ function TaskLink({ task }: { task: RozTask }) {
           </div>
           <time
             dateTime={date.toISOString()}
-            title={date.toLocaleString(i18n.language)}
+            title={formatDateTime24(date, i18n.language)}
             className="mt-1 block text-xs text-muted-foreground"
           >
             {minutes < 60

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Clock } from 'lucide-react';
 
-import { cn } from '@/shared/utils';
+import { cn, formatTime24 } from '@/shared/utils';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
 import {
   ComposerMenuHeading,
@@ -90,10 +90,7 @@ export function ScheduleMessagePopover({ disabled, onSchedule }: ScheduleMessage
             <ComposerMenuItem
               key={minutes}
               label={t(`schedule.in.${minutes}`)}
-              description={new Date(Date.now() + minutes * 60_000).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
+              description={formatTime24(new Date(Date.now() + minutes * 60_000))}
               isSelected={false}
               onSelect={() => commit(new Date(Date.now() + minutes * 60_000))}
             />

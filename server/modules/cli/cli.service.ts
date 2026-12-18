@@ -105,7 +105,7 @@ function showStatus(dependencies: CliServiceDependencies): void {
   if (databaseExists) {
     const databaseStats = fileSystem.getFileStats(databasePath);
     output.log(`       Size: ${terminalTextStyles.dim(`${(databaseStats.size / 1024).toFixed(2)} KB`)}`);
-    output.log(`       Modified: ${terminalTextStyles.dim(databaseStats.modifiedAt.toLocaleString())}`);
+    output.log(`       Modified: ${terminalTextStyles.dim(databaseStats.modifiedAt.toLocaleString(undefined, { hourCycle: 'h23' }))}`);
   }
 
   output.log(`\n${terminalTextStyles.info('[INFO]')} Configuration:`);

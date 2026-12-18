@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { DEFAULT_ROZ_CONSOLIDATION } from '@shared/roz';
 import type { RozConsolidationStatus, RozContextSnapshot, RozSettings } from '@shared/roz';
 import { api, readApiJson } from '@/shared/api';
+import { formatDateTime24 } from '@/shared/utils';
 import { Button, SettingsCard, SettingsRow, SettingsToggle } from '@/shared/ui';
 
 /** IdentitySettings shares its draft for schedule edits; actions operate on saved files only. */
@@ -96,7 +97,7 @@ export function ConsolidationSettings({ draft, edit, blocked, reload }: {
         </div>
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {status?.lastOutcome && <div aria-live="polite" className="space-y-1">
-          <p className="text-xs text-muted-foreground">{status.lastRunAt && new Date(status.lastRunAt).toLocaleString()} · {t('consolidation_' + status.lastOutcome)}</p>
+          <p className="text-xs text-muted-foreground">{status.lastRunAt && formatDateTime24(new Date(status.lastRunAt))} · {t('consolidation_' + status.lastOutcome)}</p>
           {status.lastSummary && <p>{status.lastSummary}</p>}
           {status.lastError && <p className="text-destructive">{status.lastError}</p>}
           {status.lastDiff && <details>
@@ -110,7 +111,7 @@ export function ConsolidationSettings({ draft, edit, blocked, reload }: {
             {history.map(item => <li key={item.id} className="flex items-center justify-between gap-3 py-2">
               <div className="min-w-0">
                 <code dir="ltr" className="text-xs">{item.file}</code>
-                <p className="text-xs text-muted-foreground">{new Date(item.timestamp).toLocaleString()} · {item.summary}</p>
+                <p className="text-xs text-muted-foreground">{formatDateTime24(new Date(item.timestamp))} · {item.summary}</p>
               </div>
               <Button type="button" variant="outline" size="sm" disabled={disabled}
                 onClick={() => void act(() => api.roz.restoreContext(item.id))}>{t('consolidationRestore')}</Button>

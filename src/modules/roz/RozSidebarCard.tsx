@@ -6,11 +6,12 @@ import { RozMessageDot } from '@/modules/roz/RozMessageDot';
 import { RozAvatar, RozRobotIcon } from '@/modules/roz/RozAvatar';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import type { RozOverview } from '@/shared/types';
+import { formatTime24 } from '@/shared/utils';
 import { ROZ_CONVERSATION_PATH } from '@/modules/roz/utils/rozNavigation';
 
 function formatTriggerClock(timestamp: number, language: string): string {
   try {
-    return new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit', hour12: false }).format(timestamp);
+    return formatTime24(new Date(timestamp), language);
   } catch {
     return new Date(timestamp).toTimeString().slice(0, 5);
   }

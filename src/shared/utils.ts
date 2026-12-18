@@ -463,6 +463,12 @@ export const getQuickSettingsTabPanelId = (tab: QuickSettingsTab): string => `qu
 
 // ---------------------------
 
+//----------------- LOCALIZED CLOCKS ------------
+
+export { formatDateTime24, formatTime24 } from '@/shared/utils/index';
+
+// ---------------------------
+
 //----------------- SESSION ACTIVITY ------------
 
 /** SQLite CURRENT_TIMESTAMP has no zone suffix but represents UTC, just like ISO Z activity times. */

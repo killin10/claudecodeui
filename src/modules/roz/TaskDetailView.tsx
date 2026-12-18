@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 
 import { api, readApiJson } from '@/shared/api';
-import { copyTextToClipboard, createClientToken } from '@/shared/utils';
+import { copyTextToClipboard, createClientToken, formatDateTime24 } from '@/shared/utils';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { TaskStatus } from '@/modules/roz/TaskStatus';
@@ -86,15 +86,6 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
     await refresh();
   }
 
-  const formatNextCheck = (timestamp: number, timeZone?: string) => {
-    try {
-      return timeZone
-        ? new Date(timestamp).toLocaleString(i18n.language, { timeZone })
-        : new Date(timestamp).toLocaleString(i18n.language);
-    } catch {
-      return new Date(timestamp).toLocaleString(i18n.language);
-    }
-  };
   const { hash } = useLocation();
   const question = taskDisplayStatus(task) === 'waiting' && task.question;
   const activity = [...detail.messages, ...(detail.questions ?? [])].sort((a, b) => b.id - a.id);
@@ -195,7 +186,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <TaskStatus status={taskDisplayStatus(task)} />
           <time className="text-xs text-muted-foreground">
-            {new Date(task.updated).toLocaleString(i18n.language)}
+            {formatDateTime24(new Date(task.updated), i18n.language)}
           </time>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -210,7 +201,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
             <Clock aria-hidden="true" size={14} />
             <span>{t('nextCheck')}</span>
             <time>
-              {formatNextCheck(task.nextCheck!, task.trackingZone)}
+              {formatDateTime24(new Date(task.nextCheck!), i18n.language, { timeZone: task.trackingZone })}
               {task.trackingZone ? ` · ${task.trackingZone}` : ''}
             </time>
             <code>{task.trackingCron}</code>
@@ -305,7 +296,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
                 <li key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
                   <strong className="font-mono">#{runs.length - index}</strong>
                   <span>{t(RUN_KEYS[run.state])}</span>
-                  {time && <time dateTime={time}>{new Date(time).toLocaleString(i18n.language)}</time>}
+                  {time && <time dateTime={time}>{formatDateTime24(new Date(time), i18n.language)}</time>}
                   <TaskExecutionLabel provider={run.provider} model={run.model} />
                   {run.session && <Link className="ms-auto text-primary hover:underline" to={rozSessionLink(run.session)}>{t('openSession')}</Link>}
                   {run.error && <span className="basis-full break-words text-muted-foreground">{run.error === 'end_requested' ? t('stopping') : run.error}</span>}

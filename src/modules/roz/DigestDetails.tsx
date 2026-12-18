@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import type { RozDigestEvent, RozDigestItem } from '@shared/roz';
 import { DigestDisclosure } from '@/modules/roz/DigestDisclosure';
 import { Badge, Button, buttonVariants, Pill, PillBar } from '@/shared/ui';
-import { cn } from '@/shared/utils';
+import { cn, formatDateTime24 } from '@/shared/utils';
 
 const LABELS: Record<string, string> = {
   all: 'digestAll', pending: 'indexPending', failed: 'indexFailed', ready: 'indexReady',
@@ -40,7 +40,7 @@ function RecentRuns({ events }: { events: RozDigestEvent[] }) {
             <span className="ms-auto text-xs tabular-nums text-muted-foreground">{event.provider} · {event.cursor} / {event.total}</span>
           </div>
           <p className="text-xs leading-5 text-muted-foreground">
-            {new Date(event.at).toLocaleString()} · {event.durationMs} ms · {event.model ?? event.mode ?? '—'}
+            {formatDateTime24(new Date(event.at))} · {event.durationMs} ms · {event.model ?? event.mode ?? '—'}
             {event.reason && <> · <span className={event.outcome === 'failed' ? 'text-destructive' : undefined}>{event.reason}</span></>}
           </p>
         </li>
@@ -78,8 +78,8 @@ function DigestRow({ item, busy, canRun, act }: { item: RozDigestItem } & RowAct
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-muted-foreground">
               <span>{t('model')} {item.modelUsed ?? '—'}</span>
               <span>{t('digestMessages')} {item.sourceMsgCount}</span>
-              <span>{t('latestUpdate')} {item.updatedAt ? new Date(item.updatedAt).toLocaleString() : '—'}</span>
-              {item.nextRetryAt && <span>{t('digestRetryAt')} {new Date(item.nextRetryAt).toLocaleString()}</span>}
+              <span>{t('latestUpdate')} {item.updatedAt ? formatDateTime24(new Date(item.updatedAt)) : '—'}</span>
+              {item.nextRetryAt && <span>{t('digestRetryAt')} {formatDateTime24(new Date(item.nextRetryAt))}</span>}
             </div>
             {item.lastError && <p className="text-destructive">{item.lastError}</p>}
             <div className="flex flex-wrap items-center gap-2 [&>*]:h-auto [&>*]:min-h-9 [&>*]:whitespace-normal">

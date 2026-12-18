@@ -13,7 +13,7 @@ import { createCliApplication } from '../index.js';
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 const applicationRoot = path.resolve(testDirectory, '..', '..', '..', '..');
 
-function createHarness() {
+function createHarness(modifiedAt?: Date) {
   const logMessages: string[] = [];
   const errorMessages: string[] = [];
   const environment: CliEnvironment = {};
@@ -35,8 +35,8 @@ function createHarness() {
     },
     environment,
     fileSystem: {
-      pathExists: () => false,
-      getFileStats: () => ({ size: 0, modifiedAt: new Date(0) }),
+      pathExists: () => Boolean(modifiedAt),
+      getFileStats: () => ({ size: 0, modifiedAt: modifiedAt ?? new Date(0) }),
     },
     output,
     sandboxService: {
@@ -67,6 +67,12 @@ function createHarness() {
     getSessionCall: () => sessionCall,
   };
 }
+
+test('status shows database modification time on a 00–23 clock', async () => {
+  const harness = createHarness(new Date(2026, 0, 1, 0, 5));
+  assert.equal(await harness.service.run(['status']), 0);
+  assert.match(harness.logMessages.join('\n'), /Modified: .*00:05:00/);
+});
 
 test('applies CLI options to the injected environment before starting the server', async () => {
   const harness = createHarness();

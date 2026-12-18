@@ -16,7 +16,7 @@ import { BuiltinModelFilter } from '@/shared/ui/BuiltinModelFilter';
 import { ALL_PROVIDERS, PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import { useProviderCapabilities, usesNativeEffortLevelsOnly } from '@/shared/hooks/useProviderCapabilities';
 import { Badge, Button, Input, LLMProviderLogo } from '@/shared/ui';
-import { isCliDefaultOption } from '@/shared/utils';
+import { formatDateTime24, isCliDefaultOption } from '@/shared/utils';
 import type {
   CustomProviderModelInput,
   LLMProvider,
@@ -576,7 +576,7 @@ export default function ModelLibraryPanel({
                     <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
                       {bedrockSource.refreshedAt
                         ? t('chat:modelLibrary.bedrockListedAt', {
-                          time: new Date(bedrockSource.refreshedAt).toLocaleString(),
+                          time: formatDateTime24(new Date(bedrockSource.refreshedAt)),
                         })
                         : t('chat:modelLibrary.bedrockNotListed')}
                     </p>

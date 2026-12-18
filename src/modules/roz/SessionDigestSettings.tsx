@@ -10,7 +10,7 @@ import { ExecutionSelect } from '@/modules/roz/ExecutionSelect';
 import { api, readApiJson } from '@/shared/api';
 import { ROZ_DIGEST_BUDGET_FIELDS, ROZ_DIGEST_CONTROL } from '@/shared/constants';
 import { Badge, Button, Input, SettingsCard, SettingsRow, SettingsSection, SettingsToggle } from '@/shared/ui';
-import { cn } from '@/shared/utils';
+import { cn, formatDateTime24 } from '@/shared/utils';
 
 type Status = {
   running: boolean;
@@ -131,7 +131,7 @@ function DigestOverview({ status }: { status?: Status }) {
         )}
         <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs leading-5 text-muted-foreground">
           {([['digestLastScan', status?.lastRunAt], ['digestNextScan', status?.nextRunAt]] as const).map(([label, date]) => (
-            <span key={label}>{t(label)} <span className="tabular-nums">{date ? new Date(date).toLocaleString() : '—'}</span></span>
+            <span key={label}>{t(label)} <span className="tabular-nums">{date ? formatDateTime24(new Date(date)) : '—'}</span></span>
           ))}
         </div>
       </div>

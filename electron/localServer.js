@@ -279,7 +279,7 @@ export class LocalServerController {
   appendStartupLog(line) {
     const text = String(line || '').trimEnd();
     if (!text) return;
-    const timestamp = new Date().toLocaleTimeString();
+    const timestamp = new Date().toLocaleTimeString(undefined, { hourCycle: 'h23' });
     this.startupLogs.push(`[${timestamp}] ${text}`);
     if (this.startupLogs.length > MAX_STARTUP_LOG_LINES) {
       this.startupLogs.splice(0, this.startupLogs.length - MAX_STARTUP_LOG_LINES);

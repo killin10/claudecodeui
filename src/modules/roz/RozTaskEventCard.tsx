@@ -14,7 +14,7 @@ import {
 } from '@/modules/roz/utils/rozNavigation';
 import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
-import { applyRozReplyPrefix, copyTextToClipboard, highlightTranscriptTarget } from '@/shared/utils';
+import { applyRozReplyPrefix, copyTextToClipboard, formatDateTime24, highlightTranscriptTarget } from '@/shared/utils';
 import type { RozOutputFile, RozTaskEvent, RozTaskEventKind } from '@shared/roz';
 
 type EventVisualStyle = {
@@ -138,12 +138,12 @@ function EventTime({ time }: { time: number }) {
   const { i18n } = useTranslation();
   const date = new Date(time);
   const today = date.toDateString() === new Date().toDateString();
-  const label = date.toLocaleString(i18n.language, {
+  const label = formatDateTime24(date, i18n.language, {
     ...(!today && { month: 'numeric', day: 'numeric' }),
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    hour: '2-digit', minute: '2-digit',
   });
   return (
-    <time dateTime={date.toISOString()} title={date.toLocaleString(i18n.language)}
+    <time dateTime={date.toISOString()} title={formatDateTime24(date, i18n.language)}
       className="relative z-10 shrink-0 whitespace-nowrap text-xs tabular-nums text-foreground/75">
       {label}
     </time>

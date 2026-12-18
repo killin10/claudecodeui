@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useNotificationWebhook } from '@/modules/settings/hooks/useNotificationWebhook';
 import { Button, Input } from '@/shared/ui';
 import type { NotificationWebhookDelivery } from '@/shared/types';
-import { copyTextToClipboard } from '@/shared/utils';
+import { copyTextToClipboard, formatDateTime24 } from '@/shared/utils';
 
 /** Rendered by NotificationsSettingsTab: the outbound webhook destination, its signing secret and a test event. */
 export default function NotificationWebhookCard() {
@@ -37,7 +37,7 @@ export default function NotificationWebhookCard() {
     const date = new Date(iso);
     return Number.isNaN(date.getTime())
       ? iso
-      : date.toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' });
+      : formatDateTime24(date, i18n.language, { dateStyle: 'short', timeStyle: 'short' });
   };
 
   const describeDelivery = (delivery: NotificationWebhookDelivery) => {
