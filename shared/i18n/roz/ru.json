@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "Развернуть сообщение о ходе работы",
+  "collapseProgress": "Свернуть сообщение о ходе работы",
   "eventProgress": "Update",
   "mainDefaults": "Исполнитель основного диалога",
   "mainDefaultsHint": "Используется для следующего хода в основном диалоге с Roz.",

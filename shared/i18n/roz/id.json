@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "Perluas pembaruan",
+  "collapseProgress": "Ciutkan pembaruan",
   "eventProgress": "Update",
   "mainDefaults": "Eksekutor percakapan utama",
   "mainDefaultsHint": "Digunakan untuk giliran berikutnya dalam percakapan utama dengan Roz.",

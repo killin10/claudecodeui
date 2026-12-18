@@ -407,7 +407,8 @@ function ChatMessagesPane({
                 const anchor = hostEvent.anchorId;
                 return (
                   <section id={anchor} key={anchor} data-quote-host>
-                    <MessageComponent message={item} prevMessage={null} provider={typeof item.provider === 'string' ? item.provider : ''} createDiff={createDiff}>
+                    <MessageComponent message={item} prevMessage={null} provider={typeof item.provider === 'string' ? item.provider : ''}
+                      createDiff={createDiff} onOpenQuoteSource={onOpenQuoteSource}>
                       {renderHostEvent(item)}
                     </MessageComponent>
                   </section>

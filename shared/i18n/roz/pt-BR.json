@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "Expandir atualização",
+  "collapseProgress": "Recolher atualização",
   "eventProgress": "Update",
   "mainDefaults": "Executor da conversa principal",
   "mainDefaultsHint": "Usado no próximo turno da conversa principal com Roz.",

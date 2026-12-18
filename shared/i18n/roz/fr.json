@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "Développer le point d’avancement",
+  "collapseProgress": "Réduire le point d’avancement",
   "eventProgress": "Update",
   "mainDefaults": "Exécuteur de la conversation principale",
   "mainDefaultsHint": "Utilisé pour le prochain tour de votre conversation principale.",

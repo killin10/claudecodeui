@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "הרחבת עדכון ההתקדמות",
+  "collapseProgress": "כיווץ עדכון ההתקדמות",
   "eventProgress": "Update",
   "mainDefaults": "מבצע ברירת מחדל לשיחה הראשית",
   "mainDefaultsHint": "משמש לתור הבא בשיחה הראשית עם Roz.",

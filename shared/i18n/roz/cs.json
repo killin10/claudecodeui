@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "Rozbalit aktualizaci",
+  "collapseProgress": "Sbalit aktualizaci",
   "eventProgress": "Update",
   "mainDefaults": "Výchozí exekutor hlavní konverzace",
   "mainDefaultsHint": "Použije se pro další krok v hlavní konverzaci s Roz.",

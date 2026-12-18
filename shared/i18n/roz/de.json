@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "Fortschritt einblenden",
+  "collapseProgress": "Fortschritt ausblenden",
   "eventProgress": "Update",
   "mainDefaults": "Standard-Executor für Hauptunterhaltung",
   "mainDefaultsHint": "Wird für den nächsten Zug in der Hauptunterhaltung verwendet.",

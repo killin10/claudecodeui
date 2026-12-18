@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { useContext, useEffect } from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
@@ -658,6 +658,76 @@ describe('roz UI', () => {
     });
     await waitFor(() => assert.equal(capturedHash, '#roz-event-77'));
     assert.equal(capturedExtension?.pendingComposerTransform, null);
+  });
+
+  it('folds only superseded progress by task and id, retaining accessible times and quote boundaries', async () => {
+    const today = new Date();
+    today.setHours(8, 5, 0, 0);
+    const earlier = new Date(today);
+    earlier.setDate(today.getDate() - 1);
+    const events: RozTaskEvent[] = [];
+    for (const [index, kind] of (['progress', 'delivery', 'question', 'issue', 'system'] as const).entries()) {
+      const base = { task: String(index), title: 'Report', run: 'r', artifacts: [] };
+      events.push(
+        { ...base, id: index + 1, kind: 'progress', body: 'Start ' + kind + '\n\nDetails ' + kind, time: earlier.getTime() },
+        { ...base, id: index + 6, kind, body: 'Latest ' + kind, time: today.getTime() },
+      );
+    }
+    rozApi.events.mockResolvedValue(Response.json(events.reverse()));
+    rozApi.settings.mockImplementation(async () => Response.json({}));
+    rozApi.tasks.mockImplementation(async () => Response.json([]));
+    function Timeline() {
+      const ext = useContext(ChatHostExtensionContext);
+      return ext?.timelineEvents?.map(row => (
+        <div key={row.hostEvent!.id}>{ext.renderTimelineEvent?.(row, { quoteIntoComposer: vi.fn() })}</div>
+      ));
+    }
+    const view = render(<MemoryRouter initialEntries={['/roz']}>
+      <RozPage sessionState={{
+        sessionId: 'main', hasSession: true, ready: true, error: '', retry: vi.fn(),
+        execution: { provider: 'pi', model: '', effort: '', permissionMode: 'default', updateDefaults: vi.fn() },
+      }}><Timeline /></RozPage>
+    </MemoryRouter>);
+    await view.findByText('Latest delivery');
+    for (const kind of ['progress', 'delivery', 'question', 'issue']) {
+      const preview = view.getByText('Start ' + kind);
+      expect(preview.closest('[data-quote-ignore="true"]')).toBeTruthy();
+      expect(view.queryByText('Details ' + kind)).toBeNull();
+      expect(view.getByText('Latest ' + kind).closest('[data-quote-body]')).toBeTruthy();
+    }
+    expect(view.getByText('Details system')).toBeTruthy();
+    const oldTime = view.container.querySelector<HTMLTimeElement>(`time[datetime="${earlier.toISOString()}"]`)!;
+    expect(oldTime.textContent).toMatch(/.+08:05/);
+    expect(oldTime.title).toBe(earlier.toLocaleString('en'));
+    expect(view.container.querySelector(`time[datetime="${today.toISOString()}"]`)?.textContent).toBe('08:05');
+    fireEvent.click(view.getByText('Start progress'));
+    expect(view.getByText('Details progress').closest('[data-quote-body]')?.getAttribute('data-quote-prefix'))
+      .toBe('[Report](/roz#roz-event-1) ');
+    fireEvent.click(view.getByRole('button', { expanded: true, name: /roz:collapseProgress/ }));
+    expect(view.queryByText('Details progress')).toBeNull();
+  });
+
+  it('opens old progress for a quote, even on a repeated or legacy anchor, before highlighting', async () => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const event: RozTaskEvent = {
+        id: 12, task: 't', title: 'Report', kind: 'progress', time: 1000, run: 'r', artifacts: [],
+        body: 'Introduction\n\nTarget paragraph',
+      };
+      const view = render(<MemoryRouter initialEntries={['/roz#assistant-event-12']}>
+        <Link to="/roz#roz-event-12" state={{ rozQuote: 'Target paragraph' }}>Reference</Link>
+        <RozTaskEventCard event={event} collapsedByDefault onReply={vi.fn()} />
+      </MemoryRouter>);
+      for (let i = 0; i < 2; i++) {
+        fireEvent.click(view.getByRole('button', { expanded: true, name: /roz:collapseProgress/ }));
+        expect(view.queryByText('Target paragraph')).toBeNull();
+        fireEvent.click(view.getByText('Reference'));
+        await waitFor(() => expect(view.getByText('Target paragraph').classList.contains('search-highlight-flash')).toBe(true));
+      }
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 
   it('centers and flashes the first nested paragraph of a multi-block card quote', async () => {
@@ -1461,10 +1531,11 @@ describe('roz UI', () => {
     expect(rozApi.restoreContext).toHaveBeenCalledWith('id');
   });
 
-  it('translates consolidation controls and outcomes in all 15 locales', () => {
+  it('translates progress toggles and consolidation controls and outcomes in all 15 locales', () => {
     const catalogs = Object.values(import.meta.glob<Record<string,string>>('../../../../shared/i18n/roz/*.json',{eager:true,import:'default'}));
     expect(catalogs).toHaveLength(15);
     for (const catalog of catalogs) {
+      for (const key of ['expandProgress', 'collapseProgress']) expect(catalog[key]?.trim()).toBeTruthy();
       const keys = Object.keys(catalogs[0]).filter(key=>key.startsWith('consolidation'));
       expect(keys.length).toBeGreaterThanOrEqual(15);
       for (const key of keys) expect(catalog[key]?.trim()).toBeTruthy();

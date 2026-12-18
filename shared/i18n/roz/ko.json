@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "진행 상황 펼치기",
+  "collapseProgress": "진행 상황 접기",
   "eventProgress": "Update",
   "mainDefaults": "기본 대화 실행기",
   "mainDefaultsHint": "Roz와의 기본 대화에서 다음 차례에 사용됩니다.",

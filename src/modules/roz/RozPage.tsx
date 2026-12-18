@@ -72,6 +72,16 @@ function RozChatHostBridge({
   const navigate = useNavigate();
   const events = useTaskEvents(Boolean(execution));
   const { archive, failed, loading, loadOlder } = useArchivedMainTurns(sessionId);
+  // Use durable ids across the full feed, even when the archive hides some rows.
+  const latestByTask = useMemo(() => {
+    const latest = new Map<string, number>();
+    for (const event of events) {
+      if (event.kind !== 'system' && event.id > (latest.get(event.task) ?? 0)) {
+        latest.set(event.task, event.id);
+      }
+    }
+    return latest;
+  }, [events]);
   const timelineEvents = useMemo<ChatMessage[]>(() => {
     const { before } = archive;
     const replyTo = parseRozReplyEventId(hash);
@@ -139,6 +149,7 @@ function RozChatHostBridge({
       return (
         <RozTaskEventCard
           event={event}
+          collapsedByDefault={event.kind === 'progress' && event.id < (latestByTask.get(event.task) ?? 0)}
           onFileOpen={onFileOpen ? (filePath) => onFileOpen(filePath) : undefined}
           onReply={(eventId, title) =>
             quoteIntoComposer((value) => replaceRozTaskReplyPrefix(value, eventId, title))
@@ -146,7 +157,7 @@ function RozChatHostBridge({
         />
       );
     },
-    [t],
+    [latestByTask, t],
   );
   const effectiveExecution = useMemo<ChatExecutionOverride | undefined>(
     () => (execution ? { ...execution, displayTitle: displayName } : undefined),

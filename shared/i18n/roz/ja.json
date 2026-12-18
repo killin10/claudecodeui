@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "進捗を展開",
+  "collapseProgress": "進捗を折りたたむ",
   "eventProgress": "Update",
   "mainDefaults": "メイン会話の実行設定",
   "mainDefaultsHint": "Rozとのメインの会話で、次のターンに使用されます。",

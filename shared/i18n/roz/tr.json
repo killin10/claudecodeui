@@ -259,6 +259,8 @@
   "eventQuestion": "Needs your reply",
   "eventDelivery": "Delivered",
   "eventIssue": "Attention",
+  "expandProgress": "İlerleme bilgisini genişlet",
+  "collapseProgress": "İlerleme bilgisini daralt",
   "eventProgress": "Update",
   "mainDefaults": "Ana sohbet yürütücüsü",
   "mainDefaultsHint": "Roz ile ana sohbetin bir sonraki turunda kullanılır.",

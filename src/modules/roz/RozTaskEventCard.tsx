@@ -51,7 +51,7 @@ const EVENT_STYLES: Record<RozTaskEventKind, EventVisualStyle> = {
     icon: Activity,
     labelKey: 'roz:eventProgress',
     card: 'border-border/70 bg-muted/35',
-    badge: 'bg-muted text-muted-foreground',
+    badge: 'bg-muted text-foreground/80',
     replyButton: 'text-xs text-primary hover:underline',
   },
 };
@@ -134,7 +134,24 @@ function DeliveredFiles({ files, onFileOpen }: {
   );
 }
 
+function EventTime({ time }: { time: number }) {
+  const { i18n } = useTranslation();
+  const date = new Date(time);
+  const today = date.toDateString() === new Date().toDateString();
+  const label = date.toLocaleString(i18n.language, {
+    ...(!today && { month: 'numeric', day: 'numeric' }),
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  return (
+    <time dateTime={date.toISOString()} title={date.toLocaleString(i18n.language)}
+      className="relative z-10 shrink-0 whitespace-nowrap text-xs tabular-nums text-foreground/75">
+      {label}
+    </time>
+  );
+}
+
 type RozTaskEventCardProps = {
+  collapsedByDefault?: boolean;
   event: RozTaskEvent;
   onFileOpen?: (filePath: string) => void;
   onReply: (id: number, title: string) => void;
@@ -147,6 +164,7 @@ type RozTaskEventCardProps = {
  */
 export function RozTaskEventCard({
   event,
+  collapsedByDefault = false,
   onFileOpen,
   onReply,
 }: RozTaskEventCardProps) {
@@ -159,8 +177,15 @@ export function RozTaskEventCard({
   const style = event.kind === 'system' ? EVENT_STYLES.progress : EVENT_STYLES[event.kind];
   const KindIcon = style.icon;
 
+  const targeted = normalizeRozEventHash(location.hash) === anchorHash;
+  const collapsible = collapsedByDefault && event.kind === 'progress';
+  // A manual close overrides only this visit; another jump to the same hash must reopen the card.
+  const [disclosure, setDisclosure] = useState<{ open: boolean; key: string }>();
+  const anchored = targeted && disclosure?.key !== location.key;
+  const collapsed = collapsible && !anchored && !disclosure?.open;
+
   useEffect(() => {
-    if (normalizeRozEventHash(location.hash) !== anchorHash) return;
+    if (!targeted || collapsed) return;
     const card = cardRef.current;
     if (!card) return;
     // Cross the lazy rows first: their height corrections interrupt a long
@@ -170,30 +195,58 @@ export function RozTaskEventCard({
     if (typeof quote !== 'string') return;
     const timer = setTimeout(() => highlightTranscriptTarget(card, quote), 150);
     return () => clearTimeout(timer);
-  }, [location.hash, location.key, location.state, anchorHash]);
+  }, [targeted, collapsed, location.key, location.state]);
+
+  const cardClass = `rounded-xl border text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`;
+  const badge = (
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${style.badge}`}>
+      <KindIcon aria-hidden="true" className="h-3 w-3" />
+      {t(style.labelKey)}
+    </span>
+  );
+  if (collapsed) {
+    return (
+      <div ref={cardRef} data-quote-ignore="true" className={cardClass}>
+        <button type="button" aria-expanded={false} onClick={() => setDisclosure({ open: true, key: location.key })}
+          className="flex w-full items-center gap-1.5 rounded-xl px-2 py-2 text-start hover:bg-accent sm:gap-2 sm:px-3.5">
+          {badge}
+          <span className="min-w-0 max-w-[30%] flex-1 truncate font-medium text-foreground">{event.title}</span>
+          <span className="min-w-0 flex-[1.5] truncate text-xs text-foreground/80">{event.body.trimStart().split(/\r?\n/, 1)[0]}</span>
+          <EventTime time={event.time} />
+          <span className="sr-only">{t('roz:expandProgress')}</span>
+          <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+        </button>
+      </div>
+    );
+  }
 
   return (
-    <div ref={cardRef} className={`space-y-2.5 rounded-xl border px-3.5 py-3 text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`}>
-      <div data-quote-ignore="true" className="flex flex-wrap items-center gap-2">
-        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${style.badge}`}>
-          <KindIcon aria-hidden="true" className="h-3 w-3" />
-          {t(style.labelKey)}
-        </span>
+    <div ref={cardRef} className={`space-y-2 px-3.5 py-3 ${cardClass}`}>
+      <div data-quote-ignore="true" className="relative flex flex-wrap items-center gap-2">
+        {badge}
         {event.deleted ? (
           <span className="font-medium text-muted-foreground">
             {event.title} · {t('roz:deletedTask')}
           </span>
         ) : (
-          <Link to={rozTaskLink(event.task)} className="font-medium text-foreground hover:underline">
+          <Link to={rozTaskLink(event.task)} className="relative z-10 min-w-0 break-words font-medium text-foreground hover:underline">
             {event.title}
           </Link>
         )}
         <div className="ms-auto min-w-0 max-w-full"><TaskExecutionLabel provider={event.provider} model={event.model} /></div>
+        <EventTime time={event.time} />
+        {collapsible && (
+          <button type="button" aria-expanded={true} aria-label={t('roz:collapseProgress')}
+            onClick={() => setDisclosure({ open: false, key: location.key })}
+            className="rounded p-1 after:absolute after:inset-0 hover:bg-accent">
+            <ChevronDown aria-hidden="true" className="h-4 w-4" />
+          </button>
+        )}
       </div>
       <div
         data-quote-body
         data-quote-prefix={!event.deleted && event.kind !== 'system' ? formatRozTaskReplyPrefix(event.id, event.title) : undefined}
-        className="prose prose-sm max-w-none overflow-x-auto break-words leading-relaxed text-foreground/95 dark:prose-invert [&_p]:whitespace-pre-line"
+        className="prose prose-sm max-w-none overflow-x-auto break-words leading-relaxed text-foreground/95 dark:prose-invert [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p]:whitespace-pre-line [&_ul]:my-1.5"
       >
         <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>
           {event.body}

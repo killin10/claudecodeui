@@ -259,6 +259,8 @@
   "eventQuestion": "等你回复",
   "eventDelivery": "已交付",
   "eventIssue": "异常提醒",
+  "expandProgress": "展开进展",
+  "collapseProgress": "收起进展",
   "eventProgress": "进展同步",
   "mainDefaults": "主会话默认执行",
   "mainDefaultsHint": "用于主对话的下一轮。",

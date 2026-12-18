@@ -259,6 +259,8 @@
   "eventQuestion": "等你回覆",
   "eventDelivery": "已交付",
   "eventIssue": "異常提醒",
+  "expandProgress": "展開進度",
+  "collapseProgress": "收合進度",
   "eventProgress": "進度同步",
   "mainDefaults": "主對話預設執行",
   "mainDefaultsHint": "用於主對話的下一輪。",

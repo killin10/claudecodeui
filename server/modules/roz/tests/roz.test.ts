@@ -31,6 +31,21 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test('background reports stay quiet and scannable without changing the reporting protocol', async () => {
+  const { rozInstructions } = await import('../roz-report.js');
+  const task = rozInstructions('task');
+  assert.match(task, /notify_user.*0–1.*1–2 sentences/);
+  assert.match(task, /routine gates.*tests.*candidate freezes.*deployment checks/);
+  assert.match(task, /deliver_result.summary.*5 seconds.*first sentence.*short commit or link/);
+  assert.match(task, /2–4.*bold keywords.*limitations.*one line.*verification and deployment/);
+  assert.match(task, /64-character SHA.*cleanup.*deployment IDs.*artifact/);
+  assert.match(task, /ask_user\(summary, question, eventKey, artifacts\?\)/);
+  assert.match(task, /distinct eventKey.*only for retries/);
+  assert.match(task, /cumulative digest.*80–180.*entire task/);
+  assert.match(task, /never create external timers.*trackingCron.*deadline fires/);
+  assert.doesNotMatch(rozInstructions(''), /deliver_result.summary/);
+});
+
 test('memory summaries use top-level single-line frontmatter or the first body line', async () => {
   const { summarizeMemoryTopic: summary } = await import('../../../../shared/roz.js');
   assert.equal(summary('---\r\ndescription: "A: B"\r\ntitle: \'发布\'\r\n---\r\nPrivate'), '发布 · A: B');

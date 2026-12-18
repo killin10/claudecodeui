@@ -25,7 +25,7 @@ function renderPane(messages: ChatMessage[], author?: string, showThinking = fal
     <UiPreferencesProvider>
       <ChatHostExtensionContext.Provider value={{ assistantAuthorLabel: author }}>
         <ChatMessagesPane
-          renderHostEvent={(message) => message.content}
+          renderHostEvent={(message) => message.content} onOpenQuoteSource={noop}
           readOnly provider="opencode" selectedSession={{ id: 'test' }} currentSessionId="test"
           scrollContainerRef={createRef<HTMLDivElement>()} onWheel={noop} onTouchMove={noop}
           chatMessages={messages} visibleMessages={messages} sessionMessagesCount={messages.length}
@@ -153,6 +153,14 @@ test('a group after hidden reasoning shows the host author', () => {
   expectReplyTime(ui, 60000);
   expect(ui.getByRole('button', { name: /x2/ }).previousElementSibling?.textContent).toBe('Host author');
   expect(ui.getAllByText('Host author')).toHaveLength(1);
+});
+
+test('archived user turns keep interactive quotes in the host timeline', () => {
+  const ui = renderPane([{
+    ...user, content: '[Report](/roz#roz-event-12)\n\n> First step',
+    hostEvent: { id: '13', anchorId: 'roz-message-13', data: null },
+  }]);
+  expect(ui.getByText('First step').closest('blockquote')?.getAttribute('role')).toBe('link');
 });
 
 test('a synthetic host event keeps its own label and icon without claiming the following group', () => {
