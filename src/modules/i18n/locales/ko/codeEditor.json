@@ -1,4 +1,15 @@
 {
+  "diagram": {
+    "chart": "다이어그램",
+    "source": "소스",
+    "copy": "소스 복사",
+    "copied": "복사됨",
+    "zoomIn": "확대",
+    "zoomOut": "축소",
+    "fit": "화면에 맞추기",
+    "preview": "Mermaid 미리보기",
+    "edit": "Mermaid 편집"
+  },
   "toolbar": {
     "changes": "변경사항",
     "previousChange": "이전 변경",

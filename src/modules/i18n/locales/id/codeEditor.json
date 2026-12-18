@@ -1,4 +1,15 @@
 {
+  "diagram": {
+    "chart": "Diagram",
+    "source": "Sumber",
+    "copy": "Salin kode sumber",
+    "copied": "Disalin",
+    "zoomIn": "Perbesar",
+    "zoomOut": "Perkecil",
+    "fit": "Sesuaikan dengan tampilan",
+    "preview": "Pratinjau Mermaid",
+    "edit": "Edit Mermaid"
+  },
   "toolbar": {
     "changes": "perubahan",
     "previousChange": "Perubahan sebelumnya",

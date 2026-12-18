@@ -1,4 +1,15 @@
 {
+  "diagram": {
+    "chart": "図",
+    "source": "ソース",
+    "copy": "ソースをコピー",
+    "copied": "コピーしました",
+    "zoomIn": "拡大",
+    "zoomOut": "縮小",
+    "fit": "画面に合わせる",
+    "preview": "Mermaid をプレビュー",
+    "edit": "Mermaid を編集"
+  },
   "toolbar": {
     "changes": "件の変更",
     "previousChange": "前の変更",

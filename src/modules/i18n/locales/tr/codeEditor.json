@@ -1,4 +1,15 @@
 {
+  "diagram": {
+    "chart": "Diyagram",
+    "source": "Kaynak",
+    "copy": "Kaynak kodunu kopyala",
+    "copied": "Kopyalandı",
+    "zoomIn": "Yakınlaştır",
+    "zoomOut": "Uzaklaştır",
+    "fit": "Ekrana sığdır",
+    "preview": "Mermaid önizlemesi",
+    "edit": "Mermaid düzenle"
+  },
   "toolbar": {
     "changes": "değişiklik",
     "previousChange": "Önceki değişiklik",

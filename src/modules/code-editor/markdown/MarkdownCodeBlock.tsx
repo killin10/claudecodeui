@@ -5,6 +5,7 @@ import { oneDark as prismOneDark, oneLight as prismOneLight } from 'react-syntax
 import { copyTextToClipboard } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { useTheme } from '@/shared/context/ThemeContext';
+import SvgDiagram from '@/modules/code-editor/markdown/SvgDiagram';
 import MermaidDiagram from '@/modules/code-editor/markdown/MermaidDiagram';
 
 type MarkdownCodeBlockProps = {
@@ -12,7 +13,7 @@ type MarkdownCodeBlockProps = {
   node?: unknown;
 } & ComponentProps<'code'>;
 
-/** Used by MarkdownPreview inside the code-editor module to render fenced code blocks with syntax highlighting, copy support and mermaid diagrams. */
+/** Used by MarkdownPreview inside the code-editor module to render fenced code blocks with syntax highlighting, copy support and diagrams. */
 export default function MarkdownCodeBlock({
   inline,
   className,
@@ -24,6 +25,11 @@ export default function MarkdownCodeBlock({
   const [copied, setCopied] = useState(false);
   const rawContent = Array.isArray(children) ? children.join('') : String(children ?? '');
   const looksMultiline = /[\r\n]/.test(rawContent);
+  const language = /\blanguage-([\w-]+)/i.exec(className || '')?.[1].toLowerCase() ?? 'text';
+  if (!inline && (language === 'mermaid' || language === 'svg')) {
+    const code = rawContent.replace(/\n$/, '');
+    return language === 'svg' ? <SvgDiagram code={code} /> : <MermaidDiagram code={code} />;
+  }
   const shouldRenderInline = inline || !looksMultiline;
 
   if (shouldRenderInline) {
@@ -35,13 +41,6 @@ export default function MarkdownCodeBlock({
         {children}
       </code>
     );
-  }
-
-  const languageMatch = /language-(\w+)/.exec(className || '');
-  const language = languageMatch ? languageMatch[1] : 'text';
-
-  if (language === 'mermaid') {
-    return <MermaidDiagram code={rawContent} />;
   }
 
   return (

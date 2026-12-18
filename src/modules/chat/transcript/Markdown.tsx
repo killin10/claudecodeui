@@ -9,12 +9,13 @@ import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/pris
 import { useTranslation } from 'react-i18next';
 import { Link, useInRouterContext, useNavigate } from 'react-router-dom';
 
-import { MermaidDiagram } from '@/modules/code-editor';
+import { MermaidDiagram, SvgDiagram } from '@/modules/code-editor';
+import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
 import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
-import { copyTextToClipboard } from '@/shared/utils';
+import { copyTextToClipboard, remarkDiagramFences } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
@@ -336,6 +337,7 @@ type CodeBlockProps = {
 // `node` is destructured out so react-markdown's hast node never reaches the DOM.
 const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: CodeBlockProps) => {
   const { t } = useTranslation('chat');
+  const isExporting = useIsExportingTranscript();
   const [copied, setCopied] = useState(false);
   // Fenced blocks carry a trailing newline in the tree; trim it so the
   // highlighter doesn't render an empty final line.
@@ -356,12 +358,14 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
     );
   }
 
-  const match = /language-(\w+)/.exec(className || '');
-  const language = match ? match[1] : 'text';
+  const match = /\blanguage-([\w-]+)/i.exec(className || '');
+  const language = match ? match[1].toLowerCase() : 'text';
   const languageLabel = language.charAt(0).toUpperCase() + language.slice(1);
 
-  if (language === 'mermaid') {
-    return <MermaidDiagram code={raw} />;
+  if (language === 'mermaid' || language === 'svg') {
+    // Static HTML cannot retain object URLs or wait for Mermaid's lazy import.
+    if (isExporting) return <pre>{raw}</pre>;
+    return language === 'svg' ? <SvgDiagram code={raw} /> : <MermaidDiagram code={raw} />;
   }
 
   return (
@@ -528,7 +532,7 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
   const hasMath = useMemo(() => MATH_DELIMITER.test(content), [content]);
   const remarkPlugins = useMemo(
     () => {
-      const plugins: unknown[] = [remarkGfm, remarkTableBreaks];
+      const plugins: unknown[] = [remarkGfm, remarkDiagramFences, remarkTableBreaks];
       if (hasMath) {
         plugins.push([remarkMath, { singleDollarTextMath: false }]);
       }

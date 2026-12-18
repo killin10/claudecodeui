@@ -51,6 +51,15 @@ const gitBundles = {
   'zh-TW': zhTWGit,
 } as const;
 
+test.each(languages.map(language => language.value))('%s registers diagram controls without fallback', locale => {
+  for (const key of ['chart', 'source', 'copy', 'copied', 'zoomIn', 'zoomOut', 'fit', 'preview', 'edit']) {
+    expect(i18n.getResource(locale, 'codeEditor', 'diagram.' + key)?.trim()).toBeTruthy();
+  }
+  for (const key of ['fullscreen', 'close']) {
+    expect(i18n.getResource(locale, 'codeEditor', 'actions.' + key)?.trim()).toBeTruthy();
+  }
+});
+
 describe('roz inspector locale coverage', () => {
   test.each(languages.map(language => language.value))('%s registers all task and header keys without fallback', locale => {
     const roz = flatten(i18n.getResourceBundle(locale, 'roz'));

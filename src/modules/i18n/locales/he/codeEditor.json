@@ -1,4 +1,15 @@
 {
+  "diagram": {
+    "chart": "תרשים",
+    "source": "מקור",
+    "copy": "העתקת קוד המקור",
+    "copied": "הועתק",
+    "zoomIn": "הגדלה",
+    "zoomOut": "הקטנה",
+    "fit": "התאמה לחלון",
+    "preview": "תצוגה מקדימה של Mermaid",
+    "edit": "עריכת Mermaid"
+  },
   "toolbar": {
     "changes": "שינויים",
     "previousChange": "השינוי הקודם",

@@ -5,14 +5,13 @@ import { oneDark } from '@codemirror/theme-one-dark';
 import type { Extension } from '@codemirror/state';
 
 import type { CodeEditorGotoTarget } from '@/shared/types';
-
+import MermaidDiagram from '@/modules/code-editor/markdown/MermaidDiagram';
 import MarkdownPreview from '@/modules/code-editor/markdown/MarkdownPreview';
 
 type CodeEditorSurfaceProps = {
   content: string;
   onChange: (value: string) => void;
-  markdownPreview: boolean;
-  isMarkdownFile: boolean;
+  preview?: 'markdown' | 'mermaid' | null;
   isDarkMode: boolean;
   fontSize: number;
   showLineNumbers: boolean;
@@ -21,12 +20,11 @@ type CodeEditorSurfaceProps = {
   gotoTarget?: CodeEditorGotoTarget | null;
 };
 
-/** Rendered by CodeEditor inside the code-editor module to show either the CodeMirror editing surface or the markdown preview. */
+/** Rendered by CodeEditor inside the code-editor module to show either the CodeMirror editing surface or a Markdown or Mermaid preview. */
 export default function CodeEditorSurface({
   content,
   onChange,
-  markdownPreview,
-  isMarkdownFile,
+  preview,
   isDarkMode,
   fontSize,
   showLineNumbers,
@@ -45,7 +43,9 @@ export default function CodeEditorSurface({
   // Content arrives asynchronously, so the jump waits for both the view and the
   // document; each request is then applied exactly once.
   useEffect(() => {
-    if (!view || !gotoTarget || !content || jumpedToRef.current === gotoTarget) {
+    // Leaving preview mounts a fresh CodeMirror. Wait for its onCreateEditor
+    // rather than dispatching this request to the previous detached view.
+    if (preview || !view?.dom.isConnected || !gotoTarget || !content || jumpedToRef.current === gotoTarget) {
       return;
     }
     jumpedToRef.current = gotoTarget;
@@ -55,9 +55,19 @@ export default function CodeEditorSurface({
       selection: { anchor: line.from },
       effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
     });
-  }, [view, gotoTarget, content]);
+  }, [view, gotoTarget, content, preview]);
 
-  if (markdownPreview && isMarkdownFile) {
+  if (preview === 'mermaid') {
+    return (
+      <div className="h-full overflow-auto bg-background px-3 sm:px-6">
+        <div className="mx-auto max-w-6xl">
+          <MermaidDiagram code={content} />
+        </div>
+      </div>
+    );
+  }
+
+  if (preview === 'markdown') {
     return (
       <div className="h-full overflow-y-auto bg-white dark:bg-gray-900">
         <div className="prose prose-sm mx-auto max-w-4xl px-8 py-6 dark:prose-invert prose-headings:font-semibold prose-a:text-blue-600 prose-code:text-sm prose-pre:bg-gray-900 prose-img:rounded-lg dark:prose-a:text-blue-400">

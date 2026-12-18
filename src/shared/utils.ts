@@ -1,10 +1,32 @@
 import { clsx } from 'clsx';
 import type { ClassValue } from 'clsx';
 import type { i18n as I18n } from 'i18next';
+import type { Nodes, Root } from 'mdast';
 import { twMerge } from 'tailwind-merge';
 
 import { CLI_DEFAULT_SENTINEL_LABELS, CLI_DEFAULT_SENTINELS, PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
 import type { ChatMessage, LLMProvider, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
+
+//----------------- MARKDOWN DIAGRAMS ------------
+
+/** CommonMark accepts EOF as a fence end. Keep partial diagram fences as code until the delimiter arrives. */
+export const remarkDiagramFences = () => (tree: Root, file: { toString(): string }) => {
+  const source = file.toString();
+  if (!/mermaid|svg/i.test(source)) return;
+  const visit = (node: Nodes) => {
+    if (node.type === 'code' && node.position && /^(svg|mermaid)$/i.test(node.lang ?? '')) {
+      const block = source.slice(node.position.start.offset, node.position.end.offset);
+      const opening = /^[~`]+/.exec(block)?.[0];
+      const closing = /\n[> \t]*([~`]+)[ \t]*$/.exec(block)?.[1];
+      if (opening && !closing?.startsWith(opening)) node.lang = null;
+    } else if ('children' in node) {
+      node.children.forEach(visit);
+    }
+  };
+  visit(tree);
+};
+
+// ---------------------------
 
 //----------------- CHAT TRANSCRIPT ------------
 

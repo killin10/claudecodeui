@@ -1,4 +1,15 @@
 {
+  "diagram": {
+    "chart": "圖表",
+    "source": "原始碼",
+    "copy": "複製原始碼",
+    "copied": "已複製",
+    "zoomIn": "放大",
+    "zoomOut": "縮小",
+    "fit": "符合畫布大小",
+    "preview": "預覽 Mermaid",
+    "edit": "編輯 Mermaid"
+  },
   "toolbar": {
     "changes": "個變更",
     "previousChange": "上一個變更",

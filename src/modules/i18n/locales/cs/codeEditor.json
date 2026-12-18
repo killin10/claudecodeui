@@ -1,4 +1,15 @@
 {
+  "diagram": {
+    "chart": "Diagram",
+    "source": "Zdroj",
+    "copy": "Kopírovat zdroj",
+    "copied": "Zkopírováno",
+    "zoomIn": "Přiblížit",
+    "zoomOut": "Oddálit",
+    "fit": "Přizpůsobit oknu",
+    "preview": "Náhled Mermaid",
+    "edit": "Upravit Mermaid"
+  },
   "toolbar": {
     "changes": "změn",
     "previousChange": "Předchozí změna",

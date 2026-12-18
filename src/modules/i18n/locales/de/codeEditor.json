@@ -1,4 +1,15 @@
 {
+  "diagram": {
+    "chart": "Diagramm",
+    "source": "Quelltext",
+    "copy": "Quelltext kopieren",
+    "copied": "Kopiert",
+    "zoomIn": "Vergrößern",
+    "zoomOut": "Verkleinern",
+    "fit": "Ansicht einpassen",
+    "preview": "Mermaid-Vorschau",
+    "edit": "Mermaid bearbeiten"
+  },
   "toolbar": {
     "changes": "Änderungen",
     "previousChange": "Vorherige Änderung",

@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 // Type-only: erased at build time, so it does not pull mermaid into the main chunk.
 import type mermaid from 'mermaid';
 
+import DiagramViewport from '@/modules/code-editor/markdown/DiagramViewport';
 import { useTheme } from '@/shared/context/ThemeContext';
 
 // Mermaid is ~1.5MB minified, so it is loaded on demand the first time a
@@ -21,7 +22,7 @@ type MermaidDiagramProps = {
  * Renders a ```mermaid code block as an SVG diagram, GitHub-preview style.
  *
  * Used by the chat module to render mermaid blocks in assistant messages, and
- * by MarkdownCodeBlock inside code-editor for markdown previews.
+ * by code-editor for Markdown previews and standalone Mermaid files.
  *
  * While mermaid is loading — or when the source doesn't parse (e.g. a block
  * that is still streaming in) — the raw source is shown instead, so the
@@ -30,7 +31,8 @@ type MermaidDiagramProps = {
 export default function MermaidDiagram({ code }: MermaidDiagramProps) {
   const { isDarkMode } = useTheme();
   const reactId = useId();
-  const [svg, setSvg] = useState<string | null>(null);
+  // Only display a completed render for the current source and theme.
+  const [drawing, setDrawing] = useState<{ code: string; dark: boolean; svg: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +40,7 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
 
     loadMermaid()
       .then((mermaid) => {
+        if (cancelled) return;
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: 'strict',
@@ -47,13 +50,13 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
         return mermaid.render(renderId, code.trim());
       })
       .then((result) => {
-        if (!cancelled) {
-          setSvg(result.svg);
+        if (!cancelled && result) {
+          setDrawing({ code, dark: isDarkMode, svg: result.svg });
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setSvg(null);
+          setDrawing(null);
         }
         // suppressErrorRendering still leaves the scratch element behind on
         // parse failures in some mermaid versions; clean it up.
@@ -65,18 +68,14 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
     };
   }, [code, isDarkMode, reactId]);
 
-  if (!svg) {
-    return (
-      <pre className="my-3 overflow-x-auto rounded-xl border border-border bg-muted/50 p-4 font-mono text-[0.8125rem] leading-relaxed text-muted-foreground dark:bg-zinc-900">
-        {code.trim()}
-      </pre>
-    );
-  }
-
   return (
-    <div
-      className="my-3 flex justify-center overflow-x-auto rounded-xl border border-border bg-white p-4 dark:bg-zinc-900 [&_svg]:h-auto [&_svg]:max-w-full"
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
+    <DiagramViewport code={code}>
+      {drawing?.code === code && drawing.dark === isDarkMode && (
+        <div
+          className="flex h-full w-full justify-center [&>svg]:h-auto [&>svg]:max-w-full"
+          dangerouslySetInnerHTML={{ __html: drawing.svg }}
+        />
+      )}
+    </DiagramViewport>
   );
 }

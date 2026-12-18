@@ -50,7 +50,8 @@ export default function CodeEditor({
   const paletteOps = usePaletteOps();
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showDiff, setShowDiff] = useState(Boolean(file.diffInfo));
-  const [markdownPreview, setMarkdownPreview] = useState(false);
+  // A new file open (including a path:line jump) always starts in CodeMirror.
+  const [previewFile, setPreviewFile] = useState<CodeEditorFile | null>(null);
 
   // The code editor follows the app-wide theme; it has no theme of its own.
   const { isDarkMode } = useTheme();
@@ -120,10 +121,9 @@ export default function CodeEditor({
     [file],
   );
 
-  const isMarkdownFile = useMemo(() => {
-    const extension = file.name.split('.').pop()?.toLowerCase();
-    return extension === 'md' || extension === 'markdown';
-  }, [file.name]);
+  const isMermaid = /\.(mmd|mermaid)$/i.test(file.name);
+  const preview = isMermaid ? 'mermaid' : /\.(md|markdown)$/i.test(file.name) ? 'markdown' : null;
+  const previewing = previewFile === file;
 
   const isHtmlPreviewFile = useMemo(() => {
     const extension = file.name.split('.').pop()?.toLowerCase();
@@ -307,13 +307,13 @@ export default function CodeEditor({
             file={file}
             isSidebar={isSidebar}
             isFullscreen={isFullscreen}
-            isMarkdownFile={isMarkdownFile}
+            canPreview={preview !== null}
             isHtmlPreviewFile={isHtmlPreviewFile}
-            markdownPreview={markdownPreview}
+            previewing={previewing}
             saving={saving}
             saveSuccess={saveSuccess}
             hasUnsavedChanges={hasUnsavedChanges}
-            onToggleMarkdownPreview={() => setMarkdownPreview((previous) => !previous)}
+            onTogglePreview={() => setPreviewFile(previewing ? null : file)}
             onOpenHtmlPreview={openHtmlPreview}
             onOpenSettings={() => paletteOps.openSettings('appearance')}
             onDownload={handleDownload}
@@ -324,8 +324,8 @@ export default function CodeEditor({
               showingChanges: t('header.showingChanges'),
               copyPath: t('actions.copyPath', 'Copy file path'),
               pathCopied: t('actions.pathCopied', 'File path copied'),
-              editMarkdown: t('actions.editMarkdown'),
-              previewMarkdown: t('actions.previewMarkdown'),
+              edit: isMermaid ? t('diagram.edit') : t('actions.editMarkdown'),
+              preview: isMermaid ? t('diagram.preview') : t('actions.previewMarkdown'),
               previewHtml: t('actions.previewHtml', 'Open HTML preview in new tab'),
               settings: t('toolbar.settings'),
               download: t('actions.download'),
@@ -349,8 +349,7 @@ export default function CodeEditor({
             <CodeEditorSurface
               content={content}
               onChange={setContent}
-              markdownPreview={markdownPreview}
-              isMarkdownFile={isMarkdownFile}
+              preview={previewing ? preview : null}
               isDarkMode={isDarkMode}
               fontSize={fontSize}
               showLineNumbers={showLineNumbers}

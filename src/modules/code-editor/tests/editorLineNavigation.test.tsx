@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { EditorState } from '@codemirror/state';
 import { render } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { test, vi } from 'vitest';
 
 import type { CodeEditorGotoTarget } from '@/shared/types';
@@ -25,10 +25,15 @@ vi.mock('@uiw/react-codemirror', () => {
   function CodeMirrorStub({ onCreateEditor }: { onCreateEditor?: (view: unknown) => void }) {
     // Handed over after mount, as the real editor does: the surface has to wait
     // for the view before it can jump anywhere.
+    const dom = useRef<HTMLDivElement>(null);
     useEffect(() => {
-      onCreateEditor?.(view);
+      const element = dom.current;
+      onCreateEditor?.({ ...view, dom: element, dispatch: (transaction: unknown) => {
+        assert.ok(element?.isConnected, 'a discarded view must not consume the new jump');
+        dispatch(transaction);
+      } });
     }, [onCreateEditor]);
-    return <div data-testid="editor" />;
+    return <div ref={dom} data-testid="editor" />;
   }
 
   return { default: CodeMirrorStub };
@@ -41,8 +46,6 @@ const renderSurface = (content: string, gotoTarget: CodeEditorGotoTarget | null)
     <CodeEditorSurface
       content={content}
       onChange={() => undefined}
-      markdownPreview={false}
-      isMarkdownFile={false}
       isDarkMode={false}
       fontSize={14}
       showLineNumbers
@@ -75,8 +78,6 @@ test('editing the file does not pull the caret back to the reference', () => {
     <CodeEditorSurface
       content={`${documentText}!`}
       onChange={() => undefined}
-      markdownPreview={false}
-      isMarkdownFile={false}
       isDarkMode={false}
       fontSize={14}
       showLineNumbers
@@ -94,8 +95,6 @@ test('clicking the same reference again is a new request and jumps again', () =>
     <CodeEditorSurface
       content={documentText}
       onChange={() => undefined}
-      markdownPreview={false}
-      isMarkdownFile={false}
       isDarkMode={false}
       fontSize={14}
       showLineNumbers
@@ -104,6 +103,19 @@ test('clicking the same reference again is a new request and jumps again', () =>
     />,
   );
   assert.equal(dispatch.mock.calls.length, 2);
+});
+
+test('opening a line from preview jumps in the newly mounted editor', () => {
+  dispatch.mockReset();
+  const { rerender } = renderSurface(documentText, null);
+  const props = {
+    content: documentText, onChange: () => undefined, isDarkMode: false, fontSize: 14,
+    showLineNumbers: true, extensions: [],
+  };
+  rerender(<CodeEditorSurface {...props} preview="markdown" />);
+  rerender(<CodeEditorSurface {...props} gotoTarget={{ line: 8 }} />);
+  assert.equal(dispatch.mock.calls.length, 1);
+  assert.equal(lastSelectedLine(), 8);
 });
 
 test('a line past the end of the file lands on its last line', () => {
