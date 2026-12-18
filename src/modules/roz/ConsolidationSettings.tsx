@@ -76,7 +76,7 @@ export function ConsolidationSettings({ draft, edit, blocked, reload }: {
   const disabled = blocked || busy || !status || status.running;
   return (
     <SettingsCard divided className="mt-4">
-      <SettingsRow label={t('consolidationTitle')} description={enabled ? 'profile.md · memory.md' : t('consolidationRequires')}>
+      <SettingsRow label={t('consolidationTitle')} description={enabled ? 'profile.md · memory.md · memory/*.md' : t('consolidationRequires')}>
         <SettingsToggle ariaLabel={t('consolidationTitle')} checked={value.enabled} disabled={!enabled}
           onChange={on => edit({consolidation:{...value,enabled:on}})} />
       </SettingsRow>

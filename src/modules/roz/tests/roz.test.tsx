@@ -1387,22 +1387,23 @@ describe('roz UI', () => {
     expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ paused: true }));
   });
 
-  it('saves the daily hour, refreshes both editors and diff, undoes together and restores a single snapshot', async () => {
+  it('refreshes editors, topic summaries and diff after consolidation and undoes them together', async () => {
+    const topics = [{topic:'build',filename:'build.md',summary:'Build · Local conventions'}];
     let settings = { provider:'pi', model:'fixture', digest:{enabled:true, idleMinutes:30, backfillDays:7, maxPerHour:20},
-      profile:'original', memory:'before', instructions:'' };
+      profile:'original', memory:'before', instructions:'', memoryTopics:[] as typeof topics };
     let updated = false;
     rozApi.settings.mockImplementation(async () => Response.json(settings));
     rozApi.saveSettings.mockImplementation(async patch => Response.json(settings={...settings,...patch}));
     rozApi.consolidationStatus.mockImplementation(async () => Response.json(updated
-      ? {lastRunAt:Date.now(),lastOutcome:'updated',lastDiff:'+new fact',lastSummary:'added',canUndo:true}
+      ? {lastRunAt:Date.now(),lastOutcome:'updated',lastDiff:'memory/build.md\n+new fact',lastSummary:'added',canUndo:true}
       : {running:false}));
     rozApi.contextHistory.mockImplementation(async () => Response.json([{id:'id',timestamp:1,file:'profile.md',summary:'snapshot'}]));
     rozApi.consolidate.mockImplementation(async () => {
-      updated=true; settings={...settings,profile:'changed',memory:'after'};
+      updated=true; settings={...settings,profile:'changed',memory:'after',memoryTopics:topics};
       return Response.json({accepted:true});
     });
     rozApi.undoConsolidation.mockImplementation(async () => {
-      updated=false; settings={...settings,profile:'original',memory:'before'};
+      updated=false; settings={...settings,profile:'original',memory:'before',memoryTopics:[]};
       return Response.json({});
     });
     rozApi.restoreContext.mockImplementation(async () => {
@@ -1419,14 +1420,17 @@ describe('roz UI', () => {
       await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(button);
     };
+    expect(view.getByText('profile.md · memory.md · memory/*.md')).toBeTruthy();
     await click('consolidationRun');
     await view.findByDisplayValue('changed');
     expect(view.getByDisplayValue('after')).toBeTruthy();
     fireEvent.click(view.getByText('consolidationDiff'));
-    expect(view.getByText('+new fact')).toBeTruthy();
+    expect(view.getByText(/memory\/build\.md\s+\+new fact/)).toBeTruthy();
+    expect(view.getByText(topics[0].summary)).toBeTruthy();
     await click('consolidationUndo');
     await view.findByDisplayValue('original');
     expect(view.getByDisplayValue('before')).toBeTruthy();
+    expect(view.queryByText(topics[0].summary)).toBeNull();
     fireEvent.click(view.getByText(/^consolidationHistory/));
     await click('consolidationRestore');
     await view.findByDisplayValue('restored');

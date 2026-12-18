@@ -114,7 +114,7 @@ function validate(value: unknown, limit: number): asserts value is string {
 
 const limitFor = (field: string) => field === 'memory' ? 16384 : 8192;
 
-function initialize(row: RozWorkspaceRow, root = row.directory || defaultRoot(row)) {
+function initialize(row: RozWorkspaceRow, root = row.directory || defaultRoot(row), scope: 'all' | 'consolidation' = 'all') {
   checkPath(root);
   if (!stat(root) && !row.directory) fs.mkdirSync(root, { mode: 0o700 });
   if (!row.directory && root === defaultRoot(row) && (fs.statSync(root).mode & 0o777) !== 0o700) {
@@ -128,6 +128,7 @@ function initialize(row: RozWorkspaceRow, root = row.directory || defaultRoot(ro
   if (read(marker) === null) {
     const legacy = JSON.parse(rozDb.getSettingsJson(row.owner) || '{}');
     for (const field of fields) {
+      if (scope === 'consolidation' && field === 'instructions') continue;
       const file = path.join(root, field + '.md');
       if (read(file, limitFor(field)) !== null) continue;
       const value = legacy?.[field];
@@ -135,16 +136,18 @@ function initialize(row: RozWorkspaceRow, root = row.directory || defaultRoot(ro
       validate(content, limitFor(field));
       atomic(file, content);
     }
+    // A first-use consolidation must leave instruction migration to the first full initialization.
+    if (scope === 'consolidation') return root;
     rozDb.markLegacyMainTools(row.owner);
     atomic(marker, '1');
   }
   return root;
 }
 
-function workspace(owner: number, write = false) {
+function workspace(owner: number, write = false, scope: 'all' | 'consolidation' = 'all') {
   const row = rozDb.ensureWorkspace(owner, randomUUID());
   if (write && row.target) throw new RozError('workspaceBusy', 409);
-  return initialize(row);
+  return initialize(row, undefined, scope);
 }
 
 function topicFile(root: string, topic: unknown, create = false) {
@@ -160,16 +163,23 @@ function readMemory(file: string) {
   return content;
 }
 
-function topics(root: string) {
+function topicFiles(root: string) {
   const dir = path.join(root, 'memory');
   if (!stat(dir)) return [];
   directory(root, 'memory');
-  return fs.readdirSync(dir).sort().flatMap(filename => {
-    const topic = filename.slice(0, -3);
-    if (!filename.endsWith('.md') || !topicPattern.test(topic)) return [];
-    const content = readMemory(path.join(dir, filename));
-    return content === null ? [] : [{ topic, filename, summary: summarizeMemoryTopic(content) }];
+  const names = fs.readdirSync(dir).filter(name => name.endsWith('.md'))
+    .map(name => name.slice(0,-3)).filter(topic => topicPattern.test(topic)).sort();
+  return names.flatMap(topic => {
+    const file = 'memory/' + topic + '.md';
+    const content = readMemory(path.join(root, file));
+    return content === null ? [] : [{ topic, file, content }];
   });
+}
+
+function topics(root: string) {
+  return topicFiles(root).map(({topic,content}) => ({
+    topic, filename: topic + '.md', summary: summarizeMemoryTopic(content),
+  }));
 }
 
 function mainFiles(root: string) {
@@ -249,7 +259,12 @@ function commitChanges(root: string, changes: Change[], publish?: (results: Publ
     }
     publish?.(results);
   } catch (error) {
-    for (const edit of published.reverse()) writeChange(edit.file, edit.after, edit.before);
+    const failures: unknown[] = [];
+    for (const edit of published.reverse()) {
+      try { writeChange(edit.file, edit.after, edit.before); }
+      catch (rollbackError) { failures.push(rollbackError); } // Still restore the other targets.
+    }
+    if (failures.length) throw new AggregateError([error, ...failures], 'Incomplete context rollback.');
     throw error;
   }
   return results;
@@ -275,6 +290,19 @@ function prepare(root: string, field: 'profile' | 'memory', args: Record<string,
     validate(after, limitFor(field));
   } else return reject('Expected replace + content, patch + oldText/newText or delete of an existing topic.');
   return { file, before, after: before === null && topic === undefined && after === '' ? null : after, summary };
+}
+
+function restoreChanges(root: string, ids: string[], versions?: Record<string, string | null>) {
+  const dir = directory(path.join(root, META), 'history');
+  const changes = ids.map(id => {
+    const { file, content } = loadSnapshot(dir, id);
+    const target = file.startsWith('memory/') ? topicFile(root,file.slice(7,-3)) : path.join(root,file);
+    const before = read(target, file === 'profile.md' ? 8192 : 16384);
+    if (versions && (!Object.hasOwn(versions, file) || versions[file] !== (before === null ? null : hash(before)))) conflict();
+    return { file: target, before, after: content, summary: 'Restore: ' + file };
+  });
+  if (new Set(changes.map(c => c.file)).size !== changes.length) reject('Duplicate restore target.');
+  return changes;
 }
 
 function contextChanged(owner: number) {
@@ -326,18 +354,33 @@ export const rozContext = {
     if (content === null) reject('Memory topic not found.', 'TOPIC_MISSING', 404);
     return { content, version: hash(content) };
   },
-  // Consolidation deliberately reads neither instructions nor topic files.
-  pair(owner: number) {
-    const root = workspace(owner);
+  topicPattern,
+  validateDraft(content: string, limit: number) {
+    validate(content, limit);
+  },
+  consolidationInput(owner: number) {
+    const root = workspace(owner, false, 'consolidation');
     const load = (field: 'profile' | 'memory') => {
       const content = read(path.join(root, field + '.md'), limitFor(field));
       if (content) checkCredentials(content);
-      return { field, content: content ?? '', version: content === null ? null : hash(content) };
+      return { content: content ?? '', version: content === null ? null : hash(content) };
     };
-    return [load('profile'), load('memory')];
+    return {
+      profile: load('profile'), memory: load('memory'),
+      topics: topicFiles(root).map(item => ({ ...item, version: hash(item.content) })),
+    };
+  },
+  applyConsolidation(owner: number, summary: string, edits: {
+    field: 'profile' | 'memory'; topic?: string; content: string | null; version: string | null;
+  }[], publish: (results: Published[]) => void) {
+    const root = workspace(owner, true, 'consolidation');
+    const changes = edits.map(edit => prepare(root, edit.field, {
+      ...edit, summary, mode: edit.content === null ? 'delete' : 'replace',
+    }));
+    if (commitChanges(root, changes, publish).length) contextChanged(owner);
   },
   mainDigests(owner: number, next?: string, previous?: string | null) {
-    const file = path.join(workspace(owner, next !== undefined), META, 'main-digests.json');
+    const file = path.join(workspace(owner, next !== undefined, 'consolidation'), META, 'main-digests.json');
     const limit = 1024 * 1024;
     if (next === undefined) return read(file, limit);
     if (Buffer.byteLength(next) > limit) reject('Main digests too large.');
@@ -345,7 +388,7 @@ export const rozContext = {
     return next;
   },
   consolidation(owner: number, next?: string, previous?: string | null) {
-    const file = path.join(workspace(owner, next !== undefined), META, 'consolidation.json');
+    const file = path.join(workspace(owner, next !== undefined, 'consolidation'), META, 'consolidation.json');
     if (next === undefined) return read(file, 65536);
     if (Buffer.byteLength(next) > 65536) reject('Consolidation state too large.');
     atomic(file, next, previous, 65536);
@@ -360,33 +403,28 @@ export const rozContext = {
       } catch { return []; } // Corrupt, linked or read-only targets are not restorable.
     }).slice(0,20);
   },
+  canUndo(owner: number, ids: string[], versions: Record<string, string | null>) {
+    if (!ids.length) return false;
+    try {
+      restoreChanges(workspace(owner, false, 'consolidation'), ids, versions);
+      return true;
+    } catch { return false; }
+  },
   restore(owner: number, snapshotId: string | string[], undo?: {
     versions: Record<string, string | null>; publish: () => void;
   }) {
-    const root = workspace(owner,true);
-    const dir = directory(path.join(root, META), 'history');
+    const root = workspace(owner, true, undo ? 'consolidation' : 'all');
     const ids = Array.isArray(snapshotId) ? snapshotId : [snapshotId];
-    const changes = ids.map(id => {
-      const { file, content } = loadSnapshot(dir, id);
-      const target = file.startsWith('memory/') ? topicFile(root,file.slice(7,-3),true) : path.join(root,file);
-      const before = read(target, file === 'profile.md' ? 8192 : 16384);
-      if (undo && (file.startsWith('memory/') || undo.versions[file] !== (before === null ? null : hash(before)))) conflict();
-      return { file: target, before, after: content, summary: 'Restore: ' + file };
-    });
-    if (new Set(changes.map(c => c.file)).size !== changes.length) reject('Duplicate restore target.');
+    const changes = restoreChanges(root, ids, undo?.versions);
+    if (changes.some(c => path.dirname(c.file) !== root)) directory(root, 'memory');
     const results = commitChanges(root, changes, undo?.publish);
     if (results.length) contextChanged(owner);
     return { restored: results.map(r => r.file) };
   },
-  update(owner: number, field: 'profile' | 'memory' | 'pair', args: Record<string, unknown>,
-    publish?: (results: Published[]) => void) {
+  update(owner: number, field: 'profile' | 'memory', args: Record<string, unknown>) {
     const root = workspace(owner, true);
-    const changes = field === 'pair'
-      ? (['profile','memory'] as const).map(key => prepare(root, key, {
-          mode: 'replace', summary: args.summary, content: args[key], version: args[key + 'Version'],
-        }))
-      : [prepare(root, field, args)];
-    const results = commitChanges(root, changes, publish);
+    const changes = [prepare(root, field, args)];
+    const results = commitChanges(root, changes);
     if (results.length) contextChanged(owner);
     const after = changes[0].after;
     const long = field === 'memory' && args.topic === undefined && after && after.replace(/\n$/, '').split('\n').length > 200;
