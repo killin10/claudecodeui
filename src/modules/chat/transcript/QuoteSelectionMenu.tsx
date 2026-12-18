@@ -36,7 +36,7 @@ const TOOLBAR_PRESS_GRACE_MS = 400;
 type QuoteSelectionMenuProps = {
   /** The transcript's scroll container: only text selected inside it can be quoted. */
   containerRef: RefObject<HTMLElement>;
-  onQuoteInReply: (selectedText: string) => void;
+  onQuoteInReply: (selectedText: string, prefix?: string) => void;
   /** Absent when a new session cannot be started from here, which hides that item. */
   onQuoteInNewSession?: (selectedText: string) => void;
 };
@@ -64,9 +64,12 @@ type SelectionAnchor = {
   byTouch: boolean;
 };
 
-type OpenMenu =
-  | { kind: 'context'; text: string; x: number; y: number }
-  | { kind: 'selection'; text: string; anchor: SelectionAnchor };
+type Quote = { text: string; prefix?: string };
+
+type OpenMenu = Quote & (
+  | { kind: 'context'; x: number; y: number }
+  | { kind: 'selection'; anchor: SelectionAnchor }
+);
 
 /** The range selected right now, or null when nothing is. */
 function readSelectedRange(): Range | null {
@@ -90,9 +93,9 @@ const isSameRange = (first: Range, second: Range): boolean => (
  * said, inside this transcript. A selection that starts in the user's own turn
  * is not a quote of the agent, and one outside the transcript is not ours.
  */
-function readQuotableSelection(container: HTMLElement): { text: string; range: Range } | null {
+function readQuotableSelection(container: HTMLElement): (Quote & { range: Range }) | null {
   const selection = window.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) {
     return null;
   }
 
@@ -109,8 +112,20 @@ function readQuotableSelection(container: HTMLElement): { text: string; range: R
     return null;
   }
 
+  // Host cards opt in only their body. Never bind a mixed selection to one
+  // card or include its controls when a selection handle slips past the body.
+  const body = startElement?.closest('[data-quote-body]');
+  if (message.closest('[data-quote-host]') && !body?.contains(range.endContainer)) {
+    return null;
+  }
+  if (!message.contains(range.endContainer)
+    && Array.from(container.querySelectorAll('[data-quote-host]')).some(host => range.intersectsNode(host))) {
+    return null;
+  }
+
   const text = selection.toString().trim();
-  return text ? { text, range } : null;
+  const prefix = startElement?.closest<HTMLElement>('[data-quote-prefix]')?.dataset.quotePrefix;
+  return text ? { text, prefix, range } : null;
 }
 
 const isPointOnRange = (range: Range, clientX: number, clientY: number): boolean => (
@@ -228,10 +243,10 @@ export default function QuoteSelectionMenu({
       if (!selected || !anchor || isDismissed) {
         return null;
       }
-      if (current && current.text === selected.text && isSameAnchor(current.anchor, anchor)) {
+      if (current && current.text === selected.text && current.prefix === selected.prefix && isSameAnchor(current.anchor, anchor)) {
         return current;
       }
-      return { kind: 'selection', text: selected.text, anchor };
+      return { kind: 'selection', text: selected.text, prefix: selected.prefix, anchor };
     });
   }, [containerRef]);
 
@@ -294,12 +309,13 @@ export default function QuoteSelectionMenu({
       }
       // A toolbar for text that is no longer what is selected goes at once;
       // the one for the new selection waits until it has stopped changing.
-      const selectedText = readQuotableSelection(container)?.text;
+      const selected = readQuotableSelection(container);
+      const selectedText = selected?.text;
       if (selectedText !== dismissedTextRef.current) {
         dismissedTextRef.current = null;
       }
       setMenu((current) => (
-        current?.kind === 'selection' && current.text !== selectedText ? null : current
+        current?.kind === 'selection' && (current.text !== selectedText || current.prefix !== selected?.prefix) ? null : current
       ));
       if (!isSelectingWithMouseRef.current) {
         scheduleToolbarSync(SELECTION_SETTLE_MS);
@@ -346,7 +362,7 @@ export default function QuoteSelectionMenu({
       }
 
       event.preventDefault();
-      setMenu({ kind: 'context', text: selected.text, x: event.clientX, y: event.clientY });
+      setMenu({ kind: 'context', text: selected.text, prefix: selected.prefix, x: event.clientX, y: event.clientY });
     };
 
     // Capture phase: a press has to be read before the browser acts on it.
@@ -498,7 +514,7 @@ export default function QuoteSelectionMenu({
       key: 'reply',
       label: t('quote.reply'),
       icon: TextQuoteIcon,
-      onSelect: quoteAndClearSelection(onQuoteInReply),
+      onSelect: quoteAndClearSelection(text => menu.prefix ? onQuoteInReply(text, menu.prefix) : onQuoteInReply(text)),
     },
     ...(onQuoteInNewSession ? [{
       key: 'newSession',

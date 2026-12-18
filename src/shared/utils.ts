@@ -19,6 +19,19 @@ export function isGroupedChatMessage(message: ChatMessage, previous: ChatMessage
 
 // ---------------------------
 
+//----------------- ROZ REPLY REFERENCES ------------
+
+/** Match a leading task link or event anchor, including legacy assistant URLs. */
+const ROZ_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/(roz|assistant)(?:#\1-event-\d+|\/tasks\/[^)\s]+)\)\s*/;
+
+/** Shared by RozPage's reply button and selection actions; keep blockquotes on their own line. */
+export function applyRozReplyPrefix(value: string, prefix: string): string {
+  const body = value.replace(ROZ_REPLY_PREFIX_PATTERN, '');
+  return body.startsWith('>') ? `${prefix.trimEnd()}\n\n${body}` : prefix + body;
+}
+
+// ---------------------------
+
 //----------------- DEPLOYMENT MODE ------------
 
 /** Selects hosted or self-hosted features for this build. */

@@ -14,10 +14,8 @@ import {
 } from '@/modules/roz/utils/rozNavigation';
 import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
-import { copyTextToClipboard } from '@/shared/utils';
+import { applyRozReplyPrefix, copyTextToClipboard } from '@/shared/utils';
 import type { RozOutputFile, RozTaskEvent, RozTaskEventKind } from '@shared/roz';
-
-const ROZ_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/(roz|assistant)(?:#\1-event-\d+|\/tasks\/[^)\s]+)\)\s*/;
 
 type EventVisualStyle = {
   icon: typeof CheckCircle2;
@@ -66,7 +64,7 @@ export function formatRozTaskReplyPrefix(id: number | string, title: string): st
 
 /** Replaces any existing task event reply prefix at the start of composer text. Used by `RozPage`. */
 export function replaceRozTaskReplyPrefix(value: string, id: number | string, title: string): string {
-  return formatRozTaskReplyPrefix(id, title) + value.replace(ROZ_REPLY_PREFIX_PATTERN, '');
+  return applyRozReplyPrefix(value, formatRozTaskReplyPrefix(id, title));
 }
 
 // Compare whole directories, never a partial name such as /repo/src and /repo/src-old.
@@ -107,7 +105,7 @@ function DeliveredFiles({ files, onFileOpen }: {
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
   return (
-    <div className="min-w-0 space-y-1 text-xs">
+    <div data-quote-ignore="true" className="min-w-0 space-y-1 text-xs">
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
         className="flex max-w-full items-center gap-1 rounded-md px-1.5 py-1 font-medium hover:bg-accent">
         <Chevron aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
@@ -168,7 +166,7 @@ export function RozTaskEventCard({
 
   return (
     <div ref={cardRef} className={`space-y-2.5 rounded-xl border px-3.5 py-3 text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`}>
-      <div className="flex flex-wrap items-center gap-2">
+      <div data-quote-ignore="true" className="flex flex-wrap items-center gap-2">
         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${style.badge}`}>
           <KindIcon aria-hidden="true" className="h-3 w-3" />
           {t(style.labelKey)}
@@ -184,13 +182,17 @@ export function RozTaskEventCard({
         )}
         <div className="ms-auto min-w-0 max-w-full"><TaskExecutionLabel provider={event.provider} model={event.model} /></div>
       </div>
-      <div className="prose prose-sm max-w-none overflow-x-auto break-words leading-relaxed text-foreground/95 dark:prose-invert [&_p]:whitespace-pre-line">
+      <div
+        data-quote-body
+        data-quote-prefix={!event.deleted && event.kind !== 'system' ? formatRozTaskReplyPrefix(event.id, event.title) : undefined}
+        className="prose prose-sm max-w-none overflow-x-auto break-words leading-relaxed text-foreground/95 dark:prose-invert [&_p]:whitespace-pre-line"
+      >
         <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>
           {event.body}
         </ReactMarkdown>
       </div>
       {event.artifacts.length > 0 && (
-        <div className="space-y-1.5">
+        <div data-quote-ignore="true" className="space-y-1.5">
           {event.artifacts.map((artifact) => (
             <div key={artifact.id} className="rounded-lg border border-border/60 bg-background/70 px-2.5 py-1.5">
               {artifact.path && onFileOpen ? (
@@ -221,13 +223,13 @@ export function RozTaskEventCard({
         </div>
       )}
       {Boolean(event.filesReported) && !event.files?.length && !event.artifacts.length && (
-        <span className="text-xs text-muted-foreground">{t('roz:noDeliveredFiles')}</span>
+        <span data-quote-ignore="true" className="text-xs text-muted-foreground">{t('roz:noDeliveredFiles')}</span>
       )}
       {event.files && event.files.length > 0 && (
         <DeliveredFiles key={event.id} files={event.files} onFileOpen={onFileOpen} />
       )}
       {!event.deleted && (
-        <div className="flex flex-wrap items-center gap-3 pt-0.5">
+        <div data-quote-ignore="true" className="flex flex-wrap items-center gap-3 pt-0.5">
           <button
             type="button"
             className={`transition-colors ${style.replyButton}`}

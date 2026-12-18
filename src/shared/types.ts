@@ -505,6 +505,8 @@ export type ChatHostExtension = {
       quoteIntoComposer: (transform: (current: string) => string) => void;
     },
   ) => ReactNode;
+  /** Replace the draft's host reference when quoting a body with a data-quote-prefix. */
+  applyQuotePrefix?: (draft: string, prefix: string) => string;
   pendingComposerTransform?: ChatHostComposerTransform | null;
   onComposerTransformApplied?: (id: string) => void;
 };

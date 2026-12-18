@@ -21,7 +21,7 @@ vi.mock('react-i18next', () => ({
  * made by any means and leave with it.
  */
 
-const onQuoteInReply = vi.fn<(selectedText: string) => void>();
+const onQuoteInReply = vi.fn<(selectedText: string, prefix?: string) => void>();
 const onQuoteInNewSession = vi.fn<(selectedText: string) => void>();
 
 // jsdom lays nothing out, so a range has no rectangles of its own. Every
@@ -37,6 +37,15 @@ function renderTranscript(withNewSession = true) {
   render(
     <div ref={containerRef} data-testid="transcript">
       <div className="chat-message assistant"><p data-testid="reply">The cable is too short for the desk.</p></div>
+      <section data-quote-host>
+        <div className="chat-message assistant">
+          <span data-testid="author">Author</span>
+          <div data-quote-body data-quote-prefix="[Source](/item) ">
+            <p data-testid="body">Task <strong>finished</strong>.</p>
+          </div>
+          <button data-quote-ignore="true" data-testid="action">Reply</button>
+        </div>
+      </section>
       <section data-quote-ignore="true">
         <div className="chat-message assistant"><p data-testid="host-event">Task finished cleanly.</p></div>
       </section>
@@ -146,6 +155,39 @@ test('the toolbar quotes the selected text in reply', () => {
   assert.deepEqual(onQuoteInReply.mock.calls, [['The cable is too short for the desk.']]);
   assert.equal(isShown('toolbar'), false);
   assert.equal(window.getSelection()?.isCollapsed, true);
+});
+
+test('a host body passes its prefix through touch and right-click reply actions only', () => {
+  renderTranscript();
+  selectByTouch('body');
+  fireEvent.click(screen.getByText('quote.reply'));
+  selectWithMouse('body');
+  rightClick(screen.getByTestId('body'));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'quote.reply' }));
+  assert.deepEqual(onQuoteInReply.mock.calls, [
+    ['Task finished.', '[Source](/item) '],
+    ['Task finished.', '[Source](/item) '],
+  ]);
+  selectWithMouse('body');
+  fireEvent.click(screen.getByText('quote.replyInNewSession'));
+  assert.deepEqual(onQuoteInNewSession.mock.calls, [['Task finished.']]);
+});
+
+test('a host selection must stay within one body, excluding controls and author metadata', () => {
+  renderTranscript();
+  for (const id of ['action', 'author']) {
+    selectWithMouse(id);
+    assert.equal(isShown('toolbar'), false);
+  }
+  const body = screen.getByTestId('body');
+  const action = screen.getByTestId('action');
+  window.getSelection()?.setBaseAndExtent(body, 0, action, 1);
+  fireEvent(document, new Event('selectionchange'));
+  act(() => { vi.advanceTimersByTime(300); });
+  assert.equal(isShown('toolbar'), false);
+  assert.equal(rightClick(body), true);
+  window.getSelection()?.setBaseAndExtent(screen.getByTestId('reply'), 0, body, 1);
+  assert.equal(rightClick(body), true);
 });
 
 test('the toolbar quotes the selected text in a new session', () => {

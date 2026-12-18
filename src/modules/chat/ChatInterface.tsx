@@ -452,13 +452,6 @@ function ChatInterface({
     window.requestAnimationFrame(focusWhenQuoted);
   }, [textareaRef]);
 
-  /** Quotes text selected in a reply into this session's composer, ready to be answered. */
-  const handleQuoteInReply = useCallback((selectedText: string) => {
-    const quoteBlock = buildQuoteBlock(selectedText);
-    setInput((previous) => appendQuoteToDraft(previous, quoteBlock));
-    focusComposerAfterQuote(quoteBlock);
-  }, [focusComposerAfterQuote, setInput]);
-
   const quoteSourceSessionId = selectedSession?.id || currentSessionId;
   const quoteSourceTitle = selectedSession?.summary || selectedSession?.title;
   /**
@@ -609,7 +602,7 @@ function ChatInterface({
       defaultValue: PROVIDER_DISPLAY_NAMES[provider as LLMProvider] ?? provider,
     });
 
-  const { timeline, renderHostEvent } = useChatHostIntegration({
+  const { timeline, renderHostEvent, applyQuotePrefix } = useChatHostIntegration({
     visibleMessages,
     chatMessages,
     hasMoreMessages,
@@ -621,6 +614,15 @@ function ChatInterface({
     textareaRef,
     onFileOpen,
   });
+
+  const handleQuoteInReply = useCallback((selectedText: string, prefix?: string) => {
+    const quoteBlock = buildQuoteBlock(selectedText);
+    setInput((previous) => {
+      const draft = prefix && applyQuotePrefix ? applyQuotePrefix(previous, prefix) : previous;
+      return appendQuoteToDraft(draft, quoteBlock);
+    });
+    focusComposerAfterQuote(quoteBlock);
+  }, [applyQuotePrefix, focusComposerAfterQuote, setInput]);
 
   if (!selectedProject) {
     return (

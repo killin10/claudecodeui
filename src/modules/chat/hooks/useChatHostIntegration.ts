@@ -110,6 +110,7 @@ export function useChatHostIntegration({
 
   return {
     timeline,
+    applyQuotePrefix: hostExtension?.applyQuotePrefix,
     renderHostEvent: hostRenderTimelineEvent ? renderHostTimelineEvent : undefined,
   };
 }

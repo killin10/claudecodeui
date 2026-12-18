@@ -690,6 +690,12 @@ test('task questions survive supplements, validate references, and deliver a tex
     const quote = `[Delivery](/${prefix}#${prefix}-event-${question.id}) keep it`;
     assert.equal(referencedEvent(1, quote)?.reference, pending.questionId);
     assert.equal(referencedEvent(2, quote), undefined);
+    const selection = `[Delivery](/${prefix}#${prefix}-event-${question.id})\n\n> Which version?\n\nv2`;
+    assert.deepEqual(referencedEvent(1, selection), {
+      taskId: item.id, kind: 'question', reference: pending.questionId, body: question.body,
+    });
+    assert.equal(referencedEvent(2, selection), undefined);
+    assert.equal(referencedEvent(1, `[Delivery](/${prefix}#${prefix}-event-999999999)\n\n> Which version?`), undefined);
     const taskLink = `[Delivery](/${prefix}/tasks/${item.id}) keep it`;
     assert.equal(referencedEvent(1, taskLink)?.taskId, item.id);
     assert.equal(referencedEvent(2, taskLink), undefined);
@@ -704,6 +710,12 @@ test('task questions survive supplements, validate references, and deliver a tex
   settle(second, 'succeeded', '');
   const revised = rozService.task(1, item.id);
   assert.notEqual(revised.questionId, pending.questionId);
+  // Both events have the same text. Only the event id distinguishes the two questions.
+  for (const questionId of [pending.questionId, revised.questionId]) {
+    const event = taskEvents(1, 0).find(entry => entry.task === item.id && entry.run === questionId && entry.kind === 'question')!;
+    const selected = `[Delivery](/roz#roz-event-${event.id})\n\n> Which version?\n\nv2`;
+    assert.equal(referencedEvent(1, selected)?.reference, questionId);
+  }
   assert.throws(() => rozService.reply(1, item.id, { revision: revised.revision, questionId: pending.questionId, body: 'v2' }));
   rozService.reply(1, item.id, { revision: revised.revision, questionId: revised.questionId, body: 'v2' });
   const final = claim();

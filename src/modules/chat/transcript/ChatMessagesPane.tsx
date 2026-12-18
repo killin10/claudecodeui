@@ -44,7 +44,7 @@ type ComposerPaneProps = {
   setInput: Dispatch<SetStateAction<string>>;
   revealMessage: (message: ChatMessage) => void;
   sendMessage: (message: unknown) => void;
-  onQuoteInReply: (selectedText: string) => void;
+  onQuoteInReply: (selectedText: string, prefix?: string) => void;
 };
 
 type ChatMessagesPaneProps = ((ComposerPaneProps & { readOnly?: boolean }) |
@@ -397,7 +397,7 @@ function ChatMessagesPane({
                 prevMessage = null;
                 const anchor = hostEvent.anchorId;
                 return (
-                  <section id={anchor} key={anchor} data-quote-ignore="true">
+                  <section id={anchor} key={anchor} data-quote-host>
                     <MessageComponent message={item} prevMessage={null} provider={typeof item.provider === 'string' ? item.provider : ''} createDiff={createDiff}>
                       {renderHostEvent(item)}
                     </MessageComponent>

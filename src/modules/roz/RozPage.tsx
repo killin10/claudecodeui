@@ -7,7 +7,7 @@ import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
-import { isCliDefaultSentinel } from '@/shared/utils';
+import { applyRozReplyPrefix, isCliDefaultSentinel } from '@/shared/utils';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
@@ -131,9 +131,9 @@ function RozChatHostBridge({
       if (!event) return null;
       if (event.kind === 'system') return (
         <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm text-foreground">
-          <strong>{t('consolidationTitle')}</strong>
-          <pre dir="auto" className="whitespace-pre-wrap break-words text-xs">{event.body}</pre>
-          <NavLink className="inline-block text-primary underline" to="/roz/settings">{t('consolidationReview')}</NavLink>
+          <strong data-quote-ignore="true">{t('consolidationTitle')}</strong>
+          <pre data-quote-body dir="auto" className="whitespace-pre-wrap break-words text-xs">{event.body}</pre>
+          <NavLink data-quote-ignore="true" className="inline-block text-primary underline" to="/roz/settings">{t('consolidationReview')}</NavLink>
         </div>
       );
       return (
@@ -170,6 +170,7 @@ function RozChatHostBridge({
       timelineEvents,
       activeTimelineAnchorId,
       renderTimelineEvent,
+      applyQuotePrefix: applyRozReplyPrefix,
       pendingComposerTransform: quote ?? pendingComposerTransform,
       onComposerTransformApplied: quote ? clearQuote : onComposerTransformApplied,
     }),

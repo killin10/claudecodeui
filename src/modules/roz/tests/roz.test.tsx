@@ -214,6 +214,9 @@ describe('roz UI', () => {
     );
     for (const link of ['/roz#roz-event-1', '/assistant#assistant-event-1', '/roz/tasks/t1', '/assistant/tasks/t1']) {
       assert.equal(replaceRozTaskReplyPrefix(`[Old](${link}) follow up`, 9, 'New'), '[New](/roz#roz-event-9) follow up');
+      const quoted = `[Old](${link})\n\n> text\n\nanswer`;
+      const next = '[New](/roz#roz-event-9)\n\n> text\n\nanswer';
+      assert.equal(replaceRozTaskReplyPrefix(quoted, 9, 'New'), next);
     }
   });
 
@@ -248,6 +251,12 @@ describe('roz UI', () => {
     getByText('Pi · fixture-model');
     fireEvent.click(getByText('Summary'));
     fireEvent.click(getByRole('button', { expanded: false }));
+    const body = getByText('主服务实测');
+    assert.equal(body.closest('[data-quote-ignore]'), null);
+    assert.equal(body.closest('[data-quote-body]')?.getAttribute('data-quote-prefix'), '[Weekly Report](/roz#roz-event-12) ');
+    for (const label of ['Weekly Report', 'Pi · fixture-model', 'Summary', '/tmp/report.md', 'roz:reply', 'roz:openSession']) {
+      assert.ok(getByText(label).closest('[data-quote-ignore="true"]'), label);
+    }
     fireEvent.click(getByText('/tmp/report.md'));
     fireEvent.click(getByText('roz:reply'));
     assert.deepEqual(opened, ['/tmp/summary.md', '/tmp/report.md']);
@@ -265,6 +274,8 @@ describe('roz UI', () => {
     assert.equal(queryByText('roz:reply'), null);
     assert.equal(queryByText('roz:openSession'), null);
     getByText('Weekly Report · roz:deletedTask');
+    assert.ok(getByText('主服务实测').closest('[data-quote-body]'));
+    assert.equal(getByText('主服务实测').closest('[data-quote-prefix], [data-quote-ignore]'), null);
   });
 
   it('WorkspaceDirectory refreshes immediately on roz_settings_changed websocket events', async () => {
@@ -620,6 +631,17 @@ describe('roz UI', () => {
       data: taskEvent,
     });
     assert.equal(capturedExtension?.pendingComposerTransform?.id, '77');
+    assert.equal(capturedExtension?.applyQuotePrefix?.('[Old](/roz#roz-event-1) draft', formatRozTaskReplyPrefix(77, taskEvent.title)),
+      '[Nightly Check](/roz#roz-event-77) draft');
+    const notice = { ...taskEvent, kind: 'system', body: 'Daily notes' };
+    const systemCard = capturedExtension?.renderTimelineEvent?.(
+      { ...injected, hostEvent: { ...injected.hostEvent!, data: notice } }, { quoteIntoComposer: vi.fn() },
+    );
+    const view = render(<MemoryRouter>{systemCard}</MemoryRouter>);
+    assert.ok(view.getByText('Daily notes').closest('[data-quote-body]'));
+    assert.equal(view.getByText('Daily notes').closest('[data-quote-prefix], [data-quote-ignore]'), null);
+    assert.ok(view.getByText('consolidationTitle').closest('[data-quote-ignore="true"]'));
+    assert.ok(view.getByText('consolidationReview').closest('[data-quote-ignore="true"]'));
 
     for (const next of ['小维', '']) {
       name = next;
