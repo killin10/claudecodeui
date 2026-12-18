@@ -8,6 +8,72 @@ import type { ChatMessage, LLMProvider, Plugin, Project, ProjectSession, QuickSe
 
 //----------------- CHAT TRANSCRIPT ------------
 
+/**
+ * Keys for both independently projected search results and lazy DOM rows.
+ * Count duplicate ids from the tail, so clipping older history can't renumber
+ * the visible slice. Host events are added only to the rendered timeline.
+ */
+export function transcriptRowKeys(messages: ChatMessage[]): string[] {
+  const keys = new Array<string>(messages.length);
+  const counts = new Map<string, number>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.hostEvent) continue;
+    const role = message.isThinking ? 'thinking' : message.isToolUse ? 'tool'
+      : message.isTaskNotification ? 'notification' : message.type;
+    // Each key is a single selector-safe token; folded groups expose all their tokens.
+    const id = message.id ?? message.toolId ?? message.timestamp;
+    const base = `${encodeURIComponent(role)}:${encodeURIComponent(String(id))}`;
+    const occurrence = counts.get(base) ?? 0;
+    counts.set(base, occurrence + 1);
+    keys[i] = occurrence ? `${occurrence}:${base}` : base;
+  }
+  return keys;
+}
+
+/** Reduce Markdown source and rendered selections to comparable letters and digits. */
+export const toQuoteMatchText = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** Find the innermost block at the start of a match, even across inline markup or paragraphs. */
+function quotedBlock(row: HTMLElement, quote: string): HTMLElement | null {
+  const body = row.querySelector('[data-quote-body], .prose');
+  const needle = toQuoteMatchText(quote);
+  if (!body || !needle) return null;
+
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const runs: { end: number; node: Node }[] = [];
+  let text = '';
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.closest('button, [aria-hidden="true"], [data-quote-ignore]')) continue;
+    const part = toQuoteMatchText(node.textContent ?? '');
+    if (!part) continue;
+    text += part;
+    runs.push({ end: text.length, node });
+  }
+
+  let start = text.indexOf(needle);
+  // A selection can extend into another message. Prefer its first matching line.
+  if (start < 0) {
+    for (const line of quote.split('\n')) {
+      const fragment = toQuoteMatchText(line);
+      if (!fragment) continue;
+      start = text.indexOf(fragment);
+      if (start >= 0) break;
+    }
+  }
+  if (start < 0) return null;
+  const first = runs.find(run => run.end > start);
+  return first?.node.parentElement?.closest<HTMLElement>('[data-quote-paragraph], p, li, blockquote, pre, h1, h2, h3, h4, h5, h6, tr') ?? null;
+}
+
+/** Center and flash a search hit or the quoted passage inside a mounted reply or host card. */
+export function highlightTranscriptTarget(row: HTMLElement, quote?: string): void {
+  const target = (quote && quotedBlock(row, quote)) || row;
+  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  target.classList.add('search-highlight-flash');
+  setTimeout(() => target.classList.remove('search-highlight-flash'), 4000);
+}
+
 /** Share an author across consecutive rows of the same type, never across notices or side questions. */
 export function isGroupedChatMessage(message: ChatMessage, previous: ChatMessage | null): boolean {
   if (!previous || previous.type !== message.type || message.sideQuestion || previous.sideQuestion

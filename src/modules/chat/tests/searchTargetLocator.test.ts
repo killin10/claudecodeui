@@ -18,10 +18,8 @@ import type { ChatMessage } from '@/shared/types';
  *
  * Resolving the index from the message data first is what makes a miss
  * detectable — findSearchTargetIndex returns -1 and the jump declines rather
- * than pretending. The DOM step still ends in a nearest-timestamp match on its
- * final retry (useChatSessionState's findRenderedMessageElement with
- * allowNearest), but only for a target it has already resolved: a hit collapsed
- * inside a tool group is rendered under the group's own first timestamp.
+ * than pretending. The DOM lookup then uses the resolved row key, including
+ * for a tool collapsed into a group with a different timestamp.
  */
 
 const message = (content: string, timestamp: string): ChatMessage => ({
@@ -199,6 +197,16 @@ test('a reply after the quoting turn is used only when nothing earlier has the w
     findSearchTargetIndex(laterOnly, { quote: 'pasted from elsewhere entirely', quotedAt: '2024-01-01T10:01:00.000Z' }),
     2,
   );
+});
+
+test('visible answers outrank nearer thinking, including when only a fragment matches', () => {
+  const quote = 'The installation guide is ready.\nNow run the setup script.';
+  const answer = message(quote, '2024-01-01T10:01:00Z');
+  const thinking = { ...answer, isThinking: true };
+  assert.equal(findSearchTargetIndex([answer, thinking], { quote }), 0);
+  assert.equal(findSearchTargetIndex([{ ...answer, content: quote.split('\n')[0] }, thinking], { quote }), 0);
+  assert.equal(findSearchTargetIndex([thinking], { quote }), 0);
+  assert.equal(hasCertainQuoteSource([thinking], { quote }), false, 'an older page may hold the visible reply');
 });
 
 test('a quote selected across a link still finds its reply', () => {

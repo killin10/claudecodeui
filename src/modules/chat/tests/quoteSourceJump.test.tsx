@@ -100,6 +100,7 @@ async function jumpToQuoteSource(options: {
   wholeTranscript?: NormalizedMessage[];
   sideQuestions?: SideQuestion[];
   quotedAtMinute: number;
+  lazyAnswer?: boolean;
 }) {
   const wholeTranscript = options.wholeTranscript ?? options.loadedPage;
   const store = createStore(options.loadedPage, wholeTranscript);
@@ -122,20 +123,30 @@ async function jumpToQuoteSource(options: {
 
   // Every row the transcript could render, so the jump can land on any of them.
   const container = document.createElement('div');
-  const minutes = [
-    ...wholeTranscript.map((message) => message.timestamp),
-    ...(options.sideQuestions ?? []).map((item) => item.createdAt),
-  ];
-  for (const timestamp of new Set(minutes)) {
+  const { normalizedToChatMessages } = await import('@/modules/chat/hooks/useChatMessages');
+  const { mergeSideQuestions } = await import('@/modules/chat/utils/sideQuestions');
+  const messages = mergeSideQuestions(normalizedToChatMessages(wholeTranscript), options.sideQuestions ?? []);
+  const { transcriptRowKeys } = await import('@/shared/utils');
+  const keys = transcriptRowKeys(messages);
+  for (const [index, message] of messages.entries()) {
     const row = document.createElement('div');
-    row.setAttribute('data-message-timestamp', String(timestamp));
+    row.dataset.messageTimestamp = String(message.timestamp);
+    row.dataset.messageKey = keys[index];
     container.appendChild(row);
   }
+  const answer = container.querySelector<HTMLElement>('[data-message-key="assistant:m-4"]');
+  if (options.lazyAnswer && answer) answer.dataset.placeholder = 'true';
   (result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
 
   const scrolledTo: Array<string | null> = [];
   Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
-    scrolledTo.push(this.getAttribute('data-message-timestamp'));
+    scrolledTo.push(this.getAttribute('data-message-timestamp') ?? this.tagName);
+    if (this === answer && answer.dataset.placeholder) {
+      setTimeout(() => {
+        delete answer.dataset.placeholder;
+        answer.innerHTML = `<div class="prose"><p>First</p><ul><li><p>${QUOTE}</p></li></ul></div>`;
+      }, 50);
+    }
   };
 
   // The session's first page arrives.
@@ -153,6 +164,7 @@ async function jumpToQuoteSource(options: {
 
   return {
     scrolledTo,
+    container,
     fetchedWholeTranscript: store.fetchFromServer.mock.calls.some(([, fetchOptions]) => fetchOptions.limit === null),
   };
 }
@@ -171,6 +183,19 @@ afterEach(() => {
   vi.resetModules();
 });
 
+test('a lazy answer sharing a time with reasoning mounts before its innermost block flashes', async () => {
+  const source = turn('assistant', `First\n\n- ${QUOTE}`, 4);
+  const jump = await jumpToQuoteSource({
+    loadedPage: [{ ...source, kind: 'thinking', content: 'Reasoning' }, source, turn('user', QUOTE, 5)],
+    quotedAtMinute: 5,
+    lazyAnswer: true,
+  });
+  assert.deepEqual(jump.scrolledTo, [at(4), 'P']);
+  assert.equal(jump.container.querySelector('li > p.search-highlight-flash')?.textContent, QUOTE);
+  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  assert.equal(jump.container.querySelector('.search-highlight-flash'), null);
+});
+
 test('a quote whose reply is on the loaded page scrolls to it without fetching the rest', async () => {
   const older = turn('assistant', 'An unrelated reply from long before.', 0);
   const source = turn('assistant', `Sure. ${QUOTE}`, 4);
@@ -183,6 +208,7 @@ test('a quote whose reply is on the loaded page scrolls to it without fetching t
   });
 
   assert.deepEqual(jump.scrolledTo, [at(4)]);
+  assert.equal(jump.container.querySelector('.search-highlight-flash')?.getAttribute('data-message-key'), 'assistant:m-4');
   assert.equal(jump.fetchedWholeTranscript, false);
 });
 

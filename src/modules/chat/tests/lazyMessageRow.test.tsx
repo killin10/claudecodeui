@@ -62,6 +62,7 @@ function Harness({
     <div ref={scrollContainerRef}>
       <LazyMessageRow
         lazyRows={lazyRows}
+        messageKey="assistant:example"
         timestamp="2026-01-01T00:00:00.000Z"
         initiallyNearViewport={initiallyNearViewport}
       >
@@ -121,7 +122,8 @@ describe('LazyMessageRow', () => {
 
     expect(queryByTestId('row-content')).toBeNull();
     const wrapper = container.querySelector('[data-message-timestamp="2026-01-01T00:00:00.000Z"]');
-    expect(wrapper).not.toBeNull();
+    expect(wrapper?.getAttribute('data-message-key')).toBe('assistant:example');
+    expect(wrapper?.getAttribute('data-placeholder')).toBe('true');
     expect((wrapper as HTMLElement).style.height).not.toBe('');
   });
 

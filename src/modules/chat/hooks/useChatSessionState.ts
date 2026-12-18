@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import type { MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { highlightTranscriptTarget, transcriptRowKeys } from '@/shared/utils';
 import { api } from '@/shared/api';
 import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
@@ -31,56 +32,11 @@ const SEARCH_TARGET_CONTEXT_MESSAGES = 20;
 const SEARCH_SCROLL_RETRIES = 20;
 const SEARCH_SCROLL_RETRY_DELAY_MS = 150;
 
-/**
- * Finds the rendered row for a resolved search target.
- *
- * Only an exact timestamp match counts while retries remain: the widened window
- * may not be committed yet, and accepting the nearest row then would scroll to
- * an arbitrary message and flash the highlight on it — the silent wrong answer
- * this rewrite exists to remove. `allowNearest` is used on the final attempt
- * because a hit on the second or later call of a collapsed tool group has no row
- * of its own; groupConsecutiveTools stamps the group with the run's FIRST
- * timestamp, so the group row is the nearest, not an exact, match.
- */
-function findRenderedMessageElement(
-  container: HTMLElement,
-  timestamp: unknown,
-  allowNearest: boolean,
-): HTMLElement | null {
-  const targetTimestamp = String(timestamp);
-  const targetTime = new Date(targetTimestamp).getTime();
-  const candidates = container.querySelectorAll<HTMLElement>('[data-message-timestamp]');
-
-  let nearest: HTMLElement | null = null;
-  let nearestDistance = Infinity;
-
-  for (const candidate of candidates) {
-    const candidateTimestamp = candidate.getAttribute('data-message-timestamp');
-    if (!candidateTimestamp) {
-      continue;
-    }
-    if (candidateTimestamp === targetTimestamp) {
-      return candidate;
-    }
-
-    if (!allowNearest) {
-      continue;
-    }
-
-    const candidateTime = new Date(candidateTimestamp).getTime();
-    if (!Number.isFinite(candidateTime) || !Number.isFinite(targetTime)) {
-      continue;
-    }
-
-    const distance = Math.abs(candidateTime - targetTime);
-    if (distance < nearestDistance) {
-      nearestDistance = distance;
-      nearest = candidate;
-    }
-  }
-
-  return nearest;
+/** A folded tool has no row of its own. Match its actual group, never a timestamp neighbour. */
+function findRenderedMessageElement(container: HTMLElement, key: string): HTMLElement | null {
+  return container.querySelector<HTMLElement>(`[data-message-key~="${key}"]`);
 }
+
 /** Stable empty list so `chatMessages` keeps its identity while no session is selected. */
 const NO_MESSAGES: NormalizedMessage[] = [];
 
@@ -647,9 +603,7 @@ export function useChatSessionState({
     // A search jump belongs to the transcript it was requested against. Left
     // armed across a session change it did two visible things to the session
     // the user actually opened: the initial scroll bailed (it declines while a
-    // jump is pending) so the transcript opened part-way up, and then, once the
-    // retries ran out and started accepting the nearest row by timestamp, it
-    // scrolled to an unrelated message and flashed the search highlight on it.
+    // jump is pending) and a reused message id could flash an unrelated row.
     //
     // Clearing it here is safe for the jump itself: the effect that reads
     // `__searchTargetSnippet` off the newly selected session runs after this
@@ -947,6 +901,7 @@ export function useChatSessionState({
     if (!isActive || !searchTarget || chatMessages.length === 0 || isLoadingSessionMessages) return;
 
     const target = searchTarget;
+    if (searchScrollTimerRef.current) clearTimeout(searchScrollTimerRef.current);
     setSearchTarget(null);
 
     const scrollToTarget = async () => {
@@ -1026,25 +981,21 @@ export function useChatSessionState({
       );
       setVisibleMessageCount((previous) => Math.max(previous, requiredVisibleCount));
 
-      const targetTimestamp = messagesForSearch[targetIndex].timestamp;
-
+      const targetKey = transcriptRowKeys(messagesForSearch)[targetIndex];
+      let pendingRow: HTMLElement | null = null;
       const scrollToRenderedTarget = (retriesLeft: number) => {
         const container = scrollContainerRef.current;
         if (!container) return;
 
-        // The target is inside the window by construction, so this only waits
-        // for React to commit the widened list. A target collapsed inside a
-        // tool group resolves to that group, which carries the same timestamp.
-        const targetElement = findRenderedMessageElement(
-          container,
-          targetTimestamp,
-          retriesLeft === 0,
-        );
-
-        if (targetElement) {
-          targetElement.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          targetElement.classList.add('search-highlight-flash');
-          setTimeout(() => targetElement.classList.remove('search-highlight-flash'), 4000);
+        const row = findRenderedMessageElement(container, targetKey);
+        if (row && target.quote && row.dataset.placeholder && retriesLeft > 0) {
+          // Bring the shell into the observer band before centering its passage.
+          if (pendingRow !== row) {
+            row.scrollIntoView({ block: 'center', behavior: 'instant' });
+            pendingRow = row;
+          }
+        } else if (row) {
+          highlightTranscriptTarget(row, target.quote);
           searchScrollTimerRef.current = null;
           searchScrollActiveRef.current = false;
           return;
@@ -1267,19 +1218,17 @@ export function useChatSessionState({
   // then scroll to the row's wrapper, which is in the DOM as soon as the row
   // is inside the window, mounted or not.
   const revealMessage = useCallback((message: ChatMessage) => {
-    const index = chatMessages.indexOf(message);
+    const keys = transcriptRowKeys(chatMessages);
+    const currentIndex = chatMessages.indexOf(message);
+    const key = currentIndex >= 0 ? keys[currentIndex] : transcriptRowKeys([message])[0];
+    const index = currentIndex >= 0 ? currentIndex : keys.indexOf(key);
     if (index >= 0) {
       setVisibleMessageCount((prev) => visibleCountToReveal(chatMessages.length, index, prev));
     }
 
     const attempt = (remaining: number) => {
       const container = scrollContainerRef.current;
-      // The widened window commits after this frame, so the row can be absent
-      // on the first attempts; only the last one may settle for the nearest
-      // row (a hit collapsed inside a tool group carries the group's
-      // timestamp), or the first attempt scrolls to an unrelated row and the
-      // retries never run.
-      const element = container ? findRenderedMessageElement(container, message.timestamp, remaining === 0) : null;
+      const element = container ? findRenderedMessageElement(container, key) : null;
       if (element) {
         element.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;

@@ -660,6 +660,30 @@ describe('roz UI', () => {
     assert.equal(capturedExtension?.pendingComposerTransform, null);
   });
 
+  it('centers and flashes the first nested paragraph of a multi-block card quote', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const event: RozTaskEvent = {
+        id: 12, task: 't', title: 'Report', kind: 'delivery', time: 1000, run: 'r', artifacts: [],
+        body: 'Introduction\n\n> First **step**\n>\n> Next step',
+      };
+      const { container } = render(
+        <MemoryRouter initialEntries={[{ pathname: '/roz', hash: '#roz-event-12', state: { rozQuote: 'First step\nNext step' } }]}>
+          <RozTaskEventCard event={event} onReply={() => {}} />
+        </MemoryRouter>,
+      );
+      const first = container.querySelector('blockquote p');
+      assert.deepEqual(scroll.mock.calls[0], [{ block: 'center' }]);
+      await waitFor(() => assert.ok(first?.classList.contains('search-highlight-flash')));
+      assert.equal(scroll.mock.contexts[1], first);
+      assert.deepEqual(scroll.mock.calls[1], [{ block: 'center', behavior: 'smooth' }]);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('RozTaskEventCard scrolls into view when its hash anchor matches', async () => {
     const scrollIntoView = vi.fn();
     const originalScrollIntoView = Element.prototype.scrollIntoView;

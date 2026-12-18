@@ -7,7 +7,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { useTranslation } from 'react-i18next';
-import { Link, useInRouterContext } from 'react-router-dom';
+import { Link, useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { MermaidDiagram } from '@/modules/code-editor';
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
@@ -240,9 +240,36 @@ type SourceLinkedQuoteProps = {
   onQuoteClick: (reference: QuoteReference) => void;
 };
 
+// A task link either immediately precedes the quote, or starts a draft to
+// which the quote was appended. Do not inherit it across another quote.
+function taskQuoteDestination(quote: HTMLElement): string | null {
+  const prefixes = [quote.previousElementSibling];
+  if (!quote.matches('blockquote ~ blockquote')) {
+    prefixes.push(quote.parentElement?.firstElementChild ?? null);
+  }
+  for (const prefix of prefixes) {
+    const link = prefix?.firstChild;
+    if (!prefix?.matches('[data-quote-paragraph]') || !(link instanceof HTMLAnchorElement)) continue;
+    const match = /^\/(roz|assistant)#\1-event-(\d+)$/.exec(link.getAttribute('href') ?? '');
+    if (match) return `/roz#roz-event-${match[2]}`;
+  }
+  return null;
+}
+
+function UserQuote(props: SourceLinkedQuoteProps) {
+  return useInRouterContext() ? <RoutedQuote {...props} /> : <SourceLinkedQuote {...props} />;
+}
+
+function RoutedQuote(props: SourceLinkedQuoteProps) {
+  const navigate = useNavigate();
+  return <SourceLinkedQuote {...props} navigate={navigate} />;
+}
+
 // A blockquote in one of the user's own turns: a quote taken from the
 // transcript, which leads back to the reply it came from when activated.
-const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) => {
+const SourceLinkedQuote = ({ children, onQuoteClick, navigate }: SourceLinkedQuoteProps & {
+  navigate?: ReturnType<typeof useNavigate>;
+}) => {
   const { t } = useTranslation('chat');
 
   const openQuoteSource = (
@@ -264,7 +291,13 @@ const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) =
       return;
     }
     event.preventDefault();
-    onQuoteClick(readQuoteReference(quoteElement));
+    const reference = readQuoteReference(quoteElement);
+    const destination = !reference.sessionId && taskQuoteDestination(quoteElement);
+    if (navigate && destination) {
+      navigate(destination, { state: { rozQuote: reference.quote } });
+      return;
+    }
+    onQuoteClick(reference);
   };
 
   return (
@@ -451,7 +484,7 @@ const markdownComponents = {
     </blockquote>
   ),
   hr: () => <hr className="my-4 border-t border-border" />,
-  p: ({ children }: { children?: React.ReactNode }) => <div className="mb-2 last:mb-0">{children}</div>,
+  p: ({ children }: { children?: React.ReactNode }) => <div data-quote-paragraph className="mb-2 last:mb-0">{children}</div>,
   ul: ({ children }: { children?: React.ReactNode }) => (
     <ul className="mb-2 list-outside list-disc space-y-1 pl-5 marker:text-current last:mb-0">{children}</ul>
   ),
@@ -515,7 +548,7 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
       ...markdownComponents,
       ...(onQuoteClick ? {
         blockquote: ({ children: quoteChildren }: { children?: React.ReactNode }) => (
-          <SourceLinkedQuote onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
+          <UserQuote onQuoteClick={onQuoteClick}>{quoteChildren}</UserQuote>
         ),
       } : {}),
       a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {

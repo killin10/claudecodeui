@@ -1,3 +1,4 @@
+import { toQuoteMatchText } from '@/shared/utils';
 import type { ChatMessage } from '@/shared/types';
 
 /**
@@ -72,18 +73,6 @@ function normalizeSearchSnippet(snippet: string): string {
     .toLowerCase()
     .trim();
 }
-
-/**
- * Reduces text to its letters and digits, so a quote can be compared with the
- * message it was selected from.
- *
- * The quote is what the browser rendered; the message is the markdown source.
- * They differ in what markdown spends on formatting — emphasis markers, list
- * bullets, backticks, line breaks, the spacing around them — so dropping all
- * of it leaves two strings that can be compared directly. Link addresses are
- * the exception, being letters themselves; `toQuoteHaystacks` deals with those.
- */
-const toQuoteMatchText = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 /**
  * The texts a quote is looked for in, for one message: its source as written
@@ -173,19 +162,36 @@ function findQuoteSource(
       continue;
     }
     if (isBeforeQuote(message)) {
-      candidates.unshift(index);
+      candidates.push(index);
     } else {
       laterCandidates.push(index);
     }
   }
-  const earlierCount = candidates.length;
+  candidates.reverse();
   candidates.push(...laterCandidates);
+  // An exact thought is still only a fallback: older history may contain
+  // the visible reply, so it must not short-circuit the history fetch.
+  const visible = candidates.filter(index => !messages[index].isThinking);
+  const match = matchQuoteCandidates(messages, visible, needle, quote);
+  if (match) return { ...match, isCertain: match.isCertain && isBeforeQuote(messages[match.index]) };
 
+  const thinking = candidates.filter(index => messages[index].isThinking);
+  const fallback = matchQuoteCandidates(messages, thinking, needle, quote);
+  return fallback && { index: fallback.index, isCertain: false };
+}
+
+/** Match whole text before comparing fragment coverage within one priority tier. */
+function matchQuoteCandidates(
+  messages: ChatMessage[],
+  candidates: number[],
+  needle: string,
+  quote: string,
+): QuoteSourceMatch | null {
   const haystacksByIndex = new Map<number, string[]>();
-  for (const [position, index] of candidates.entries()) {
+  for (const index of candidates) {
     const haystacks = toQuoteHaystacks(messages[index]);
     if (haystacks.some((haystack) => haystack.includes(needle))) {
-      return { index, isCertain: position < earlierCount };
+      return { index, isCertain: true };
     }
     haystacksByIndex.set(index, haystacks);
   }

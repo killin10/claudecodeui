@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { fireEvent, render } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, test, vi } from 'vitest';
 
 import { Markdown } from '@/modules/chat/transcript/Markdown';
@@ -28,6 +29,45 @@ beforeEach(() => {
   onQuoteClick.mockClear();
   openFileInEditor.mockClear();
   window.getSelection()?.removeAllRanges();
+});
+
+test.each(['/roz#roz-event-42', '/assistant#assistant-event-42'])('a task prefix %s routes only its adjacent quote', (href) => {
+  function Location() {
+    const { pathname, hash, state } = useLocation();
+    return <output>{pathname + hash}:{state?.rozQuote}</output>;
+  }
+  const { container } = render(
+    <MemoryRouter>
+      <Location />
+      <Markdown breaks onQuoteClick={onQuoteClick}>
+        {`[Task](${href})\n\n> task **answer**\n\nSome other text\n\n> other quote`}
+      </Markdown>
+    </MemoryRouter>,
+  );
+  const [task, ordinary] = container.querySelectorAll('blockquote');
+  fireEvent.click(task.querySelector('strong')!);
+  assert.equal(container.querySelector('output')?.textContent, '/roz#roz-event-42:task answer');
+  fireEvent.click(ordinary);
+  assert.deepEqual(onQuoteClick.mock.calls, [[{ quote: 'other quote', sessionId: null }]]);
+});
+
+test('a leading task prefix survives an existing draft but not a session attribution', () => {
+  function Location() {
+    return <output>{useLocation().hash}</output>;
+  }
+  const { container } = render(
+    <MemoryRouter>
+      <Location />
+      <Markdown breaks onQuoteClick={onQuoteClick}>
+        {`[Task](/roz#roz-event-7) draft\n\nmore text\n\n> from the card\n\n[Task](/roz#roz-event-8)\n\n${buildQuoteBlock('another reply', { sessionId: 'origin', title: 'Other' })}`}
+      </Markdown>
+    </MemoryRouter>,
+  );
+  const [task, attributed] = container.querySelectorAll('blockquote');
+  fireEvent.keyDown(task, { key: 'Enter' });
+  fireEvent.click(attributed);
+  assert.equal(container.querySelector('output')?.textContent, '#roz-event-7');
+  assert.deepEqual(onQuoteClick.mock.calls, [[{ quote: 'another reply', sessionId: 'origin' }]]);
 });
 
 test('clicking a quote reports its text, line by line', () => {

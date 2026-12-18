@@ -26,6 +26,7 @@ const ESTIMATED_ROW_HEIGHT_PX = 100;
 
 type LazyMessageRowProps = {
   lazyRows: LazyRowObserver | null;
+  messageKey: string;
   /** Mirrors the row's own `data-message-timestamp`, present even while unmounted. */
   timestamp: ChatMessage['timestamp'] | undefined;
   /**
@@ -42,6 +43,7 @@ type LazyMessageRowProps = {
 /** Rendered by `ChatMessagesPane` in the chat module to mount transcript rows only while near the viewport. */
 export default function LazyMessageRow({
   lazyRows,
+  messageKey,
   timestamp,
   initiallyNearViewport,
   className,
@@ -81,6 +83,8 @@ export default function LazyMessageRow({
   return (
     <div
       ref={elementRef}
+      data-message-key={messageKey}
+      data-placeholder={isMounted ? undefined : 'true'}
       data-message-timestamp={timestamp || undefined}
       className={className}
       style={isMounted ? undefined : { height: measuredHeight ?? ESTIMATED_ROW_HEIGHT_PX }}

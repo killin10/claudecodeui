@@ -11,6 +11,7 @@ import type { BackgroundTaskSummary,
   ProviderModelsDefinition,
   QuoteReference } from '@/shared/types';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
+import { transcriptRowKeys } from '@/shared/utils';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
@@ -178,6 +179,13 @@ function ChatMessagesPane({
     () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
     [visibleMessages, showThinking],
   );
+
+  // Grouping retains the visible rows but may drop hidden reasoning. Assign
+  // locators first; this map only carries them through this render's grouping.
+  const rowKeys = useMemo(() => {
+    const keys = transcriptRowKeys(visibleMessages);
+    return new Map(visibleMessages.map((message, index) => [message, keys[index]]));
+  }, [visibleMessages]);
 
   // Mount an ordinary prepended page at its real height before scroll restoration.
   // Bulk history stays virtualized so loading all does not mount the entire transcript.
@@ -366,6 +374,7 @@ function ChatMessagesPane({
                   <LazyMessageRow
                     key={`tool-group-${getMessageKey(item.messages[0])}`}
                     lazyRows={lazyRows}
+                    messageKey={item.messages.map(message => rowKeys.get(message)).join(' ')}
                     timestamp={item.timestamp}
                     initiallyNearViewport={initiallyNearViewport}
                   >
@@ -410,6 +419,7 @@ function ChatMessagesPane({
               return (
                 <LazyMessageRow
                   key={getMessageKey(item)}
+                  messageKey={rowKeys.get(item)!}
                   lazyRows={lazyRows}
                   timestamp={item.timestamp}
                   initiallyNearViewport={initiallyNearViewport}

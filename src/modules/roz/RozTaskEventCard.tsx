@@ -14,7 +14,7 @@ import {
 } from '@/modules/roz/utils/rozNavigation';
 import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
-import { applyRozReplyPrefix, copyTextToClipboard } from '@/shared/utils';
+import { applyRozReplyPrefix, copyTextToClipboard, highlightTranscriptTarget } from '@/shared/utils';
 import type { RozOutputFile, RozTaskEvent, RozTaskEventKind } from '@shared/roz';
 
 type EventVisualStyle = {
@@ -161,8 +161,16 @@ export function RozTaskEventCard({
 
   useEffect(() => {
     if (normalizeRozEventHash(location.hash) !== anchorHash) return;
-    cardRef.current?.scrollIntoView?.({ block: 'center' });
-  }, [location.hash, location.key, anchorHash]);
+    const card = cardRef.current;
+    if (!card) return;
+    // Cross the lazy rows first: their height corrections interrupt a long
+    // smooth scroll. Center the passage once the new viewport has mounted.
+    card.scrollIntoView?.({ block: 'center' });
+    const quote = location.state?.rozQuote;
+    if (typeof quote !== 'string') return;
+    const timer = setTimeout(() => highlightTranscriptTarget(card, quote), 150);
+    return () => clearTimeout(timer);
+  }, [location.hash, location.key, location.state, anchorHash]);
 
   return (
     <div ref={cardRef} className={`space-y-2.5 rounded-xl border px-3.5 py-3 text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`}>

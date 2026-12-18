@@ -71,7 +71,8 @@ test('revealing a row not yet rendered waits for it instead of scrolling to its 
     }),
   );
   const container = document.createElement('div');
-  const neighbour = row('2026-08-21T10:32:09.000Z');
+  const neighbour = row('2026-08-21T10:32:10.000Z');
+  neighbour.dataset.messageKey = 'thinking:2026-08-21T10%3A32%3A10.000Z';
   container.appendChild(neighbour);
   (hook.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
   frames.length = 0;
@@ -88,13 +89,14 @@ test('revealing a row not yet rendered waits for it instead of scrolling to its 
 
   // The commit lands the row; the next attempt finds it.
   const target = row('2026-08-21T10:32:10.000Z');
+  target.dataset.messageKey = 'assistant:2026-08-21T10%3A32%3A10.000Z';
   container.appendChild(target);
   await act(async () => { frames.shift()?.(0); });
   assert.equal((target.scrollIntoView as ReturnType<typeof vi.fn>).mock.calls.length, 1);
   assert.equal(frames.length, 0);
 });
 
-test('the last attempt settles for the nearest row, for a hit collapsed inside a tool group', async () => {
+test('a folded tool resolves to the actual group, not a closer timestamp', async () => {
   const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
   const hook = renderHook(() =>
     useChatSessionState({
@@ -111,12 +113,15 @@ test('the last attempt settles for the nearest row, for a hit collapsed inside a
   );
   const container = document.createElement('div');
   const group = row('2026-08-21T10:32:09.000Z');
-  container.appendChild(group);
+  group.dataset.messageKey = 'tool:first tool:second';
+  const closer = row('2026-08-21T10:32:10.000Z');
+  closer.dataset.messageKey = 'tool:other';
+  container.append(closer, group);
   (hook.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
   frames.length = 0;
 
   await act(async () => {
-    hook.result.current.revealMessage({ type: 'assistant', content: '', timestamp: '2026-08-21T10:32:10.000Z' });
+    hook.result.current.revealMessage({ type: 'assistant', isToolUse: true, toolId: 'second', timestamp: '2026-08-21T10:32:10.000Z' });
   });
   while (frames.length > 0) {
     await act(async () => { frames.shift()?.(0); });
