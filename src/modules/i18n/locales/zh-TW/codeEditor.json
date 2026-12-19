@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "預覽 HTML",
+    "edit": "編輯 HTML",
+    "refresh": "重新整理預覽"
+  },
   "diagram": {
     "chart": "圖表",
     "source": "原始碼",
@@ -25,6 +30,7 @@
     "showingChanges": "顯示變更"
   },
   "actions": {
+    "previewHtml": "在新分頁中預覽 HTML",
     "copyPath": "複製檔案路徑",
     "pathCopied": "已複製檔案路徑",
     "download": "下載檔案",

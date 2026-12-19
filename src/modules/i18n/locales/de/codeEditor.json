@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "HTML-Vorschau",
+    "edit": "HTML bearbeiten",
+    "refresh": "Vorschau aktualisieren"
+  },
   "diagram": {
     "chart": "Diagramm",
     "source": "Quelltext",
@@ -25,6 +30,7 @@
     "showingChanges": "Änderungen werden angezeigt"
   },
   "actions": {
+    "previewHtml": "HTML-Vorschau in neuem Tab öffnen",
     "copyPath": "Dateipfad kopieren",
     "pathCopied": "Dateipfad kopiert",
     "download": "Datei herunterladen",

@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "תצוגה מקדימה של HTML",
+    "edit": "עריכת HTML",
+    "refresh": "רענון התצוגה המקדימה"
+  },
   "diagram": {
     "chart": "תרשים",
     "source": "מקור",

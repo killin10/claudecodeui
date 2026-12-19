@@ -336,6 +336,13 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Partial<Record<LLMProvider, Us
 
 // ---------------------------
 
+//----------------- HTML PREVIEW ------------
+
+/** Both inline and new-tab previews must retain an opaque origin and cannot navigate the host. */
+export const HTML_PREVIEW_SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups';
+
+// ---------------------------
+
 //----------------- KEYBOARD ESCAPE LAYERS ------------
 
 /**

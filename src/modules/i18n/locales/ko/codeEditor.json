@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "HTML 미리보기",
+    "edit": "HTML 편집",
+    "refresh": "미리보기 새로고침"
+  },
   "diagram": {
     "chart": "다이어그램",
     "source": "소스",

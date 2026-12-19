@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "Visualizar HTML",
+    "edit": "Editar HTML",
+    "refresh": "Atualizar visualização"
+  },
   "diagram": {
     "chart": "Diagrama",
     "source": "Código",
@@ -25,6 +30,7 @@
     "showingChanges": "Mostrando alterações"
   },
   "actions": {
+    "previewHtml": "Abrir visualização HTML em nova aba",
     "copyPath": "Copiar caminho do arquivo",
     "pathCopied": "Caminho do arquivo copiado",
     "download": "Baixar arquivo",

@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "Náhled HTML",
+    "edit": "Upravit HTML",
+    "refresh": "Obnovit náhled"
+  },
   "diagram": {
     "chart": "Diagram",
     "source": "Zdroj",

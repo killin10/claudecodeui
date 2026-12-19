@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "Preview HTML",
+    "edit": "Edit HTML",
+    "refresh": "Refresh preview"
+  },
   "diagram": {
     "chart": "Diagram",
     "source": "Source",

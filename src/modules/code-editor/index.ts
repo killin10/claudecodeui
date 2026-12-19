@@ -1,5 +1,6 @@
 export { default as EditorSidebar } from '@/modules/code-editor/EditorSidebar';
 export { useEditorSidebar } from '@/modules/code-editor/hooks/useEditorSidebar';
 export { default as MarkdownPreview } from '@/modules/code-editor/markdown/MarkdownPreview';
+export { default as HtmlSandboxFrame } from '@/modules/code-editor/markdown/HtmlSandboxFrame';
 export { default as SvgDiagram } from '@/modules/code-editor/markdown/SvgDiagram';
 export { default as MermaidDiagram } from '@/modules/code-editor/markdown/MermaidDiagram';

@@ -5,6 +5,7 @@ import { oneDark as prismOneDark, oneLight as prismOneLight } from 'react-syntax
 import { copyTextToClipboard } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { useTheme } from '@/shared/context/ThemeContext';
+import HtmlSandboxFrame from '@/modules/code-editor/markdown/HtmlSandboxFrame';
 import SvgDiagram from '@/modules/code-editor/markdown/SvgDiagram';
 import MermaidDiagram from '@/modules/code-editor/markdown/MermaidDiagram';
 
@@ -26,8 +27,11 @@ export default function MarkdownCodeBlock({
   const rawContent = Array.isArray(children) ? children.join('') : String(children ?? '');
   const looksMultiline = /[\r\n]/.test(rawContent);
   const language = /\blanguage-([\w-]+)/i.exec(className || '')?.[1].toLowerCase() ?? 'text';
+  const code = rawContent.replace(/\n$/, '');
+  if (!inline && (language === 'html' || language === 'htm') && /[\r\n]/.test(code)) {
+    return <HtmlSandboxFrame code={code} fence={{ style: isDarkMode ? prismOneDark : prismOneLight }} />;
+  }
   if (!inline && (language === 'mermaid' || language === 'svg')) {
-    const code = rawContent.replace(/\n$/, '');
     return language === 'svg' ? <SvgDiagram code={code} /> : <MermaidDiagram code={code} />;
   }
   const shouldRenderInline = inline || !looksMultiline;

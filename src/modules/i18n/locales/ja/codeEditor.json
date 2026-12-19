@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "HTML をプレビュー",
+    "edit": "HTML を編集",
+    "refresh": "プレビューを更新"
+  },
   "diagram": {
     "chart": "図",
     "source": "ソース",

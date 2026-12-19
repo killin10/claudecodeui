@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "Anteprima HTML",
+    "edit": "Modifica HTML",
+    "refresh": "Aggiorna anteprima"
+  },
   "diagram": {
     "chart": "Diagramma",
     "source": "Codice",
@@ -25,6 +30,7 @@
     "showingChanges": "Visualizzazione modifiche"
   },
   "actions": {
+    "previewHtml": "Apri l’anteprima HTML in una nuova scheda",
     "copyPath": "Copia percorso file",
     "pathCopied": "Percorso file copiato",
     "download": "Scarica file",

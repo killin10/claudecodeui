@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "HTML önizle",
+    "edit": "HTML düzenle",
+    "refresh": "Önizlemeyi yenile"
+  },
   "diagram": {
     "chart": "Diyagram",
     "source": "Kaynak",
@@ -25,6 +30,7 @@
     "showingChanges": "Değişiklikler gösteriliyor"
   },
   "actions": {
+    "previewHtml": "HTML önizlemesini yeni sekmede aç",
     "copyPath": "Dosya yolunu kopyala",
     "pathCopied": "Dosya yolu kopyalandı",
     "download": "Dosyayı indir",

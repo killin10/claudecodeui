@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Code2, Copy, Download, Eye, Maximize2, Minimize2, Save, Settings as SettingsIcon, X } from 'lucide-react';
+import { Check, Code2, Copy, Download, ExternalLink, Eye, Maximize2, Minimize2, RefreshCw, Save, Settings as SettingsIcon, X } from 'lucide-react';
 
 import { copyTextToClipboard } from '@/shared/utils';
 import type { CodeEditorFile } from '@/shared/types';
@@ -9,13 +9,13 @@ type CodeEditorHeaderProps = {
   isSidebar: boolean;
   isFullscreen: boolean;
   canPreview: boolean;
-  isHtmlPreviewFile: boolean;
   previewing: boolean;
   saving: boolean;
   saveSuccess: boolean;
   hasUnsavedChanges: boolean;
   onTogglePreview: () => void;
-  onOpenHtmlPreview: () => void;
+  onOpenHtmlPreview?: () => void;
+  onRefreshHtmlPreview: () => void;
   onOpenSettings: () => void;
   onDownload: () => void;
   onSave: () => void;
@@ -28,6 +28,7 @@ type CodeEditorHeaderProps = {
     edit: string;
     preview: string;
     previewHtml: string;
+    refresh: string;
     settings: string;
     download: string;
     save: string;
@@ -46,13 +47,13 @@ export default function CodeEditorHeader({
   isSidebar,
   isFullscreen,
   canPreview,
-  isHtmlPreviewFile,
   previewing,
   saving,
   saveSuccess,
   hasUnsavedChanges,
   onTogglePreview,
   onOpenHtmlPreview,
+  onRefreshHtmlPreview,
   onOpenSettings,
   onDownload,
   onSave,
@@ -140,14 +141,27 @@ export default function CodeEditorHeader({
           </button>
         )}
 
-        {isHtmlPreviewFile && (
+        {onOpenHtmlPreview && previewing && (
+          <button
+            type="button"
+            onClick={onRefreshHtmlPreview}
+            className="flex items-center justify-center rounded-md p-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white"
+            title={labels.refresh}
+            aria-label={labels.refresh}
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        )}
+
+        {onOpenHtmlPreview && (
           <button
             type="button"
             onClick={onOpenHtmlPreview}
             className="flex items-center justify-center rounded-md p-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white"
             title={labels.previewHtml}
+            aria-label={labels.previewHtml}
           >
-            <Eye className="h-4 w-4" />
+            <ExternalLink className="h-4 w-4" />
           </button>
         )}
 

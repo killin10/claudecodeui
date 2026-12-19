@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "预览 HTML",
+    "edit": "编辑 HTML",
+    "refresh": "刷新预览"
+  },
   "diagram": {
     "chart": "图表",
     "source": "源码",

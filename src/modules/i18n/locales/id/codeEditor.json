@@ -1,4 +1,9 @@
 {
+  "html": {
+    "preview": "Pratinjau HTML",
+    "edit": "Edit HTML",
+    "refresh": "Muat ulang pratinjau"
+  },
   "diagram": {
     "chart": "Diagram",
     "source": "Sumber",
@@ -25,6 +30,7 @@
     "showingChanges": "Menampilkan perubahan"
   },
   "actions": {
+    "previewHtml": "Buka pratinjau HTML di tab baru",
     "copyPath": "Salin path file",
     "pathCopied": "Path file disalin",
     "download": "Unduh file",

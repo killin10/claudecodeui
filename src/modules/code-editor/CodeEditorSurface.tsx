@@ -5,13 +5,14 @@ import { oneDark } from '@codemirror/theme-one-dark';
 import type { Extension } from '@codemirror/state';
 
 import type { CodeEditorGotoTarget } from '@/shared/types';
+import HtmlSandboxFrame from '@/modules/code-editor/markdown/HtmlSandboxFrame';
 import MermaidDiagram from '@/modules/code-editor/markdown/MermaidDiagram';
 import MarkdownPreview from '@/modules/code-editor/markdown/MarkdownPreview';
 
 type CodeEditorSurfaceProps = {
   content: string;
   onChange: (value: string) => void;
-  preview?: 'markdown' | 'mermaid' | null;
+  preview?: 'markdown' | 'mermaid' | 'html' | null;
   isDarkMode: boolean;
   fontSize: number;
   showLineNumbers: boolean;
@@ -20,7 +21,7 @@ type CodeEditorSurfaceProps = {
   gotoTarget?: CodeEditorGotoTarget | null;
 };
 
-/** Rendered by CodeEditor inside the code-editor module to show either the CodeMirror editing surface or a Markdown or Mermaid preview. */
+/** Rendered by CodeEditor inside the code-editor module to show either the CodeMirror editing surface or a Markdown, Mermaid or HTML preview. */
 export default function CodeEditorSurface({
   content,
   onChange,
@@ -56,6 +57,8 @@ export default function CodeEditorSurface({
       effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
     });
   }, [view, gotoTarget, content, preview]);
+
+  if (preview === 'html') return <HtmlSandboxFrame code={content} />;
 
   if (preview === 'mermaid') {
     return (

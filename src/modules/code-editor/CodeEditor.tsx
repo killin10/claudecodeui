@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { usePaletteOps } from '@/modules/command-palette';
+import { HTML_PREVIEW_SANDBOX } from '@/shared/constants';
 import { useTheme } from '@/shared/context/ThemeContext';
 import { useCodeEditorDocument } from '@/modules/code-editor/hooks/useCodeEditorDocument';
 import { useCodeEditorSettings } from '@/modules/code-editor/hooks/useCodeEditorSettings';
@@ -52,6 +53,8 @@ export default function CodeEditor({
   const [showDiff, setShowDiff] = useState(Boolean(file.diffInfo));
   // A new file open (including a path:line jump) always starts in CodeMirror.
   const [previewFile, setPreviewFile] = useState<CodeEditorFile | null>(null);
+  // Refresh remounts the live HTML document without changing the unsaved buffer.
+  const [reloadKey, setReloadKey] = useState(0);
 
   // The code editor follows the app-wide theme; it has no theme of its own.
   const { isDarkMode } = useTheme();
@@ -122,13 +125,9 @@ export default function CodeEditor({
   );
 
   const isMermaid = /\.(mmd|mermaid)$/i.test(file.name);
-  const preview = isMermaid ? 'mermaid' : /\.(md|markdown)$/i.test(file.name) ? 'markdown' : null;
+  const isHtml = /\.html?$/i.test(file.name);
+  const preview = isHtml ? 'html' : isMermaid ? 'mermaid' : /\.(md|markdown)$/i.test(file.name) ? 'markdown' : null;
   const previewing = previewFile === file;
-
-  const isHtmlPreviewFile = useMemo(() => {
-    const extension = file.name.split('.').pop()?.toLowerCase();
-    return extension === 'html' || extension === 'htm';
-  }, [file.name]);
 
   const openHtmlPreview = useCallback(() => {
     const previewWindow = window.open('', '_blank');
@@ -137,10 +136,15 @@ export default function CodeEditor({
     previewWindow.opener = null;
     previewWindow.document.title = file.name;
     previewWindow.document.body.style.margin = '0';
+    const viewport = previewWindow.document.createElement('meta');
+    viewport.name = 'viewport';
+    viewport.content = 'width=device-width, initial-scale=1';
+    previewWindow.document.head.appendChild(viewport);
 
     const iframe = previewWindow.document.createElement('iframe');
     iframe.title = file.name;
-    iframe.sandbox.add('allow-forms', 'allow-modals', 'allow-popups', 'allow-scripts');
+    iframe.setAttribute('sandbox', HTML_PREVIEW_SANDBOX);
+    iframe.setAttribute('referrerpolicy', 'no-referrer');
     iframe.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:white';
 
     iframe.srcdoc = content;
@@ -308,13 +312,13 @@ export default function CodeEditor({
             isSidebar={isSidebar}
             isFullscreen={isFullscreen}
             canPreview={preview !== null}
-            isHtmlPreviewFile={isHtmlPreviewFile}
             previewing={previewing}
             saving={saving}
             saveSuccess={saveSuccess}
             hasUnsavedChanges={hasUnsavedChanges}
             onTogglePreview={() => setPreviewFile(previewing ? null : file)}
-            onOpenHtmlPreview={openHtmlPreview}
+            onOpenHtmlPreview={isHtml ? openHtmlPreview : undefined}
+            onRefreshHtmlPreview={() => setReloadKey(key => key + 1)}
             onOpenSettings={() => paletteOps.openSettings('appearance')}
             onDownload={handleDownload}
             onSave={handleSave}
@@ -324,8 +328,9 @@ export default function CodeEditor({
               showingChanges: t('header.showingChanges'),
               copyPath: t('actions.copyPath', 'Copy file path'),
               pathCopied: t('actions.pathCopied', 'File path copied'),
-              edit: isMermaid ? t('diagram.edit') : t('actions.editMarkdown'),
-              preview: isMermaid ? t('diagram.preview') : t('actions.previewMarkdown'),
+              edit: isHtml ? t('html.edit') : isMermaid ? t('diagram.edit') : t('actions.editMarkdown'),
+              preview: isHtml ? t('html.preview') : isMermaid ? t('diagram.preview') : t('actions.previewMarkdown'),
+              refresh: t('html.refresh'),
               previewHtml: t('actions.previewHtml', 'Open HTML preview in new tab'),
               settings: t('toolbar.settings'),
               download: t('actions.download'),
@@ -347,6 +352,7 @@ export default function CodeEditor({
 
           <div className="flex-1 overflow-hidden">
             <CodeEditorSurface
+              key={reloadKey}
               content={content}
               onChange={setContent}
               preview={previewing ? preview : null}

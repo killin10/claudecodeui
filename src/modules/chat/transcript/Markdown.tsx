@@ -9,7 +9,7 @@ import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/pris
 import { useTranslation } from 'react-i18next';
 import { Link, useInRouterContext, useNavigate } from 'react-router-dom';
 
-import { MermaidDiagram, SvgDiagram } from '@/modules/code-editor';
+import { HtmlSandboxFrame, MermaidDiagram, SvgDiagram } from '@/modules/code-editor';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
@@ -361,6 +361,10 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   const match = /\blanguage-([\w-]+)/i.exec(className || '');
   const language = match ? match[1].toLowerCase() : 'text';
   const languageLabel = language.charAt(0).toUpperCase() + language.slice(1);
+
+  if ((language === 'html' || language === 'htm') && /[\r\n]/.test(raw)) {
+    return <HtmlSandboxFrame code={raw} fence={syntaxTheme} />;
+  }
 
   if (language === 'mermaid' || language === 'svg') {
     // Static HTML cannot retain object URLs or wait for Mermaid's lazy import.
