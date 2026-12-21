@@ -40,7 +40,7 @@ type ProjectCommandState = Pick<
 
 type ProjectEffectsState = Pick<
   ProjectsState,
-  'openSettings' | 'refreshProjectsSilently' | 'setActiveTab' | 'setSidebarOpen'
+  'openSettings' | 'refreshProjectsSilently' | 'setActiveTab' | 'setSidebarOpen' | 'setShowSettings'
 >;
 
 type ProjectActiveSessionState = {
@@ -148,12 +148,14 @@ export function ProjectsStateProvider({
     () => ({
       openSettings: state.openSettings,
       refreshProjectsSilently: state.refreshProjectsSilently,
+      setShowSettings: state.setShowSettings,
       setActiveTab: state.setActiveTab,
       setSidebarOpen: state.setSidebarOpen,
     }),
     [
       state.openSettings,
       state.refreshProjectsSilently,
+      state.setShowSettings,
       state.setActiveTab,
       state.setSidebarOpen,
     ],

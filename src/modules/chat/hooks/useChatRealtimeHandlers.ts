@@ -340,7 +340,7 @@ export function useChatRealtimeHandlers({
           }
 
           // Celebrate only successful runs (failed runs end with success: false).
-          if (msg.success !== false) {
+          if (msg.success !== false && !msg.rozTask) {
             showCompletionTitleIndicator();
             void playSessionNotification({ event: 'finished', sessionId: soundSessionId });
           }

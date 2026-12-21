@@ -75,7 +75,7 @@ const spokenAfterChime = async (): Promise<string[]> => {
 
 /** An audio context that the browser suspended and that wakes after `wakesAfterMs`. */
 const installSleepingAudioContext = (wakesAfterMs: number) => {
-  const tone = { type: '', frequency: { setValueAtTime: () => {} }, connect: () => {}, start: () => {}, stop: () => {} };
+  const tone = { type: '', frequency: { setValueAtTime: () => {} }, connect: () => {}, start: vi.fn(), stop: () => {} };
   vi.stubGlobal('AudioContext', class {
     state = 'suspended';
     currentTime = 0;
@@ -98,6 +98,7 @@ const installSleepingAudioContext = (wakesAfterMs: number) => {
       return { gain: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} }, connect: () => {} };
     }
   });
+  return tone.start;
 };
 
 /** A fresh copy of the module, for a second tab or for one that reads a stubbed browser API at load. */
@@ -265,6 +266,26 @@ test('speaks in this tab when the browser refuses the lock request', async () =>
   void playSessionNotification({ event: 'finished', sessionId: 'factory' });
 
   assert.deepEqual(await spokenAfterChime(), ['voxkey, Factory']);
+});
+
+test('Roz chimes once per event across tabs, respects mute, and does not swallow the next event', async () => {
+  removeFakeLocks = installFakeLocks();
+  const start = installSleepingAudioContext(1);
+  const tab = await loadFreshModule();
+  const other = await loadFreshModule();
+  const notice = { event: 'attention' as const, eventKey: 'roz:7:1' };
+  void tab.playSessionNotification(notice);
+  void other.playSessionNotification(notice);
+  void tab.playSessionNotification(notice);
+  await vi.advanceTimersByTimeAsync(10);
+  assert.equal(start.mock.calls.length, 2); // One two-tone chime.
+  void tab.playSessionNotification({ ...notice, eventKey: 'roz:7:2' });
+  await vi.advanceTimersByTimeAsync(10);
+  assert.equal(start.mock.calls.length, 4);
+  localStorage.setItem('notificationSoundEnabled', 'false');
+  void tab.playSessionNotification({ ...notice, eventKey: 'roz:7:3' });
+  await vi.advanceTimersByTimeAsync(10);
+  assert.equal(start.mock.calls.length, 4);
 });
 
 test('waits for a sleeping audio context, so the name never overlaps the chime', async () => {

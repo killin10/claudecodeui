@@ -4,7 +4,8 @@ const TITLE_INDICATOR_CLEAR_DELAY_MS = 2000;
 let clearTimer: number | null = null;
 let returnListenersAttached = false;
 
-const getIndicatorPrefix = () => `${COMPLETION_TITLE_INDICATOR} `;
+let indicator = COMPLETION_TITLE_INDICATOR;
+const getIndicatorPrefix = () => `${indicator} `;
 
 const stripIndicator = (title: string): string => {
   const prefix = getIndicatorPrefix();
@@ -85,12 +86,14 @@ function handlePageInactive(): void {
   }
 }
 
-export const showCompletionTitleIndicator = (): void => {
+/** Chat and Roz share the same transient title marker and focus/visibility cleanup. */
+export const showCompletionTitleIndicator = (attention = false): void => {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     return;
   }
 
   const baseTitle = stripIndicator(document.title || 'CloudCLI UI');
+  indicator = attention ? '[!]' : COMPLETION_TITLE_INDICATOR;
   document.title = `${getIndicatorPrefix()}${baseTitle}`;
 
   if (pageIsActive()) {

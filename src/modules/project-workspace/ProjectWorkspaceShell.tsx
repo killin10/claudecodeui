@@ -49,7 +49,7 @@ function ProjectWorkspaceShell({
         className="fixed inset-0 flex bg-background"
         style={{ bottom: 'var(--keyboard-height, 0px)' }}
       >
-        <ProjectEffects navigate={navigate} />
+        <ProjectEffects navigate={navigate} setRozTab={setRozTab} />
         <ProjectSidebarRegion isMobile={isMobile} />
 
         <div className="flex min-w-0 flex-1 flex-col">

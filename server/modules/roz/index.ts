@@ -1,4 +1,5 @@
-import { registerRozNotificationTitleResolver } from '@/modules/notifications/index.js';
+import { rozDb } from '@/modules/database/index.js';
+import { registerRozNotificationTitleResolver, registerRozTaskSessionResolver } from '@/modules/notifications/index.js';
 import { registerRozProviderHooks } from '@/modules/providers/index.js';
 import { registerRozRestartResumer } from '@/modules/session-control/index.js';
 
@@ -35,4 +36,5 @@ export function registerRozRuntime(): void {
   });
   registerRozRestartResumer(resumeRozRun);
   registerRozNotificationTitleResolver(rozNotificationTitle);
+  registerRozTaskSessionResolver(rozDb.isTaskSession);
 }

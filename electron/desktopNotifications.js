@@ -320,6 +320,7 @@ export class DesktopNotificationsController {
       void this.openNotificationTarget?.({
         environmentUrl: target.httpUrl,
         sessionId: payload.data?.sessionId || null,
+        urlPath: payload.data?.urlPath,
         provider: payload.data?.provider || null,
       }).catch((error) => {
         this.lastEvent = 'click-error';

@@ -1,25 +1,69 @@
 import { rozDb } from '@/modules/database/index.js';
+import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifications/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozRun, RozTaskEvent, RozArchivedMainPage } from '@/shared/index.js';
 
-import { RozError } from './roz-i18n.js';
+import { RozError, rozStrings } from './roz-i18n.js';
 import { rozArtifactPath } from './roz-paths.js';
-import { afterCommit } from './roz.service.js';
+import { afterCommit, rozService } from './roz.service.js';
 
-/** Worker and scoped task tools append to the owner's durable conversation. Used by `roz-mcp.ts` and `roz-results.ts`. */
+const notices = {
+  question: { kind: 'action_required', severity: 'warning', label: 'eventQuestion' },
+  issue: { kind: 'error', severity: 'error', label: 'eventIssue' },
+  delivery: { kind: 'stop', severity: 'info', label: 'eventDelivery' },
+} as const;
+
+function notificationSummary(body: string) {
+  const plain = body
+    .replace(/^`{3}[^\n]*/gm, ' ')
+    .replace(/^[ \t]*(?:>[ \t]*)*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+/gm, '')
+    .replace(/^[ \t]*>+[ \t]*/gm, '')
+    .replace(/!?\[([^[\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/[*`]|~~|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, '')
+    .replace(/\s+/g, ' ').trim();
+  const chars = Array.from(plain);
+  return chars.length > 180 ? chars.slice(0, 179).join('').trimEnd() + '…' : plain;
+}
+
+/** Roz reports and pre-run questions append to the same durable conversation and publish on commit. */
 export function recordTaskEvent(
-  run: RozRun,
+  run: Pick<RozRun, 'id' | 'owner' | 'task' | 'provider' | 'model'>,
   kind: RozTaskEvent['kind'],
   body: string,
   reportKey: string | null = null,
+  now = Date.now(),
 ) {
-  const now = Date.now();
   if (kind === 'progress') {
     rozDb.updateTaskSummary(run.owner, run.task, body, now);
     rozDb.insertMessage(run.owner, run.task, 'system', body);
   }
   const eventId = rozDb.insertTaskEventMessage(run, kind, body, now, reportKey);
-  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', eventId }), run.owner));
+  const { owner, task: taskId, provider } = run;
+  afterCommit(() => {
+    const rozEventKind = kind === 'progress' || kind === 'system' ? undefined : kind;
+    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', eventId, rozEventKind }), owner);
+    if (!rozEventKind) return;
+    // A channel failure must not turn a committed report into a failed run.
+    try {
+      const { label, ...policy } = notices[rozEventKind];
+      const title = rozDb.getTask(owner, taskId)?.title.trim() || rozService.displayName(owner);
+      const summary = notificationSummary(body);
+      const prefix = rozStrings(owner)[label];
+      notifyUserIfEnabled({
+        userId: owner,
+        event: createNotificationEvent({
+          ...policy, provider, code: 'roz.' + rozEventKind, requiresUserAction: kind === 'question',
+          dedupeKey: `roz:${taskId}:${rozEventKind}:${eventId}`,
+          meta: {
+            sessionName: title, message: summary ? prefix + ': ' + summary : prefix,
+            taskId, eventId, rozEventKind, urlPath: '/roz#roz-event-' + eventId,
+          },
+        }),
+      });
+    } catch {
+      console.error('Failed to dispatch Roz notification', { eventId });
+    }
+  });
   return eventId;
 }
 

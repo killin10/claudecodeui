@@ -36,6 +36,16 @@ async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promis
   }
 }
 
+test('only safe local paths survive notification serialization', () => {
+  const payload = (urlPath: string) => buildNotificationPayload({
+    code: 'agent.notification', provider: 'system', meta: { urlPath },
+  }).data.urlPath;
+  assert.equal(payload('/roz#roz-event-15'), '/roz#roz-event-15');
+  for (const path of ['https://example.com', '//host', '/\\host', '/\n/host', 'relative', 'javascript:alert(1)']) {
+    assert.equal(payload(path), undefined);
+  }
+});
+
 test('notification payload uses the app session id for a provider session id', async () => {
   await withIsolatedDatabase(() => {
     sessionsDb.createAppSession('app-session-1', 'claude', '/workspace/demo');

@@ -20,12 +20,13 @@ import {
   userDb,
 } from '@/modules/database/index.js';
 import {
-  createNotificationEvent as createNotificationEventJs,
-  notifyBackgroundWorkCompleted as notifyBackgroundWorkCompletedJs,
-  notifyRunFailed as notifyRunFailedJs,
-  notifyRunStopped as notifyRunStoppedJs,
+  createNotificationEvent,
+  notifyBackgroundWorkCompleted,
+  notifyRunFailed,
+  notifyRunStopped,
   notifyUserIfEnabled,
   registerDesktopNotificationClient,
+  registerRozTaskSessionResolver,
   unregisterDesktopNotificationClient,
 } from '@/modules/notifications/index.js';
 import {
@@ -33,16 +34,6 @@ import {
   webhookNotificationsService,
 } from '@/modules/notifications/services/webhook-notifications.service.js';
 import { AppError } from '@/shared/utils.js';
-
-// The orchestrator is JavaScript, and TypeScript reads its `sessionId = null`
-// defaults as null-only parameters; these loosely typed views take real ids.
-type OrchestratorInput = Record<string, unknown>;
-const notifyRunStopped = notifyRunStoppedJs as unknown as (input: OrchestratorInput) => void;
-const notifyRunFailed = notifyRunFailedJs as unknown as (input: OrchestratorInput) => void;
-const notifyBackgroundWorkCompleted = notifyBackgroundWorkCompletedJs as unknown as (input: OrchestratorInput) => void;
-const createNotificationEvent = createNotificationEventJs as unknown as (
-  input: OrchestratorInput,
-) => ReturnType<typeof createNotificationEventJs>;
 
 type ReceivedRequest = { headers: http.IncomingHttpHeaders; body: string; url: string };
 type Receiver = { url: string; hits: ReceivedRequest[]; close: () => Promise<void> };
@@ -245,6 +236,27 @@ test('the existing event checkboxes gate webhooks: stop covers completed/cancell
       await webhookNotificationsService.waitForIdle();
       assert.deepEqual(receiver.hits.map((hit) => JSON.parse(hit.body).type), ['run.failed', 'run.completed']);
     } finally {
+      await receiver.close();
+    }
+  });
+});
+
+test('muting task lifecycle for people still sends only lifecycle metadata to webhook', async () => {
+  await withDatabase(async userId => {
+    const receiver = await startReceiver();
+    try {
+      webhookNotificationsService.saveConfig(userId, { url: receiver.url, allowHttp: true });
+      registerRozTaskSessionResolver(() => true);
+      notifyRunFailed({ userId, provider: 'pi', sessionId: 'worker', error: 'private error' });
+      notifyUserIfEnabled({ userId, event: createNotificationEvent({
+        provider: 'pi', code: 'roz.issue', kind: 'error', meta: { message: 'private summary' },
+      }) });
+      await webhookNotificationsService.waitForIdle();
+      assert.equal(receiver.hits.length, 1);
+      assert.deepEqual(Object.keys(JSON.parse(receiver.hits[0].body)).sort(), PAYLOAD_KEYS);
+      assert.doesNotMatch(receiver.hits[0].body, /private/);
+    } finally {
+      registerRozTaskSessionResolver(() => false);
       await receiver.close();
     }
   });

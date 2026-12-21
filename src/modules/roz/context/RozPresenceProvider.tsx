@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { showCompletionTitleIndicator } from '@/modules/chat';
+import { playSessionNotification } from '@/shared/spokenSessionNames';
 import { useAuth } from '@/modules/auth';
 import { RozPresenceContext as Presence } from '@/modules/roz/context/RozPresenceContext';
 import { useRozUnread } from '@/modules/roz/hooks/useRozUnread';
@@ -42,6 +44,17 @@ function AccountPresence({ owner, chatOpen, bindingId, children }: PresenceProps
     onRefresh: refresh,
     disconnectedPollMs: 30_000,
     onEvent(event, reload) {
+      // Only live semantic frames alert. Cursor catch-up, internal review and main chat
+      // completion must not replay or duplicate a chime.
+      if (event.kind === 'roz_task_event' && typeof event.eventId === 'number') {
+        const kind = event.rozEventKind;
+        if (kind === 'question' || kind === 'issue' || kind === 'delivery') {
+          showCompletionTitleIndicator(kind !== 'delivery');
+          void playSessionNotification({
+            event: kind === 'delivery' ? 'finished' : 'attention', eventKey: `roz:${owner}:${event.eventId}`,
+          });
+        }
+      }
       if (event.kind === 'roz_main_turn_settled' || event.kind === 'roz_task_event') {
         if (typeof event.eventId === 'number') observe(event.eventId, true);
         else reload(); // Some invalidations carry no ID: compare the durable cursor, not the frame count.

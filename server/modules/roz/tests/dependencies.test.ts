@@ -4,12 +4,19 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, afterEach, test } from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase, rozDb } from '@/modules/database/index.js';
+import type { WebSocket } from 'ws';
+
+import { closeConnection, getConnection, initializeDatabase, notificationPreferencesDb, rozDb, sessionsDb } from '@/modules/database/index.js';
 import type { RozRun } from '@/shared/index.js';
 
 const root = await mkdtemp(path.join(tmpdir(), 'roz-dependencies-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
 await writeFile(process.env.DATABASE_PATH, '');
+const { chatRunRegistry, connectedClients } = await import('@/modules/websocket/index.js');
+const {
+  createNotificationEvent, notifyBackgroundWorkCompleted, notifyRunFailed, notifyRunStopped, notifyUserIfEnabled,
+  registerDesktopNotificationClient, unregisterDesktopNotificationClient,
+} = await import('@/modules/notifications/index.js');
 const { rozService, runCommittedTransaction, queueDueChecks } = await import('../roz.service.js');
 const { reportResult, settle } = await import('../roz-results.js');
 const { rozWorker } = await import('../roz-worker.js');
@@ -56,6 +63,121 @@ function report(run: RozRun, extra = {}) {
   }));
 }
 
+function captureNotifications() {
+  const messages: { title: string; body: string; data: Record<string, unknown> }[] = [];
+  const socket = {
+    OPEN: 1, readyState: 1, send: (frame: string) => messages.push(JSON.parse(frame).payload),
+  } as unknown as WebSocket;
+  notificationPreferencesDb.updatePreferences(1, { channels: { desktop: true } });
+  registerDesktopNotificationClient({ userId: 1, deviceId: 'test', ws: socket });
+  return { messages, close: () => unregisterDesktopNotificationClient(socket) };
+}
+
+test('only committed human-facing events reach desktop and carry semantic realtime hints', async t => {
+  const { recordTaskEvent, recordContextNotice } = await import('../roz-events.js');
+  const run = start(create('Release'));
+  const { messages, close } = captureNotifications();
+  t.after(close);
+  const frames: Record<string, unknown>[] = [];
+  const client = { userId: 1, readyState: 1, send: (frame: string) => frames.push(JSON.parse(frame)) };
+  connectedClients.add(client);
+  t.after(() => connectedClients.delete(client));
+  assert.throws(() => runCommittedTransaction(() => {
+    runCommittedTransaction(() => recordTaskEvent(run, 'delivery', 'rolled back'));
+    throw new Error('rollback');
+  }), /rollback/);
+  assert.equal(frames.length, 0);
+  recordContextNotice(1, 'consolidated');
+  recordTaskEvent(run, 'progress', 'review');
+  const ids = runCommittedTransaction(() => {
+    const first = recordTaskEvent(run, 'question', '## **Deploy**   [release](https://example.com)\n- `now`?');
+    const second = recordTaskEvent(run, 'question', '😀'.repeat(250));
+    const third = recordTaskEvent(run, 'delivery', 'Done');
+    assert.equal(messages.length, 0);
+    return [first, second, third];
+  });
+  assert.deepEqual(frames.map(f => f.rozEventKind).filter(Boolean), ['question', 'question', 'delivery']);
+  assert.equal(messages.length, 3);
+  assert.equal(messages[0].body, 'Needs your reply: Deploy release now?');
+  assert.ok(Array.from(messages[1].body).length <= 200);
+  assert.match(messages[1].body, /^Needs your reply: 😀+…$/u);
+  for (const [i, eventId] of ids.entries()) {
+    const kind = i === 2 ? 'delivery' : 'question';
+    const { data, title } = messages[i];
+    assert.equal(title, 'Release');
+    assert.equal(data.taskId, run.task);
+    assert.equal(data.eventId, eventId);
+    assert.equal(data.rozEventKind, kind);
+    assert.equal(data.code, 'roz.' + kind);
+    assert.equal(data.urlPath, '/roz#roz-event-' + eventId);
+    assert.equal(data.tag, 'roz:' + run.task + ':' + kind + ':' + eventId);
+  }
+});
+
+test('each semantic event follows its own existing opt-out', async t => {
+  const { recordTaskEvent } = await import('../roz-events.js');
+  const run = start(create('Preferences'));
+  const { messages, close } = captureNotifications();
+  t.after(close);
+  for (const [kind, pref] of [['delivery', 'stop'], ['question', 'actionRequired'], ['issue', 'error']] as const) {
+    notificationPreferencesDb.updatePreferences(1, { channels: { desktop: true }, events: { [pref]: false } });
+    recordTaskEvent(run, kind, 'Muted');
+  }
+  assert.equal(messages.length, 0);
+});
+
+test('failure and dependency question without a run are both deferred, including on outer rollback', t => {
+  const a = create('Prerequisite');
+  const b = create('Dependent', [a]);
+  const run = start(a);
+  const { messages, close } = captureNotifications();
+  t.after(close);
+  assert.throws(() => runCommittedTransaction(() => {
+    settle(run, 'failed', 'Bad exit');
+    assert.ok(task(b).questionId);
+    throw new Error('rollback');
+  }), /rollback/);
+  assert.equal(messages.length, 0);
+  settle(run, 'failed', 'Bad exit');
+  assert.deepEqual(messages.map(m => m.data.code).sort(), ['roz.issue', 'roz.question']);
+  assert.equal(messages.find(m => m.data.taskId === a)?.body, 'Attention: Bad exit');
+  assert.equal(messages.find(m => m.data.taskId === b)?.title, 'Dependent');
+});
+
+test('task lifecycle is quiet even for native ids, but permissions, main and normal sessions still notify', async t => {
+  const { registerRozRuntime } = await import('../index.js');
+  registerRozRuntime();
+  const run = start(create('Background'));
+  for (const id of ['worker', 'main', 'ordinary']) sessionsDb.createAppSession(id, 'pi', root);
+  sessionsDb.assignProviderSessionId('worker', 'native');
+  rozDb.attachRuntimeSession(run.rozSessionId, 'worker');
+  rozDb.attachRuntimeSession(rozService.ensureRozSession(1, '', selection), 'main');
+  const { messages, close } = captureNotifications();
+  t.after(close);
+  assert.equal(rozDb.isTaskSession(2, 'worker', 'pi'), false);
+  assert.equal(rozDb.isTaskSession(1, 'worker', 'claude'), false);
+  for (const appSessionId of ['worker', 'main', 'ordinary']) {
+    const live = chatRunRegistry.startRun({ appSessionId, provider: 'pi', userId: 1, providerSessionId: null, connection: null });
+    assert.ok(live);
+    live.writer.sendComplete({ exitCode: 0 });
+    assert.equal(Boolean(chatRunRegistry.findCompleteEvent(live)?.rozTask), appSessionId === 'worker');
+  }
+  const input = { userId: 1, sessionId: 'native', provider: 'pi' };
+  notifyRunStopped(input);
+  notifyRunFailed({ ...input, error: 'private' });
+  notifyBackgroundWorkCompleted(input);
+  assert.equal(messages.length, 0);
+  notifyUserIfEnabled({ userId: 1, event: createNotificationEvent({
+    provider: 'pi', sessionId: 'worker', code: 'permission.required', kind: 'action_required',
+  }) });
+  notifyRunStopped({ ...input, sessionId: 'main' });
+  notifyRunStopped({ ...input, sessionId: 'ordinary' });
+  assert.deepEqual(messages.map(m => m.data.code), ['permission.required', 'run.stopped', 'run.stopped']);
+  assert.equal(messages[1].title, rozService.displayName(1));
+  assert.equal(messages[1].data.urlPath, '/roz');
+  assert.equal(messages[2].data.urlPath, undefined);
+});
+
 test('A → B → C and fan-in: wait for settle, wake after commit, and admit exactly once', () => {
   const a = create('A');
   const b = create('B', [a, a]);
@@ -99,7 +221,9 @@ test('A → B → C and fan-in: wait for settle, wake after commit, and admit ex
   assert.deepEqual(rozService.list(1, { query: 'B' })[0].dependencies, rozService.detail(1, b).task.dependencies);
 });
 
-test('blocked tasks reserve no work; deadline, replies and pause/resume cannot bypass dependencies', () => {
+test('blocked tasks reserve no work; deadline, replies and pause/resume cannot bypass dependencies', t => {
+  const { messages, close } = captureNotifications();
+  t.after(close);
   const a = create('A');
   settle(start(a), 'succeeded', '');
   const b = create('B', [a], { deadline: new Date(Date.now() + 60000).toISOString() });
@@ -108,6 +232,7 @@ test('blocked tasks reserve no work; deadline, replies and pause/resume cannot b
   assert.equal(change(b, 'resume').status, 'queued');
   queueDueChecks(new Date(Date.now() + 120000));
   assert.ok(task(b).questionId);
+  assert.deepEqual(messages.map(m => [m.data.code, m.data.taskId]), [['roz.question', b]]);
   rozService.reply(1, b, { revision: task(b).revision, questionId: task(b).questionId, body: 'Keep waiting' });
   assert.equal(rozDb.hasAnyOpenWork(), false);
   change(b, 'pause');

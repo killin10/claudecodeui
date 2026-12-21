@@ -25,6 +25,8 @@ vi.mock('@/shared/context/WebSocketContext', () => ({
     connectionStatus: fixture.connectionStatus,
   }),
 }));
+const chime = vi.hoisted(() => vi.fn());
+vi.mock('@/shared/spokenSessionNames', () => ({ playSessionNotification: chime }));
 vi.mock('@/modules/auth', () => ({ useAuth: () => ({ user: { id: 7 } }) }));
 vi.mock('@/shared/context/SessionProtectionContext', () => ({
   useBusySessionIdSet: () => fixture.busy,
@@ -75,6 +77,24 @@ beforeEach(() => {
     Response.json({ sessionId: fixture.sessionId, latestId: fixture.latestId }));
 });
 afterEach(() => vi.restoreAllMocks());
+
+it('alerts on live human-facing events only, not on refreshes, review progress or main completions', async () => {
+  mount('/roz/tasks');
+  await waitFor(() => expect(fixture.presence).toHaveBeenCalled());
+  emit('roz_task_event', 11);
+  emit('roz_main_turn_settled', 12);
+  const send = (eventId: number, rozEventKind: string) => act(() => {
+    fixture.listeners.forEach(listener => listener({ kind: 'roz_task_event', eventId, rozEventKind }));
+  });
+  send(13, 'progress');
+  expect(chime).not.toHaveBeenCalled();
+  send(14, 'question');
+  expect(document.title).toMatch(/^\[!\]/);
+  send(15, 'issue');
+  send(16, 'delivery');
+  expect(document.title).toMatch(/^\[Done\]/);
+  expect(chime.mock.calls.map(([value]) => value.event)).toEqual(['attention', 'attention', 'finished']);
+});
 
 it('shares one binding, pulses all entries and rebinds when another executor creates a generation', async () => {
   fixture.busy.add('main');

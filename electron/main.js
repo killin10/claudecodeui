@@ -647,7 +647,7 @@ function findEnvironmentByUrl(environmentUrl) {
   }) || null;
 }
 
-async function openNotificationTarget({ environmentUrl, sessionId = null }) {
+async function openNotificationTarget({ environmentUrl, sessionId = null, urlPath }) {
   const window = desktopWindow?.getMainWindow();
   if (window) {
     if (window.isMinimized()) window.restore();
@@ -667,7 +667,9 @@ async function openNotificationTarget({ environmentUrl, sessionId = null }) {
     });
   }
 
-  const targetUrl = new URL(sessionId ? `/session/${encodeURIComponent(sessionId)}` : '/', environmentUrl).toString();
+  const path = typeof urlPath === 'string' && /^\/(?!\/)[^\s\\]*$/u.test(urlPath)
+    ? urlPath : sessionId ? `/session/${encodeURIComponent(sessionId)}` : '/';
+  const targetUrl = new URL(path, environmentUrl).toString();
   await desktopWindow.navigateActiveView(targetUrl);
   return getDesktopState();
 }

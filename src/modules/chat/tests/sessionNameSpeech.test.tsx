@@ -96,6 +96,12 @@ test('names a session the user is not viewing when its run ends', async () => {
   assert.deepEqual(await spokenAfterChime(), ['voxkey, Factory']);
 });
 
+test('task run completions leave the alert to the semantic Roz event', async () => {
+  const dispatch = renderHandlers();
+  dispatch({ kind: 'complete', sessionId: 'background-session', success: true, rozTask: true });
+  assert.deepEqual(await spokenAfterChime(), []);
+});
+
 test('stays silent for failed and cancelled runs, like the chime', async () => {
   const dispatch = renderHandlers();
 

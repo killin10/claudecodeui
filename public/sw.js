@@ -102,13 +102,18 @@ self.addEventListener('notificationclick', event => {
 
   const sessionId = event.notification.data?.sessionId;
   const provider = event.notification.data?.provider || null;
-  const urlPath = sessionId ? `/session/${sessionId}` : '/';
+  const path = event.notification.data?.urlPath;
+  // Keep this standalone worker's path check aligned with shared/notificationPath.ts.
+  const urlPath = typeof path === 'string' && /^\/(?!\/)[^\s\\]*$/u.test(path)
+    ? path : sessionId ? `/session/${encodeURIComponent(sessionId)}` : '/';
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async clientList => {
       for (const client of clientList) {
-        if (client.url.includes(self.location.origin)) {
-          await client.focus();
+        if (new URL(client.url).origin === self.location.origin) {
+          // A foreground window already has focus; a synthetic or expired click
+          // may no longer carry the activation required by WindowClient.focus().
+          if (!client.focused) await client.focus();
           client.postMessage({
             type: 'notification:navigate',
             sessionId: sessionId || null,

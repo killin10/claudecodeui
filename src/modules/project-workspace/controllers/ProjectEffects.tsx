@@ -5,17 +5,20 @@ import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 import { useProjectEffectsState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import { useWorkspaceRouteMode } from '@/modules/project-workspace/hooks/useWorkspaceRouteMode';
+import { isNotificationPath } from '@shared/notificationPath';
 import type { LLMProvider, ProjectWorkspaceShellProps } from '@/shared/types';
 
 /** Headless controller rendered by ProjectWorkspaceShell to register palette operations and handle service-worker navigation messages. */
 export default function ProjectEffects({
   navigate,
-}: Pick<ProjectWorkspaceShellProps, 'navigate'>) {
+  setRozTab,
+}: Pick<ProjectWorkspaceShellProps, 'navigate'> & { setRozTab: (tab: 'chat') => void }) {
   const {
     openSettings,
     refreshProjectsSilently,
     setActiveTab,
     setSidebarOpen,
+    setShowSettings,
   } = useProjectEffectsState();
 
   const location = useLocation();
@@ -34,34 +37,36 @@ export default function ProjectEffects({
       return undefined;
     }
 
+    const worker = navigator.serviceWorker;
     const handleServiceWorkerMessage = (event: MessageEvent) => {
       const message = event.data;
       if (!message || message.type !== 'notification:navigate') {
         return;
       }
 
-      if (typeof message.provider === 'string' && message.provider.trim()) {
-        writeSelectedProvider(message.provider as LLMProvider);
+      const fallback = typeof message.sessionId === 'string' && message.sessionId
+        ? `/session/${encodeURIComponent(message.sessionId)}` : '/roz';
+      const target = isNotificationPath(message.urlPath) ? message.urlPath : fallback;
+      if (/^\/roz(?:[/?#]|$)/.test(target)) {
+        setRozTab('chat');
+      } else {
+        if (typeof message.provider === 'string' && message.provider.trim()) {
+          writeSelectedProvider(message.provider as LLMProvider);
+        }
+        setActiveTab('chat');
       }
-
-      setActiveTab('chat');
+      setShowSettings(false);
       setSidebarOpen(false);
       void refreshProjectsSilently();
-
-      if (typeof message.sessionId === 'string' && message.sessionId) {
-        navigate(`/session/${message.sessionId}`);
-        return;
-      }
-
-      navigate('/roz');
+      navigate(target);
     };
 
-    navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
+    worker.addEventListener('message', handleServiceWorkerMessage);
 
     return () => {
-      navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
+      worker.removeEventListener('message', handleServiceWorkerMessage);
     };
-  }, [navigate, refreshProjectsSilently, setActiveTab, setSidebarOpen]);
+  }, [navigate, refreshProjectsSilently, setActiveTab, setRozTab, setShowSettings, setSidebarOpen]);
 
   return null;
 }

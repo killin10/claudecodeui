@@ -57,6 +57,8 @@ type SessionNotification = {
   event: 'finished' | 'attention';
   /** The event's own session id; without one, no name is spoken. */
   sessionId?: string;
+  /** A durable Roz event can arrive in several tabs; share the chime as well as speech. */
+  eventKey?: string;
 };
 
 /**
@@ -235,7 +237,13 @@ const announceOnce = (key: string, announce: () => void): void => {
  * Plays the notification chime for a session event, then says the session's name when
  * the user turned that on. Chat calls it wherever it plays the sound.
  */
-export const playSessionNotification = async ({ event, sessionId }: SessionNotification): Promise<void> => {
+export const playSessionNotification = async ({ event, sessionId, eventKey }: SessionNotification): Promise<void> => {
+  if (eventKey) {
+    // An untouched tab can be blocked by autoplay; let an activated tab win the lock.
+    if (typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive === false) return;
+    announceOnce(eventKey, () => { void playSessionNotification({ event, sessionId }); });
+    return;
+  }
   const requestedAt = Date.now();
   await (event === 'finished' ? playChatCompletionSound() : playNotificationSound());
   if (!sessionId) {

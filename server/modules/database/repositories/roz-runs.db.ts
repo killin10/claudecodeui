@@ -1,6 +1,8 @@
 import { getConnection } from '@/modules/database/connection.js';
 import type { RozDetail, RozExecution, RozRun } from '@/shared/index.js';
 
+import { hasRozSessionsTable } from './roz-session.db.js';
+
 type RozRunRow = {
   role: RozRun['role'];
   id: string;
@@ -183,6 +185,13 @@ export const rozRunsDb = {
     return getConnection()
       .prepare("SELECT COALESCE(session_id, '') AS session, legacy_tools AS legacyTools FROM roz_sessions WHERE id = ?")
       .get(rozSessionId) as { session: string; legacyTools: number } | undefined;
+  },
+
+  // Notifications and live chat use stable app ids, including earlier generations.
+  isTaskSession(owner: number, sessionId: string, provider: string): boolean {
+    return hasRozSessionsTable() && Boolean(getConnection()
+      .prepare("SELECT 1 FROM roz_sessions WHERE owner = ? AND session_id = ? AND provider = ? AND task_id <> ''")
+      .get(owner, sessionId, provider));
   },
 
   findMainRozSessionByRuntimeId(sessionId: string, owner: number) {

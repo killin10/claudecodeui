@@ -21,6 +21,7 @@ import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
 import { validateConsolidationSettings } from './roz-digest-settings.js';
 import { rozContext } from './roz-context-store.js';
+import { recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
 import { wakeRozWorker } from './roz-wake.js';
@@ -383,9 +384,9 @@ function upstreamOutputs(owner: number, ids: string[]) {
 
 // System questions have no executor run. Link the interaction to the main timeline just like a task report.
 function askBeforeRun(owner: number, current: RozTask, prompt: string, now: number, deadlineId?: string) {
-  const eventId = rozDb.insertTaskEventMessage(
+  const eventId = recordTaskEvent(
     { id: '', owner, task: current.id, model: current.model, provider: current.provider },
-    'question', prompt, now, deadlineId ? 'deadline:' + deadlineId : null,
+    'question', prompt, deadlineId ? 'deadline:' + deadlineId : null, now,
   );
   if (!current.questionId) {
     rozDb.createInteraction({
@@ -393,7 +394,6 @@ function askBeforeRun(owner: number, current: RozTask, prompt: string, now: numb
       payloadJson: deadlineId ? undefined : JSON.stringify({ source: 'dependencies' }),
     });
   }
-  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', eventId }), owner));
 }
 
 // Called only for a task without runs, including an explicitly cleared dependency list.

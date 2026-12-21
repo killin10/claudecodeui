@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { rozDb, sessionsDb } from '@/modules/database/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
 import { dispatchIdentity } from '@/shared/index.js';
@@ -143,6 +143,11 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     // The provider may report its own id here; the frontend only ever knows
     // the app id, so the "actual" id is by definition the app id as well.
     outbound.actualSessionId = run.appSessionId;
+    // A task inspector may be attached to the worker. Its semantic event owns the alert,
+    // including when this terminal frame is replayed after reconnect.
+    if (run.writer.userId && rozDb.isTaskSession(Number(run.writer.userId), run.appSessionId, run.provider)) {
+      outbound.rozTask = true;
+    }
     run.status = 'completed';
     run.completedAt = Date.now();
     evictRunLater(run);
