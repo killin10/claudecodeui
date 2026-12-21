@@ -23,7 +23,6 @@ import type {
  * Used by the Providers ACP runtime and Roz turn dispatchers.
  */
 export type AcpTurnBinding = {
-  reviewer?: boolean;
   mcpServers: McpServer[];
   promptPrefix: ContentBlock[];
   request: string;

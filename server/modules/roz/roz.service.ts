@@ -212,10 +212,10 @@ export function parseOptionalTaskExecution(
   return parseExecution(input as Record<string, unknown>, previous ?? mainSelection);
 }
 
-/** Settings and task dispatch share provider-aware inheritance, never a writable mode. */
+/** Settings and task dispatch resolve reviewer permissions like any other execution. */
 export function parseReviewExecution(input: unknown, previous: RozExecution) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid('invalidResult');
-  return parseExecution({ ...input, permissionMode: 'plan' }, previous);
+  return parseExecution(input as Record<string, unknown>, previous);
 }
 
 function reviewPolicy(value: unknown): RozTask['reviewPolicy'] {

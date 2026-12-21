@@ -17,11 +17,11 @@ import { parseOpenCodeJsonc } from './opencode-config.js';
 import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 /** OpenCode launches a private host for each Roz run. Task reporting is bound to the execution session. */
-export function rozHostConfig(roz: { task: string; capability: string; role?: string }) {
+export function rozHostConfig(roz: { task: string; capability: string }) {
   if (!roz.capability) return undefined;
   const inline = parseOpenCodeJsonc(process.env.OPENCODE_CONFIG_CONTENT || '{}');
   if (!inline) throw new Error('Invalid OPENCODE_CONFIG_CONTENT');
-  const nativeMcp = roz.role === 'reviewer' ? null : readObjectRecord(inline.mcp);
+  const nativeMcp = readObjectRecord(inline.mcp);
   return JSON.stringify({
     ...inline,
     mcp: {

@@ -111,7 +111,7 @@ async function submit(run: RozRun) {
     Object.assign(context, rozContext.task(run.owner));
     if (run.role === 'reviewer' && isTaskRunInput(context)) {
       const cwd = rozDb.getRozSessionForEnsure(run.owner, run.rozSessionId)?.directory;
-      if (!cwd || run.permissionMode !== 'plan') throw new RozError('denied');
+      if (!cwd) throw new RozError('denied');
       context.reviewGit = await readReviewGit(cwd);
     }
     context.memory = '';
@@ -190,15 +190,17 @@ async function processRun(run: RozRun) {
   // snapshot. In that case leave the earlier run's observed token_budget alone.
   const usage = snapshot && rozDb.isLatestSessionRun(run.session, run.id)
     ? extractRunUsage(snapshot) : undefined;
-  if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? rozStrings(run.owner).reviewRun, usage);
+  if (row.state === 'interrupted') settle(run, 'interrupted', row.error ?? (run.role === 'reviewer' ? '' : rozStrings(run.owner).reviewRun), usage);
   else if (stop) settle(run, 'cancelled', rozStrings(run.owner).stopped, usage);
   else if (row.state === 'succeeded') {
+    // A reviewer's text is diagnostic only. Settlement checks the durable verdict first.
+    if (run.role === 'reviewer') return settle(run, 'succeeded', '', usage, row.result);
     const parsedInput = run.task ? parseRozRunInput(run.input) : undefined;
     const usesToolReporting = Boolean(parsedInput && isTaskRunInput(parsedInput) && parsedInput.reporting === 'tools');
     settle(run, 'succeeded', usesToolReporting ? '' : rozOutputText(row.result, Boolean(run.task)), usage);
   } else {
     const terminalState: RozRun['state'] = row.state === 'cancelled' ? 'cancelled' : 'failed';
-    settle(run, terminalState, row.error ?? rozStrings(run.owner)[terminalState], usage);
+    settle(run, terminalState, row.error ?? (run.role === 'reviewer' ? '' : rozStrings(run.owner)[terminalState]), usage);
   }
 }
 

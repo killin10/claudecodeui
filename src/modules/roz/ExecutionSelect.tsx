@@ -48,12 +48,10 @@ export function ExecutionSelect({
   value,
   change,
   compact = true,
-  reviewer = false,
   draftProviders,
   workspacePath,
 }: {
   compact?: boolean;
-  reviewer?: boolean;
   draftProviders?: readonly RozExecution['provider'][];
   value: RozExecution;
   change: (value: RozExecution) => void;
@@ -143,7 +141,7 @@ export function ExecutionSelect({
               const nextProvider = event.target.value as RozExecution['provider'];
               change({
                 provider: nextProvider,
-                permissionMode: reviewer ? 'plan' : capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
+                permissionMode: capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
                 model: '',
                 effort: '',
               });
@@ -195,7 +193,7 @@ export function ExecutionSelect({
           ))}
         </select>
       </ExecutionField>
-      {!reviewer && !draftProviders && <ExecutionField id={id + 'mode'} label={t('chat:codex.permissionMode')} compact={compact}>
+      {!draftProviders && <ExecutionField id={id + 'mode'} label={t('chat:codex.permissionMode')} compact={compact}>
         <select
           id={id + 'mode'}
           className={FIELD_STYLE}

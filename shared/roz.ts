@@ -105,7 +105,7 @@ export type RozSettings = RozExecution & {
   consolidation?: RozConsolidationSettings;
   /** Optional dedicated execution defaults for newly created tasks. `null` inherits the main conversation executor. */
   taskExecution?: RozExecution | null;
-  /** Optional review defaults; inherits main, never the task's writable mode. */
+  /** Optional review defaults; inherits the main executor rather than task defaults. */
   reviewExecution?: RozExecution | null;
   /** Local Markdown source and optimistic concurrency token returned by the settings API. */
   workspacePath?: string;

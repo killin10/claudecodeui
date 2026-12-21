@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, beforeEach, afterEach, test } from 'node:test';
 
 import { closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, sessionControlDb } from '@/modules/database/index.js';
-import type { RozRun } from '@/shared/index.js';
+import { createCompleteMessage, createNormalizedMessage, type RozRun } from '@/shared/index.js';
 
 const root = await mkdtemp(path.join(tmpdir(), 'roz-review-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
@@ -16,7 +16,9 @@ const { rozService } = await import('../roz.service.js');
 const { settle } = await import('../roz-results.js');
 const { rozWorker } = await import('../roz-worker.js');
 const { handleRozMcpJsonRpc: rpc } = await import('../roz-mcp.js');
-const { sessionControlService } = await import('@/modules/session-control/index.js');
+const { createSubmissionResult, sessionControlService } = await import('@/modules/session-control/index.js');
+const { providerTokenUsageService, sessionsService } = await import('@/modules/providers/index.js');
+const { rozStrings } = await import('../roz-i18n.js');
 await initializeDatabase();
 const db = getConnection();
 assert.equal(db.name, process.env.DATABASE_PATH);
@@ -58,9 +60,9 @@ function start(id: string) {
   rozDb.setRunSubmission(run.id, submissionId);
   return { ...run, session, token, submission: submissionId };
 }
-function finish(run: RozRun, state: RozRun['state'] = 'succeeded') {
+function finish(run: RozRun, state: RozRun['state'] = 'succeeded', output = '') {
   sessionControlDb.transition(run.submission, ['running'], 'succeeded');
-  settle(run, state, '');
+  settle(run, state, output);
 }
 async function call(run: ReturnType<typeof start>, name: string, extra = {}, denied = false) {
   const reply = await rpc(run.token, { id: 1, method: 'tools/call', params: {
@@ -229,25 +231,116 @@ test('review exceptions including a crash after approval and silent success fail
     await call(run, 'request_review');
     finish(run);
     const review = start(id);
-    if (state === 'failed') await call(review, 'approve_review');
-    finish(review, state);
+    if (state === 'failed' || state === 'interrupted') await call(review, 'approve_review');
+    finish(review, state, state === 'failed'
+      ? '\x1b[31mrun_command denied\x1b[0m for /Users/private/repo token=confidential\n    at stack (file:///home/private:2)'
+      : '  ');
+    if (state === 'failed') {
+      assert.match(task(id).question, /run_command denied/);
+      assert.doesNotMatch(task(id).question, /private|confidential|stack|\x1b|\n/);
+    } else if (state === 'interrupted') {
+      assert.equal(task(id).question, rozStrings(1).reviewFailed);
+    } else {
+      assert.match(task(id).question, /verdict tool/i);
+    }
     assert.ok(task(id).questionId);
     assert.equal(task(id).status, 'waiting');
     assert.ok(!runs(id).some(row => row.state === 'queued'));
   }
 });
-test('review execution uses task override, dedicated defaults or main, never writable task defaults', async () => {
+
+test('unquoted paths with spaces leave no filename fragments in review questions or summaries', async () => {
+  for (const file of ['/tmp/Review Notes.txt', 'C:\\Users\\Private Folder\\Review Notes.txt']) {
+    const id = create();
+    const run = start(id);
+    await call(run, 'request_review');
+    finish(run);
+    finish(start(id), 'failed', 'ENOENT: ' + file);
+    const { question, summary } = task(id);
+    assert.equal(summary, question);
+    assert.match(question, /ENOENT/);
+    assert.doesNotMatch(question, /tmp|Users|Private|Folder|Notes\.txt/);
+  }
+});
+
+test('review escalation clips a single sanitized line before it reaches the task card', async () => {
+  const id = create();
+  const run = start(id);
+  await call(run, 'request_review');
+  finish(run);
+  const review = start(id);
+  finish(review, 'failed', 'ACP error: Bearer secret "C:\\Users\\private\\workspace" ' + '失败'.repeat(500));
+  const { question, summary } = task(id);
+  assert.equal(summary, question);
+  assert.match(question, /ACP error:.*失败/);
+  assert.doesNotMatch(question, /secret|private|host/);
+  assert.ok(question.length <= 240);
+});
+
+test('worker submits non-plan review and surfaces only the last nonempty reply if no verdict arrives', async t => {
+  rozService.saveSettings(1, { ...selection, permissionMode: 'bypassPermissions' });
+  const id = create();
+  const run = start(id);
+  await call(run, 'request_review');
+  finish(run);
+  t.mock.method(sessionControlService, 'create', async (owner: number, options: { projectPath: string }, attach: (session: string) => void) => {
+    const sessionId = 'worker-review';
+    sessionsDb.createAppSession(sessionId, 'pi', options.projectPath);
+    sessionsDb.assignOwner(sessionId, owner);
+    attach(sessionId);
+    return { sessionId };
+  });
+  t.mock.method(sessionsService, 'listRunningSessions', async () => []);
+  t.mock.method(providerTokenUsageService, 'getSessionTokenUsage', async () => null);
+  rozWorker.start();
+  try {
+    await t.waitFor(() => assert.ok(runs(id).find(row => row.role === 'reviewer')?.submission));
+    const review = runs(id).find(row => row.role === 'reviewer')!;
+    const submission = sessionControlDb.get(review.submission, 1)!;
+    assert.equal(submission.options.permissionMode, 'bypassPermissions');
+    assert.equal(submission.options.unattended, true);
+    assert.deepEqual(Object.keys(JSON.parse(submission.content).reviewGit), ['status', 'diff', 'staged']);
+    assert.equal(db.prepare('SELECT report_token FROM roz_sessions WHERE session_id=?').pluck().get(review.session), null);
+
+    assert.equal(JSON.parse(submission.content).reporting, 'tools');
+    assert.ok(sessionControlDb.transition(review.submission, ['queued'], 'running'));
+    const tracker = createSubmissionResult(submission, () => false);
+    const turn = { provider: 'pi' as const, sessionId: review.session };
+    for (const [i, content] of ['Starting review', 'run_command unavailable https://host/?key=secret', '   '].entries()) {
+      tracker.observe(createNormalizedMessage({ ...turn, id: 'part-' + i, kind: 'text', role: 'assistant', content }));
+    }
+    tracker.observe(createCompleteMessage({ ...turn, exitCode: 0 }));
+    await t.waitFor(() => assert.equal(task(id).status, 'waiting'));
+    const { question, summary } = task(id);
+    assert.equal(summary, question);
+    assert.match(question, /run_command unavailable/);
+    assert.doesNotMatch(question, /Starting review|verdict tool|host|secret/);
+  } finally {
+    await rozWorker.close();
+  }
+});
+
+test('review settings inherit missing fields, reject invalid modes and reset on provider change', () => {
+  rozService.saveSettings(1, { ...selection, permissionMode: 'bypassPermissions', reviewExecution: { model: 'review' } });
+  assert.equal(rozService.settings(1).reviewExecution?.permissionMode, 'bypassPermissions');
+  assert.throws(() => rozService.saveSettings(1, { reviewExecution: { permissionMode: 'unknown' } }));
+  rozService.saveSettings(1, { reviewExecution: { provider: 'antigravity' } });
+  assert.equal(rozService.settings(1).reviewExecution?.permissionMode, 'default');
+});
+
+test('review inherits main or dedicated permissions including saved plan across all providers', async () => {
   for (const provider of ['pi','opencode','codex','antigravity'] as const) {
     const main = { ...selection, provider, permissionMode: 'bypassPermissions' };
     for (const level of [0,1,2]) {
-      rozService.saveSettings(1, { ...main, reviewExecution: level ? { ...main, model:'dedicated' } : null });
+      const permissionMode = ['bypassPermissions', 'plan', 'default'][level];
+      rozService.saveSettings(1, { ...main, reviewExecution: level ? { ...main, model:'dedicated', permissionMode } : null });
       const id = create({ enabled:true, ...(level === 2 && {model:'override'}) });
       const run = start(id);
       await call(run, 'request_review');
       finish(run);
       const review = start(id);
       assert.equal(review.provider, provider);
-      assert.equal(review.permissionMode, 'plan');
+      assert.equal(review.permissionMode, permissionMode);
       assert.equal(review.model, ['test','dedicated','override'][level]);
       finish(review);
     }

@@ -531,9 +531,7 @@ class OpenCodeRun {
     const customCwd = customWorkingDirectory(this.options);
     this.shared = !roz && !config && !customCwd;
     const signal = this.turn.abortController.signal;
-    const start = () => this.shared ? acquireSharedOpenCodeServer(signal) : startOpenCodeServer(
-      signal, customCwd, config, roz?.role === 'reviewer' ? this.directory : undefined,
-    );
+    const start = () => this.shared ? acquireSharedOpenCodeServer(signal) : startOpenCodeServer(signal, customCwd, config);
     const started = await start().catch(error => {
       if (this.turn.aborted || !isRetryableStartFailure(error)) throw error;
       return start();

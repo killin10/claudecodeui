@@ -27,7 +27,7 @@ type ActiveTurn = {
 /** Configuration supplied by a concrete ACP provider adapter when constructing `AcpRuntime`. */
 type AcpRuntimeOptions = {
   provider: LLMProvider;
-  launch: (permissionMode?: string, bound?: boolean, reviewDirectory?: string) => { executable: string; args: string[] };
+  launch: (permissionMode?: string, bound?: boolean) => { executable: string; args: string[] };
   bindTurn?: (cwd: string, sessionId: string) => AcpTurnBinding | undefined | Promise<AcpTurnBinding | undefined>;
   save: (message: NormalizedMessage) => void;
   saveUsage?: (sessionId: string, used: number, total: number) => void;
@@ -348,8 +348,7 @@ export class AcpRuntime implements IProviderRuntime {
       unattended,
       trustedRozTools: binding?.trustedTools,
     });
-    if (binding?.reviewer && (!unattended || permissionMode !== 'plan')) throw new Error('Unsafe reviewer mode.');
-    const { executable, args } = this.launch(permissionMode, Boolean(binding), binding?.reviewer ? cwd : undefined);
+    const { executable, args } = this.launch(permissionMode, Boolean(binding));
     const turn: ActiveTurn = {
       nativeId: null, cancelled: false, approvals,
       input: binding ?? { request: command, mcpServers: [], promptPrefix: [] },

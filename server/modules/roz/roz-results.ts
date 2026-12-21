@@ -1,9 +1,10 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { stripVTControlCharacters } from 'node:util';
 
 import { rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import { isAssistantReply, type RozRun, type RozStatus, type NormalizedMessage } from '@/shared/index.js';
+import { isAssistantReply, redactSessionText, type RozRun, type RozStatus, type NormalizedMessage } from '@/shared/index.js';
 
 import { recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
@@ -203,12 +204,31 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
   return { eventId, status: next };
 }
 
+// Only the first diagnostic line belongs in the question and its notification preview.
+// Redact before clipping so a truncated credential cannot escape matching.
+function reviewFailureQuestion(owner: number, output: string, reported: boolean) {
+  const strings = rozStrings(owner);
+  const reason = redactSessionText(stripVTControlCharacters(output).trim().split(/[\r\n\u2028\u2029]/, 1)[0])
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|credential)s?["']?\s*[:=].*$/i, '[REDACTED]')
+    .replace(/--(?:token|password|api-key|secret)\s+.*$/i, '[REDACTED]')
+    .replace(/\b(?:basic|bearer)\s+\S+|[\w.-]{32,}/gi, '[REDACTED]')
+    .replace(/(["'\x60])(?:[a-z]:|~|\.\.?)?[\\/].*?\1/gi, '[…]')
+    // An unquoted path may contain spaces; its end cannot be inferred safely.
+    .replace(/(?:\w+:\/\/|[a-z]:[\\/]|(?:~|\.\.?)?[\\/]).*$/i, '[…]')
+    .replace(/\s+/g, ' ').trim();
+  if (!reason && reported) return strings.reviewFailed;
+  const question = strings.reviewFailed + ' ' + (reason || strings.reviewMissingVerdict);
+  return question.length <= 240 ? question : question.slice(0, 239).replace(/[\uD800-\uDBFF]$/, '') + '…';
+}
+
 /** The worker reconciles each durable submission exactly once, including after a process restart. */
 export function settle(
   run: RozRun,
   state: RozRun['state'],
   output: string,
   usage?: RozRunUsage,
+  reviewReplies?: NormalizedMessage[],
 ) {
   runCommittedTransaction(() => {
     const ok = state === 'succeeded';
@@ -233,7 +253,10 @@ export function settle(
       // Preserve an existing escalation and never dispatch its queued release.
       rozDb.cancelReviewHandoff(run);
       if (!current.questionId) {
-        const question = rozStrings(run.owner).reviewFailed;
+        const diagnostic = !reported && reviewReplies
+          ? rozOutputParts(reviewReplies).reverse().find(text => text.trim()) ?? output
+          : output;
+        const question = reviewFailureQuestion(run.owner, diagnostic, Boolean(reported));
         reportResult(run, 'failed-review:' + run.id, { outcome: 'waiting', summary: question, question, artifacts: [] }, true);
       }
       if (current.status === 'paused' || current.questionId) rozDb.updateTaskStatus(run.task, 'waiting', Date.now());

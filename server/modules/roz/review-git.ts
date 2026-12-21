@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
 
-/** Worker supplies fixed read-only Git evidence without granting any reviewer a general shell. */
+/** Worker supplies read-only Git evidence independently of the provider’s tool permissions. */
 export async function readReviewGit(cwd: string) {
   async function git(...args: string[]) {
     const command = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', ...args];

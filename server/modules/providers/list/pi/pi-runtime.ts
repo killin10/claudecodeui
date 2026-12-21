@@ -17,7 +17,6 @@ import {
   createPiTurnScratchDir,
   hasPiMcpConfig,
   PI_CHAT_BASE_FLAGS,
-  PI_ISOLATED_FLAGS,
   piSessionArgs,
   resolvePiAgentConfig,
   writePiTempFile,
@@ -108,9 +107,8 @@ export function buildPiRpcArgs(input: {
   unattended: boolean;
   permissionMode: string | undefined;
   bindingTools: string[];
-  reviewer?: boolean;
 }): string[] {
-  const userMcp = !input.reviewer && input.hasUserMcpConfig;
+  const userMcp = input.hasUserMcpConfig;
   const mcpArgs = userMcp
     ? ['-e', 'builtin:mcp', '-e', 'builtin:codemode', '-e', 'builtin:tool-search']
     : input.hasRozEndpoint
@@ -125,7 +123,7 @@ export function buildPiRpcArgs(input: {
     : '';
   const sessionNameArgs = trimmedSessionName ? ['--name', trimmedSessionName] : [];
   return [
-    ...(input.reviewer ? PI_ISOLATED_FLAGS : PI_CHAT_BASE_FLAGS),
+    ...PI_CHAT_BASE_FLAGS,
     '--agent-dir', input.agentDir,
     ...input.sessionArgs,
     ...sessionNameArgs,
@@ -134,7 +132,7 @@ export function buildPiRpcArgs(input: {
     ...input.effortArgs,
     ...input.systemPromptArgs,
     ...mcpArgs,
-    '--tools', ['read', 'grep', 'find', 'ls', ...(input.reviewer ? [] : ['write', 'edit', 'bash']), ...interactiveTools, ...userMcpTools, ...input.bindingTools].join(','),
+    '--tools', ['read', 'grep', 'find', 'ls', 'write', 'edit', 'bash', ...interactiveTools, ...userMcpTools, ...input.bindingTools].join(','),
   ];
 }
 
@@ -205,7 +203,6 @@ async function startRpc(
     isRoz: binding.isRoz,
     unattended: options.unattended === true,
     tools: binding.tools,
-    reviewer: binding.reviewer,
     approvedRules,
     endpoint: binding.endpoint,
     token: binding.token,
@@ -214,7 +211,7 @@ async function startRpc(
 
   const appendedPrompts = [
     binding.systemPrompt,
-    !binding.reviewer && options.permissionMode === 'plan'
+    options.permissionMode === 'plan'
       ? (isInteractivePlan ? PLAN_MODE_SYSTEM_PROMPT : PLAN_MODE_READONLY_SYSTEM_PROMPT)
       : undefined,
   ].filter((text): text is string => Boolean(text));
@@ -241,7 +238,6 @@ async function startRpc(
     unattended: options.unattended === true,
     permissionMode: typeof options.permissionMode === 'string' ? options.permissionMode : undefined,
     bindingTools: binding.tools,
-    reviewer: binding.reviewer,
   });
   turn.cancelled.signal.throwIfAborted();
   const rpc = new PiRpc(

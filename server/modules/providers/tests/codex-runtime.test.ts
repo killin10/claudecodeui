@@ -57,19 +57,21 @@ function fakeConnection(script?: (rpc: ReturnType<typeof fakeConnection>) => voi
 }
 
 for (const resumed of [false, true]) {
-  test('Codex reviewer enforces native read-only without interactive plan on ' + (resumed ? 'resume' : 'start'), async t => {
+  const mode = resumed ? 'plan' : 'bypassPermissions';
+  test('Codex reviewer uses native ' + mode + ' on ' + (resumed ? 'resume' : 'start'), async t => {
     const host = Reflect.construct(CodexRozHost, [{ owner: 1, task: 'task', role: 'reviewer', capability: '', context: null }]);
     t.mock.method(CodexRozHost, 'forSession', () => host);
     const { run, rpc, messages } = fixture(t, undefined, resumed);
-    await run({ permissionMode: 'plan', unattended: true });
-    const start = rpc.calls.find(call => call.method === (resumed ? 'thread/resume' : 'thread/start'))!.params;
-    assert.equal(start.sandbox, 'read-only');
-    assert.equal(start.approvalPolicy, 'never');
-    assert.equal(start.config.features.plugins, false);
+    await run({ permissionMode: mode, unattended: true });
+    const start = rpc.calls[0];
+    assert.equal(start.method, resumed ? 'thread/resume' : 'thread/start');
+    assert.equal(start.params.sandbox, resumed ? 'workspace-write' : 'danger-full-access');
+    assert.equal(start.params.approvalPolicy, resumed ? 'on-request' : 'never');
+    assert.equal(start.params.config, undefined);
     const turn = rpc.calls.find(call => call.method === 'turn/start')!.params;
-    assert.equal(turn.approvalPolicy, 'never');
-    assert.deepEqual(turn.sandboxPolicy, { type: 'readOnly', networkAccess: false });
-    assert.equal(turn.collaborationMode.mode, 'default');
+    assert.equal(turn.approvalPolicy, start.params.approvalPolicy);
+    assert.equal(turn.sandboxPolicy.type, resumed ? 'workspaceWrite' : 'dangerFullAccess');
+    assert.equal(turn.collaborationMode.mode, resumed ? 'plan' : 'default');
     assert.ok(!messages.some(message => message.kind === 'permission_request'));
   });
 

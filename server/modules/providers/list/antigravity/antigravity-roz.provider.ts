@@ -8,7 +8,6 @@ export async function bindAntigravityRozTurn(cwd: string, sessionId: string): Pr
   if (!preflight) return undefined;
 
   return {
-    reviewer: preflight.run.role === 'reviewer',
     mcpServers: [{
       type: 'http',
       name: 'cloudcli_roz',

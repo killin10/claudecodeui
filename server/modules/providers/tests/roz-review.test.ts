@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,38 +6,62 @@ import test from 'node:test';
 
 import { sessionExtensionsDb } from '@/modules/database/index.js';
 
-import { buildPiRpcArgs } from '../list/pi/pi-runtime.js';
-import { prepareOpenCodeSession } from '../list/opencode/opencode-agent.provider.js';
 import { launch, mapAntigravityPermissionMode } from '../list/antigravity/antigravity-cli.js';
-import { buildRozRoleInstructions } from '../services/roz-turn-preflight.js';
+import { bindAntigravityRozTurn } from '../list/antigravity/antigravity-roz.provider.js';
+import { prepareOpenCodeSession } from '../list/opencode/opencode-agent.provider.js';
+import { rozHostConfig } from '../list/opencode/roz-host.provider.js';
+import { bindPiRozTurn } from '../list/pi/pi-roz.provider.js';
+import { buildPiRpcArgs } from '../list/pi/pi-runtime.js';
 import { registerRozProviderHooks } from '../services/roz-mcp-bridge.service.js';
 
-test('Pi review cannot exit plan, load user MCP tools, edit or run arbitrary shell even with custom MCP', () => {
-  const args = buildPiRpcArgs({
-    agentDir: '/fixture', sessionArgs: [], extensionPath: 'extension', modelArgs: [], effortArgs: [],
-    systemPromptArgs: [], isRoz: true, reviewer: true, hasRozEndpoint: true, hasUserMcpConfig: true,
-    unattended: true, permissionMode: 'plan', bindingTools: ['mcp__cloudcli_roz__approve_review'],
+const verdicts = ['approve_review', 'request_changes', 'escalate_to_user', 'read_memory'];
+
+test('Pi and Antigravity verify only reviewer MCP tools and never provision a detached report client', async t => {
+  const tools = verdicts.map(name => ({ name }));
+  registerRozProviderHooks({
+    resolveActiveContext: () => ({ role: 'reviewer', owner: 1, task: 't', capability: 'turn', reportToken: 'token',
+      context: JSON.stringify({ request: 'review', reviewGit: { diff: 'evidence' } }) }),
+    getMcpEndpointUrl: () => 'http://localhost/fixture',
+    handleMcp: async () => ({ status: 200, payload: { result: { tools } } }),
+    requiredTools: (_, reviewer) => reviewer ? verdicts : ['deliver_result'],
+    instructions: (_, reviewer) => reviewer ? 'review only' : 'execute',
+    backgroundReportInstructions: async () => assert.fail('detached report client'),
   });
-  assert.equal(args[args.indexOf('--tools') + 1], 'read,grep,find,ls,mcp__cloudcli_roz__approve_review');
-  assert.ok(args.includes('--no-approve'));
-  assert.ok(!args.includes('builtin:codemode'));
+  t.after(() => registerRozProviderHooks(null));
+  const acp = await bindAntigravityRozTurn('/fixture', 'session');
+  assert.deepEqual(acp?.trustedTools, verdicts);
+  assert.match(JSON.stringify(acp?.promptPrefix), /review only.*evidence/);
+  const pi = await bindPiRozTurn('/fixture', 'session', 'review');
+  assert.deepEqual(pi.tools, verdicts.map(name => 'mcp__cloudcli_roz__' + name));
+  assert.match(pi.systemPrompt!, /review only[\s\S]*evidence/);
+  const args = buildPiRpcArgs({
+    ...pi, agentDir: '/fixture', sessionArgs: [], extensionPath: 'extension', modelArgs: [], effortArgs: [],
+    systemPromptArgs: [], hasRozEndpoint: true, hasUserMcpConfig: true,
+    unattended: true, permissionMode: 'bypassPermissions', bindingTools: pi.tools,
+  });
+  const enabled = args[args.indexOf('--tools') + 1].split(',');
+  for (const name of ['read', 'grep', 'write', 'edit', 'bash', 'codemode', ...pi.tools]) assert.ok(enabled.includes(name), name);
+  assert.ok(args.includes('--approve') && !args.includes('--no-approve'));
+  assert.ok(!enabled.includes('exit_plan_mode'));
+  tools.push({ name: 'deliver_result' });
+  await assert.rejects(bindPiRozTurn('/fixture', 'session', 'review'), /task tools/);
+  await assert.rejects(bindAntigravityRozTurn('/fixture', 'session'), /task tools/);
 });
 
-test('OpenCode pins a read-only session ruleset on create and resume, independent of saved user permissions', async t => {
+test('OpenCode review uses build without replacing native permissions or MCP servers', async t => {
   t.mock.method(sessionExtensionsDb, 'setPreviousAgent', () => {});
   t.mock.method(sessionExtensionsDb, 'getPreviousAgent', () => null);
-  const entries: { action: string; effect: string }[][] = [];
-  const session = { id: 's', agent: 'build' };
+  const session = { id: 's', agent: 'build', permissions: [{ action: 'bash', effect: 'ask', resource: '*' }] };
   const client = {
     config: { get: async () => [] },
     session: {
       get: async () => session,
-      create: async ({permissions, agent}: {permissions: typeof entries[number]; agent: string}) => {
-        assert.equal(agent, 'build'); // No interactive plan_exit loop.
-        entries.push(permissions);
+      create: async (options: { agent: string }) => {
+        assert.equal(options.agent, 'build');
+        assert.ok(!('permissions' in options));
         return session;
       },
-      update: async ({permissions}: {permissions: typeof entries[number]}) => { entries.push(permissions); },
+      update: async () => assert.fail('native permissions overwritten'),
     },
   };
   for (const sessionID of [null, 's']) {
@@ -46,37 +69,53 @@ test('OpenCode pins a read-only session ruleset on create and resume, independen
       sessionID, directory: '/fixture', appSessionId: 'test', reviewer: true, permissionMode: 'plan', permissionModeExplicit: true,
     }, new AbortController().signal);
   }
-  assert.equal(entries.length, 2);
-  for (const rules of entries) {
-    assert.equal(rules[0].action, '*');
-    assert.equal(rules[0].effect, 'deny');
-    assert.deepEqual(rules.filter(rule => rule.effect === 'allow').map(rule => rule.action),
-      ['read','glob','grep','list','cloudcli_roz_*','mcp__cloudcli_roz__*']);
-  }
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
+  });
+  process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ mcp: { servers: { native: { type: 'local' } } } });
+  const review = { role: 'reviewer', task: 't', capability: 'turn' };
+  assert.deepEqual(Object.keys(JSON.parse(rozHostConfig(review)!).mcp.servers), ['native', 'cloudcli_roz']);
 });
 
-test('Antigravity enforces workspace sandbox alongside unattended ACP plan; unsupported hosts fail closed', async t => {
-  const cwd = await mkdtemp(path.join(tmpdir(), 'review-sandbox-'));
+test('OpenCode clears the exact previously persisted review restriction on resume', async t => {
+  t.mock.method(sessionExtensionsDb, 'setPreviousAgent', () => {});
+  t.mock.method(sessionExtensionsDb, 'getPreviousAgent', () => null);
+  const permissions = ['*', 'read', 'glob', 'grep', 'list', 'cloudcli_roz_*', 'mcp__cloudcli_roz__*']
+    .map(action => ({ action, resource: '*', effect: action === '*' ? 'deny' : 'allow' }));
+  const updates: unknown[] = [];
+  const client = {
+    config: { get: async () => [] },
+    session: {
+      get: async () => ({ id: 's', agent: 'build', permissions }),
+      update: async (request: unknown) => updates.push(request),
+    },
+  };
+  const resume = (reviewer: boolean) => prepareOpenCodeSession(client as never, {
+    sessionID: 's', directory: '/fixture', appSessionId: 'test', reviewer, permissionMode: 'default', permissionModeExplicit: true,
+  }, new AbortController().signal);
+  await resume(false);
+  assert.deepEqual(updates, []);
+  await resume(true);
+  assert.deepEqual(updates, [{ sessionID: 's', permissions: [] }]);
+  permissions[1].resource = 'custom';
+  await resume(true);
+  assert.equal(updates.length, 1);
+});
+
+test('Antigravity bound turns pass native approval flags to agy directly', async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'review-agy-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  await writeFile(path.join(cwd, 'agy'), '', { mode: 0o700 });
+  const agy = path.join(cwd, process.platform === 'win32' ? 'agy.exe' : 'agy');
+  await writeFile(agy, '', { mode: 0o700 });
   const original = process.env.PATH;
   process.env.PATH = cwd;
   t.after(() => { process.env.PATH = original; });
-  assert.equal(mapAntigravityPermissionMode('plan'), 'plan');
-  assert.throws(() => launch('bypassPermissions', true, cwd));
-  if (process.platform !== 'darwin') return assert.throws(() => launch('plan', true, cwd));
-  const { executable, args } = launch('plan', true, cwd);
-  assert.ok(args.includes('--sandbox'));
-  assert.ok(!args.includes('--dangerously-skip-permissions'));
-  const prefix = args.slice(0, args.indexOf(path.join(cwd,'agy')));
-  execFileSync(executable, [...prefix, '/usr/bin/stat', path.join(cwd, 'agy')]);
-  assert.throws(() => execFileSync(executable, [...prefix, '/usr/bin/touch', path.join(cwd, 'write')], { stdio: 'pipe' }));
-});
-
-test('review instructions never provision a detached reporting client', async () => {
-  registerRozProviderHooks({
-    instructions: (_, reviewer) => reviewer ? 'review' : 'execute',
-    backgroundReportInstructions: async () => assert.fail('detached report client'),
-  });
-  assert.equal(await buildRozRoleInstructions({ task: 't', sessionId: 's', reviewer: true, reportToken: 'turn' }), 'review');
+  const { executable, args } = launch('bypassPermissions', true);
+  assert.equal(executable, agy);
+  assert.equal(mapAntigravityPermissionMode('bypassPermissions'), 'default');
+  assert.deepEqual(args.slice(-2), ['--sandbox', '--dangerously-skip-permissions']);
+  assert.ok(args.includes('--process-per-session'));
+  assert.ok(!launch('plan', true).args.includes('--dangerously-skip-permissions'));
 });

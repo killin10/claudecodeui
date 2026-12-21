@@ -92,19 +92,12 @@ export async function prepareOpenCodeSession(client: OpenCodeClient, input: {
   model?: ModelRef;
 }, signal: AbortSignal): Promise<SessionInfo> {
   const configured = await defaultAgent(client, input.directory, signal);
-  // Unattended rejects asks, but cannot undo native auto-allows. Pin a deny-by-default
-  // session ruleset on creation AND resume; no plan_exit, delegation or shell.
-  const permissions = input.reviewer ? [
-    { action: '*', resource: '*', effect: 'deny' as const },
-    ...['read','glob','grep','list','cloudcli_roz_*','mcp__cloudcli_roz__*'].map(action =>
-      ({ action, resource: '*', effect: 'allow' as const })),
-  ] : undefined;
+  // A reviewer must return a verdict, not wait for interactive plan_exit.
   if (!input.sessionID) {
     const created = await client.session.create({
       location: { directory: input.directory },
       agent: input.reviewer ? 'build' : initialAgent(input.permissionMode, input.permissionModeExplicit, configured),
       model: input.model,
-      ...(permissions && { permissions }),
       metadata: input.appSessionId ? { cloudcliSessionId: input.appSessionId } : {},
     }, { signal });
     if (!input.reviewer && input.permissionMode === 'plan') {
@@ -116,7 +109,15 @@ export async function prepareOpenCodeSession(client: OpenCodeClient, input: {
     return created;
   }
   const existing = await client.session.get({ sessionID: input.sessionID }, { signal });
-  if (permissions) await client.session.update({ sessionID: existing.id, permissions }, { signal });
+  // Older builds persisted a session override. Drop only that exact signature,
+  // never a user's native rules or an ordinary session's permissions.
+  if (input.reviewer && existing.permissions?.length) {
+    const legacy = ['*', 'read', 'glob', 'grep', 'list', 'cloudcli_roz_*', 'mcp__cloudcli_roz__*'];
+    if (existing.permissions.length === legacy.length && existing.permissions.every((rule, i) =>
+      rule.action === legacy[i] && rule.resource === '*' && rule.effect === (i === 0 ? 'deny' : 'allow'))) {
+      await client.session.update({ sessionID: existing.id, permissions: [] }, { signal });
+    }
+  }
   const savedPreviousAgent = sessionExtensionsDb.getPreviousAgent(existing.id, {
     provider: 'opencode',
     appSessionId: input.appSessionId,

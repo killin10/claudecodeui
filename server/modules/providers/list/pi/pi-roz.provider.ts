@@ -7,7 +7,6 @@ import { relocatePiSessionFileCwd } from './pi-session-file.js';
 /** Roz binding resolved for a Pi submission, separating system instructions from per-turn user input. */
 export type PiRozTurnBinding = {
   isRoz: boolean;
-  reviewer?: boolean;
   request: string;
   userPrompt: string;
   systemPrompt?: string;
@@ -46,7 +45,6 @@ export async function bindPiRozTurn(
 
   return {
     isRoz: true,
-    reviewer: preflight.run.role === 'reviewer',
     request: preflight.request,
     userPrompt: preflight.request,
     systemPrompt: systemPrompt || undefined,

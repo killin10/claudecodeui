@@ -586,7 +586,7 @@ describe('roz UI', () => {
       task: 'task-77',
       title: 'Nightly Check',
       kind: 'question',
-      body: 'Approve deploy?',
+      body: 'Review ended without a valid verdict. How should we proceed? run_command denied',
       time: 2000,
       run: 'run-77',
       artifacts: [],
@@ -646,6 +646,10 @@ describe('roz UI', () => {
     assert.equal(capturedExtension?.pendingComposerTransform?.id, '77');
     assert.equal(capturedExtension?.applyQuotePrefix?.('[Old](/roz#roz-event-1) draft', formatRozTaskReplyPrefix(77, taskEvent.title)),
       '[Nightly Check](/roz#roz-event-77) draft');
+    const questionCard = capturedExtension?.renderTimelineEvent?.(injected, { quoteIntoComposer: vi.fn() });
+    const question = render(<MemoryRouter>{questionCard}</MemoryRouter>);
+    assert.ok(question.getByText(taskEvent.body).closest('[data-quote-body]'));
+    question.unmount();
     const notice = { ...taskEvent, kind: 'system', body: 'Daily notes' };
     const systemCard = capturedExtension?.renderTimelineEvent?.(
       { ...injected, hostEvent: { ...injected.hostEvent!, data: notice } }, { quoteIntoComposer: vi.fn() },
@@ -1755,6 +1759,31 @@ describe('roz UI', () => {
     fireEvent.change(limit, { target: { value: '' } });
     fireEvent.click(save());
     await waitFor(() => expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ maxConcurrentRuns: 0 })));
+  });
+
+  it('copies main permissions for review, switches to provider defaults and saves an independent mode', async () => {
+    const initial = { provider: 'codex', model: '', effort: '', permissionMode: 'bypassPermissions',
+      instructions: '', profile: '', memory: '', reviewExecution: null };
+    rozApi.settings.mockResolvedValue(Response.json(initial));
+    rozApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
+    rozApi.models.mockImplementation(async () => Response.json({ DEFAULT: '', OPTIONS: [] }));
+    rozApi.saveSettings.mockImplementation(async patch => Response.json({ ...initial, ...patch }));
+    const view = renderSettings('?section=execution');
+    const toggle = await view.findByRole('switch', { name: 'reviewSeparate' });
+    fireEvent.click(toggle);
+    const modes = () => view.getAllByLabelText('chat:codex.permissionMode') as HTMLSelectElement[];
+    expect(modes().map(select => select.value)).toEqual(['bypassPermissions', 'bypassPermissions']);
+    fireEvent.change(view.getAllByLabelText('executor')[1], { target: { value: 'pi' } });
+    expect(modes()[1].value).toBe('default');
+    fireEvent.change(modes()[1], { target: { value: 'plan' } });
+    fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
+    await waitFor(() => expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+      permissionMode: 'bypassPermissions',
+      reviewExecution: { provider: 'pi', model: '', effort: '', permissionMode: 'plan' },
+    })));
+    fireEvent.click(toggle);
+    fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
+    await waitFor(() => expect(rozApi.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({ reviewExecution: null })));
   });
 
   it('RozSettings supports enabling, saving, and resetting a separate task default executor', async () => {

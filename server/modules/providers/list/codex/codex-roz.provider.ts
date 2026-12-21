@@ -29,7 +29,7 @@ export class CodexRozHost {
     });
   }
 
-  get reviewer() { return this.rozContext.role === 'reviewer'; }
+  private get reviewer() { return this.rozContext.role === 'reviewer'; }
 
   async threadOptions(resume: boolean) {
     let tools: AnyRecord[] = [];
