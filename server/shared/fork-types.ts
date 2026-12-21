@@ -23,6 +23,7 @@ import type {
  * Used by the Providers ACP runtime and Roz turn dispatchers.
  */
 export type AcpTurnBinding = {
+  reviewer?: boolean;
   mcpServers: McpServer[];
   promptPrefix: ContentBlock[];
   request: string;
@@ -425,6 +426,7 @@ export type RuntimeRunInterceptor = (
  * Roz (`roz-runtime-interceptor.ts`).
  */
 export type ActiveRozRunContext = {
+  role?: 'executor' | 'reviewer';
   owner: number;
   task: string;
   capability: string;
@@ -471,8 +473,8 @@ export type RozProviderHooks = {
     session: string | null,
     turnScoped?: boolean,
   ) => ActiveRozRunContext | null;
-  instructions?: (task: string) => string;
+  instructions?: (task: string, reviewer?: boolean) => string;
   backgroundReportInstructions?: (session: string, token: string) => Promise<string>;
   strings?: (owner?: number) => RozHostStrings;
-  requiredTools?: (task: string) => readonly string[];
+  requiredTools?: (task: string, reviewer?: boolean) => readonly string[];
 };

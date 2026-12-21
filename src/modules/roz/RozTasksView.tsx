@@ -25,7 +25,8 @@ function TaskLink({ task }: { task: RozTask }) {
   const minutes = Math.max(0, Math.floor((Date.now() - task.updated) / 60000));
   const relative = new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto' });
   const date = new Date(task.updated);
-  const live = task.latestSessionRunState === 'active' && taskDisplayStatus(task) === 'running';
+  const live = task.latestReviewSessionId ? task.activeSessionRole === 'executor'
+    : task.latestSessionRunState === 'active' && taskDisplayStatus(task) === 'running';
   const preview = (taskDisplayStatus(task) === 'waiting' && task.question) || task.summary || task.requirement;
   return (
     <div>
@@ -61,6 +62,10 @@ function TaskLink({ task }: { task: RozTask }) {
       {task.latestSessionId && <Link className="mx-4 mb-3 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium hover:bg-muted" to={rozSessionLink(task.latestSessionId)}>
         {live && <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />}
         {t(live ? 'liveSession' : 'viewSession')}
+      </Link>}
+      {task.latestReviewSessionId && <Link className="mb-3 me-4 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium hover:bg-muted" to={rozSessionLink(task.latestReviewSessionId)}>
+        {task.activeSessionRole === 'reviewer' && <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />}
+        {t('reviewSession')}
       </Link>}
       {taskDisplayStatus(task) === 'waiting' && task.questionEvent && (
         <Link

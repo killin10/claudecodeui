@@ -57,6 +57,22 @@ function fakeConnection(script?: (rpc: ReturnType<typeof fakeConnection>) => voi
 }
 
 for (const resumed of [false, true]) {
+  test('Codex reviewer enforces native read-only without interactive plan on ' + (resumed ? 'resume' : 'start'), async t => {
+    const host = Reflect.construct(CodexRozHost, [{ owner: 1, task: 'task', role: 'reviewer', capability: '', context: null }]);
+    t.mock.method(CodexRozHost, 'forSession', () => host);
+    const { run, rpc, messages } = fixture(t, undefined, resumed);
+    await run({ permissionMode: 'plan', unattended: true });
+    const start = rpc.calls.find(call => call.method === (resumed ? 'thread/resume' : 'thread/start'))!.params;
+    assert.equal(start.sandbox, 'read-only');
+    assert.equal(start.approvalPolicy, 'never');
+    assert.equal(start.config.features.plugins, false);
+    const turn = rpc.calls.find(call => call.method === 'turn/start')!.params;
+    assert.equal(turn.approvalPolicy, 'never');
+    assert.deepEqual(turn.sandboxPolicy, { type: 'readOnly', networkAccess: false });
+    assert.equal(turn.collaborationMode.mode, 'default');
+    assert.ok(!messages.some(message => message.kind === 'permission_request'));
+  });
+
   for (const permissionMode of [undefined, 'default', 'auto', 'unknown', 'acceptEdits', 'bypassPermissions', 'plan']) {
     test(`Codex ${resumed ? 'resumes' : 'starts'} with native permissions ${permissionMode}`, async t => {
       const { run, rpc, messages } = fixture(t, undefined, resumed);

@@ -130,7 +130,8 @@ async function openSession(owner: number) {
 /** Session restart recovery calls this inside the transaction that consumes the native session marker. */
 export function resumeRozRun(session: string, instruction: string) {
   const run = rozDb.findResumableRun(session);
-  if (!run) return;
+  // Review interruptions are reconciled by settle, never replayed as approvals.
+  if (!run || run.role === 'reviewer') return;
 
   const { owner } = run;
   // User instructions already waiting on this task take over on the worker's next tick.

@@ -12,6 +12,7 @@ import { sessionControlService, submissionDispatcher, subscribeSubmissionTermina
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { rozProviders, type RozRun } from '@/shared/index.js';
 
+import { readReviewGit } from './review-git.js';
 import { rozDigestWorker } from './roz-digest-worker.js';
 import { drainTaskDeletions, processTaskDeletions } from './roz-deletion.js';
 import { rozContext } from './roz-context-store.js';
@@ -76,9 +77,15 @@ function claim(run: RozRun): boolean {
     context.reporting = 'tools';
     reportingMode = 'tools';
     const current = rozService.task(run.owner, run.task);
+    if (context.review?.action === 'approve_review' && (current.revision !== run.revision || current.questionId)) {
+      // A later user reply has its own queued turn. Never deploy an obsolete approval.
+      delete context.review;
+      context.request = 'The task changed after review. Check the latest user instructions and request a fresh review before deployment.';
+    }
     context.task.question = current.question;
     context.task.questionId = current.questionId;
-    context.latestArtifacts = rozDb.listLatestRunArtifacts(run.task);
+    // A handoff already contains its own artifacts; avoid duplicating large diffs.
+    if (!context.review) context.latestArtifacts = rozDb.listLatestRunArtifacts(run.task);
   } else if (!isTaskRunInput(context)) {
     context.quotedEvent = referencedEvent(run.owner, context.request);
     context.taskUpdates = taskContext(run.owner);
@@ -89,7 +96,7 @@ function claim(run: RozRun): boolean {
   }
   run.input = serializeRozRunInput(context);
   if (!rozDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'), reportingMode)) return false;
-  if (reportingMode) rozDb.ensureRozSessionReportToken(run.rozSessionId, randomBytes(32).toString('hex'));
+  if (reportingMode && run.role !== 'reviewer') rozDb.ensureRozSessionReportToken(run.rozSessionId, randomBytes(32).toString('hex'));
   if (run.task) {
     rozDb.markTaskRunningIfQueued(run.task);
     afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
@@ -102,6 +109,11 @@ async function submit(run: RozRun) {
     // An active run recovered before enqueue may predate the queue filter.
     const context = parseRozRunInput(run.input);
     Object.assign(context, rozContext.task(run.owner));
+    if (run.role === 'reviewer' && isTaskRunInput(context)) {
+      const cwd = rozDb.getRozSessionForEnsure(run.owner, run.rozSessionId)?.directory;
+      if (!cwd || run.permissionMode !== 'plan') throw new RozError('denied');
+      context.reviewGit = await readReviewGit(cwd);
+    }
     context.memory = '';
     run.input = serializeRozRunInput(context);
   }
@@ -136,7 +148,7 @@ async function submit(run: RozRun) {
       allowRoz: true,
       ...(run.task ? { unattended: true } : {}),
     });
-    rozDb.setRunSubmission(run.id, ack.submissionId);
+    rozDb.setRunSubmission(run.id, ack.submissionId, run.input);
     submittedId = ack.submissionId;
     if (run.task) afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
   });

@@ -1,5 +1,7 @@
 import path from 'node:path';
 
+import type { ActiveRozRunContext } from '@/shared/index.js';
+
 import { getConnection, getDatabasePath } from '../connection.js';
 import { isRetainedRozWorkspace } from '../roz-storage-directories.js';
 
@@ -61,21 +63,21 @@ export function findActiveRozContext(
   session: string | null,
   submissionId: string,
   turnScoped = false,
-): { owner: number; task: string; capability: string; reportToken: string; context: string | null } | null {
+): ActiveRozRunContext | null {
   if (!hasRozSessionsTable()) return null;
   const resolvedDirectory = path.resolve(directory);
   const row = getConnection()
     .prepare(
-      `SELECT r.owner,
+      `SELECT r.owner, b.role,
               COALESCE(r.task_id, '') AS task,
-              CASE WHEN @turnScoped = 0 AND r.task_id IS NOT NULL AND r.reporting_mode = 'tools'
+              CASE WHEN @turnScoped = 0 AND r.task_id IS NOT NULL AND r.reporting_mode = 'tools' AND b.role = 'executor'
                 THEN COALESCE(b.report_token, '') ELSE COALESCE(r.capability, '') END AS capability,
-              CASE WHEN r.task_id IS NOT NULL AND r.reporting_mode = 'tools'
+              CASE WHEN r.task_id IS NOT NULL AND r.reporting_mode = 'tools' AND b.role = 'executor'
                 THEN COALESCE(b.report_token, '') ELSE '' END AS reportToken,
               CASE WHEN @turnScoped = 1 OR json_extract(r.input, '$.interactive') = 1
                 OR json_type(r.input, '$.authorizedSources') = 'array' THEN r.input END AS context
        FROM roz_runs r
-       JOIN roz_sessions b ON b.id = r.roz_session_id
+       JOIN roz_sessions b ON b.id = r.roz_session_id AND b.owner = r.owner AND b.task_id IS r.task_id
        WHERE COALESCE(NULLIF(b.cwd, ''), b.directory) IN (@resolvedDirectory, @directory)
          AND b.session_id = @session
          AND r.submission_id = @submissionId
@@ -88,7 +90,7 @@ export function findActiveRozContext(
          ))`,
     )
     .get({ turnScoped: Number(turnScoped), resolvedDirectory, directory, session, submissionId }) as
-    | { owner: number; task: string; capability: string; reportToken: string; context: string | null }
+    | ActiveRozRunContext
     | undefined;
   return row ?? null;
 }

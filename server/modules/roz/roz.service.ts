@@ -11,6 +11,7 @@ import {
   type RozTaskSessionContext,
   type RozExecution,
   type RozMessage,
+  type RozRun,
   type RozSettings,
   type RozTask,
 } from '@/shared/index.js';
@@ -40,6 +41,16 @@ type RozRunInputBase = {
 export type RozTaskRunInput = RozRunInputBase & {
   task: RozTask;
   reporting?: 'tools';
+  review?: {
+    action: 'request_review' | 'request_changes' | 'approve_review';
+    sourceRun: string;
+    summary: string;
+    comments?: Array<{ body: string; path?: string; line?: number }>;
+    note?: string;
+    artifacts: Array<{ title: string; body: string }>;
+  };
+  reviewGit?: Record<string, string>;
+  humanReviewReply?: boolean;
   upstreamTasks?: ReadonlyArray<{
     readonly id: string;
     readonly title: string;
@@ -98,6 +109,7 @@ const defaults: RozSettings = {
   effort: '',
   model: '',
   taskExecution: null,
+  reviewExecution: null,
   instructions: '',
   profile: '',
   memory: '',
@@ -199,6 +211,29 @@ export function parseOptionalTaskExecution(
   return parseExecution(input as Record<string, unknown>, previous ?? mainSelection);
 }
 
+/** Settings and task dispatch share provider-aware inheritance, never a writable mode. */
+export function parseReviewExecution(input: unknown, previous: RozExecution) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) invalid('invalidResult');
+  return parseExecution({ ...input, permissionMode: 'plan' }, previous);
+}
+
+function reviewPolicy(value: unknown): RozTask['reviewPolicy'] {
+  if (value === undefined) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('invalidResult');
+  const { enabled, maxRounds = 2, provider, model, effort, focus } = value as Record<string, unknown>;
+  if (typeof enabled !== 'boolean' || typeof maxRounds !== 'number' ||
+      !Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > 3) invalid('invalidResult');
+  if (!enabled) return null;
+  if (provider !== undefined && (typeof provider !== 'string' || !Object.hasOwn(rozProviders, provider))) invalid('unsupported');
+  return {
+    enabled, maxRounds, round: 0,
+    ...(provider !== undefined && { provider: provider as RozExecution['provider'] }),
+    ...(model !== undefined && { model: bounded(model, 'model', 256) }),
+    ...(effort !== undefined && { effort: bounded(effort, 'effort', 80, true) }),
+    ...(focus !== undefined && { focus: bounded(focus, 'focus', 8000) }),
+  };
+}
+
 /** Web commands and MCP calls share durable replay semantics within separate namespaces. */
 export function command<T>(owner: number, key: string, args: unknown, apply: () => T): T {
   const fingerprint = createHash('sha256').update(JSON.stringify(args)).digest('hex');
@@ -279,15 +314,17 @@ function task(owner: number, id: string): RozTask {
   return rozDb.getTask(owner, id) ?? invalid('taskMissing', 404);
 }
 
-function ensureRozSession(owner: number, id: string, selection: RozExecution, replace = false, directoryOverride?: string) {
+function ensureRozSession(owner: number, id: string, selection: RozExecution, replace = false, directoryOverride?: string,
+  role: RozRun['role'] = 'executor') {
   const cwd = directoryOverride ?? ((id && task(owner, id).cwd) || rozDb.getWorkspacePath(owner));
-  const previous = rozDb.findLatestRozSession(owner, id);
+  const previous = rozDb.findLatestRozSession(owner, id, role);
   if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
     return previous.id;
   const key = randomUUID();
   const directory = path.join(rozWorkspacesRoot(), key);
   rozDb.insertRozSession({
     id: key,
+    role,
     owner,
     task: id,
     model: selection.model,
@@ -296,7 +333,7 @@ function ensureRozSession(owner: number, id: string, selection: RozExecution, re
     effort: selection.effort,
     permissionMode: selection.permissionMode,
     cwd,
-    reportToken: id ? randomBytes(32).toString('hex') : '',
+    reportToken: id && role !== 'reviewer' ? randomBytes(32).toString('hex') : '',
   });
   return key;
 }
@@ -379,9 +416,10 @@ function reconcileFirstRun(owner: number, current: RozTask) {
   // User additions must survive the 16-message history window and edits that clear all dependencies.
   const additions = current.revision > 1 ? rozDb.firstRunAdditions(owner, current.id) : '';
   const request = additions ? `${current.requirement}\n\nAdditional user instructions (in order):\n${additions}` : current.requirement;
-  const result = schedule(owner, current.id, current, current.revision, request, '', undefined, null,
-    current.deadline ? PRIORITY_DEADLINE_OR_ONCE : PRIORITY_USER,
-    current.dependsOn?.length ? upstreamOutputs(owner, current.dependsOn) : undefined);
+  const result = schedule(owner, current.id, current, current.revision, request, {
+    priority: current.deadline ? PRIORITY_DEADLINE_OR_ONCE : PRIORITY_USER,
+    upstreamTasks: current.dependsOn?.length ? upstreamOutputs(owner, current.dependsOn) : undefined,
+  });
   afterCommit(() => wakeRozWorker());
   return result;
 }
@@ -399,12 +437,15 @@ function schedule(
   selection: RozExecution,
   revision: number,
   body: string,
-  approvalQuestion = '',
-  scheduledFor?: string,
-  triggerId: string | null = null,
-  priority = PRIORITY_USER,
-  upstreamTasks?: RozTaskRunInput['upstreamTasks'],
+  options: {
+    approvalQuestion?: string;
+    scheduledFor?: string;
+    triggerId?: string;
+    priority?: number;
+  } & Pick<RozTaskRunInput, 'upstreamTasks' | 'review' | 'humanReviewReply'> = {},
 ) {
+  const { approvalQuestion = '', scheduledFor, triggerId, priority = PRIORITY_USER,
+    upstreamTasks, review, humanReviewReply } = options;
   const run = randomUUID();
   const current = id ? task(owner, id) : undefined;
   // Claim refreshes context. Never let a downstream workspace read roll back an upstream settlement.
@@ -422,7 +463,7 @@ function schedule(
     history,
   };
   const payload: RozRunInput = current
-    ? { ...baseInput, task: current, upstreamTasks }
+    ? { ...baseInput, task: current, upstreamTasks, review, humanReviewReply }
     : { ...baseInput, rozName: displayName(owner) };
   const input = serializeRozRunInput(payload);
   rozDb.insertRun({
@@ -432,7 +473,7 @@ function schedule(
     revision,
     model: selection.model,
     input,
-    rozSessionId: ensureRozSession(owner, id, selection),
+    rozSessionId: ensureRozSession(owner, id, selection, false, undefined, review?.action === 'request_review' ? 'reviewer' : 'executor'),
     provider: selection.provider,
     effort: selection.effort,
     permissionMode: selection.permissionMode,
@@ -567,10 +608,7 @@ export function queueDueChecks(now = new Date()) {
           current,
           current.revision + 1,
           'Task deadline reached. Finalize and deliver the result now, or ask the user whether to extend or stop.',
-          '',
-          scheduledFor,
-          item.triggerId,
-          PRIORITY_DEADLINE_OR_ONCE,
+          { scheduledFor, triggerId: item.triggerId, priority: PRIORITY_DEADLINE_OR_ONCE },
         );
         notifyTasksChanged(item.owner);
         return;
@@ -595,10 +633,7 @@ export function queueDueChecks(now = new Date()) {
           current,
           current.revision + 1,
           'Scheduled reminder reached. Complete the requested action and deliver the result to the user.',
-          '',
-          scheduledFor,
-          item.triggerId,
-          PRIORITY_DEADLINE_OR_ONCE,
+          { scheduledFor, triggerId: item.triggerId, priority: PRIORITY_DEADLINE_OR_ONCE },
         );
         notifyTasksChanged(item.owner);
         return;
@@ -624,10 +659,7 @@ export function queueDueChecks(now = new Date()) {
           current,
           current.revision + 1,
           'Scheduled check. Review previous findings and report only material changes or a need for input.',
-          '',
-          scheduledFor,
-          item.triggerId,
-          priority,
+          { scheduledFor, triggerId: item.triggerId, priority },
         );
       }
     });
@@ -696,6 +728,7 @@ function taskSession(owner: number, session: string, optional = false): RozTaskS
   const item = rozDb.getTaskForDisplay(owner, run.taskId) ?? invalid('taskMissing', 404);
   const conversationEvent = rozDb.getLatestTaskConversationEventId(owner, item.id, item.questionId) ?? null;
   return {
+    otherSessionId: run.role === 'reviewer' ? item.latestSessionId : item.latestReviewSessionId,
     ...run, taskTitle: item.title, status: item.status, displayStatus: item.displayStatus ?? item.status,
     revision: item.revision, conversationEvent, questionEvent: item.questionEvent ?? null,
   };
@@ -711,9 +744,23 @@ export const rozService = {
   detail,
   taskSession,
   task,
-  replaceRozSession(run: RozExecution & { owner: number; task: string; rozSessionId: string }) {
+  queueReviewTurn(owner: number, id: string, request: string, review: NonNullable<RozTaskRunInput['review']>) {
+    const item = task(owner, id);
+    // Resolve defaults only on first handoff. A later settings edit must not
+    // silently change the independent reviewer's model or lose its findings.
+    let selection: RozExecution = item;
+    if (review.action === 'request_review') {
+      const previous = rozDb.findLatestRozSession(owner, id, 'reviewer');
+      const defaults = preferences(owner);
+      selection = parseReviewExecution(item.reviewPolicy, previous ?? defaults.reviewExecution ?? defaults);
+    }
+    const result = schedule(owner, id, selection, item.revision, request, { review });
+    afterCommit(() => wakeRozWorker());
+    return result;
+  },
+  replaceRozSession(run: RozExecution & Pick<RozRun, 'owner' | 'task' | 'rozSessionId' | 'role'>) {
     return runCommittedTransaction(() => {
-      const fresh = ensureRozSession(run.owner, run.task, run, true);
+      const fresh = ensureRozSession(run.owner, run.task, run, true, undefined, run.role);
       rozDb.reassignPendingRunsRozSession(fresh, run.rozSessionId);
       return fresh;
     });
@@ -736,6 +783,9 @@ export const rozService = {
       ...mainExecution,
       name: input.name === undefined ? previous.name : parseName(input.name),
       taskExecution,
+      reviewExecution: input.reviewExecution === undefined ? previous.reviewExecution ?? null
+        : input.reviewExecution === null ? null
+        : parseReviewExecution(input.reviewExecution, previous.reviewExecution ?? mainExecution),
       digest: digest ?? previous.digest,
       consolidation: validateConsolidationSettings(input.consolidation, previous.consolidation, digest ?? previous.digest),
     };
@@ -774,6 +824,7 @@ export const rozService = {
         effort: selection.effort,
         permissionMode: selection.permissionMode,
         cwd: bounded(args.cwd, 'cwd', 4096, true),
+        reviewPolicy: reviewPolicy(args.review),
         createdByRunId: createdByRunId ?? null,
         dependsOn,
       });
@@ -839,7 +890,11 @@ export const rozService = {
         item,
         item.revision + 1,
         body,
-        input.questionId ? item.question : '',
+        {
+          approvalQuestion: input.questionId ? item.question : '',
+          humanReviewReply: item.reviewPolicy && input.questionId
+            ? rozDb.isReviewQuestion(owner, id, item.questionId) : undefined,
+        },
       );
       afterCommit(() => wakeRozWorker());
       return result;

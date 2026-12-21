@@ -97,15 +97,77 @@ function validateReport(origin: RozRun, result: ReportPayload): ValidatedReport 
   return { status: waiting ? 'waiting' : 'completed', summary, digest, question, artifacts, files };
 }
 
+function persistArtifacts(origin: RozRun, reportId: string, eventId: number, artifacts: ValidatedReport['artifacts']) {
+  for (const entry of artifacts) {
+    const version = rozDb.insertArtifact(randomUUID(), origin.task, origin.id, reportId, eventId, entry.title, entry.body);
+    afterCommit(() => {
+      void rozWorkspace.writeArtifact(origin.owner, origin.task, version, entry.body).catch((error) => {
+        console.warn('[Roz] Could not write artifact file:', error);
+      });
+    });
+  }
+}
+
+function reviewComments(value: unknown) {
+  if (!Array.isArray(value) || !value.length || value.length > 50) throw new RozError('invalidResult');
+  return value.map(entry => {
+    const { body, path, line } = typeof entry === 'string' ? { body: entry } : entry ?? {};
+    if (line !== undefined && (!Number.isSafeInteger(line) || line < 1)) throw new RozError('invalidResult');
+    return {
+      body: bounded(body, 'body', 8000),
+      ...(path !== undefined && { path: bounded(path, 'path', 4096) }),
+      ...(line !== undefined && { line }),
+    };
+  });
+}
+
+/** MCP applies one role transition, its timeline record and successor inside the receipt transaction. */
+export function reviewResult(run: RozRun, id: string, action: string, args: Record<string, unknown>) {
+  const task = rozService.task(run.owner, run.task);
+  const policy = task.reviewPolicy;
+  if (!policy?.enabled || rozDb.getRunReportedFlag(run.id) ||
+      (action === 'request_review') === (run.role === 'reviewer')) throw new RozError('invalidResult');
+  // A new requirement, executor change or queued follow-up invalidates the reviewed snapshot.
+  if (action === 'approve_review' && (task.revision !== run.revision || task.questionId ||
+      rozDb.hasRunInState({ task: run.task, state: 'queued' }))) throw new RozError('reviewFailed', 409);
+  const strings = rozStrings(run.owner);
+  const report = { summary: args.summary, artifacts: args.artifacts ?? [], outcome: 'waiting' };
+  if (action === 'escalate_to_user' || (action === 'request_review' && policy.round >= policy.maxRounds)) {
+    const question = action === 'escalate_to_user' ? bounded(args.question, 'question', 8000) : strings.reviewLimit;
+    return reportResult(run, id, { ...report, question }, true);
+  }
+  if (action !== 'request_review' && action !== 'request_changes' && action !== 'approve_review')
+    throw new RozError('invalidResult');
+  const { summary, artifacts } = validateReport(run, report);
+  const comments = action === 'request_changes' ? reviewComments(args.comments) : undefined;
+  const note = action === 'approve_review' ? bounded(args.note, 'note', 8000, true) : undefined;
+  const reviewing = action === 'request_review';
+  if (reviewing) rozDb.advanceReview(run.owner, run.task);
+  const round = policy.round + Number(reviewing);
+  const label = reviewing ? strings.reviewerRole : comments ? strings.reviewChanges : strings.reviewApproved;
+  const eventId = recordTaskEvent(run, 'progress', label + ' ' + round + '/' + policy.maxRounds + ' · ' + summary, id);
+  persistArtifacts(run, id, eventId, artifacts);
+  rozDb.markRunReported(run.id);
+  const request = reviewing
+    ? 'Independently review this round against task.requirement, task.criteria and reviewPolicy.focus. Read only; return one verdict.'
+    : comments
+      ? 'Independently evaluate every review comment. Fix valid issues and explain each disagreement. Verify, then request_review again before deployment.'
+      : 'Review approved. Continue the original requirement, including authorized deployment and acceptance, then deliver_result. Respect separate human approval requirements.';
+  const next = rozService.queueReviewTurn(run.owner, run.task, request, {
+    action, sourceRun: run.id, summary, artifacts, comments, note,
+  });
+  return { eventId, round, ...next };
+}
+
 /** Apply a model's explicit task report in the MCP command receipt transaction. */
-export function reportResult(origin: RozRun, reportId: string, result: Record<string, unknown>) {
+export function reportResult(origin: RozRun, reportId: string, result: Record<string, unknown>, reviewQuestion = false) {
   const validated = validateReport(origin, result);
   const { status, summary, question, artifacts, files } = validated;
 
   rozDb.markRunReported(origin.id);
   const queued = rozDb.hasRunInState({ task: origin.task, state: 'queued' });
   const paused = rozService.task(origin.owner, origin.task).status === 'paused';
-  const next = paused && (queued || question) ? 'paused' : queued ? 'queued' : status;
+  const next = paused && (queued || question) ? 'paused' : reviewQuestion && question ? 'waiting' : queued ? 'queued' : status;
   rozDb.updateTaskReport(origin.task, next, summary, Date.now(), validated.digest);
 
   let eventId: number;
@@ -126,18 +188,12 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
         timelineEntryId: eventId,
         kind: 'question',
         prompt: question,
+        payloadJson: reviewQuestion ? JSON.stringify({ source: 'review' }) : undefined,
       });
     }
   }
 
-  for (const entry of artifacts) {
-    const version = rozDb.insertArtifact(randomUUID(), origin.task, origin.id, reportId, eventId, entry.title, entry.body);
-    afterCommit(() => {
-      void rozWorkspace.writeArtifact(origin.owner, origin.task, version, entry.body).catch((error) => {
-        console.warn('[Roz] Could not write artifact file:', error);
-      });
-    });
-  }
+  persistArtifacts(origin, reportId, eventId, artifacts);
   if (files) {
     for (const file of files) {
       rozDb.upsertOutputFile(origin.task, origin.id, reportId, eventId, file.path, file.change);
@@ -171,7 +227,19 @@ export function settle(
         rozDb.failTaskDeletion(run.task, output, Date.now());
       return;
     }
-    if (rozDb.getRunReportedFlag(run.id) && current.status !== 'stopping') {
+    const reported = rozDb.getRunReportedFlag(run.id);
+    if (run.role === 'reviewer' && (!reported || !ok) && current.status !== 'stopping') {
+      // Even an acknowledged approval cannot survive an interrupted reviewer.
+      // Preserve an existing escalation and never dispatch its queued release.
+      rozDb.cancelReviewHandoff(run);
+      if (!current.questionId) {
+        const question = rozStrings(run.owner).reviewFailed;
+        reportResult(run, 'failed-review:' + run.id, { outcome: 'waiting', summary: question, question, artifacts: [] }, true);
+      }
+      if (current.status === 'paused' || current.questionId) rozDb.updateTaskStatus(run.task, 'waiting', Date.now());
+      return;
+    }
+    if (reported && current.status !== 'stopping') {
       // A delivery can precede the executor's actual exit. Only now is its run no longer active.
       reconcileDependentTasks(run.owner, run.task);
       return;

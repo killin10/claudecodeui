@@ -9,7 +9,7 @@ import type { SessionNotification } from '@agentclientprotocol/sdk';
 
 import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import type { ProviderModelCatalogPolicy } from '@/shared/interfaces.js';
-import { AppError } from '@/shared/utils.js';
+import { AppError, reviewSandboxArgs } from '@/shared/utils.js';
 
 const run = promisify(execFile);
 
@@ -63,11 +63,20 @@ export function findAgy() {
 }
 
 /** Resolves the `agy acp` executable and approval flags. Used by Antigravity runtime and terminal adapters. */
-export function launch(permissionMode?: string, bound = false) {
+export function launch(permissionMode?: string, bound = false, reviewDirectory?: string) {
   const executable = findAgy();
   if (!executable) throw new Error('Antigravity CLI (agy) was not found on the CloudCLI server PATH.');
   // The ACP open request carries an Authorization header. Keep it out of the CLI's diagnostic log.
   const sessionArgs = bound ? ['--process-per-session', '--log-file', os.devNull] : [];
+  if (reviewDirectory) {
+    // ACP plan mode still allows native operations. Enforce a kernel write boundary
+    // on the workspace as well as unattended permission rejection.
+    if (permissionMode !== 'plan' || process.platform !== 'darwin') throw new Error('Review sandbox unavailable.');
+    return { executable: '/usr/bin/sandbox-exec', args: [
+      ...reviewSandboxArgs(reviewDirectory), executable,
+      'acp', ...sessionArgs, '--sandbox', '--include-default-customizations=false',
+    ] };
+  }
   return { executable, args: ['acp', ...sessionArgs, ...antigravityApprovalArgs(permissionMode)] };
 }
 

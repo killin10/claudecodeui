@@ -49,10 +49,17 @@ const TASK_RUN_IN_BUDGET_WINDOW = `task_id IS NOT NULL AND state <> 'cancelled' 
 
 /** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
 const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model,
-  t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.provider, t.depends_on,
+  t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.provider, t.depends_on, t.review_policy,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
-  (SELECT r.session_id FROM roz_runs r WHERE r.task_id = t.id AND r.owner = t.owner
+  (SELECT r.session_id FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
+    WHERE r.task_id=t.id AND r.owner=t.owner AND b.role='executor'
     AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionId,
+  (SELECT r.session_id FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
+    WHERE r.task_id=t.id AND r.owner=t.owner AND b.role='reviewer'
+    AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestReviewSessionId,
+  (SELECT b.role FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
+    WHERE r.task_id=t.id AND r.owner=t.owner AND r.state='active'
+    AND r.session_id IS NOT NULL LIMIT 1) AS activeSessionRole,
   COALESCE((
     SELECT tr.cron FROM roz_triggers tr
     WHERE tr.task_id = t.id AND tr.kind = 'cron' AND tr.enabled = 1
@@ -85,7 +92,8 @@ const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criter
 // Only inspect unfinished turns. A later queued follow-up must not hide an active turn,
 // and a completed report must not keep its old turn visible during executor cleanup.
 const TASK_DISPLAY_PROJECTION_SQL = `${ROZ_TASK_PROJECTION_SQL},
-  (SELECT r.state FROM roz_runs r WHERE r.task_id = t.id AND r.owner = t.owner
+  (SELECT r.state FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
+    WHERE r.task_id = t.id AND r.owner = t.owner AND b.role='executor'
     AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionRunState,
   (SELECT i.timeline_entry_id FROM roz_interactions i
     WHERE i.task_id = t.id AND i.owner = t.owner AND i.status = 'pending'
@@ -96,10 +104,10 @@ const TASK_DISPLAY_PROJECTION_SQL = `${ROZ_TASK_PROJECTION_SQL},
     WHERE r.task_id = t.id AND r.state IN ('active', 'queued') AND r.reported = 0
   ) END AS startedOpenRun`;
 
-type TaskRow = RozTask & { depends_on: string };
+type TaskRow = RozTask & { depends_on: string; review_policy: string };
 
-function decodeTask({ depends_on, ...row }: TaskRow): RozTask {
-  return { ...row, dependsOn: JSON.parse(depends_on) };
+function decodeTask({ depends_on, review_policy, ...row }: TaskRow): RozTask {
+  return { ...row, dependsOn: JSON.parse(depends_on), reviewPolicy: review_policy ? JSON.parse(review_policy) : null };
 }
 
 // Resolve the entire page in one owner-scoped read, including parents outside the page.
@@ -162,14 +170,14 @@ export const rozTasksDb = {
   findTaskSessionRun(owner: number, session: string) {
     // A native thread can span several turns. Its run number is task-local, unlike seq.
     return getConnection().prepare(
-      `SELECT r.task_id AS taskId, r.id AS runId, r.state AS runState, r.provider, r.model,
+      `SELECT b.role, r.task_id AS taskId, r.id AS runId, r.state AS runState, r.provider, r.model,
               COALESCE(NULLIF(b.cwd, ''), b.directory) AS cwd,
               (SELECT COUNT(*) FROM roz_runs n WHERE n.task_id = r.task_id AND n.seq <= r.seq) AS runNumber
        FROM roz_runs r JOIN roz_sessions b ON b.id = r.roz_session_id AND b.owner = r.owner AND b.task_id = r.task_id
        WHERE r.session_id = ? AND r.owner = ? AND r.task_id IS NOT NULL AND r.kind = 'task'
        ORDER BY r.seq DESC LIMIT 1`,
     ).get(session, owner) as Pick<RozTaskSessionContext,
-      'taskId' | 'runId' | 'runState' | 'provider' | 'model' | 'cwd' | 'runNumber'> | undefined;
+      'role' | 'taskId' | 'runId' | 'runState' | 'provider' | 'model' | 'cwd' | 'runNumber'> | undefined;
   },
 
   isTaskCreatedByRun(owner: number, taskId: string, runId: string): boolean {
@@ -196,10 +204,11 @@ export const rozTasksDb = {
     status?: RozStatus;
     createdByRunId?: string | null;
     dependsOn?: string[];
+    reviewPolicy?: RozTask['reviewPolicy'];
   }) {
     getConnection()
       .prepare(
-        `INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id,depends_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id,depends_on,review_policy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.id,
@@ -217,6 +226,7 @@ export const rozTasksDb = {
         input.cwd,
         input.createdByRunId ?? null,
         JSON.stringify(input.dependsOn ?? []),
+        input.reviewPolicy ? JSON.stringify(input.reviewPolicy) : '',
       );
   },
 
@@ -251,7 +261,11 @@ export const rozTasksDb = {
 
   dependencyStates(owner: number, ids: string[]) {
     // LEFT JOIN preserves missing IDs and the request order without exposing other owners.
-    return getConnection().prepare(`SELECT dep.value AS id, t.title, t.status, t.deletion,
+    return getConnection().prepare(`SELECT dep.value AS id, t.title, t.deletion,
+        CASE WHEN t.review_policy <> '' AND t.status='completed' AND NOT EXISTS (
+          SELECT 1 FROM roz_timeline_entries e WHERE e.role='delivery' AND e.subject_task_id=t.id
+            AND e.owner=t.owner AND e.run_id=(SELECT id FROM roz_runs WHERE task_id=t.id ORDER BY seq DESC LIMIT 1)
+        ) THEN 'stopped' ELSE t.status END AS status,
         EXISTS (SELECT 1 FROM roz_runs r WHERE r.task_id = t.id AND r.state IN ('active','queued')) AS busy
       FROM json_each(?) dep LEFT JOIN roz_tasks t ON t.id = dep.value AND t.owner = ?
       ORDER BY dep.key`).all(JSON.stringify(ids), owner) as Array<{
@@ -268,6 +282,12 @@ export const rozTasksDb = {
   updateDependencies(id: string, ids: string[], status: RozStatus, updated: number) {
     getConnection().prepare(`UPDATE roz_tasks SET depends_on = ?, status = ?, revision = revision + 1, updated = ?
       WHERE id = ?`).run(JSON.stringify(ids), status, updated, id);
+  },
+
+  isReviewQuestion(owner: number, taskId: string, id: string) {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_interactions
+      WHERE owner=? AND task_id=? AND id=? AND json_extract(payload_json, '$.source')='review'`)
+      .get(owner, taskId, id));
   },
 
   isDependencyQuestion(id: string) {
@@ -643,6 +663,11 @@ export const rozTasksDb = {
       .run(cwd, updated, id);
   },
 
+  advanceReview(owner: number, id: string) {
+    getConnection().prepare(`UPDATE roz_tasks SET review_policy = json_set(review_policy, '$.round',
+      json_extract(review_policy, '$.round') + 1) WHERE owner=? AND id=?`).run(owner, id);
+  },
+
   updateTaskExecution(id: string, execution: RozExecution, updated: number) {
     getConnection()
       .prepare(
@@ -925,7 +950,7 @@ export const rozTasksDb = {
            a.title,
            a.version,
            COALESCE(NULLIF(w.directory, ''), CASE WHEN t.deletion = 2 THEN
-             (SELECT directory FROM roz_sessions WHERE task_id = t.id ORDER BY generation ASC, rowid ASC LIMIT 1) END) AS baseDirectory
+             (SELECT directory FROM roz_sessions WHERE task_id = t.id AND role='executor' ORDER BY generation ASC, rowid ASC LIMIT 1) END) AS baseDirectory
          FROM roz_artifacts a
          JOIN roz_tasks t ON t.id = a.task_id
          LEFT JOIN roz_profiles w ON w.owner = t.owner

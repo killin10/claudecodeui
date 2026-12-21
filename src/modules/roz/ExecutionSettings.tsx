@@ -39,6 +39,23 @@ export function ExecutionSettings({ draft, edit, toggleSeparate }: {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+      <SettingsSection title={t('reviewDefaults')} description={t('reviewReadOnly')}>
+        <SettingsCard divided>
+          <SettingsRow label={t('reviewSeparate')}>
+            <SettingsToggle ariaLabel={t('reviewSeparate')} checked={Boolean(draft.reviewExecution)}
+              onChange={enabled => edit({ reviewExecution: enabled
+                ? { provider: draft.provider, model: draft.model, effort: draft.effort, permissionMode: 'plan' }
+                : null })} />
+          </SettingsRow>
+          {draft.reviewExecution ? (
+            <ExecutionSelect reviewer value={draft.reviewExecution} change={reviewExecution => edit({ reviewExecution })} compact={false} />
+          ) : (
+            <p className="bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
+              {t('reviewInherit', { executor: rozProviders[draft.provider], model: mainModel })}
+            </p>
+          )}
+        </SettingsCard>
+      </SettingsSection>
       <SettingsSection title={t('schedulerControl')}>
         <SettingsCard>
           <SettingsRow label={t('pauseScheduling')}>

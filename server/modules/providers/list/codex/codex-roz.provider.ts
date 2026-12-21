@@ -29,6 +29,8 @@ export class CodexRozHost {
     });
   }
 
+  get reviewer() { return this.rozContext.role === 'reviewer'; }
+
   async threadOptions(resume: boolean) {
     let tools: AnyRecord[] = [];
     if (this.rozContext.capability) {
@@ -36,12 +38,14 @@ export class CodexRozHost {
         capability: this.rozContext.capability,
         owner: this.rozContext.owner,
         task: this.rozContext.task,
+        reviewer: this.reviewer,
         timeoutMs: 10_000,
       }));
     }
     return {
       developerInstructions: await buildRozRoleInstructions({
         task: this.rozContext.task,
+        reviewer: this.reviewer,
         sessionId: this.session,
         reportToken: this.rozContext.capability,
         separator: ' ',

@@ -105,6 +105,8 @@ export type RozSettings = RozExecution & {
   consolidation?: RozConsolidationSettings;
   /** Optional dedicated execution defaults for newly created tasks. `null` inherits the main conversation executor. */
   taskExecution?: RozExecution | null;
+  /** Optional review defaults; inherits main, never the task's writable mode. */
+  reviewExecution?: RozExecution | null;
   /** Local Markdown source and optimistic concurrency token returned by the settings API. */
   workspacePath?: string;
   contextVersion?: string;
@@ -129,7 +131,16 @@ export type RozStatus =
   | 'interrupted';
 /** Labels returned by task list/detail reads; never used to control scheduling. */
 export type RozTaskDisplayStatus = RozStatus | 'scheduled' | 'awaitingResult';
+/** Per-task review budget; only the scheduler advances round. */
+export type RozReviewPolicy = Partial<Omit<RozExecution, 'permissionMode'>> & {
+  enabled: true; maxRounds: number; round: number; focus?: string;
+};
+/** Independent native session streams sharing a single task queue. */
+export type RozSessionRole = 'executor' | 'reviewer';
 export type RozTask = RozExecution & {
+  reviewPolicy?: RozReviewPolicy | null;
+  latestReviewSessionId?: string | null;
+  activeSessionRole?: RozSessionRole | null;
   /** Ordered prerequisite IDs; list/detail also include accessible labels outside the current page. */
   dependsOn?: string[];
   dependencies?: Array<{ id: string; title: string; status: RozStatus }>;
@@ -170,6 +181,7 @@ export type RozRunState = 'queued' | 'active' | 'succeeded' | 'failed' | 'cancel
 export type RozMessage = { id: number; role: RozMessageRole; body: string; task: string; card: string };
 export type RozArtifact = { path?: string; id: string; version: number; title: string; body: string };
 export type RozRun = RozExecution & {
+  role?: RozSessionRole;
   scheduledFor?: string | null;
   id: string;
   owner: number;
@@ -193,7 +205,7 @@ export type RozDetail = {
   artifacts: RozArtifact[];
   runs: (Pick<
     RozRun,
-    'id' | 'state' | 'model' | 'provider' | 'effort' | 'permissionMode' | 'revision' | 'session' | 'submission' | 'error' | 'scheduledFor'
+    'id' | 'role' | 'state' | 'model' | 'provider' | 'effort' | 'permissionMode' | 'revision' | 'session' | 'submission' | 'error' | 'scheduledFor'
   > & {
     createdAt?: string;
     endRequested?: boolean;
@@ -202,6 +214,8 @@ export type RozDetail = {
 
 /** Owner-scoped navigation and controls for the latest task run in one native session. */
 export type RozTaskSessionContext = {
+  role?: RozSessionRole;
+  otherSessionId?: string | null;
   taskId: string; taskTitle: string; status: RozStatus; displayStatus: RozTaskDisplayStatus;
   revision: number; runId: string; runState: RozRunState; runNumber: number;
   cwd: string; provider: RozExecution['provider']; model: string;

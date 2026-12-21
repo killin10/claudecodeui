@@ -41,6 +41,7 @@ const RUN_KEYS: Record<string, string> = {
 export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh: () => Promise<void> }) {
   const { t, i18n } = useTranslation('roz');
   const { task, artifacts, runs } = detail;
+  const reviewer = runs.find(run => run.role === 'reviewer' && run.session === task.latestReviewSessionId);
   const navigate = useNavigate();
   // Displays mutation errors returned by task control commands.
   const [error, setError] = useState('');
@@ -194,7 +195,13 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           {task.latestSessionId && <Link className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90" to={rozSessionLink(task.latestSessionId)}>
             {t(task.latestSessionRunState === 'active' && taskDisplayStatus(task) === 'running' ? 'liveSession' : 'viewSession')}
           </Link>}
+          {task.latestReviewSessionId && <Link className="rounded-lg border bg-card px-3 py-1.5 text-sm font-medium hover:bg-muted" to={rozSessionLink(task.latestReviewSessionId)}>
+            {t('viewReviewSession')}
+          </Link>}
           <TaskExecutionLabel provider={task.provider} model={task.model} />
+          {reviewer && <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            {t('reviewerRole')} <TaskExecutionLabel provider={reviewer.provider} model={reviewer.model} />
+          </span>}
           <code className="break-all text-xs text-muted-foreground">{task.cwd || t('inheritDirectory')}</code>
         </div>
         {task.status === 'running' && Boolean(task.nextCheck) && (
@@ -297,6 +304,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
               return (
                 <li key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
                   <strong className="font-mono">#{runs.length - index}</strong>
+                  <span className="rounded bg-muted px-1.5 py-0.5 font-medium">{t(run.role === 'reviewer' ? 'reviewerRole' : 'executorRole')}</span>
                   <span>{t(RUN_KEYS[run.state])}</span>
                   {time && <time dateTime={time}>{formatDateTime24(new Date(time), i18n.language)}</time>}
                   <TaskExecutionLabel provider={run.provider} model={run.model} />

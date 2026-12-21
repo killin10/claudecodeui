@@ -6,7 +6,7 @@ import { rozProviders, type RozRun } from '@/shared/index.js';
 
 import { rozDigestService } from './roz-digest.service.js';
 import { rozSessionReader } from './roz-session-reader.service.js';
-import { reportResult } from './roz-results.js';
+import { reportResult, reviewResult } from './roz-results.js';
 import { recordTaskEvent, referencedEvent } from './roz-events.js';
 import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
@@ -54,6 +54,10 @@ const tools = [
     'Schedule background work. Include the full requirements, source material and approval conditions.',
     {
       dependsOn,
+      review: { type: 'object', additionalProperties: false, required: ['enabled'], properties: {
+        enabled: { type: 'boolean' }, maxRounds: { type: 'integer', minimum: 1, maximum: 3, default: 2 },
+        provider: { type: 'string', enum: Object.keys(rozProviders) }, model: text, effort: text, focus: text,
+      } },
       cron: { type: 'string', description: 'For ongoing monitoring, the five-field numeric cron schedule for checks. Mutually exclusive with runAt.' },
       runAt: { type: 'string', description: 'For a one-time reminder or deferred action, an ISO-8601 timestamp with explicit timezone offset (e.g. 2026-12-10T09:00:00+08:00). Mutually exclusive with cron.' },
       reminderOnly: { type: 'boolean', description: 'For runAt: true for a pure notification, false for deferred work with a substantive result (including text-only reports).' },
@@ -134,6 +138,28 @@ const reportTools = [
 ];
 
 const taskTools = [...reportTools, readMemoryTool];
+const { eventKey, summary, artifacts } = reportFields;
+const reviewFields = { eventKey, summary, artifacts };
+const reviewTaskTools = [...taskTools,
+  tool('request_review', 'Hand off verified work for independent review before deployment. Stop on receipt.', reviewFields, ['eventKey','summary']),
+];
+const reviewerTools = [
+  tool('approve_review', 'Approve the reviewed work for execution.', { ...reviewFields, note: text }, ['eventKey','summary']),
+  tool('request_changes', 'Return actionable findings to the executor.', {
+    ...reviewFields, comments: { type: 'array', minItems: 1, maxItems: 50, items: {
+      type: 'object', properties: { body: text, path: text, line: { type:'integer', minimum:1 } },
+      required: ['body'], additionalProperties: false,
+    } },
+  }, ['eventKey','summary','comments']),
+  tool('escalate_to_user', 'Ask the human for a decision.', { ...reviewFields, question: text }, ['eventKey','summary','question']),
+  readMemoryTool,
+];
+
+function availableTools(run: RozRun) {
+  if (!run.task) return tools;
+  if (run.role === 'reviewer') return reviewerTools;
+  return rozService.task(run.owner, run.task).reviewPolicy?.enabled ? reviewTaskTools : taskTools;
+}
 
 function requireRunningTask(run: RozRun) {
   const task = rozService.task(run.owner, run.task);
@@ -145,16 +171,25 @@ function requireRunningTask(run: RozRun) {
 }
 
 function report(run: RozRun, name: string, args: Record<string, unknown>) {
-  if (!reportTools.some(entry => entry.name === name)) throw new Error('Unknown task tool.');
+  if (!availableTools(run).some(entry => entry.name === name)) throw new Error('Unknown task tool.');
   const message = name === 'notify_user' ? bounded(args.message, 'message', 8000) : '';
   const key = bounded(args.eventKey ?? (message || undefined), 'eventKey', args.eventKey ? 300 : 8000);
-  const id = createHash('sha256').update(JSON.stringify([run.rozSessionId, args.eventKey ? null : run.id, name, key])).digest('hex');
+  const input = parseRozRunInput(run.input);
+  const scope = args.eventKey && !input.task?.reviewPolicy ? null : run.id;
+  const id = createHash('sha256').update(JSON.stringify([run.rozSessionId, scope, name, key])).digest('hex');
   return command(run.owner, 'report:' + id, args, () => {
     requireRunningTask(run);
+    if (input.task?.reviewPolicy?.enabled) {
+      if (rozDb.getRunReportedFlag(run.id)) throw new Error('This turn has already handed off.');
+      if (name === 'deliver_result' && input.review?.action !== 'approve_review' && !input.humanReviewReply)
+        throw new Error('Request review before delivery.');
+    }
+    if (name === 'request_review' || run.role === 'reviewer') return reviewResult(run, id, name, args);
     if (name === 'notify_user') return { eventId: recordTaskEvent(run, 'progress', message) };
     const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
     return reportResult(run, id, { ...args, artifacts: args.artifacts ?? [],
-      outcome: question ? 'waiting' : 'completed', question });
+      outcome: question ? 'waiting' : 'completed', question },
+      Boolean(input.task && (input.review?.action === 'approve_review' || input.humanReviewReply)));
   });
 }
 
@@ -164,7 +199,7 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
     if (run.task) {
       // Report tokens outlive a submission for retries. Reads require a live task and its current binding.
       requireRunningTask(run);
-      if (rozDb.findLatestRozSession(owner, run.task)?.id !== run.rozSessionId ||
+      if (rozDb.findLatestRozSession(owner, run.task, run.role)?.id !== run.rozSessionId ||
           rozDb.getRozSessionRuntimeId(run.rozSessionId) !== run.session) {
         throw new Error('This task can no longer read memory.');
       }
@@ -182,8 +217,8 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
   if (name === 'list_tasks') {
     return rozService
       .list(owner, args, 0, 50)
-      .map(({ id, title, revision, status, summary, question, questionId, dependsOn }) => ({
-        id, dependsOn,
+      .map(({ id, title, revision, status, summary, question, questionId, dependsOn, reviewPolicy, latestReviewSessionId, activeSessionRole }) => ({
+        id, dependsOn, reviewPolicy, latestReviewSessionId, activeSessionRole,
         title,
         revision,
         status,
@@ -194,7 +229,8 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
   if (name === 'create_task') {
     const cwd = args.cwd ? await rozWorkspace.resolveDirectory(args.cwd, false) : '';
     if (!liveRun(run.capability)) throw new Error('Roz turn has ended.');
-    const configuredTaskDefault = rozService.preferences(owner).taskExecution ?? null;
+    const defaults = rozService.preferences(owner);
+    const configuredTaskDefault = defaults.taskExecution ?? null;
     const baseExecution = configuredTaskDefault ?? run;
     const selection = parseExecution({ provider: args.provider, model: args.model, effort: args.effort }, baseExecution);
     if (
@@ -304,7 +340,7 @@ export async function handleRozMcpJsonRpc(
     });
   }
   if (method === 'tools/list') {
-    return ok({ tools: run.task ? taskTools : tools });
+    return ok({ tools: availableTools(run) });
   }
   if (method === 'ping') {
     return ok({});
@@ -328,7 +364,8 @@ export async function handleRozMcpJsonRpc(
 }
 
 /** Returns the required MCP tool names for the Roz role (`task` non-empty vs main conversation). Used by `roz/index.ts`. */
-export function requiredRozTools(task: string): readonly string[] {
+export function requiredRozTools(task: string, reviewer = false): readonly string[] {
+  if (reviewer) return reviewerTools.map(tool => tool.name);
   return task
     ? taskTools.map(tool => tool.name)
     : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task', 'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'update_profile', 'update_memory', 'read_memory'];

@@ -307,7 +307,7 @@ async function switchDirectory(row: Workspace) {
     rozDb.completeWorkspaceMove(row.owner, row.revision);
     const queued = rozDb.listQueuedRunsForRozSessionCwd(row.owner, row.directory);
     for (const run of queued) {
-      const nextRozSessionId = rozService.ensureRozSession(row.owner, run.task, run, false, row.target);
+      const nextRozSessionId = rozService.ensureRozSession(row.owner, run.task, run, false, row.target, run.role);
       rozDb.updateRunRozSession(run.id, nextRozSessionId);
     }
   });

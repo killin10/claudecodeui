@@ -46,6 +46,7 @@ function changedSections(saved?: RozSettings, draft?: RozSettings) {
     name: (saved.name ?? '') !== (draft.name ?? ''),
     context: saved.instructions !== draft.instructions || saved.profile !== draft.profile || saved.memory !== draft.memory,
     execution: !executionsEqual(saved, draft) || !executionsEqual(saved.taskExecution, draft.taskExecution)
+      || !executionsEqual(saved.reviewExecution, draft.reviewExecution)
       || Boolean(saved.paused) !== Boolean(draft.paused) || saved.dailyRunLimit !== draft.dailyRunLimit
       || (saved.maxConcurrentRuns ?? 0) !== (draft.maxConcurrentRuns ?? 0),
     consolidation: JSON.stringify(saved.consolidation ?? DEFAULT_ROZ_CONSOLIDATION) !== JSON.stringify(draft.consolidation ?? DEFAULT_ROZ_CONSOLIDATION),
@@ -195,6 +196,9 @@ export function useRozSettingsDraft() {
       if (draft.maxConcurrentRuns === saved?.maxConcurrentRuns) delete payload.maxConcurrentRuns;
       if ((changed.execution || changed.digest) && (draft.taskExecution !== undefined || saved?.taskExecution !== undefined)) {
         payload.taskExecution = draft.taskExecution ?? null;
+      }
+      if (changed.execution && (draft.reviewExecution !== undefined || saved?.reviewExecution !== undefined)) {
+        payload.reviewExecution = draft.reviewExecution ?? null;
       }
       // Warn before sending a known-stale draft. The PUT still checks for edits during this request.
       if (changed.context && draft.contextVersion) {

@@ -8,7 +8,7 @@ import { validateConsolidationSettings, validateDigestSettings } from './roz-dig
 import { rozWorkspace } from './roz-workspace.js';
 import { RozError } from './roz-i18n.js';
 import { openRozSession } from './roz-session.js';
-import { rozService, bounded, command, parseExecution, parseOptionalTaskExecution } from './roz.service.js';
+import { rozService, bounded, command, parseExecution, parseOptionalTaskExecution, parseReviewExecution } from './roz.service.js';
 
 function runWebCommand<T>(owner: number, operation: string, body: Record<string, unknown>, apply: () => T): T {
   return command(owner, 'web:' + bounded(body.requestId, 'requestId', 128), [operation, body], apply);
@@ -56,6 +56,10 @@ export async function saveValidatedSettings(
       taskExecution.model || undefined,
       taskExecution.effort,
     );
+  }
+  if (body.reviewExecution != null) {
+    const review = parseReviewExecution(body.reviewExecution, previous.reviewExecution ?? selection);
+    await sessionControlService.validateModel(review.provider, workspacePath, review.model || undefined, review.effort);
   }
   const digest = await validateDigestSettings(body.digest, previous.digest, workspacePath);
   const saved = runWebCommand(owner, 'settings.save', body, () =>

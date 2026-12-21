@@ -871,6 +871,19 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
     assert.ok(!taskCols.includes('permissionMode'));
     assert.ok(taskCols.includes('permission_mode'));
 
+    // Populated pre-review databases retain each executor and gain no tables or triggers.
+    const schemaObjects = () => db.prepare("SELECT type,name FROM sqlite_master WHERE type IN ('table','trigger') ORDER BY name").all();
+    const beforeReview = schemaObjects();
+    db.exec(`DROP INDEX idx_roz_sessions_current_task; DROP INDEX idx_roz_sessions_owner_task_gen;
+      ALTER TABLE roz_tasks DROP COLUMN review_policy; ALTER TABLE roz_sessions DROP COLUMN role;
+      CREATE UNIQUE INDEX idx_roz_sessions_current_task ON roz_sessions(owner,task_id) WHERE task_id IS NOT NULL AND is_current=1`);
+    await initializeDatabase();
+    await initializeDatabase();
+    assert.deepEqual(schemaObjects(), beforeReview);
+    assert.deepEqual(db.prepare("SELECT DISTINCT review_policy FROM roz_tasks").all(), [{ review_policy: '' }]);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM roz_sessions WHERE role <> 'executor'").pluck().get(), 0);
+    assert.ok(db.prepare("SELECT 1 FROM pragma_index_info('idx_roz_sessions_current_task') WHERE name='role'").get());
+
     // Replay the in-place upgrade on a populated database without dependency metadata.
     db.exec('DROP INDEX idx_roz_tasks_pending_deps; ALTER TABLE roz_tasks DROP COLUMN depends_on');
     const objects = () => db.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table','trigger') ORDER BY name").all();

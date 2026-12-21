@@ -37,6 +37,7 @@ type TurnScopedRozPreflight = {
  */
 export async function verifyRozMcpTools(input: {
   capability: string;
+  reviewer?: boolean;
   owner: number;
   task: string;
   signal?: AbortSignal;
@@ -53,7 +54,8 @@ export async function verifyRozMcpTools(input: {
     .map((tool) => readObjectRecord(tool)?.name)
     .filter((name): name is string => typeof name === 'string' && name.length > 0);
   const available = new Set(toolNames);
-  if (!hooks.requiredTools(input.task).every((name) => available.has(name))) {
+  const required = hooks.requiredTools(input.task, input.reviewer);
+  if (!required.every(name => available.has(name)) || (input.reviewer && (!required.length || tools.length !== required.length))) {
     throw new Error(hooks.strings(input.owner).toolsOffline);
   }
   return { tools, toolNames };
@@ -90,14 +92,15 @@ export function parseRozTurnContext(rawContext: string): ParsedRozTurnContext {
 export async function buildRozRoleInstructions(input: {
   task: string;
   sessionId: string;
+  reviewer?: boolean;
   reportToken?: string | null;
   separator?: string;
 }): Promise<string> {
   const hooks = getRozProviderHooks();
-  const backgroundReport = input.task && input.reportToken
+  const backgroundReport = !input.reviewer && input.task && input.reportToken
     ? await hooks.backgroundReportInstructions(input.sessionId, input.reportToken)
     : '';
-  return [hooks.instructions(input.task), backgroundReport].filter(Boolean).join(input.separator ?? '\n\n');
+  return [hooks.instructions(input.task, input.reviewer), backgroundReport].filter(Boolean).join(input.separator ?? '\n\n');
 }
 
 /**
@@ -124,11 +127,13 @@ export async function preflightTurnScopedRozRun(
     capability: run.capability,
     owner: run.owner,
     task: run.task,
+    reviewer: run.role === 'reviewer',
     timeoutMs: options.timeoutMs,
   });
   const { request, turnContext, restarting } = parseRozTurnContext(run.context);
   const roleInstructions = await buildRozRoleInstructions({
     task: run.task,
+    reviewer: run.role === 'reviewer',
     sessionId,
     reportToken: run.reportToken || run.capability,
   });

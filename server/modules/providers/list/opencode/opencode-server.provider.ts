@@ -4,6 +4,8 @@ import net from 'node:net';
 import spawn from 'cross-spawn';
 import { OpenCode } from '@opencode/client';
 
+import { reviewSandboxArgs } from '@/shared/utils.js';
+
 import { recordDarwinHost } from './opencode-process.provider.js';
 
 const START_TIMEOUT_MS = 60_000;
@@ -32,11 +34,13 @@ function reservePort(): Promise<number> {
   });
 }
 
-function spawnTurnServer(port: number, signal: AbortSignal | undefined, cwd?: string, config?: string) {
+function spawnTurnServer(port: number, signal: AbortSignal | undefined, cwd?: string, config?: string, reviewDirectory?: string) {
   const instance = process.platform === 'darwin' ? crypto.randomBytes(16).toString('hex') : undefined;
   const password = crypto.randomBytes(24).toString('base64url');
   const url = `http://127.0.0.1:${port}`;
-  const child = spawn('opencode', ['serve', '--hostname=127.0.0.1', `--port=${port}`], {
+  const sandbox = reviewDirectory && process.platform === 'darwin'
+    ? [...reviewSandboxArgs(reviewDirectory), '/usr/bin/env', 'opencode'] : [];
+  const child = spawn(sandbox.length ? '/usr/bin/sandbox-exec' : 'opencode', [...sandbox, 'serve', '--hostname=127.0.0.1', `--port=${port}`], {
     cwd,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
@@ -119,11 +123,11 @@ async function awaitReady(running: ReturnType<typeof spawnTurnServer>, signal: A
 }
 
 /** Used by the OpenCode runtime and custom-config/cwd operations to own an isolated authenticated V2 server. */
-export async function startOpenCodeServer(signal: AbortSignal, cwd?: string, config?: string) {
+export async function startOpenCodeServer(signal: AbortSignal, cwd?: string, config?: string, reviewDirectory?: string) {
   signal.throwIfAborted();
   const port = await reservePort();
   signal.throwIfAborted();
-  const running = spawnTurnServer(port, signal, cwd, config);
+  const running = spawnTurnServer(port, signal, cwd, config, reviewDirectory);
   try {
     await awaitReady(running, signal);
     return { server: running.server, client: running.client };

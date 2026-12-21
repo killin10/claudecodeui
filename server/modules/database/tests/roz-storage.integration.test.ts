@@ -73,7 +73,9 @@ test('upgrades the eed4f0ac store without breaking references, search or command
       .map(sql => sql.replace(/\s+/g, ''));
     const expectedDDL = definitions("type IN ('index','trigger') AND (name GLOB 'idx_agent_*' OR name GLOB 'agent_*')")
       .map(sql => sql.replaceAll('agent_task_list', 'idx_roz_task_list').replaceAll('agent_work', 'idx_roz_work')
-        .replaceAll('agent_', 'roz_'))
+        .replaceAll('agent_', 'roz_')
+        .replace('roz_sessions(owner,task_id,generationDESC)', 'roz_sessions(owner,task_id,role,generationDESC)')
+        .replace('roz_sessions(owner,task_id)WHERE', 'roz_sessions(owner,task_id,role)WHERE'))
       .concat("CREATEINDEXidx_roz_tasks_pending_depsONroz_tasks(owner,status)WHEREdeletion=0ANDstatus='queued'ANDdepends_on<>'[]'")
       .sort();
     for (let attempt = 0; attempt < 2; attempt++) {

@@ -86,19 +86,28 @@ export async function prepareOpenCodeSession(client: OpenCodeClient, input: {
   sessionID: string | null;
   appSessionId: string | null;
   directory: string;
+  reviewer?: boolean;
   permissionMode: unknown;
   permissionModeExplicit: boolean;
   model?: ModelRef;
 }, signal: AbortSignal): Promise<SessionInfo> {
   const configured = await defaultAgent(client, input.directory, signal);
+  // Unattended rejects asks, but cannot undo native auto-allows. Pin a deny-by-default
+  // session ruleset on creation AND resume; no plan_exit, delegation or shell.
+  const permissions = input.reviewer ? [
+    { action: '*', resource: '*', effect: 'deny' as const },
+    ...['read','glob','grep','list','cloudcli_roz_*','mcp__cloudcli_roz__*'].map(action =>
+      ({ action, resource: '*', effect: 'allow' as const })),
+  ] : undefined;
   if (!input.sessionID) {
     const created = await client.session.create({
       location: { directory: input.directory },
-      agent: initialAgent(input.permissionMode, input.permissionModeExplicit, configured),
+      agent: input.reviewer ? 'build' : initialAgent(input.permissionMode, input.permissionModeExplicit, configured),
       model: input.model,
+      ...(permissions && { permissions }),
       metadata: input.appSessionId ? { cloudcliSessionId: input.appSessionId } : {},
     }, { signal });
-    if (input.permissionMode === 'plan') {
+    if (!input.reviewer && input.permissionMode === 'plan') {
       sessionExtensionsDb.setPreviousAgent(created.id, nonPlanDefault(configured), {
         provider: 'opencode',
         appSessionId: input.appSessionId,
@@ -107,11 +116,12 @@ export async function prepareOpenCodeSession(client: OpenCodeClient, input: {
     return created;
   }
   const existing = await client.session.get({ sessionID: input.sessionID }, { signal });
+  if (permissions) await client.session.update({ sessionID: existing.id, permissions }, { signal });
   const savedPreviousAgent = sessionExtensionsDb.getPreviousAgent(existing.id, {
     provider: 'opencode',
     appSessionId: input.appSessionId,
   });
-  const agent = resumedAgent(existing, input.permissionMode, input.permissionModeExplicit, configured, savedPreviousAgent);
+  const agent = input.reviewer ? 'build' : resumedAgent(existing, input.permissionMode, input.permissionModeExplicit, configured, savedPreviousAgent);
   await switchAgent(
     client,
     existing,

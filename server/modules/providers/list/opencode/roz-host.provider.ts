@@ -17,11 +17,11 @@ import { parseOpenCodeJsonc } from './opencode-config.js';
 import { acquireSharedOpenCodeServer } from './opencode-server.provider.js';
 
 /** OpenCode launches a private host for each Roz run. Task reporting is bound to the execution session. */
-export function rozHostConfig(roz: { task: string; capability: string }) {
+export function rozHostConfig(roz: { task: string; capability: string; role?: string }) {
   if (!roz.capability) return undefined;
   const inline = parseOpenCodeJsonc(process.env.OPENCODE_CONFIG_CONTENT || '{}');
   if (!inline) throw new Error('Invalid OPENCODE_CONFIG_CONTENT');
-  const nativeMcp = readObjectRecord(inline.mcp);
+  const nativeMcp = roz.role === 'reviewer' ? null : readObjectRecord(inline.mcp);
   return JSON.stringify({
     ...inline,
     mcp: {
@@ -154,7 +154,7 @@ export async function prepareRozHost(
   client: OpenCodeClient,
   directory: string,
   sessionID: string,
-  roz: { owner: number; task: string; capability: string; context?: string | null },
+  roz: { owner: number; task: string; role?: string; capability: string; context?: string | null },
   signal: AbortSignal,
   appSessionId?: string | null,
 ): Promise<boolean> {
@@ -166,6 +166,7 @@ export async function prepareRozHost(
     key: 'cloudcli-roz',
     value: await buildRozRoleInstructions({
       task: roz.task,
+      reviewer: roz.role === 'reviewer',
       sessionId: reportSessionId,
       reportToken: roz.capability,
       separator: ' ',
@@ -190,6 +191,7 @@ export async function prepareRozHost(
     capability: roz.capability,
     owner: roz.owner,
     task: roz.task,
+    reviewer: roz.role === 'reviewer',
     signal,
     timeoutMs: 5_000,
   });

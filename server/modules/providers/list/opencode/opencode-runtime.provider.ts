@@ -531,7 +531,9 @@ class OpenCodeRun {
     const customCwd = customWorkingDirectory(this.options);
     this.shared = !roz && !config && !customCwd;
     const signal = this.turn.abortController.signal;
-    const start = () => this.shared ? acquireSharedOpenCodeServer(signal) : startOpenCodeServer(signal, customCwd, config);
+    const start = () => this.shared ? acquireSharedOpenCodeServer(signal) : startOpenCodeServer(
+      signal, customCwd, config, roz?.role === 'reviewer' ? this.directory : undefined,
+    );
     const started = await start().catch(error => {
       if (this.turn.aborted || !isRetryableStartFailure(error)) throw error;
       return start();
@@ -590,6 +592,7 @@ class OpenCodeRun {
     const model = await withOpenCodeStage('model catalog', () => this.selectModel(client));
     const signal = this.turn.abortController.signal;
     const nativeSession = await withOpenCodeStage('session preparation', () => prepareOpenCodeSession(client, {
+      reviewer: roz?.role === 'reviewer',
       sessionID: this.turn.providerSessionId, appSessionId: this.appSessionId, directory: this.directory,
       permissionMode: this.options.permissionMode, permissionModeExplicit: this.options.permissionModeExplicit === true, model,
     }, signal));

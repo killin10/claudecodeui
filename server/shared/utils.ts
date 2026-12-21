@@ -35,6 +35,18 @@ import type {
   WorkspacePathValidationResult,
 } from '@/shared/types.js';
 
+//----------------- ROZ REVIEW WORKSPACE PROTECTION ------------
+
+/** Adds a macOS kernel write boundary for OpenCode and Antigravity hosts, including their
+ * children. The real workspace path is a sandbox parameter, never interpolated policy code.
+ * Hosts without independent native write controls must reject unsupported platforms. */
+export function reviewSandboxArgs(directory: string) {
+  if (process.platform !== 'darwin') throw new Error('Review sandbox unavailable.');
+  return ['-D', 'ROOT=' + fs.realpathSync(directory), '-p',
+    '(version 1)(allow default)(deny file-write* (subpath (param "ROOT")))'];
+}
+
+// ---------------------------
 //----------------- ENVIRONMENT UTILITIES ------------
 /**
  * Indicates whether the backend is running in hosted Platform mode rather than

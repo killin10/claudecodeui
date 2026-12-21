@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Eye, Square } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Eye, Square } from 'lucide-react';
 
 import { api, readApiJson } from '@/shared/api';
 import { LLMProviderLogo } from '@/shared/ui/LLMProviderLogo';
@@ -9,7 +9,7 @@ import { rozProviders } from '@shared/roz';
 import { createClientToken, isCliDefaultSentinel } from '@/shared/utils';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import { TaskStatus } from '@/modules/roz/TaskStatus';
-import { rozReplyLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
+import { rozReplyLink, rozSessionLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
 import type { RozTaskSessionContext } from '@shared/roz';
 
 /** Shared by task session and inspector headers so both stop the same revision-checked run. */
@@ -57,6 +57,15 @@ export function TaskSessionIdentity({ context, refresh }: { context: RozTaskSess
   return <>
     <Link className="inline-flex shrink-0 rounded p-1 hover:bg-accent" to="/roz" title={displayName} aria-label={displayName}><ArrowLeft size={15} /></Link>
     <TaskProviderIcon {...context} />
+    {context.role && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
+      {t(context.role === 'reviewer' ? 'reviewerRole' : 'executorRole')}
+    </span>}
+    {context.otherSessionId && <Link to={rozSessionLink(context.otherSessionId)}
+      className="inline-flex shrink-0 items-center gap-1 rounded border p-1 text-xs hover:bg-accent"
+      title={t(context.role === 'reviewer' ? 'viewSession' : 'viewReviewSession')}>
+      <ArrowLeftRight size={14} aria-hidden />
+      <span className="max-sm:sr-only">{t(context.role === 'reviewer' ? 'viewSession' : 'viewReviewSession')}</span>
+    </Link>}
     <h2 aria-label={context.taskTitle} className="min-w-10 max-w-[18vw] truncate text-sm font-semibold sm:max-w-44">
       <Link to={rozTaskLink(context.taskId)} aria-label={t('taskDetails')} title={context.taskTitle + ' · ' + t('taskDetails')} className="hover:underline">{context.taskTitle}</Link>
     </h2>

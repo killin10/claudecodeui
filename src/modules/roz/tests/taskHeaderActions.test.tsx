@@ -12,6 +12,14 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 const waiting = { id: 't1', title: 'Approve', provider: 'pi', model: 'test-model', status: 'waiting', latestSessionId: 'session1', questionEvent: 9 } as RozTask;
 
 describe('task headers', () => {
+  it('identifies the review session and links back to its executor', () => {
+    const context = { taskId: 't1', taskTitle: 'Review', provider: 'pi', model: 'model', role: 'reviewer',
+      otherSessionId: 'exec', runNumber: 2, status: 'running', displayStatus: 'running' } as RozTaskSessionContext;
+    const ui = render(<MemoryRouter><TaskSessionIdentity context={context} refresh={vi.fn()} /></MemoryRouter>);
+    expect(ui.getByText('reviewerRole')).toBeTruthy();
+    expect(ui.getByRole('link', { name: 'viewSession' }).getAttribute('href')).toBe('/session/exec');
+  });
+
   it('exposes the executor, metadata and run in the full-page identity', () => {
     const context = { taskId: 't1', taskTitle: 'Approve', provider: 'pi', model: 'test-model', cwd: '/fixture', runNumber: 3, displayStatus: 'running', status: 'running', runState: 'active' } as RozTaskSessionContext;
     const ui = render(<MemoryRouter><TaskSessionIdentity context={context} refresh={vi.fn()} /></MemoryRouter>);

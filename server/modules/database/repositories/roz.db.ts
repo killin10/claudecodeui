@@ -757,6 +757,15 @@ export function initializeRoz(db: Database) {
         rozRunsDb.markLegacyMainTools(null, db);
       }
 
+      const addReview = !getColumnNames(db, 'roz_tasks').includes('review_policy');
+      const addRole = !getColumnNames(db, 'roz_sessions').includes('role');
+      if (addReview) db.exec("ALTER TABLE roz_tasks ADD COLUMN review_policy TEXT NOT NULL DEFAULT ''");
+      if (addRole) db.exec("ALTER TABLE roz_sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'executor' CHECK(role IN ('executor','reviewer'))");
+      if (addReview || addRole) {
+        db.exec('DROP INDEX IF EXISTS idx_roz_sessions_current_task; DROP INDEX IF EXISTS idx_roz_sessions_owner_task_gen');
+        rozRunsDb.markLegacyMainTools(null, db);
+      }
+
       // Remove legacy per-row snapshot triggers from earlier installs.
       for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
         for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
@@ -784,8 +793,8 @@ export function initializeRoz(db: Database) {
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_sessions_session ON roz_sessions(session_id) WHERE session_id IS NOT NULL');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_roz_sessions_report_token ON roz_sessions(report_token) WHERE report_token IS NOT NULL');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_roz_sessions_current_main ON roz_sessions(owner) WHERE task_id IS NULL AND is_current = 1');
-      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_roz_sessions_current_task ON roz_sessions(owner, task_id) WHERE task_id IS NOT NULL AND is_current = 1');
-      db.exec('CREATE INDEX IF NOT EXISTS idx_roz_sessions_owner_task_gen ON roz_sessions(owner, task_id, generation DESC)');
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_roz_sessions_current_task ON roz_sessions(owner, task_id, role) WHERE task_id IS NOT NULL AND is_current = 1');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_roz_sessions_owner_task_gen ON roz_sessions(owner, task_id, role, generation DESC)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_work ON roz_runs(state, priority DESC, seq ASC)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_runs_task ON roz_runs(task_id, seq DESC)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_runs_roz_session ON roz_runs(roz_session_id)');

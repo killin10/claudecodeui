@@ -6,6 +6,7 @@ type TurnBinding = {
   mode: string;
   isRoz?: boolean;
   unattended?: boolean;
+  reviewer?: boolean;
   tools: string[];
   approvedRules?: string[];
   endpoint?: string;
@@ -294,7 +295,10 @@ export default function cloudCliExtension(pi: ExtensionHost) {
     },
   });
   pi.on('tool_call', async (event, ctx) => {
-    if (binding.tools.includes(event.toolName) || readOnly.has(event.toolName)) return;
+    if (binding.tools.includes(event.toolName)) return;
+    if (binding.reviewer && !['read','grep','find','ls'].includes(event.toolName))
+      return { block: true, reason: 'Review is read-only.' };
+    if (readOnly.has(event.toolName)) return;
     if (currentMode === 'plan') {
       const reason = binding.isRoz || binding.unattended
         ? 'Plan mode is read-only. Present your plan in your response without modifying files or running shell commands.'

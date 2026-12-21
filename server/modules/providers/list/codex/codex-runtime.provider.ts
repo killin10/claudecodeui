@@ -262,17 +262,26 @@ class CodexRun {
     const providerSessionId = this.context.resolveProviderSessionId(sessionId);
     const resolvedModel = await this.context.resolveResumeModel(sessionId, model);
     const mode = this.options.permissionMode ?? 'default';
-    const sandbox = mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
-    const approvalPolicy = mode === 'bypassPermissions' ? 'never' : 'on-request';
+    // Native plan collaboration is not a sandbox. Lock both start/resume and each turn.
+    const reviewer = this.roz?.reviewer;
+    const sandbox = reviewer ? 'read-only' : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
+    const approvalPolicy = reviewer || mode === 'bypassPermissions' ? 'never' : 'on-request';
     const approvalsReviewer = mode === 'auto' ? 'auto_review' : 'user';
     const catalog = await this.context.getProviderModels();
     const selectedModel = resolvedModel || catalog.DEFAULT;
     const levels = catalog.OPTIONS.find(option => option.value === selectedModel)?.effort;
     const requestedEffort = this.roz && effort === 'default' ? levels?.default : effort;
     const resolvedEffort = levels?.values.some(level => level.value === requestedEffort) ? requestedEffort : null;
+    const config = reviewer ? (await this.connection!.call('config/read', { cwd })).config : null;
+    const disabled = (entries: AnyRecord) => Object.fromEntries(Object.keys(entries).map(name => [name, { enabled: false }]));
     const result = await this.connection!.call(providerSessionId ? 'thread/resume' : 'thread/start', {
       ...(providerSessionId ? { threadId: providerSessionId, excludeTurns: true } : {}),
       model: selectedModel, cwd, sandbox, approvalPolicy, approvalsReviewer,
+      ...(reviewer && { config: {
+        mcp_servers: disabled(config.mcp_servers ?? {}),
+        apps: disabled({ ...config.apps, _default: {} }),
+        web_search: 'disabled', features: { plugins: false, multi_agent: false },
+      } }),
       ...await this.roz?.threadOptions(Boolean(providerSessionId)),
     });
     if (!result.thread?.id) {
@@ -293,7 +302,7 @@ class CodexRun {
       .map(item => item.type === 'text' ? { ...item, text_elements: [] } : { ...item, type: 'localImage' });
     // Resume of an already-loaded thread retains its old settings. Apply the
     // requested policy at turn/start as well, including when tightening access.
-    const sandboxPolicy = mode === 'bypassPermissions'
+    const sandboxPolicy = reviewer ? { type: 'readOnly', networkAccess: false } : mode === 'bypassPermissions'
       ? { type: 'dangerFullAccess' }
       : result.sandbox?.type === 'workspaceWrite'
         ? result.sandbox
@@ -302,7 +311,7 @@ class CodexRun {
       threadId: this.threadId, input, model: selectedModel, effort: resolvedEffort,
       approvalPolicy, approvalsReviewer, sandboxPolicy,
       ...this.roz?.turnOptions(),
-      collaborationMode: { mode: mode === 'plan' ? 'plan' : 'default', settings: { model: selectedModel, reasoning_effort: resolvedEffort, developer_instructions: null } },
+      collaborationMode: { mode: !reviewer && mode === 'plan' ? 'plan' : 'default', settings: { model: selectedModel, reasoning_effort: resolvedEffort, developer_instructions: null } },
     };
   }
 
