@@ -130,7 +130,12 @@ vi.mock('@/modules/project-creation-wizard', () => ({
   ),
 }));
 
-const mockT = vi.hoisted(() => (key: string) => key);
+const mockT = vi.hoisted(() => (key: string, options?: { count?: number; title?: string }) => {
+  if (key.endsWith('Subtitle') || key.startsWith('status')) {
+    return [key, options?.count ?? options?.title].filter(Boolean).join(':');
+  }
+  return key;
+});
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: mockT, i18n: { language: 'en' } }),
@@ -491,6 +496,35 @@ describe('roz UI', () => {
     await waitFor(() => expect(rozApi.saveSettings).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'pi', model: 'example/test', permissionMode: 'default' }),
     ));
+  });
+
+  it('renders safe GFM across task details and keeps question navigation separate from body links', () => {
+    const markdown = '~~old~~\n\n- [x] checked\n\n| Key |\n| --- |\n| value |\n\n![tracker](/pixel) <iframe src="/raw"></iframe>';
+    const task: RozTask = {
+      id: 'md', title: 'Markdown', revision: 1, updated: 1, status: 'waiting',
+      model: '', provider: 'pi', effort: '', permissionMode: 'default', cwd: '', approval: 0,
+      question: markdown, questionId: 'q', summary: '', requirement: markdown, criteria: markdown,
+    };
+    const view = render(<MemoryRouter><TaskDetailView detail={{
+      task, runs: [],
+      messages: [{ id: 1, role: 'user', body: markdown, task: task.id, card: '' }],
+      questions: [{ id: 2, role: 'question', task: task.id, card: '',
+        body: markdown + '\n\n[local](/roz/tasks) [web](https://example.com) [unsafe](javascript:alert)' }],
+      artifacts: [{ id: 'doc', version: 1, title: 'Notes', body: markdown }],
+    }} refresh={async () => {}} /></MemoryRouter>);
+    const blocks = view.container.querySelectorAll('.prose.overflow-x-auto');
+    assert.equal(blocks.length, 6);
+    for (const block of blocks) {
+      assert.equal(block.querySelector('del')?.textContent, 'old');
+      assert.ok(block.querySelector('input[type=checkbox]:checked:disabled'));
+      assert.equal(block.querySelector('td')?.textContent, 'value');
+      assert.equal(block.querySelector('img, iframe'), null);
+    }
+    assert.equal(view.getByText('local').getAttribute('href'), '/roz/tasks');
+    assert.equal(view.getByText('web').getAttribute('href'), 'https://example.com');
+    assert.ok(!view.getByText('unsafe').getAttribute('href'));
+    assert.equal(view.getByText('inConversation').closest('a')?.getAttribute('href'), '/roz#roz-event-2');
+    assert.equal(view.container.querySelector('a a, a .prose'), null);
   });
 
   it('uses a 00–23 clock for task updates and falls back to local time for unknown zones', () => {
@@ -889,7 +923,7 @@ describe('roz UI', () => {
     rozApi.tasks.mockImplementation(async () => Response.json([task]));
     rozApi.taskDetail.mockImplementation(async () => Response.json({ task, runs: [], messages: [], artifacts: [] }));
     const list = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
-    await list.findByText(displayStatus);
+    await list.findByText(displayStatus, { selector: 'a span' });
     list.unmount();
     const detail = render(<MemoryRouter initialEntries={['/roz/tasks/reminder']}><RozTasksView /></MemoryRouter>);
     await detail.findByText(displayStatus);
@@ -950,8 +984,18 @@ describe('roz UI', () => {
       { ...baseTask, id: 'queued', displayStatus: 'queued' },
       { ...baseTask, id: 'active', displayStatus: 'running' },
     ], null, 5000);
-    assert.equal(oneSlot.activeCount, 1);
+    assert.equal(oneSlot.activeCount, 2);
     assert.equal(oneSlot.scheduledCount, 1);
+    assert.deepEqual(oneSlot.groups.active.map(task => task.id), ['queued', 'active']);
+    assert.deepEqual(oneSlot.stripTasks, oneSlot.groups.active);
+
+    const pending = deriveRozOverview([
+      { ...baseTask, id: 'async', displayStatus: 'awaitingResult' },
+      { ...baseTask, id: 'ending', status: 'stopping' },
+      { ...baseTask, id: 'paused', status: 'paused' },
+    ]);
+    assert.deepEqual(pending.groups.active.map(task => task.id), ['async', 'ending']);
+    assert.deepEqual(pending.stripTasks, pending.groups.active);
 
     const attention = deriveRozOverview(
       [
@@ -981,6 +1025,40 @@ describe('roz UI', () => {
     assert.equal(combined(activeWithNext.groups.active), 'replying');
     assert.equal(combined(activeWithNext.groups.active, false, false), 'unread');
     assert.equal(combined([{ ...baseTask, displayStatus: 'scheduled', nextCheck: 10_000 }], false, false, false), 'scheduled');
+  });
+
+  it.each([
+    ['waiting', 'waitingSubtitle', 'statusWaiting', false],
+    ['interrupted', 'interruptedSubtitle', 'statusAttention', false],
+    ['failed', 'failedSubtitle', 'statusAttention', false],
+    ['waiting', 'waitingSubtitle', 'statusAttention', true],
+    ['failed', 'failedSubtitle', 'statusAttention', true],
+  ] as const)('uses the latest %s subtitle (%s) and %s for the whole attention group (mixed: %s)', async (status, subtitle, chip, mixed) => {
+    const tasks = [
+      ...(mixed ? [{ id: 'old', title: 'Earlier', status: status === 'waiting' ? 'failed' : 'waiting', updated: 1 }] : []),
+      { id: 'new', title: 'Latest', status: 'running', displayStatus: status, updated: 2 },
+    ];
+    rozApi.tasks.mockImplementation(async () => Response.json(tasks));
+    const view = render(<MemoryRouter initialEntries={['/roz']}><RozSidebarCard /><RozPage>chat</RozPage></MemoryRouter>);
+    await view.findByText(subtitle + ':Latest');
+    assert.ok(view.getByRole('button', { name: chip + ':' + tasks.length }));
+  });
+
+  it.each(['/roz/tasks', '/roz/tasks?view=active'])('keeps active counts and rows aligned on %s', async route => {
+    const tasks = ['running', 'queued', 'awaitingResult', 'scheduled', 'paused'].map(displayStatus => ({
+      id: displayStatus, title: 'Task ' + displayStatus, status: 'running', displayStatus, updated: 1,
+    }));
+    rozApi.tasks.mockImplementation(async () => Response.json(tasks));
+    const view = render(<MemoryRouter initialEntries={[route]}><RozSidebarCard /><RozPage>chat</RozPage></MemoryRouter>);
+    await view.findByText('activeSubtitle:3');
+    assert.ok(view.getByRole('button', { name: 'statusActive:3' }));
+    assert.equal(view.container.querySelector('nav a[href="/roz/tasks"]')?.textContent, 'common:tabs.tasks3');
+    const heading = await view.findByRole('heading', { name: 'inProgress 3' });
+    const rows = heading.closest('section')!.querySelectorAll('a');
+    assert.deepEqual(Array.from(rows, row => row.getAttribute('href')), ['/roz/tasks/running', '/roz/tasks/queued', '/roz/tasks/awaitingResult']);
+    for (const title of ['Task scheduled', 'Task paused']) {
+      assert.equal(Boolean(view.queryByText(title)), route === '/roz/tasks');
+    }
   });
 
   it('updates all Roz navigation labels on rename and reset without remounting', async () => {

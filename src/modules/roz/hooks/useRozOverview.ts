@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
 import { api, readApiJson } from '@/shared/api';
+import { ROZ_TASK_STATES } from '@/shared/constants';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import type { RozOverview, RozVisualState, ServerEvent } from '@/shared/types';
 import { taskDisplayStatus } from '@shared/roz';
@@ -25,13 +26,11 @@ const EMPTY_OVERVIEW: RozOverview = {
 };
 
 function isAttentionTask(task: RozTask): boolean {
-  const status = taskDisplayStatus(task);
-  return status === 'waiting' || status === 'failed' || status === 'interrupted';
+  return ROZ_TASK_STATES[taskDisplayStatus(task)].group === 'attention';
 }
 
 function isActiveTask(task: RozTask): boolean {
-  const status = taskDisplayStatus(task);
-  return status === 'running' || status === 'stopping';
+  return ROZ_TASK_STATES[taskDisplayStatus(task)].group === 'active';
 }
 
 function isScheduledTask(task: RozTask, now: number): boolean {
@@ -76,7 +75,7 @@ export function deriveRozOverview(
     scheduledCount: scheduled.length,
     paused,
     sessionTasks: tasks.filter(task => !task.deletion && task.latestSessionId).sort((a, b) => b.updated - a.updated),
-    stripTasks: tasks.filter(task => !task.deletion && (isAttentionTask(task) || isActiveTask(task) || taskDisplayStatus(task) === 'queued')),
+    stripTasks: tasks.filter(task => !task.deletion && (isAttentionTask(task) || isActiveTask(task))),
     latestAttentionTitle: attention[0]?.title ?? '',
     nextTrigger,
   }, presence);

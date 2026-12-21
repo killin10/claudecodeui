@@ -32,6 +32,7 @@ import {
   parseRozReplyEventId,
   readRozOutputPath,
 } from '@/modules/roz/utils/rozNavigation';
+import { taskDisplayStatus } from '@shared/roz';
 import type { RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
 
 const WIDE_SCREEN = '(min-width: 1280px)';
@@ -270,9 +271,10 @@ export function RozPage({
     });
   } else {
     if (overview.attentionCount > 0) {
+      const waitingOnly = overview.groups.attention.every(task => taskDisplayStatus(task) === 'waiting');
       statusChips.push({
         key: 'attention',
-        label: t('statusAttention', { count: overview.attentionCount }),
+        label: t(waitingOnly ? 'statusWaiting' : 'statusAttention', { count: overview.attentionCount }),
         tone: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
       });
     }

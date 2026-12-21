@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   ArrowLeft,
   Clock,
@@ -36,6 +37,16 @@ const RUN_KEYS: Record<string, string> = {
   succeeded: 'succeeded',
   cancelled: 'cancelled',
 };
+
+function TaskMarkdown({ children }: { children: string }) {
+  return (
+    <div className="prose prose-sm max-w-none overflow-x-auto break-words leading-relaxed text-foreground/95 dark:prose-invert [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p]:whitespace-pre-line [&_ul]:my-1.5">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>
+        {children}
+      </ReactMarkdown>
+    </div>
+  );
+}
 
 /** Rendered by RozTasksView on `/roz/tasks/:id` to inspect and control a single task. */
 export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh: () => Promise<void> }) {
@@ -222,7 +233,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           <h3 className="text-xs font-semibold text-muted-foreground">
             {question ? t('waiting') : t('latestUpdate')}
           </h3>
-          {current && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{current}</p>}
+          {current && <TaskMarkdown>{current}</TaskMarkdown>}
           {detail.conversationEvent && (
             <Link
               className="inline-flex items-center gap-1.5 py-1 text-sm font-medium text-primary hover:underline"
@@ -288,10 +299,8 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
               </button>
             </div>
           )}
-          <article className="prose prose-sm mt-3 max-w-none break-words dark:prose-invert">
-            <ReactMarkdown skipHtml disallowedElements={['img']}>
-              {artifact.body}
-            </ReactMarkdown>
+          <article className="mt-3">
+            <TaskMarkdown>{artifact.body}</TaskMarkdown>
           </article>
         </details>
       ))}
@@ -321,19 +330,18 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         <div className="space-y-3 py-3 text-sm">
           <ol className="space-y-3 border-l border-border pl-4">
             {activity.map((message) => (
-              <li key={message.id} className="relative whitespace-pre-wrap break-words leading-relaxed">
+              <li key={message.id} className="relative">
                 <span className="absolute -left-[1.2rem] top-2 h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />
-                <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
                   {t(message.role === 'user' ? 'settings:mcp.scope.user' : 'title')}
-                </span>
-                {message.role === 'question' ? (
-                  <Link className="text-primary hover:underline" to={rozEventLink(message.id)}>
-                    <MessageCircle aria-hidden="true" size={14} className="mr-1 inline" />
-                    {message.body}
-                  </Link>
-                ) : (
-                  message.body
-                )}
+                  {message.role === 'question' && (
+                    <Link className="inline-flex items-center gap-1 text-primary hover:underline" to={rozEventLink(message.id)}>
+                      <MessageCircle aria-hidden="true" size={14} />
+                      {t('inConversation')}
+                    </Link>
+                  )}
+                </div>
+                <TaskMarkdown>{message.body}</TaskMarkdown>
               </li>
             ))}
           </ol>
@@ -341,8 +349,9 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
       </details>
       <details className="border-t pt-3">
         <summary className="cursor-pointer font-medium">{t('requirements')}</summary>
-        <p className="mt-2 whitespace-pre-wrap">{task.requirement}</p>
-        {task.criteria && <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{task.criteria}</p>}
+        {task.requirement && <TaskMarkdown>{task.requirement}</TaskMarkdown>}
+        {task.requirement && task.criteria && <hr className="my-3 border-border" />}
+        {task.criteria && <TaskMarkdown>{task.criteria}</TaskMarkdown>}
       </details>
       {error && <p role="alert">{error}</p>}
     </>

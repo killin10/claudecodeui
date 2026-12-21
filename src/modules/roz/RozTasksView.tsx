@@ -98,7 +98,7 @@ function TaskList({
   setShowClosed: (open: boolean) => void;
 }) {
   const { t } = useTranslation('roz');
-  const groups = { attention: 'attentionTasks', active: 'inProgress', closed: 'closedTasks' } as const;
+  const groups = { attention: 'attentionTasks', active: 'inProgress', scheduled: 'scheduled', paused: 'paused', closed: 'closedTasks' } as const;
   if (!tasks.length) {
     return (
       <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
@@ -173,8 +173,7 @@ export function RozTasksView() {
         ) : (
           <TaskList tasks={tasks.filter(task => {
             const status = taskDisplayStatus(task);
-            if (scope === 'attention') return ROZ_TASK_STATES[status].group === 'attention';
-            if (scope === 'active') return ['running', 'stopping', 'queued'].includes(status);
+            if (scope === 'attention' || scope === 'active') return ROZ_TASK_STATES[status].group === scope;
             if (scope === 'scheduled') return Boolean(task.nextCheck && task.nextCheck > Date.now() && !['stopped', 'completed', 'paused'].includes(task.status));
             return true;
           })} showClosed={showClosed} setShowClosed={setShowClosed} />

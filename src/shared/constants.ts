@@ -51,17 +51,17 @@ export const ROZ_TASK_STATUS_KEYS: Record<RozTaskDisplayStatus, string> = {
   interrupted: 'schedules:states.interrupted',
 };
 
-/** Visual grouping and icon metadata for every roz task status; shared by RozTasksView and TaskDetailView. */
+/** Visual grouping and icon metadata for every roz task status; shared by the task list, overview and status badges. */
 export const ROZ_TASK_STATES = {
   waiting: { group: 'attention', icon: MessageCircle, color: 'text-amber-700 dark:text-amber-400' },
   failed: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
   interrupted: { group: 'attention', icon: AlertCircle, color: 'text-destructive' },
   running: { group: 'active', icon: Activity, color: 'text-primary' },
-  scheduled: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
+  scheduled: { group: 'scheduled', icon: Clock, color: 'text-muted-foreground' },
   awaitingResult: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
   queued: { group: 'active', icon: Clock, color: 'text-muted-foreground' },
   stopping: { group: 'active', icon: Square, color: 'text-muted-foreground' },
-  paused: { group: 'active', icon: PauseCircle, color: 'text-muted-foreground' },
+  paused: { group: 'paused', icon: PauseCircle, color: 'text-muted-foreground' },
   completed: { group: 'closed', icon: CheckCircle2, color: 'text-emerald-700 dark:text-emerald-400' },
   stopped: { group: 'closed', icon: Square, color: 'text-muted-foreground' },
 } as const;

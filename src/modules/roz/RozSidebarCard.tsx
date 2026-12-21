@@ -5,6 +5,8 @@ import { NavLink, useInRouterContext } from 'react-router-dom';
 import { RozMessageDot } from '@/modules/roz/RozMessageDot';
 import { RozAvatar, RozRobotIcon } from '@/modules/roz/RozAvatar';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
+import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
+import { taskDisplayStatus } from '@shared/roz';
 import type { RozOverview } from '@/shared/types';
 import { formatTime24 } from '@/shared/utils';
 import { ROZ_CONVERSATION_PATH } from '@/modules/roz/utils/rozNavigation';
@@ -26,9 +28,10 @@ function resolveSubtitle(
     return t('pausedSubtitle');
   }
   if (overview.visualState === 'attention') {
+    const status = taskDisplayStatus(overview.groups.attention[0]);
     return overview.latestAttentionTitle
-      ? t('waitingSubtitle', { title: overview.latestAttentionTitle })
-      : t('waiting');
+      ? t(`${status}Subtitle`, { title: overview.latestAttentionTitle })
+      : t(ROZ_TASK_STATUS_KEYS[status]);
   }
   if (overview.visualState === 'replying' || overview.visualState === 'unread') return t(overview.visualState);
   if (overview.visualState === 'active') {
