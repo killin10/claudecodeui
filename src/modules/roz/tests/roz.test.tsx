@@ -891,6 +891,23 @@ describe('roz UI', () => {
     await detail.findByText(displayStatus);
   });
 
+  it.each(['/roz/tasks', '/roz/tasks/child'])('links prerequisites on %s without nesting links', async route => {
+    const task = {
+      id: 'child', title: 'Child', status: 'queued', updated: Date.now(),
+      dependsOn: ['parent', 'gone'],
+      dependencies: [{ id: 'parent', title: 'Parent', status: 'completed' }],
+    };
+    rozApi.tasks.mockImplementation(async () => Response.json([task]));
+    rozApi.taskDetail.mockImplementation(async () => Response.json({ task, runs: [], messages: [], artifacts: [] }));
+    const view = render(<MemoryRouter initialEntries={[route]}><RozTasksView /></MemoryRouter>);
+    const link = await view.findByRole('link', { name: /Parent/ });
+    assert.equal(link.getAttribute('href'), '/roz/tasks/parent');
+    assert.match(link.title, /completed/);
+    assert.ok(link.querySelector('.rounded-full'));
+    assert.equal(link.parentElement?.closest('a'), null);
+    assert.equal(view.getByText('deletedTask').closest('a'), null);
+  });
+
   it('deriveRozOverview prioritizes paused, attention, active, and upcoming schedule states', () => {
     const baseTask: RozTask = {
       id: 't1',

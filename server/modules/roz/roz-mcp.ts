@@ -13,6 +13,10 @@ import { rozWorkspace } from './roz-workspace.js';
 import { rozService, bounded, command, parseRozRunInput, parseExecution } from './roz.service.js';
 
 const text = { type: 'string' };
+const dependsOn = {
+  type: 'array', items: { type: 'string', minLength: 1 },
+  description: 'Up to 16 distinct prerequisite task IDs. Wait for all to complete. Cannot combine with cron or runAt.',
+};
 function tool(
   name: string,
   description: string,
@@ -47,8 +51,9 @@ const tools = [
   }, ['sessionId']),
   tool(
     'create_task',
-    'Schedule independent work. Include the full requirements, source material and approval conditions.',
+    'Schedule background work. Include the full requirements, source material and approval conditions.',
     {
+      dependsOn,
       cron: { type: 'string', description: 'For ongoing monitoring, the five-field numeric cron schedule for checks. Mutually exclusive with runAt.' },
       runAt: { type: 'string', description: 'For a one-time reminder or deferred action, an ISO-8601 timestamp with explicit timezone offset (e.g. 2026-12-10T09:00:00+08:00). Mutually exclusive with cron.' },
       reminderOnly: { type: 'boolean', description: 'For runAt: true for a pure notification, false for deferred work with a substantive result (including text-only reports).' },
@@ -78,9 +83,9 @@ const tools = [
     { query: text, status: text, since: text, until: text },
     [],
   ),
-  tool('manage_task', 'Change the schedule/deadline of an existing task or pause, resume or cancel it at the user’s request.', {
-    taskId: text, revision: { type: 'integer' }, action: { type: 'string', enum: ['reschedule', 'pause', 'resume', 'stop'] },
-    cron: text, runAt: text, deadline: text, timezone: text,
+  tool('manage_task', 'Change timing, pause, resume or cancel at the user’s request. Before first enqueue, action dependencies requires dependsOn (use [] to clear).', {
+    taskId: text, revision: { type: 'integer' }, action: { type: 'string', enum: ['reschedule', 'dependencies', 'pause', 'resume', 'stop'] },
+    dependsOn, cron: text, runAt: text, deadline: text, timezone: text,
   }, ['taskId', 'revision', 'action']),
   tool('delete_task', 'Stop and remove the identified task only on explicit user request. Keep all files and artifacts. Returns a pending deletion receipt.', {
     taskId: text, revision: { type: 'integer' },
@@ -177,8 +182,8 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
   if (name === 'list_tasks') {
     return rozService
       .list(owner, args, 0, 50)
-      .map(({ id, title, revision, status, summary, question, questionId }) => ({
-        id,
+      .map(({ id, title, revision, status, summary, question, questionId, dependsOn }) => ({
+        id, dependsOn,
         title,
         revision,
         status,
@@ -223,7 +228,7 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
   if (name === 'manage_task') {
     const quote = referencedEvent(owner, parseRozRunInput(run.input).request);
     if (quote && quote.taskId !== id) throw new Error('Select the task in the quoted message.');
-    if (!['reschedule','pause','resume','stop'].includes(String(args.action))) throw new Error('Unknown task action.');
+    if (!['reschedule','dependencies','pause','resume','stop'].includes(String(args.action))) throw new Error('Unknown task action.');
     return command(owner, run.id + ':manage:' + id + ':' + args.action, args, () => rozService.change(owner,id,args));
   }
   if (name === 'delete_task') {

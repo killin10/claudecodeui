@@ -49,7 +49,7 @@ const TASK_RUN_IN_BUDGET_WINDOW = `task_id IS NOT NULL AND state <> 'cancelled' 
 
 /** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
 const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model,
-  t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.provider,
+  t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.provider, t.depends_on,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
   (SELECT r.session_id FROM roz_runs r WHERE r.task_id = t.id AND r.owner = t.owner
     AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionId,
@@ -96,7 +96,26 @@ const TASK_DISPLAY_PROJECTION_SQL = `${ROZ_TASK_PROJECTION_SQL},
     WHERE r.task_id = t.id AND r.state IN ('active', 'queued') AND r.reported = 0
   ) END AS startedOpenRun`;
 
-type TaskDisplayRow = RozTask & { startedOpenRun: 0 | 1 | null };
+type TaskRow = RozTask & { depends_on: string };
+
+function decodeTask({ depends_on, ...row }: TaskRow): RozTask {
+  return { ...row, dependsOn: JSON.parse(depends_on) };
+}
+
+// Resolve the entire page in one owner-scoped read, including parents outside the page.
+function attachDependencies(owner: number, tasks: RozTask[]) {
+  const ids = new Set(tasks.flatMap(task => task.dependsOn ?? []));
+  if (!ids.size) return;
+  const rows = getConnection().prepare(`SELECT id, title, status FROM roz_tasks
+    WHERE owner = ? AND deletion = 0 AND id IN (SELECT value FROM json_each(?))`)
+    .all(owner, JSON.stringify([...ids])) as NonNullable<RozTask['dependencies']>;
+  const byId = new Map(rows.map(row => [row.id, row]));
+  for (const task of tasks) {
+    if (task.dependsOn?.length) task.dependencies = task.dependsOn.flatMap(id => byId.get(id) ?? []);
+  }
+}
+
+type TaskDisplayRow = TaskRow & { startedOpenRun: 0 | 1 | null };
 
 function withDisplayStatus({ startedOpenRun, ...task }: TaskDisplayRow, now: number): RozTask {
   let displayStatus: NonNullable<RozTask['displayStatus']> = task.status;
@@ -107,7 +126,7 @@ function withDisplayStatus({ startedOpenRun, ...task }: TaskDisplayRow, now: num
     // An executor may finish its turn before sending the asynchronous result.
     else if (task.status === 'running') displayStatus = 'awaitingResult';
   }
-  return { ...task, displayStatus };
+  return { ...decodeTask(task), displayStatus };
 }
 
 function toNullableId(value: string | null | undefined): string | null {
@@ -124,16 +143,20 @@ export const rozTasksDb = {
   //----------------- TASKS ------------
 
   getTask(owner: number, id: string): RozTask | undefined {
-    return getConnection()
+    const row = getConnection()
       .prepare(`SELECT ${ROZ_TASK_PROJECTION_SQL} FROM roz_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
-      .get(id, owner) as RozTask | undefined;
+      .get(id, owner) as TaskRow | undefined;
+    return row && decodeTask(row);
   },
 
   getTaskForDisplay(owner: number, id: string): RozTask | undefined {
     const row = getConnection()
       .prepare(`SELECT ${TASK_DISPLAY_PROJECTION_SQL} FROM roz_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
       .get(id, owner) as TaskDisplayRow | undefined;
-    return row && withDisplayStatus(row, Date.now());
+    if (!row) return undefined;
+    const task = withDisplayStatus(row, Date.now());
+    attachDependencies(owner, [task]);
+    return task;
   },
 
   findTaskSessionRun(owner: number, session: string) {
@@ -172,10 +195,11 @@ export const rozTasksDb = {
     cwd: string;
     status?: RozStatus;
     createdByRunId?: string | null;
+    dependsOn?: string[];
   }) {
     getConnection()
       .prepare(
-        `INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id,depends_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.id,
@@ -192,6 +216,7 @@ export const rozTasksDb = {
         input.permissionMode,
         input.cwd,
         input.createdByRunId ?? null,
+        JSON.stringify(input.dependsOn ?? []),
       );
   },
 
@@ -206,7 +231,58 @@ export const rozTasksDb = {
       )
       .all(owner, query, status, status, since, until, limit, offset) as TaskDisplayRow[];
     const now = Date.now();
-    return rows.map(row => withDisplayStatus(row, now));
+    const tasks = rows.map(row => withDisplayStatus(row, now));
+    attachDependencies(owner, tasks);
+    return tasks;
+  },
+
+  // Only startup omits owner. Events never scan the task history or inspect unrelated owners.
+  pendingDependents(owner?: number, changedTaskId?: string) {
+    const rows = getConnection().prepare(`SELECT t.owner, t.id
+      FROM roz_tasks t INDEXED BY idx_roz_tasks_pending_deps
+      WHERE t.deletion = 0 AND t.status = 'queued' AND t.depends_on <> '[]'
+        ${owner === undefined ? '' : 'AND t.owner = @owner'}
+        ${changedTaskId ? 'AND EXISTS (SELECT 1 FROM json_each(t.depends_on) WHERE value = @changedTaskId)' : ''}
+        AND NOT EXISTS (SELECT 1 FROM roz_runs r WHERE r.task_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM roz_interactions i WHERE i.task_id = t.id AND i.status = 'pending')`)
+      .all({ owner, changedTaskId });
+    return rows as Array<{ owner: number; id: string }>;
+  },
+
+  dependencyStates(owner: number, ids: string[]) {
+    // LEFT JOIN preserves missing IDs and the request order without exposing other owners.
+    return getConnection().prepare(`SELECT dep.value AS id, t.title, t.status, t.deletion,
+        EXISTS (SELECT 1 FROM roz_runs r WHERE r.task_id = t.id AND r.state IN ('active','queued')) AS busy
+      FROM json_each(?) dep LEFT JOIN roz_tasks t ON t.id = dep.value AND t.owner = ?
+      ORDER BY dep.key`).all(JSON.stringify(ids), owner) as Array<{
+        id: string; title: string | null; status: RozStatus | null; deletion: number | null; busy: number;
+      }>;
+  },
+
+  dependencyGraph(owner: number) {
+    const rows = getConnection().prepare(`SELECT id, depends_on FROM roz_tasks
+      WHERE owner = ? AND deletion = 0 AND depends_on <> '[]'`).all(owner) as Array<{ id: string; depends_on: string }>;
+    return new Map(rows.map(row => [row.id, JSON.parse(row.depends_on) as string[]]));
+  },
+
+  updateDependencies(id: string, ids: string[], status: RozStatus, updated: number) {
+    getConnection().prepare(`UPDATE roz_tasks SET depends_on = ?, status = ?, revision = revision + 1, updated = ?
+      WHERE id = ?`).run(JSON.stringify(ids), status, updated, id);
+  },
+
+  isDependencyQuestion(id: string) {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_interactions WHERE id = ? AND status = 'pending'
+      AND kind = 'question' AND json_extract(payload_json, '$.source') = 'dependencies'`).get(id));
+  },
+
+  upstreamOutput(owner: number, id: string) {
+    const db = getConnection();
+    const task = db.prepare('SELECT id, title, summary FROM roz_tasks WHERE owner = ? AND id = ? AND deletion = 0')
+      .get(owner, id) as Pick<RozTask, 'id' | 'title' | 'summary'> | undefined;
+    if (!task) return undefined;
+    const artifacts = db.prepare('SELECT title, version FROM roz_artifacts WHERE task_id = ? ORDER BY version DESC LIMIT 10')
+      .all(id) as Array<{ title: string; version: number }>;
+    return { ...task, artifacts };
   },
 
   //----------------- TRIGGERS ------------
@@ -652,6 +728,15 @@ export const rozTasksDb = {
 
   //----------------- TIMELINE ENTRIES & EVENTS ------------
 
+  // Creation writes the requirement as the first user message. Only later messages supplement it.
+  firstRunAdditions(owner: number, taskId: string) {
+    return getConnection().prepare(`SELECT COALESCE(group_concat(body, char(10) || char(10)), '') FROM (
+      SELECT body FROM roz_timeline_entries
+      WHERE owner = ? AND stream_task_id = ? AND entry_kind = 'message' AND role = 'user'
+      ORDER BY id LIMIT -1 OFFSET 1
+    )`).pluck().get(owner, taskId) as string;
+  },
+
   listMessages(owner: number, taskId: string, before: number, limit: number): RozMessage[] {
     const streamTaskId = toNullableId(taskId);
     return (
@@ -732,7 +817,7 @@ export const rozTasksDb = {
   },
 
   insertTaskEventMessage(
-    run: RozRun,
+    run: Pick<RozRun, 'id' | 'owner' | 'task' | 'provider' | 'model'>,
     kind: string,
     body: string,
     nowMs: number,
@@ -970,10 +1055,10 @@ export const rozTasksDb = {
     return inserted.version;
   },
 
-  listTaskOutputFiles(taskId: string): NonNullable<RozDetail['files']> {
+  listTaskOutputFiles(taskId: string, limit = -1): NonNullable<RozDetail['files']> {
     return getConnection()
-      .prepare('SELECT path, change FROM roz_output_files WHERE task_id = ? ORDER BY id DESC')
-      .all(taskId) as NonNullable<RozDetail['files']>;
+      .prepare('SELECT path, change FROM roz_output_files WHERE task_id = ? ORDER BY id DESC LIMIT ?')
+      .all(taskId, limit) as NonNullable<RozDetail['files']>;
   },
 
   upsertOutputFile(

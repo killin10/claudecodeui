@@ -130,6 +130,9 @@ export type RozStatus =
 /** Labels returned by task list/detail reads; never used to control scheduling. */
 export type RozTaskDisplayStatus = RozStatus | 'scheduled' | 'awaitingResult';
 export type RozTask = RozExecution & {
+  /** Ordered prerequisite IDs; list/detail also include accessible labels outside the current page. */
+  dependsOn?: string[];
+  dependencies?: Array<{ id: string; title: string; status: RozStatus }>;
   displayStatus?: RozTaskDisplayStatus;
   trackingCron?: string;
   trackingZone?: string;

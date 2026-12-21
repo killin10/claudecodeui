@@ -18,6 +18,7 @@ const ROZ_TASKS_TABLE_COLUMNS_SQL = `
   status TEXT NOT NULL DEFAULT 'queued',
   summary TEXT NOT NULL DEFAULT '',
   digest TEXT NOT NULL DEFAULT '',
+  depends_on TEXT NOT NULL DEFAULT '[]',
   updated INTEGER NOT NULL,
   deletion INTEGER NOT NULL DEFAULT 0,
   cwd TEXT NOT NULL DEFAULT '',
@@ -751,6 +752,11 @@ export function initializeRoz(db: Database) {
         db.exec("ALTER TABLE roz_tasks ADD COLUMN digest TEXT NOT NULL DEFAULT ''");
       }
 
+      if (!getColumnNames(db, 'roz_tasks').includes('depends_on')) {
+        db.exec("ALTER TABLE roz_tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT '[]'");
+        rozRunsDb.markLegacyMainTools(null, db);
+      }
+
       // Remove legacy per-row snapshot triggers from earlier installs.
       for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
         for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
@@ -765,6 +771,8 @@ export function initializeRoz(db: Database) {
       db.exec('DROP INDEX IF EXISTS agent_conversation');
       db.exec('DROP INDEX IF EXISTS agent_task_events');
       db.exec('DROP INDEX IF EXISTS agent_due_checks');
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_roz_tasks_pending_deps ON roz_tasks(owner, status)
+        WHERE deletion = 0 AND status = 'queued' AND depends_on <> '[]'`);
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_task_list ON roz_tasks(owner, updated DESC)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_triggers_due ON roz_triggers(next_fire_at) WHERE enabled = 1 AND next_fire_at > 0');
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_triggers_task ON roz_triggers(task_id) WHERE task_id IS NOT NULL');

@@ -73,7 +73,9 @@ test('upgrades the eed4f0ac store without breaking references, search or command
       .map(sql => sql.replace(/\s+/g, ''));
     const expectedDDL = definitions("type IN ('index','trigger') AND (name GLOB 'idx_agent_*' OR name GLOB 'agent_*')")
       .map(sql => sql.replaceAll('agent_task_list', 'idx_roz_task_list').replaceAll('agent_work', 'idx_roz_work')
-        .replaceAll('agent_', 'roz_')).sort();
+        .replaceAll('agent_', 'roz_'))
+      .concat("CREATEINDEXidx_roz_tasks_pending_depsONroz_tasks(owner,status)WHEREdeletion=0ANDstatus='queued'ANDdepends_on<>'[]'")
+      .sort();
     for (let attempt = 0; attempt < 2; attempt++) {
       await initializeDatabase();
       assert.deepEqual(objects('agent_*'), []);
@@ -82,6 +84,7 @@ test('upgrades the eed4f0ac store without breaking references, search or command
       assert.deepEqual(objects('roz_*'), ['roz_artifacts','roz_interactions','roz_output_files','roz_profiles','roz_runs','roz_session_directory','roz_sessions','roz_stop_tracking','roz_tasks','roz_timeline_entries','roz_triggers']);
       assert.deepEqual(db.pragma('foreign_key_check'), []);
       assert.equal(db.prepare('SELECT roz_session_id FROM roz_runs JOIN roz_artifacts ON run_id=roz_runs.id').pluck().get(), 'main');
+      assert.deepEqual(rozDb.getTask(1, 'task')?.dependsOn, []);
       assert.equal(rozDb.getCommand(1, 'cmd')?.fingerprint, 'fp');
       assert.equal(rozDb.getCommand(1, 'duplicate')?.fingerprint, 'canonical');
       assert.equal(sessionControlDb.receipt(1, 'create', 'roz.duplicate')?.fingerprint, 'canonical');
@@ -110,6 +113,19 @@ test('upgrades the eed4f0ac store without breaking references, search or command
       assert.equal(db.prepare("SELECT count(*) FROM idempotency_receipts WHERE scope='agent.command' OR token='assistant.main'").pluck().get(), 0);
       assert.ok(sessionDigestsDb.search(1, { query: 'Historical task' }).some(row => row.ref_id === 'task'));
     }
+  });
+});
+
+test('only the upgrade retires existing Codex main threads with a frozen tool schema', async () => {
+  await withLegacyStore(async () => {
+    const db = getConnection();
+    db.exec("UPDATE agent_sessions SET provider = 'codex' WHERE id = 'main'");
+    db.exec("UPDATE sessions SET provider_session_id = 'thread' WHERE session_id = 'runtime'");
+    await initializeDatabase();
+    assert.equal(rozDb.findLatestRozSession(1, '')?.legacyTools, 1);
+    db.exec("UPDATE roz_sessions SET legacy_tools = 0 WHERE id = 'main'");
+    await initializeDatabase();
+    assert.equal(rozDb.findLatestRozSession(1, '')?.legacyTools, 0);
   });
 });
 

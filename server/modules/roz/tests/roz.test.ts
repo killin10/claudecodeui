@@ -1813,6 +1813,15 @@ test('separate task default execution persists, survives partial main updates, v
   const defaultTask = rozService.task(owner, defaultTaskRes.id);
   assert.equal(defaultTask.provider, 'pi');
   assert.equal(defaultTask.model, 'anthropic/claude-sonnet-4');
+
+  const child = await callCreateTask({ title: 'Follow-up', dependsOn: [defaultTask.id] });
+  const fetched = await memoryTool('get_task', { taskId: child.id });
+  assert.deepEqual(fetched.dependsOn, [defaultTask.id]);
+  assert.deepEqual((await memoryTool('list_tasks', { query: 'Follow-up' }))[0].dependsOn, [defaultTask.id]);
+  const edit = { taskId: child.id, revision: fetched.revision, action: 'dependencies' };
+  await memoryTool('manage_task', edit, true);
+  assert.deepEqual((await memoryTool('manage_task', { ...edit, dependsOn: [] })).dependsOn, []);
+  assert.equal(rozService.detail(owner, child.id).runs.length, 1);
   assert.equal(defaultTask.effort, 'high');
   assert.equal(defaultTask.permissionMode, 'bypassPermissions');
 

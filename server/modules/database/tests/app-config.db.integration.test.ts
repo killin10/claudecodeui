@@ -871,6 +871,16 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
     assert.ok(!taskCols.includes('permissionMode'));
     assert.ok(taskCols.includes('permission_mode'));
 
+    // Replay the in-place upgrade on a populated database without dependency metadata.
+    db.exec('DROP INDEX idx_roz_tasks_pending_deps; ALTER TABLE roz_tasks DROP COLUMN depends_on');
+    const objects = () => db.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table','trigger') ORDER BY name").all();
+    const original = objects();
+    await initializeDatabase();
+    await initializeDatabase();
+    assert.deepEqual(objects(), original);
+    assert.deepEqual(db.prepare('SELECT DISTINCT depends_on FROM roz_tasks').all(), [{ depends_on: '[]' }]);
+    assert.ok(db.prepare("SELECT 1 FROM pragma_index_list('roz_tasks') WHERE name='idx_roz_tasks_pending_deps' AND partial=1").get());
+
     // Also verify in-place column rename path when embedded columns are already gone.
     db.exec('ALTER TABLE roz_tasks RENAME COLUMN permission_mode TO permissionMode');
     await initializeDatabase();

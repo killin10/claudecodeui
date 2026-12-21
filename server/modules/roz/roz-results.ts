@@ -15,6 +15,7 @@ import {
   bounded,
   isTaskRunInput,
   parseRozRunInput,
+  reconcileDependentTasks,
   runCommittedTransaction,
 } from './roz.service.js';
 
@@ -142,6 +143,7 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
       rozDb.upsertOutputFile(origin.task, origin.id, reportId, eventId, file.path, file.change);
     }
   }
+  if (next === 'completed') reconcileDependentTasks(origin.owner, origin.task);
   return { eventId, status: next };
 }
 
@@ -169,7 +171,11 @@ export function settle(
         rozDb.failTaskDeletion(run.task, output, Date.now());
       return;
     }
-    if (rozDb.getRunReportedFlag(run.id) && current.status !== 'stopping') return;
+    if (rozDb.getRunReportedFlag(run.id) && current.status !== 'stopping') {
+      // A delivery can precede the executor's actual exit. Only now is its run no longer active.
+      reconcileDependentTasks(run.owner, run.task);
+      return;
+    }
     let status: RozStatus = state === 'interrupted' ? 'interrupted' : 'failed';
     const summary = output;
     if (current.status === 'stopping') {
@@ -186,5 +192,6 @@ export function settle(
     if (['failed', 'interrupted'].includes(outcome)) recordTaskEvent(run, 'issue', summary);
     else afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
     rozDb.insertMessage(run.owner, run.task, ok ? 'assistant' : 'system', summary);
+    reconcileDependentTasks(run.owner, run.task);
   });
 }

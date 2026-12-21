@@ -8,6 +8,7 @@ import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { TaskDetailView } from '@/modules/roz/TaskDetailView';
 import { ROZ_TASK_STATES } from '@/shared/constants';
 import { formatDateTime24 } from '@/shared/utils';
+import { TaskDependencies } from '@/modules/roz/TaskDependencies';
 import { TaskStatus } from '@/modules/roz/TaskStatus';
 import {
   ROZ_CONVERSATION_PATH,
@@ -56,6 +57,7 @@ function TaskLink({ task }: { task: RozTask }) {
         </div>
         <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-muted-foreground" />
       </Link>
+      <TaskDependencies task={task} className="mx-4 mb-3 sm:mx-5" />
       {task.latestSessionId && <Link className="mx-4 mb-3 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium hover:bg-muted" to={rozSessionLink(task.latestSessionId)}>
         {live && <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />}
         {t(live ? 'liveSession' : 'viewSession')}

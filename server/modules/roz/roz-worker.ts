@@ -26,6 +26,7 @@ import {
   parseRozRunInput,
   pruneOldCommands,
   queueDueChecks,
+  reconcileDependentTasks,
   runCommittedTransaction,
   serializeRozRunInput,
 } from './roz.service.js';
@@ -274,6 +275,7 @@ function tick() {
 export const rozWorker = {
   start() {
     if (running) return;
+    runCommittedTransaction(() => reconcileDependentTasks());
     running = true;
     rozDigestWorker.start();
     lastPruneAt = Date.now();

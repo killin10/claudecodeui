@@ -15,6 +15,7 @@ import { api, readApiJson } from '@/shared/api';
 import { copyTextToClipboard, createClientToken, formatDateTime24 } from '@/shared/utils';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
+import { TaskDependencies } from '@/modules/roz/TaskDependencies';
 import { TaskStatus } from '@/modules/roz/TaskStatus';
 import { ExecutionSelect } from '@/modules/roz/ExecutionSelect';
 import {
@@ -207,6 +208,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
             <code>{task.trackingCron}</code>
           </div>
         )}
+        <TaskDependencies task={task} />
       </header>
       {(current || detail.conversationEvent) && (
         <section className="space-y-2 rounded-xl border bg-card px-4 py-3.5 sm:px-5">
