@@ -128,9 +128,16 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
   const policy = task.reviewPolicy;
   if (!policy?.enabled || rozDb.getRunReportedFlag(run.id) ||
       (action === 'request_review') === (run.role === 'reviewer')) throw new RozError('invalidResult');
-  // A new requirement, executor change or queued follow-up invalidates the reviewed snapshot.
-  if (action === 'approve_review' && (task.revision !== run.revision || task.questionId ||
-      rozDb.hasRunInState({ task: run.task, state: 'queued' }))) throw new RozError('reviewFailed', 409);
+  // Check before the round limit: an obsolete executor must not open a human
+  // escalation ahead of the user's follow-up. Keep the receipt replayable.
+  const conflict = rozService.reviewConflict(run, task);
+  if (conflict) {
+    if (action === 'approve_review') throw new RozError(conflict, 409);
+    if (action === 'request_review') rozDb.cancelPendingReviews(run.task);
+    rozDb.markRunReported(run.id);
+    rozService.continueReview(run.owner, run.task);
+    return { status: 'superseded', reason: conflict, message: rozStrings()[conflict] };
+  }
   const strings = rozStrings(run.owner);
   const report = { summary: args.summary, artifacts: args.artifacts ?? [], outcome: 'waiting' };
   if (action === 'escalate_to_user' || (action === 'request_review' && policy.round >= policy.maxRounds)) {
@@ -166,8 +173,10 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
   const { status, summary, question, artifacts, files } = validated;
 
   rozDb.markRunReported(origin.id);
+  const current = rozService.task(origin.owner, origin.task);
+  if (current.reviewPolicy) rozDb.cancelPendingReviews(origin.task);
   const queued = rozDb.hasRunInState({ task: origin.task, state: 'queued' });
-  const paused = rozService.task(origin.owner, origin.task).status === 'paused';
+  const paused = current.status === 'paused';
   const next = paused && (queued || question) ? 'paused' : reviewQuestion && question ? 'waiting' : queued ? 'queued' : status;
   rozDb.updateTaskReport(origin.task, next, summary, Date.now(), validated.digest);
 
@@ -252,14 +261,17 @@ export function settle(
       // Even an acknowledged approval cannot survive an interrupted reviewer.
       // Preserve an existing escalation and never dispatch its queued release.
       rozDb.cancelReviewHandoff(run);
-      if (!current.questionId) {
-        const diagnostic = !reported && reviewReplies
-          ? rozOutputParts(reviewReplies).reverse().find(text => text.trim()) ?? output
-          : output;
-        const question = reviewFailureQuestion(run.owner, diagnostic, Boolean(reported));
-        reportResult(run, 'failed-review:' + run.id, { outcome: 'waiting', summary: question, question, artifacts: [] }, true);
+      // A superseded verdict is not a reviewer crash. Never turn a user's
+      // queued reply into a blocked task or replace an outstanding question.
+      if (rozService.reviewConflict(run, current)) {
+        rozService.continueReview(run.owner, run.task);
+        return;
       }
-      if (current.status === 'paused' || current.questionId) rozDb.updateTaskStatus(run.task, 'waiting', Date.now());
+      const diagnostic = !reported && reviewReplies
+        ? rozOutputParts(reviewReplies).reverse().find(text => text.trim()) ?? output
+        : output;
+      const question = reviewFailureQuestion(run.owner, diagnostic, Boolean(reported));
+      reportResult(run, 'failed-review:' + run.id, { outcome: 'waiting', summary: question, question, artifacts: [] }, true);
       return;
     }
     if (reported && current.status !== 'stopping') {

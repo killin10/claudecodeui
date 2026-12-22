@@ -392,6 +392,32 @@ export const rozRunsDb = {
       .run(new Date().toISOString(), run.owner, run.task, run.id);
   },
 
+  /**
+   * Roz edits retire only queued review work. The worker can also withdraw its
+   * own claim before submission. Refund exactly the reviewer rows changed in
+   * this transaction, never an executor or a review already sent to the model.
+   */
+  cancelPendingReviews(taskId: string, candidate?: { id: string; state: 'queued' | 'active' }) {
+    const db = getConnection();
+    const retired = db.prepare(`UPDATE roz_runs SET state='cancelled', capability=NULL, finished_at=@now
+      WHERE task_id=@taskId AND state=@state AND submission_id IS NULL AND (@id IS NULL OR id=@id)
+        AND (roz_session_id IN (SELECT id FROM roz_sessions WHERE task_id=@taskId AND role='reviewer')
+          OR json_extract(input,'$.review.action')='approve_review' OR json_extract(input,'$.refreshReview')=1)
+      RETURNING (SELECT role FROM roz_sessions WHERE id=roz_runs.roz_session_id) AS role`)
+      .all({ taskId, state: candidate?.state ?? 'queued', id: candidate?.id ?? null, now: new Date().toISOString() }) as
+        Array<Pick<RozRun, 'role'>>;
+    const refund = retired.filter(row => row.role === 'reviewer').length;
+    if (refund) db.prepare(`UPDATE roz_tasks SET review_policy = json_set(review_policy, '$.round',
+      max(0, json_extract(review_policy, '$.round') - ?)) WHERE id=? AND review_policy <> ''`).run(refund, taskId);
+    return retired.length;
+  },
+
+  /** The worker checks the FIFO tail without counting the queued candidate itself. */
+  hasQueuedSuccessor(run: RozRun) {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_runs WHERE task_id=? AND state='queued'
+      AND seq > (SELECT seq FROM roz_runs WHERE id=?) LIMIT 1`).get(run.task, run.id));
+  },
+
   cancelQueuedTaskRuns(taskId: string) {
     getConnection()
       .prepare("UPDATE roz_runs SET state = 'cancelled', finished_at = ? WHERE task_id = ? AND state = 'queued'")

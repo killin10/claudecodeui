@@ -161,11 +161,13 @@ function availableTools(run: RozRun) {
   return rozService.task(run.owner, run.task).reviewPolicy?.enabled ? reviewTaskTools : taskTools;
 }
 
-function requireRunningTask(run: RozRun) {
+function requireRunningTask(run: RozRun, review = false) {
   const task = rozService.task(run.owner, run.task);
   const finishingPausedTurn = task.status === 'paused' && run.state === 'active' && Boolean(run.submission) &&
     sessionControlService.submission(run.owner, run.session, run.submission).state === 'running';
-  if (task.deletion || (task.status !== 'running' && !finishingPausedTurn)) {
+  // Only let an active review tool see the pending-question guard, never a delivery or memory read.
+  const pendingReview = review && task.status === 'waiting' && task.questionId && run.state === 'active';
+  if (task.deletion || (task.status !== 'running' && !finishingPausedTurn && !pendingReview)) {
     throw new Error('This task is no longer running. Read its current state.');
   }
 }
@@ -178,13 +180,14 @@ function report(run: RozRun, name: string, args: Record<string, unknown>) {
   const scope = args.eventKey && !input.task?.reviewPolicy ? null : run.id;
   const id = createHash('sha256').update(JSON.stringify([run.rozSessionId, scope, name, key])).digest('hex');
   return command(run.owner, 'report:' + id, args, () => {
-    requireRunningTask(run);
+    const review = name === 'request_review' || run.role === 'reviewer';
+    requireRunningTask(run, review);
     if (input.task?.reviewPolicy?.enabled) {
       if (rozDb.getRunReportedFlag(run.id)) throw new Error('This turn has already handed off.');
       if (name === 'deliver_result' && input.review?.action !== 'approve_review' && !input.humanReviewReply)
         throw new Error('Request review before delivery.');
     }
-    if (name === 'request_review' || run.role === 'reviewer') return reviewResult(run, id, name, args);
+    if (review) return reviewResult(run, id, name, args);
     if (name === 'notify_user') return { eventId: recordTaskEvent(run, 'progress', message) };
     const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
     return reportResult(run, id, { ...args, artifacts: args.artifacts ?? [],

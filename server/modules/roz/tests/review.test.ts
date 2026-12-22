@@ -13,7 +13,7 @@ const root = await mkdtemp(path.join(tmpdir(), 'roz-review-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
 await writeFile(process.env.DATABASE_PATH, '');
 const { rozService } = await import('../roz.service.js');
-const { settle } = await import('../roz-results.js');
+const { reviewResult, settle } = await import('../roz-results.js');
 const { rozWorker } = await import('../roz-worker.js');
 const { handleRozMcpJsonRpc: rpc } = await import('../roz-mcp.js');
 const { createSubmissionResult, sessionControlService } = await import('@/modules/session-control/index.js');
@@ -69,6 +69,7 @@ async function call(run: ReturnType<typeof start>, name: string, extra = {}, den
     name, arguments: { eventKey: run.id, summary: name, ...extra },
   } });
   assert.equal(Boolean(reply.payload?.result?.isError), denied, JSON.stringify(reply.payload));
+  return (reply.payload!.result!.content as Array<{ text: string }>)[0].text;
 }
 test('review Git evidence includes staged, unstaged and untracked changes without altering them', async () => {
   const { readReviewGit } = await import('../review-git.js');
@@ -163,17 +164,214 @@ test('ending without delivery cannot unlock dependents of a reviewed task', () =
   assert.equal(runs(child).length, 0);
 });
 
-test('a changed requirement during review cannot queue an obsolete approval', async () => {
-  const id = create();
+// Recreate queue rows persisted by the old scheduler without going through the new guard.
+function legacyReview(id: string) {
+  rozDb.advanceReview(1, id);
+  return rozService.queueReviewTurn(1, id, 'Review', {
+    action: 'request_review', sourceRun: 'legacy', summary: 'Old handoff', artifacts: [],
+  }).run;
+}
+
+async function queuedReview(id: string) {
+  const run = start(id);
+  await call(run, 'request_review');
+  finish(run);
+  return runs(id)[0].id;
+}
+
+function followUp(id: string) {
+  return rozService.reply(1, id, { revision: task(id).revision, body: 'Change requirements' }).run;
+}
+
+function pendingQuestion(id: string) {
+  rozDb.createInteraction({ id, owner: 1, taskId: id, kind: 'question', prompt: 'Still needed?',
+    timelineEntryId: rozDb.insertMessage(1, id, 'assistant', 'Still needed?') });
+}
+
+test('a superseded executor yields idempotently; only the latest request spends the single round', async () => {
+  const id = create({ enabled: true, maxRounds: 1 });
   const first = start(id);
-  await call(first, 'request_review');
+  const next = followUp(id);
+  const receipt = await call(first, 'request_review');
+  assert.equal(JSON.parse(receipt).status, 'superseded');
+  assert.equal(await call(first, 'request_review'), receipt);
+  assert.equal(rozDb.getRunReportedFlag(first.id), 1);
+  assert.equal(task(id).reviewPolicy?.round, 0);
+  assert.deepEqual(runs(id).map(row => row.id), [next, first.id]);
   finish(first);
+  await queuedReview(id);
   const reviewer = start(id);
-  rozService.reply(1, id, { revision: task(id).revision, body: 'Change requirements' });
-  await call(reviewer,'approve_review',{},true);
+  assert.equal(reviewer.role, 'reviewer');
+  assert.equal(task(id).reviewPolicy?.round, 1);
+  await call(reviewer, 'approve_review');
   finish(reviewer);
-  assert.equal(task(id).status,'waiting');
+  const release = start(id);
+  await call(release, 'deliver_result');
+  finish(release);
+  assert.equal(task(id).status, 'completed');
+});
+
+test('pending questions and same-revision follow-ups take priority over review, even at the limit', async () => {
+  for (const question of [true, false]) {
+    const id = create({ enabled: true, maxRounds: 1 });
+    const first = start(id);
+    if (question) {
+      pendingQuestion(id);
+      rozDb.updateTaskStatus(id, 'waiting', Date.now());
+    }
+    else legacyReview(id);
+    const receipt = JSON.parse(await call(first, 'request_review'));
+    assert.equal(receipt.status, 'superseded');
+    assert.equal(task(id).reviewPolicy?.round, 0);
+    assert.ok(!runs(id).some(row => row.role === 'reviewer' && row.state === 'queued'));
+    assert.equal(task(id).questionId, question ? id : '');
+    finish(first);
+    if (!question) assert.equal(start(id).role, 'executor');
+  }
+});
+
+test('reply refunds queued reviews exactly once, including old rows left behind a human escalation', async () => {
+  for (const escalated of [false, true]) {
+    const id = create();
+    let obsolete = await queuedReview(id);
+    if (escalated) {
+      const reviewer = start(id);
+      await call(reviewer, 'escalate_to_user', { question: 'Choose?' });
+      finish(reviewer);
+      obsolete = legacyReview(id);
+      rozDb.bumpTaskRevision(id, Date.now());
+    }
+    const next = rozService.reply(1, id, { revision: task(id).revision, questionId: task(id).questionId, body: 'Revise' });
+    assert.equal(runs(id).find(row => row.id === obsolete)?.state, 'cancelled');
+    assert.equal(task(id).reviewPolicy?.round, Number(escalated));
+    const executor = start(id);
+    assert.equal(executor.id, next.run);
+    assert.equal(JSON.parse(executor.input).task.reviewPolicy.round, Number(escalated));
+    await call(executor, 'request_review');
+    finish(executor);
+    assert.equal(start(id).role, 'reviewer');
+  }
+});
+
+test('invalidating edits retire the reservation, without running paused or stopped tasks', async () => {
+  for (const action of ['directory', 'execution', 'reschedule', 'pause', 'stop', 'end', 'delete']) {
+    const id = create();
+    const obsolete = await queuedReview(id);
+    rozService.change(1, id, { action, ...selection, cwd: root, revision: task(id).revision, deadline: '' });
+    assert.equal(runs(id).find(row => row.id === obsolete)?.state, 'cancelled', action);
+    assert.equal(task(id).reviewPolicy?.round, 0);
+    if (['pause', 'stop', 'end', 'delete'].includes(action)) {
+      assert.ok(!rozDb.listEligibleRuns().some(run => run.task === id));
+    }
+    if (action === 'pause') rozService.change(1, id, { action: 'resume', revision: task(id).revision });
+    if (!['stop', 'end', 'delete'].includes(action)) {
+      const next = start(id);
+      assert.equal(next.role, 'executor');
+      assert.equal(next.revision, task(id).revision);
+    }
+  }
+});
+
+test('revision-only handoff is retried by a fresh executor and invalid edits roll back the refund', async () => {
+  const id = create();
+  const old = start(id);
+  rozService.change(1, id, { action: 'directory', cwd: root, revision: task(id).revision });
+  assert.equal(JSON.parse(await call(old, 'request_review')).reason, 'reviewRevisionChanged');
+  finish(old);
+  assert.equal(task(id).reviewPolicy?.round, 0);
+  const review = await queuedReview(id);
+  assert.throws(() => rozService.change(1, id, { action: 'resume', revision: task(id).revision }));
+  assert.equal(task(id).reviewPolicy?.round, 1);
+  assert.equal(start(id).id, review);
+});
+
+test('a deadline invalidates queued review without treating an unanswered question as approval', async () => {
+  const id = create();
+  const deadline = new Date(Date.now() + 60_000);
+  rozService.change(1, id, { action: 'reschedule', deadline: deadline.toISOString(), revision: task(id).revision });
+  followUp(id);
+  const old = start(id);
+  await call(old, 'request_review');
+  finish(old);
+  const review = await queuedReview(id);
+  const { queueDueChecks } = await import('../roz.service.js');
+  queueDueChecks(new Date(deadline.getTime() + 1000));
+  assert.equal(runs(id).find(row => row.id === review)?.state, 'cancelled');
+  assert.equal(task(id).reviewPolicy?.round, 0);
   assert.ok(task(id).questionId);
+  assert.ok(!rozDb.listEligibleRuns().some(run => run.task === id));
+});
+
+test('worker skips stale FIFO heads before claim and refunds only unstarted reviewers', async t => {
+  const stale: string[] = [];
+  const ids = ['revision', 'question', 'queued'].map(() => create());
+  for (const id of ids) stale.push(await queuedReview(id));
+  rozDb.bumpTaskRevision(ids[0], Date.now());
+  pendingQuestion(ids[1]);
+  const newer = legacyReview(ids[2]);
+  const claim = t.mock.method(rozDb, 'claimQueuedRun', () => false);
+  rozWorker.start();
+  try {
+    await t.waitFor(() => assert.ok(ids.every((id, i) => runs(id).find(row => row.id === stale[i])?.state === 'cancelled')));
+    assert.equal(claim.mock.calls.some(c => stale.includes(String(c.arguments[0]))), false);
+    assert.deepEqual(ids.map(id => task(id).reviewPolicy?.round), [0, 0, 1]);
+    assert.equal(runs(ids[2])[0].id, newer);
+    assert.equal(runs(ids[2])[0].state, 'queued');
+    assert.equal(task(ids[1]).questionId, ids[1]);
+  } finally {
+    await rozWorker.close();
+  }
+});
+
+test('stale approvals distinguish revision, question and queued work without blocking the successor', async () => {
+  for (const reason of ['reviewRevisionChanged', 'reviewQuestionPending', 'reviewRunQueued'] as const) {
+    const id = create();
+    await queuedReview(id);
+    const reviewer = start(id);
+    if (reason === 'reviewRevisionChanged') followUp(id);
+    else if (reason === 'reviewQuestionPending') {
+      pendingQuestion(id);
+      rozDb.updateTaskStatus(id, 'waiting', Date.now());
+    }
+    else legacyReview(id);
+    assert.throws(() => reviewResult(reviewer, 'denied', 'approve_review', {}), {
+      statusCode: 409, message: rozStrings()[reason],
+    });
+    assert.equal(await call(reviewer, 'approve_review', {}, true), rozStrings()[reason]);
+    assert.equal(rozDb.getRunReportedFlag(reviewer.id), 0);
+    finish(reviewer);
+    assert.equal(task(id).questionId, reason === 'reviewQuestionPending' ? id : '');
+    if (reason === 'reviewQuestionPending') continue;
+    const next = start(id);
+    assert.notEqual(JSON.parse(next.input).review?.action, 'approve_review');
+    if (reason === 'reviewRevisionChanged') {
+      assert.equal(next.role, 'executor');
+      await call(next, 'request_review');
+      finish(next);
+      const fresh = start(id);
+      await call(fresh, 'approve_review');
+      finish(fresh);
+      assert.equal(task(id).reviewPolicy?.round, 2);
+    }
+  }
+});
+
+test('stale escalation, change request or reviewer failure cannot strand the user reply', async () => {
+  for (const action of ['escalate_to_user', 'request_changes', 'failed', 'approved-then-interrupted']) {
+    const id = create();
+    await queuedReview(id);
+    const reviewer = start(id);
+    if (action === 'approved-then-interrupted') await call(reviewer, 'approve_review');
+    const next = followUp(id);
+    if (action === 'failed' || action === 'approved-then-interrupted') finish(reviewer, 'interrupted');
+    else {
+      assert.equal(JSON.parse(await call(reviewer, action, { comments: ['Fix'], question: 'Wait?' })).status, 'superseded');
+      finish(reviewer);
+    }
+    assert.equal(task(id).questionId, '');
+    assert.equal(start(id).id, next);
+    assert.equal(task(id).reviewPolicy?.round, 1);
+  }
 });
 
 test('replacing one generation preserves the other and deletion retires both roles', async () => {
@@ -275,6 +473,42 @@ test('review escalation clips a single sanitized line before it reaches the task
   assert.match(question, /ACP error:.*失败/);
   assert.doesNotMatch(question, /secret|private|host/);
   assert.ok(question.length <= 240);
+});
+
+test('a reply during session allocation stops the reviewer or approved executor before submission', async t => {
+  let id: string;
+  t.mock.method(sessionControlService, 'create', async (owner: number, options: { projectPath: string }, attach: (session: string) => void) => {
+    const sessionId = 'before-submit-' + id;
+    sessionsDb.createAppSession(sessionId, 'pi', options.projectPath);
+    sessionsDb.assignOwner(sessionId, owner);
+    attach(sessionId);
+    // Keep the follow-up queued even when the worker wakes before the assertion.
+    rozService.saveSettings(1, { paused: true });
+    followUp(id);
+    return { sessionId };
+  });
+  for (const approved of [false, true]) {
+    id = create();
+    await queuedReview(id);
+    if (approved) {
+      const reviewer = start(id);
+      await call(reviewer, 'approve_review');
+      finish(reviewer);
+      rozService.replaceRozSession(rozDb.listEligibleRuns().find(run => run.task === id)!);
+    }
+    const candidate = runs(id)[0].id;
+    rozWorker.start();
+    try {
+      await t.waitFor(() => assert.equal(runs(id).find(row => row.id === candidate)?.state, 'cancelled'));
+      assert.equal(runs(id).find(row => row.id === candidate)?.submission, '');
+      assert.equal(task(id).reviewPolicy?.round, Number(approved));
+      assert.equal(task(id).questionId, '');
+    } finally {
+      await rozWorker.close();
+    }
+    rozService.change(1, id, { action: 'stop', revision: task(id).revision });
+    rozService.saveSettings(1, { paused: false });
+  }
 });
 
 test('worker submits non-plan review and surfaces only the last nonempty reply if no verdict arrives', async t => {

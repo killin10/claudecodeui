@@ -52,6 +52,8 @@ export type RozTaskRunInput = RozRunInputBase & {
   };
   reviewGit?: Record<string, string>;
   humanReviewReply?: boolean;
+  /** Marks only automatic rechecks, so a newer reply may safely replace them. */
+  refreshReview?: boolean;
   upstreamTasks?: ReadonlyArray<{
     readonly id: string;
     readonly title: string;
@@ -442,14 +444,14 @@ function schedule(
     scheduledFor?: string;
     triggerId?: string;
     priority?: number;
-  } & Pick<RozTaskRunInput, 'upstreamTasks' | 'review' | 'humanReviewReply'> = {},
+  } & Pick<RozTaskRunInput, 'upstreamTasks' | 'review' | 'humanReviewReply' | 'refreshReview'> = {},
 ) {
   const { approvalQuestion = '', scheduledFor, triggerId, priority = PRIORITY_USER,
-    upstreamTasks, review, humanReviewReply } = options;
+    upstreamTasks, review, humanReviewReply, refreshReview } = options;
   const run = randomUUID();
   const current = id ? task(owner, id) : undefined;
   // Claim refreshes context. Never let a downstream workspace read roll back an upstream settlement.
-  const context = current?.dependsOn?.length ? { instructions: '', profile: '', memory: '', memoryTopics: undefined }
+  const context = refreshReview || current?.dependsOn?.length ? { instructions: '', profile: '', memory: '', memoryTopics: undefined }
     : id ? rozContext.task(owner) : rozContext.settings(owner);
   const history = rozDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200).slice(-16);
   const baseInput: RozRunInputBase = {
@@ -463,7 +465,7 @@ function schedule(
     history,
   };
   const payload: RozRunInput = current
-    ? { ...baseInput, task: current, upstreamTasks, review, humanReviewReply }
+    ? { ...baseInput, task: current, upstreamTasks, review, humanReviewReply, refreshReview }
     : { ...baseInput, rozName: displayName(owner) };
   const input = serializeRozRunInput(payload);
   rozDb.insertRun({
@@ -482,6 +484,19 @@ function schedule(
     priority,
   });
   return { run };
+}
+
+// A revision-only edit may invalidate the sole remaining handoff. Recheck with an
+// executor, never synthesize approval or displace an existing user turn/question.
+function continueReview(owner: number, id: string) {
+  const current = task(owner, id);
+  if (!current.reviewPolicy?.enabled || current.deletion || current.questionId ||
+      !['running', 'queued', 'paused'].includes(current.status) ||
+      rozDb.hasRunInState({ task: id, state: 'queued' })) return;
+  schedule(owner, id, current, current.revision,
+    'The task changed. Check the latest instructions and request a fresh review before deployment.',
+    { refreshReview: true });
+  afterCommit(() => wakeRozWorker());
 }
 
 function setScheduleTrigger(
@@ -598,6 +613,7 @@ export function queueDueChecks(now = new Date()) {
           || hasPendingOrActive;
         if (blockedFromModelRun) {
           const prompt = `Deadline reached for "${current.title}". Reply with updated instructions, reschedule, or stop this task.`;
+          if (current.reviewPolicy) rozDb.cancelPendingReviews(item.taskId);
           askBeforeRun(item.owner, current, prompt, nowMs, item.triggerId);
           return;
         }
@@ -744,6 +760,14 @@ export const rozService = {
   detail,
   taskSession,
   task,
+  /** Results and worker claims must agree on when to discard the reviewed snapshot. */
+  reviewConflict(run: RozRun, current: RozTask) {
+    if (current.questionId) return 'reviewQuestionPending';
+    if (current.revision !== run.revision) return 'reviewRevisionChanged';
+    if (rozDb.hasQueuedSuccessor(run)) return 'reviewRunQueued';
+    return null;
+  },
+  continueReview,
   queueReviewTurn(owner: number, id: string, request: string, review: NonNullable<RozTaskRunInput['review']>) {
     const item = task(owner, id);
     // Resolve defaults only on first handoff. A later settings edit must not
@@ -874,6 +898,7 @@ export const rozService = {
           JSON.stringify({ body, approved: input.approve === true }),
         );
       }
+      if (item.reviewPolicy) rozDb.cancelPendingReviews(id);
       rozDb.insertMessage(owner, id, 'user', body);
       const status = ['paused', 'running'].includes(item.status) ? item.status : 'queued';
       rozDb.updateTaskAfterReply(id, status, Date.now());
@@ -903,6 +928,13 @@ export const rozService = {
   change(owner: number, id: string, input: Record<string, unknown>, parsedExecution?: RozExecution) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
+      // All accepted changes below advance revision. Rejected changes roll back the refund too.
+      const retired = item.reviewPolicy && rozDb.cancelPendingReviews(id);
+      const finishChange = () => {
+        if (retired) continueReview(owner, id);
+        notifyTasksChanged(owner);
+        return task(owner, id);
+      };
       if (input.action === 'delete') {
         rozDb.cancelQueuedTaskRuns(id);
         rozDb.markTaskDeleting(id, Date.now());
@@ -941,27 +973,24 @@ export const rozService = {
           setDeadlineTrigger(owner, id, input.deadline, input.timezone);
         }
         rozDb.bumpTaskRevision(id, Date.now());
-        notifyTasksChanged(owner);
         afterCommit(() => wakeRozWorker());
-        return task(owner, id);
+        return finishChange();
       }
       if (action === 'directory') {
         rozDb.updateTaskCwd(id, bounded(input.cwd, 'cwd', 4096, true), Date.now());
-        notifyTasksChanged(owner);
-        return task(owner, id);
+        return finishChange();
       }
       if (action === 'model' || action === 'execution') {
         const execution = parsedExecution ?? parseExecution(input, item);
         rozDb.updateTaskExecution(id, execution, Date.now());
-        notifyTasksChanged(owner);
-        return task(owner, id);
+        return finishChange();
       }
       const active = rozDb.hasRunInState({ task: id, state: 'active' });
       let status: RozTask['status'];
       if (action === 'pause' && ['running', 'queued', 'waiting'].includes(item.status)) status = 'paused';
       else if (action === 'resume' && item.status === 'paused') {
         const pending = rozDb.hasRunInState({ task: id, state: 'queued' });
-        status = active ? 'running' : pending ? 'queued' : item.question ? 'waiting' : 'completed';
+        status = active ? 'running' : pending ? 'queued' : item.question ? 'waiting' : retired ? 'queued' : 'completed';
         if (status === 'completed') {
           const last = rozDb.getLatestTaskRunStateAndProtocol(id);
           if (item.nextCheck) status = 'running';
@@ -981,9 +1010,8 @@ export const rozService = {
         reconcileFirstRun(owner, task(owner, id));
       }
       if (action !== 'pause') reconcileDependentTasks(owner, id);
-      notifyTasksChanged(owner);
       afterCommit(() => wakeRozWorker());
-      return task(owner, id);
+      return finishChange();
     });
   },
 };

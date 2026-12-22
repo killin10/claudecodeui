@@ -30,6 +30,7 @@ import {
   reconcileDependentTasks,
   runCommittedTransaction,
   serializeRozRunInput,
+  type RozRunInput,
 } from './roz.service.js';
 import { rozOutputText, settle } from './roz-results.js';
 import { extractRunUsage } from './roz-run-usage.js';
@@ -57,9 +58,23 @@ function eligible() {
   return rozDb.listEligibleRuns();
 }
 
+// Run in the claim or enqueue transaction. Session allocation in between is
+// asynchronous: a reply there must not dispatch a stale approval either.
+function skipStaleReview(run: RozRun, context: RozRunInput, state: 'queued' | 'active') {
+  if (run.role !== 'reviewer' && !(isTaskRunInput(context) &&
+      (context.review?.action === 'approve_review' || context.refreshReview))) return false;
+  if (!rozService.reviewConflict(run, rozService.task(run.owner, run.task))) return false;
+  if (rozDb.cancelPendingReviews(run.task, { id: run.id, state })) {
+    rozService.continueReview(run.owner, run.task);
+    afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
+  }
+  return true;
+}
+
 function claim(run: RozRun): boolean {
   if (run.state === 'active') return true;
   const context = parseRozRunInput(run.input);
+  if (skipStaleReview(run, context, 'queued')) return false;
   let reportingMode: string | null = null;
   if (run.task && isTaskRunInput(context)) {
     // Rebuild the allowed fields even for queued work from older releases.
@@ -77,11 +92,8 @@ function claim(run: RozRun): boolean {
     context.reporting = 'tools';
     reportingMode = 'tools';
     const current = rozService.task(run.owner, run.task);
-    if (context.review?.action === 'approve_review' && (current.revision !== run.revision || current.questionId)) {
-      // A later user reply has its own queued turn. Never deploy an obsolete approval.
-      delete context.review;
-      context.request = 'The task changed after review. Check the latest user instructions and request a fresh review before deployment.';
-    }
+    // An earlier legacy reviewer may have just refunded a reserved round.
+    context.task.reviewPolicy = current.reviewPolicy;
     context.task.question = current.question;
     context.task.questionId = current.questionId;
     // A handoff already contains its own artifacts; avoid duplicating large diffs.
@@ -105,9 +117,9 @@ function claim(run: RozRun): boolean {
 }
 
 async function submit(run: RozRun) {
-  if (run.task) {
+  const context = run.task ? parseRozRunInput(run.input) : undefined;
+  if (context) {
     // An active run recovered before enqueue may predate the queue filter.
-    const context = parseRozRunInput(run.input);
     Object.assign(context, rozContext.task(run.owner));
     if (run.role === 'reviewer' && isTaskRunInput(context)) {
       const cwd = rozDb.getRozSessionForEnsure(run.owner, run.rozSessionId)?.directory;
@@ -140,6 +152,7 @@ async function submit(run: RozRun) {
   let submittedId: string | undefined;
   runCommittedTransaction(() => {
     if (run.task && rozService.task(run.owner, run.task).status === 'stopping') return;
+    if (context && skipStaleReview(run, context, 'active')) return;
     sessionsDb.setSessionPermissionMode(run.session, run.permissionMode);
     const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
       model: run.model || undefined,
