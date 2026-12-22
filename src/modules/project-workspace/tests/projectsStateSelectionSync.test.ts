@@ -97,6 +97,18 @@ test('the project page keeps the same UTC activity order as recent conversations
   assert.deepEqual(result.current.projects[0].sessions?.map(row => row.id), ['pi-session', 'iso']);
 });
 
+test('a project-tree session pick binds its owner even without a project argument or loaded session row', async () => {
+  const alpha = buildProject();
+  const beta = buildProject({ projectId: 'beta', path: '/beta', fullPath: '/beta' });
+  respondWith([alpha, beta]);
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.projects.length, 2));
+  act(() => result.current.handleProjectSelect(alpha));
+  act(() => result.current.sidebarSharedProps.onSessionSelect({ id: 'off-page', __projectId: 'beta' }));
+  assert.equal(result.current.selectedSession?.id, 'off-page');
+  assert.equal(result.current.selectedProject?.projectId, 'beta');
+});
+
 test('mobile conversation selection goes straight to the session, including within the same project', async () => {
   const { useProjectsState } = await import('@/modules/project-workspace/hooks/useProjectsState');
   const navigate = vi.fn();

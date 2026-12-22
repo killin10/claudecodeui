@@ -1,6 +1,7 @@
-import { memo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { memo, useEffect, useMemo, useRef } from 'react';
+import { useBlocker, useNavigate, useParams } from 'react-router-dom';
 
+import { EditorLeaveContext } from '@/modules/project-workspace/context/EditorLeaveContext';
 import { useRozSession } from '@/modules/roz';
 import { PaletteOpsProvider } from '@/modules/command-palette';
 import { ProjectsStateProvider } from '@/modules/project-workspace/context/ProjectsStateContext';
@@ -18,10 +19,26 @@ const MemoizedProjectWorkspaceRouteContent = memo(ProjectWorkspaceRouteContent);
 
 /** This module's only public export: rendered by App for project drafts, sessions, schedules and Roz, sharing one persistent workspace shell. */
 export default function ProjectWorkspaceRoute() {
+  const guard = useRef<(() => boolean) | null>(null);
+  const editor = useMemo(() => ({
+    register(confirm: () => boolean) {
+      guard.current = confirm;
+      return () => { guard.current = null; };
+    },
+    confirm: () => guard.current?.() !== false,
+  }), []);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    currentLocation.pathname !== nextLocation.pathname && !editor.confirm());
+  useEffect(() => {
+    if (blocker.state === 'blocked') blocker.reset();
+  }, [blocker]);
+
   return (
     <SessionProtectionProvider>
       <PaletteOpsProvider>
-        <MemoizedProjectWorkspaceRouteContent />
+        <EditorLeaveContext.Provider value={editor}>
+          <MemoizedProjectWorkspaceRouteContent />
+        </EditorLeaveContext.Provider>
       </PaletteOpsProvider>
     </SessionProtectionProvider>
   );

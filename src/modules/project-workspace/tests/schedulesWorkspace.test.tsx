@@ -1,3 +1,5 @@
+import { transferableAbortController } from 'node:util';
+
 import React from 'react';
 import type { ReactNode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -60,6 +62,8 @@ vi.mock('@/modules/project-workspace/ProjectSidebarRegion', () => ({
 }));
 
 beforeEach(() => {
+  // Node's Request (used by the data router) rejects jsdom's cross-realm signal.
+  vi.stubGlobal('AbortController', transferableAbortController().constructor);
   window.history.replaceState({}, '', '/session/target');
   vi.spyOn(api.schedules, 'list').mockImplementation(
     async () => new Response(JSON.stringify({ items: [], nextToken: null })),
@@ -67,6 +71,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   state.setSidebarOpen.mockReset();
 });
 

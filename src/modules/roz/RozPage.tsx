@@ -7,7 +7,8 @@ import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
-import { applyRozReplyPrefix, isCliDefaultSentinel } from '@/shared/utils';
+import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
+import { applyRozReplyPrefix, isCliDefaultSentinel, workspacePanels } from '@/shared/utils';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
@@ -36,10 +37,9 @@ import {
 import { taskDisplayStatus } from '@shared/roz';
 import type { RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
 
-const WIDE_SCREEN = '(min-width: 1280px)';
-const wideSnapshot = () => window.matchMedia(WIDE_SCREEN).matches;
+const wideSnapshot = () => window.matchMedia(WORKSPACE_SPLIT_MEDIA).matches;
 function listenWidth(listener: () => void) {
-  const media = window.matchMedia(WIDE_SCREEN);
+  const media = window.matchMedia(WORKSPACE_SPLIT_MEDIA);
   media.addEventListener('change', listener);
   return () => media.removeEventListener('change', listener);
 }
@@ -218,12 +218,14 @@ function RozChatHostBridge({
 /** Rendered by project-workspace/ProjectMainRegion to host the Roz conversation, task list, and settings tabs. */
 export function RozPage({
   mobileMenu,
+  isMobile = false,
   activeTab = 'chat',
   onSelectChat,
   sessionState,
   children,
 }: {
   mobileMenu?: ReactNode;
+  isMobile?: boolean;
   activeTab?: string;
   onSelectChat?: () => void;
   sessionState?: RozSessionShellState;
@@ -248,27 +250,68 @@ export function RozPage({
   // Hand off a one-shot draft edit to the existing left composer without touching the URL.
   const [quote, setQuote] = useState<ChatHostExtension['pendingComposerTransform']>(null);
   const clearQuote = useCallback(() => setQuote(null), []);
-  const close = useCallback(() => setSelection(null), []);
-  const enabled = main && ready && wide;
-  const selected = enabled && activeTab === 'chat' ? selection : null;
-  // A hidden split is closed, not restored unexpectedly on returning to chat.
-  if (selection && !selected) setSelection(null);
+  const { owner } = useMainPresence();
+  const panelKey = 'roz:' + owner;
+  const outputPath = readRozOutputPath(location.state);
+  const requestedSession = typeof location.state?.rozObserveSessionId === 'string' ? location.state.rozObserveSessionId : '';
+  const enabled = main && ready && wide && !isMobile;
+  const visible = enabled && activeTab === 'chat';
+  const selected = visible ? selection : null;
+  const close = useCallback(() => {
+    if (workspacePanels.get(panelKey)?.kind === 'task') workspacePanels.delete(panelKey);
+    setSelection(null);
+  }, [panelKey]);
   const observe = useCallback((id: string) => {
     onSelectChat?.();
+    const task = overview.sessionTasks.find(item => item.latestSessionId === id || item.latestReviewSessionId === id);
+    if (task) {
+      workspacePanels.set(panelKey, { kind: 'task', taskId: task.id, role: task.latestReviewSessionId === id ? 'reviewer' : 'executor' });
+    } else {
+      // Historical event links may precede the overview. Resolve their role from the session.
+      workspacePanels.delete(panelKey);
+    }
     setSelection(id);
-  }, [onSelectChat]);
-  const host = useMemo(() => ({ toolbar, unread: overview.unread, selected, observe: enabled ? observe : undefined, close }), [toolbar, overview.unread, selected, enabled, observe, close]);
+  }, [onSelectChat, overview.sessionTasks, panelKey]);
+  const resolved = useCallback((task: RozTaskSessionContext | null) => {
+    if (!task) return close();
+    workspacePanels.set(panelKey, { kind: 'task', taskId: task.taskId, role: task.role ?? 'executor' });
+  }, [close, panelKey]);
+
+  if (selection && !visible) setSelection(null);
+  const { findInspectorTask } = overview;
+  useEffect(() => {
+    if (!visible || outputPath || requestedSession || selection) return;
+    const saved = workspacePanels.get(panelKey);
+    if (saved?.kind !== 'task') return;
+    // Resolve the role against live sessions, not a possibly retired native id.
+    const request = new AbortController();
+    void findInspectorTask(saved.taskId, request.signal).then(task => {
+      if (request.signal.aborted || task === undefined || workspacePanels.get(panelKey) !== saved) return;
+      const id = saved.role === 'reviewer' ? task?.latestReviewSessionId : task?.latestSessionId;
+      if (id) setSelection(id);
+      else workspacePanels.delete(panelKey);
+    }).catch(() => { /* Keep the selection for another visit when offline. */ });
+    return () => request.abort();
+  }, [visible, outputPath, requestedSession, selection, findInspectorTask, panelKey]);
+
+  const host = useMemo(() => ({
+    toolbar, unread: overview.unread, selected, observe: enabled ? observe : undefined,
+    close, panelKey, explicitOpen: Boolean(outputPath || (enabled && requestedSession)),
+  }), [toolbar, overview.unread, selected, enabled, observe, close, panelKey, outputPath, requestedSession]);
   function quoteTask(task: RozTaskSessionContext) {
     const event = task.questionEvent ?? task.conversationEvent;
     setQuote({ id: 'inspector:' + task.taskId, apply: value => replaceRozTaskReplyPrefix(value, event ?? task.taskId, task.taskTitle) });
   }
-  const outputPath = readRozOutputPath(location.state);
-
   useEffect(() => {
-    if (!main || !ready || !outputPath) return;
-    openFileInEditor(outputPath);
+    if (!main || !ready || (!outputPath && !requestedSession)) return;
+    if (outputPath) {
+      if (!selection && workspacePanels.get(panelKey)?.kind === 'task') workspacePanels.delete(panelKey);
+      openFileInEditor(outputPath);
+    } else if (enabled) {
+      observe(requestedSession);
+    }
     navigate(ROZ_CONVERSATION_PATH, { replace: true, state: null });
-  }, [main, navigate, openFileInEditor, outputPath, ready]);
+  }, [enabled, main, navigate, observe, openFileInEditor, outputPath, panelKey, ready, requestedSession, selection]);
 
   const stripShowsActive = main && overview.stripTasks.length > 0;
   const statusChips: Array<{ key: keyof typeof overview.groups | 'paused'; label: string; tone: string }> = [];
@@ -466,7 +509,7 @@ export function RozPage({
           children
         )}
       </div>
-      {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks} onObserve={observe} onClose={close} onQuote={quoteTask} />}
+      {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks} onObserve={observe} onClose={close} onQuote={quoteTask} onResolved={resolved} />}
       </div>
       {!main &&
         (settings ? (

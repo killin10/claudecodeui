@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
+import { transferableAbortController } from 'node:util';
 
 import type { ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useNavigate } from 'react-router-dom';
-import { afterEach, beforeEach, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import App from '@/App';
 import { api } from '@/shared/api';
+import { useWorkspaceEditor } from '@/modules/project-workspace/hooks/useWorkspaceEditor';
 import { useProjectSidebarState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { Project, ProjectSession } from '@/shared/types';
 
@@ -152,8 +154,17 @@ vi.mock('@/modules/project-workspace/WorkspaceMain', () => ({
     selectedProject: Project | null;
     selectedSession: ProjectSession | null;
   }) {
+    const editor = useWorkspaceEditor({
+      selectedProject, selectedSession, routeSessionId: selectedSession?.id, isMobile: false,
+      isVisible: true, roz: null,
+    });
     return (
       <main data-testid="workspace-main">
+        <button onClick={() => {
+          editor.handleFileOpen('/repo-1/test.txt');
+          editor.handleUnsavedChangesChange(true);
+        }}>Edit</button>
+        <span data-testid="buffer">{editor.editingFile?.path}</span>
         <span data-testid="selected-project">{selectedProject?.projectId ?? 'none'}</span>
         <span data-testid="selected-session">{selectedSession?.id ?? 'none'}</span>
       </main>
@@ -162,12 +173,49 @@ vi.mock('@/modules/project-workspace/WorkspaceMain', () => ({
 }));
 
 beforeEach(() => {
+  // Node's Request (used by the data router) rejects jsdom's cross-realm signal.
+  vi.stubGlobal('AbortController', transferableAbortController().constructor);
   localStorage.clear();
   rozReady = true;
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+test('a cancelled dirty-editor transition keeps the URL, selection and mounted buffer, including leaving for Roz', async () => {
+  window.history.replaceState({}, '', '/workspace');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<App />);
+  fireEvent.click(await screen.findByText('Select Alpha Repo'));
+  fireEvent.click(screen.getByText('Edit'));
+  fireEvent.click(screen.getByText('Select Beta Repo'));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('selected-project').textContent).toBe('project-1');
+  fireEvent.click(screen.getByText('Go assistant'));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(window.location.pathname).toBe('/workspace');
+  expect(screen.getByTestId('buffer').textContent).toBe('/repo-1/test.txt');
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByText('Go assistant'));
+  await screen.findByTestId('assistant-page');
+  expect(confirm).toHaveBeenCalledTimes(3);
+  expect(window.location.pathname).toBe('/roz');
+  expect(screen.getByTestId('buffer').textContent).toBe('');
+});
+
+test('declining a project removal redirect keeps the dirty editor mounted', async () => {
+  window.history.replaceState({}, '', '/workspace');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<App />);
+  fireEvent.click(await screen.findByText('Select Alpha Repo'));
+  fireEvent.click(screen.getByText('Edit'));
+  fireEvent.click(screen.getByText('Delete Alpha Repo'));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('Select Alpha Repo')).toBeNull();
+  expect(screen.getByTestId('buffer').textContent).toBe('/repo-1/test.txt');
+  expect(window.location.pathname).toBe('/workspace');
 });
 
 test('home replaces itself with Roz; leaving Roz does not leak its private selection', async () => {

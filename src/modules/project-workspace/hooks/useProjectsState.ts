@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
+import { EditorLeaveContext } from '@/modules/project-workspace/context/EditorLeaveContext';
 import { PROJECT_DRAFT_PATH } from '@/shared/constants';
 import { api } from '@/shared/api';
 import { fetchSessionListPrefix, parseSessionActivity } from '@/shared/utils';
@@ -383,6 +384,7 @@ export function useProjectsState({
   isMobile,
   isSessionProcessing,
 }: UseProjectsStateArgs) {
+  const editorGuard = useContext(EditorLeaveContext);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [selectedSession, setSelectedSession] = useState<ProjectSession | null>(null);
@@ -1124,8 +1126,15 @@ export function useProjectsState({
     })();
   }, [isRozSelectionActive, navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__projectId, selectedSession?.__provider]);
 
+  // Sidebar picks mutate selection before navigation, including draft → draft
+  // where the URL doesn't change. Ask before scheduling either state update.
+  const canSelectDraft = useCallback((project: Project) =>
+    (!sessionIdRef.current && !selectedSessionRef.current && selectedProjectRef.current?.projectId === project.projectId)
+      || editorGuard?.confirm() !== false, [editorGuard]);
+
   const handleProjectSelect = useCallback(
     (project: Project) => {
+      if (!canSelectDraft(project)) return;
       setSelectedProject(project);
       setSelectedSession(null);
       navigate(PROJECT_DRAFT_PATH);
@@ -1134,13 +1143,17 @@ export function useProjectsState({
         setSidebarOpen(false);
       }
     },
-    [isMobile, navigate],
+    [canSelectDraft, isMobile, navigate],
   );
 
   const handleSessionSelect = useCallback(
     (session: ProjectSession, project?: Project) => {
+      if (sessionIdRef.current !== session.id && editorGuard?.confirm() === false) return;
       clearSessionAttention(session.id);
-      if (project) setSelectedProject(project);
+      // Project-tree picks supply only __projectId. Select the loaded owner
+      // even when the picked session is outside its first page.
+      const owner = project ?? projectsRef.current.find(item => item.projectId === session.__projectId);
+      if (owner) setSelectedProject(owner);
       setSelectedSession(session);
 
       if (activeTab === 'tasks' || activeTab === 'browser') {
@@ -1154,11 +1167,12 @@ export function useProjectsState({
 
       navigate(`/session/${session.id}`);
     },
-    [activeTab, clearSessionAttention, effectiveSelectedProject?.projectId, isMobile, navigate],
+    [activeTab, clearSessionAttention, editorGuard, effectiveSelectedProject?.projectId, isMobile, navigate],
   );
 
   const handleNewSession = useCallback(
     (project: Project) => {
+      if (!canSelectDraft(project)) return;
       setSelectedProject(project);
       setSelectedSession(null);
       setActiveTab('chat');
@@ -1169,14 +1183,15 @@ export function useProjectsState({
         setSidebarOpen(false);
       }
     },
-    [isMobile, navigate],
+    [canSelectDraft, isMobile, navigate],
   );
 
   const handleSessionDelete = useCallback(
     (sessionIdToDelete: string) => {
       clearSessionAttention(sessionIdToDelete);
 
-      if (selectedSessionRef.current?.id === sessionIdToDelete) {
+      if (selectedSessionRef.current?.id === sessionIdToDelete
+        && (!isSessionViewVisible || editorGuard?.confirm() !== false)) {
         setSelectedSession(null);
         if (isSessionViewVisible) navigate(PROJECT_DRAFT_PATH);
       }
@@ -1185,7 +1200,7 @@ export function useProjectsState({
         prevProjects.map((project) => removeSessionFromProject(project, sessionIdToDelete)),
       );
     },
-    [clearSessionAttention, isSessionViewVisible, navigate],
+    [clearSessionAttention, editorGuard, isSessionViewVisible, navigate],
   );
 
   const handleSidebarRefresh = useCallback(async () => {
@@ -1292,7 +1307,10 @@ export function useProjectsState({
   // as plugin UIs may hold a callback across an await and even outlive their own mount.
   const handleProjectDelete = useCallback(
     (projectId: string) => {
-      if (selectedProjectRef.current?.projectId === projectId) {
+      // The sidebar row is already gone. On cancellation leave the editor
+      // mounted so its draft is still available to copy or save.
+      if (selectedProjectRef.current?.projectId === projectId
+        && (!isSessionViewVisible || rozSelectionRef.current || editorGuard?.confirm() !== false)) {
         setSelectedProject(null);
         setSelectedSession(null);
         if (isSessionViewVisible) navigate('/roz');
@@ -1300,7 +1318,7 @@ export function useProjectsState({
 
       setProjects((prevProjects) => prevProjects.filter((project) => project.projectId !== projectId));
     },
-    [isSessionViewVisible, navigate],
+    [editorGuard, isSessionViewVisible, navigate],
   );
 
   const sidebarSharedProps = useMemo(

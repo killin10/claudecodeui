@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api, readApiJson } from '@/shared/api';
+import { api, ApiRequestError, readApiJson } from '@/shared/api';
 import type { CodeEditorFile } from '@/shared/types';
 import { downloadBlob } from '@/shared/utils';
 import { isBinaryFile } from '@/modules/code-editor/utils/binaryFile';
@@ -51,6 +51,7 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
   // on the new one's buffer, baseline or save state.
   const loadGenerationRef = useRef(0);
 
+  const { onRestoreFailure } = file;
   useEffect(() => {
     const loadGeneration = ++loadGenerationRef.current;
     const isStaleLoad = () => loadGenerationRef.current !== loadGeneration;
@@ -112,6 +113,10 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
         if (isStaleLoad()) {
           return;
         }
+        if (onRestoreFailure) {
+          onRestoreFailure(error instanceof ApiRequestError ? error.status : undefined);
+          return;
+        }
         const message = getErrorMessage(error);
         console.error('Error loading file:', error);
         applyLoadedContent(`// Error loading file: ${message}\n// File: ${fileName}\n// Path: ${filePath}`);
@@ -123,7 +128,7 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
     };
 
     loadFileContent();
-  }, [file.diffInfo, file.name, fileDiffNewString, fileDiffOldString, fileName, filePath, fileProjectId]);
+  }, [onRestoreFailure, file.diffInfo, file.name, fileDiffNewString, fileDiffOldString, fileName, filePath, fileProjectId]);
 
   const handleSave = useCallback(async () => {
     // Preview-only and binary files have no editable text buffer; never write

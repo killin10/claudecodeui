@@ -14,7 +14,8 @@ import { TaskMasterPanel, useTaskMasterProjectSync, useTasksSettings } from '@/m
 import type { AppTab, DirectoryRevealRequest, Project, ProjectSession, SessionEstablishedContext, SessionNavigationOptions, SettingsMainTab } from '@/shared/types';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { useFileOpenResolver } from '@/modules/project-workspace/hooks/useFileOpenResolver';
-import { EditorSidebar, useEditorSidebar } from '@/modules/code-editor';
+import { EditorSidebar } from '@/modules/code-editor';
+import { useWorkspaceEditor } from '@/modules/project-workspace/hooks/useWorkspaceEditor';
 import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
 import WorkspaceHeader from '@/modules/project-workspace/WorkspaceHeader';
 import WorkspaceStateView from '@/modules/project-workspace/WorkspaceStateView';
@@ -118,9 +119,8 @@ function WorkspaceMain({
     handleToggleEditorExpand,
     handleResizeStart,
     handleUnsavedChangesChange,
-  } = useEditorSidebar({
-    selectedProject,
-    isMobile,
+  } = useWorkspaceEditor({
+    selectedProject, selectedSession, routeSessionId, isMobile, isVisible: isVisible && !isLoading, roz,
   });
 
   const handleFileOpen = useCallback((...args: Parameters<typeof openEditorFile>) => {
@@ -281,7 +281,7 @@ function WorkspaceMain({
         </div>
 
         {/* Keep unsaved editor state mounted while the inspector occupies its space. */}
-        <EditorSidebar concealed={Boolean(roz?.selected)}
+        {editingFile && <EditorSidebar concealed={Boolean(roz?.selected)}
           editingFile={editingFile}
           isMobile={isMobile}
           editorExpanded={editorExpanded}
@@ -294,7 +294,7 @@ function WorkspaceMain({
           onUnsavedChangesChange={handleUnsavedChangesChange}
           projectPath={selectedProject.path}
           fillSpace={activeTab === 'files'}
-        />
+        />}
       </div>
     </div>
   );

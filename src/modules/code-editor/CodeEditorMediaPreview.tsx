@@ -54,6 +54,7 @@ export default function CodeEditorMediaPreview({
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const sourceKey = `${projectId ?? ''}:${file.path}:${kind}`;
 
+  const { onRestoreFailure } = file;
   useEffect(() => {
     if (!projectId) {
       setUrl(null);
@@ -78,6 +79,7 @@ export default function CodeEditorMediaPreview({
         const response = await api.readFileBlob(projectId, file.path, { signal: controller.signal });
 
         if (!response.ok) {
+          if (onRestoreFailure) return onRestoreFailure(response.status);
           throw new Error(`Request failed with status ${response.status}`);
         }
 
@@ -121,6 +123,10 @@ export default function CodeEditorMediaPreview({
         if (loadError instanceof Error && loadError.name === 'AbortError') {
           return;
         }
+        if (onRestoreFailure) {
+          onRestoreFailure();
+          return;
+        }
         console.error('Error loading preview:', loadError);
         setError(labels.error);
       } finally {
@@ -136,7 +142,7 @@ export default function CodeEditorMediaPreview({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [file.path, file.name, projectId, kind, sourceKey, labels.error]);
+  }, [onRestoreFailure, file.path, file.name, projectId, kind, sourceKey, labels.error]);
 
   // Only expose the blob once it matches the file currently being shown, so a
   // stale URL from the previous file is never rendered during a switch.

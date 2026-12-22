@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import type { CSSProperties, ReactNode } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
-import type { RozTask } from '@shared/roz';
+import type { RozSessionRole, RozTask } from '@shared/roz';
 
 //----------------- ROZ ------------
 
@@ -1189,6 +1189,11 @@ export type CodeEditorDiffInfo = {
   [key: string]: unknown;
 };
 
+/** The single reloadable right-hand panel for a workspace; never an editor buffer or a diff. */
+export type WorkspacePanel =
+  | { kind: 'task'; taskId: string; role: RozSessionRole }
+  | { kind: 'file'; path: string; projectId: string; line: number | null; editorWidth: number; editorExpanded: boolean };
+
 /** A file handed to the code editor for viewing or editing, carrying its display name, workspace-relative path, owning DB projectId for read/save requests and any diff to highlight. */
 export type CodeEditorFile = {
   name: string;
@@ -1197,6 +1202,8 @@ export type CodeEditorFile = {
   // URLs for reading and saving content.
   projectId?: string;
   diffInfo?: CodeEditorDiffInfo | null;
+  // A previously listed file may still fail to load during automatic restoration.
+  onRestoreFailure?: (status?: number) => void;
   // 1-based line to reveal when the file opens (from a `path:line` reference).
   line?: number | null;
   [key: string]: unknown;

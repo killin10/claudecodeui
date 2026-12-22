@@ -32,6 +32,9 @@ type GitStatusFileGroup = 'modified' | 'added' | 'deleted' | 'untracked';
 /** Ordinary project draft view, distinct from the Roz home conversation. */
 export const PROJECT_DRAFT_PATH = '/workspace';
 
+/** Only wide workspaces can automatically restore a docked editor or Roz inspector. */
+export const WORKSPACE_SPLIT_MEDIA = '(min-width: 1280px)';
+
 // ---------------------------
 
 //----------------- ROZ TASK PRESENTATION ------------

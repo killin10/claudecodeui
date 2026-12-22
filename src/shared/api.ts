@@ -761,8 +761,8 @@ export const api = {
     presence: (options: ApiRequestOptions = {}) => get('/api/roz/presence', options),
     openSession: (options: ApiRequestOptions = {}) =>
       post('/api/roz/session', {}, options),
-    tasks: (options: ApiRequestOptions = {}) =>
-      get('/api/roz/tasks', options),
+    tasks: (options: ApiRequestOptions = {}, offset?: number) =>
+      get('/api/roz/tasks' + query({ offset }), options),
     taskDetail: (taskId: string, options: ApiRequestOptions = {}) =>
       get(`/api/roz/tasks/${encodeURIComponent(taskId)}`, options),
     taskSession: (sessionId: string, options: ApiRequestOptions = {}) =>

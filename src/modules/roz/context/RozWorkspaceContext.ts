@@ -5,6 +5,8 @@ export const RozWorkspaceContext = createContext<{
   toolbar: HTMLElement | null;
   unread: boolean;
   selected: string | null;
+  panelKey: string;
+  explicitOpen: boolean;
   observe?: (id: string) => void;
   close: () => void;
 } | null>(null);

@@ -74,7 +74,7 @@ export function deriveRozOverview(
     activeCount: active.length,
     scheduledCount: scheduled.length,
     paused,
-    sessionTasks: tasks.filter(task => !task.deletion && task.latestSessionId).sort((a, b) => b.updated - a.updated),
+    sessionTasks: tasks.filter(task => !task.deletion && (task.latestSessionId || task.latestReviewSessionId)).sort((a, b) => b.updated - a.updated),
     stripTasks: tasks.filter(task => !task.deletion && (isAttentionTask(task) || isActiveTask(task))),
     latestAttentionTitle: attention[0]?.title ?? '',
     nextTrigger,
@@ -85,7 +85,7 @@ type OverviewListener = (next: RozOverview) => void;
 
 let cachedOverview: RozOverview = EMPTY_OVERVIEW;
 const listeners = new Set<OverviewListener>();
-let inFlightRefresh: Promise<void> | null = null;
+let inFlightRefresh: Promise<RozTask[] | undefined> | null = null;
 let refreshQueued = false;
 let generation = 0;
 
@@ -105,7 +105,7 @@ export function applySavedRozName(name: string) {
   publishOverview({ ...cachedOverview, name });
 }
 
-async function fetchRozOverview(options: { queueIfInFlight?: boolean } = {}): Promise<void> {
+async function fetchRozOverview(options: { queueIfInFlight?: boolean } = {}): Promise<RozTask[] | undefined> {
   const tasksApi = api.roz?.tasks;
   const settingsApi = api.roz?.settings;
   if (typeof tasksApi !== 'function') return;
@@ -119,7 +119,7 @@ async function fetchRozOverview(options: { queueIfInFlight?: boolean } = {}): Pr
 
   const currentGeneration = generation;
   const requestNameRevision = nameRevision;
-  let request: Promise<void> | null = null;
+  let request: Promise<RozTask[] | undefined> | null = null;
   request = (async () => {
     try {
       const [tasksRes, settingsRes] = await Promise.all([
@@ -134,6 +134,7 @@ async function fetchRozOverview(options: { queueIfInFlight?: boolean } = {}): Pr
         // A stale GET or transient settings failure must not undo a confirmed rename.
         if (!settings || requestNameRevision !== nameRevision) next.name = cachedOverview.name;
         publishOverview(next);
+        return tasks;
       }
     } catch {
       // Keep the last known snapshot when unauthenticated, offline, or in isolated unit tests.
@@ -151,6 +152,22 @@ async function fetchRozOverview(options: { queueIfInFlight?: boolean } = {}): Pr
   inFlightRefresh = request;
 
   return request;
+}
+
+// Share the in-flight overview on route entry, but don't trust an old sidebar
+// snapshot or interpret the first page's boundary as a deleted task.
+async function findInspectorTask(taskId: string, signal: AbortSignal) {
+  const pageSize = 200;
+  let tasks = await fetchRozOverview();
+  let offset = 0;
+  while (!signal.aborted && Array.isArray(tasks)) {
+    const match = tasks.find(task => task.id === taskId);
+    if (match) return match.deletion ? null : match;
+    if (tasks.length < pageSize) return null;
+    offset += tasks.length;
+    tasks = await readApiJson<RozTask[]>(await api.roz.tasks({ signal }, offset));
+  }
+  return undefined;
 }
 
 /**
@@ -198,5 +215,5 @@ export function useRozOverview() {
 
   const presence = useMainPresence();
   const displayName = overview.name || t('roz:title');
-  return useMemo(() => ({ ...withPresence(overview, presence), displayName }), [overview, presence, displayName]);
+  return useMemo(() => ({ ...withPresence(overview, presence), displayName, findInspectorTask }), [overview, presence, displayName]);
 }

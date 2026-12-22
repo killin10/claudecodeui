@@ -1,19 +1,52 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { Project,CodeEditorDiffInfo,CodeEditorFile } from '@/shared/types';
+import { api, readApiJson } from '@/shared/api';
+import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
+import type { Project, CodeEditorDiffInfo, CodeEditorFile, FileTreeNode } from '@/shared/types';
+import { workspacePanels } from '@/shared/utils';
+
+const normalize = (path: string) => path.replace(/\\/g, '/').replace(/\/$/, '');
+const fileName = (path: string) => normalize(path).split('/').pop() || path;
+
+// A speculative read of a missing file generates a browser-level 404 even if
+// caught. Only reopen exact entries from a fresh tree, never a basename match.
+async function listedFile(projectId: string, root: string, path: string, signal: AbortSignal) {
+  const ref = normalize(path);
+  const target = /^(?:\/|[A-Za-z]:\/)/.test(ref) ? ref : root + '/' + ref.replace(/^\.\//, '');
+  let treeProject = projectId;
+  if (!target.startsWith(root + '/')) {
+    // Roz output links can point into another registered workspace. Validate
+    // there, but keep the original editor's project for its read/write policy.
+    const projects = await readApiJson<Project[]>(await api.projects());
+    const match = projects.filter(p => target.startsWith(normalize(p.fullPath) + '/'))
+      .sort((a, b) => b.fullPath.length - a.fullPath.length)[0];
+    if (!match || signal.aborted) return false;
+    treeProject = match.projectId;
+  }
+  const nodes = await readApiJson<FileTreeNode[]>(await api.getFiles(treeProject, { signal }));
+  const contains = (items: FileTreeNode[]): boolean => items.some(node =>
+    node.type === 'file' ? !node.isSymlink && normalize(node.path) === target : contains(node.children ?? []));
+  return contains(nodes);
+}
 
 type UseEditorSidebarOptions = {
   selectedProject: Project | null;
   isMobile: boolean;
   initialWidth?: number;
+  panelKey?: string | null;
+  concealed?: boolean;
+  explicitOpen?: boolean;
 };
 
 export const useEditorSidebar = ({
   selectedProject,
   isMobile,
   initialWidth = 600,
+  panelKey,
+  concealed = false,
+  explicitOpen = false,
 }: UseEditorSidebarOptions) => {
   const { t } = useTranslation('codeEditor');
   const [editingFile, setEditingFile] = useState<CodeEditorFile | null>(null);
@@ -22,18 +55,110 @@ export const useEditorSidebar = ({
   const [isResizing, setIsResizing] = useState(false);
   const [hasManualWidth, setHasManualWidth] = useState(false);
   const resizeHandleRef = useRef<HTMLDivElement | null>(null);
-  // Whether the open editor's buffer differs from disk, as reported by
-  // CodeEditor. A ref rather than state or a dependency: it is only read inside
-  // `handleFileOpen`, and keeping it out of that callback's dependency list
-  // keeps the callback stable for the memoised chat and tree consumers.
+  // Keep the synchronous file and navigation guards current without waking
+  // memoised chat and tree consumers on every edit.
   const hasUnsavedChangesRef = useRef(false);
   // The open file, mirrored for the same reason: `handleFileOpen` has to know
   // which file is on screen without re-creating itself whenever it changes.
   const editingFileRef = useRef<CodeEditorFile | null>(null);
 
-  useEffect(() => {
-    editingFileRef.current = editingFile;
-  }, [editingFile]);
+  const activeKey = useRef(panelKey);
+  const pending = useRef<AbortController | null>(null);
+  const projectId = selectedProject?.projectId;
+  const root = normalize(selectedProject?.fullPath || selectedProject?.path || '');
+
+  const confirmLeave = useCallback(() => {
+    if (!hasUnsavedChangesRef.current) return true;
+    if (!window.confirm(t('unsavedChanges.confirmClose'))) return false;
+    // Sidebar selection and the subsequent router transition share one decision.
+    hasUnsavedChangesRef.current = false;
+    return true;
+  }, [t]);
+
+  const resetEditor = useCallback(() => {
+    pending.current?.abort();
+    editingFileRef.current = null;
+    setEditingFile(null);
+    setEditorExpanded(false);
+    setIsResizing(false);
+  }, []);
+
+  // A resize can cancel an in-flight restore, but is not a new session visit.
+  const mobile = useRef(isMobile);
+  useLayoutEffect(() => {
+    mobile.current = isMobile;
+    if (isMobile) pending.current?.abort();
+  }, [isMobile]);
+
+  useLayoutEffect(() => {
+    if (panelKey === undefined) return;
+    if (activeKey.current !== panelKey) {
+      if (!confirmLeave()) return;
+      activeKey.current = panelKey;
+      resetEditor();
+      setEditorWidth(initialWidth);
+      setHasManualWidth(false);
+    }
+    if (concealed && !hasUnsavedChangesRef.current) resetEditor();
+    if (!panelKey || !projectId || concealed || editingFileRef.current) return;
+    if (explicitOpen) {
+      // Router state is consumed before a relative reference finishes resolving.
+      // Retire the old selection now, but never clear a live, possibly dirty buffer.
+      workspacePanels.delete(panelKey);
+      return;
+    }
+    if (mobile.current || !window.matchMedia(WORKSPACE_SPLIT_MEDIA).matches) return;
+
+    const saved = workspacePanels.get(panelKey);
+    if (saved?.kind !== 'file') return;
+    if (saved.projectId !== projectId) {
+      workspacePanels.delete(panelKey);
+      return;
+    }
+    const request = new AbortController();
+    pending.current = request;
+    const { signal } = request;
+    void listedFile(projectId, root, saved.path, signal).then(found => {
+      if (signal.aborted || !window.matchMedia(WORKSPACE_SPLIT_MEDIA).matches) return;
+      if (!found) {
+        workspacePanels.delete(panelKey);
+        return;
+      }
+      const file: CodeEditorFile = {
+        name: fileName(saved.path), path: saved.path, projectId, line: saved.line,
+        onRestoreFailure: status => {
+          if (editingFileRef.current?.onRestoreFailure !== file.onRestoreFailure) return;
+          // A reload can interrupt the read after validation. Only a definitive
+          // rejection means we should forget the file on the next visit.
+          if (status === 400 || status === 403 || status === 404) workspacePanels.delete(panelKey);
+          resetEditor();
+        },
+      };
+      editingFileRef.current = file;
+      setEditingFile(file);
+      setEditorWidth(saved.editorWidth);
+      setHasManualWidth(true);
+      setEditorExpanded(saved.editorExpanded);
+    }).catch(() => { /* An unavailable tree isn't evidence of deletion. */ });
+    return () => request.abort();
+  }, [panelKey, projectId, root, initialWidth, concealed, explicitOpen, confirmLeave, resetEditor]);
+
+  useLayoutEffect(() => {
+    // A key transition resets the ref before this commit's old file can be
+    // associated with the destination. Never serialize drag frames or diffs.
+    if (!panelKey || activeKey.current !== panelKey || !editingFile || editingFileRef.current !== editingFile
+      || isResizing || concealed) return;
+    if (!editingFile.projectId || editingFile.diffInfo) {
+      workspacePanels.delete(panelKey);
+      return;
+    }
+    workspacePanels.set(panelKey, {
+      kind: 'file', projectId: editingFile.projectId, path: editingFile.path,
+      line: editingFile.line ?? null, editorWidth, editorExpanded,
+    });
+  }, [panelKey, editingFile, editorWidth, editorExpanded, isResizing, concealed]);
+
+  useLayoutEffect(() => () => { editingFileRef.current = null; }, []);
 
   const handleUnsavedChangesChange = useCallback((hasUnsavedChanges: boolean) => {
     hasUnsavedChangesRef.current = hasUnsavedChanges;
@@ -43,6 +168,8 @@ export const useEditorSidebar = ({
   // unsaved buffer, so callers can skip follow-ups such as switching tabs.
   const handleFileOpen = useCallback(
     (filePath: string, diffInfo: CodeEditorDiffInfo | null = null, line: number | null = null): boolean => {
+      // A resolver may finish after its source session has already left.
+      if (activeKey.current !== panelKey) return false;
       // Only the open file of the same project (nested projects share absolute
       // paths) without a diff payload reuses the buffer; any other open reloads
       // it and would lose unsaved edits, so it asks like closing does.
@@ -63,27 +190,29 @@ export const useEditorSidebar = ({
         return false;
       }
 
-      const normalizedPath = filePath.replace(/\\/g, '/');
-      const fileName = normalizedPath.split('/').pop() || filePath;
-
-      setEditingFile({
-        name: fileName,
+      pending.current?.abort();
+      const file = {
+        name: fileName(filePath),
+        // Re-targeting a line must not change the document loader's dependencies.
+        onRestoreFailure: reusesBuffer ? openFile.onRestoreFailure : undefined,
         path: filePath,
         // DB projectId is forwarded to the editor so it can read/save files
         // via `/api/file-tree/projects/:projectId/file` endpoints.
         projectId: selectedProject?.projectId,
         diffInfo,
         line,
-      });
+      };
+      editingFileRef.current = file;
+      setEditingFile(file);
       return true;
     },
-    [selectedProject?.projectId, t],
+    [panelKey, selectedProject?.projectId, t],
   );
 
   const handleCloseEditor = useCallback(() => {
-    setEditingFile(null);
-    setEditorExpanded(false);
-  }, []);
+    if (panelKey && !concealed) workspacePanels.delete(panelKey);
+    resetEditor();
+  }, [panelKey, concealed, resetEditor]);
 
   const handleToggleEditorExpand = useCallback(() => {
     setEditorExpanded((previous) => !previous);
@@ -190,5 +319,6 @@ export const useEditorSidebar = ({
     handleToggleEditorExpand,
     handleResizeStart,
     handleUnsavedChangesChange,
+    confirmLeave,
   };
 };

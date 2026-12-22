@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, Eye, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
@@ -22,14 +22,18 @@ function readWidth() {
 }
 
 /** RozPage's wide-screen, read-only view of a single execution session. */
-export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote }: {
+export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote, onResolved }: {
   sessionId: string; tasks: RozTask[]; onObserve: (id: string) => void; onClose: () => void;
   onQuote: (context: RozTaskSessionContext) => void;
+  onResolved?: (context: RozTaskSessionContext | null) => void;
 }) {
   const { t } = useTranslation('roz');
   const { context, error, refresh } = useTaskSession(sessionId);
   const { openFileInEditor } = usePaletteOps();
   const cwd = context?.cwd;
+  useEffect(() => {
+    if (context !== undefined) onResolved?.(context);
+  }, [context, onResolved]);
   // Absolute paths bypass the main project's basename resolver. WorkspaceMain
   // closes the inspector only after the editor's unsaved-changes guard accepts.
   const openFile = useCallback((path: string, line?: number | null) => {
@@ -72,8 +76,12 @@ export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote
         <label className="relative inline-flex min-w-12 flex-1">
         <select style={{ backgroundImage: 'none' }} aria-label={t('taskSession')} value={sessionId} onChange={e => onObserve(e.target.value)}
           className="w-full appearance-none truncate rounded border bg-background py-1 ps-1.5 pe-5 font-semibold">
-          {!tasks.some(task => task.latestSessionId === sessionId) && <option value={sessionId}>{context?.taskTitle ?? t('taskSession')}</option>}
-          {tasks.map(task => <option key={task.id} value={task.latestSessionId!}>{task.title}</option>)}
+          {!tasks.some(task => task.latestSessionId === sessionId || task.latestReviewSessionId === sessionId)
+            && <option value={sessionId}>{context?.taskTitle ?? t('taskSession')}</option>}
+          {tasks.map(task => <optgroup key={task.id} label={task.title}>
+            {task.latestSessionId && <option value={task.latestSessionId}>{task.title}{task.latestReviewSessionId && ' · ' + t('executorRole')}</option>}
+            {task.latestReviewSessionId && <option value={task.latestReviewSessionId}>{task.title} · {t('reviewerRole')}</option>}
+          </optgroup>)}
         </select><ChevronDown size={12} className="pointer-events-none absolute top-1/2 end-1 -translate-y-1/2" /></label>
         {context && <><span className="rounded-full border bg-muted/35 px-2 py-0.5"><TaskStatus status={context.displayStatus} /></span><span className="font-mono">{t('runNumber', { number: context.runNumber })}</span></>}
         <div className="ms-auto flex items-center gap-1.5">

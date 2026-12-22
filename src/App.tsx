@@ -1,4 +1,5 @@
-import { BrowserRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { useLayoutEffect, useState } from 'react';
+import { createBrowserRouter, createRoutesFromElements, Navigate, Route, RouterProvider, useLocation } from 'react-router-dom';
 import { I18nextProvider } from 'react-i18next';
 
 import { PROJECT_DRAFT_PATH } from '@/shared/constants';
@@ -111,10 +112,30 @@ function LegacyRozRedirect() {
   return <Navigate replace to={{ pathname: '/roz' + pathname.slice('/assistant'.length), search, hash }} />;
 }
 
+// Data routers support blocking both SPA links and history traversal before
+// the outgoing workspace unmounts. Pair the history listener with the auth gate.
+function WorkspaceRouter() {
+  // Create one live history subscription per mount, including in StrictMode.
+  const [router, setRouter] = useState<ReturnType<typeof createBrowserRouter>>();
+  useLayoutEffect(() => {
+    const instance = createBrowserRouter(createRoutesFromElements(
+      <>
+        <Route path="/schedules" element={<ProjectWorkspaceRoute />} />
+        <Route path="/assistant/*" element={<LegacyRozRedirect />} />
+        <Route path="/roz/*" element={<ProjectWorkspaceRoute />} />
+        <Route path="/" element={<Navigate replace to="/roz" />} />
+        <Route path={PROJECT_DRAFT_PATH} element={<ProjectWorkspaceRoute />} />
+        <Route path="/session/:sessionId" element={<ProjectWorkspaceRoute />} />
+      </>,
+    ), { basename: detectRouterBasename() });
+    setRouter(instance);
+    return () => instance.dispose();
+  }, []);
+  return router ? <RouterProvider router={router} /> : null;
+}
+
 /** Rendered by main.tsx; mounts the shared providers, the auth gate and the project workspace routes. */
 export default function App() {
-  const routerBasename = detectRouterBasename();
-
   return (
     <I18nextProvider i18n={i18n}>
       <ThemeProvider>
@@ -125,16 +146,7 @@ export default function App() {
               <TasksSettingsProvider>
                 <TaskMasterProvider>
                 <ProtectedRoute>
-                  <Router basename={routerBasename}>
-                    <Routes>
-                      <Route path="/schedules" element={<ProjectWorkspaceRoute />} />
-                      <Route path="/assistant/*" element={<LegacyRozRedirect />} />
-                      <Route path="/roz/*" element={<ProjectWorkspaceRoute />} />
-                      <Route path="/" element={<Navigate replace to="/roz" />} />
-                      <Route path={PROJECT_DRAFT_PATH} element={<ProjectWorkspaceRoute />} />
-                      <Route path="/session/:sessionId" element={<ProjectWorkspaceRoute />} />
-                    </Routes>
-                  </Router>
+                  <WorkspaceRouter />
                 </ProtectedRoute>
                 </TaskMasterProvider>
               </TasksSettingsProvider>

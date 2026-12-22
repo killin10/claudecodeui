@@ -135,6 +135,7 @@ function ProjectMainRegion({
   );
   return (
     <RozPage
+      isMobile={isMobile}
       activeTab={currentTab}
       onSelectChat={handleSelectChat}
       mobileMenu={isMobile && <MobileMenuButton onMenuClick={handleOpenSidebar} />}

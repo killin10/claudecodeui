@@ -28,6 +28,7 @@ import {
   invalidateProviderModelCatalog,
   resetProviderModelCatalogCacheForTests,
 } from '@/shared/hooks/useProviderModelCatalog';
+import { workspacePanels } from '@/shared/utils';
 import type { ChatHostExtension } from '@/shared/types';
 import type { RozTask, RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
 
@@ -121,6 +122,7 @@ vi.mock('@/modules/chat', async () => {
   const { createContext } = await import('react');
   return {
     ChatHostExtensionContext: createContext<ChatHostExtension | undefined>(undefined),
+    ObservedTranscript: ({ sessionId }: { sessionId: string }) => <div>observing:{sessionId}</div>,
   };
 });
 
@@ -189,6 +191,116 @@ describe('roz UI', () => {
     await act(() => result.current.refresh());
     assert.equal(result.current.checking, false);
     assert.equal(result.current.context, null);
+  });
+
+  it('restores the chosen task role across routes, prioritizes a new pick and forgets a closed inspector', async () => {
+    const wide = vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+    const tasks = [
+      { id: 'one', title: 'First', status: 'running', provider: 'pi', latestSessionId: 'exec', latestReviewSessionId: 'review' },
+      { id: 'two', title: 'Second', status: 'running', provider: 'pi', latestSessionId: 'next' },
+    ];
+    rozApi.tasks.mockImplementation(async () => Response.json(tasks));
+    rozApi.taskSession.mockImplementation(async (id: string) => Response.json({
+      taskId: id === 'next' ? 'two' : 'one', role: id === 'review' ? 'reviewer' : 'executor',
+      provider: 'pi', model: 'test', displayStatus: 'running', runNumber: 1,
+    }));
+    const mount = () => render(<MemoryRouter initialEntries={['/roz']}><RozPage>chat</RozPage></MemoryRouter>);
+    try {
+      const first = mount();
+      fireEvent.click(await first.findByRole('button', { name: /First/ }));
+      await first.findByText('observing:exec');
+      fireEvent.change(first.getByRole('combobox'), { target: { value: 'review' } });
+      await first.findByText('observing:review');
+      first.unmount();
+      expect(workspacePanels.get('roz:')).toEqual({ kind: 'task', taskId: 'one', role: 'reviewer' });
+      const restored = mount();
+      await restored.findByText('observing:review');
+      fireEvent.click(restored.getByRole('button', { name: /Second/ }));
+      await restored.findByText('observing:next');
+      expect(workspacePanels.get('roz:')).toMatchObject({ taskId: 'two', role: 'executor' });
+      fireEvent.click(restored.getByRole('button', { name: 'common:buttons.close' }));
+      expect(workspacePanels.get('roz:')).toBeUndefined();
+      restored.unmount();
+      const closed = mount();
+      await closed.findByRole('button', { name: /First/ });
+      expect(closed.queryByRole('complementary')).toBeNull();
+    } finally {
+      wide.mockRestore();
+      workspacePanels.delete('roz:');
+      rozApi.taskSession.mockReset();
+    }
+  });
+
+  it('honours explicit inspector navigation over an old cached task', async () => {
+    const wide = vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+    workspacePanels.set('roz:', { kind: 'task', taskId: 'old', role: 'executor' });
+    rozApi.tasks.mockImplementation(async () => Response.json([]));
+    rozApi.taskSession.mockImplementation(async () => Response.json({
+      taskId: 'chosen', role: 'reviewer', provider: 'pi', model: 'test', displayStatus: 'running',
+    }));
+    try {
+      const view = render(<MemoryRouter initialEntries={[{ pathname: '/roz', state: { rozObserveSessionId: 'picked' } }]}>
+        <RozPage>chat</RozPage>
+      </MemoryRouter>);
+      await view.findByText('observing:picked');
+      expect(workspacePanels.get('roz:')).toMatchObject({ taskId: 'chosen', role: 'reviewer' });
+    } finally {
+      wide.mockRestore();
+      workspacePanels.delete('roz:');
+      rozApi.taskSession.mockReset();
+    }
+  });
+
+  it('looks beyond a full first page and closes if the optional task binding is gone', async () => {
+    const wide = vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+    workspacePanels.set('roz:', { kind: 'task', taskId: 'older', role: 'reviewer' });
+    rozApi.tasks.mockImplementation(async (_, offset) => Response.json(offset
+      ? [{ id: 'older', latestReviewSessionId: 'older-review' }]
+      : Array.from({ length: 200 }, (_, i) => ({ id: String(i), status: 'completed' }))));
+    rozApi.taskSession.mockImplementation(async () => Response.json(null));
+    try {
+      const view = render(<MemoryRouter initialEntries={['/roz']}><RozPage>chat</RozPage></MemoryRouter>);
+      await waitFor(() => expect(rozApi.taskSession).toHaveBeenCalledWith('older-review', expect.anything()));
+      await waitFor(() => expect(workspacePanels.get('roz:')).toBeUndefined());
+      expect(view.queryByRole('complementary')).toBeNull();
+    } finally {
+      wide.mockRestore();
+      workspacePanels.delete('roz:');
+      rozApi.taskSession.mockReset();
+    }
+  });
+
+  it.each(['deleted', 'missing', 'narrow', 'mobile', 'explicit'])('guards automatic inspector restore: %s', async mode => {
+    const wide = vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: mode !== 'narrow', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+    const task = { id: 'one', title: 'First', status: 'running', provider: 'pi', latestSessionId: 'exec' };
+    rozApi.tasks.mockImplementation(async () => Response.json([
+      { ...task, id: 'other', title: 'Other', latestSessionId: 'other' },
+      ...(mode === 'missing' ? [] : [{ ...task, deletion: mode === 'deleted' ? 1 : 0 }]),
+    ]));
+    workspacePanels.set('roz:', { kind: 'task', taskId: 'one', role: 'executor' });
+    rozApi.taskSession.mockClear();
+    try {
+      const state = mode === 'explicit' ? { rozOutputPath: '/work/report' } : null;
+      const view = render(<MemoryRouter initialEntries={[{ pathname: '/roz', state }]}>
+        <RozPage isMobile={mode === 'mobile'}>chat</RozPage>
+      </MemoryRouter>);
+      await view.findByText('Other');
+      expect(rozApi.taskSession).not.toHaveBeenCalled();
+      expect(view.queryByRole('complementary')).toBeNull();
+      if (mode === 'explicit') expect(openFileInEditorSpy).toHaveBeenCalledWith('/work/report');
+      if (mode === 'deleted' || mode === 'missing') expect(workspacePanels.get('roz:')).toBeUndefined();
+    } finally {
+      wide.mockRestore();
+      workspacePanels.delete('roz:');
+    }
   });
 
   it('restores and saves the inspector width under the Roz key', async () => {

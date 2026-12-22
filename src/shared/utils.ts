@@ -5,7 +5,79 @@ import type { Nodes, Root } from 'mdast';
 import { twMerge } from 'tailwind-merge';
 
 import { CLI_DEFAULT_SENTINEL_LABELS, CLI_DEFAULT_SENTINELS, PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
-import type { ChatMessage, LLMProvider, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
+import type { ChatMessage, LLMProvider, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand, WorkspacePanel } from '@/shared/types';
+
+//----------------- TAB-LOCAL WORKSPACE MEMORY ------------
+
+/** Keep the last 50 selections across route unmounts. Storage is only a reload backup. */
+export function createSessionLru<T>(storageKey: string, parse: (value: T) => T | undefined) {
+  // Insertion order tracks recency even when the browser refuses storage access.
+  const entries = new Map<string, T>();
+  const limit = 50;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(storageKey) ?? '[]');
+    if (Array.isArray(stored)) {
+      for (const pair of stored.slice(-limit)) {
+        if (!Array.isArray(pair) || typeof pair[0] !== 'string' || !pair[1]) continue;
+        const value = parse(pair[1]);
+        if (value !== undefined) entries.set(pair[0], value);
+      }
+    }
+  } catch {
+    // Disabled storage and malformed JSON are both a cold start.
+  }
+
+  function persist() {
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify([...entries]));
+    } catch {
+      // A failed update must not resurrect a stale selection on reload.
+      try { sessionStorage.removeItem(storageKey); } catch { /* memory only */ }
+    }
+  }
+
+  function touch(key: string, value: T) {
+    entries.delete(key);
+    entries.set(key, value);
+    if (entries.size > limit) entries.delete(entries.keys().next().value!);
+    persist();
+  }
+
+  return {
+    get(key: string) {
+      const value = entries.get(key);
+      if (value !== undefined) touch(key, value);
+      return value;
+    },
+    set(key: string, value: T) {
+      const parsed = parse(value);
+      if (parsed !== undefined) touch(key, parsed);
+    },
+    delete(key: string) {
+      if (entries.delete(key)) persist();
+    },
+  };
+}
+
+/** Whitelist both hydrated and new panel records so transient editor fields never reach storage. */
+export const workspacePanels = createSessionLru<WorkspacePanel>('workspace:panels:v1', panel => {
+  if (panel.kind === 'task') {
+    const { taskId, role } = panel;
+    if (typeof taskId === 'string' && taskId && (role === 'executor' || role === 'reviewer')) {
+      return { kind: 'task', taskId, role };
+    }
+  } else if (panel.kind === 'file') {
+    const { path, projectId, line, editorWidth, editorExpanded } = panel;
+    if (typeof path === 'string' && path.trim() && typeof projectId === 'string' && projectId
+      && (line === null || (Number.isSafeInteger(line) && line > 0))
+      && Number.isFinite(editorWidth) && editorWidth > 0 && typeof editorExpanded === 'boolean') {
+      return { kind: 'file', path, projectId, line, editorWidth, editorExpanded };
+    }
+  }
+  return undefined;
+});
+
+// ---------------------------
 
 //----------------- MARKDOWN DIAGRAMS ------------
 
