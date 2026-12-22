@@ -8,6 +8,8 @@ const CHUNK_BYTES = 256 * 1024;
 async function nativeOpenTranscripts(): Promise<string[] | null> {
   // Restrict the process selection to Codex. Merely finding a rollout on disk
   // proves no liveness; lsof supplies positive evidence of a live writer.
+  // An open .jsonl.zst can be cold compression, not an active turn. Codex
+  // restores the writable .jsonl before appending; only inspect that file.
   try {
     const { stdout } = await execFileAsync('lsof', ['-n', '-P', '-Fn', '-c', 'codex'], { timeout: 2000, maxBuffer: 4 * 1024 * 1024 });
     return [...new Set(stdout.split('\n').filter(line => line.startsWith('n') && line.includes('/sessions/') && line.endsWith('.jsonl')).map(line => line.slice(1)))].slice(0, 256);

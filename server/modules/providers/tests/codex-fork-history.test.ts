@@ -3,6 +3,7 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/pro
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
@@ -137,5 +138,22 @@ test('missing and invalid inherited history fail visibly instead of returning an
     const cyclic = await rollout(root, 'cycle', [], { history_base: { thread_id: 'cycle', end_byte_offset: 1 } });
     assert.ok(cyclic);
     await assert.rejects(provider.fetchHistory('cycle'), { code: 'CODEX_HISTORY_SOURCE_INVALID' });
+  });
+});
+
+test('compressed ancestors honor the original byte boundary and reject short snapshots', { skip: !zlib.zstdCompressSync }, async () => {
+  await withRollouts(async (root) => {
+    const source = await rollout(root, 'source', turn('turn-a', '原文'.repeat(20000)), {}, false);
+    const base = await reference('source', source);
+    await rollout(root, 'fork', [], base);
+    await appendFile(source, encode(turn('turn-later', 'not inherited')));
+    await writeFile(source + '.zst', zlib.zstdCompressSync(await readFile(source)));
+    await rm(source);
+    const provider = new CodexSessionsProvider();
+    const history = await provider.fetchHistory('fork');
+    assert.equal(history.total, 2);
+    assert.equal(history.messages[0].content, '原文'.repeat(20000));
+    await writeFile(source + '.zst', zlib.zstdCompressSync('{}\n'));
+    await assert.rejects(provider.fetchHistory('fork'), { code: 'CODEX_HISTORY_SOURCE_INVALID' });
   });
 });

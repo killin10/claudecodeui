@@ -23,9 +23,11 @@ import type {
 } from '@/shared/index.js';
 import {
   AppError,
+  codexRolloutPaths,
   createNormalizedMessage,
   hasExternalTranscriptWatcher,
   isOwnerScopedProvider,
+  resolveCodexRollout,
   sliceTailPage,
 } from '@/shared/index.js';
 
@@ -155,7 +157,9 @@ async function deleteSessionArtifacts(session: NonNullable<ReturnType<typeof ses
     ...sessionsDb.getSupersededTranscriptPaths(session.session_id),
   ];
   let removed = false;
-  for (const transcript of transcripts) {
+  // An explicit delete can race compression or resume, including on old segments.
+  const files = session.provider === 'codex' ? transcripts.flatMap(codexRolloutPaths) : transcripts;
+  for (const transcript of new Set(files)) {
     removed = (await removeFileIfExists(transcript)) || removed;
   }
   return removed;
@@ -206,12 +210,14 @@ async function readClearedContextSegment(
   segment: ClearedContextSegment,
 ): Promise<NormalizedMessage[]> {
   const providerSessions = providerRegistry.resolveProvider(provider).sessions;
+  const transcriptPath = provider === 'codex' && segment.jsonlPath
+    ? resolveCodexRollout(segment.jsonlPath) : segment.jsonlPath;
   const loadFull = () => providerSessions.fetchHistory(sessionId, {
     limit: null,
     offset: 0,
     projectPath,
     providerSessionId: segment.providerSessionId,
-    transcriptPath: segment.jsonlPath ?? undefined,
+    transcriptPath: transcriptPath ?? undefined,
   });
 
   // A reader that parses a per-session file cannot find this part without its
@@ -223,7 +229,7 @@ async function readClearedContextSegment(
     ? null
     : await sessionHistoryCache.getFullHistory({
       sessionId: `${sessionId}\u0000${segment.providerSessionId}`,
-      transcriptPath: segment.jsonlPath,
+      transcriptPath,
       loadFull,
     }) ?? await loadFull();
 
@@ -276,9 +282,10 @@ async function readCurrentContextHistory(
   // stat-validated full-transcript cache instead of re-parsing per request.
   // Cursor, OpenCode, and managed-transcript providers stay on the direct path.
   const usesTranscriptFileCache = providerSessions.usesTranscriptFileCache ?? (provider === 'claude');
-  const transcriptPath = usesTranscriptFileCache
-    ? session.jsonl_path
-    : null;
+  // Validate the file the provider will actually read, even when the row
+  // still names a compressed copy and resume has already recreated the plain one.
+  const indexedPath = usesTranscriptFileCache ? session.jsonl_path : null;
+  const transcriptPath = provider === 'codex' && indexedPath ? resolveCodexRollout(indexedPath) : indexedPath;
   const fullHistory = await sessionHistoryCache.getFullHistory({
     sessionId,
     transcriptPath,

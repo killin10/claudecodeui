@@ -1,4 +1,3 @@
-import { digestReason, digestRuleJoins } from './digest-exclusion.js';
 import type { Database } from 'better-sqlite3';
 
 import { getConnection } from '@/modules/database/connection.js';
@@ -8,6 +7,8 @@ import { sessionMessagesDb } from '@/modules/database/repositories/session-messa
 import { canAccessIndexedSession, ownerVisibilityFilter } from '@/modules/database/repositories/session-visibility.js';
 import { isManagedTranscriptProvider, isOwnerScopedProvider, normalizeProjectPath } from '@/shared/index.js';
 import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
+
+import { digestReason, digestRuleJoins } from './digest-exclusion.js';
 
 type SessionRow = {
   session_id: string;
@@ -847,19 +848,20 @@ export const sessionsDb = {
    *
    * The filesystem watcher only knows provider ids (they come from transcript
    * file names), so it uses this lookup to translate disk artifacts back to
-   * the app-facing session row before broadcasting sidebar updates.
+   * the app-facing session row before broadcasting sidebar updates. Codex
+   * passes its provider to avoid collisions with unrelated native ids.
    */
-  getSessionByProviderSessionId(providerSessionId: string): SessionRow | null {
+  getSessionByProviderSessionId(providerSessionId: string, provider?: string): SessionRow | null {
     const db = getConnection();
     const row = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
-         WHERE provider_session_id = ?
+         WHERE provider_session_id = ? AND (? IS NULL OR provider = ?)
          ORDER BY julianday(COALESCE(updated_at, created_at, '1970-01-01T00:00:00.000Z')) DESC, session_id DESC
          LIMIT 1`
       )
-      .get(providerSessionId) as SessionRow | undefined;
+      .get(providerSessionId, provider ?? null, provider ?? null) as SessionRow | undefined;
 
     return normalizeSessionRow(row) ?? null;
   },
@@ -1149,6 +1151,18 @@ export const sessionsDb = {
     ).run(normalizedProjectPath, sessionId);
   },
 
+  /** Provider sync repairs a storage-only change without touching activity, titles or archive state. */
+  replaceTranscriptPath(sessionId: string, previous: string, next: string): void {
+    getConnection().prepare('UPDATE sessions SET jsonl_path = ? WHERE session_id = ? AND jsonl_path = ?')
+      .run(next, sessionId, previous);
+  },
+
+  /** Provider pruning must not remove a session repointed during asynchronous filesystem checks. */
+  deleteSessionIfTranscriptUnchanged(sessionId: string, expected: string): boolean {
+    return getConnection().prepare('DELETE FROM sessions WHERE session_id = ? AND jsonl_path = ?')
+      .run(sessionId, expected).changes > 0;
+  },
+
   deleteSessionById(sessionId: string): boolean {
     const db = getConnection();
     return db.prepare('DELETE FROM sessions WHERE session_id = ?').run(sessionId).changes > 0;
@@ -1171,14 +1185,14 @@ export const sessionsDb = {
    * Used by the session synchronizer to find rows whose transcript has been
    * deleted underneath the index.
    */
-  getSessionsWithTranscriptPath(): Array<{ session_id: string; jsonl_path: string }> {
+  getSessionsWithTranscriptPath(): Array<{ session_id: string; provider: string; jsonl_path: string }> {
     const db = getConnection();
     return db
       .prepare(
-        `SELECT session_id, jsonl_path
+        `SELECT session_id, provider, jsonl_path
          FROM sessions
          WHERE jsonl_path IS NOT NULL AND jsonl_path <> ''`
       )
-      .all() as Array<{ session_id: string; jsonl_path: string }>;
+      .all() as Array<{ session_id: string; provider: string; jsonl_path: string }>;
   },
 };

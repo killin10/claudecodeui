@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { isCodexRollout, readJsonlLines } from '@/shared/index.js';
 import type { AnyRecord, SubscriptionUsage, SubscriptionUsageWindow } from '@/shared/types.js';
 
 /** The newest rate-limit row sits at the end of a rollout; this much tail always holds the last turns. */
@@ -186,7 +187,8 @@ async function listRecentRollouts(sessionsRoot: string, limit: number): Promise<
         const dayPath = path.join(sessionsRoot, year, month, day);
         let names: string[];
         try {
-          names = (await fsp.readdir(dayPath)).filter((name) => name.endsWith('.jsonl'));
+          const rollouts = new Set((await fsp.readdir(dayPath)).filter(isCodexRollout));
+          names = [...rollouts].filter(name => !name.endsWith('.zst') || !rollouts.has(name.slice(0, -4)));
         } catch {
           continue;
         }
@@ -221,7 +223,14 @@ async function listRecentRollouts(sessionsRoot: string, limit: number): Promise<
 export async function readCodexPlanUsage(sessionsRoot: string): Promise<SubscriptionUsage> {
   for (const filePath of await listRecentRollouts(sessionsRoot, MAX_ROLLOUTS_SCANNED)) {
     try {
-      const usage = findCodexPlanUsage(await readTail(filePath));
+      let usage: SubscriptionUsage | null = null;
+      if (filePath.endsWith('.jsonl.zst')) {
+        for await (const line of readJsonlLines(filePath)) {
+          if (line.includes('"rate_limits"')) usage = findCodexPlanUsage(line) ?? usage;
+        }
+      } else {
+        usage = findCodexPlanUsage(await readTail(filePath));
+      }
       if (usage) {
         return usage;
       }

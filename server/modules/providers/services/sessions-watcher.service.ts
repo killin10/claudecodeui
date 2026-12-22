@@ -7,7 +7,7 @@ import chokidar, { type FSWatcher } from 'chokidar';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
-import type { LLMProvider } from '@/shared/types.js';
+import { resolveCodexRollout, type LLMProvider } from '@/shared/index.js';
 
 type WatcherEventType = 'add' | 'change';
 
@@ -234,7 +234,7 @@ async function onUpdate(
 export async function initializeSessionsWatcher(): Promise<void> {
   console.log('Setting up session watchers');
 
-  const initialSync = await sessionSynchronizerService.synchronizeSessions();
+  const initialSync = await sessionSynchronizerService.synchronizeSessions('startup');
   console.log('Initial session synchronization complete', {
     processedByProvider: initialSync.processedByProvider,
     prunedOrphans: initialSync.prunedOrphans,
@@ -266,6 +266,13 @@ export async function initializeSessionsWatcher(): Promise<void> {
         })
         .on('change', (filePath: string) => {
           void onUpdate('change', filePath, provider);
+        })
+        .on('unlink', (filePath: string) => {
+          // The add event may have arrived while both representations still
+          // existed. Only sync the surviving variant; deletion belongs to prune.
+          if (provider !== 'codex' || !isWatcherTargetFile(provider, filePath)) return;
+          const sibling = resolveCodexRollout(filePath);
+          if (sibling !== filePath) void onUpdate('change', sibling, provider);
         })
         .on('error', (error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);

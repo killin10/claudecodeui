@@ -1,8 +1,6 @@
-import fsSync from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { readCodexOwnedThreadIds } from '@/modules/providers/list/codex/codex-cli-liveness.provider.js';
@@ -10,6 +8,7 @@ import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.
 import { historicalCodexWindow } from '@/modules/providers/list/codex/codex-window.provider.js';
 import { CodexCompactionHistory } from '@/modules/providers/list/codex/codex-compaction.provider.js';
 import { unifiedDiffToTexts } from '@/modules/providers/list/codex/codex-diff.provider.js';
+import { isCodexRollout, readJsonlLines, resolveCodexRollout } from '@/shared/index.js';
 import { parseFilesInputTag, toImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import { prepareTranscriptMessages } from '@/shared/message-unification.js';
@@ -166,11 +165,12 @@ async function readCodexLiveTurnIds(filePath: string): Promise<string[]> {
 
 /** Resolve reference-backed history without requiring the source to remain indexed. */
 async function findCodexHistorySource(filePath: string, threadId: string): Promise<string | null> {
-  const indexed = sessionsDb.getSessionByProviderSessionId(threadId);
+  const indexed = sessionsDb.getSessionByProviderSessionId(threadId, PROVIDER);
   if (indexed?.provider === PROVIDER && indexed.jsonl_path) {
     try {
-      if ((await fsp.stat(indexed.jsonl_path)).isFile()) {
-        return indexed.jsonl_path;
+      const rollout = resolveCodexRollout(indexed.jsonl_path);
+      if ((await fsp.stat(rollout)).isFile()) {
+        return rollout;
       }
     } catch {
       // The native CLI can archive a rollout without updating the app row.
@@ -203,59 +203,42 @@ async function* readCodexRolloutLines(
   endByteOffset?: number,
   ancestors = new Set<string>(),
 ): AsyncGenerator<string> {
-  const canonicalPath = await fsp.realpath(filePath);
+  const canonicalPath = await fsp.realpath(resolveCodexRollout(filePath));
   if (ancestors.has(canonicalPath) || ancestors.size >= 128) {
     throw new AppError('Codex fork history contains a cyclic or excessively deep source chain.', {
       code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
     });
   }
-  if (endByteOffset !== undefined) {
-    if ((await fsp.stat(canonicalPath)).size < endByteOffset) {
-      throw new AppError('The source transcript is shorter than the Codex fork snapshot.', {
-        code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
-      });
-    }
-    if (endByteOffset === 0) return;
-  }
   const nextAncestors = new Set(ancestors).add(canonicalPath);
-  const stream = fsSync.createReadStream(canonicalPath, {
-    ...(endByteOffset !== undefined ? { end: endByteOffset - 1 } : {}),
-  });
-  const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
   let readMetadata = false;
-  try {
-    for await (const line of lines) {
-      let entry: AnyRecord | undefined;
-      if (!readMetadata) {
-        try { entry = readObjectRecord(JSON.parse(line)) ?? undefined; } catch { /* Skip malformed rows. */ }
-      }
-      if (entry?.type === 'session_meta') {
-        readMetadata = true;
-        const payload = readObjectRecord(entry.payload);
-        if (payload?.history_base != null) {
-          const base = readObjectRecord(payload.history_base);
-          const threadId = readNonEmptyString(base?.thread_id);
-          const offset = base?.end_byte_offset;
-          if (!threadId || !/^[a-zA-Z0-9-]+$/.test(threadId)
-            || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
-            throw new AppError('Codex fork history has an invalid source boundary.', {
-              code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
-            });
-          }
-          const sourcePath = await findCodexHistorySource(canonicalPath, threadId);
-          if (!sourcePath) {
-            throw new AppError('The source transcript referenced by this Codex fork is unavailable.', {
-              code: 'CODEX_HISTORY_SOURCE_UNAVAILABLE', statusCode: 502,
-            });
-          }
-          yield* readCodexRolloutLines(sourcePath, offset, nextAncestors);
-        }
-      }
-      yield line;
+  for await (const line of readJsonlLines(canonicalPath, endByteOffset)) {
+    let entry: AnyRecord | undefined;
+    if (!readMetadata) {
+      try { entry = readObjectRecord(JSON.parse(line)) ?? undefined; } catch { /* Skip malformed rows. */ }
     }
-  } finally {
-    lines.close();
-    stream.destroy();
+    if (entry?.type === 'session_meta') {
+      readMetadata = true;
+      const payload = readObjectRecord(entry.payload);
+      if (payload?.history_base != null) {
+        const base = readObjectRecord(payload.history_base);
+        const threadId = readNonEmptyString(base?.thread_id);
+        const offset = base?.end_byte_offset;
+        if (!threadId || !/^[a-zA-Z0-9-]+$/.test(threadId)
+          || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
+          throw new AppError('Codex fork history has an invalid source boundary.', {
+            code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
+          });
+        }
+        const sourcePath = await findCodexHistorySource(canonicalPath, threadId);
+        if (!sourcePath) {
+          throw new AppError('The source transcript referenced by this Codex fork is unavailable.', {
+            code: 'CODEX_HISTORY_SOURCE_UNAVAILABLE', statusCode: 502,
+          });
+        }
+        yield* readCodexRolloutLines(sourcePath, offset, nextAncestors);
+      }
+    }
+    yield line;
   }
 }
 
@@ -1001,7 +984,7 @@ async function findFileWithSuffix(directory: string, suffix: string, depth: numb
       subdirectories.push(path.join(directory, entry.name));
       continue;
     }
-    if (entry.name.endsWith(suffix)) {
+    if (entry.name.endsWith(suffix) || entry.name.endsWith(suffix + '.zst')) {
       return path.join(directory, entry.name);
     }
   }
@@ -1040,16 +1023,7 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
   const transcript: CodexSubagentTranscript = { activity };
   const pendingResults = new Map<string, SubagentActivity>();
 
-  let fileStream;
-  try {
-    fileStream = fsSync.createReadStream(filePath);
-  } catch {
-    return transcript;
-  }
-
-  const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-  for await (const line of rl) {
+  for await (const line of readJsonlLines(resolveCodexRollout(filePath))) {
     if (!line.trim()) {
       continue;
     }
@@ -1932,7 +1906,9 @@ async function attachCodexSubagentTranscripts(
     if (record.agentThreadId) {
       const rolloutPath = await findCodexSubagentRollout(parentFilePath, record.agentThreadId);
       if (rolloutPath) {
-        const transcript = await readCodexSubagentTranscript(rolloutPath);
+        // A corrupt child must not discard its parent's entire history.
+        const transcript = await readCodexSubagentTranscript(rolloutPath)
+          .catch((): CodexSubagentTranscript => ({ activity: [] }));
         if (transcript.activity.length > 0) {
           record.message.subagentTools = transcript.activity
             .slice(-MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)
@@ -1957,6 +1933,7 @@ async function attachCodexSubagentTranscripts(
 /** The provider registry uses this reader for session history and message edits. */
 export class CodexSessionsProvider implements IProviderSessions {
   readonly usesTranscriptFileCache = true;
+  readonly isWatchTargetFile = isCodexRollout;
 
   watchRootDir = (): string => path.join(os.homedir(), '.codex', 'sessions');
   /**

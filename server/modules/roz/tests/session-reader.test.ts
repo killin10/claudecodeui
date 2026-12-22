@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 
 import {
   closeConnection,
   getConnection,
   initializeDatabase,
   sessionMessagesDb,
+  sessionsDb,
 } from '@/modules/database/index.js';
 
 import { rozSessionReader } from '../roz-session-reader.service.js';
@@ -81,5 +86,30 @@ test('Roz inspection scopes searches, rejects unknown/private ids and redacts ti
   } finally {
     closeConnection();
     delete process.env.DATABASE_PATH;
+  }
+});
+
+test('L2 digest forward cursors read Codex compressed rollouts', { skip: !zlib.zstdCompressSync }, async () => {
+  closeConnection();
+  process.env.DATABASE_PATH = ':memory:';
+  const root = await mkdtemp(path.join(os.tmpdir(), 'roz-codex-digest-'));
+  try {
+    await initializeDatabase();
+    getConnection().exec("INSERT INTO users(id,username,password_hash) VALUES(1,'one','x')");
+    const file = path.join(root, 'rollout-digest.jsonl.zst');
+    await writeFile(file, zlib.zstdCompressSync(['first', 'second'].map(message => JSON.stringify({
+      type: 'event_msg', payload: { type: 'user_message', message },
+    })).join('\n')));
+    sessionsDb.createSession('digest', 'codex', root, 'Digest', undefined, undefined, file);
+    const input = { sessionId: 'digest', direction: 'forward', limit: 1 };
+    const page = await rozSessionReader.read(1, input);
+    assert.equal(page.messages[0].content, 'first');
+    assert.equal(page.nextCursor, 1);
+    const next = await rozSessionReader.read(1, { ...input, cursor: page.nextCursor });
+    assert.equal(next.messages[0].content, 'second');
+    assert.equal(next.nextCursor, null);
+  } finally {
+    closeConnection();
+    await rm(root, { recursive: true, force: true });
   }
 });

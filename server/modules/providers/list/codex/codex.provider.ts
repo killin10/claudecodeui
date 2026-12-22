@@ -1,5 +1,9 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
+import { sessionsDb } from '@/modules/database/index.js';
+import { codexRolloutPaths } from '@/shared/index.js';
 import { AbstractProvider } from '@/modules/providers/shared/base/abstract.provider.js';
 import { relocateCodexRozThread } from '@/modules/providers/list/codex/codex-roz.provider.js';
 import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
@@ -23,6 +27,7 @@ import type {
   IProviderSessions,
 } from '@/shared/interfaces.js';
 
+/** The provider registry wires Codex history, execution, usage and Roz integrations through this adapter. */
 export class CodexProvider extends AbstractProvider {
   readonly runtime: IProviderRuntime = codexRuntime;
   readonly models: IProviderModels = new CodexProviderModels();
@@ -36,6 +41,21 @@ export class CodexProvider extends AbstractProvider {
     getSessionTokenUsage: getCodexSessionTokenUsage,
   };
   readonly roz = {
+    // Roz calls this synchronously inside a transaction. Check presence, not
+    // contents; an unknown/unindexed path must not force a new conversation.
+    isNativeHistoryAvailable: (id: string): boolean => {
+      const row = sessionsDb.getSessionByProviderSessionId(id, 'codex');
+      if (row?.provider !== 'codex' || !row.jsonl_path) return true;
+      try {
+        const candidates = codexRolloutPaths(row.jsonl_path);
+        if (candidates.some(file => fs.lstatSync(file, { throwIfNoEntry: false }))) return true;
+        // Confirm both absences in one directory snapshot, as during pruning.
+        const entries = fs.readdirSync(path.dirname(row.jsonl_path));
+        return candidates.some(file => entries.includes(path.basename(file)));
+      } catch {
+        return true;
+      }
+    },
     relocateThread: ({ thread, directory }: { thread: string; directory: string }) =>
       relocateCodexRozThread(thread, directory),
   };

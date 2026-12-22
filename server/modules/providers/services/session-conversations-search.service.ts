@@ -5,7 +5,7 @@ import readline from 'node:readline';
 import { spawn } from 'cross-spawn';
 import { rgPath } from '@vscode/ripgrep';
 
-import { LLM_PROVIDER_LABELS } from '@/shared/index.js';
+import { LLM_PROVIDER_LABELS, readJsonlLines, resolveCodexRollout } from '@/shared/index.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type { LLMProvider } from '@/shared/types.js';
 import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js';
@@ -549,7 +549,8 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
     const provider = row.provider as SearchableProvider;
 
     const rawJsonlPath = typeof row.jsonl_path === 'string' ? row.jsonl_path.trim() : '';
-    const absoluteJsonlPath = rawJsonlPath ? path.resolve(rawJsonlPath) : '';
+    const transcript = provider === 'codex' && rawJsonlPath ? resolveCodexRollout(rawJsonlPath) : rawJsonlPath;
+    const absoluteJsonlPath = transcript ? path.resolve(transcript) : '';
     if (providerSessions.searchUsesTranscriptFile !== false && (!absoluteJsonlPath || !fsSync.existsSync(absoluteJsonlPath))) {
       continue;
     }
@@ -1038,10 +1039,7 @@ async function parseCodexSessionMatches(
   const seenMessageFingerprints = new Set<string>();
 
   try {
-    const fileStream = fsSync.createReadStream(session.jsonl_path);
-    const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-    for await (const line of rl) {
+    for await (const line of readJsonlLines(session.jsonl_path)) {
       if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) {
         break;
       }
@@ -1061,6 +1059,10 @@ async function parseCodexSessionMatches(
 
       if (entry.type === 'event_msg' && isVisibleCodexUserMessage(entry.payload as AnyRecord)) {
         text = String(entry.payload.message);
+        role = 'user';
+      } else if (entry.type === 'event_msg' && entry.payload?.type === 'item_completed'
+        && entry.payload.item?.type === 'UserMessage') {
+        text = extractCodexText(entry.payload.item.content);
         role = 'user';
       } else if (
         entry.type === 'event_msg'
@@ -1122,6 +1124,9 @@ async function parseCodexSessionMatches(
       });
     }
   } catch {
+    // A damaged frame can fail after emitting rows; don't spend the global
+    // match budget on discarded results.
+    runtime.totalMatches -= matches.length;
     return null;
   }
 
@@ -1245,9 +1250,16 @@ export async function searchConversations(
 
   const sessionsByPathKey = new Map<string, SearchableSessionRow[]>();
   const searchablePathEntries: SearchablePathEntry[] = [];
+  // ripgrep sees compressed bytes, not searchable text. Stream these once
+  // through the regular Codex parser instead of prefiltering them.
+  const matchedSessionKeys = new Set<string>();
 
   for (const session of searchableSessions) {
-    if (providerRegistry.resolveProvider(session.provider).sessions.searchUsesTranscriptFile === false) continue;
+    if (providerRegistry.resolveProvider(session.provider).sessions.searchUsesTranscriptFile === false
+      || (session.provider === 'codex' && session.jsonl_path.endsWith('.jsonl.zst'))) {
+      matchedSessionKeys.add(getSessionKey(session));
+      continue;
+    }
     const normalizedPath = normalizeComparablePath(session.jsonl_path);
     if (!normalizedPath) {
       continue;
@@ -1275,12 +1287,6 @@ export async function searchConversations(
     return { results: [], titleResults, totalMatches: 0, query: safeQuery };
   }
 
-  const matchedSessionKeys = new Set<string>();
-  for (const session of searchableSessions) {
-    if (providerRegistry.resolveProvider(session.provider).sessions.searchUsesTranscriptFile === false) {
-      matchedSessionKeys.add(getSessionKey(session));
-    }
-  }
   for (const fileKey of matchedFileKeys) {
     const sessions = sessionsByPathKey.get(fileKey);
     if (!sessions) {

@@ -14,7 +14,10 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { pipeline } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 import spawn from 'cross-spawn';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
@@ -1370,9 +1373,34 @@ export function sanitizeLeafDirectoryName(inputName: string, label = 'directory 
 }
 
 // ---------------------------
+//----------------- CODEX ROLLOUT STORAGE ------------
+/** Codex discovery, usage and watcher filters accept final rollout names, never temporary files. */
+export function isCodexRollout(filePath: string): boolean {
+  return filePath.endsWith('.jsonl') || filePath.endsWith('.jsonl.zst');
+}
+
+/**
+ * Codex indexing, reading and deletion treat these as one transcript. Prefer
+ * the writable file during overlap. Never derive siblings for unrelated paths.
+ */
+export function codexRolloutPaths(filePath: string): string[] {
+  if (!isCodexRollout(filePath)) return [filePath];
+  const plain = filePath.replace(/\.zst$/, '');
+  return [plain, plain + '.zst'];
+}
+
+/**
+ * History and search may run before the watcher sees compression or resume.
+ * Best-effort read selection only: a failed existence check is NOT proof of deletion.
+ */
+export function resolveCodexRollout(filePath: string): string {
+  return codexRolloutPaths(filePath).find(candidate => fs.existsSync(candidate)) ?? filePath;
+}
+
+// ---------------------------
 //----------------- SESSION SYNCHRONIZER FILESYSTEM HELPERS ------------
 /**
- * Recursively discovers files that match one extension, with optional incremental filtering.
+ * Recursively discovers files matching an extension or provider filename predicate, with optional incremental filtering.
  *
  * Provider synchronizers call this to find transcript artifacts under provider
  * home directories. Pass `lastScanAt` to include only files created after the
@@ -1381,7 +1409,7 @@ export function sanitizeLeafDirectoryName(inputName: string, label = 'directory 
  */
 export async function findFilesRecursivelyCreatedAfter(
   rootDir: string,
-  extension: string,
+  extension: string | ((name: string) => boolean),
   lastScanAt: Date | null,
   fileList: string[] = []
 ): Promise<string[]> {
@@ -1395,7 +1423,7 @@ export async function findFilesRecursivelyCreatedAfter(
         continue;
       }
 
-      if (!entry.isFile() || !entry.name.endsWith(extension)) {
+      if (!entry.isFile() || !(typeof extension === 'string' ? entry.name.endsWith(extension) : extension(entry.name))) {
         continue;
       }
 
@@ -1404,8 +1432,9 @@ export async function findFilesRecursivelyCreatedAfter(
         continue;
       }
 
-      const fileStat = await stat(fullPath);
-      if (fileStat.birthtime > lastScanAt) {
+      // A file replaced during enumeration must not hide later siblings.
+      const fileStat = await stat(fullPath).catch(() => null);
+      if (fileStat && fileStat.birthtime > lastScanAt) {
         fileList.push(fullPath);
       }
     }
@@ -1487,6 +1516,50 @@ export async function buildLookupMap(
 }
 
 /**
+ * Indexers and Codex history, usage and search consume UTF-8 JSONL without
+ * materializing compressed transcripts on disk or in memory. Fork boundaries
+ * are exclusive byte offsets in the original, uncompressed rollout.
+ */
+export async function* readJsonlLines(filePath: string, endByteOffset?: number): AsyncGenerator<string> {
+  if (endByteOffset === 0) return;
+  const compressed = filePath.endsWith('.jsonl.zst');
+  // Earlier Node 22 builds must still load the server and read plain transcripts.
+  if (compressed && !zlib.createZstdDecompress) throw new Error('Zstd rollouts require Node 22.15+ or 24.');
+  const source = fs.createReadStream(filePath, {
+    end: !compressed && endByteOffset !== undefined ? endByteOffset - 1 : undefined,
+  });
+  // pipeline forwards file errors to the iterator and tears down both streams
+  // on decoder failure or early return (metadata match / cancelled search).
+  const stream = compressed ? pipeline(source, zlib.createZstdDecompress(), () => {}) : source;
+  const decoder = new StringDecoder('utf8');
+  let pending = '';
+  let remaining = endByteOffset;
+  try {
+    for await (const chunk of stream) {
+      const bytes: Buffer = remaining === undefined ? chunk : chunk.subarray(0, remaining);
+      const lines = decoder.write(bytes).split('\n');
+      lines[0] = pending + lines[0];
+      pending = lines.pop()!;
+      for (const line of lines) yield line.endsWith('\r') ? line.slice(0, -1) : line;
+      if (remaining !== undefined) {
+        remaining -= bytes.length;
+        if (!remaining) break;
+      }
+    }
+    if (remaining) {
+      throw new AppError('The source transcript is shorter than the Codex fork snapshot.', {
+        code: 'CODEX_HISTORY_SOURCE_INVALID', statusCode: 502,
+      });
+    }
+    pending += decoder.end();
+    if (pending) yield pending;
+  } finally {
+    if (stream !== source) stream.destroy();
+    source.close();
+  }
+}
+
+/**
  * Reads a JSONL file and returns the first extracted payload that matches caller criteria.
  *
  * The caller supplies an `extractor` that validates provider-specific row
@@ -1497,11 +1570,8 @@ export async function extractFirstValidJsonlData<T>(
   filePath: string,
   extractor: (parsedJson: unknown) => T | null | undefined
 ): Promise<T | null> {
-  const fileStream = fs.createReadStream(filePath);
-  const lineReader = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
   try {
-    for await (const line of lineReader) {
+    for await (const line of readJsonlLines(filePath)) {
       const trimmed = line.trim();
       if (!trimmed) {
         continue;
@@ -1523,11 +1593,6 @@ export async function extractFirstValidJsonlData<T>(
     }
   } catch {
     // Ignore malformed or missing artifacts so full scans keep progressing.
-  } finally {
-    // Close on every exit (match, no match, or stream error) so a malformed
-    // artifact cannot leak the file descriptor across repeated watcher scans.
-    lineReader.close();
-    fileStream.close();
   }
 
   return null;

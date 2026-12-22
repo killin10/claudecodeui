@@ -1,9 +1,9 @@
 import path from 'node:path';
-import { access } from 'node:fs/promises';
+import fs from 'node:fs/promises';
 
 import { scanStateDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
-import type { LLMProvider } from '@/shared/types.js';
+import { codexRolloutPaths, type LLMProvider } from '@/shared/index.js';
 
 type SessionSynchronizeResult = {
   processedByProvider: Record<LLMProvider, number>;
@@ -12,54 +12,58 @@ type SessionSynchronizeResult = {
   failures: string[];
 };
 
-const pathExists = async (target: string): Promise<boolean> => {
+type ScanSource = 'startup' | 'list-refresh';
+
+// Only ENOENT is evidence of absence. In particular, keep the row on access
+// errors, resource exhaustion, dangling symlinks or an unexpected directory.
+async function probe(target: string): Promise<'file' | 'missing' | 'unknown'> {
   try {
-    await access(target);
-    return true;
-  } catch {
-    return false;
+    return (await fs.lstat(target)).isFile() ? 'file' : 'unknown';
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown';
   }
-};
+}
 
-/**
- * Removes indexed sessions whose transcript file has disappeared from disk.
- *
- * Nothing else deletes these rows: the synchronizers only ever upsert, and the
- * watcher reacts to `add`/`change` but not `unlink`. A transcript removed by
- * hand — or written by a test run that pointed at the real `~/.claude` — left a
- * permanent sidebar entry that opened an empty "Untitled" session.
- *
- * A row is only dropped when its *containing directory* still exists. That
- * keeps an unmounted or not-yet-created home from being read as "every
- * transcript was deleted" and wiping the whole index.
- */
-const pruneOrphanedSessions = async (): Promise<number> => {
-  const knownDirectoryExists = new Map<string, boolean>();
-  let pruned = 0;
+async function pruneOrphanedSessions(source: ScanSource): Promise<number> {
+  const deleted: Array<{ sessionId: string; provider: string }> = [];
+  try {
+    for (const { session_id: sessionId, provider, jsonl_path: file } of sessionsDb.getSessionsWithTranscriptPath()) {
+      if (await probe(file) !== 'missing') continue;
+      const candidates = provider === 'codex' ? codexRolloutPaths(file) : [file];
 
-  for (const { session_id: sessionId, jsonl_path: jsonlPath } of sessionsDb.getSessionsWithTranscriptPath()) {
-    if (await pathExists(jsonlPath)) {
-      continue;
+      const sibling = candidates.find(candidate => candidate !== file);
+      if (sibling) {
+        const state = await probe(sibling);
+        if (state === 'file') sessionsDb.replaceTranscriptPath(sessionId, file, sibling);
+        if (state !== 'missing') continue;
+      }
+
+      // The two ENOENTs may straddle a resume. Verify both names in one
+      // fresh directory listing, which also confirms the parent is accessible.
+      const entries = await fs.readdir(path.dirname(file), { withFileTypes: true }).catch(() => null);
+      if (!entries) continue;
+      const found = entries.find(entry => candidates.some(candidate => entry.name === path.basename(candidate)));
+      if (found) {
+        if (sibling && found.isFile() && found.name === path.basename(sibling)) {
+          sessionsDb.replaceTranscriptPath(sessionId, file, sibling);
+        }
+        continue;
+      }
+      if (sessionsDb.deleteSessionIfTranscriptUnchanged(sessionId, file)) {
+        deleted.push({ sessionId, provider });
+      }
     }
-
-    const directory = path.dirname(jsonlPath);
-    let directoryExists = knownDirectoryExists.get(directory);
-    if (directoryExists === undefined) {
-      directoryExists = await pathExists(directory);
-      knownDirectoryExists.set(directory, directoryExists);
-    }
-
-    if (!directoryExists) {
-      continue;
-    }
-
-    if (sessionsDb.deleteSessionById(sessionId)) {
-      pruned += 1;
+  } finally {
+    // Even if a later row fails, report the deletes already committed.
+    if (deleted.length) {
+      // JSON avoids console inspection truncating large batches of ids.
+      console.warn('[Sessions] Pruned orphaned sessions', JSON.stringify({
+        timestamp: new Date().toISOString(), source, count: deleted.length, sessions: deleted,
+      }));
     }
   }
-
-  return pruned;
-};
+  return deleted.length;
+}
 
 /**
  * The scan that every `synchronizeSessions()` caller shares while it runs.
@@ -76,7 +80,7 @@ let inFlightSynchronization: Promise<SessionSynchronizeResult> | null = null;
 /**
  * Runs all provider synchronizers and updates scan_state.last_scanned_at.
  */
-async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
+async function runSessionSynchronization(source: ScanSource): Promise<SessionSynchronizeResult> {
   const lastScanAt = scanStateDb.getLastScannedAt();
   const scanBoundary = new Date();
   const processedByProvider: Record<LLMProvider, number> = {
@@ -108,7 +112,7 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
 
   // Pruning is skipped after a partial sync: a provider that just failed may
   // not have re-indexed transcripts it would otherwise have re-created.
-  const prunedOrphans = failures.length === 0 ? await pruneOrphanedSessions() : 0;
+  const prunedOrphans = failures.length === 0 ? await pruneOrphanedSessions(source) : 0;
 
   if (failures.length === 0) {
     scanStateDb.updateLastScannedAt(scanBoundary);
@@ -126,19 +130,19 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
 }
 
 /**
- * Orchestrates provider-specific session indexers and indexed-session lifecycle operations.
+ * Watchers and project lists share provider scans and indexed-session lifecycle operations.
  */
 export const sessionSynchronizerService = {
   /**
    * Scans every provider for new or changed sessions, coalescing concurrent
    * callers onto a single scan.
    */
-  async synchronizeSessions(): Promise<SessionSynchronizeResult> {
+  async synchronizeSessions(source: ScanSource = 'list-refresh'): Promise<SessionSynchronizeResult> {
     if (inFlightSynchronization) {
       return inFlightSynchronization;
     }
 
-    inFlightSynchronization = runSessionSynchronization().finally(() => {
+    inFlightSynchronization = runSessionSynchronization(source).finally(() => {
       inFlightSynchronization = null;
     });
 

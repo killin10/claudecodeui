@@ -1,8 +1,8 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { isCodexRollout, readJsonlLines, resolveCodexRollout } from '@/shared/index.js';
 import {
   buildLookupMap,
   extractFirstValidJsonlData,
@@ -19,7 +19,7 @@ type ParsedSession = {
 };
 
 /**
- * Session indexer for Codex transcript artifacts.
+ * CodexProvider uses this indexer for full scans and individual rollout watcher events.
  */
 export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
   private readonly provider = 'codex' as const;
@@ -32,37 +32,14 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
     const nameMap = await buildLookupMap(path.join(this.codexHome, 'session_index.jsonl'), 'id', 'thread_name');
     const files = await findFilesRecursivelyCreatedAfter(
       path.join(this.codexHome, 'sessions'),
-      '.jsonl',
+      isCodexRollout,
       since ?? null
     );
 
     let processed = 0;
-    for (const filePath of files) {
-      const parsed = await this.processSessionFile(filePath, nameMap);
-      if (!parsed) {
-        continue;
-      }
-
-      const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
-        ?? sessionsDb.getSessionById(parsed.sessionId);
-      if (existingSession) {
-        // If session name is untitled and we now have a name, update it
-        if (existingSession.custom_name === 'Untitled Codex Session' && parsed.sessionName && parsed.sessionName !== 'Untitled Codex Session') {
-          sessionsDb.updateSessionCustomName(existingSession.session_id, parsed.sessionName);
-        }
-      }
-
-      const timestamps = await readFileTimestamps(filePath);
-      sessionsDb.createSession(
-        parsed.sessionId,
-        this.provider,
-        parsed.projectPath,
-        parsed.sessionName,
-        timestamps.createdAt,
-        timestamps.updatedAt,
-        filePath
-      );
-      processed += 1;
+    // An incremental scan may include only the newly created sibling.
+    for (const filePath of new Set(files.map(resolveCodexRollout))) {
+      if (await this.indexRollout(filePath, nameMap)) processed += 1;
     }
 
     return processed;
@@ -72,17 +49,33 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
    * Parses and upserts one Codex session JSONL file.
    */
   async synchronizeFile(filePath: string): Promise<string | null> {
-    if (!filePath.endsWith('.jsonl')) {
+    if (!isCodexRollout(filePath)) {
       return null;
     }
 
     const nameMap = await buildLookupMap(path.join(this.codexHome, 'session_index.jsonl'), 'id', 'thread_name');
+    return this.indexRollout(resolveCodexRollout(filePath), nameMap);
+  }
+
+  private async indexRollout(filePath: string, nameMap: Map<string, string>): Promise<string | null> {
     const parsed = await this.processSessionFile(filePath, nameMap);
-    if (!parsed) {
-      return null;
-    }
+    if (!parsed) return null;
 
     const timestamps = await readFileTimestamps(filePath);
+    if (!timestamps.updatedAt || sessionsDb.isProviderSessionSuperseded(parsed.sessionId, this.provider)) return null;
+    const existing = sessionsDb.getSessionByProviderSessionId(parsed.sessionId, this.provider);
+    if (existing?.jsonl_path) {
+      // Compression mtime isn't conversation activity. The regular upsert can
+      // unarchive the row or change its title, even on a repeated watcher event.
+      if (existing.jsonl_path !== filePath) {
+        sessionsDb.replaceTranscriptPath(existing.session_id, existing.jsonl_path, filePath);
+        return existing.session_id;
+      }
+      if (filePath.endsWith('.zst') || existing.isArchived) return existing.session_id;
+    }
+    if (existing?.custom_name === 'Untitled Codex Session' && parsed.sessionName && parsed.sessionName !== existing.custom_name) {
+      sessionsDb.updateSessionCustomName(existing.session_id, parsed.sessionName);
+    }
     return sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
@@ -134,19 +127,19 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
 
     // App-created sessions are keyed by an app id, so disk-discovered provider
     // ids must be resolved through the provider-id mapping first.
-    const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
+    const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId, this.provider)
       ?? sessionsDb.getSessionById(parsed.sessionId);
     const existingSessionName = existingSession?.custom_name;
     if (existingSessionName && existingSessionName !== 'Untitled Codex Session') {
       return {
         ...parsed,
-        sessionName: normalizeSessionName(existingSessionName, 'Untitled Codex Session'),
+        sessionName: existingSessionName,
       };
     }
 
     let sessionName = nameMap.get(parsed.sessionId);
     if (!sessionName) {
-      sessionName = await this.extractLastAgentMessageFromEnd(filePath);
+      sessionName = await this.extractLastAgentMessage(filePath);
     }
 
     return {
@@ -174,40 +167,21 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
     return typeof source === 'object' && source !== null && 'subagent' in source;
   }
 
-  private async extractLastAgentMessageFromEnd(filePath: string): Promise<string | undefined> {
+  private async extractLastAgentMessage(filePath: string): Promise<string | undefined> {
+    let last: string | undefined;
     try {
-      const content = await readFile(filePath, 'utf8');
-      const lines = content.split(/\r?\n/);
-
-      for (let index = lines.length - 1; index >= 0; index -= 1) {
-        const line = lines[index]?.trim();
-        if (!line) {
-          continue;
-        }
-
-        let parsed: unknown;
+      for await (const line of readJsonlLines(filePath)) {
+        if (!line.includes('last_agent_message')) continue;
         try {
-          parsed = JSON.parse(line);
-        } catch {
-          continue;
-        }
-
-        const data = parsed as Record<string, unknown>;
-        const eventType = typeof data.type === 'string' ? data.type : undefined;
-        const payload = data.payload as Record<string, unknown> | undefined;
-        const payloadType = typeof payload?.type === 'string' ? payload.type : undefined;
-        const lastAgentMessage = typeof payload?.last_agent_message === 'string'
-          ? payload.last_agent_message
-          : undefined;
-
-        if (eventType === 'event_msg' && payloadType === 'task_complete' && lastAgentMessage?.trim()) {
-          return lastAgentMessage;
-        }
+          const row = JSON.parse(line);
+          const message = row?.payload?.last_agent_message;
+          if (row?.type === 'event_msg' && row.payload?.type === 'task_complete'
+            && typeof message === 'string' && message.trim()) last = message;
+        } catch { /* Skip partial rows. */ }
       }
     } catch {
-      // Ignore missing/unreadable files so sync can continue.
+      return undefined;
     }
-
-    return undefined;
+    return last;
   }
 }

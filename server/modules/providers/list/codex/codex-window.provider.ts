@@ -13,6 +13,7 @@ import type {
   ProviderTokenUsageLookupArgs,
   ProviderTokenUsageResult,
 } from '@/shared/types.js';
+import { codexRolloutPaths, isCodexRollout, readJsonlLines } from '@/shared/index.js';
 import { readCodexContextUsage, readObjectRecord } from '@/shared/utils.js';
 
 import { resolveCodexCli } from './codex-cli.js';
@@ -129,7 +130,7 @@ async function findCodexSessionFile(
       continue;
     }
 
-    if (entry.name.includes(providerSessionId) && entry.name.endsWith('.jsonl')) {
+    if (entry.name.includes(providerSessionId) && isCodexRollout(entry.name)) {
       return entryPath;
     }
   }
@@ -185,9 +186,7 @@ export async function getCodexSessionTokenUsage(
   args: ProviderTokenUsageLookupArgs,
 ): Promise<ProviderTokenUsageResult> {
   const { session, providerSessionId } = args;
-  const indexedFilePath = session.jsonl_path && args.fileExists(session.jsonl_path)
-    ? session.jsonl_path
-    : null;
+  const indexedFilePath = session.jsonl_path ? codexRolloutPaths(session.jsonl_path).find(args.fileExists) : null;
   const sessionFilePath = indexedFilePath ?? await findCodexSessionFile(
     path.join(args.getHomeDirectory(), '.codex', 'sessions'),
     providerSessionId,
@@ -196,6 +195,27 @@ export async function getCodexSessionTokenUsage(
 
   if (!sessionFilePath) {
     return args.onMissingNativeSession('CODEX_SESSION_FILE_NOT_FOUND', `Codex session file for "${session.session_id}" was not found.`);
+  }
+
+  if (sessionFilePath.endsWith('.jsonl.zst')) {
+    // Zstd has no random access. Retain only the latest usage and the
+    // context that preceded it; a new turn may not have reported usage yet.
+    let context = '';
+    let snapshot = '';
+    try {
+      for await (const line of readJsonlLines(sessionFilePath)) {
+        if (!/"(turn_context|task_started|token_count)"/.test(line)) continue;
+        let row: AnyRecord;
+        try { row = JSON.parse(line); } catch { continue; }
+        if (row?.type === 'turn_context') context = line;
+        if (row?.type !== 'event_msg') continue;
+        if (row.payload?.type === 'task_started') context = '';
+        if (row.payload?.type === 'token_count' && row.payload.info) snapshot = context + '\n' + line;
+      }
+    } catch {
+      return emptyCodexTokenUsage();
+    }
+    return await findCodexTokenUsage(snapshot, providerSessionId, true, session.session_id) ?? emptyCodexTokenUsage();
   }
 
   const tail = await args.readTextFileTail(sessionFilePath, args.tailBytes);
