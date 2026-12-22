@@ -72,9 +72,11 @@ function validateReport(origin: RozRun, result: ReportPayload): ValidatedReport 
   const digest = bounded(result.digest, 'digest', 400, true);
   const current = rozService.task(origin.owner, origin.task);
   const input = parseRozRunInput(origin.input);
-  const approved =
-    (current.approval === 0 && isTaskRunInput(input) && input.task.approval === 0) ||
-    (Boolean(input.approvalQuestion) && result.approvalDecision === 'approved');
+  // A later reply may re-arm the gate while an answer is still running.
+  const approved = isTaskRunInput(input) && input.task.approval === current.approval && (
+    current.approval === 0 ||
+    (current.revision === origin.revision && Boolean(input.approvalQuestion) && result.approvalDecision === 'approved')
+  );
   const waiting = result.outcome === 'waiting' || !approved;
   const question = waiting ? bounded(result.question || rozStrings(origin.owner).reviewDraft, 'question', 8000) : '';
   const artifacts: Array<{ title: string; body: string }> = [];
@@ -154,7 +156,8 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
   if (reviewing) rozDb.advanceReview(run.owner, run.task);
   const round = policy.round + Number(reviewing);
   const label = reviewing ? strings.reviewerRole : comments ? strings.reviewChanges : strings.reviewApproved;
-  const eventId = recordTaskEvent(run, 'progress', label + ' ' + round + '/' + policy.maxRounds + ' · ' + summary, id);
+  // The summary is the human-readable verdict. Structured comments go to the executor, not a second list.
+  const eventId = recordTaskEvent(run, 'progress', '**' + label + ' ' + round + '/' + policy.maxRounds + '**\n\n' + summary, id);
   persistArtifacts(run, id, eventId, artifacts);
   rozDb.markRunReported(run.id);
   const request = reviewing
@@ -171,12 +174,15 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
 /** Apply a model's explicit task report in the MCP command receipt transaction. */
 export function reportResult(origin: RozRun, reportId: string, result: Record<string, unknown>, reviewQuestion = false) {
   const validated = validateReport(origin, result);
-  const { status, summary, question, artifacts, files } = validated;
+  const { status, summary, artifacts, files } = validated;
 
   rozDb.markRunReported(origin.id);
   const current = rozService.task(origin.owner, origin.task);
   if (current.reviewPolicy) rozDb.cancelPendingReviews(origin.task);
   const queued = rozDb.hasRunInState({ task: origin.task, state: 'queued' });
+  // Only surviving queued work counts. An in-flight delivery is then progress, never
+  // a draft the user could approve for the next stage. Preserve explicit ask_user prompts.
+  const question = queued && result.outcome === 'completed' ? '' : validated.question;
   const paused = current.status === 'paused';
   const next = paused && (queued || question) ? 'paused' : reviewQuestion && question ? 'waiting' : queued ? 'queued' : status;
   rozDb.updateTaskReport(origin.task, next, summary, Date.now(), validated.digest);
@@ -186,8 +192,10 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
     rozDb.cancelPendingInteractions(origin.task);
     eventId = recordTaskEvent(origin, 'progress', summary, reportId);
   } else {
-    rozDb.insertMessage(origin.owner, origin.task, 'assistant', summary);
-    eventId = recordTaskEvent(origin, question ? 'question' : 'delivery', question || summary, reportId);
+    const summaryMessageId = rozDb.insertMessage(origin.owner, origin.task, 'assistant', summary);
+    const body = !question || summary.includes(question) ? summary
+      : question.includes(summary) ? question : summary + '\n\n' + question;
+    eventId = recordTaskEvent(origin, question ? 'question' : 'delivery', body, reportId, Date.now(), question || summary);
     if (files !== null) rozDb.markMessageFilesReported(eventId);
     rozDb.cancelPendingInteractions(origin.task);
     if (question) {
@@ -199,7 +207,7 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
         timelineEntryId: eventId,
         kind: 'question',
         prompt: question,
-        payloadJson: reviewQuestion ? JSON.stringify({ source: 'review' }) : undefined,
+        payloadJson: JSON.stringify({ summaryMessageId, ...(reviewQuestion && { source: 'review' }) }),
       });
     }
   }

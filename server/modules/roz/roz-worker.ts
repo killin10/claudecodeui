@@ -100,6 +100,8 @@ function claim(run: RozRun): boolean {
     context.task.title = current.title;
     context.task.criteria = current.criteria;
     context.task.reviewPolicy = current.reviewPolicy;
+    context.task.approval = current.approval;
+    if (current.revision !== run.revision) context.approvalQuestion = '';
     context.task.question = current.question;
     context.task.questionId = current.questionId;
     // A handoff already contains its own artifacts; avoid duplicating large diffs.

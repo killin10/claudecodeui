@@ -45,6 +45,11 @@ test('background reports stay quiet and scannable without changing the reporting
   assert.match(rozInstructions(''), /same workflow.*reply_to_task.*title.*criteria.*review/);
   assert.match(task, /task.title.*task.criteria.*task.reviewPolicy.*supersede/);
   assert.match(task, /ask_user\(summary, question, eventKey, artifacts\?\)/);
+  assert.match(rozInstructions(''), /reply_to_task.*requiresApproval.*stage/);
+  assert.match(task, /task\.approval.*approvalQuestion.*approvalDecision/);
+  assert.doesNotMatch(task, /External delivery is draft only/i);
+  assert.match(task, /external delivery.*draft.*explicit.*recipient.*exact content.*scope.*receipt/i);
+  assert.match(rozInstructions('task', true), /summary.*conclusion.*- \*\*keyword\*\*.*path:line.*1\).*2\)/i);
   assert.match(task, /distinct eventKey.*only for retries/);
   assert.match(task, /cumulative digest.*80–180.*entire task/);
   assert.match(task, /never create external timers.*trackingCron.*deadline fires/);
@@ -305,11 +310,19 @@ test('an in-flight supplement survives duplicate reconciliation and provider han
   assert.equal(saved.artifacts.length, 1);
   assert.equal(saved.runs.length, 2);
   assert.equal(saved.task.status, 'queued');
-  assert.equal(saved.task.displayStatus, 'waiting');
+  // A superseded deliver_result must not invent an approval prompt for the queued revision.
+  assert.equal(saved.task.displayStatus, 'queued');
+  assert.equal(saved.task.questionId, '');
   const next = getConnection()
-    .prepare("SELECT model FROM roz_runs WHERE task_id=? AND state='queued'")
+    .prepare(`UPDATE roz_runs SET state='active' WHERE task_id=? AND state='queued' RETURNING ${ROZ_RUN_COLS}`)
     .get(task.id) as RozRun;
   assert.equal(next.model, 'B');
+  assert.equal(JSON.parse(next.input).task.approval, 1);
+  reportResult(next, 'draft-2', { outcome: 'completed', summary: 'Updated draft', artifacts: [] });
+  settle(next, 'succeeded', '');
+  const updated = rozService.detail(1, task.id);
+  assert.equal(updated.task.displayStatus, 'waiting');
+  assert.equal(updated.task.question, rozStrings(1).reviewDraft);
 });
 
 test('a late foreground result honors end, while unverified cancellation stays interrupted', () => {
@@ -688,7 +701,7 @@ test('reply schema upgrade retires existing native Codex main tools once without
     return id;
   };
   const old = bind('old-stage-tools');
-  db.prepare("DELETE FROM app_config WHERE key='roz.reply-stage-tools'").run();
+  db.prepare("UPDATE app_config SET value='1' WHERE key='roz.reply-stage-tools'").run();
   await initializeDatabase();
   const fresh = bind('new-stage-tools');
   assert.notEqual(fresh, old);
@@ -727,7 +740,7 @@ test('task questions survive supplements, validate references, and deliver a tex
   const pending = rozService.task(1, item.id);
   const question = taskEvents(1, 0).find(event => event.task === item.id)!;
   assert.equal(question.run, pending.questionId);
-  assert.equal(question.body, pending.question);
+  assert.equal(question.body, 'Need version\n\n' + pending.question);
   for (const prefix of ['roz', 'assistant']) {
     const quote = `[Delivery](/${prefix}#${prefix}-event-${question.id}) keep it`;
     assert.equal(referencedEvent(1, quote)?.reference, pending.questionId);
@@ -1863,16 +1876,18 @@ test('separate task default execution persists, survives partial main updates, v
   const replySchema = schemas.find(tool => tool.name === 'reply_to_task')!.inputSchema;
   const createSchema = schemas.find(tool => tool.name === 'create_task')!.inputSchema;
   assert.deepEqual(replySchema.required, ['taskId', 'revision', 'body']);
-  for (const key of ['title', 'criteria', 'review']) {
+  for (const key of ['title', 'criteria', 'review', 'requiresApproval']) {
     assert.deepEqual(replySchema.properties[key], createSchema.properties[key]);
   }
   const existing = rozService.create(owner, mainExecution, {
     title: 'Check', requirement: 'Inspect', criteria: 'Read only', requiresApproval: false,
   });
   const reply = { taskId: existing.id, revision: existing.revision, body: 'Implement', title: ' Fix ',
-    criteria: 'Test', review: { enabled: true } };
+    criteria: 'Test', review: { enabled: true }, requiresApproval: true };
   await memoryTool('reply_to_task', { ...reply, title: ' ' }, true);
+  await memoryTool('reply_to_task', { ...reply, requiresApproval: 'false' }, true);
   const receipt = await memoryTool('reply_to_task', reply);
+  assert.equal(rozService.task(owner, existing.id).approval, 1);
   assert.deepEqual(receipt, { taskId: existing.id, accepted: true, title: 'Fix', status: 'queued', effective: 'next_run' });
   assert.deepEqual(await memoryTool('reply_to_task', reply), receipt);
   assert.equal(rozService.task(owner, existing.id).revision, existing.revision + 1);

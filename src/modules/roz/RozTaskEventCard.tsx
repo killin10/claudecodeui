@@ -150,6 +150,16 @@ function EventTime({ time }: { time: number }) {
   );
 }
 
+// Ordinary progress still previews its first line. The review status is a separate Markdown block.
+function progressPreview(body: string) {
+  const [first, ...rest] = body.trimStart().split(/\r?\n/);
+  const status = /^\*\*(.+ \d+\/\d+)\*\*$/.exec(first);
+  if (!status) return first;
+  const conclusion = rest.find(line => line.trim())?.trim()
+    .replace(/^(?:#{1,6}|[-*+])\s+/, '').replace(/\*\*|\x60/g, '');
+  return conclusion ? status[1] + ' · ' + conclusion : status[1];
+}
+
 const PREVIEW_HEIGHT = 360;
 
 function EventBody({ event, targeted }: { event: RozTaskEvent; targeted: boolean }) {
@@ -158,7 +168,11 @@ function EventBody({ event, targeted }: { event: RozTaskEvent; targeted: boolean
   const content = useRef<HTMLDivElement>(null);
   // The rendered height depends on wrapping, code and tables, not character count.
   const [overflows, setOverflows] = useState(false);
-  const long = event.kind === 'delivery' && overflows;
+  // Only fold a separable draft. A standalone or embedded question must never disappear under the fade.
+  const prompt = event.kind === 'question' && event.question && event.body.endsWith('\n\n' + event.question)
+    ? event.question : '';
+  const foldable = event.kind === 'delivery' || Boolean(prompt);
+  const long = foldable && overflows;
   // An explicit collapse lasts until a new quoted jump needs the whole passage.
   const [choice, setChoice] = useState<{ open: boolean; key: string }>();
   const quoted = targeted && typeof location.state?.rozQuote === 'string';
@@ -167,26 +181,30 @@ function EventBody({ event, targeted }: { event: RozTaskEvent; targeted: boolean
 
   useLayoutEffect(() => {
     const node = content.current;
-    if (!node || event.kind !== 'delivery') return;
+    if (!node || !foldable) return;
     const measure = () => setOverflows(node.scrollHeight > PREVIEW_HEIGHT);
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [event.kind, event.body]);
+  }, [foldable, event.body]);
 
   const Chevron = expanded ? ChevronUp : ChevronDown;
+  const mask = clipped ? {
+    maxHeight: PREVIEW_HEIGHT, overflow: 'clip',
+    maskImage: 'linear-gradient(black calc(100% - 48px), transparent)',
+  } : undefined;
   return (
     <div className="min-w-0">
       <div data-quote-body
         data-quote-prefix={!event.deleted && event.kind !== 'system' ? formatRozTaskReplyPrefix(event.id, event.title) : undefined}
         onFocusCapture={() => { if (clipped) setChoice({ open: true, key: location.key }); }}
-        style={clipped ? {
-          maxHeight: PREVIEW_HEIGHT, overflow: 'clip',
-          maskImage: 'linear-gradient(black calc(100% - 48px), transparent)',
-        } : undefined}>
-        <div ref={content}><TaskMarkdown>{event.body}</TaskMarkdown></div>
+        style={prompt ? undefined : mask}>
+        <div ref={content} style={prompt ? mask : undefined}>
+          <TaskMarkdown>{prompt ? event.body.slice(0, -prompt.length - 2) : event.body}</TaskMarkdown>
+        </div>
+        {prompt && <div className="mt-2 border-t border-border/50 pt-2 font-medium"><TaskMarkdown>{prompt}</TaskMarkdown></div>}
       </div>
       {long && (
         <button type="button" data-quote-ignore="true" aria-expanded={expanded}
@@ -260,10 +278,12 @@ export function RozTaskEventCard({
     return (
       <div ref={cardRef} data-quote-ignore="true" className={cardClass}>
         <button type="button" aria-expanded={false} onClick={() => setDisclosure({ open: true, key: location.key })}
-          className="flex w-full items-center gap-1.5 rounded-xl px-2 py-2 text-start hover:bg-accent sm:gap-2 sm:px-3.5">
+          className="flex w-full flex-wrap items-center gap-1.5 rounded-xl px-2 py-2 text-start hover:bg-accent sm:gap-2 sm:px-3.5">
           {badge}
-          <span className="min-w-0 max-w-[30%] flex-1 truncate font-medium text-foreground">{event.title}</span>
-          <span className="min-w-0 flex-[1.5] truncate text-xs text-foreground/80">{event.body.trimStart().split(/\r?\n/, 1)[0]}</span>
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground sm:max-w-[30%]">{event.title}</span>
+          <span className="order-last line-clamp-2 min-w-0 basis-full break-words text-xs text-foreground/80 sm:order-none sm:flex-[1.5]">
+            {progressPreview(event.body)}
+          </span>
           <EventTime time={event.time} />
           <span className="sr-only">{t('roz:expandProgress')}</span>
           <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0" />

@@ -768,7 +768,8 @@ export function initializeRoz(db: Database) {
 
       // Existing native Codex main threads cannot pick up reply_to_task's new schema on resume.
       // Record this tools-only upgrade in the same transaction, without a schema change.
-      if (db.prepare("INSERT OR IGNORE INTO app_config(key, value) VALUES ('roz.reply-stage-tools', '1')").run().changes) {
+      if (db.prepare(`INSERT INTO app_config(key, value) VALUES ('roz.reply-stage-tools', '2')
+        ON CONFLICT(key) DO UPDATE SET value='2' WHERE value='1'`).run().changes) {
         rozRunsDb.markLegacyMainTools(null, db);
       }
 

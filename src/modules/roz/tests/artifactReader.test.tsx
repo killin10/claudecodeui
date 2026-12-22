@@ -125,6 +125,24 @@ describe('Roz artifact reader', () => {
     expect(quote?.closest('[data-quote-ignore]')).toBeNull();
   });
 
+  it('folds tall draft context but not the question, and reveals it for a quote jump', async () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(600);
+    const question = 'Use this table?';
+    const view = await card({ kind: 'question', question, body: '**Conclusion**\n\n| A |\n| - |\n| draft |\n\n' + question });
+    const quote = view.getByText('draft').closest('[data-quote-body]');
+    expect(quote?.getAttribute('data-quote-prefix')).toContain('#roz-event-12');
+    expect(view.getByText(question).closest('[data-quote-body]')).toBe(quote);
+    expect(view.getByText(question).closest('[style*="360px"]')).toBeNull();
+    const button = view.getByRole('button', { name: '展开全文', expanded: false });
+    expect(view.getByText('draft').closest('[style*="360px"]')).toBeTruthy();
+    fireEvent.click(button);
+    expect(view.getByText('draft').closest('[style*="360px"]')).toBeNull();
+    fireEvent.click(button);
+    fireEvent.click(view.getByText('Quote'));
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(view.getAllByText(question)).toHaveLength(1);
+  });
+
   it('folds only tall deliveries and reveals quoted passages without excluding the body from selection', async () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(360);
     const short = await card();

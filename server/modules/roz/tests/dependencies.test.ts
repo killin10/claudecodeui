@@ -114,6 +114,150 @@ test('only committed human-facing events reach desktop and carry semantic realti
   }
 });
 
+test('draft tables stay on the timeline while notifications and outstanding questions stay focused', async t => {
+  const { taskEvents, taskContext } = await import('../roz-events.js');
+  const { messages, close } = captureNotifications();
+  t.after(close);
+  const draft = '| Rule | Value |\n| --- | --- |\n| Only | 42 |';
+  const ask = 'Use the table?';
+  for (const [summary, question, expected] of [
+    [draft, ask, draft + '\n\n' + ask], [ask, ask, ask],
+    [draft, draft + '\n' + ask, draft + '\n' + ask], [ask + '\n' + draft, ask, ask + '\n' + draft],
+  ]) {
+    const id = create('Draft');
+    const run = start(id);
+    report(run, { outcome: 'waiting', summary, question });
+    settle(run, 'succeeded', '');
+    const event = taskEvents(1, 0).find(row => row.task === id)!;
+    assert.equal(event.body, expected);
+    assert.equal(event.question, question);
+    assert.equal(taskContext(1).questions.find(row => row.taskId === id)?.question, question);
+    const detail = rozService.detail(1, id);
+    assert.equal(detail.messages.at(-1)?.body, summary);
+    assert.equal(detail.questions?.[0].summaryMessageId, detail.messages.at(-1)?.id);
+  }
+  assert.equal(messages[0].body, 'Needs your reply: Use the table?');
+});
+
+test('draft gates survive supplements and end-without-delivery; only an approved delivery releases the next phase', async () => {
+  const { taskEvents } = await import('../roz-events.js');
+  const id = create('Draft', [], { requiresApproval: true });
+  const reply = (options = {}) => rozService.reply(1, id, { body: 'Next', revision: task(id).revision, ...options });
+  const deliver = (decision?: string) => {
+    const run = start(id);
+    report(run, { approvalDecision: decision });
+    settle(run, 'succeeded', '');
+  };
+  assert.throws(() => reply({ requiresApproval: false }));
+  deliver('approved');
+  assert.equal(task(id).status, 'waiting');
+  assert.equal(taskEvents(1, 0)[0].body, 'Delivered\n\n' + task(id).question);
+  const pending = task(id);
+  for (const options of [{ requiresApproval: false }, { approve: true, requiresApproval: true }]) {
+    assert.throws(() => reply({ questionId: pending.questionId, ...options }));
+    assert.deepEqual(task(id), pending);
+  }
+  reply();
+  deliver('approved');
+  assert.equal(task(id).status, 'waiting');
+  reply({ questionId: task(id).questionId });
+  deliver();
+  assert.equal(task(id).status, 'waiting');
+  reply({ questionId: task(id).questionId, body: 'Approved' });
+  assert.equal(JSON.parse(queued(id).input).approvalQuestion, pending.question);
+  deliver('approved');
+  assert.equal(task(id).status, 'completed');
+  reply();
+  assert.equal(JSON.parse(queued(id).input).task.approval, 0);
+  deliver();
+  assert.equal(task(id).status, 'completed');
+  reply({ requiresApproval: true });
+  assert.equal(JSON.parse(queued(id).input).task.approval, 1);
+  change(id, 'end');
+  reply();
+  deliver('approved');
+  assert.equal(task(id).status, 'waiting');
+  reply({ questionId: task(id).questionId, approve: true, requiresApproval: false });
+  assert.equal(task(id).approval, 0);
+  deliver();
+  assert.equal(task(id).status, 'completed');
+});
+
+test('a new gate cannot inherit an old question as approval', () => {
+  const id = create('Stage');
+  const run = start(id);
+  report(run, { outcome: 'waiting', question: 'Which format?' });
+  settle(run, 'succeeded', '');
+  rozService.reply(1, id, { revision: task(id).revision, questionId: task(id).questionId,
+    body: 'Write a draft', requiresApproval: true });
+  const next = start(id);
+  assert.equal(JSON.parse(next.input).approvalQuestion, '');
+  report(next, { approvalDecision: 'approved' });
+  assert.equal(task(id).status, 'waiting');
+});
+
+test('fresh gates cannot reuse a pending draft or a decision already in flight', () => {
+  const id = create('Draft', [], { requiresApproval: true });
+  const run = start(id);
+  report(run);
+  settle(run, 'succeeded', '');
+  const { revision, questionId } = task(id);
+  assert.throws(() => rozService.reply(1, id, { revision, body: 'New draft', requiresApproval: true }),
+    { statusCode: 409 });
+  rozService.reply(1, id, { revision, questionId, body: 'Approved' });
+  const answer = start(id);
+  rozService.reply(1, id, { revision: task(id).revision, body: 'New draft', requiresApproval: true });
+  report(answer, { approvalDecision: 'approved' });
+  assert.equal(task(id).approval, 1);
+  assert.equal(task(id).status, 'queued');
+  assert.equal(task(id).questionId, '');
+  assert.deepEqual(rozDb.listRawTaskEvents(1, 0).map(event => event.kind), ['question', 'progress']);
+  assert.throws(() => rozService.reply(1, id, { revision: task(id).revision, body: 'Approved',
+    questionId: task(id).questionId, approve: true }), { statusCode: 409 });
+  settle(answer, 'succeeded', '');
+  const next = start(id);
+  assert.equal(JSON.parse(next.input).approvalQuestion, '');
+  report(next, { approvalDecision: 'approved' });
+  assert.equal(task(id).status, 'waiting');
+});
+
+test('raising a gate during delivery posts progress without a draft notification, even when paused', t => {
+  const { messages, close } = captureNotifications();
+  t.after(close);
+  for (const paused of [false, true]) {
+    const id = create('Ongoing');
+    const first = start(id);
+    rozService.reply(1, id, { revision: task(id).revision, body: 'Draft next', requiresApproval: true });
+    if (paused) change(id, 'pause');
+    report(first);
+    settle(first, 'succeeded', '');
+    assert.equal(task(id).status, paused ? 'paused' : 'queued');
+    assert.equal(task(id).questionId, '');
+    assert.equal(task(id).question, '');
+    assert.equal(task(id).approval, 1);
+    assert.equal(rozDb.listRawTaskEvents(1, 0).at(-1)?.kind, 'progress');
+    assert.equal(messages.length, 0);
+    if (paused) change(id, 'resume');
+    const next = start(id);
+    assert.equal(JSON.parse(next.input).task.approval, 1);
+    assert.equal(JSON.parse(next.input).approvalQuestion, '');
+    settle(next, 'succeeded', '');
+  }
+});
+
+test('a real ask_user question remains visible alongside a queued supplement', () => {
+  const id = create('Draft', [], { requiresApproval: true });
+  const first = start(id);
+  rozService.reply(1, id, { revision: task(id).revision, body: 'Keep it short' });
+  report(first, { outcome: 'waiting', summary: 'Draft', question: 'Which format?' });
+  settle(first, 'succeeded', '');
+  const { task: saved } = rozService.detail(1, id);
+  assert.equal(saved.status, 'queued');
+  assert.equal(saved.displayStatus, 'waiting');
+  assert.equal(saved.question, 'Which format?');
+  assert.ok(saved.questionId);
+});
+
 test('each semantic event follows its own existing opt-out', async t => {
   const { recordTaskEvent } = await import('../roz-events.js');
   const run = start(create('Preferences'));

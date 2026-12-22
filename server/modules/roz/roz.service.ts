@@ -871,6 +871,7 @@ export const rozService = {
       const title = input.title === undefined ? item.title : bounded(input.title, 'title', 200);
       const criteria = input.criteria === undefined ? item.criteria : bounded(input.criteria, 'criteria', 8000);
       const policy = input.review === undefined ? undefined : reviewPolicy(input.review);
+      if (input.requiresApproval !== undefined && typeof input.requiresApproval !== 'boolean') invalid('requiresApproval');
       if ((input.approve !== undefined && typeof input.approve !== 'boolean') ||
           (input.reopen !== undefined && typeof input.reopen !== 'boolean') ||
           (input.questionId !== undefined && typeof input.questionId !== 'string')) invalid('invalidResult');
@@ -890,11 +891,16 @@ export const rozService = {
           invalid('dependencyBlocked', 409);
         }
       }
-      if (input.approve === true) {
-        if (beforeFirst) invalid('noDraft', 409);
-        if (!input.questionId || !item.question || !item.approval) invalid('noDraft', 409);
-        rozDb.clearTaskApproval(id);
-      }
+      // A stage flag never grants approval. Only a human answer to a gated executor
+      // question can release an unfinished draft; an explicit new gate starts fresh.
+      if (input.requiresApproval === true && item.approval && item.questionId && !input.questionId)
+        invalid('questionIdRequired', 409);
+      const draft = item.approval === 1 && Boolean(input.questionId) && !beforeFirst && rozDb.isDraftQuestion(id, item.questionId);
+      const delivered = item.approval === 1 && item.status === 'completed' && rozDb.latestRunDelivered(id);
+      if (input.approve === true && (!draft || input.requiresApproval === true)) invalid('noDraft', 409);
+      if (input.requiresApproval === false && item.approval && !delivered && input.approve !== true)
+        invalid('reviewDraft', 409);
+      const approval = Number(input.requiresApproval ?? (item.approval && !delivered && input.approve !== true));
       if (input.questionId) {
         rozDb.resolveInteraction(
           String(input.questionId),
@@ -908,7 +914,7 @@ export const rozService = {
       }
       rozDb.insertMessage(owner, id, 'user', body);
       const status = ['paused', 'running'].includes(item.status) ? item.status : 'queued';
-      rozDb.updateTaskAfterReply(id, status, Date.now(), { title, criteria, reviewPolicy: policy });
+      rozDb.updateTaskAfterReply(id, status, Date.now(), { title, criteria, approval, reviewPolicy: policy });
       const current = task(owner, id);
       notifyTasksChanged(owner, title !== item.title);
       if (beforeFirst) {
@@ -924,7 +930,8 @@ export const rozService = {
         current.revision,
         body,
         {
-          approvalQuestion: input.questionId ? item.question : '',
+          approvalQuestion: input.questionId && input.requiresApproval !== true && (!item.approval || draft)
+            ? item.question : '',
           // The old policy owns the question, even if this reply disables review.
           humanReviewReply: item.reviewPolicy && input.questionId
             ? rozDb.isReviewQuestion(owner, id, item.questionId) : undefined,

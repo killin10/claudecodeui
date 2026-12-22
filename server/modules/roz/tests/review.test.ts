@@ -112,7 +112,9 @@ test('two rounds serialize by task, reuse separate sessions and unlock dependenc
   for (const name of ['ask_user','deliver_result','request_review','create_task','update_memory']) await call(reviewer, name, {}, true);
   const comments = [{ path: 'file', line: 2, body: 'Fix race' }];
   const artifacts = [{ title: 'Findings', body: 'Evidence' }];
-  await call(reviewer, 'request_changes', { comments, artifacts });
+  const summary = 'Fix before release.\n\n- **Race**: Fix race (\x60file:2\x60)';
+  await call(reviewer, 'request_changes', { comments, artifacts, summary });
+  assert.equal(rozDb.listRawTaskEvents(1, 0).at(-1)?.body, '**' + rozStrings(1).reviewChanges + ' 1/2**\n\n' + summary);
   assert.equal(rozService.detail(1, id).artifacts[0].body, 'Evidence');
   assert.equal(rozDb.findLatestRozSession(1,id,'reviewer')?.id, reviewer.session);
   await call(reviewer, 'approve_review', {}, true);
@@ -155,6 +157,53 @@ test('answering a business question cannot substitute for a review verdict', asy
   await call(release, 'deliver_result');
   finish(release);
   assert.equal(task(id).status, 'completed');
+});
+
+test('review approval alone cannot release a draft and its human answer does not re-enter review', async () => {
+  const id = rozService.create(1, selection, {
+    title: 'Draft', requirement: 'Draft', criteria: 'Confirm', requiresApproval: true, review: { enabled: true },
+  }).id;
+  const first = start(id);
+  await call(first, 'request_review');
+  finish(first);
+  const reviewer = start(id);
+  await call(reviewer, 'approve_review');
+  finish(reviewer);
+  const checked = start(id);
+  await call(checked, 'deliver_result', { approvalDecision: 'approved' });
+  finish(checked);
+  assert.equal(task(id).status, 'waiting');
+  rozService.reply(1, id, { revision: task(id).revision, questionId: task(id).questionId, body: 'Approved' });
+  const final = start(id);
+  await call(final, 'deliver_result', { approvalDecision: 'approved' });
+  finish(final);
+  assert.equal(task(id).status, 'completed');
+});
+
+test('post-review delivery cannot block a queued gated stage with a synthetic review question', async () => {
+  for (const human of [false, true]) {
+    const id = create();
+    await queuedReview(id);
+    const reviewer = start(id);
+    if (human) await call(reviewer, 'escalate_to_user', { question: 'Proceed?' });
+    else await call(reviewer, 'approve_review');
+    finish(reviewer);
+    if (human) rozService.reply(1, id, { revision: task(id).revision, questionId: task(id).questionId, body: 'Proceed' });
+    const checked = start(id);
+    const next = rozService.reply(1, id, { revision: task(id).revision, body: 'New draft',
+      requiresApproval: true, review: { enabled: false } });
+    const receipt = await call(checked, 'deliver_result');
+    assert.equal(JSON.parse(receipt).status, 'queued');
+    assert.equal(task(id).questionId, '');
+    assert.equal(rozDb.listRawTaskEvents(1, 0).at(-1)?.kind, 'progress');
+    finish(checked);
+    const draft = start(id);
+    assert.equal(draft.id, next.run);
+    await call(draft, 'deliver_result', { approvalDecision: 'approved' });
+    assert.equal(task(id).status, 'waiting');
+    assert.equal(task(id).question, rozStrings(1).reviewDraft);
+    finish(draft);
+  }
 });
 
 test('ending without delivery cannot unlock dependents of a reviewed task', () => {
@@ -266,7 +315,7 @@ test('invalid stage edits neither retire a pending review nor append messages or
   const before = rozService.detail(1, id);
   const reply = { revision: before.task.revision, body: 'Change', title: 'New', criteria: 'New' };
   for (const invalid of [
-    { approve: 1 }, { reopen: 'yes' }, { questionId: false },
+    { requiresApproval: null }, { requiresApproval: 1 }, { requiresApproval: 'false' }, { approve: 1 }, { reopen: 'yes' }, { questionId: false },
     { title: ' ' }, { title: 'a'.repeat(201) }, { title: null }, { criteria: '' }, { criteria: 1 },
     { criteria: 'x'.repeat(8001) }, { review: null }, { review: [] }, { review: {} },
     ...[{ enabled: 1 }, { maxRounds: 0 }, { maxRounds: 4 }, { maxRounds: 1.5 }, { provider: 'unknown' },
@@ -304,12 +353,13 @@ test('running executor keeps its tool snapshot; disabling review supersedes queu
 test('worker claims queued work with consistent phase fields after another reply', async t => {
   const id = create({ enabled: false });
   rozService.reply(1, id, { revision: task(id).revision, body: 'Implement', title: 'Patch', criteria: 'Verify',
-    review: { enabled: true } });
+    requiresApproval: true, review: { enabled: true } });
   const claim = t.mock.method(rozDb, 'claimQueuedRun', () => false);
   rozWorker.start();
   try {
     await t.waitFor(() => assert.ok(claim.mock.callCount()));
     const input = JSON.parse(String(claim.mock.calls[0].arguments[1]));
+    assert.equal(input.task.approval, 1);
     assert.equal(input.task.title, 'Patch');
     assert.equal(input.task.criteria, 'Verify');
     assert.deepEqual(input.task.reviewPolicy, { enabled: true, maxRounds: 2, round: 0 });

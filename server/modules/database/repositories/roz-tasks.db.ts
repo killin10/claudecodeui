@@ -635,16 +635,28 @@ export const rozTasksDb = {
       .run(taskId);
   },
 
-  clearTaskApproval(id: string) {
-    getConnection().prepare('UPDATE roz_tasks SET approval=0 WHERE id=?').run(id);
+  // An explicit end also sets completed, but only an actual delivery exhausts a draft gate.
+  latestRunDelivered(id: string) {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_timeline_entries
+      WHERE subject_task_id=? AND entry_kind='task_event' AND role='delivery'
+        AND run_id=(SELECT id FROM roz_runs WHERE task_id=? ORDER BY seq DESC LIMIT 1)`).get(id, id));
   },
 
-  updateTaskAfterReply(id: string, status: string, updated: number, stage: Pick<RozTask, 'title' | 'criteria' | 'reviewPolicy'>) {
+  // A deadline, prerequisite, reviewer escalation or question from an ungated phase is not a draft.
+  isDraftQuestion(taskId: string, questionId: string) {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_interactions i
+      JOIN roz_runs r ON r.id=i.run_id AND r.task_id=i.task_id
+      JOIN roz_sessions s ON s.id=r.roz_session_id
+      WHERE i.task_id=? AND i.id=? AND i.status='pending' AND s.role='executor'
+        AND json_extract(r.input, '$.task.approval')=1`).get(taskId, questionId));
+  },
+
+  updateTaskAfterReply(id: string, status: string, updated: number, stage: Pick<RozTask, 'title' | 'criteria' | 'approval' | 'reviewPolicy'>) {
     // Omission must preserve any round refund from cancelPendingReviews. The NOT NULL column encodes disabled as ''.
     const policy = stage.reviewPolicy;
     getConnection().prepare(`UPDATE roz_tasks SET revision = revision + 1, status = ?, updated = ?,
-      title = ?, criteria = ?, review_policy = COALESCE(?, review_policy) WHERE id = ?`)
-      .run(status, updated, stage.title, stage.criteria, policy === undefined ? null : policy ? JSON.stringify(policy) : '', id);
+      title = ?, criteria = ?, approval = ?, review_policy = COALESCE(?, review_policy) WHERE id = ?`)
+      .run(status, updated, stage.title, stage.criteria, stage.approval, policy === undefined ? null : policy ? JSON.stringify(policy) : '', id);
   },
 
   markTaskDeleting(id: string, updated: number) {
@@ -825,15 +837,17 @@ export const rozTasksDb = {
     return row?.id;
   },
 
-  listTaskQuestions(owner: number, taskId: string): RozMessage[] {
+  listTaskQuestions(owner: number, taskId: string): NonNullable<RozDetail['questions']> {
     return getConnection()
       .prepare(
-        `SELECT id, COALESCE(stream_task_id, '') AS task, role, body, COALESCE(subject_task_id, '') AS card
-         FROM roz_timeline_entries
-         WHERE owner = ? AND subject_task_id = ? AND entry_kind = 'task_event' AND role = 'question'
-         ORDER BY id DESC LIMIT 200`,
+        `SELECT m.id, COALESCE(m.stream_task_id, '') AS task, m.role, m.body, m.subject_task_id AS card,
+           json_extract(i.payload_json, '$.summaryMessageId') AS summaryMessageId
+         FROM roz_timeline_entries m
+         LEFT JOIN roz_interactions i ON i.id=m.interaction_id AND i.owner=m.owner
+         WHERE m.owner = ? AND m.subject_task_id = ? AND m.entry_kind = 'task_event' AND m.role = 'question'
+         ORDER BY m.id DESC LIMIT 200`,
       )
-      .all(owner, taskId) as RozMessage[];
+      .all(owner, taskId) as NonNullable<RozDetail['questions']>;
   },
 
   // Owner-scoped incoming event, deliberately not a task, run or provider message.
@@ -924,6 +938,7 @@ export const rozTasksDb = {
            r.session_id AS sessionId,
            m.files_reported AS filesReported,
            m.role AS kind,
+           i.prompt AS question,
            m.body,
            m.event_time AS time,
            ${TIMELINE_RUN_REF_SQL} AS run,
@@ -931,6 +946,7 @@ export const rozTasksDb = {
            COALESCE(m.event_model, r.model) AS model
          FROM roz_timeline_entries m
          LEFT JOIN roz_tasks t ON t.id = m.subject_task_id AND t.owner = m.owner
+         LEFT JOIN roz_interactions i ON i.id=m.interaction_id AND i.owner=m.owner
          LEFT JOIN roz_runs r ON r.id = m.run_id AND r.owner = m.owner AND r.task_id = m.subject_task_id
          WHERE m.owner = ? AND m.entry_kind = 'task_event' AND m.id > ?
            AND (t.id IS NOT NULL OR m.role='system')

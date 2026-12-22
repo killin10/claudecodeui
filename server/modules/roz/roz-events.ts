@@ -32,6 +32,7 @@ export function recordTaskEvent(
   body: string,
   reportKey: string | null = null,
   now = Date.now(),
+  preview = body,
 ) {
   if (kind === 'progress') {
     rozDb.updateTaskSummary(run.owner, run.task, body, now);
@@ -47,7 +48,7 @@ export function recordTaskEvent(
     try {
       const { label, ...policy } = notices[rozEventKind];
       const title = rozDb.getTask(owner, taskId)?.title.trim() || rozService.displayName(owner);
-      const summary = notificationSummary(body);
+      const summary = notificationSummary(preview);
       const prefix = rozStrings(owner)[label];
       notifyUserIfEnabled({
         userId: owner,

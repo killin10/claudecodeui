@@ -760,6 +760,29 @@ describe('roz UI', () => {
     assert.equal(view.container.querySelector('a a, a .prose'), null);
   });
 
+  it('renders a paired draft just once in task activity without removing other identical messages', () => {
+    const task = { id: 't', title: 'Draft', status: 'waiting', question: 'Proceed?', updated: 1 } as RozTask;
+    const view = render(<MemoryRouter><TaskDetailView detail={{
+      task, runs: [], artifacts: [],
+      messages: [1, 2].map(id => ({ id, role: 'assistant', body: 'Draft text', task: 't', card: '' })),
+      questions: [{ id: 3, role: 'question', task: 't', card: '', summaryMessageId: 2, body: 'Draft text\n\nProceed?' }],
+    }} refresh={async () => {}} /></MemoryRouter>);
+    expect(view.getAllByText('Draft text')).toHaveLength(2);
+    expect(view.getByText('inConversation').closest('a')?.getAttribute('href')).toBe('/roz#roz-event-3');
+  });
+
+  it('does not repeat an entire draft already included in the pending prompt', () => {
+    const body = 'Draft included\n\nSend?';
+    const task = { id: 't', title: 'Draft', status: 'waiting', question: body, updated: 1 } as RozTask;
+    const view = render(<MemoryRouter><TaskDetailView detail={{
+      task, runs: [], artifacts: [], conversationEvent: 3,
+      messages: [{ id: 2, role: 'assistant', body: 'Draft included', task: 't', card: '' }],
+      questions: [{ id: 3, role: 'question', task: 't', card: '', summaryMessageId: 2, body }],
+    }} refresh={async () => {}} /></MemoryRouter>);
+    expect(view.getAllByText('Draft included')).toHaveLength(1);
+    expect(view.getByText('replyInChat').closest('a')?.getAttribute('href')).toContain('3');
+  });
+
   it('uses a 00–23 clock for task updates and falls back to local time for unknown zones', () => {
     const task = {
       id: 'clock', revision: 1, title: 'Clock', criteria: '', requirement: '',
@@ -997,6 +1020,18 @@ describe('roz UI', () => {
       .toBe('[Report](/roz#roz-event-1) ');
     fireEvent.click(view.getByRole('button', { expanded: true, name: /roz:collapseProgress/ }));
     expect(view.queryByText('Details progress')).toBeNull();
+  });
+
+  it('previews the review status and conclusion together and expands a real Markdown list', () => {
+    const event: RozTaskEvent = {
+      id: 12, task: 't', title: 'Report', kind: 'progress', time: 1000, run: 'r', artifacts: [],
+      body: '**需修改 1/2**\n\n### 修复后再发布\n\n- **边界**：先校验\n- **回滚**：保留旧值',
+    };
+    const view = render(<MemoryRouter><RozTaskEventCard event={event} collapsedByDefault onReply={vi.fn()} /></MemoryRouter>);
+    fireEvent.click(view.getByText('需修改 1/2 · 修复后再发布'));
+    expect(view.getByRole('heading').textContent).toBe('修复后再发布');
+    expect(view.getAllByRole('listitem')).toHaveLength(2);
+    expect(view.getByText('边界').tagName).toBe('STRONG');
   });
 
   it('opens old progress for a quote, even on a repeated or legacy anchor, before highlighting', async () => {

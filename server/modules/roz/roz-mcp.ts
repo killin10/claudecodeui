@@ -14,6 +14,7 @@ import { rozService, bounded, command, parseRozRunInput, parseExecution } from '
 
 const text = { type: 'string' };
 const stageFields = {
+  requiresApproval: { type: 'boolean' },
   title: { type: 'string', minLength: 1, maxLength: 200 },
   criteria: { type: 'string', minLength: 1, maxLength: 8000 },
   review: { type: 'object', additionalProperties: false, required: ['enabled'], properties: {
@@ -70,7 +71,6 @@ const tools = [
       timezone: { type: 'string', description: 'IANA timezone for cron, runAt, or deadline (defaults to UTC).' },
       requirement: text,
       cwd: { type: 'string', description: 'Optional server directory explicitly requested for this task.' },
-      requiresApproval: { type: 'boolean' },
       provider: {
         type: 'string',
         enum: Object.keys(rozProviders),
@@ -113,7 +113,7 @@ const tools = [
   ),
   tool(
     'reply_to_task',
-    'Deliver the user’s actual answer or new instructions. Omit unchanged fields. Supplying review replaces the policy and resets its budget; enabled:false disables it.',
+    'Deliver the user’s actual answer or new instructions. Omit unchanged fields. requiresApproval:true starts a fresh draft gate; false cannot waive a pending gate. Use approve:true only with the current questionId and explicit approval. Supplying review replaces the policy and resets its budget; enabled:false disables it.',
     {
       ...stageFields,
       taskId: text,
@@ -143,7 +143,9 @@ const reportTools = [
 
 const taskTools = [...reportTools, readMemoryTool];
 const { eventKey, summary, artifacts } = reportFields;
-const reviewFields = { eventKey, summary, artifacts };
+const reviewFields = { eventKey, artifacts, summary: {
+  ...summary, description: 'Markdown: conclusion first, then separate - **keyword**: findings with path:line. Summarize actionable comments once.',
+} };
 const reviewTaskTools = [...taskTools,
   tool('request_review', 'Hand off verified work for independent review before deployment. Stop on receipt.', reviewFields, ['eventKey','summary']),
 ];
@@ -225,8 +227,8 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
   if (name === 'list_tasks') {
     return rozService
       .list(owner, args, 0, 50)
-      .map(({ id, title, revision, status, summary, question, questionId, dependsOn, reviewPolicy, latestReviewSessionId, activeSessionRole }) => ({
-        id, dependsOn, reviewPolicy, latestReviewSessionId, activeSessionRole,
+      .map(({ id, title, revision, status, summary, question, questionId, dependsOn, approval, reviewPolicy, latestReviewSessionId, activeSessionRole }) => ({
+        id, dependsOn, approval, reviewPolicy, latestReviewSessionId, activeSessionRole,
         title,
         revision,
         status,

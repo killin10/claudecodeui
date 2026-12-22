@@ -199,7 +199,8 @@ export type RozDetail = {
   files?: RozOutputFile[];
   triggers?: RozTriggerSummary[];
   conversationEvent?: number;
-  questions?: RozMessage[];
+  /** A combined timeline question replaces its paired summary only in the activity view. */
+  questions?: (RozMessage & { summaryMessageId?: number | null })[];
   task: RozTask;
   messages: RozMessage[];
   artifacts: RozArtifact[];
@@ -236,6 +237,8 @@ export type RozTaskEvent = {
   provider?: RozExecution['provider'] | null; model?: string | null;
   sessionId?: string | null;
   deleted?: number;
+  /** Original interaction prompt, distinct from the full question card with its draft. */
+  question?: string | null;
   filesReported?: number;
   files?: RozOutputFile[];
   artifacts: { id: string; title: string; version?: number; path?: string }[];

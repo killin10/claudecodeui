@@ -90,7 +90,13 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
 
   const { hash } = useLocation();
   const question = taskDisplayStatus(task) === 'waiting' && task.question;
-  const activity = [...detail.messages, ...(detail.questions ?? [])].sort((a, b) => b.id - a.id);
+  // Only collapse the exact assistant copy paired with this timeline event, never equal text from other turns.
+  const questions = detail.questions ?? [];
+  const paired = new Set(questions.map(entry => entry.summaryMessageId));
+  const activity = [
+    ...detail.messages.filter(entry => !paired.has(entry.id)),
+    ...questions.filter(entry => entry.id !== detail.conversationEvent || entry.body !== question),
+  ].sort((a, b) => b.id - a.id);
   const current = question || task.summary || (['failed', 'interrupted'].includes(task.status) && runs[0]?.error);
 
   return (
