@@ -145,6 +145,37 @@ test('a queued message is sent by the server without a browser connection', asyn
   });
 });
 
+test('a merged queue announces one verified prompt and one settlement to each sending user tab only', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const tabs = [Object.assign(openTab(), { userId }), Object.assign(openTab(), { userId: String(userId) })];
+    const other = Object.assign(openTab(), { userId: userId + 1 });
+    const anonymous = openTab();
+    for (const content of ['first', 'second']) {
+      sessionDraftsDb.appendQueuedMessage(userId, SESSION_ID, {
+        content, options: { systemPrompt: 'private' },
+        attachments: [{ path: 'note.txt' }, { path: 'pic.png' }, { path: '../private' }],
+      });
+    }
+    await dispatchQueuedMessages(createRuntime([]));
+    for (const tab of tabs) {
+      const lifecycle = tab.frames.filter(f => String(f.kind).startsWith('chat_detached_'));
+      assert.deepEqual(lifecycle.map(f => f.kind), ['chat_detached_started', 'chat_detached_settled']);
+      const [start, end] = lifecycle;
+      assert.ok(start.runId);
+      assert.equal(end.runId, start.runId);
+      assert.equal(start.sessionId, SESSION_ID);
+      assert.equal(end.sessionId, SESSION_ID);
+      assert.ok(!JSON.stringify(lifecycle).includes('private'));
+      const prompt = start.prompt as Record<string, unknown>;
+      assert.equal(prompt.content, 'first\n\nsecond');
+      assert.deepEqual(prompt.images, [{ path: 'pic.png' }]);
+      assert.deepEqual(prompt.files, [{ path: 'note.txt' }]);
+      assert.equal(end.prompt, undefined);
+    }
+    for (const tab of [other, anonymous]) assert.ok(!tab.frames.some(f => String(f.kind).startsWith('chat_detached_')));
+  });
+});
+
 for (const mode of ['runtime rejection', 'provider error event', 'silent runtime exit', 'preflight exception', 'provider unavailable'] as const) {
   test(`queued ${mode}: retain the original payload and announce a dismissible failure without retrying`, async () => {
     await withIsolatedDatabase(async (userId) => {
@@ -173,6 +204,12 @@ for (const mode of ['runtime rejection', 'provider error event', 'silent runtime
       assert.match(failure.failureReason!, /exploded|not available|exited with code 1/);
       assert.deepEqual(tab.announcements().map(f => f.sessionId), [SESSION_ID]);
       assert.deepEqual(other.announcements(), []);
+      const lifecycle = tab.frames.filter(f => String(f.kind).startsWith('chat_detached_'));
+      if (mode === 'preflight exception' || mode === 'provider unavailable') assert.deepEqual(lifecycle, []);
+      else {
+        assert.equal(lifecycle.length, 2);
+        assert.equal(lifecycle[1].success, false);
+      }
       assert.equal(sessionDraftsDb.getDrafts(userId)[0].text, 'still editing');
       assert.equal(await dispatchQueuedMessages(runtime), 0);
       assert.equal(await dispatchDueScheduledMessages(runtime), 0);
@@ -494,8 +531,11 @@ test('a due message interrupts a run in progress instead of failing', async () =
     });
 
     const runs: RunCall[] = [];
+    const tab = Object.assign(openTab(), { userId });
     const aborts: string[] = [];
     assert.equal(await dispatchDueScheduledMessages(createRuntime(runs, 'ok', aborts)), 1);
+    const starts = tab.frames.filter(f => f.kind === 'chat_detached_started');
+    assert.deepEqual(starts.map(f => (f.prompt as { content: string }).content), ['the schedule wins']);
 
     assert.deepEqual(aborts, [SESSION_ID]);
     assert.equal(runs.length, 1);
@@ -584,11 +624,13 @@ test('a cancelled message never fires', async () => {
       content: 'never mind',
       scheduledFor: new Date(Date.now() - 1_000).toISOString(),
     });
+    const tab = Object.assign(openTab(), { userId });
     scheduledMessagesService.cancel(userId, scheduled.id);
 
     const runs: RunCall[] = [];
     assert.equal(await dispatchDueScheduledMessages(createRuntime(runs)), 0);
     assert.equal(runs.length, 0);
+    assert.ok(!tab.frames.some(frame => frame.kind === 'chat_detached_started'));
   });
 });
 

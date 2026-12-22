@@ -216,7 +216,12 @@ test('a detached notification opens a live, subscribable and stoppable root exec
     const reconnect = createFakeSocket();
     handleChatConnection(reconnect as never, { user: { id: 1 } } as never, { runtime: providerRuntimeService });
     sendFrame(reconnect, { type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: 0 }] });
-    assert.equal((await waitForFrame(reconnect, frame => frame.kind === 'chat_subscribed')).isProcessing, true);
+    const ack = await waitForFrame(reconnect, frame => frame.kind === 'chat_subscribed');
+    assert.equal(ack.isProcessing, true);
+    assert.notEqual(ack.runId, original?.runId);
+    assert.equal(ack.prompt, undefined);
+    assert.equal(ack.detached, undefined);
+    assert.ok(!socket.frames.some(frame => frame.kind === 'chat_detached_started'));
     assert.ok(reconnect.frames.some(frame => frame.content === 'followup running'));
     assert.ok(!reconnect.frames.some(frame => frame.kind === 'complete'));
     sendFrame(reconnect, { type: 'chat.abort', sessionId: SESSION_ID });

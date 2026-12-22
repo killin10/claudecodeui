@@ -43,7 +43,7 @@ for (const provider of ['pi', 'antigravity', 'codex'] as const) {
     sessionsDb.assignOwner(sessionId, owner);
     rozDb.attachRuntimeSession('binding', sessionId);
 
-    const frames: Array<{ kind: string; sessionId: string; submissionId?: string; state?: string }> = [];
+    const frames: Array<{ kind: string; sessionId: string; submissionId?: string; state?: string; prompt?: { content: string }; runId?: string }> = [];
     const socket = { readyState: 1, userId: owner, send: (data: string) => frames.push(JSON.parse(data)) };
     connectedClients.add(socket);
     const ids: string[] = [];
@@ -75,6 +75,9 @@ for (const provider of ['pi', 'antigravity', 'codex'] as const) {
       await setImmediate(); // Both fake provider calls run synchronously up to their gates.
       assert.equal(ids.length, 2, 'the queued turn reached its own authorized provider call');
       assert.notEqual(ids[0], ids[1]);
+      const starts = frames.filter(frame => frame.kind === 'chat_detached_started');
+      assert.deepEqual(starts.map(frame => frame.prompt?.content), [undefined, 'second']);
+      assert.deepEqual(frames.filter(frame => frame.kind === 'chat_detached_settled').map(frame => frame.runId), [starts[0].runId]);
       releaseFirst();
       assert.equal((await first).error, null);
       assert.equal(sessionControlDb.get(ids[1], owner)?.state, 'running');
@@ -82,6 +85,7 @@ for (const provider of ['pi', 'antigravity', 'codex'] as const) {
       releaseSecond();
       await setImmediate();
       assert.equal(sessionDraftsDb.getDrafts(owner).length, 0);
+      assert.deepEqual(frames.filter(frame => frame.kind === 'chat_detached_settled').map(frame => frame.runId), starts.map(frame => frame.runId));
       for (const [i, command] of ['first', 'second'].entries()) {
         const submission = sessionControlDb.get(ids[i], owner)!;
         assert.equal(submission.state, 'succeeded');
@@ -121,7 +125,11 @@ test('a controlled background task dispatch uses its claimed submission, not the
   const { providerRegistry } = await import('../provider.registry.js');
   const { providerRuntimeService, resolveActiveRozContext, sessionsService } = await import('../index.js');
   const { createSubmissionDispatcher, sessionControlService } = await import('@/modules/session-control/index.js');
-  const { chatRunRegistry } = await import('@/modules/websocket/index.js');
+  const { chatRunRegistry, connectedClients } = await import('@/modules/websocket/index.js');
+  const frames: Array<{ kind: string; prompt?: unknown }> = [];
+  const socket = { readyState: 1, userId: owner, send: (data: string) => frames.push(JSON.parse(data)) };
+  connectedClients.add(socket);
+  t.after(() => { connectedClients.delete(socket); });
   const selection = { provider: 'pi' as const, model: 'task-model', permissionMode: 'default', effort: '' };
   const task = 'task', sessionId = 'task-session';
   rozDb.insertTask({ id: task, owner, title: task, requirement: 'report', criteria: '', approval: 0, updated: Date.now(), cwd: directory, ...selection });
@@ -145,6 +153,8 @@ test('a controlled background task dispatch uses its claimed submission, not the
     await dispatchIdentity.run('unrelated-wakeup', () => dispatcher.poll());
     await t.waitFor(() => assert.equal(sessionControlDb.get(submissionId, owner)?.state, 'succeeded'));
     assert.deepEqual(getConnection().prepare('SELECT id FROM roz_runs WHERE session_id=?').all(sessionId), [{ id: 'task-run' }]);
+    const starts = frames.filter(frame => frame.kind === 'chat_detached_started');
+    assert.deepEqual(starts.map(frame => frame.prompt), [undefined]);
     // Calling the interceptor directly with the same (now terminal) identity must still be rejected.
     await assert.rejects(dispatchIdentity.run(submissionId, () => providerRuntimeService.run(
       'pi', 'late', { sessionId, cwd: directory }, { userId: owner, send() {} },

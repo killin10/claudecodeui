@@ -55,6 +55,10 @@ export function findServerEchoForLocalUser(
   // "continue", the typo being corrected — lands inside the window and would
   // retire the message the user just sent.
   const firstEligibleIndex = localMessage.replacesAfterRowCount ?? 0;
+  // Detached prompts are stamped by the gateway before invoking the runtime.
+  // On reconnect the preceding identical turn can be milliseconds away.
+  const detached = localMessage.id.startsWith('local_detached_');
+  const skew = detached ? 0 : LOCAL_USER_DEDUPE_CLOCK_SKEW_MS;
 
   const dedupeWindow = localFingerprint.text
     ? LOCAL_USER_DEDUPE_WINDOW_MS
@@ -73,10 +77,18 @@ export function findServerEchoForLocalUser(
       continue;
     }
 
+    // Native image blocks sometimes contain only inline data. Where both
+    // sides do retain upload paths, two different files are not the same turn.
+    if (detached && (['images', 'files'] as const).some(key =>
+      localMessage[key]?.some((item, i) => {
+        const saved = serverMessage[key]?.[i]?.path;
+        return item.path && saved && item.path.split(/[\\/]/).pop() !== saved.split(/[\\/]/).pop();
+      }))) continue;
+
     const serverTime = readMessageTime(serverMessage);
     if (
       serverTime === null
-      || serverTime < localTime - LOCAL_USER_DEDUPE_CLOCK_SKEW_MS
+      || serverTime < localTime - skew
       || serverTime - localTime > dedupeWindow
     ) {
       continue;

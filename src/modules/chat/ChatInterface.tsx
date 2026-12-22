@@ -388,15 +388,17 @@ function ChatInterface({
       type: 'chat.subscribe',
       sessions: [{
         sessionId: selectedSession.id,
+        runId: sessionStore.getSessionSlot(selectedSession.id)?.runId,
         lastSeq: lastSeqRef.current.get(selectedSession.id) ?? 0,
       }],
     });
-  }, [isActive, requestLatestMessages, selectedProject, selectedSession, sendMessage]);
+  }, [isActive, requestLatestMessages, selectedProject, selectedSession, sendMessage, sessionStore]);
 
   useChatRealtimeHandlers({
     sessionOnly: Boolean(hostExecution),
     isActive,
     subscribe,
+    sendMessage,
     provider,
     selectedSession,
     currentSessionId,

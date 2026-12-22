@@ -26,6 +26,7 @@ type UseChatRealtimeHandlersArgs = {
   /** Single-session hosts must not infer a transcript target from another run's frame. */
   sessionOnly?: boolean;
   isActive: boolean;
+  sendMessage?: (message: unknown) => void;
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
   provider: LLMProvider;
   selectedSession: ProjectSession | null;
@@ -88,6 +89,7 @@ export function useChatRealtimeHandlers({
   sessionOnly = false,
   isActive,
   subscribe,
+  sendMessage,
   provider,
   selectedSession,
   currentSessionId,
@@ -116,6 +118,14 @@ export function useChatRealtimeHandlers({
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
 
+  // A fast run can finish before subscribe, and native history can lag both
+  // its terminal frames. Coalesce retries for the viewed session across renders.
+  const tailTimers = useRef<number[]>([]);
+  useEffect(() => () => {
+    tailTimers.current.forEach(clearTimeout);
+    tailTimers.current = [];
+  }, [selectedSession?.id, currentSessionId]);
+
   // Keep the latest pending-permission snapshot available to the websocket
   // listener so back-to-back permission events can dedupe and re-arm the
   // notification sound before React finishes a rerender.
@@ -134,6 +144,12 @@ export function useChatRealtimeHandlers({
       onSessionBackground?.(sid, collectRunningBackgroundTasks(normalizedToChatMessages(sessionStore.getMessages(sid))));
     };
 
+    const clearPartialStream = (sid: string) => {
+      clearTimeout(streamTimersRef.current.get(sid));
+      streamTimersRef.current.delete(sid);
+      accumulatedStreamsRef.current.delete(sid);
+    };
+
     const handleEvent = (msg: ServerEvent) => {
       if (!msg.kind) {
         return;
@@ -146,12 +162,57 @@ export function useChatRealtimeHandlers({
       // fallback to the viewed session above would name the wrong one.
       const soundSessionId = (typeof msg.sessionId === 'string' && msg.sessionId) || undefined;
 
-      // Record replay progress for every sequenced live event.
+      const started = msg.kind === 'chat_detached_started';
+      const settled = msg.kind === 'chat_detached_settled';
+      const ack = msg.kind === 'chat_subscribed';
+      const runId = typeof msg.runId === 'string' ? msg.runId : null;
+      if ((started || settled) && (!msg.sessionId || !runId || !sid)) return;
+      if (started && sid !== activeViewSessionId) return;
+
+      // An ack can be the first evidence of a handoff after a disconnect.
+      // It already precedes replay, so never send another subscribe for it.
+      if (sid && runId && (started || ack || typeof msg.seq === 'number') && sessionStore.beginRun(sid, runId)) {
+        lastSeqRef.current.set(sid, 0);
+        clearPartialStream(sid);
+        if (started || (ack && msg.detached && msg.isProcessing)) {
+          const prompt = msg.prompt as NormalizedMessage | undefined;
+          if (prompt?.id === `local_detached_${runId}` && prompt.sessionId === sid
+            && prompt.kind === 'text' && prompt.role === 'user') {
+            sessionStore.appendRealtime(sid, prompt);
+          }
+          if (started) {
+            onSessionProcessing?.(sid);
+            statusCheckSentAtRef.current.set(sid, Date.now());
+            sendMessage?.({ type: 'chat.subscribe', sessions: [{ sessionId: sid, runId, lastSeq: 0 }] });
+          }
+        }
+      }
+      if (started) return;
+      if (sid && runId && (settled || (ack && msg.detached && !msg.isProcessing))) {
+        const current = sessionStore.settleDetached(sid, runId, msg.success === false);
+        if (current) {
+          clearPartialStream(sid);
+          if (settled) onSessionIdle?.(sid);
+        }
+        // A lone terminal wakeup is still a reason to sync, not authority to
+        // idle a different run. Repeated idle acks need not restart retries.
+        if (sid === activeViewSessionId && (current || settled)) {
+          const refresh = () => {
+            if (activeViewSessionIdRef.current === sid) void requestLatestMessages(sid, isActiveRef.current);
+          };
+          refresh();
+          tailTimers.current.forEach(clearTimeout);
+          tailTimers.current = [500, 2000, 6000].map(delay => window.setTimeout(refresh, delay));
+        }
+      }
+      if (settled) return;
+
+      // Concurrent subscribes (selection, reconnect, start) may replay the
+      // same delta. Deduplicate only when the server supplied a replay epoch.
       if (sid && typeof msg.seq === 'number') {
         const known = lastSeqRef.current.get(sid) ?? 0;
-        if (msg.seq > known) {
-          lastSeqRef.current.set(sid, msg.seq);
-        }
+        if (runId && msg.seq <= known) return;
+        if (msg.seq > known) lastSeqRef.current.set(sid, msg.seq);
       }
 
       switch (msg.kind) {
@@ -460,6 +521,7 @@ export function useChatRealtimeHandlers({
     return subscribe(handleEvent);
   }, [
     subscribe,
+    sendMessage,
     sessionOnly,
     provider,
     selectedSession,

@@ -750,10 +750,11 @@ export function useChatSessionState({
       type: 'chat.subscribe',
       sessions: [{
         sessionId: selectedSession.id,
+        runId: sessionStore.getSessionSlot(selectedSession.id)?.runId,
         lastSeq: lastSeqRef.current.get(selectedSession.id) ?? 0,
       }],
     });
-  }, [lastSeqRef, selectedProject, selectedSession, sendMessage, statusCheckSentAtRef, ws]);
+  }, [lastSeqRef, selectedProject, selectedSession, sendMessage, sessionStore, statusCheckSentAtRef, ws]);
 
   // Identifies the session whose initial transcript fetch failed so the UI can offer a retry button.
   const [retrySession, setRetrySession] = useState<string | null>(null);

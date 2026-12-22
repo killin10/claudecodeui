@@ -6,7 +6,7 @@ import path from 'node:path';
 import test, { mock } from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
-import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
+import { handleChatConnection, runDetachedChatTurn } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
 
@@ -73,6 +73,43 @@ function startAndCompleteRun(connection: ReturnType<typeof createFakeSocket>) {
 }
 
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 30); });
+
+test('reconnect across a detached handoff ignores the old cursor but resumes the same run incrementally', async () => {
+  await withIsolatedDatabase(async () => {
+    const runtime = {
+      hasRuntime: () => true, hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [],
+      run: () => new Promise<void>(resolve => { release = resolve; }),
+    };
+    let release!: () => void;
+    const turn = runDetachedChatTurn({
+      sessionId: SESSION_ID, userId: 1, content: 'queued', source: 'queued',
+    }, { runtime: runtime as never });
+    await settle();
+    try {
+      const run = chatRunRegistry.getRun(SESSION_ID)!;
+      run.writer.send({ kind: 'stream_delta', content: 'one' });
+      const subscribe = async (userId: number, runId: unknown, lastSeq: number) => {
+        const socket = createFakeSocket();
+        handleChatConnection(socket as never, { user: { id: userId } } as never, { runtime: runtime as never });
+        socket.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, runId, lastSeq }] }));
+        await settle();
+        return socket.frames;
+      };
+      const [ack, delta] = await subscribe(1, 'previous', 500);
+      assert.equal((ack.prompt as { content: string }).content, 'queued');
+      assert.equal(delta.content, 'one');
+      assert.ok(ack.runId && ack.runId === delta.runId);
+      assert.equal((await subscribe(1, ack.runId, 1)).length, 1);
+      assert.equal((await subscribe(2, 'previous', 500))[0].prompt, undefined);
+      run.writer.send({ kind: 'complete', exitCode: 0 });
+      await settle();
+      assert.equal(chatRunRegistry.isProcessing(SESSION_ID), false);
+    } finally {
+      release();
+      await turn;
+    }
+  });
+});
 
 test('a tab that subscribes during background work receives the run\'s later events', async () => {
   await withIsolatedDatabase(async () => {

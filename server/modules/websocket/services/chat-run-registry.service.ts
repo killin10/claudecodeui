@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 
 import { rozDb, sessionsDb } from '@/modules/database/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
+import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import { dispatchIdentity } from '@/shared/index.js';
 import type {
   LLMProvider,
@@ -27,6 +29,10 @@ type ChatRunStatus = 'running' | 'completed';
  *   can replay exactly the events it missed via `chat.subscribe`.
  */
 type ChatRun = {
+  /** Replay epoch, independent of the stable app session and any provider session. */
+  runId: string;
+  /** Only set after detached runtime invocation. Never copied into an automatic followup. */
+  detached?: { prompt?: NormalizedMessage; success?: boolean };
   appSessionId: string;
   provider: LLMProvider;
   providerSessionId: string | null;
@@ -108,6 +114,32 @@ function evictRunLater(run: ChatRun): void {
   timer.unref?.();
 }
 
+// This is a private wakeup, not a transcript frame: even for a shared workspace
+// only the submitting account may receive the prompt snapshot.
+function announceDetached(run: ChatRun, kind: 'chat_detached_started' | 'chat_detached_settled'): void {
+  const owner = run.writer.userId;
+  const sessionId = run.appSessionId;
+  if (owner == null || !run.detached) return;
+  try {
+    if (!sessionsDb.canAccessSession(sessionId, owner)) return;
+    const payload = JSON.stringify({
+      kind, sessionId, runId: run.runId,
+      ...(kind === 'chat_detached_started' ? { prompt: run.detached.prompt } : { success: run.detached.success }),
+    });
+    for (const client of connectedClients) {
+      if (client.readyState !== WS_OPEN_STATE || String(client.userId) !== String(owner)) continue;
+      try {
+        client.send(payload);
+      } catch {
+        // A tab closing mid-send must not block the other tabs or fail the provider.
+        continue;
+      }
+    }
+  } catch (error) {
+    console.error('[Chat] Failed to announce detached turn', { sessionId, error });
+  }
+}
+
 /**
  * Decorates one outbound live event for a run and records it in the event log.
  *
@@ -123,7 +155,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   // emits the terminal `complete` immediately, but the killed runtime may
   // still emit its own `complete` from its exit handler moments later.
   // Whichever arrives first wins; the duplicate is dropped here.
-  if (message.kind === 'complete' && run.status === 'completed') {
+  if (run.status === 'completed' && (message.kind === 'complete' || runs.get(run.appSessionId) !== run)) {
     return null;
   }
 
@@ -139,6 +171,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     ...message,
     sessionId: run.appSessionId,
     seq: run.lastSeq,
+    runId: run.runId,
   };
 
   if (message.kind === 'complete') {
@@ -153,6 +186,14 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     run.status = 'completed';
     run.completedAt = Date.now();
     evictRunLater(run);
+    // Run after writer.forward (also after a synchronous runtime.run returns),
+    // before the dispatcher wakes the next turn. Do not wait for provider teardown.
+    queueMicrotask(() => {
+      if (!run.detached) return;
+      run.detached.success = !outbound.aborted && outbound.success !== false && (outbound.exitCode ?? 0) === 0;
+      delete run.detached.prompt;
+      announceDetached(run, 'chat_detached_settled');
+    });
     notifyRunSettled(run.appSessionId);
   }
 
@@ -332,6 +373,7 @@ export const chatRunRegistry = {
     }
 
     const run: ChatRun = {
+      runId: randomUUID(),
       appSessionId: input.appSessionId,
       provider: input.provider,
       providerSessionId: input.providerSessionId,
@@ -374,6 +416,12 @@ export const chatRunRegistry = {
     };
     runs.set(input.appSessionId, run);
     return run;
+  },
+
+  /** The websocket dispatcher marks a detached turn only once runtime invocation succeeded. */
+  startDetachedDelivery(run: ChatRun, prompt?: NormalizedMessage): void {
+    run.detached = { prompt };
+    announceDetached(run, 'chat_detached_started');
   },
 
   getRun(appSessionId: string): ChatRun | undefined {

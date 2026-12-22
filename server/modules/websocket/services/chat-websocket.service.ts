@@ -413,7 +413,20 @@ async function dispatchRun(
         console.error('[Chat] Failed to broadcast watcher-less session start', { sessionId, error });
       });
     }
-    await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    if (!ws && (run.status !== 'running' || chatRunRegistry.isUserCancelling(run))) {
+      return { started: false, error: 'Run cancelled before dispatch.' };
+    }
+    // Snapshot only verified user input, never runtime options or a submission's
+    // internal command. Providers may synchronously write frames before returning.
+    const prompt = !ws && (data.source === 'queued' || data.source === 'scheduled')
+      ? createNormalizedMessage({
+        id: `local_detached_${run.runId}`, sessionId, provider, kind: 'text', role: 'user',
+        content: command, images: runtimeOptions.images, files: runtimeOptions.files,
+      })
+      : undefined;
+    const execution = dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    if (!ws) chatRunRegistry.startDetachedDelivery(run, prompt);
+    await execution;
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
     console.error(`[Chat] Provider runtime "${provider}" failed`, { sessionId, error: failure });
@@ -935,8 +948,12 @@ function handleChatSubscribe(
     // Claude runtime, so they can be looked up directly.
     const pendingPermissions = dependencies.runtime.getPendingApprovalsForSession(sessionId);
 
+    const detached = run?.writer.userId != null && String(run.writer.userId) === String(userId)
+      ? run.detached : undefined;
     sendJson(ws, {
       kind: 'chat_subscribed',
+      runId: run?.runId,
+      ...(detached && { detached: true, prompt: detached.prompt, success: detached.success }),
       sessionId,
       isProcessing,
       lastSeq: run?.lastSeq ?? 0,
@@ -949,7 +966,10 @@ function handleChatSubscribe(
     // replaying them (e.g. after a page reload where the client's lastSeq is
     // 0) would duplicate messages the history fetch already returned.
     if (isProcessing) {
-      for (const event of chatRunRegistry.replayEvents(sessionId, lastSeq)) {
+      // The page could have missed the whole handoff while disconnected.
+      const cursorRun = (target as AnyRecord).runId;
+      const after = (cursorRun || detached) && cursorRun !== run?.runId ? 0 : lastSeq;
+      for (const event of chatRunRegistry.replayEvents(sessionId, after)) {
         sendJson(ws, event);
       }
     }
@@ -985,7 +1005,7 @@ function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDe
  * - `chat.steer`               { sessionId, messageId, content, options? }
  * - `chat.abort`               { sessionId }
  * - `chat.stop-task`           { sessionId, taskId }
- * - `chat.subscribe`           { sessions: [{ sessionId, lastSeq? }] }
+ * - `chat.subscribe`           { sessions: [{ sessionId, runId?, lastSeq? }] }
  * - `chat.permission-response` { requestId, allow, updatedInput?, message?, rememberEntry? }
  *
  * Outbound protocol (server to client): every frame is `kind`-based — either
@@ -998,6 +1018,8 @@ type DetachedChatTurnInput = {
   userId: string | number | null;
   content: string;
   options?: AnyRecord;
+  /** Trusted dispatcher provenance, never inferred from user-controlled options. */
+  source?: 'queued' | 'scheduled';
   /** Scheduled sends interrupt a busy session; ordinary queued sends wait. */
   interruptActiveRun?: boolean;
 };
@@ -1072,7 +1094,7 @@ async function startDetachedTurn(
     input.userId,
     input.sessionId,
     session,
-    { sessionId: input.sessionId, content: input.content, options: input.options ?? {} },
+    { sessionId: input.sessionId, source: input.source, content: input.content, options: input.options ?? {} },
     dependencies,
     'snapshot',
   );

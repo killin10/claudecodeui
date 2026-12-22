@@ -52,7 +52,7 @@ async function sendClaimedQueuedMessage(
 
   const { sessionId, userId } = candidate;
   const options = { ...message.options, attachments: message.attachments };
-  const result = await runDetachedChatTurn({ sessionId, userId, content: message.content, options }, { runtime })
+  const result = await runDetachedChatTurn({ sessionId, userId, source: 'queued', content: message.content, options }, { runtime })
     .catch((error: unknown) => ({ started: false, reason: undefined, error: error instanceof Error ? error.message : String(error) }));
 
   if (!result.started && (result.reason === 'busy' || result.reason === 'restarting')) {
@@ -127,6 +127,7 @@ async function sendClaimedMessage(
         sessionId: row.session_id,
         userId: row.user_id,
         content: row.content,
+        source: 'scheduled',
         options: readOptions(row.options),
         // The user picked this time on purpose; a run that happens to be going
         // is aborted so the scheduled message lands when it was due, instead

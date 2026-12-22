@@ -32,6 +32,9 @@ import type { SessionMessagesRequestOptions } from '@/modules/chat/utils/session
 export type SessionStatus = 'idle' | 'loading' | 'streaming' | 'error';
 
 export type SessionSlot = {
+  /** Scope reconnect cursors and ignore duplicate detached lifecycle events after REST takes over. */
+  runId?: string;
+  detachedSettled?: boolean;
   serverMessages: NormalizedMessage[];
   realtimeMessages: NormalizedMessage[];
   merged: NormalizedMessage[];
@@ -916,12 +919,45 @@ export function useSessionStore() {
     notify(sessionId);
   }, [notify]);
 
+  // After a missed complete, never promote a partial delta into a second
+  // permanent reply. Only withdraw speculative rows; REST stays authoritative.
+  const discardIncomplete = useCallback((slot: SessionSlot, sessionId: string, failed = false) => {
+    const live = slot.realtimeMessages.filter(row =>
+      row.id !== `__streaming_${sessionId}` && !(failed && row.id === `local_detached_${slot.runId}`));
+    if (live.length === slot.realtimeMessages.length) return;
+    slot.realtimeMessages = live;
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [notify]);
+
+  // Lifecycle metadata does not render. A run's local prompt may already have
+  // been replaced by history when a second subscription ack arrives.
+  const beginRun = useCallback((sessionId: string, runId: string) => {
+    const slot = getSlot(sessionId);
+    if (slot.runId === runId) return false;
+    if (slot.runId) discardIncomplete(slot, sessionId);
+    slot.runId = runId;
+    slot.detachedSettled = false;
+    return true;
+  }, [discardIncomplete, getSlot]);
+
+  const settleDetached = useCallback((sessionId: string, runId: string, failed: boolean) => {
+    const slot = storeRef.current.get(sessionId);
+    if (!slot || slot.runId !== runId || slot.detachedSettled) return false;
+    slot.detachedSettled = true;
+    discardIncomplete(slot, sessionId, failed);
+    return true;
+  }, [discardIncomplete]);
+
   const appendRealtime = useCallback((sessionId: string, msg: NormalizedMessage) => {
     const slot = getSlot(sessionId);
     const normalizedMessage =
       msg.sessionId === sessionId
         ? msg
         : { ...msg, sessionId };
+    // A tail read or reconnect can win the race against the detached wakeup.
+    if (normalizedMessage.id.startsWith('local_detached_')
+      && findServerEchoForLocalUser(normalizedMessage, slot.serverMessages, new Set())) return;
     // Providers that publish evolving snapshots with stable item ids update in place.
     const previous = REALTIME_SNAPSHOT_PROVIDERS.has(normalizedMessage.provider)
       ? slot.realtimeMessages.findIndex((message) => message.id === normalizedMessage.id)
@@ -1089,6 +1125,8 @@ export function useSessionStore() {
     fetchFromServer,
     fetchMore,
     appendRealtime,
+    beginRun,
+    settleDetached,
     truncateAt,
     refreshLatestFromServer,
     setActiveSession,
@@ -1098,7 +1136,7 @@ export function useSessionStore() {
     getMessages,
     getSessionSlot,
   }), [
-    readFullTranscript, fetchFromServer, fetchMore, appendRealtime, truncateAt, refreshLatestFromServer,
+    readFullTranscript, fetchFromServer, fetchMore, appendRealtime, beginRun, settleDetached, truncateAt, refreshLatestFromServer,
     setActiveSession, isStale, updateStreaming, finalizeStreaming,
     getMessages, getSessionSlot,
   ]);

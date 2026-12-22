@@ -350,6 +350,8 @@ export type MessageKind =
  */
 export type GatewayEventKind =
   | 'chat_subscribed'
+  | 'chat_detached_started'
+  | 'chat_detached_settled'
   | 'session_upserted'
   | 'session_removed'
   | 'sidebar_invalidated'
@@ -640,6 +642,8 @@ export type NormalizedMessage = {
    * the live events they missed across websocket reconnects.
    */
   seq?: number;
+  /** Gateway replay epoch. A sequence number is meaningful only within this run, never in REST history. */
+  runId?: string;
   /** System text is a provider notice, not an assistant reply or a processing-status event. */
   role?: 'user' | 'assistant' | 'system';
   content?: string;
