@@ -151,8 +151,8 @@ export function afterCommit(effect: () => void): void {
   }
 }
 
-function notifyTasksChanged(owner: number) {
-  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), owner));
+function notifyTasksChanged(owner: number, titleChanged = false) {
+  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', titleChanged: titleChanged || undefined }), owner));
 }
 
 /** Retains the newest command receipts per owner so `idempotency_receipts` stays bounded. Used by `roz-worker.ts` and tests. */
@@ -223,15 +223,16 @@ function reviewPolicy(value: unknown): RozTask['reviewPolicy'] {
   const { enabled, maxRounds = 2, provider, model, effort, focus } = value as Record<string, unknown>;
   if (typeof enabled !== 'boolean' || typeof maxRounds !== 'number' ||
       !Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > 3) invalid('invalidResult');
-  if (!enabled) return null;
+  if (Object.keys(value).some(key => !['enabled', 'maxRounds', 'provider', 'model', 'effort', 'focus'].includes(key))
+      || effort === null) invalid('invalidResult');
   if (provider !== undefined && (typeof provider !== 'string' || !Object.hasOwn(rozProviders, provider))) invalid('unsupported');
-  return {
-    enabled, maxRounds, round: 0,
+  const options = {
     ...(provider !== undefined && { provider: provider as RozExecution['provider'] }),
     ...(model !== undefined && { model: bounded(model, 'model', 256) }),
     ...(effort !== undefined && { effort: bounded(effort, 'effort', 80, true) }),
     ...(focus !== undefined && { focus: bounded(focus, 'focus', 8000) }),
   };
+  return enabled ? { enabled, maxRounds, round: 0, ...options } : null;
 }
 
 /** Web commands and MCP calls share durable replay semantics within separate namespaces. */
@@ -767,11 +768,11 @@ export const rozService = {
   continueReview,
   queueReviewTurn(owner: number, id: string, request: string, review: NonNullable<RozTaskRunInput['review']>) {
     const item = task(owner, id);
-    // Resolve defaults only on first handoff. A later settings edit must not
-    // silently change the independent reviewer's model or lose its findings.
+    // advanceReview already reserved this round. Resolve defaults on the first
+    // handoff of each stage, then pin the reviewer across its remaining rounds.
     let selection: RozExecution = item;
     if (review.action === 'request_review') {
-      const previous = rozDb.findLatestRozSession(owner, id, 'reviewer');
+      const previous = item.reviewPolicy?.round === 1 ? undefined : rozDb.findLatestRozSession(owner, id, 'reviewer');
       const defaults = preferences(owner);
       selection = parseReviewExecution(item.reviewPolicy, previous ?? defaults.reviewExecution ?? defaults);
     }
@@ -867,6 +868,12 @@ export const rozService = {
   reply(owner: number, id: string, input: Record<string, unknown>) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
+      const title = input.title === undefined ? item.title : bounded(input.title, 'title', 200);
+      const criteria = input.criteria === undefined ? item.criteria : bounded(input.criteria, 'criteria', 8000);
+      const policy = input.review === undefined ? undefined : reviewPolicy(input.review);
+      if ((input.approve !== undefined && typeof input.approve !== 'boolean') ||
+          (input.reopen !== undefined && typeof input.reopen !== 'boolean') ||
+          (input.questionId !== undefined && typeof input.questionId !== 'string')) invalid('invalidResult');
       if (item.deletion || item.status === 'stopping' || (item.status === 'stopped' && input.reopen !== true))
         invalid('taskClosed', 409);
       if (input.questionId && input.questionId !== item.questionId)
@@ -895,25 +902,30 @@ export const rozService = {
           JSON.stringify({ body, approved: input.approve === true }),
         );
       }
-      if (item.reviewPolicy) rozDb.cancelPendingReviews(id);
+      if (item.reviewPolicy) {
+        // Keep actionable comments on ordinary supplements, not instructions to fix a superseded phase.
+        rozDb.cancelPendingReviews(id, { includeChanges: policy !== undefined || criteria !== item.criteria });
+      }
       rozDb.insertMessage(owner, id, 'user', body);
       const status = ['paused', 'running'].includes(item.status) ? item.status : 'queued';
-      rozDb.updateTaskAfterReply(id, status, Date.now());
-      notifyTasksChanged(owner);
+      rozDb.updateTaskAfterReply(id, status, Date.now(), { title, criteria, reviewPolicy: policy });
+      const current = task(owner, id);
+      notifyTasksChanged(owner, title !== item.title);
       if (beforeFirst) {
         // Bound the accumulated request at write time, never truncate accepted instructions at unlock.
         bounded(rozDb.firstRunAdditions(owner, id), 'body', 100000, true);
         // A dependency decision is not draft approval.
-        return reconcileFirstRun(owner, task(owner, id)) ?? { run: null };
+        return reconcileFirstRun(owner, current) ?? { run: null };
       }
       const result = schedule(
         owner,
         id,
-        item,
-        item.revision + 1,
+        current,
+        current.revision,
         body,
         {
           approvalQuestion: input.questionId ? item.question : '',
+          // The old policy owns the question, even if this reply disables review.
           humanReviewReply: item.reviewPolicy && input.questionId
             ? rozDb.isReviewQuestion(owner, id, item.questionId) : undefined,
         },

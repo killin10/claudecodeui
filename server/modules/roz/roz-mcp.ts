@@ -13,6 +13,14 @@ import { rozWorkspace } from './roz-workspace.js';
 import { rozService, bounded, command, parseRozRunInput, parseExecution } from './roz.service.js';
 
 const text = { type: 'string' };
+const stageFields = {
+  title: { type: 'string', minLength: 1, maxLength: 200 },
+  criteria: { type: 'string', minLength: 1, maxLength: 8000 },
+  review: { type: 'object', additionalProperties: false, required: ['enabled'], properties: {
+    enabled: { type: 'boolean' }, maxRounds: { type: 'integer', minimum: 1, maximum: 3, default: 2 },
+    provider: { type: 'string', enum: Object.keys(rozProviders) }, model: text, effort: text, focus: text,
+  } },
+};
 const dependsOn = {
   type: 'array', items: { type: 'string', minLength: 1 },
   description: 'Up to 16 distinct prerequisite task IDs. Wait for all to complete. Cannot combine with cron or runAt.',
@@ -54,18 +62,13 @@ const tools = [
     'Schedule background work. Include the full requirements, source material and approval conditions.',
     {
       dependsOn,
-      review: { type: 'object', additionalProperties: false, required: ['enabled'], properties: {
-        enabled: { type: 'boolean' }, maxRounds: { type: 'integer', minimum: 1, maximum: 3, default: 2 },
-        provider: { type: 'string', enum: Object.keys(rozProviders) }, model: text, effort: text, focus: text,
-      } },
+      ...stageFields,
       cron: { type: 'string', description: 'For ongoing monitoring, the five-field numeric cron schedule for checks. Mutually exclusive with runAt.' },
       runAt: { type: 'string', description: 'For a one-time reminder or deferred action, an ISO-8601 timestamp with explicit timezone offset (e.g. 2026-12-10T09:00:00+08:00). Mutually exclusive with cron.' },
       reminderOnly: { type: 'boolean', description: 'For runAt: true for a pure notification, false for deferred work with a substantive result (including text-only reports).' },
       deadline: { type: 'string', description: 'Optional ISO-8601 deadline with explicit timezone offset; escalates automatically if unfinished.' },
       timezone: { type: 'string', description: 'IANA timezone for cron, runAt, or deadline (defaults to UTC).' },
-      title: text,
       requirement: text,
-      criteria: text,
       cwd: { type: 'string', description: 'Optional server directory explicitly requested for this task.' },
       requiresApproval: { type: 'boolean' },
       provider: {
@@ -110,8 +113,9 @@ const tools = [
   ),
   tool(
     'reply_to_task',
-    'Deliver the user’s actual answer or new instructions to an existing task.',
+    'Deliver the user’s actual answer or new instructions. Omit unchanged fields. Supplying review replaces the policy and resets its budget; enabled:false disables it.',
     {
+      ...stageFields,
       taskId: text,
       revision: { type: 'integer' },
       body: text,
@@ -155,10 +159,11 @@ const reviewerTools = [
   readMemoryTool,
 ];
 
-function availableTools(run: RozRun) {
+function availableTools(run: RozRun, input = parseRozRunInput(run.input)) {
   if (!run.task) return tools;
   if (run.role === 'reviewer') return reviewerTools;
-  return rozService.task(run.owner, run.task).reviewPolicy?.enabled ? reviewTaskTools : taskTools;
+  // A reply applies to the next turn. Match this turn's prompt and delivery gate even during a concurrent edit.
+  return input.task?.reviewPolicy?.enabled ? reviewTaskTools : taskTools;
 }
 
 function requireRunningTask(run: RozRun, review = false) {
@@ -173,10 +178,10 @@ function requireRunningTask(run: RozRun, review = false) {
 }
 
 function report(run: RozRun, name: string, args: Record<string, unknown>) {
-  if (!availableTools(run).some(entry => entry.name === name)) throw new Error('Unknown task tool.');
+  const input = parseRozRunInput(run.input);
+  if (!availableTools(run, input).some(entry => entry.name === name)) throw new Error('Unknown task tool.');
   const message = name === 'notify_user' ? bounded(args.message, 'message', 8000) : '';
   const key = bounded(args.eventKey ?? (message || undefined), 'eventKey', args.eventKey ? 300 : 8000);
-  const input = parseRozRunInput(run.input);
   const scope = args.eventKey && !input.task?.reviewPolicy ? null : run.id;
   const id = createHash('sha256').update(JSON.stringify([run.rozSessionId, scope, name, key])).digest('hex');
   return command(run.owner, 'report:' + id, args, () => {
@@ -285,7 +290,8 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
       throw new Error('This task was just accepted. Wait for a new user reply.');
     return command(owner, run.id + ':reply:' + id, args, () => {
       rozService.reply(owner, id, args);
-      return { taskId: id, accepted: true, status: rozService.task(owner, id).status, effective: 'next_run' };
+      const { title, status } = rozService.task(owner, id);
+      return { taskId: id, accepted: true, title, status, effective: 'next_run' };
     });
   }
   const detail = rozService.detail(owner, id);

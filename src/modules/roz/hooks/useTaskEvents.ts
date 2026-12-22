@@ -9,7 +9,7 @@ import type { RozTaskEvent } from '@shared/roz';
 export function useTaskEvents(enabled: boolean) {
   // The cursor and displayed events advance together, including when multiple socket frames arrive.
   const [events, setEvents] = useState<RozTaskEvent[]>([]);
-  // Reload historical links and file locations from cursor 0 when a task is removed on any device.
+  // Existing cards join live task metadata. Renames and deletions invalidate rows before the cursor.
   const [revision, setRevision] = useState(0);
   // A saved reading anchor can be on the last page of the initial event replay.
   const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
@@ -62,7 +62,7 @@ export function useTaskEvents(enabled: boolean) {
   }, [enabled, revision, fetchEvents]);
 
   const handleEvent = useCallback((event: ServerEvent, triggerRefresh: () => void) => {
-    if (event.kind === 'roz_task_deleted') {
+    if (event.kind === 'roz_task_deleted' || (event.kind === 'roz_task_event' && event.titleChanged)) {
       setRevision((value) => value + 1);
       return;
     }

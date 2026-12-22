@@ -53,7 +53,7 @@ const rozApi = vi.hoisted(() => ({
   archive: vi.fn(),
 }));
 
-const wsListeners = vi.hoisted(() => new Set<(event: { kind?: string; executionChanged?: boolean }) => void>());
+const wsListeners = vi.hoisted(() => new Set<(event: { kind?: string; executionChanged?: boolean; titleChanged?: boolean }) => void>());
 
 const providerAuthStatusApi = vi.hoisted(() => vi.fn());
 const projectsApi = vi.hoisted(() => vi.fn(async () => Response.json([{ fullPath: '/fixture/project' }])));
@@ -223,7 +223,7 @@ describe('roz UI', () => {
       matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
     } as unknown as MediaQueryList);
     const task = { id: 'one', title: 'Build', status: 'running', provider: 'pi', latestSessionId: 'exec',
-      latestReviewSessionId: '', activeSessionRole: 'reviewer' };
+      latestReviewSessionId: '', activeSessionRole: 'reviewer', reviewPolicy: null as RozTask['reviewPolicy'] };
     rozApi.tasks.mockImplementation(async () => Response.json([task]));
     rozApi.taskSession.mockImplementation(async (id: string) => Response.json({
       taskId: 'one', role: id.startsWith('review') ? 'reviewer' : 'executor',
@@ -245,7 +245,11 @@ describe('roz UI', () => {
       await view.findByText('observing:exec');
       expect(view.getByRole('button', { name: 'roz:observing' }).getAttribute('aria-pressed')).toBe('true');
       expect(view.getByRole('link', { name: 'roz:fullPage' }).getAttribute('href')).toBe('/session/retired');
-      await update({ latestReviewSessionId: 'review' });
+      await update({ title: 'Build patch', reviewPolicy: { enabled: true, round: 0, maxRounds: 3 } });
+      await view.findByRole('option', { name: 'Build patch' });
+      expect(view.getAllByText('reviewerRole 0/3')).toHaveLength(2);
+      await update({ latestReviewSessionId: 'review', reviewPolicy: null });
+      expect(view.queryByText('reviewerRole 0/3')).toBeNull();
       await view.findByText('observing:review');
       await update({ latestReviewSessionId: 'review2' });
       await view.findByText('observing:review2');
@@ -933,6 +937,11 @@ describe('roz UI', () => {
         assert.equal(capturedExtension?.execution?.displayTitle, expected);
       });
     }
+    const renamed = { ...taskEvent, title: 'Apply fixes' };
+    rozApi.events.mockImplementation(async (after: number) => Response.json(after ? [] : [renamed]));
+    act(() => wsListeners.forEach(listener => listener({ kind: 'roz_task_event', titleChanged: true })));
+    await waitFor(() => assert.deepEqual(capturedExtension?.timelineEvents?.[0].hostEvent?.data, renamed));
+    assert.equal(capturedExtension?.timelineEvents?.length, 1);
     act(() => {
       capturedExtension?.onComposerTransformApplied?.('77');
     });

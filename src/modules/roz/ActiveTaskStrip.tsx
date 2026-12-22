@@ -2,6 +2,7 @@ import { Columns2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
+import { TaskReviewStatus } from '@/modules/roz/TaskStatus';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { rozTaskLink } from '@/modules/roz/utils/rozNavigation';
@@ -48,6 +49,7 @@ export function ActiveTaskStrip({ tasks }: { tasks: RozTask[] }) {
             <span aria-hidden className={'size-1.5 shrink-0 rounded-full ' + stripDotTone(status)} />
             <strong title={task.title} className="max-w-40 truncate font-medium text-foreground">{task.title}</strong>
             <TaskExecutionLabel provider={task.provider} model={task.model} />
+            <TaskReviewStatus policy={task.reviewPolicy} />
             <span className={'shrink-0 text-[11px] ' + stripStatusTone(status)}>{t(ROZ_TASK_STATUS_KEYS[status])}</span>
           </>;
           return target?.open

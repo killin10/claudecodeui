@@ -340,13 +340,18 @@ test('first request includes all pre-run user instructions, not just the recent 
 test('clearing dependencies or resuming preserves pre-run supplements', () => {
   const a = create('A');
   const b = create('B', [a]);
-  rozService.reply(1, b, { revision: task(b).revision, body: 'Use Markdown.' });
+  rozService.reply(1, b, { revision: task(b).revision, body: 'Use Markdown.', title: 'Build',
+    criteria: 'Verify', review: { enabled: true, focus: 'Coverage' } });
   change(b, 'pause');
   change(b, 'dependencies', { dependsOn: [] });
   rozService.reply(1, b, { revision: task(b).revision, body: 'Include examples.' });
   assert.deepEqual(runs(b), []);
   change(b, 'resume');
-  assert.match(JSON.parse(queued(b).input).request, /Work on B[\s\S]*Use Markdown[\s\S]*Include examples/);
+  const input = JSON.parse(queued(b).input);
+  assert.equal(input.task.title, 'Build');
+  assert.equal(input.task.criteria, 'Verify');
+  assert.deepEqual(input.task.reviewPolicy, { enabled: true, maxRounds: 2, round: 0, focus: 'Coverage' });
+  assert.match(input.request, /Work on B[\s\S]*Use Markdown[\s\S]*Include examples/);
 });
 
 test('rejects excess pre-run instructions at write time instead of dropping accepted text on unlock', () => {

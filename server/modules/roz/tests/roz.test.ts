@@ -42,6 +42,8 @@ test('background reports stay quiet and scannable without changing the reporting
   assert.match(task, /read-only.*1,500–2,000.*main table.*summary/i);
   assert.match(task, /multi-section designs.*oversized tables/);
   assert.match(rozInstructions(''), /taskUpdates.recent.*read_artifact/);
+  assert.match(rozInstructions(''), /same workflow.*reply_to_task.*title.*criteria.*review/);
+  assert.match(task, /task.title.*task.criteria.*task.reviewPolicy.*supersede/);
   assert.match(task, /ask_user\(summary, question, eventKey, artifacts\?\)/);
   assert.match(task, /distinct eventKey.*only for retries/);
   assert.match(task, /cumulative digest.*80–180.*entire task/);
@@ -673,6 +675,28 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(await read('copied.md'),'old notes');
 });
 
+test('reply schema upgrade retires existing native Codex main tools once without deleting history', async () => {
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('codex-stage','unused')").run().lastInsertRowid);
+  rozService.settings(owner);
+  const selection = { ...execution('codex-tools'), provider: 'codex' as const };
+  const bind = (session: string) => {
+    const id = rozService.ensureRozSession(owner, '', selection);
+    sessionsDb.createAppSession(session, 'codex', root);
+    sessionsDb.assignProviderSessionId(session, session + '-thread');
+    db.prepare('UPDATE roz_sessions SET session_id=? WHERE id=?').run(session, id);
+    return id;
+  };
+  const old = bind('old-stage-tools');
+  db.prepare("DELETE FROM app_config WHERE key='roz.reply-stage-tools'").run();
+  await initializeDatabase();
+  const fresh = bind('new-stage-tools');
+  assert.notEqual(fresh, old);
+  await initializeDatabase();
+  assert.equal(rozService.ensureRozSession(owner, '', selection), fresh);
+  assert.equal(sessionsDb.getSessionById('old-stage-tools')?.provider_session_id, 'old-stage-tools-thread');
+});
+
 test('first context migration rotates an existing native Codex schema once and preserves the old binding', () => {
   const db = getConnection();
   const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('old-codex','unused')").run().lastInsertRowid);
@@ -1178,6 +1202,7 @@ test('background reporting uses one static helper script with separate private t
   const instructions = await backgroundReportInstructions(session, token);
   assert.ok(!instructions.includes(token), 'bearer token must never be embedded in prompt instructions');
   assert.ok(instructions.includes('report.cjs'));
+  assert.match(instructions, /request_review when task.reviewPolicy.enabled/);
   const script = await readFile(path.join(dir, 'report.cjs'), 'utf8');
   assert.ok(!script.includes(token), 'bearer token must never be embedded in static helper script');
   assert.equal((await readFile(path.join(dir, `${session}.token`), 'utf8')).trim(), token);
@@ -1830,6 +1855,27 @@ test('separate task default execution persists, survives partial main updates, v
     assert.notEqual(result.isError, true, result.content?.[0]?.text);
     return JSON.parse(result.content[0].text) as { id: string };
   };
+
+  const listed = await handleRozMcpJsonRpc(capability, { id: 2, method: 'tools/list' });
+  const schemas = listed.payload!.result!.tools as { name: string; inputSchema: {
+    required: string[]; properties: Record<string, unknown>;
+  } }[];
+  const replySchema = schemas.find(tool => tool.name === 'reply_to_task')!.inputSchema;
+  const createSchema = schemas.find(tool => tool.name === 'create_task')!.inputSchema;
+  assert.deepEqual(replySchema.required, ['taskId', 'revision', 'body']);
+  for (const key of ['title', 'criteria', 'review']) {
+    assert.deepEqual(replySchema.properties[key], createSchema.properties[key]);
+  }
+  const existing = rozService.create(owner, mainExecution, {
+    title: 'Check', requirement: 'Inspect', criteria: 'Read only', requiresApproval: false,
+  });
+  const reply = { taskId: existing.id, revision: existing.revision, body: 'Implement', title: ' Fix ',
+    criteria: 'Test', review: { enabled: true } };
+  await memoryTool('reply_to_task', { ...reply, title: ' ' }, true);
+  const receipt = await memoryTool('reply_to_task', reply);
+  assert.deepEqual(receipt, { taskId: existing.id, accepted: true, title: 'Fix', status: 'queued', effective: 'next_run' });
+  assert.deepEqual(await memoryTool('reply_to_task', reply), receipt);
+  assert.equal(rozService.task(owner, existing.id).revision, existing.revision + 1);
 
   // 3a. No explicit override -> uses configured `taskExecution` (Pi).
   const defaultTaskRes = await callCreateTask({ title: 'Uses task default' });

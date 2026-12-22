@@ -766,6 +766,12 @@ export function initializeRoz(db: Database) {
         rozRunsDb.markLegacyMainTools(null, db);
       }
 
+      // Existing native Codex main threads cannot pick up reply_to_task's new schema on resume.
+      // Record this tools-only upgrade in the same transaction, without a schema change.
+      if (db.prepare("INSERT OR IGNORE INTO app_config(key, value) VALUES ('roz.reply-stage-tools', '1')").run().changes) {
+        rozRunsDb.markLegacyMainTools(null, db);
+      }
+
       // Remove legacy per-row snapshot triggers from earlier installs.
       for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
         for (const event of ['INSERT', 'UPDATE', 'DELETE']) {

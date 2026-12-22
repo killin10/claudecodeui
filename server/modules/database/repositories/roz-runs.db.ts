@@ -187,6 +187,14 @@ export const rozRunsDb = {
       .get(rozSessionId) as { session: string; legacyTools: number } | undefined;
   },
 
+  // Roz worker checks the first submitted turn before resuming a thread with fixed native tools.
+  executorReviewToolsChanged(rozSessionId: string, enabled: boolean) {
+    const initial = getConnection().prepare(`SELECT json_extract(input, '$.task.reviewPolicy.enabled')
+      FROM roz_runs WHERE roz_session_id = ? AND submission_id IS NOT NULL ORDER BY seq LIMIT 1`)
+      .pluck().get(rozSessionId);
+    return initial !== undefined && Boolean(initial) !== enabled;
+  },
+
   // Notifications and live chat use stable app ids, including earlier generations.
   isTaskSession(owner: number, sessionId: string, provider: string): boolean {
     return hasRozSessionsTable() && Boolean(getConnection()
@@ -397,14 +405,16 @@ export const rozRunsDb = {
    * own claim before submission. Refund exactly the reviewer rows changed in
    * this transaction, never an executor or a review already sent to the model.
    */
-  cancelPendingReviews(taskId: string, candidate?: { id: string; state: 'queued' | 'active' }) {
+  cancelPendingReviews(taskId: string, options: { id?: string; state?: 'queued' | 'active'; includeChanges?: boolean } = {}) {
     const db = getConnection();
     const retired = db.prepare(`UPDATE roz_runs SET state='cancelled', capability=NULL, finished_at=@now
       WHERE task_id=@taskId AND state=@state AND submission_id IS NULL AND (@id IS NULL OR id=@id)
         AND (roz_session_id IN (SELECT id FROM roz_sessions WHERE task_id=@taskId AND role='reviewer')
-          OR json_extract(input,'$.review.action')='approve_review' OR json_extract(input,'$.refreshReview')=1)
+          OR json_extract(input,'$.review.action')='approve_review' OR json_extract(input,'$.refreshReview')=1
+          OR (@includeChanges AND json_extract(input,'$.review.action')='request_changes'))
       RETURNING (SELECT role FROM roz_sessions WHERE id=roz_runs.roz_session_id) AS role`)
-      .all({ taskId, state: candidate?.state ?? 'queued', id: candidate?.id ?? null, now: new Date().toISOString() }) as
+      .all({ taskId, state: options.state ?? 'queued', id: options.id ?? null,
+        includeChanges: Number(Boolean(options.includeChanges)), now: new Date().toISOString() }) as
         Array<Pick<RozRun, 'role'>>;
     const refund = retired.filter(row => row.role === 'reviewer').length;
     if (refund) db.prepare(`UPDATE roz_tasks SET review_policy = json_set(review_policy, '$.round',

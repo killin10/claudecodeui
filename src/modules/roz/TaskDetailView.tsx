@@ -16,7 +16,7 @@ import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { TaskDependencies } from '@/modules/roz/TaskDependencies';
-import { TaskStatus } from '@/modules/roz/TaskStatus';
+import { TaskReviewStatus, TaskStatus } from '@/modules/roz/TaskStatus';
 import { ExecutionSelect } from '@/modules/roz/ExecutionSelect';
 import {
   ROZ_CONVERSATION_PATH,
@@ -187,6 +187,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         <h2 className="break-words text-xl font-semibold tracking-tight sm:text-2xl">{task.title}</h2>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <TaskStatus status={taskDisplayStatus(task)} />
+          <TaskReviewStatus policy={task.reviewPolicy} />
           <time className="text-xs text-muted-foreground">
             {formatDateTime24(new Date(task.updated), i18n.language)}
           </time>
@@ -199,9 +200,9 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
             {t('viewReviewSession')}
           </Link>}
           <TaskExecutionLabel provider={task.provider} model={task.model} />
-          {reviewer && <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+          {task.reviewPolicy?.round && reviewer ? <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
             {t('reviewerRole')} <TaskExecutionLabel provider={reviewer.provider} model={reviewer.model} />
-          </span>}
+          </span> : null}
           <code className="break-all text-xs text-muted-foreground">{task.cwd || t('inheritDirectory')}</code>
         </div>
         {task.status === 'running' && Boolean(task.nextCheck) && (

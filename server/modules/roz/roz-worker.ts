@@ -61,10 +61,13 @@ function eligible() {
 // Run in the claim or enqueue transaction. Session allocation in between is
 // asynchronous: a reply there must not dispatch a stale approval either.
 function skipStaleReview(run: RozRun, context: RozRunInput, state: 'queued' | 'active') {
-  if (run.role !== 'reviewer' && !(isTaskRunInput(context) &&
-      (context.review?.action === 'approve_review' || context.refreshReview))) return false;
-  if (!rozService.reviewConflict(run, rozService.task(run.owner, run.task))) return false;
-  if (rozDb.cancelPendingReviews(run.task, { id: run.id, state })) {
+  if (!isTaskRunInput(context) || (run.role !== 'reviewer' && !context.review && !context.refreshReview)) return false;
+  const current = rozService.task(run.owner, run.task);
+  // A new stage can supersede remediation even while its native session is being allocated.
+  const changes = context.review?.action === 'request_changes';
+  if (changes && current.reviewPolicy?.round && current.criteria === context.task.criteria) return false;
+  if (!rozService.reviewConflict(run, current)) return false;
+  if (rozDb.cancelPendingReviews(run.task, { id: run.id, state, includeChanges: changes })) {
     rozService.continueReview(run.owner, run.task);
     afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
   }
@@ -92,7 +95,10 @@ function claim(run: RozRun): boolean {
     context.reporting = 'tools';
     reportingMode = 'tools';
     const current = rozService.task(run.owner, run.task);
-    // An earlier legacy reviewer may have just refunded a reserved round.
+    // A later reply may have changed the stage, or a retired reviewer refunded a round.
+    // Preserve the queued request and its revision for stale-handoff checks.
+    context.task.title = current.title;
+    context.task.criteria = current.criteria;
     context.task.reviewPolicy = current.reviewPolicy;
     context.task.question = current.question;
     context.task.questionId = current.questionId;
@@ -135,6 +141,9 @@ async function submit(run: RozRun) {
     const session = sessionsDb.getSessionById(rozSession.session);
     if (
       rozSession.legacyTools || !session ||
+      // Codex binds dynamic tools at thread/start, not thread/resume.
+      (run.provider === 'codex' && run.role === 'executor' && context?.task &&
+        rozDb.executorReviewToolsChanged(run.rozSessionId, Boolean(context.task.reviewPolicy?.enabled))) ||
       session.isArchived ||
       !isProviderNativeHistoryAvailable(session.provider, session.provider_session_id)
     ) {

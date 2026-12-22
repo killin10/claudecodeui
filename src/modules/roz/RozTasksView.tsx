@@ -9,7 +9,7 @@ import { TaskDetailView } from '@/modules/roz/TaskDetailView';
 import { ROZ_TASK_STATES } from '@/shared/constants';
 import { formatDateTime24 } from '@/shared/utils';
 import { TaskDependencies } from '@/modules/roz/TaskDependencies';
-import { TaskStatus } from '@/modules/roz/TaskStatus';
+import { TaskReviewStatus, TaskStatus } from '@/modules/roz/TaskStatus';
 import {
   ROZ_CONVERSATION_PATH,
   rozReplyLink,
@@ -37,7 +37,10 @@ function TaskLink({ task }: { task: RozTask }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <strong className="min-w-0 break-words text-sm font-semibold">{task.title}</strong>
-            <TaskStatus status={taskDisplayStatus(task)} />
+            <span className="inline-flex items-center gap-2">
+              <TaskReviewStatus policy={task.reviewPolicy} />
+              <TaskStatus status={taskDisplayStatus(task)} />
+            </span>
           </div>
           {preview && <p className="mt-1 line-clamp-2 break-words text-sm text-muted-foreground">{preview}</p>}
           <div className="mt-2 flex min-w-0 items-center gap-3">

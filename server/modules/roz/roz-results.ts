@@ -125,11 +125,10 @@ function reviewComments(value: unknown) {
 /** MCP applies one role transition, its timeline record and successor inside the receipt transaction. */
 export function reviewResult(run: RozRun, id: string, action: string, args: Record<string, unknown>) {
   const task = rozService.task(run.owner, run.task);
-  const policy = task.reviewPolicy;
-  if (!policy?.enabled || rozDb.getRunReportedFlag(run.id) ||
+  if (rozDb.getRunReportedFlag(run.id) ||
       (action === 'request_review') === (run.role === 'reviewer')) throw new RozError('invalidResult');
-  // Check before the round limit: an obsolete executor must not open a human
-  // escalation ahead of the user's follow-up. Keep the receipt replayable.
+  // A newer reply may have disabled review. Retire stale turns before checking
+  // the current policy or escalating an exhausted budget.
   const conflict = rozService.reviewConflict(run, task);
   if (conflict) {
     if (action === 'approve_review') throw new RozError(conflict, 409);
@@ -138,6 +137,8 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
     rozService.continueReview(run.owner, run.task);
     return { status: 'superseded', reason: conflict, message: rozStrings()[conflict] };
   }
+  const policy = task.reviewPolicy;
+  if (!policy?.enabled) throw new RozError('invalidResult');
   const strings = rozStrings(run.owner);
   const report = { summary: args.summary, artifacts: args.artifacts ?? [], outcome: 'waiting' };
   if (action === 'escalate_to_user' || (action === 'request_review' && policy.round >= policy.maxRounds)) {

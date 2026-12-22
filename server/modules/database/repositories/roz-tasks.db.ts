@@ -639,10 +639,12 @@ export const rozTasksDb = {
     getConnection().prepare('UPDATE roz_tasks SET approval=0 WHERE id=?').run(id);
   },
 
-  updateTaskAfterReply(id: string, status: string, updated: number) {
-    getConnection()
-      .prepare('UPDATE roz_tasks SET revision = revision + 1, status = ?, updated = ? WHERE id = ?')
-      .run(status, updated, id);
+  updateTaskAfterReply(id: string, status: string, updated: number, stage: Pick<RozTask, 'title' | 'criteria' | 'reviewPolicy'>) {
+    // Omission must preserve any round refund from cancelPendingReviews. The NOT NULL column encodes disabled as ''.
+    const policy = stage.reviewPolicy;
+    getConnection().prepare(`UPDATE roz_tasks SET revision = revision + 1, status = ?, updated = ?,
+      title = ?, criteria = ?, review_policy = COALESCE(?, review_policy) WHERE id = ?`)
+      .run(status, updated, stage.title, stage.criteria, policy === undefined ? null : policy ? JSON.stringify(policy) : '', id);
   },
 
   markTaskDeleting(id: string, updated: number) {

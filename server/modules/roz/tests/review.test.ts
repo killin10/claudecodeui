@@ -188,6 +188,136 @@ function pendingQuestion(id: string) {
     timelineEntryId: rozDb.insertMessage(1, id, 'assistant', 'Still needed?') });
 }
 
+test('completed task resumes on its executor with the new stage, tools and a fresh review budget', async () => {
+  rozService.saveSettings(1, { reviewExecution: { ...selection, model: 'default-reviewer' } });
+  const id = create({ enabled: false });
+  const first = start(id);
+  const tools = async (token: string) => {
+    const result = await rpc(token, { id: 1, method: 'tools/list' });
+    return (result.payload!.result!.tools as { name: string }[]).map(tool => tool.name);
+  };
+  assert.ok(!(await tools(first.token)).includes('request_review'));
+  await call(first, 'deliver_result');
+  finish(first);
+  const events = rozDb.listRawTaskEvents(1, 0);
+  const review = { enabled: true, maxRounds: 1, focus: 'Atomicity', provider: 'pi', model: 'check', effort: 'high' };
+  rozService.reply(1, id, { revision: task(id).revision, body: 'Implement', title: ' Fix ', criteria: ' Test ', review });
+  const next = start(id);
+  assert.equal(next.session, first.session);
+  const input = JSON.parse(next.input);
+  assert.equal(input.request, 'Implement');
+  assert.equal(input.task.title, 'Fix');
+  assert.equal(input.task.criteria, 'Test');
+  assert.deepEqual(input.task.reviewPolicy, { ...review, round: 0 });
+  assert.equal(rozService.list(1, { query: 'Fix' })[0].id, id);
+  assert.equal(rozService.taskSession(1, next.session).taskTitle, 'Fix');
+  assert.deepEqual(rozDb.listRawTaskEvents(1, 0), events.map(event => ({ ...event, title: 'Fix' })));
+  assert.ok((await tools(next.token)).includes('request_review'));
+  const reportToken = db.prepare('SELECT report_token FROM roz_sessions WHERE id=?').pluck().get(next.session) as string;
+  assert.ok((await tools(reportToken)).includes('request_review'));
+  await call(next, 'deliver_result', {}, true);
+  await call(next, 'request_review');
+  finish(next);
+  const reviewer = start(id);
+  assert.equal(reviewer.model, review.model);
+  assert.equal(JSON.parse(reviewer.input).task.criteria, 'Test');
+  assert.deepEqual(JSON.parse(reviewer.input).task.reviewPolicy, { ...review, round: 1 });
+  await call(reviewer, 'escalate_to_user', { question: 'Proceed?' });
+  finish(reviewer);
+
+  rozService.reply(1, id, { revision: task(id).revision, questionId: task(id).questionId, body: 'Recheck',
+    review: { enabled: true, maxRounds: 3, focus: 'Rollback' } });
+  const reset = start(id);
+  assert.equal(JSON.parse(reset.input).humanReviewReply, true);
+  assert.deepEqual(task(id).reviewPolicy, { enabled: true, maxRounds: 3, focus: 'Rollback', round: 0 });
+  await call(reset, 'request_review');
+  finish(reset);
+  const pending = runs(id)[0];
+  assert.equal(pending.model, 'default-reviewer');
+  rozService.reply(1, id, { revision: task(id).revision, body: 'Close', review: { enabled: false } });
+  assert.equal(runs(id).find(run => run.id === pending.id)?.state, 'cancelled');
+  const last = start(id);
+  assert.equal(JSON.parse(last.input).task.reviewPolicy, null);
+  assert.equal(task(id).title, 'Fix');
+  assert.equal(task(id).criteria, 'Test');
+  assert.ok(!(await tools(reportToken)).includes('request_review'));
+  await call(last, 'request_review', {}, true);
+  await call(last, 'deliver_result');
+  finish(last);
+  assert.equal(task(id).status, 'completed');
+});
+
+test('disabling review while answering an escalation keeps its original source', async () => {
+  const id = create();
+  await queuedReview(id);
+  const reviewer = start(id);
+  await call(reviewer, 'escalate_to_user', { question: 'Proceed?' });
+  finish(reviewer);
+  rozService.reply(1, id, { revision: task(id).revision, questionId: task(id).questionId,
+    body: 'Close', review: { enabled: false } });
+  const input = JSON.parse(start(id).input);
+  assert.equal(input.humanReviewReply, true);
+  assert.equal(input.task.reviewPolicy, null);
+});
+
+test('invalid stage edits neither retire a pending review nor append messages or advance revision', async () => {
+  const id = create();
+  await queuedReview(id);
+  const before = rozService.detail(1, id);
+  const reply = { revision: before.task.revision, body: 'Change', title: 'New', criteria: 'New' };
+  for (const invalid of [
+    { approve: 1 }, { reopen: 'yes' }, { questionId: false },
+    { title: ' ' }, { title: 'a'.repeat(201) }, { title: null }, { criteria: '' }, { criteria: 1 },
+    { criteria: 'x'.repeat(8001) }, { review: null }, { review: [] }, { review: {} },
+    ...[{ enabled: 1 }, { maxRounds: 0 }, { maxRounds: 4 }, { maxRounds: 1.5 }, { provider: 'unknown' },
+      { model: ' ' }, { effort: null }, { focus: 'x'.repeat(8001) }, { round: 1 },
+      { enabled: false, focus: 1 }].map(options => ({ review: { enabled: true, ...options } })),
+  ]) {
+    assert.throws(() => rozService.reply(1, id, { ...reply, ...invalid }), { statusCode: 400 });
+    assert.deepEqual(rozService.detail(1, id), before);
+  }
+  rozService.reply(1, id, { ...reply, title: 'a'.repeat(200), criteria: 'x'.repeat(8000) });
+  assert.equal(task(id).revision, reply.revision + 1);
+  assert.equal(task(id).title.length, 200);
+  assert.equal(task(id).criteria.length, 8000);
+  assert.equal(task(id).reviewPolicy?.round, 0);
+});
+
+test('running executor keeps its tool snapshot; disabling review supersedes queued remediation', async () => {
+  const id = create({ enabled: false });
+  const first = start(id);
+  rozService.reply(1, id, { revision: task(id).revision, body: 'Fix', review: { enabled: true } });
+  const listed = (await rpc(first.token, { id: 1, method: 'tools/list' })).payload!.result!.tools as { name: string }[];
+  assert.ok(!listed.some(tool => tool.name === 'request_review'));
+  finish(first);
+  await queuedReview(id);
+  const reviewer = start(id);
+  await call(reviewer, 'request_changes', { comments: ['Fix'] });
+  finish(reviewer);
+  const fix = runs(id)[0];
+  const next = rozService.reply(1, id, { revision: task(id).revision, body: 'Only summarize',
+    criteria: 'No edits', review: { enabled: false } });
+  assert.equal(runs(id).find(row => row.id === fix.id)?.state, 'cancelled');
+  assert.equal(start(id).id, next.run);
+});
+
+test('worker claims queued work with consistent phase fields after another reply', async t => {
+  const id = create({ enabled: false });
+  rozService.reply(1, id, { revision: task(id).revision, body: 'Implement', title: 'Patch', criteria: 'Verify',
+    review: { enabled: true } });
+  const claim = t.mock.method(rozDb, 'claimQueuedRun', () => false);
+  rozWorker.start();
+  try {
+    await t.waitFor(() => assert.ok(claim.mock.callCount()));
+    const input = JSON.parse(String(claim.mock.calls[0].arguments[1]));
+    assert.equal(input.task.title, 'Patch');
+    assert.equal(input.task.criteria, 'Verify');
+    assert.deepEqual(input.task.reviewPolicy, { enabled: true, maxRounds: 2, round: 0 });
+  } finally {
+    await rozWorker.close();
+  }
+});
+
 test('a superseded executor yields idempotently; only the latest request spends the single round', async () => {
   const id = create({ enabled: true, maxRounds: 1 });
   const first = start(id);
@@ -322,6 +452,37 @@ test('worker skips stale FIFO heads before claim and refunds only unstarted revi
     await rozWorker.close();
   }
 });
+
+for (const action of ['request_review', 'approve_review', 'request_changes', 'escalate_to_user']) {
+  test('disabling review supersedes in-flight ' + action + ' without blocking the new stage', async () => {
+    const id = create();
+    if (action !== 'request_review') await queuedReview(id);
+    const stale = start(id);
+    const next = rozService.reply(1, id, { revision: task(id).revision, body: 'Finish', review: { enabled: false } });
+    if (action === 'approve_review') {
+      assert.throws(() => reviewResult(stale, 'denied', action, {}), {
+        statusCode: 409, message: rozStrings().reviewRevisionChanged,
+      });
+      assert.equal(await call(stale, action, {}, true), rozStrings().reviewRevisionChanged);
+      assert.equal(rozDb.getRunReportedFlag(stale.id), 0);
+    } else {
+      const args = { comments: ['Fix'], question: 'Wait?' };
+      const receipt = await call(stale, action, args);
+      assert.equal(JSON.parse(receipt).status, 'superseded');
+      assert.equal(JSON.parse(receipt).reason, 'reviewRevisionChanged');
+      assert.equal(await call(stale, action, args), receipt);
+      assert.equal(rozDb.getRunReportedFlag(stale.id), 1);
+    }
+    finish(stale);
+    assert.equal(task(id).questionId, '');
+    assert.equal(task(id).reviewPolicy, null);
+    const executor = start(id);
+    assert.equal(executor.id, next.run);
+    await call(executor, 'deliver_result');
+    finish(executor);
+    assert.equal(task(id).status, 'completed');
+  });
+}
 
 test('stale approvals distinguish revision, question and queued work without blocking the successor', async () => {
   for (const reason of ['reviewRevisionChanged', 'reviewQuestionPending', 'reviewRunQueued'] as const) {
@@ -473,6 +634,35 @@ test('review escalation clips a single sanitized line before it reaches the task
   assert.match(question, /ACP error:.*失败/);
   assert.doesNotMatch(question, /secret|private|host/);
   assert.ok(question.length <= 240);
+});
+
+test('Codex starts a new native thread when a reply changes the fixed executor tool set', async t => {
+  const { id } = rozService.create(1, { ...selection, provider: 'codex' }, {
+    title: 'Inspect', requirement: 'Inspect', criteria: 'Read only', requiresApproval: false, cwd: root,
+  });
+  const first = start(id);
+  rozService.reply(1, id, { revision: task(id).revision, body: 'Implement', criteria: 'Verify',
+    review: { enabled: true } });
+  finish(first);
+  t.mock.method(sessionControlService, 'create', async (owner: number, options: { projectPath: string }, attach: (session: string) => void) => {
+    const sessionId = 'new-codex';
+    sessionsDb.createAppSession(sessionId, 'codex', options.projectPath);
+    sessionsDb.assignOwner(sessionId, owner);
+    attach(sessionId);
+    return { sessionId };
+  });
+  rozWorker.start();
+  try {
+    await t.waitFor(() => assert.ok(runs(id)[0].submission));
+    const next = runs(id)[0];
+    assert.equal(next.session, 'new-codex');
+    const input = JSON.parse(sessionControlDb.get(next.submission, 1)!.content);
+    assert.equal(input.task.criteria, 'Verify');
+    assert.equal(input.task.reviewPolicy.enabled, true);
+    assert.equal(runs(id)[1].session, first.session);
+  } finally {
+    await rozWorker.close();
+  }
 });
 
 test('a reply during session allocation stops the reviewer or approved executor before submission', async t => {

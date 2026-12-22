@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 
 import { usePaletteOps } from '@/modules/command-palette';
 import { ObservedTranscript } from '@/modules/chat';
-import { TaskStatus } from '@/modules/roz/TaskStatus';
+import { TaskReviewStatus, TaskStatus } from '@/modules/roz/TaskStatus';
 import { TaskProviderIcon, TaskStopButton } from '@/modules/roz/TaskSessionControls';
 import { useTaskSession } from '@/modules/roz/hooks/useTaskSession';
 import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
@@ -83,6 +83,7 @@ export function SessionInspector({ sessionId, tasks, onSelectSession, onClose, o
             {task.latestReviewSessionId && <option value={task.latestReviewSessionId}>{task.title} · {t('reviewerRole')}</option>}
           </optgroup>)}
         </select><ChevronDown size={12} className="pointer-events-none absolute top-1/2 end-1 -translate-y-1/2" /></label>
+        {context && <TaskReviewStatus policy={tasks.find(task => task.id === context.taskId)?.reviewPolicy} />}
         {context && <><span className="rounded-full border bg-muted/35 px-2 py-0.5"><TaskStatus status={context.displayStatus} /></span><span className="font-mono">{t('runNumber', { number: context.runNumber })}</span></>}
         <div className="ms-auto flex items-center gap-1.5">
           {context && <TaskStopButton key={context.runId} context={context} refresh={refresh} />}
