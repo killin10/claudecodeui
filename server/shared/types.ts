@@ -930,6 +930,9 @@ export type SubagentInfo = {
  */
 export type ProviderRuntimeWriter = {
   send(data: unknown): void;
+  /** Claim a fresh chat run for a retained host's autonomous root reply.
+   * Only the current completed writer may transfer its live audience. */
+  beginFollowup?(): ProviderRuntimeWriter | undefined;
   setSessionId?(sessionId: string): void;
   userId?: string | number | null;
   isWebSocketWriter?: boolean;

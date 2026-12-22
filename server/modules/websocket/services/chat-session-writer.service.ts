@@ -45,6 +45,17 @@ type ChatSessionWriterOptions = {
  */
 export class ChatSessionWriter {
   userId: string | number | null;
+  /** Installed by the registry on a writer that can transfer a retained host's audience. */
+  beginFollowup?: () => ChatSessionWriter | undefined;
+
+  /** Carry live subscribers, never the previous turn's replay buffer or terminal event. */
+  transferAudienceTo(next: ChatSessionWriter): void {
+    for (const connection of this.connections) {
+      if (connection.readyState === WS_OPEN_STATE) next.updateWebSocket(connection);
+    }
+    this.connections.clear();
+  }
+
   /**
    * Some runtimes feature-detect their writer with this flag; keep it so the
    * gateway writer is a drop-in replacement for `WebSocketWriter`.

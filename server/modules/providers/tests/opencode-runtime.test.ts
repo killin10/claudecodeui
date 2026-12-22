@@ -865,10 +865,45 @@ test('stopping a turn withdraws its prompt, aborts the session and settles after
   assert.ok(abortReturnedAt > 0 && abortReturnedAt <= settledAt, 'the turn settles only after its abort returned');
   assert.equal(turn.frames.find((frame) => frame.kind === 'permission_cancelled')?.reason, 'cancelled');
   assert.ok(findRequest(turn.requests, 'POST', /^\/api\/session\/[^/]+\/interrupt$/));
+  assert.ok(findRequest(turn.requests, 'POST', /^\/api\/experimental\/session\/[^/]+\/wait$/));
   // The chat's abort handler sends the terminal complete, not the runtime.
   assert.equal(turn.frames.some((frame) => frame.kind === 'complete' || frame.kind === 'error'), false);
   assert.ok(await waitForExit(turn.serverPid!), 'the stopped turn\'s server process is gone');
   assert.equal(await opencodeRuntime.abort('app-abort'), false);
+});
+
+test('stopping a fenced retry cancels the outstanding idle wait after a failed interrupt', async t => {
+  const appSessionId = 'app-fenced-retry';
+  const logPath = path.join(tempRoot, 'fenced-retry.jsonl');
+  const scenario = { rejectInterrupt: true, steps: [permissionStep(['sleep 100'], ['sleep *'])] };
+  let stopping: Promise<void> | undefined;
+  const first = await runTurn({ appSessionId, logPath, scenario, onFrame(frame) {
+    if (frame.kind === 'permission_request') {
+      stopping = assert.rejects(opencodeRuntime.abort(appSessionId), /failed.*idle/i);
+    }
+  } });
+  assert.ok(stopping);
+  await stopping;
+  // Another chat keeps this host alive; its idle reaper must not cancel /wait for us.
+  const { acquireSharedOpenCodeServer } = await import('../list/opencode/opencode-server.provider.js');
+  const { server } = await acquireSharedOpenCodeServer(AbortSignal.timeout(5000));
+  t.after(async () => {
+    server.close();
+    assert.ok(await waitForExit(first.serverPid!));
+  });
+  const retry = runTurn({ appSessionId, logPath, scenario, resumeSessionId: 'ses_fake_new' });
+  const deadline = Date.now() + 3000;
+  while (!(await readFile(logPath, 'utf8')).includes('/ses_fake_new/wait')) {
+    assert.ok(Date.now() < deadline, 'retry never reached the idle fence');
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const start = Date.now();
+  await assert.rejects(opencodeRuntime.abort(appSessionId), /failed.*idle/i);
+  const stopped = await retry;
+  assert.ok(Date.now() - start < 2000, 'cancellation must not wait for the five-second fence timeout');
+  assert.equal(isOpenCodeSessionActive(appSessionId), false);
+  assert.deepEqual(stopped.requests.filter(row => /\/(event|prompt)$/.test(row.path)).map(row => row.path),
+    ['/api/event', '/api/session/ses_fake_new/prompt']);
 });
 
 test('a second stop waits for the first and reports the turn stopped only once it is', async () => {
@@ -1220,6 +1255,50 @@ test('background children survive the foreground complete and can be stopped ind
   assert.ok(await waitForExit(turn.serverPid!));
 });
 
+for (const timeout of [false, true]) {
+  test(`replacement waits for native followup interruption before subscribing (timeout=${timeout})`, async () => {
+    const appSessionId = `app-drain-${timeout}`;
+    const logPath = path.join(tempRoot, `drain-${timeout}.jsonl`);
+    const scenario = {
+      drainMs: timeout ? 6500 : 300, holdFollowup: true,
+      turns: [[{ type: 'background-shell', shellID: 'sh_drain' }], [{ type: 'text', text: 'replacement answer' }]],
+    };
+    let ready!: () => void;
+    const active = new Promise<void>(resolve => { ready = resolve; });
+    const first = runTurn({ appSessionId, logPath, scenario, onFrame(frame) {
+      if (frame.content === 'followup running') ready();
+    } });
+    await Promise.race([active, first]);
+    const next = await runTurn({ appSessionId, logPath, scenario, resumeSessionId: 'ses_fake_new', command: 'continue' });
+    const previous = await first;
+    assert.equal(previous.frames.filter(frame => frame.kind === 'complete').length, 1);
+    assert.equal(next.starts, 1);
+    assert.equal(next.frames.filter(frame => frame.kind === 'complete').length, 1);
+    const routes = next.requests.filter(row => /\/(event|interrupt|prompt|wait)$/.test(row.path) || row.idle)
+      .map(row => row.idle ? 'idle' : row.path.split('/').pop());
+    if (timeout) {
+      assert.match(next.error?.message ?? '', /timed out.*idle/i);
+      assert.ok(next.frames.some(frame => frame.kind === 'error' && /idle/i.test(frame.content)));
+      assert.equal(next.frames.at(-1)?.exitCode, 1);
+      assert.deepEqual(routes, ['event', 'prompt', 'interrupt', 'wait']);
+      // Even after the old runtime is gone, an explicit retry on the warm host
+      // still has to cross the fence. No automatic resubmission is allowed.
+      const retry = await runTurn({ appSessionId, logPath, scenario, resumeSessionId: 'ses_fake_new', command: 'retry' });
+      assert.equal(retry.error, null);
+      assert.equal(retry.starts, 1);
+      assert.deepEqual(retry.requests.filter(row => /\/(event|prompt|wait)$/.test(row.path) || row.idle)
+        .map(row => row.idle ? 'idle' : row.path.split('/').pop()),
+      ['event', 'prompt', 'wait', 'wait', 'idle', 'event', 'prompt']);
+    } else {
+      assert.equal(next.error, null);
+      assert.ok(next.frames.some(frame => frame.content === 'replacement answer'));
+      assert.deepEqual(routes, ['event', 'prompt', 'interrupt', 'wait', 'idle', 'event', 'prompt']);
+    }
+    assert.equal(isOpenCodeSessionActive(appSessionId), false);
+    assert.ok(await waitForExit(previous.serverPid!));
+  });
+}
+
 test('continueRun retains both tasks, the stream and child prompts while steering the next turn', async () => {
   const appSessionId = 'app-continue';
   const childID = 'ses_child_live';
@@ -1281,7 +1360,7 @@ test('continueRun retains both tasks, the stream and child prompts while steerin
   assert.equal(second.starts, 1);
   assert.equal(findRequest(second.requests, 'POST', /\/model$/)?.body.model.variant, 'high');
   assert.equal(second.requests.filter(row => row.path?.endsWith('/event')).length, 1);
-  assert.ok(!second.requests.some(row => row.path?.endsWith('/interrupt') || row.path?.includes('/shell/')));
+  assert.ok(!second.requests.some(row => row.path?.endsWith('/interrupt') || row.path?.endsWith('/wait') || row.path?.includes('/shell/')));
   assert.deepEqual(tasks, ['shl_live', childID]);
   assert.deepEqual(pending, ['per_child', 'frm_child']);
   assert.ok(second.requests.some(row => row.path?.includes('/ses_child_live/permission/per_child') && row.body.decision === 'once'));

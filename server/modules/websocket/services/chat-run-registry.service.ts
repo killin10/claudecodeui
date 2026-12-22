@@ -45,6 +45,8 @@ type ChatRun = {
   writer: ChatSessionWriter;
   startedAt: number;
   completedAt: number | null;
+  /** A native root reply triggered by background delivery, not another user submission. */
+  followup?: boolean;
 };
 
 /**
@@ -272,7 +274,8 @@ export const chatRunRegistry = {
     acceptingRuns = false;
     const active = Array.from(runs.values()).filter(run => run.status === 'running');
     for (const run of active) {
-      if (run.userCancelling) continue;
+      // A notification is not a user prompt to resubmit after a restart.
+      if (run.userCancelling || run.followup) continue;
       sessionsDb.setResumeAfterRestart(run.appSessionId, true);
       restartCandidates.add(run);
     }
@@ -305,6 +308,8 @@ export const chatRunRegistry = {
     appSessionId: string;
     provider: LLMProvider;
     providerSessionId: string | null;
+    /** Only an ordinary chat.send can supersede a host-driven reply, never an edit or scheduled turn. */
+    replaceFollowup?: boolean;
     /**
      * The socket that asked for this run, or `null` for one nobody is watching
      * — a scheduled message fires with no browser attached. The writer's event
@@ -316,8 +321,14 @@ export const chatRunRegistry = {
   }): ChatRun | null {
     if (!acceptingRuns || blockedSessions.has(input.appSessionId)) return null;
     const existing = runs.get(input.appSessionId);
-    if (existing && existing.status === 'running') {
-      return null;
+    const replacing = existing?.status === 'running';
+    if (replacing) {
+      // An explicit send may already be in flight when a delivery wakes the root.
+      // Only that automatic run can be superseded; the provider drains it before sending.
+      if (!existing.followup || !input.replaceFollowup || !input.connection
+        || existing.userCancelling || existing.provider !== input.provider) return null;
+      existing.status = 'completed';
+      existing.completedAt = Date.now();
     }
 
     const run: ChatRun = {
@@ -345,6 +356,22 @@ export const chatRunRegistry = {
       decorateOutboundEvent: (message) => decorateAndRecordEvent(run, message),
     });
 
+    if (replacing) {
+      run.lastSeq = existing.lastSeq;
+      existing.writer.transferAudienceTo(run.writer);
+    }
+    run.writer.beginFollowup = () => {
+      if (runs.get(run.appSessionId) !== run || run.status !== 'completed' || run.userCancelling) return undefined;
+      const next = chatRunRegistry.startRun({
+        appSessionId: run.appSessionId, provider: run.provider, providerSessionId: run.providerSessionId,
+        userId: run.writer.userId, connection: null,
+      });
+      if (!next) return undefined;
+      next.followup = true;
+      next.lastSeq = run.lastSeq;
+      run.writer.transferAudienceTo(next.writer);
+      return next.writer;
+    };
     runs.set(input.appSessionId, run);
     return run;
   },
@@ -362,6 +389,7 @@ export const chatRunRegistry = {
     provider: LLMProvider;
     startedAt: number;
     lastSeq: number;
+    canInterrupt?: boolean;
   }> {
     return Array.from(runs.values())
       .filter((run) => run.status === 'running')
@@ -370,6 +398,8 @@ export const chatRunRegistry = {
         provider: run.provider,
         startedAt: run.startedAt,
         lastSeq: run.lastSeq,
+        // A polling tab may still have canInterrupt=false from the background phase.
+        ...(run.followup ? { canInterrupt: !run.userCancelling } : {}),
       }));
   },
 

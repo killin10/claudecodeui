@@ -325,6 +325,7 @@ async function dispatchRun(
     appSessionId: sessionId,
     provider,
     providerSessionId: session.provider_session_id,
+    replaceFollowup: data.type === 'chat.send',
     connection: ws,
     userId,
   });
@@ -813,7 +814,9 @@ async function handleChatAbort(
       success = await dependencies.runtime.abort(run.provider, sessionId);
     } catch (error) {
       chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1, aborted: true });
-      throw error;
+      // The requester may have switched chats while the provider was stopping.
+      sendProtocolError(ws, 'INTERNAL_ERROR', error instanceof Error ? error.message : String(error), sessionId);
+      return;
     }
 
     // Scoped to the run that was stopped: a stop can take a round trip, and a

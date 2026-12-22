@@ -72,7 +72,7 @@ export class OpenCodeTurnEvents {
     fail(message: string): void;
     inboxDelivered?(id: string): void;
     inboxCancelled?(id: string): void;
-    foregroundBusy(): void;
+    foregroundBusy(startedAt: number): void;
     foregroundFinished(): void;
     settleBackground(): void;
     sendTokenUsage(): void;
@@ -298,7 +298,7 @@ export class OpenCodeTurnEvents {
         return;
       case 'session.execution.started':
         this.sawBusy = true;
-        this.context.foregroundBusy();
+        this.context.foregroundBusy(event.created);
         return;
       case 'session.execution.succeeded':
         await this.messageQueue;
@@ -318,7 +318,7 @@ export class OpenCodeTurnEvents {
         if (data.sessionID !== this.host.providerSessionId) return;
         if (event.data.status.type === 'busy') {
           this.sawBusy = true;
-          this.context.foregroundBusy();
+          this.context.foregroundBusy(event.created);
         }
         if (event.data.status.type === 'idle' && this.sawBusy) {
           await this.messageQueue;

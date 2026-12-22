@@ -68,6 +68,11 @@ type Scenario = {
   version?: string | null;
   /** How long POST /session/:id/abort takes to answer. */
   abortDelayMs?: number;
+  /** The HTTP interrupt can acknowledge well before the old execution leaves the loop. */
+  drainMs?: number;
+  /** The agent stays busy, rejects interrupt immediately and never acknowledges idle. */
+  rejectInterrupt?: boolean;
+  holdFollowup?: boolean;
   /**
    * Requests OpenCode has already settled by the time the chat's reply lands
    * (a cascade raced it): the reply gets the 404 OpenCode sends, and the
@@ -106,6 +111,7 @@ let pluginReads = 0;
 let eventCounter = 0;
 let partCounter = 0;
 const interrupts = new Map<string, () => void>();
+const draining = new Map<string, Promise<void>>();
 
 const forms = new Map<string, any>();
 const formDirectories = new Map<string, string>();
@@ -262,6 +268,11 @@ async function runTurn(sessionID: string): Promise<void> {
       emit('session.synthetic', { sessionID, text: 'background finished', metadata: {
         source: shell ? 'shell' : 'subagent', ...(shell ? { shellID: taskID } : { childID: taskID }), state: 'completed',
       } });
+      if (scenario.holdFollowup) {
+        emitPart(sessionID, { type: 'text', text: 'followup running' });
+        await aborted;
+        return;
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
       emitPart(sessionID, { messageID: 'msg_followup', type: 'text', text: 'Background result received' });
       emit('session.execution.succeeded', { sessionID });
@@ -561,11 +572,17 @@ const server = http.createServer(async (req, res) => {
     } else {
       sendJson(res, 200, { data: { id: 'inbox_1', sessionID: match[1], type: 'user' } });
     }
+    // A prompt admitted while stopping starts only after the previous execution ends.
+    await draining.get(match[1]);
     void runTurn(match[1]);
     return;
   }
 
   if (req.method === 'POST' && (match = /^\/session\/([^/]+)\/interrupt$/.exec(path))) {
+    if (scenario.rejectInterrupt) {
+      sendJson(res, 409, { message: 'Interrupt refused' });
+      return;
+    }
     if (scenario.askOnAbort) {
       emit('question.asked', { ...scenario.askOnAbort, sessionID: match[1] });
     }
@@ -573,7 +590,24 @@ const server = http.createServer(async (req, res) => {
       await new Promise((resolve) => setTimeout(resolve, scenario.abortDelayMs));
     }
     (interrupts.get(match[1]) ?? interrupts.get(sessions.get(match[1])?.parentID ?? ''))?.();
-    sendJson(res, 200, true);
+    if (scenario.drainMs) {
+      const sessionID = match[1];
+      draining.set(sessionID, new Promise<void>(resolve => setTimeout(() => {
+        emit('session.execution.interrupted', { sessionID, reason: 'user' });
+        log({ idle: sessionID });
+        draining.delete(sessionID);
+        resolve();
+      }, scenario.drainMs)));
+    }
+    sendJson(res, 200, { interrupted: true });
+    return;
+  }
+
+  if (req.method === 'POST' && (match = /^\/experimental\/session\/([^/]+)\/wait$/.exec(path))) {
+    if (scenario.rejectInterrupt) return;
+    await draining.get(match[1]);
+    res.writeHead(204);
+    res.end();
     return;
   }
 

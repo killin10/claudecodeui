@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { closeConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
-import { providerRuntimeService } from '@/modules/providers/index.js';
+import { providerRuntimeService, sessionsService } from '@/modules/providers/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
@@ -168,6 +168,122 @@ test('stopping an OpenCode turn sends one aborted complete and withdraws its pro
     assert.equal(socket.frames.find((frame) => frame.kind === 'permission_cancelled')?.requestId, 'per_abort');
     assert.equal(socket.frames.some((frame) => frame.kind === 'error' || frame.kind === 'protocol_error'), false);
     assert.deepEqual(providerRuntimeService.getPendingApprovalsForSession(SESSION_ID), []);
+  });
+});
+
+test('a chat.abort timeout reports only the stopped session even after switching chats', async () => {
+  await withOpenCodeGateway(async socket => {
+    process.env.FAKE_OPENCODE_SCENARIO = permissionScenario('per_timeout', { drainMs: 8000 });
+    sendFrame(socket, { type: 'chat.send', sessionId: SESSION_ID, content: 'start' });
+    await waitForFrame(socket, frame => frame.kind === 'permission_request');
+    sendFrame(socket, { type: 'chat.abort', sessionId: SESSION_ID });
+    const other = chatRunRegistry.startRun({
+      appSessionId: 'other', provider: 'opencode', providerSessionId: null, userId: 1, connection: socket as never,
+    });
+    assert.ok(other);
+    await waitForFrame(socket, frame => frame.kind === 'protocol_error');
+    await waitForSettledRun();
+    const errors = socket.frames.filter(frame => frame.kind === 'protocol_error' || frame.kind === 'error');
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].sessionId, SESSION_ID);
+    assert.match(String(errors[0].error), /timed out.*idle/i);
+    const terminal = socket.frames.filter(frame => frame.kind === 'complete');
+    assert.equal(terminal.length, 1);
+    assert.equal(terminal[0].sessionId, SESSION_ID);
+    assert.equal(terminal[0].aborted, true);
+    assert.equal(terminal[0].exitCode, 1);
+    assert.equal(other.status, 'running');
+    assert.equal(chatRunRegistry.isProcessing(SESSION_ID), false);
+  });
+});
+
+test('a detached notification opens a live, subscribable and stoppable root execution', async () => {
+  await withOpenCodeGateway(async socket => {
+    process.env.FAKE_OPENCODE_SCENARIO = JSON.stringify({
+      steps: [{ type: 'background-shell', shellID: 'sh_root' }], holdFollowup: true, drainMs: 150,
+    });
+    sendFrame(socket, { type: 'chat.send', sessionId: SESSION_ID, content: 'start' });
+    await waitForFrame(socket, frame => frame.kind === 'complete');
+    const original = chatRunRegistry.getRun(SESSION_ID);
+    assert.equal(original?.status, 'completed');
+    await waitForFrame(socket, frame => frame.content === 'followup running');
+    assert.equal(chatRunRegistry.isProcessing(SESSION_ID), true);
+    assert.notEqual(chatRunRegistry.getRun(SESSION_ID), original);
+    const live = (await sessionsService.listRunningSessions()).find(entry => entry.sessionId === SESSION_ID);
+    assert.equal(live?.canInterrupt, true, 'poll must override a background-only snapshot');
+    assert.ok(!live.background);
+    assert.ok(socket.frames.some(frame => frame.kind === 'status' && frame.canInterrupt === true));
+    const reconnect = createFakeSocket();
+    handleChatConnection(reconnect as never, { user: { id: 1 } } as never, { runtime: providerRuntimeService });
+    sendFrame(reconnect, { type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID, lastSeq: 0 }] });
+    assert.equal((await waitForFrame(reconnect, frame => frame.kind === 'chat_subscribed')).isProcessing, true);
+    assert.ok(reconnect.frames.some(frame => frame.content === 'followup running'));
+    assert.ok(!reconnect.frames.some(frame => frame.kind === 'complete'));
+    sendFrame(reconnect, { type: 'chat.abort', sessionId: SESSION_ID });
+    await waitForFrame(reconnect, frame => frame.kind === 'complete' && frame.aborted === true);
+    await waitForSettledRun();
+    assert.equal(chatRunRegistry.isProcessing(SESSION_ID), false);
+    assert.equal(socket.frames.filter(frame => frame.kind === 'complete').length, 2);
+    assert.equal(socket.frames.filter(frame => frame.aborted === true && frame.exitCode === 0).length, 1);
+    assert.ok(!socket.frames.some(frame => frame.kind === 'error' || frame.kind === 'protocol_error'));
+  });
+});
+
+test('the followup completes independently and plain background work cannot be aborted as a root', async () => {
+  await withOpenCodeGateway(async socket => {
+    process.env.FAKE_OPENCODE_SCENARIO = JSON.stringify({ steps: [{ type: 'background-shell', shellID: 'sh_done' }] });
+    sendFrame(socket, { type: 'chat.send', sessionId: SESSION_ID, content: 'start' });
+    const first = await waitForFrame(socket, frame => frame.kind === 'complete');
+    sendFrame(socket, { type: 'chat.abort', sessionId: SESSION_ID });
+    await waitForFrame(socket, frame => frame.code === 'NO_ACTIVE_RUN');
+    await waitForFrame(socket, frame => frame.content === 'Background result received');
+    const last = await waitForFrame(socket, frame => frame.kind === 'complete' && frame !== first);
+    assert.equal(last.success, true);
+    assert.equal(chatRunRegistry.isProcessing(SESSION_ID), false);
+    assert.equal(socket.frames.filter(frame => frame.kind === 'complete').length, 2);
+    assert.ok(Number(last.seq) > Number(first.seq));
+  });
+});
+
+test('an explicit send during an automatic reply drains the old root and keeps the new one stoppable', async () => {
+  await withOpenCodeGateway(async socket => {
+    process.env.FAKE_OPENCODE_SCENARIO = JSON.stringify({
+      turns: [[{ type: 'background-shell', shellID: 'sh_switch' }], [{ type: 'text', text: 'next answer' }, { type: 'hang' }]],
+      holdFollowup: true, drainMs: 250,
+    });
+    sendFrame(socket, { type: 'chat.send', sessionId: SESSION_ID, content: 'start' });
+    await waitForFrame(socket, frame => frame.content === 'followup running');
+    const followup = chatRunRegistry.getRun(SESSION_ID);
+    sendFrame(socket, { type: 'chat.send', sessionId: SESSION_ID, content: 'next' });
+    await waitForFrame(socket, frame => frame.content === 'next answer');
+    assert.equal(followup?.writer.beginFollowup?.(), undefined);
+    assert.equal(chatRunRegistry.isProcessing(SESSION_ID), true);
+    assert.equal(socket.frames.filter(frame => frame.kind === 'complete').length, 1);
+    sendFrame(socket, { type: 'chat.abort', sessionId: SESSION_ID });
+    await waitForFrame(socket, frame => frame.kind === 'complete' && frame.aborted === true);
+    // The abort ack precedes runtime notification cleanup; keep its isolated DB alive.
+    await waitForSettledRun();
+    assert.ok(!socket.frames.some(frame => frame.kind === 'error' || frame.kind === 'protocol_error'));
+    assert.equal(chatRunRegistry.isProcessing(SESSION_ID), false);
+  });
+});
+
+test('Stop during a followup handoff cancels the pending prompt as well as the old root', async () => {
+  await withOpenCodeGateway(async socket => {
+    process.env.FAKE_OPENCODE_SCENARIO = JSON.stringify({
+      turns: [[{ type: 'background-shell', shellID: 'sh_cancel' }], [{ type: 'text', text: 'must not run' }]],
+      holdFollowup: true, drainMs: 300,
+    });
+    sendFrame(socket, { type: 'chat.send', sessionId: SESSION_ID, content: 'start' });
+    await waitForFrame(socket, frame => frame.content === 'followup running');
+    sendFrame(socket, { type: 'chat.send', sessionId: SESSION_ID, content: 'cancel me' });
+    await delay(30);
+    sendFrame(socket, { type: 'chat.abort', sessionId: SESSION_ID });
+    await waitForFrame(socket, frame => frame.kind === 'complete' && frame.aborted === true);
+    await waitForSettledRun();
+    assert.ok(!socket.frames.some(frame => frame.content === 'must not run' || frame.kind === 'protocol_error'));
+    assert.equal(socket.frames.filter(frame => frame.kind === 'complete').length, 2);
+    assert.equal(chatRunRegistry.isProcessing(SESSION_ID), false);
   });
 });
 
