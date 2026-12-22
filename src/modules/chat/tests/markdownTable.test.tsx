@@ -59,8 +59,13 @@ for (const streaming of [false, true]) {
     assert.deepEqual(Array.from(container.querySelectorAll('td code'), (code) => code.textContent), ['<br>', '<br/>']);
     assert.equal(container.querySelectorAll('tbody tr')[1].lastElementChild?.textContent, '<br>');
     assert.equal(container.querySelectorAll('tbody tr')[2].lastElementChild?.textContent, '<br/>');
-    const codeNodes = container.querySelectorAll('code');
-    assert.equal(codeNodes[codeNodes.length - 1].textContent?.trim(), '<br>');
+    const fence = container.querySelector('pre > code');
+    assert.ok(fence);
+    assert.equal(fence.textContent?.trim(), '<br>');
+    assert.equal(fence.classList.contains('markdown-inline-code'), false);
+    assert.equal(container.querySelectorAll('td code.markdown-inline-code').length, 2);
+    assert.equal(fence.parentElement?.style.whiteSpace, 'pre');
+    assert.equal(fence.parentElement?.style.overflowX, 'auto');
   });
 
   test(`${mode}: keeps attributed breaks and other raw HTML inert`, () => {

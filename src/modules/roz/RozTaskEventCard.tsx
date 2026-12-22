@@ -29,28 +29,28 @@ const EVENT_STYLES: Record<RozTaskEventKind, EventVisualStyle> = {
   question: {
     icon: CircleHelp,
     labelKey: 'roz:eventQuestion',
-    card: 'border-amber-500/35 bg-amber-500/[0.06] dark:border-amber-400/30 dark:bg-amber-400/[0.06]',
+    card: 'border-s-amber-500/70 dark:border-s-amber-400/60',
     badge: 'bg-amber-500/15 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200',
     replyButton: 'rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-amber-700 dark:bg-amber-500 dark:text-zinc-950 dark:hover:bg-amber-400',
   },
   delivery: {
     icon: CheckCircle2,
     labelKey: 'roz:eventDelivery',
-    card: 'border-emerald-500/30 bg-emerald-500/[0.05] dark:border-emerald-400/25 dark:bg-emerald-400/[0.05]',
+    card: 'border-s-emerald-500/70 dark:border-s-emerald-400/60',
     badge: 'bg-emerald-500/15 text-emerald-800 dark:bg-emerald-400/20 dark:text-emerald-200',
     replyButton: 'rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent',
   },
   issue: {
     icon: AlertTriangle,
     labelKey: 'roz:eventIssue',
-    card: 'border-destructive/35 bg-destructive/[0.05]',
+    card: 'border-s-destructive/70',
     badge: 'bg-destructive/15 text-destructive',
     replyButton: 'rounded-lg border border-destructive/30 bg-background/80 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10',
   },
   progress: {
     icon: Activity,
     labelKey: 'roz:eventProgress',
-    card: 'border-border/70 bg-muted/35',
+    card: 'border-s-muted-foreground/40',
     badge: 'bg-muted text-foreground/80',
     replyButton: 'text-xs text-primary hover:underline',
   },
@@ -249,7 +249,7 @@ export function RozTaskEventCard({
     return () => clearTimeout(timer);
   }, [targeted, collapsed, location.key, location.state]);
 
-  const cardClass = `min-w-0 max-w-full rounded-xl border text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`;
+  const cardClass = `min-w-0 max-w-full rounded-xl border border-s-[3px] border-border/70 bg-card text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`;
   const badge = (
     <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${style.badge}`}>
       <KindIcon aria-hidden="true" className="h-3 w-3" />
@@ -273,8 +273,8 @@ export function RozTaskEventCard({
   }
 
   return (
-    <div ref={cardRef} className={`space-y-2 px-3.5 py-3 ${cardClass}`}>
-      <div data-quote-ignore="true" className="relative flex flex-wrap items-center gap-2">
+    <div ref={cardRef} className={`space-y-3 px-3 py-3 sm:p-4 ${cardClass}`}>
+      <div data-quote-ignore="true" className="relative flex flex-wrap items-center gap-2 border-b border-border/50 pb-2.5">
         {badge}
         {event.deleted ? (
           <span className="font-medium text-muted-foreground">
@@ -311,7 +311,7 @@ export function RozTaskEventCard({
         <DeliveredFiles key={event.id} files={event.files} onFileOpen={onFileOpen} />
       )}
       {!event.deleted && (
-        <div data-quote-ignore="true" className="flex flex-wrap items-center gap-3 pt-0.5">
+        <div data-quote-ignore="true" className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2.5">
           <button
             type="button"
             className={`transition-colors ${style.replyButton}`}

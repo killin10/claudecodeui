@@ -349,8 +349,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   if (shouldInline) {
     return (
       <code
-        className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] text-foreground ${className || ''
-          }`}
+        className={`markdown-inline-code ${className || ''}`}
         {...props}
       >
         {children}
@@ -425,6 +424,8 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
         customStyle={{
           margin: 0,
           borderRadius: 0,
+          whiteSpace: 'pre',
+          overflowX: 'auto',
           fontSize: '0.8125rem',
           lineHeight: 1.6,
           padding: '0.5rem 1rem 1rem',

@@ -108,6 +108,23 @@ describe('Roz artifact reader', () => {
     expect(deleted.open).toHaveBeenCalledWith(path);
   });
 
+  it('keeps inline tokens in reading paragraphs without constraining wide blocks to their measure', async () => {
+    const view = await card({ body: '**结论** 见 `SessionInspector.tsx:85`\n\n' + markdown });
+    const token = view.getByText('SessionInspector.tsx:85');
+    const body = token.closest('.task-markdown');
+    expect(token.matches('p > code')).toBe(true);
+    expect(body?.querySelector('strong')?.textContent).toBe('结论');
+    expect(body?.querySelector(':scope > pre.overflow-x-auto > code')?.textContent?.trim()).toBe('code');
+    expect(body?.querySelector(':scope > .overflow-x-auto > table')).toBeTruthy();
+  });
+
+  it.each(['delivery', 'question', 'issue', 'progress'] as const)('uses a neutral %s surface around the quote body', async kind => {
+    const view = await card({ kind });
+    const quote = view.getByText('Conclusion').closest('[data-quote-body]');
+    expect(quote?.closest('.bg-card')).toBeTruthy();
+    expect(quote?.closest('[data-quote-ignore]')).toBeNull();
+  });
+
   it('folds only tall deliveries and reveals quoted passages without excluding the body from selection', async () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(360);
     const short = await card();
@@ -120,7 +137,12 @@ describe('Roz artifact reader', () => {
     const view = await card();
     const button = view.getByRole('button', { name: '展开全文', expanded: false });
     expect(button.closest('[data-quote-ignore]')).toBeTruthy();
+    const quote = view.container.querySelector<HTMLElement>('[data-quote-body]')!;
+    expect(quote.style.maxHeight).toBe('360px');
+    expect(quote.style.maskImage).toContain('linear-gradient');
     fireEvent.click(button);
+    expect(quote.style.maxHeight).toBe('');
+    expect(quote.style.maskImage).toBe('');
     expect(view.getByRole('button', { name: '收起', expanded: true })).toBeTruthy();
     const text = view.getByText('Conclusion');
     expect(text.closest('[data-quote-ignore]')).toBeNull();

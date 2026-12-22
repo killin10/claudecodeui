@@ -796,14 +796,6 @@
     hyphens: auto;
   }
 
-  /* Force wrap long URLs and code */
-  .chat-message pre,
-  .chat-message code {
-    white-space: pre-wrap !important;
-    word-break: break-all;
-    overflow-wrap: break-word;
-  }
-
   /* Prevent horizontal scroll in chat area */
   .chat-message * {
     max-width: 100%;
@@ -819,6 +811,35 @@
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* Make a short token atomic even at punctuation (paths, line ranges).
+   Longer tokens wrap inside the available line, never inside a fenced block. */
+code.markdown-inline-code,
+.task-markdown :not(pre) > code {
+  @apply inline-block max-w-full whitespace-pre-wrap rounded bg-muted/75 px-1.5 py-0.5 font-mono font-normal text-foreground;
+  font-size: 0.85em;
+  line-height: 1.4;
+  hyphens: none;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+/* A list containing a table or fence must leave that block the full line. */
+.task-markdown :is(p, ul, ol):not(:has(table, pre)) {
+  max-width: 74ch;
+}
+
+.task-markdown :is(h2, h3, h4) {
+  @apply mb-2 mt-5;
+}
+
+.task-markdown > :first-child {
+  margin-top: 0;
+}
+
+.task-markdown > :last-child {
+  margin-bottom: 0;
 }
 
 /* Hide markdown backticks in prose content */

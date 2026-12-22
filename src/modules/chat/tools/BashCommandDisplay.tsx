@@ -109,9 +109,6 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
         <span className="flex-shrink-0 select-none font-mono text-xs font-semibold text-emerald-500 dark:text-emerald-400">
           $
         </span>
-        {/* Not a <code> tag: the global `.chat-message code` rule forces
-            `white-space: pre-wrap !important`, which would defeat `truncate`
-            and render collapsed multi-line commands in full. */}
         <span
           className={cn(
             'min-w-0 flex-1 font-mono text-xs text-foreground',

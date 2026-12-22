@@ -347,7 +347,6 @@ export function RozPage({
     navigate(ROZ_CONVERSATION_PATH, { replace: true, state: null });
   }, [enabled, main, navigate, observe, openFileInEditor, outputPath, panelKey, ready, requestedSession, selection]);
 
-  const stripShowsActive = main && overview.stripTasks.length > 0;
   const statusChips: Array<{ key: keyof typeof overview.groups | 'paused'; label: string; tone: string }> = [];
   if (overview.paused) {
     statusChips.push({
@@ -364,7 +363,7 @@ export function RozPage({
         tone: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
       });
     }
-    if (overview.activeCount > 0 && !stripShowsActive) {
+    if (overview.activeCount > 0) {
       statusChips.push({
         key: 'active',
         label: t('statusActive', { count: overview.activeCount }),
@@ -379,18 +378,20 @@ export function RozPage({
       });
     }
   }
+  // Keep concurrent status groups clear of the workspace tabs on phones.
+  const stackChips = statusChips.length > 1 || (statusChips.length > 0 && overview.mainSessionRunning && connection === 'disconnected');
   const showReadyHint =
     statusChips.length === 0 && !overview.mainSessionRunning && overview.activeCount === 0 && !overview.paused;
 
   return (
     <RozWorkspaceContext.Provider value={host}>
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className="pwa-header-safe flex shrink-0 flex-nowrap items-center justify-between gap-1.5 whitespace-nowrap border-b border-border/60 bg-background/95 px-2 py-2 backdrop-blur-sm sm:px-4">
-        <div className="flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5 sm:max-w-none sm:shrink sm:gap-2.5">
+      <header className={`pwa-header-safe flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b border-border/60 bg-background/95 px-2 py-2 backdrop-blur-sm sm:px-4 ${stackChips ? 'max-sm:flex-wrap' : ''}`}>
+        <div className={`flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5 sm:max-w-none sm:shrink sm:gap-2.5 ${stackChips ? 'max-sm:contents' : ''}`}>
           {mobileMenu}
           <RozAvatar state={overview.visualState} size="sm" />
-          <div className="flex min-w-0 items-center gap-1 sm:gap-2">
-            <h1 title={overview.displayName} className={`truncate text-sm font-semibold tracking-tight text-foreground ${overview.mainSessionRunning ? 'sr-only sm:not-sr-only' : ''}`}>
+          <div className={`flex min-w-0 items-center gap-1 sm:gap-2 ${stackChips ? 'max-sm:contents' : ''}`}>
+            <h1 title={overview.displayName} className={`max-w-[25vw] truncate text-sm font-semibold tracking-tight text-foreground sm:max-w-none ${overview.mainSessionRunning ? 'sr-only sm:not-sr-only' : ''}`}>
               {overview.displayName}
             </h1>
             {connection === 'disconnected' && (
@@ -411,7 +412,7 @@ export function RozPage({
               </span>
             )}
             {statusChips.length > 0 ? (
-              <div className="scrollbar-hide flex min-w-0 items-center gap-1 overflow-x-auto">
+              <div className={`scrollbar-hide flex min-w-0 items-center gap-1 overflow-x-auto max-sm:shrink-0 ${stackChips ? 'max-sm:order-last max-sm:basis-full' : ''}`}>
                 {statusChips.map(chip => chip.key === 'paused' ? (
                   <NavLink key={chip.key} to="/roz/settings?section=execution" className={`rounded-full border px-2 py-0.5 text-[11px] ${chip.tone}`}>{chip.label}</NavLink>
                 ) : (
@@ -424,10 +425,10 @@ export function RozPage({
             )}
           </div>
         </div>
-        {main && <div ref={setToolbar} className="scrollbar-hide ms-auto min-w-8 overflow-x-auto" />}
+        {main && <div ref={setToolbar} className={`scrollbar-hide ms-auto min-w-8 overflow-x-auto ${stackChips ? 'max-sm:flex-1' : ''}`} />}
         <nav
           aria-label={overview.displayName}
-          className="flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/45 p-0.5"
+          className={`flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/45 p-0.5 ${main ? '' : 'ms-auto'}`}
         >
           {([
             ['/roz', t('conversation'), MessageCircle],

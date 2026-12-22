@@ -733,12 +733,12 @@ describe('roz UI', () => {
         body: markdown + '\n\n[local](/roz/tasks) [web](https://example.com) [unsafe](javascript:alert)' }],
       artifacts: [{ id: 'doc', version: 1, title: 'Notes', body: markdown }],
     }} refresh={async () => {}} /></MemoryRouter>);
-    const blocks = view.container.querySelectorAll('.prose.overflow-x-auto');
+    const blocks = view.container.querySelectorAll('.task-markdown');
     assert.equal(blocks.length, 6);
     for (const block of blocks) {
       assert.equal(block.querySelector('del')?.textContent, 'old');
       assert.ok(block.querySelector('input[type=checkbox]:checked:disabled'));
-      assert.equal(block.querySelector('td')?.textContent, 'value');
+      assert.equal(block.querySelector('.overflow-x-auto > table td')?.textContent, 'value');
       assert.equal(block.querySelector('img, iframe'), null);
     }
     assert.equal(view.getByText('local').getAttribute('href'), '/roz/tasks');
@@ -1334,12 +1334,13 @@ describe('roz UI', () => {
             effort: '',
             permissionMode: 'default',
           },
+          { id: 'active', title: 'Pending job', status: 'queued', updated: 2001 },
         ]),
       ),
     );
     rozApi.settings.mockResolvedValue(new Response(JSON.stringify({ paused: true })));
 
-    const { findByText, getAllByRole } = render(
+    const { findByText, getAllByRole, queryByRole } = render(
       <MemoryRouter initialEntries={['/roz']}>
         <RozSidebarCard />
         <RozSidebarCard variant="collapsed" />
@@ -1352,6 +1353,7 @@ describe('roz UI', () => {
 
     await findByText('pausedBanner');
     await findByText('pausedSubtitle');
+    assert.equal(queryByRole('button', { name: 'statusActive:1' }), null);
     assert.ok(getAllByRole('link').some((link) => link.getAttribute('href') === '/roz'));
     assert.ok(getAllByRole('link').some((link) => link.getAttribute('href') === '/roz/settings'));
   });
