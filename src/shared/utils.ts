@@ -5,6 +5,7 @@ import type { Nodes, Root } from 'mdast';
 import { twMerge } from 'tailwind-merge';
 
 import { CLI_DEFAULT_SENTINEL_LABELS, CLI_DEFAULT_SENTINELS, PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
+import type { RozTask } from '@shared/roz';
 import type { ChatMessage, LLMProvider, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand, WorkspacePanel } from '@/shared/types';
 
 //----------------- TAB-LOCAL WORKSPACE MEMORY ------------
@@ -64,7 +65,10 @@ export const workspacePanels = createSessionLru<WorkspacePanel>('workspace:panel
   if (panel.kind === 'task') {
     const { taskId, role } = panel;
     if (typeof taskId === 'string' && taskId && (role === 'executor' || role === 'reviewer')) {
-      return { kind: 'task', taskId, role };
+      const { pinnedSessionId } = panel;
+      return typeof pinnedSessionId === 'string' && pinnedSessionId
+        ? { kind: 'task', taskId, role, pinnedSessionId }
+        : { kind: 'task', taskId, role };
     }
   } else if (panel.kind === 'file') {
     const { path, projectId, line, editorWidth, editorExpanded } = panel;
@@ -201,6 +205,16 @@ export function isGroupedChatMessage(message: ChatMessage, previous: ChatMessage
     return false;
   }
   return message.type === 'assistant' || message.type === 'user' || message.type === 'tool' || message.type === 'error';
+}
+
+// ---------------------------
+
+//----------------- ROZ TASK OBSERVATION ------------
+
+/** Follow the executor until an active review actually has a native session. */
+export function activeRozSessionId(task: RozTask) {
+  return task.activeSessionRole === 'reviewer' && task.latestReviewSessionId
+    ? task.latestReviewSessionId : task.latestSessionId;
 }
 
 // ---------------------------

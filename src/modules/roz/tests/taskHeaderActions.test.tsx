@@ -30,7 +30,7 @@ describe('task headers', () => {
 
   it('opens the group in place and dismisses on observe, Escape, toggle and outside click', () => {
     const observe = vi.fn();
-    const ui = render(<MemoryRouter><TaskGroupChip tasks={[waiting]} label="Attention" tone="" observe={observe} /></MemoryRouter>);
+    const ui = render(<MemoryRouter><TaskGroupChip tasks={[{ ...waiting, activeSessionRole: 'reviewer', latestReviewSessionId: 'review' }]} label="Attention" tone="" observe={observe} /></MemoryRouter>);
     const chip = ui.getByRole('button', { name: 'Attention' });
     const open = () => fireEvent.click(chip);
     open();
@@ -38,7 +38,7 @@ describe('task headers', () => {
     expect(list.getByRole('link', { name: 'taskDetails' }).getAttribute('href')).toBe('/roz/tasks/t1');
     expect(list.getByRole('link', { name: 'replyInChat' }).getAttribute('href')).toBe('/roz#roz-reply-9');
     fireEvent.click(list.getByRole('button', { name: 'observe' }));
-    expect(observe).toHaveBeenCalledWith('session1');
+    expect(observe).toHaveBeenCalledWith('review');
     expect(chip.getAttribute('aria-expanded')).toBe('false');
     open(); fireEvent.keyDown(document, { key: 'Escape' });
     expect(document.activeElement).toBe(chip);

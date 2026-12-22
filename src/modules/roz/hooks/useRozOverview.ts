@@ -215,5 +215,5 @@ export function useRozOverview() {
 
   const presence = useMainPresence();
   const displayName = overview.name || t('roz:title');
-  return useMemo(() => ({ ...withPresence(overview, presence), displayName, findInspectorTask }), [overview, presence, displayName]);
+  return useMemo(() => ({ ...withPresence(overview, presence), displayName, findInspectorTask, refresh: triggerRefresh }), [overview, presence, displayName, triggerRefresh]);
 }

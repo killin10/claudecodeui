@@ -5,6 +5,7 @@ export const RozWorkspaceContext = createContext<{
   toolbar: HTMLElement | null;
   unread: boolean;
   selected: string | null;
+  activeSessions?: ReadonlyMap<string, string | null | undefined>;
   panelKey: string;
   explicitOpen: boolean;
   observe?: (id: string) => void;

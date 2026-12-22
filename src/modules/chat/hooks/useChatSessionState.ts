@@ -502,10 +502,11 @@ export function useChatSessionState({
     }
   }, [canViewHistory, selectedSession, sessionStore]);
 
-  const { pending: pendingReading, userInput, record, reset, jump } = useTranscriptReadingPosition({
+  const { pending: pendingReading, userInput, upwardFrom, record, reset, jump } = useTranscriptReadingPosition({
+    observer,
     sessionId: observer ? undefined : selectedSession?.id,
     active: isActive,
-    ready: Boolean(historyLoad && !historyLoad.loading && historyLoad.id === selectedSession?.id
+    ready: observer || Boolean(historyLoad && !historyLoad.loading && historyLoad.id === selectedSession?.id
       && (!routeSessionId || routeSessionId === historyLoad.id)),
     host: observer ? undefined : host,
     containerRef: scrollContainerRef,
@@ -549,8 +550,8 @@ export function useChatSessionState({
     const container = scrollContainerRef.current;
     if (!container) return false;
     const { scrollTop, scrollHeight, clientHeight } = container;
-    return scrollHeight - scrollTop - clientHeight < 50;
-  }, []);
+    return scrollHeight - scrollTop - clientHeight < (observer ? 2 : 50);
+  }, [observer]);
 
   const loadOlderMessages = useCallback(
     async (container: HTMLDivElement) => {
@@ -630,6 +631,8 @@ export function useChatSessionState({
     // already at the very top and no native scroll event will be dispatched.
     if (event && (container.scrollTop > 0 || pendingReading.current)) return;
     const nearBottom = isNearBottom();
+    if (observer && !nearBottom && !isUserScrolledUpRef.current
+      && (upwardFrom.current === null || container.scrollTop >= upwardFrom.current)) return;
     setScrolledUp(!nearBottom);
     if (!event) record(container, nearBottom);
     scrollPositionRef.current = {
@@ -662,7 +665,7 @@ export function useChatSessionState({
         console.error('Failed to load older messages:', error);
       }
     }
-  }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages, pendingReading, record, setScrolledUp]);
+  }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages, observer, pendingReading, record, setScrolledUp, upwardFrom]);
 
   const wasChatActiveRef = useRef(isActive);
   useLayoutEffect(() => {
@@ -1178,20 +1181,22 @@ export function useChatSessionState({
     const container = scrollContainerRef.current;
     if (!container) return;
     const onScroll = () => {
-      if (observer || userInput.current) void handleScroll();
+      if (userInput.current || (observer && isUserScrolledUpRef.current && isNearBottom())) void handleScroll();
     };
     container.addEventListener('scroll', onScroll);
     return () => container.removeEventListener('scroll', onScroll);
-  }, [handleScroll, observer, userInput]);
+  }, [handleScroll, isNearBottom, observer, userInput]);
 
   // Lazy rows and streaming markdown can grow without adding a row. An observer
   // has no composer to drive follow; stay pinned only while the reader is at the tail.
   useEffect(() => {
-    const content = scrollContainerRef.current?.querySelector('.chat-content-width');
-    if (!observer || !content || typeof ResizeObserver === 'undefined') return;
+    const pane = scrollContainerRef.current;
+    const content = pane?.querySelector('.chat-content-width');
+    if (!observer || !pane || !content || typeof ResizeObserver === 'undefined') return;
     const resize = new ResizeObserver(() => {
       if (!isUserScrolledUpRef.current && !isLoadingMoreRef.current && !pendingScrollRestoreRef.current) scrollToBottom();
     });
+    resize.observe(pane);
     resize.observe(content);
     return () => resize.disconnect();
   }, [observer, scrollToBottom]);

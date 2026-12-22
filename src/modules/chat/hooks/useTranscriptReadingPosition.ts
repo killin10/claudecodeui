@@ -18,6 +18,7 @@ type Restore = {
 
 type ReadingOptions = {
   sessionId?: string;
+  observer?: boolean;
   active: boolean;
   ready: boolean;
   host?: ChatHostExtension;
@@ -66,19 +67,22 @@ function locate(container: HTMLElement, position: TranscriptReadingPosition) {
 
 /** Restore one visit only. Input, explicit navigation and a new visit invalidate all asynchronous work. */
 export function useTranscriptReadingPosition({
-  sessionId, active, ready, host, containerRef, messages, visibleCount,
+  sessionId, observer, active, ready, host, containerRef, messages, visibleCount,
   setVisibleCount, setScrolledUp, hasMore, fetchPage,
 }: ReadingOptions) {
   const history = host?.readingHistory;
   const key = sessionId ? (history ? 'host:' + history.key : 'session:' + sessionId) : null;
   const pending = useRef<Restore | null>(null);
   const userInput = useRef(false);
+  // A wheel/key press alone may belong to an inner tool card. Require actual pane movement.
+  const upwardFrom = useRef<number | null>(null);
   const boundSession = useRef(sessionId);
   const cancel = useCallback(() => {
     const frame = pending.current?.frame;
     if (frame !== undefined) cancelAnimationFrame(frame);
     pending.current = null;
     userInput.current = false;
+    upwardFrom.current = null;
   }, []);
 
   useLayoutEffect(() => {
@@ -113,23 +117,67 @@ export function useTranscriptReadingPosition({
   // session is replaced. None of those is evidence of a reader moving away.
   useLayoutEffect(() => {
     const pane = containerRef.current;
-    if (!active || !ready || !pane || !key) return;
+    // Observers have no cache key, but live rows can arrive before the first page settles.
+    if (!active || !pane || (!observer && (!ready || !key))) return;
+    // A passive wheel/touch listener can run *after* compositor scrolling in Chromium.
+    let lastTop = pane.scrollTop;
+    const rememberTop = () => { lastTop = pane.scrollTop; };
+    let touchY = 0;
+    let expiry: number | undefined;
+    const release = () => {
+      window.clearTimeout(expiry);
+      userInput.current = false;
+      upwardFrom.current = null;
+    };
     const takeControl = (event: Event) => {
-      if (event instanceof KeyboardEvent && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) return;
-      if (event.type === 'pointerdown' && event.target !== pane) return;
+      let up = false;
+      if (event instanceof KeyboardEvent) {
+        if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) return;
+        up = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey);
+      } else if (event.type === 'pointerdown') {
+        if (event.target !== pane) return;
+        const pointer = event as PointerEvent;
+        const rect = pane.getBoundingClientRect();
+        // Overlay scrollbars need not reserve client width; ignore clicks in the body.
+        const gutter = Math.max(16, pane.offsetWidth - pane.clientWidth);
+        if (observer && pointer.clientX > rect.left + gutter && pointer.clientX < rect.right - gutter) return;
+        up = true;
+      } else if (event.type === 'wheel') {
+        up = (event as WheelEvent).deltaY < 0;
+      } else if (observer) {
+        const y = (event as TouchEvent).touches[0]?.clientY;
+        if (y === undefined) return;
+        up = y > touchY;
+        touchY = y;
+        if (event.type === 'touchstart') return;
+      }
       cancel();
       userInput.current = true;
+      if (observer) {
+        upwardFrom.current = up ? Math.max(lastTop, pane.scrollTop) : null;
+        // Nested scrolls and keys at a boundary need not generate a pane scrollend.
+        window.clearTimeout(expiry);
+        if (event.type !== 'pointerdown') expiry = window.setTimeout(release, 500);
+      }
     };
-    const release = () => { userInput.current = false; };
     pane.addEventListener('scrollend', release);
     const events = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+    if (observer) {
+      events.push('touchstart');
+      pane.addEventListener('scroll', rememberTop);
+      window.addEventListener('pointerup', release);
+      window.addEventListener('pointercancel', release);
+    }
     for (const event of events) pane.addEventListener(event, takeControl, { passive: true });
     return () => {
-      userInput.current = false;
+      release();
       pane.removeEventListener('scrollend', release);
+      pane.removeEventListener('scroll', rememberTop);
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
       for (const event of events) pane.removeEventListener(event, takeControl);
     };
-  }, [active, cancel, containerRef, key, ready]);
+  }, [active, cancel, containerRef, key, observer, ready]);
 
   const record = useCallback((container: HTMLDivElement, nearBottom: boolean) => {
     if (!key || !ready || !userInput.current || !container.clientHeight || history?.loading) return;
@@ -210,5 +258,5 @@ export function useTranscriptReadingPosition({
     align();
   });
 
-  return { pending, userInput, record, reset, jump };
+  return { pending, userInput, upwardFrom, record, reset, jump };
 }

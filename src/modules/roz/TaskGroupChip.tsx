@@ -7,6 +7,7 @@ import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { TaskProviderIcon } from '@/modules/roz/TaskSessionControls';
 import { TaskStatus } from '@/modules/roz/TaskStatus';
 import { rozReplyLink, rozSessionLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
+import { activeRozSessionId } from '@/shared/utils';
 import { taskDisplayStatus } from '@shared/roz';
 import type { RozTask } from '@shared/roz';
 
@@ -23,7 +24,7 @@ const action = 'rounded border px-2 py-1 text-xs hover:bg-accent focus-visible:r
 function TaskRow({ task, observe, close, onReply }: Pick<ChipProps, 'observe' | 'onReply'> & { task: RozTask; close: () => void }) {
   const { t } = useTranslation('roz');
   const status = taskDisplayStatus(task);
-  const session = task.latestSessionId;
+  const session = activeRozSessionId(task);
   return <li className="space-y-2 p-3">
     <div className="flex items-center gap-2">
       <TaskProviderIcon {...task} />

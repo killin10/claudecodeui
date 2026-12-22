@@ -9,6 +9,7 @@ import { TaskStatus } from '@/modules/roz/TaskStatus';
 import { TaskProviderIcon, TaskStopButton } from '@/modules/roz/TaskSessionControls';
 import { useTaskSession } from '@/modules/roz/hooks/useTaskSession';
 import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
+import { activeRozSessionId } from '@/shared/utils';
 import type { RozTask, RozTaskSessionContext } from '@shared/roz';
 
 const WIDTH_KEY = 'roz.inspector.width';
@@ -23,7 +24,7 @@ function readWidth() {
 
 /** RozPage's wide-screen, read-only view of a single execution session. */
 export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote, onResolved }: {
-  sessionId: string; tasks: RozTask[]; onObserve: (id: string) => void; onClose: () => void;
+  sessionId: string; tasks: RozTask[]; onObserve: (id: string, pinned: boolean) => void; onClose: () => void;
   onQuote: (context: RozTaskSessionContext) => void;
   onResolved?: (context: RozTaskSessionContext | null) => void;
 }) {
@@ -74,7 +75,11 @@ export function SessionInspector({ sessionId, tasks, onObserve, onClose, onQuote
     <header className="scrollbar-hide flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap border-b px-2 text-xs">
         {context && <TaskProviderIcon {...context} />}
         <label className="relative inline-flex min-w-12 flex-1">
-        <select style={{ backgroundImage: 'none' }} aria-label={t('taskSession')} value={sessionId} onChange={e => onObserve(e.target.value)}
+        <select style={{ backgroundImage: 'none' }} aria-label={t('taskSession')} value={sessionId} onChange={e => {
+            const id = e.target.value;
+            // Choosing the current live option explicitly returns control to the task.
+            onObserve(id, !tasks.some(task => activeRozSessionId(task) === id));
+          }}
           className="w-full appearance-none truncate rounded border bg-background py-1 ps-1.5 pe-5 font-semibold">
           {!tasks.some(task => task.latestSessionId === sessionId || task.latestReviewSessionId === sessionId)
             && <option value={sessionId}>{context?.taskTitle ?? t('taskSession')}</option>}

@@ -15,6 +15,15 @@ describe('active task strip', () => {
     ui.rerender(<MemoryRouter><ActiveTaskStrip tasks={[]} /></MemoryRouter>);
     expect(ui.queryByRole('region')).toBeNull();
   });
+  it('targets the active review from both the pill and split button', () => {
+    const observe = vi.fn();
+    const ui = render(<MemoryRouter><ActiveTaskStrip onObserve={observe}
+      tasks={[{ ...tasks[0], activeSessionRole: 'reviewer', latestReviewSessionId: 'review' }]} /></MemoryRouter>);
+    fireEvent.click(ui.getByRole('button', { name: /Build/ }));
+    fireEvent.click(ui.getByRole('button', { name: 'splitOff' }));
+    expect(observe.mock.calls).toEqual([['review'], ['review']]);
+  });
+
   it('selects and toggles the inspector without leaving the conversation', () => {
     const observe = vi.fn(), close = vi.fn();
     const ui = render(<MemoryRouter><ActiveTaskStrip tasks={tasks} selected="native" onObserve={observe} onClose={close} /></MemoryRouter>);

@@ -1191,7 +1191,7 @@ export type CodeEditorDiffInfo = {
 
 /** The single reloadable right-hand panel for a workspace; never an editor buffer or a diff. */
 export type WorkspacePanel =
-  | { kind: 'task'; taskId: string; role: RozSessionRole }
+  | { kind: 'task'; taskId: string; role: RozSessionRole; pinnedSessionId?: string }
   | { kind: 'file'; path: string; projectId: string; line: number | null; editorWidth: number; editorExpanded: boolean };
 
 /** A file handed to the code editor for viewing or editing, carrying its display name, workspace-relative path, owning DB projectId for read/save requests and any diff to highlight. */

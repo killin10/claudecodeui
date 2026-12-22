@@ -1,9 +1,12 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { useContext } from 'react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
+import { useObservedSubscription } from '@/modules/chat/hooks/useObservedSubscription';
+import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
+import { transcriptReadingCache } from '@/modules/chat/utils/transcriptReadingCache';
 import { ObservedTranscript } from '@/modules/chat/transcript/ObservedTranscript';
 import type { ChatMessage, ServerEvent } from '@/shared/types';
 
@@ -116,6 +119,142 @@ it('keeps concurrently mounted streams and an unmounted peer independent', async
   left.unmount();
 });
 
+it('follows both resize targets and pauses only for upward input without sharing reading positions', async () => {
+  const key = 'session:follow';
+  const saved = { anchor: 'first', timestamp: '', anchorOffset: 0, scrollTop: 200, visibleMessageCount: 20 };
+  transcriptReadingCache.set(key, saved);
+  const targets = new Set<Element>();
+  let resize!: () => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe(target: Element) {
+      targets.add(target);
+      if (target.matches('.chat-content-width')) resize = this.callback;
+    }
+    disconnect() { targets.clear(); }
+  });
+  history.mockImplementation(async () => Response.json({ data: {
+    messages: [{ id: 'first', sessionId: 'follow', kind: 'text', role: 'assistant', content: 'tail', timestamp: '2026-01-01' }],
+    hasMore: false, total: 1,
+  } }));
+  const ui = render(<ObservedTranscript sessionId="follow" provider="pi" />);
+  try {
+    const pane = (await ui.findByText('tail')).closest<HTMLElement>('.chat-messages-pane')!;
+    const arrow = () => ui.container.querySelector<HTMLButtonElement>('button:has(svg.lucide-arrow-down)');
+    let height = 1200;
+    let viewport = 400;
+    let top = 800;
+    Object.defineProperties(pane, {
+      scrollHeight: { get: () => height }, clientHeight: { get: () => viewport },
+      scrollTop: { get: () => top, set: (y: number) => { top = Math.min(y, height - viewport); } },
+    });
+    expect(targets.has(pane)).toBe(true);
+    expect(targets.has(pane.querySelector('.chat-content-width')!)).toBe(true);
+    const move = (next: number) => { top = next; fireEvent.scroll(pane); };
+    move(550);
+    expect(arrow()).toBeNull();
+    fireEvent.wheel(pane, { deltaY: 20 });
+    move(580);
+    viewport = 300;
+    act(resize);
+    expect(top).toBe(900);
+    fireEvent.scroll(pane);
+    // Chromium's compositor can move the pane before delivering a passive wheel listener.
+    top = 800;
+    fireEvent.wheel(pane, { deltaY: -100 });
+    fireEvent.scroll(pane);
+    height += 200;
+    act(resize);
+    expect(top).toBe(800);
+    fireEvent.click(arrow()!);
+    expect(top).toBe(1100);
+    expect(arrow()).toBeNull();
+    height += 100;
+    act(resize);
+    expect(top).toBe(1200);
+    for (const up of [
+      () => fireEvent.keyDown(pane, { key: 'PageUp' }),
+      () => {
+        fireEvent.touchStart(pane, { touches: [{ clientY: 100 }] });
+        fireEvent.touchMove(pane, { touches: [{ clientY: 180 }] });
+      },
+      () => fireEvent.pointerDown(pane, { clientX: 0 }),
+    ]) {
+      up();
+      move(600);
+      expect(arrow()).not.toBeNull();
+      fireEvent.wheel(pane, { deltaY: 600 });
+      move(1200);
+      expect(arrow()).toBeNull();
+    }
+    expect(transcriptReadingCache.get(key)).toEqual(saved);
+  } finally {
+    ui.unmount();
+    vi.unstubAllGlobals();
+    transcriptReadingCache.delete(key);
+  }
+});
+
+it('recovers a lost ACK, coalesces foreground signals, and syncs only scoped task notifications', () => {
+  vi.useFakeTimers();
+  sendMessage.mockClear();
+  const refresh = vi.fn(async () => {});
+  const store = { appendRealtime: vi.fn(), finalizeStreaming: vi.fn() } as unknown as SessionStore;
+  const emit = (frame: Partial<ServerEvent>) => {
+    for (const listener of listeners) listener({ sessionId: 'live', ...frame } as ServerEvent);
+  };
+  const ui = renderHook(() => useObservedSubscription('live', 'opencode', true, store, refresh));
+  try {
+    expect(sendMessage).toHaveBeenCalledOnce();
+    emit({ sessionId: 'other', kind: 'chat_subscribed', isProcessing: true });
+    vi.advanceTimersByTime(5000);
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(5000);
+    expect(sendMessage).toHaveBeenCalledTimes(2); // The second ACK timeout backs off.
+    emit({ kind: 'chat_subscribed', isProcessing: true });
+    vi.advanceTimersByTime(30000);
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    emit({ kind: 'task_status', event: 'updated', seq: 4 });
+    emit({ sessionId: 'other', kind: 'task_status', event: 'notification' });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    emit({ kind: 'task_status', event: 'notification', seq: 5 });
+    emit({ kind: 'task_status', event: 'notification', seq: 5 });
+    expect(refresh).toHaveBeenCalledTimes(3);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      fireEvent(document, new Event('visibilitychange'));
+      fireEvent.focus(window);
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+    } finally {
+      hidden.mockRestore();
+    }
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent.focus(window);
+    vi.advanceTimersByTime(500);
+    expect(sendMessage).toHaveBeenCalledTimes(3);
+    expect(sendMessage).toHaveBeenLastCalledWith({ type: 'chat.subscribe', sessions: [{ sessionId: 'live', lastSeq: 5 }] });
+    expect(refresh).toHaveBeenCalledTimes(4);
+    emit({ kind: 'chat_subscribed', isProcessing: false });
+    vi.advanceTimersByTime(1500);
+    expect(sendMessage).toHaveBeenCalledTimes(4);
+    emit({ kind: 'complete' });
+    vi.advanceTimersByTime(30000);
+    expect(sendMessage).toHaveBeenCalledTimes(4);
+    fireEvent.focus(window);
+    vi.advanceTimersByTime(500);
+    expect(sendMessage).toHaveBeenCalledTimes(5);
+    ui.unmount();
+    fireEvent.focus(window);
+    vi.advanceTimersByTime(60000);
+    expect(sendMessage).toHaveBeenCalledTimes(5);
+    expect(listeners.size).toBe(0);
+  } finally {
+    ui.unmount();
+    vi.useRealTimers();
+  }
+});
+
 it('loads one earlier page at the top and restores the old leading row, not the bottom', async () => {
   const page = (offset: number) => Response.json({ data: {
     messages: Array.from({ length: 20 }, (_, index) => {
@@ -133,6 +272,8 @@ it('loads one earlier page at the top and restores the old leading row, not the 
   const pane = old.closest<HTMLElement>('.chat-messages-pane')!;
   Object.defineProperties(pane, { scrollHeight: { value: 3200 }, clientHeight: { value: 500 } });
   vi.spyOn(anchor, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, ui.queryByText('row-0') ? 900 : 0, 100, 50));
+  pane.scrollTop = 2700;
+  fireEvent.wheel(pane, { deltaY: -2700 });
   pane.scrollTop = 0;
   fireEvent.scroll(pane);
   await waitFor(() => expect(finish).toBeTypeOf('function'));

@@ -193,6 +193,90 @@ describe('roz UI', () => {
     assert.equal(result.current.context, null);
   });
 
+  it('publishes a slow context before one trailing refresh and aborts only on navigation or unmount', async () => {
+    const requests: { resolve: (value: Response) => void; signal: AbortSignal }[] = [];
+    rozApi.taskSession.mockImplementation((_id, { signal }) => new Promise<Response>(resolve => requests.push({ signal, resolve })));
+    const view = renderHook((id: string) => useTaskSession(id), { initialProps: 'first' });
+    try {
+      for (let i = 0; i < 10; i++) void view.result.current.refresh();
+      expect(requests).toHaveLength(1);
+      expect(requests[0].signal.aborted).toBe(false);
+      await act(async () => requests[0].resolve(Response.json({ taskId: 'first' })));
+      expect(view.result.current.context?.taskId).toBe('first');
+      expect(requests).toHaveLength(2);
+      void view.result.current.refresh();
+      view.rerender('second');
+      expect(requests[1].signal.aborted).toBe(true);
+      await act(async () => requests[1].resolve(Response.json({ taskId: 'stale' })));
+      expect(requests).toHaveLength(3);
+      expect(view.result.current.context).toBeUndefined();
+      view.unmount();
+      expect(requests[2].signal.aborted).toBe(true);
+    } finally {
+      view.unmount();
+      rozApi.taskSession.mockReset();
+    }
+  });
+
+  it('follows live task roles and native replacements unless the inspector pins a session', async () => {
+    const wide = vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+    const task = { id: 'one', title: 'Build', status: 'running', provider: 'pi', latestSessionId: 'exec',
+      latestReviewSessionId: '', activeSessionRole: 'reviewer' };
+    rozApi.tasks.mockImplementation(async () => Response.json([task]));
+    rozApi.taskSession.mockImplementation(async (id: string) => Response.json({
+      taskId: 'one', role: id.startsWith('review') ? 'reviewer' : 'executor',
+      provider: 'pi', model: 'test', displayStatus: 'running', runNumber: 1,
+    }));
+    const event = { id: 42, task: 'one', title: 'Report', kind: 'progress', body: 'Update', sessionId: 'retired', artifacts: [], run: 'run', time: 1 } satisfies RozTaskEvent;
+    const mount = () => render(<MemoryRouter initialEntries={['/roz']}><RozPage>
+      <RozTaskEventCard event={event} onReply={vi.fn()} />
+    </RozPage></MemoryRouter>);
+    const update = async (changes: Partial<typeof task>) => {
+      Object.assign(task, changes);
+      await act(async () => {
+        for (const listener of [...wsListeners]) listener({ kind: 'roz_task_event' });
+      });
+    };
+    try {
+      const view = mount();
+      fireEvent.click(await view.findByRole('button', { name: /Build/ }));
+      await view.findByText('observing:exec');
+      await update({ latestReviewSessionId: 'review' });
+      await view.findByText('observing:review');
+      await update({ latestReviewSessionId: 'review2' });
+      await view.findByText('observing:review2');
+      fireEvent.change(view.getByRole('combobox'), { target: { value: 'exec' } });
+      await view.findByText('observing:exec');
+      await update({ latestSessionId: 'exec2', latestReviewSessionId: 'review3' });
+      expect(view.getByText('observing:exec')).toBeTruthy();
+      view.unmount();
+      const restored = mount();
+      await restored.findByText('observing:exec');
+      fireEvent.change(restored.getByRole('combobox'), { target: { value: 'review3' } });
+      await restored.findByText('observing:review3');
+      await update({ activeSessionRole: 'executor' });
+      await restored.findByText('observing:exec2');
+      fireEvent.change(restored.getByRole('combobox'), { target: { value: 'review3' } });
+      await restored.findByText('observing:review3');
+      fireEvent.click(restored.getByRole('button', { name: 'roz:observe' }));
+      await restored.findByText('observing:exec2');
+      await update({ latestSessionId: 'exec3' });
+      await restored.findByText('observing:exec3');
+      restored.unmount();
+      task.activeSessionRole = 'reviewer';
+      const follow = mount();
+      await follow.findByText('observing:review3');
+      expect(rozApi.taskSession.mock.calls.map(([id]) => id)).not.toContain('retired');
+      follow.unmount();
+    } finally {
+      wide.mockRestore();
+      workspacePanels.delete('roz:');
+      rozApi.taskSession.mockReset();
+    }
+  });
+
   it('restores the chosen task role across routes, prioritizes a new pick and forgets a closed inspector', async () => {
     const wide = vi.spyOn(window, 'matchMedia').mockReturnValue({
       matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -214,7 +298,7 @@ describe('roz UI', () => {
       fireEvent.change(first.getByRole('combobox'), { target: { value: 'review' } });
       await first.findByText('observing:review');
       first.unmount();
-      expect(workspacePanels.get('roz:')).toEqual({ kind: 'task', taskId: 'one', role: 'reviewer' });
+      expect(workspacePanels.get('roz:')).toEqual({ kind: 'task', taskId: 'one', role: 'reviewer', pinnedSessionId: 'review' });
       const restored = mount();
       await restored.findByText('observing:review');
       fireEvent.click(restored.getByRole('button', { name: /Second/ }));
@@ -248,6 +332,30 @@ describe('roz UI', () => {
       </MemoryRouter>);
       await view.findByText('observing:picked');
       expect(workspacePanels.get('roz:')).toMatchObject({ taskId: 'chosen', role: 'reviewer' });
+    } finally {
+      wide.mockRestore();
+      workspacePanels.delete('roz:');
+      rozApi.taskSession.mockReset();
+    }
+  });
+
+  it('resolves a historical event beyond the first overview page without a lookup loop', async () => {
+    const wide = vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+    rozApi.tasks.mockImplementation(async (_, offset) => Response.json(offset
+      ? [{ id: 'older', latestSessionId: 'exec', latestReviewSessionId: 'review', activeSessionRole: 'reviewer' }]
+      : Array.from({ length: 200 }, (_, i) => ({ id: String(i), status: 'completed' }))));
+    rozApi.taskSession.mockImplementation(async (id: string) => Response.json({
+      taskId: 'older', role: id === 'review' ? 'reviewer' : 'executor', provider: 'pi', displayStatus: 'completed',
+    }));
+    try {
+      const view = render(<MemoryRouter initialEntries={[{ pathname: '/roz', state: { rozObserveSessionId: 'old' } }]}>
+        <RozPage>chat</RozPage>
+      </MemoryRouter>);
+      await view.findByText('observing:review');
+      expect(rozApi.tasks.mock.calls.filter(([, offset]) => offset === 200)).toHaveLength(1);
+      view.unmount();
     } finally {
       wide.mockRestore();
       workspacePanels.delete('roz:');

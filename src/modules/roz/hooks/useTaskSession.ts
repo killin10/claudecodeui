@@ -13,11 +13,10 @@ export function useTaskSession(sessionId?: string | null) {
   const refresh = useCallback(() => refreshCurrent.current(), []);
   useEffect(() => {
     if (!sessionId) return;
-    let request: AbortController | undefined;
+    const controller = new AbortController();
+    let inFlight: Promise<void> | undefined;
+    let trailing = false;
     async function load(id: string) {
-      request?.abort();
-      const controller = new AbortController();
-      request = controller;
       try {
         const response = await api.roz.taskSession(id, { signal: controller.signal });
         const context = response.status === 404 ? null : await readApiJson<RozTaskSessionContext | null>(response);
@@ -26,10 +25,24 @@ export function useTaskSession(sessionId?: string | null) {
         if (!controller.signal.aborted) setResult({ id, error: (cause as Error).message });
       }
     }
-    refreshCurrent.current = () => load(sessionId);
-    void load(sessionId);
+    // Publish each response even under constant traffic, then cover the entire burst once.
+    refreshCurrent.current = () => {
+      if (inFlight) {
+        trailing = true;
+        return inFlight;
+      }
+      inFlight = (async () => {
+        do {
+          trailing = false;
+          await load(sessionId);
+        } while (trailing && !controller.signal.aborted);
+        inFlight = undefined;
+      })();
+      return inFlight;
+    };
+    void refreshCurrent.current();
     return () => {
-      request?.abort();
+      controller.abort();
       refreshCurrent.current = async () => {};
     };
   }, [sessionId]);

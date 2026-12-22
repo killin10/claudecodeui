@@ -6,6 +6,7 @@ import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspa
 import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessionContext';
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
+import { ScrollToBottomButton } from '@/modules/chat/transcript/ScrollToBottomButton';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import { useObservedSubscription } from '@/modules/chat/hooks/useObservedSubscription';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
@@ -49,6 +50,11 @@ function Transcript({ sessionId, provider, title, expectLive, openFile }: Transc
         onLoadFullTranscript={loadFullTranscript} onFileOpen={onToolFileOpen}
         showThinking={showThinking} showRawParameters={showRawParameters}
       />
+      {history.isUserScrolledUp && chatMessages.length > 0 && (
+        <div className="relative shrink-0">
+          <ScrollToBottomButton onClick={history.scrollToBottomAndReset} />
+        </div>
+      )}
     </MarkdownWorkspaceContext.Provider>
   </TranscriptSessionContext.Provider>;
 }

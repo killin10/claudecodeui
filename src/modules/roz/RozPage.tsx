@@ -8,7 +8,8 @@ import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
 import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
-import { applyRozReplyPrefix, isCliDefaultSentinel, workspacePanels } from '@/shared/utils';
+import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
+import { activeRozSessionId, applyRozReplyPrefix, isCliDefaultSentinel, workspacePanels } from '@/shared/utils';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
@@ -245,8 +246,10 @@ export function RozPage({
   const connection = useOptionalWebSocket()?.connectionStatus;
   // WorkspaceMain portals its existing tabs into the sole Roz header.
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
-  // Never navigate or replace the main project's selected session to inspect another run.
-  const [selection, setSelection] = useState<string | null>(null);
+  // Keep a native fallback for historical links and tasks outside the overview's first page.
+  const [selection, setSelection] = useState<{ id: string; taskId?: string; pinned: boolean } | null>(null);
+  const activeSessions = useMemo(() => new Map(overview.sessionTasks.map(task => [task.id, activeRozSessionId(task)])),
+    [overview.sessionTasks]);
   // Hand off a one-shot draft edit to the existing left composer without touching the URL.
   const [quote, setQuote] = useState<ChatHostExtension['pendingComposerTransform']>(null);
   const clearQuote = useCallback(() => setQuote(null), []);
@@ -256,48 +259,79 @@ export function RozPage({
   const requestedSession = typeof location.state?.rozObserveSessionId === 'string' ? location.state.rozObserveSessionId : '';
   const enabled = main && ready && wide && !isMobile;
   const visible = enabled && activeTab === 'chat';
-  const selected = visible ? selection : null;
+  const followedTask = !selection?.pinned ? selection?.taskId : undefined;
+  const liveId = followedTask && activeSessions.get(followedTask);
+  const selected = visible ? liveId || selection?.id || null : null;
   const close = useCallback(() => {
     if (workspacePanels.get(panelKey)?.kind === 'task') workspacePanels.delete(panelKey);
     setSelection(null);
   }, [panelKey]);
-  const observe = useCallback((id: string) => {
+  const observe = useCallback((id: string, pinned = false) => {
     onSelectChat?.();
     const task = overview.sessionTasks.find(item => item.latestSessionId === id || item.latestReviewSessionId === id);
     if (task) {
-      workspacePanels.set(panelKey, { kind: 'task', taskId: task.id, role: task.latestReviewSessionId === id ? 'reviewer' : 'executor' });
+      workspacePanels.set(panelKey, {
+        kind: 'task', taskId: task.id, role: task.latestReviewSessionId === id ? 'reviewer' : 'executor',
+        pinnedSessionId: pinned ? id : undefined,
+      });
     } else {
       // Historical event links may precede the overview. Resolve their role from the session.
       workspacePanels.delete(panelKey);
     }
-    setSelection(id);
+    setSelection({ id, taskId: task?.id, pinned });
   }, [onSelectChat, overview.sessionTasks, panelKey]);
   const resolved = useCallback((task: RozTaskSessionContext | null) => {
     if (!task) return close();
+    // A context refresh must never overwrite a manual lock or a newer editor selection.
+    if (selection?.taskId) return;
     workspacePanels.set(panelKey, { kind: 'task', taskId: task.taskId, role: task.role ?? 'executor' });
-  }, [close, panelKey]);
+    setSelection(current => current && { ...current, taskId: task.taskId });
+  }, [close, panelKey, selection?.taskId]);
 
   if (selection && !visible) setSelection(null);
   const { findInspectorTask } = overview;
+  // Resolve a historical link once when its task is outside the live page. Depend on the
+  // missing id, not the overview snapshot: findInspectorTask itself publishes a snapshot.
+  const missingTask = followedTask && !activeSessions.has(followedTask) ? followedTask : null;
+  useEffect(() => {
+    if (!missingTask) return;
+    const request = new AbortController();
+    void findInspectorTask(missingTask, request.signal).then(task => {
+      if (request.signal.aborted || !task) return;
+      const id = activeRozSessionId(task);
+      if (id) setSelection(current => current?.taskId === missingTask && !current.pinned && current.id !== id
+        ? { ...current, id } : current);
+    }).catch(() => { /* Keep the historical session available offline. */ });
+    return () => request.abort();
+  }, [findInspectorTask, missingTask]);
+
+  // A missed status frame can also mean a new native session, not just missing tail rows.
+  useRealtimePolling({
+    enabled: visible && Boolean(followedTask),
+    onRefresh: overview.refresh,
+    connectedPollMs: 30_000,
+    disconnectedPollMs: 5_000,
+  });
   useEffect(() => {
     if (!visible || outputPath || requestedSession || selection) return;
     const saved = workspacePanels.get(panelKey);
     if (saved?.kind !== 'task') return;
-    // Resolve the role against live sessions, not a possibly retired native id.
+    // Legacy records have no pin. Prefer today's live role, with the saved role as a fallback.
     const request = new AbortController();
     void findInspectorTask(saved.taskId, request.signal).then(task => {
       if (request.signal.aborted || task === undefined || workspacePanels.get(panelKey) !== saved) return;
-      const id = saved.role === 'reviewer' ? task?.latestReviewSessionId : task?.latestSessionId;
-      if (id) setSelection(id);
+      const id = task && (saved.pinnedSessionId || activeRozSessionId(task)
+        || (saved.role === 'reviewer' ? task.latestReviewSessionId : task.latestSessionId));
+      if (id) setSelection({ id, taskId: saved.taskId, pinned: Boolean(saved.pinnedSessionId) });
       else workspacePanels.delete(panelKey);
     }).catch(() => { /* Keep the selection for another visit when offline. */ });
     return () => request.abort();
   }, [visible, outputPath, requestedSession, selection, findInspectorTask, panelKey]);
 
   const host = useMemo(() => ({
-    toolbar, unread: overview.unread, selected, observe: enabled ? observe : undefined,
+    toolbar, unread: overview.unread, selected, activeSessions, observe: enabled ? observe : undefined,
     close, panelKey, explicitOpen: Boolean(outputPath || (enabled && requestedSession)),
-  }), [toolbar, overview.unread, selected, enabled, observe, close, panelKey, outputPath, requestedSession]);
+  }), [toolbar, overview.unread, selected, activeSessions, enabled, observe, close, panelKey, outputPath, requestedSession]);
   function quoteTask(task: RozTaskSessionContext) {
     const event = task.questionEvent ?? task.conversationEvent;
     setQuote({ id: 'inspector:' + task.taskId, apply: value => replaceRozTaskReplyPrefix(value, event ?? task.taskId, task.taskTitle) });

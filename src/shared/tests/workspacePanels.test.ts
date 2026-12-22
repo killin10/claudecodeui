@@ -30,6 +30,17 @@ it('retains only metadata in recency order across reloads and removes closed pan
   expect((await open()).get('0')).toBeUndefined();
 });
 
+it('preserves an explicit native pin on reload without converting automatic role records', async () => {
+  const cache = await open();
+  const panel = { kind: 'task', taskId: 'one', role: 'executor' } as const;
+  cache.set('roz:1', { ...panel, pinnedSessionId: 'historic' });
+  cache.set('roz:2', { ...panel, pinnedSessionId: '' });
+  vi.resetModules();
+  const restored = await open();
+  expect(restored.get('roz:1')).toEqual({ ...panel, pinnedSessionId: 'historic' });
+  expect(restored.get('roz:2')).toEqual(panel);
+});
+
 it.each(['disabled', 'quota', 'bad json', 'bad entry'])('keeps the memory cache usable: %s', async failure => {
   if (failure === 'disabled') vi.stubGlobal('sessionStorage', undefined);
   if (failure === 'quota') vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error(); });

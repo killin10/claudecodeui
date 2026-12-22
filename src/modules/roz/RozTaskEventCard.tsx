@@ -221,7 +221,9 @@ export function RozTaskEventCard({
   const { t } = useTranslation('chat');
   const location = useLocation();
   const inspector = useRozWorkspace();
-  const observed = Boolean(event.sessionId && inspector?.selected === event.sessionId);
+  // A notification keeps its original full-page link, but inspection follows the task.
+  const target = inspector?.activeSessions?.get(event.task) || event.sessionId;
+  const observed = Boolean(target && inspector?.selected === target);
   const cardRef = useRef<HTMLDivElement>(null);
   const anchorHash = rozEventHash(event.id);
   const style = event.kind === 'system' ? EVENT_STYLES.progress : EVENT_STYLES[event.kind];
@@ -317,9 +319,9 @@ export function RozTaskEventCard({
           >
             {t('roz:reply')}
           </button>
-          {event.sessionId && inspector?.observe && <button type="button" aria-pressed={observed}
+          {target && inspector?.observe && <button type="button" aria-pressed={observed}
             className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent"
-            onClick={() => inspector.observe?.(event.sessionId!)}>{t(observed ? 'roz:observing' : 'roz:observe')}</button>}
+            onClick={() => inspector.observe?.(target)}>{t(observed ? 'roz:observing' : 'roz:observe')}</button>}
           {event.sessionId && <Link className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-accent" to={rozSessionLink(event.sessionId)}>
             {t(inspector?.observe ? 'roz:fullPage' : 'roz:openSession')}
           </Link>}

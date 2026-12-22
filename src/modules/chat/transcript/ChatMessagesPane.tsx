@@ -247,6 +247,7 @@ function ChatMessagesPane({
   return (
     <div
       ref={scrollContainerRef}
+      tabIndex={readOnly ? 0 : undefined}
       onWheel={onWheel}
       onTouchMove={onTouchMove}
       className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
