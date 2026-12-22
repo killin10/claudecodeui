@@ -965,10 +965,11 @@ export function useChatComposerState({
         return;
       }
       if (askSideQuestion(sessionId, text, { model: currentProviderModel }, isConnected)) {
+        setIsUserScrolledUp(false);
         clearComposerAfterSideQuestion(text, scope);
       }
     },
-    [addMessage, askSideQuestion, clearComposerAfterSideQuestion, currentProviderModel, isConnected, refuseUnresolvedRouteSession, supportsSideQuestions, t],
+    [addMessage, askSideQuestion, clearComposerAfterSideQuestion, currentProviderModel, isConnected, refuseUnresolvedRouteSession, setIsUserScrolledUp, supportsSideQuestions, t],
   );
 
   // Persist a message to send "when this finishes" and show it as the queued
@@ -1082,6 +1083,7 @@ export function useChatComposerState({
       // the session-switch return below — the queued text must be
       // recallable even when it dispatches without this composer.
       recordSentMessage(durableDraft.content, queuedSessionKey);
+      setIsUserScrolledUp(false);
 
       // The server owns dispatch after persistence. If the user changed
       // sessions meanwhile, the durable record is already enough; do not
@@ -1101,7 +1103,7 @@ export function useChatComposerState({
           : queuedCard.attachments,
       }));
     },
-    [addMessage, readInputRevision, recordSentMessage, resetCommandMenuState, setInput, t],
+    [addMessage, readInputRevision, recordSentMessage, resetCommandMenuState, setInput, setIsUserScrolledUp, t],
   );
 
   // Every change to the pending steers goes through here so the ref the
@@ -1146,6 +1148,7 @@ export function useChatComposerState({
         options: { attachments: message.uploadedAttachments },
       });
       recordSentMessage(message.content, steerSessionKey);
+      setIsUserScrolledUp(false);
       // Attachments are not kept per chat: the steered ones leave even when another chat is open now.
       setAttachedFiles((files) => files.filter((file) => !message.attachments.includes(file)));
 
@@ -1167,7 +1170,7 @@ export function useChatComposerState({
         writeDraftText(submittedScope, '');
       }
     },
-    [addMessage, readInputRevision, recordSentMessage, resetCommandMenuState, sendMessage, setInput, t, updatePendingSteers],
+    [addMessage, readInputRevision, recordSentMessage, resetCommandMenuState, sendMessage, setInput, setIsUserScrolledUp, t, updatePendingSteers],
   );
 
   /**

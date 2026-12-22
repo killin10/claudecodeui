@@ -460,6 +460,19 @@ export type SubagentInfo = {
   activityCount?: number;
 };
 
+//----------------- TRANSCRIPT READING POSITION ------------
+
+/** Top visible transcript row and its viewport offset, retained only within the current tab. */
+export type TranscriptReadingPosition = {
+  anchor: string;
+  timestamp: string;
+  anchorOffset: number;
+  visibleMessageCount: number;
+  scrollTop: number;
+};
+
+// ---------------------------
+
 /** Synthetic timeline entry injected by an embedding host (such as Roz) without coupling Chat to feature domain types. */
 type ChatHostTimelineEvent = {
   id: string;
@@ -495,6 +508,8 @@ export type ChatHostExtension = {
   assistantAuthorLabel?: string;
   /** Optional host-owned pagination/retry control for read-only transcript rows. */
   historyControl?: ReactNode;
+  /** Logical transcript identity and archive readiness independent of the current native session. */
+  readingHistory?: { key: string; loading: boolean; loadOlder?: () => void };
   timelineEvents?: ChatMessage[];
   /** Optional anchor id from the host route (e.g. `roz-event-42`) that requires loading older history if currently clipped. */
   activeTimelineAnchorId?: string | null;

@@ -58,6 +58,20 @@ it('one request for earlier history gets past pages already shown by the running
   expect(ids()).toEqual(rows.slice(Number(ids()[0]) - 1).map((message) => message.id));
 });
 
+it('limits automatic restoration to one HTTP page even when replay already supplied the rows', async () => {
+  const rows = Array.from({ length: 100 }, (_, index) => row(index + 1));
+  const requests = serveHistory(rows);
+  const { result } = renderHook(useSessionStore);
+  await act(async () => { await result.current.fetchFromServer(sessionId, { limit: 20 }); });
+  act(() => {
+    for (const message of rows.slice(30)) result.current.appendRealtime(sessionId, message);
+  });
+  requests.mockClear();
+  await act(async () => { await result.current.fetchMore(sessionId, { singlePage: true }); });
+  expect(requests).toHaveBeenCalledTimes(1);
+  expect(result.current.getSessionSlot(sessionId)?.offset).toBe(40);
+});
+
 it('can page backwards while every older-page request races a new persisted row', async () => {
   const rows = Array.from({ length: 100 }, (_, index) => row(index + 1));
   let grow = true;

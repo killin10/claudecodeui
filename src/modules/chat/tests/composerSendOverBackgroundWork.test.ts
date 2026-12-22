@@ -54,6 +54,7 @@ const uploads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).
 
 const render = (processingSessions: SessionActivityMap, preservesBackgroundWorkOnNewTurn?: boolean) => {
   const sent: Array<{ type: string }> = [];
+  const setIsUserScrolledUp = vi.fn();
   const view = renderHook(() =>
     useChatComposerState({
       selectedProject: PROJECT,
@@ -73,12 +74,12 @@ const render = (processingSessions: SessionActivityMap, preservesBackgroundWorkO
       sendMessage: (message) => { sent.push(message as { type: string }); },
       scrollToBottom: () => undefined,
       addMessage: () => undefined,
-      setIsUserScrolledUp: () => undefined,
+      setIsUserScrolledUp,
       setPendingPermissionRequests: () => undefined,
     }),
   );
   const sends = () => sent.filter((message) => message.type === 'chat.send');
-  return { view, sends };
+  return { view, sends, setIsUserScrolledUp };
 };
 
 type View = ReturnType<typeof render>['view'];
@@ -129,11 +130,12 @@ afterEach(() => {
 });
 
 test('a preserving runtime sends immediately without asking or queueing', async () => {
-  const { view, sends } = render(backgroundOnly, true);
+  const { view, sends, setIsUserScrolledUp } = render(backgroundOnly, true);
   await act(async () => { view.result.current.setInput('continue'); });
   const pending = startSubmit(view);
   await waitFor(() => assert.equal(sends().length, 1));
   await pending;
+  assert.deepEqual(setIsUserScrolledUp.mock.calls, [[false]]);
   assert.equal(view.result.current.backgroundSendPrompt, null);
   assert.equal(appendQueuedMessage.mock.calls.length, 0);
 });
@@ -157,10 +159,11 @@ test('sending on a session with background work asks first, naming the session\'
 });
 
 test('cancel (the default answer to Enter, Esc or a click outside) sends nothing and keeps the draft', async () => {
-  const { view, sends } = render(backgroundOnly);
+  const { view, sends, setIsUserScrolledUp } = render(backgroundOnly);
   await act(async () => { view.result.current.setInput('hello'); });
 
   await submitAndAnswer(view, 'cancel');
+  assert.equal(setIsUserScrolledUp.mock.calls.length, 0);
 
   assert.equal(sends().length, 0, 'declined: nothing is sent');
   assert.equal(appendQueuedMessage.mock.calls.length, 0, 'and nothing is queued');

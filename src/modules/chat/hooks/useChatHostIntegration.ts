@@ -68,8 +68,11 @@ export function useChatHostIntegration({
     hostRenderTimelineEvent ? hostRenderTimelineEvent(message, { onFileOpen, quoteIntoComposer }) : null
   ), [hostRenderTimelineEvent, onFileOpen, quoteIntoComposer]);
 
-  const hostTimelineEvents = hostExtension?.timelineEvents;
   const activeTimelineAnchorId = hostExtension?.activeTimelineAnchorId ?? null;
+  // A deep-linked card centers itself on mount. If the event feed wins the
+  // race, inserting the native history above it would invalidate that scroll.
+  const hostTimelineEvents = activeTimelineAnchorId && isLoadingSessionMessages
+    ? undefined : hostExtension?.timelineEvents;
   const hasHiddenEarlierMessages = Boolean(hasMoreMessages && !allMessagesLoaded)
     || (chatMessages?.length ?? 0) > (visibleMessages?.length ?? 0);
 

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
 
-import type { NormalizedMessage, Project, ProjectSession } from '@/shared/types';
+import type { ChatHostExtension, NormalizedMessage, Project, ProjectSession } from '@/shared/types';
 
 /**
  * The transcript's scroll position is written from five places coordinated by
@@ -125,6 +126,7 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', () => 0);
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -412,5 +414,343 @@ describe('older-history restore', () => {
       'the row on screen when the page arrived must stay where it was, not jump back to where it was at the request',
     );
     pane.remove();
+  });
+});
+
+describe('per-transcript reading position', () => {
+  async function openReader(host?: ChatHostExtension, sessionId = SESSION_A) {
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(callback, 16));
+    vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+    const { ChatHostExtensionContext } = await import('@/modules/chat/context/ChatHostExtensionContext');
+    const { useChatSessionState } = await import('@/modules/chat/hooks/useChatSessionState');
+    const rows = [buildMessage(1, '2026-01-01T00:00:01Z')];
+    const messages = new Map([[SESSION_A, rows], [SESSION_B, rows]]);
+    const store = createStore(messages);
+    const { element, writes } = createContainer(5000, 500);
+    const row = document.createElement(host ? 'section' : 'div');
+    if (host) {
+      row.id = 'roz-event-7';
+      row.dataset.quoteHost = '';
+    } else {
+      row.dataset.messageKey = 'assistant:m-1';
+    }
+    let contentTop = 500;
+    row.getBoundingClientRect = () => {
+      const top = contentTop - element.scrollTop;
+      return { top, bottom: top + 200, height: 200 } as DOMRect;
+    };
+    element.append(row);
+    const { result, rerender, unmount } = renderHook(({ session }: { session: ProjectSession }) => {
+      const state = useChatSessionState({
+        isActive: true, selectedProject: project, selectedSession: session, ws: null,
+        sendMessage: vi.fn(), resetStreamingState: vi.fn(), statusCheckSentAtRef: { current: new Map() },
+        lastSeqRef: { current: new Map() }, sessionStore: store as never,
+      });
+      (state.scrollContainerRef as { current: HTMLDivElement }).current = element;
+      return state;
+    }, {
+      initialProps: { session: { id: sessionId } as ProjectSession },
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <ChatHostExtensionContext.Provider value={host}>{children}</ChatHostExtensionContext.Provider>
+      ),
+    });
+    const settle = async () => {
+      await act(async () => { await Promise.resolve(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+    };
+    const select = async (id: string, search = '') => {
+      writes.length = 0;
+      await act(async () => { rerender({ session: { id, __searchTargetSnippet: search, __searchTargetTimestamp: '2026-01-01T00:00:01Z' } as ProjectSession }); });
+    };
+    const read = (top = 535) => act(() => {
+      element.dispatchEvent(new WheelEvent('wheel', { deltaY: top - element.scrollTop }));
+      element.scrollTop = top;
+      element.dispatchEvent(new Event('scroll'));
+    });
+    return { result, element, row, writes, read, settle, select, store, messages, unmount,
+      move: (top: number) => { contentTop = top; } };
+  }
+
+  it('restores the visible row after A → B → A, lazy reflow and additional replies', async () => {
+    const a = await openReader();
+    await a.settle();
+    a.read();
+    await a.select(SESSION_B);
+    await a.settle();
+    expect(a.result.current.isUserScrolledUp).toBe(false);
+    a.read(580);
+    a.messages.set(SESSION_A, [...a.messages.get(SESSION_A)!, buildMessage(2, '2026-01-01T00:00:02Z')]);
+    a.move(800);
+    a.row.dataset.placeholder = 'true';
+    await a.select(SESSION_A);
+    act(() => vi.advanceTimersByTime(32));
+    delete a.row.dataset.placeholder;
+    a.move(900);
+    await a.settle();
+    expect(a.element.scrollTop).toBe(935);
+    expect(a.writes).not.toContain(5000);
+    expect(a.result.current.isUserScrolledUp).toBe(true);
+    a.messages.set(SESSION_A, [...a.messages.get(SESSION_A)!, buildMessage(3, '2026-01-01T00:00:03Z')]);
+    await a.select(SESSION_A);
+    await a.settle();
+    expect(a.element.scrollTop).toBe(935);
+    await a.select(SESSION_B);
+    await a.settle();
+    expect(a.element.scrollTop).toBe(980);
+  });
+
+  it.each(['button', 'send', 'scroll'])('clears the anchor on %s', async (action) => {
+    const a = await openReader();
+    await a.settle();
+    a.read();
+    expect(a.result.current.isUserScrolledUp).toBe(true);
+    if (action === 'scroll') a.read(4490);
+    else act(() => action === 'send' ? a.result.current.setIsUserScrolledUp(false) : a.result.current.scrollToBottomAndReset());
+    expect(a.result.current.isUserScrolledUp).toBe(false);
+    await a.select(SESSION_B);
+    await a.select(SESSION_A);
+    await a.settle();
+    expect(a.element.scrollTop).toBe(5000);
+  });
+
+  const host = { readingHistory: { key: 'roz:1', loading: false },
+    timelineEvents: [{ type: 'assistant', timestamp: 1, hostEvent: { id: '7', anchorId: 'roz-event-7', data: null } }] };
+
+  it('restores Roz across remount and native rotation, independently of the native chat; a deep link wins', async () => {
+    const first = await openReader(host);
+    await first.settle();
+    first.read();
+    first.unmount();
+    vi.resetModules();
+    const normal = await openReader();
+    await normal.settle();
+    expect(normal.element.scrollTop).toBe(5000);
+    normal.unmount();
+    const rotated = await openReader(host, SESSION_B);
+    rotated.move(700);
+    await rotated.settle();
+    expect(rotated.element.scrollTop).toBe(735);
+    rotated.unmount();
+    const link = await openReader({ ...host, activeTimelineAnchorId: 'roz-event-10' });
+    link.element.scrollTop = 777;
+    await link.settle();
+    expect(link.element.scrollTop).toBe(777);
+  });
+
+  it.each([2, 7])('on refresh pages only until a match or the safety cap (target page %i)', async (page) => {
+    const a = await openReader();
+    await a.settle();
+    a.read();
+    a.unmount();
+    vi.resetModules();
+    const b = await openReader(undefined, SESSION_B);
+    await b.settle();
+    b.row.remove();
+    b.move(900);
+    b.messages.set(SESSION_A, [buildMessage(9, '2026-01-01T00:00:09Z')]);
+    const slot = { fetchedAt: 1, status: 'idle' as const, total: 200, hasMore: true, offset: 20 };
+    b.store.getSessionSlot.mockReturnValue(undefined as never);
+    b.store.fetchFromServer.mockResolvedValue(slot);
+    b.store.fetchMore.mockImplementation(async () => {
+      if (b.store.fetchMore.mock.calls.length === page) {
+        b.element.append(b.row);
+        b.messages.set(SESSION_A, a.messages.get(SESSION_A)!);
+      }
+      return { slot, prependedCount: 20 };
+    });
+    await b.select(SESSION_A);
+    await b.settle();
+    expect(b.store.fetchMore).toHaveBeenCalledTimes(Math.min(page, 5));
+    expect(b.element.scrollTop).toBe(page <= 5 ? 935 : 535);
+  });
+
+  it.each([20, 61])('falls back without shrinking or retrying when thinking row %i is hidden inside the window', async (index) => {
+    const a = await openReader();
+    await a.settle();
+    const rows = Array.from({ length: 120 }, (_, i) => buildMessage(i, new Date(i * 1000).toISOString()));
+    rows[index] = { ...rows[index], kind: 'thinking', role: 'assistant' } as NormalizedMessage;
+    a.messages.set(SESSION_A, rows);
+    a.row.dataset.messageKey = `thinking:m-${index}`;
+    await a.select(SESSION_A);
+    a.read();
+    await a.select(SESSION_B);
+    await a.settle();
+
+    // showThinking was turned off: the message still exists, its wrapper does not.
+    a.row.remove();
+    a.store.getSessionSlot.mockReturnValue(undefined as never);
+    a.store.fetchFromServer.mockResolvedValueOnce({
+      fetchedAt: 1, status: 'idle', total: 200, hasMore: true, offset: rows.length,
+    });
+    let renders = 0;
+    a.store.getMessages.mockImplementation(() => {
+      if (++renders > 20) throw new Error('Reading window oscillated');
+      return rows;
+    });
+    await a.select(SESSION_A);
+    await a.settle();
+    expect(a.result.current.visibleMessages.some(message => message.isThinking)).toBe(true);
+    expect(a.result.current.visibleMessageCount).toBe(100);
+    expect(a.element.scrollTop).toBe(535);
+    expect(a.store.fetchMore).not.toHaveBeenCalled();
+  });
+
+  it.each([20, 25])('rechecks the restored row after %i live messages arrive during pagination', async (appended) => {
+    const a = await openReader();
+    await a.settle();
+    a.read();
+    await a.select(SESSION_B);
+    await a.settle();
+    a.row.remove();
+    const latest = buildMessage(21, new Date(21000).toISOString());
+    a.messages.set(SESSION_A, [latest]);
+    const slot = { fetchedAt: 1, status: 'idle' as const, total: 200, hasMore: true, offset: 20 };
+    a.store.getSessionSlot.mockReturnValue(undefined as never);
+    a.store.fetchFromServer.mockResolvedValueOnce(slot);
+    let finish!: () => void;
+    a.store.fetchMore.mockImplementation(() => new Promise(done => {
+      finish = () => done({ slot, prependedCount: 20 });
+    }));
+    await a.select(SESSION_A);
+    expect(a.store.fetchMore).toHaveBeenCalledTimes(1);
+    const live = Array.from({ length: appended }, (_, i) => buildMessage(22 + i, new Date((22 + i) * 1000).toISOString()));
+    a.messages.set(SESSION_A, [latest, ...live]);
+    await a.select(SESSION_A);
+    expect(a.result.current.visibleMessageCount).toBe(100 + appended);
+
+    // The store can publish the page before the awaiting callback resumes.
+    a.element.append(a.row);
+    a.move(900);
+    const earlier = Array.from({ length: 20 }, (_, i) => buildMessage(i + 1, new Date((i + 1) * 1000).toISOString()));
+    a.messages.set(SESSION_A, [...earlier, latest, ...live]);
+    await a.select(SESSION_A);
+    await act(async () => finish());
+    await a.settle();
+    expect(a.element.scrollTop).toBe(935);
+    expect(a.result.current.visibleMessageCount).toBe(120 + appended);
+    expect(a.store.fetchMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores the expanded tail window and yields immediately to input during lazy alignment', async () => {
+    const a = await openReader();
+    await a.settle();
+    a.messages.set(SESSION_A, Array.from({ length: 180 }, (_, index) => buildMessage(index, new Date(index * 1000).toISOString())));
+    await a.select(SESSION_A);
+    act(() => a.result.current.loadEarlierMessages());
+    expect(a.result.current.visibleMessageCount).toBe(120);
+    a.read();
+    await a.select(SESSION_B);
+    a.row.dataset.placeholder = 'true';
+    await a.select(SESSION_A);
+    expect(a.result.current.visibleMessageCount).toBe(120);
+    a.read(610);
+    delete a.row.dataset.placeholder;
+    a.move(800);
+    await a.settle();
+    expect(a.element.scrollTop).toBe(610);
+  });
+
+  it('ignores input and a clamped scrollTop while the new session is still loading', async () => {
+    const a = await openReader();
+    await a.settle();
+    a.read(560);
+    const releaseA = a.result.current.setIsUserScrolledUp;
+    const slot = { fetchedAt: 1, status: 'idle' as const, total: 1, hasMore: false, offset: 1 };
+    let finish!: () => void;
+    a.store.fetchFromServer.mockImplementationOnce(() => new Promise(done => {
+      finish = () => done(slot);
+    }));
+    await a.select(SESSION_B);
+    a.move(0);
+    a.read(0);
+    await act(async () => finish());
+    await a.settle();
+    expect(a.result.current.isUserScrolledUp).toBe(false);
+    a.move(500);
+    a.read(585);
+    act(() => releaseA(false));
+    expect(a.result.current.isUserScrolledUp).toBe(true);
+    await a.select(SESSION_A);
+    await a.settle();
+    expect(a.element.scrollTop).toBe(5000);
+    await a.select(SESSION_B);
+    await a.settle();
+    expect(a.element.scrollTop).toBe(585);
+  });
+
+  it('waits for a host-only archive page and restores the durable event instead of the fallback', async () => {
+    const a = await openReader(host);
+    await a.settle();
+    a.read();
+    a.unmount();
+    const loadOlder = vi.fn();
+    const extension = { ...host, readingHistory: { ...host.readingHistory, loading: true, loadOlder } };
+    const b = await openReader(extension, SESSION_B);
+    b.row.remove();
+    b.messages.set(SESSION_B, []);
+    await b.settle();
+    expect(loadOlder).not.toHaveBeenCalled();
+    expect(b.writes).toEqual([]);
+    extension.readingHistory.loading = false;
+    await b.select(SESSION_B);
+    expect(loadOlder).toHaveBeenCalledTimes(1);
+    b.element.append(b.row);
+    b.move(1500);
+    await b.select(SESSION_B);
+    await b.settle();
+    expect(b.element.scrollTop).toBe(1535);
+  });
+
+  it('does not commit a late restoration page into another session', async () => {
+    const a = await openReader();
+    await a.settle();
+    a.read();
+    await a.select(SESSION_B);
+    const slot = { fetchedAt: 1, status: 'idle' as const, total: 200, hasMore: true, offset: 20 };
+    a.store.getSessionSlot.mockReturnValue(undefined as never);
+    a.store.fetchFromServer.mockResolvedValueOnce(slot);
+    let resolve!: () => void;
+    a.store.fetchMore.mockImplementation(() => new Promise(done => {
+      resolve = () => done({ slot, prependedCount: 20 });
+    }));
+    a.row.remove();
+    // The anchor is on the pending older page, not merely hidden in the DOM.
+    a.messages.set(SESSION_A, [buildMessage(21, new Date(21000).toISOString())]);
+    await a.select(SESSION_A);
+    expect(a.store.fetchMore).toHaveBeenCalledTimes(1);
+    await a.select(SESSION_B);
+    a.element.append(a.row);
+    await a.settle();
+    a.read(580);
+    await act(async () => resolve());
+    await a.settle();
+    expect(a.element.scrollTop).toBe(580);
+    expect(a.result.current.visibleMessageCount).toBe(100);
+    expect(a.result.current.hasMoreMessages).toBe(false);
+  });
+
+  it('ignores a transition scroll and yields to search and pending quote navigation', async () => {
+    const a = await openReader();
+    await a.settle();
+    a.read();
+    await a.select(SESSION_B);
+    a.element.scrollTop = 0;
+    a.element.dispatchEvent(new Event('scroll'));
+    await a.settle();
+    expect(a.result.current.isUserScrolledUp).toBe(false);
+    const scroll = vi.fn();
+    a.row.scrollIntoView = scroll;
+    await a.select(SESSION_A, 'message 1');
+    await a.settle();
+    expect(a.writes).not.toContain(535);
+    expect(scroll).toHaveBeenCalled();
+    a.read(560);
+    await a.select(SESSION_B);
+    const { setPendingQuoteJump } = await import('@/modules/chat/utils/quoteReply');
+    setPendingQuoteJump(SESSION_A, { quote: 'message 1', quotedAt: '2026-01-01T00:00:02Z' });
+    await a.select(SESSION_A);
+    await a.settle();
+    expect(a.writes).not.toContain(560);
+    expect(scroll).toHaveBeenCalledTimes(2);
   });
 });

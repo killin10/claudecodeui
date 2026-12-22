@@ -170,6 +170,7 @@ function ChatInterface({
     requestLatestMessages,
   } = useChatSessionState({
     isActive,
+    routeSessionId,
     selectedProject,
     selectedSession,
     ws,
@@ -722,7 +723,7 @@ function ChatInterface({
         </MarkdownWorkspaceContext.Provider>
 
         <div className="relative flex-shrink-0">
-          {isUserScrolledUp && chatMessages.length > 0 && (
+          {isUserScrolledUp && timeline.length > 0 && (
             <div className="pointer-events-none absolute -top-11 left-0 right-0 z-20 flex justify-center">
               <button
                 type="button"

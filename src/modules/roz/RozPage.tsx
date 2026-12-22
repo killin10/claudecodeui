@@ -23,6 +23,7 @@ import {
 import { RozTasksView } from '@/modules/roz/RozTasksView';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import { useArchivedMainTurns } from '@/modules/roz/hooks/useArchivedMainTurns';
+import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
 import { useTaskEvents } from '@/modules/roz/hooks/useTaskEvents';
 import {
   ROZ_CONVERSATION_PATH,
@@ -71,7 +72,8 @@ function RozChatHostBridge({
   const { hash: locationHash, state } = useLocation();
   const hash = normalizeRozEventHash(locationHash || window.location.hash);
   const navigate = useNavigate();
-  const events = useTaskEvents(Boolean(execution));
+  const { owner } = useMainPresence();
+  const { events, loaded } = useTaskEvents(Boolean(execution));
   const { archive, failed, loading, loadOlder } = useArchivedMainTurns(sessionId);
   // Use durable ids across the full feed, even when the archive hides some rows.
   const latestByTask = useMemo(() => {
@@ -170,6 +172,11 @@ function RozChatHostBridge({
   const extension = useMemo<ChatHostExtension>(
     () => ({
       execution: effectiveExecution,
+      readingHistory: {
+        key: `roz-main:${owner}`,
+        loading: loading || !loaded,
+        loadOlder: !failed && archive.before !== null ? loadOlder : undefined,
+      },
       assistantAuthorLabel: displayName,
       historyControl: (failed || archive.before !== null) && (
         <div className="py-2 text-center text-sm">
@@ -189,6 +196,8 @@ function RozChatHostBridge({
     [
       activeTimelineAnchorId,
       archive.before,
+      owner,
+      loaded,
       quote,
       clearQuote,
       failed,

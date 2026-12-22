@@ -65,7 +65,7 @@ function AccountPresence({ owner, chatOpen, bindingId, children }: PresenceProps
   });
 
   const mainSessionRunning = Boolean(sessionId && busy.has(sessionId) && !background.has(sessionId));
-  const value = useMemo(() => ({ mainSessionRunning, unread }), [mainSessionRunning, unread]);
+  const value = useMemo(() => ({ owner, mainSessionRunning, unread }), [owner, mainSessionRunning, unread]);
   return <Presence.Provider value={value}>{children}</Presence.Provider>;
 }
 

@@ -41,6 +41,22 @@ function renderWithExtension(
 }
 
 describe('useChatHostIntegration', () => {
+  it('mounts a deep-linked card only after the slower native page so its one-shot scroll uses final geometry', () => {
+    const event = makeHostEvent('roz-event-3', '2026-12-10T10:05:00Z');
+    const params = {
+      visibleMessages: [], chatMessages: [], hasMoreMessages: false, allMessagesLoaded: false,
+      isLoadingAllMessages: false, isLoadingSessionMessages: true, loadAllMessages: vi.fn(),
+      setInput: vi.fn(), textareaRef: { current: null },
+    };
+    const { result, rerender } = renderWithExtension(
+      { timelineEvents: [event], activeTimelineAnchorId: 'roz-event-3' }, params,
+    );
+    expect(result.current.timeline).toEqual([]);
+    const before = makeMessage('m1', '2026-12-10T10:00:00Z');
+    rerender({ ...params, visibleMessages: [before], chatMessages: [before], isLoadingSessionMessages: false });
+    expect(result.current.timeline).toEqual([before, event]);
+  });
+
   it('merges host timeline events and triggers loadAllMessages once per hidden anchor', async () => {
     const visibleMessages = [makeMessage('m2', '2026-12-10T10:10:00Z')];
     const chatMessages = [makeMessage('m1', '2026-12-10T10:00:00Z'), ...visibleMessages];

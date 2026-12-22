@@ -7,6 +7,7 @@ import { api } from '@/shared/api';
 import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
+import { useTranscriptReadingPosition } from '@/modules/chat/hooks/useTranscriptReadingPosition';
 import { useSessionHistoryPolling } from '@/modules/chat/hooks/useSessionHistoryPolling';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { createMessageHistoryRefreshCoordinator } from '@/modules/chat/utils/messageHistoryRefreshCoordinator';
@@ -53,6 +54,7 @@ export function visibleCountToReveal(total: number, index: number, current: numb
 }
 
 type WorkspaceSessionArgs = {
+  routeSessionId?: string | null;
   selectedProject: Project | null;
   ws: WebSocket | null;
   sendMessage: (message: unknown) => void;
@@ -177,6 +179,7 @@ function chatMessageToNormalized(
 
 export function useChatSessionState({
   observer,
+  routeSessionId,
   isActive,
   selectedProject,
   selectedSession,
@@ -196,13 +199,16 @@ export function useChatSessionState({
   const canViewHistory = observer || Boolean(selectedProject);
   // A brand-new native session may already have a host transcript. Prepending older pages
   // must not follow the bottom; only a changed tail participates in auto-scroll.
-  const hostTailId = useContext(ChatHostExtensionContext)?.timelineEvents?.at(-1)?.hostEvent?.id;
+  const host = useContext(ChatHostExtensionContext);
+  const hostTailId = host?.timelineEvents?.at(-1)?.hostEvent?.id;
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(selectedSession?.id || null);
-  const [isLoadingSessionMessages, setIsLoadingSessionMessages] = useState(false);
+  // Only the session whose first page actually settled may own reading-position writes.
+  const [historyLoad, setHistoryLoad] = useState<{ id: string; loading: boolean } | null>(null);
+  const isLoadingSessionMessages = Boolean(historyLoad?.loading);
   const [isLoadingMoreMessages, setIsLoadingMoreMessages] = useState(false);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [totalMessages, setTotalMessages] = useState(0);
-  const [isUserScrolledUp, setIsUserScrolledUp] = useState(false);
+  const [isUserScrolledUp, updateScrolledUp] = useState(false);
   const [tokenBudget, setTokenBudget] = useState<Record<string, unknown> | null>(null);
   const [visibleMessageCount, setVisibleMessageCount] = useState(INITIAL_VISIBLE_MESSAGES);
   const [allMessagesLoaded, setAllMessagesLoaded] = useState(false);
@@ -447,28 +453,97 @@ export function useChatSessionState({
     }
   }, [activeSessionId, sessionStore]);
 
-  // Mirrors the state into a ref so the two deferred scroll-to-bottom timers
-  // can re-read it at fire time. An effect rather than assignments next to each
-  // `setIsUserScrolledUp` call, because the setter is also returned from this
-  // hook and driven from the composer.
-  useEffect(() => {
-    isUserScrolledUpRef.current = isUserScrolledUp;
-  }, [isUserScrolledUp]);
+  // All scroll writers, including already queued callbacks, see ownership synchronously.
+  const setScrolledUp = useCallback((up: boolean) => {
+    isUserScrolledUpRef.current = up;
+    updateScrolledUp(up);
+  }, []);
+
+  // Reset scroll/pagination state on session change
+  useLayoutEffect(() => {
+    // A search jump belongs to the transcript it was requested against. Left
+    // armed across a session change it did two visible things to the session
+    // the user actually opened: the initial scroll bailed (it declines while a
+    // jump is pending) and a reused message id could flash an unrelated row.
+    //
+    // Clearing it here is safe for the jump itself: the effect that reads
+    // `__searchTargetSnippet` off the newly selected session runs after this
+    // one, so a session opened *from* a search result re-arms immediately.
+    if (searchScrollTimerRef.current) {
+      clearTimeout(searchScrollTimerRef.current);
+      searchScrollTimerRef.current = null;
+    }
+    searchScrollActiveRef.current = false;
+    setSearchTarget(null);
+
+    pendingInitialScrollRef.current = true;
+    setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
+    pendingScrollRestoreRef.current = null;
+    wasNearTopRef.current = false;
+    setScrolledUp(false);
+  }, [selectedSession?.id, setScrolledUp]);
+
+  const fetchReadingPage = useCallback(async (current: () => boolean) => {
+    if (!selectedSession || !canViewHistory) return false;
+    const id = selectedSession.id;
+    const canRequest = () => current() && isActiveRef.current && activeSessionIdRef.current === id;
+    const offset = messagesOffsetRef.current;
+    try {
+      const { slot, prependedCount } = await sessionStore.fetchMore(id, {
+        limit: SESSION_MESSAGES_PAGE_SIZE, singlePage: true, canRequest,
+      });
+      if (!canRequest()) return false;
+      setHasMoreMessages(slot.hasMore);
+      setTotalMessages(slot.total);
+      messagesOffsetRef.current = slot.offset;
+      return prependedCount > 0 || slot.offset > offset;
+    } catch {
+      return false;
+    }
+  }, [canViewHistory, selectedSession, sessionStore]);
+
+  const { pending: pendingReading, userInput, record, reset, jump } = useTranscriptReadingPosition({
+    sessionId: observer ? undefined : selectedSession?.id,
+    active: isActive,
+    ready: Boolean(historyLoad && !historyLoad.loading && historyLoad.id === selectedSession?.id
+      && (!routeSessionId || routeSessionId === historyLoad.id)),
+    host: observer ? undefined : host,
+    containerRef: scrollContainerRef,
+    messages: chatMessages,
+    visibleCount: visibleMessageCount,
+    setVisibleCount: setVisibleMessageCount,
+    setScrolledUp,
+    hasMore: hasMoreMessages,
+    fetchPage: fetchReadingPage,
+  });
+
+  // The composer releases reading ownership only after accepting a send.
+  const setIsUserScrolledUp = useCallback((up: boolean) => {
+    if (up) return setScrolledUp(true);
+    reset();
+    if (activeSessionIdRef.current !== activeSessionId) return;
+    if (searchScrollTimerRef.current) clearTimeout(searchScrollTimerRef.current);
+    searchScrollActiveRef.current = false;
+    setSearchTarget(null);
+    pendingScrollRestoreRef.current = null;
+  }, [activeSessionId, reset, setScrolledUp]);
 
   const scrollToBottom = useCallback(() => {
     const container = scrollContainerRef.current;
-    if (!container) return;
+    if (!container || !isActiveRef.current || activeSessionIdRef.current !== activeSessionId
+      || isUserScrolledUpRef.current || searchScrollActiveRef.current) return;
     container.scrollTop = container.scrollHeight;
-  }, []);
+  }, [activeSessionId]);
 
   const scrollToBottomAndReset = useCallback(() => {
+    setIsUserScrolledUp(false);
     scrollToBottom();
     if (allMessagesLoaded) {
       setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
       setAllMessagesLoaded(false);
       allMessagesLoadedRef.current = false;
     }
-  }, [allMessagesLoaded, scrollToBottom]);
+  }, [allMessagesLoaded, setIsUserScrolledUp, scrollToBottom]);
 
   const isNearBottom = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -546,14 +621,17 @@ export function useChatSessionState({
     [chatMessages.length, visibleMessageCount, hasMoreMessages, isActive, isLoadingMoreMessages, canViewHistory, selectedSession, sessionStore],
   );
 
-  const handleScroll = useCallback(async () => {
+  const handleScroll = useCallback(async (event?: { type: string }) => {
     if (!isActive) return;
     const container = scrollContainerRef.current;
     if (!container) return;
 
+    // Wheel/touch precede the actual movement. They are only needed when
+    // already at the very top and no native scroll event will be dispatched.
+    if (event && (container.scrollTop > 0 || pendingReading.current)) return;
     const nearBottom = isNearBottom();
-    isUserScrolledUpRef.current = !nearBottom;
-    setIsUserScrolledUp(!nearBottom);
+    setScrolledUp(!nearBottom);
+    if (!event) record(container, nearBottom);
     scrollPositionRef.current = {
       height: container.scrollHeight,
       top: container.scrollTop,
@@ -584,7 +662,7 @@ export function useChatSessionState({
         console.error('Failed to load older messages:', error);
       }
     }
-  }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages]);
+  }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages, pendingReading, record, setScrolledUp]);
 
   const wasChatActiveRef = useRef(isActive);
   useLayoutEffect(() => {
@@ -608,36 +686,12 @@ export function useChatSessionState({
       return;
     }
 
-    if (becameActive) {
+    if (becameActive && !pendingReading.current && !searchScrollActiveRef.current && !host?.activeTimelineAnchorId) {
       container.scrollTop = isUserScrolledUp
         ? scrollPositionRef.current.top
         : container.scrollHeight;
     }
-  }, [chatMessages.length, visibleMessageCount, isActive, isUserScrolledUp]);
-
-  // Reset scroll/pagination state on session change
-  useEffect(() => {
-    // A search jump belongs to the transcript it was requested against. Left
-    // armed across a session change it did two visible things to the session
-    // the user actually opened: the initial scroll bailed (it declines while a
-    // jump is pending) and a reused message id could flash an unrelated row.
-    //
-    // Clearing it here is safe for the jump itself: the effect that reads
-    // `__searchTargetSnippet` off the newly selected session runs after this
-    // one, so a session opened *from* a search result re-arms immediately.
-    if (searchScrollTimerRef.current) {
-      clearTimeout(searchScrollTimerRef.current);
-      searchScrollTimerRef.current = null;
-    }
-    searchScrollActiveRef.current = false;
-    setSearchTarget(null);
-
-    pendingInitialScrollRef.current = true;
-    setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
-    pendingScrollRestoreRef.current = null;
-    wasNearTopRef.current = false;
-    setIsUserScrolledUp(false);
-  }, [selectedProject?.projectId, selectedSession?.id]);
+  }, [chatMessages.length, visibleMessageCount, isActive, isUserScrolledUp, pendingReading, host?.activeTimelineAnchorId]);
 
   // Initial scroll to bottom — robust to lazy content reflow.
   // The previous implementation fired one scrollToBottom() at +200ms and
@@ -652,7 +706,7 @@ export function useChatSessionState({
   useEffect(() => {
     if (!isActive) return;
     if (!pendingInitialScrollRef.current || !scrollContainerRef.current || isLoadingSessionMessages) return;
-    if (chatMessages.length === 0) { pendingInitialScrollRef.current = false; return; }
+    if (chatMessages.length === 0 && !hostTailId) return;
     if (searchScrollActiveRef.current) { pendingInitialScrollRef.current = false; return; }
 
     const container = scrollContainerRef.current;
@@ -681,7 +735,7 @@ export function useChatSessionState({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [chatMessages.length, isActive, isLoadingSessionMessages, scrollToBottom]);
+  }, [chatMessages.length, hostTailId, isActive, isLoadingSessionMessages, scrollToBottom]);
 
   // Session replay/subscription remains active regardless of which main tab is
   // visible. Only persisted-history HTTP traffic is visibility-gated below.
@@ -750,7 +804,7 @@ export function useChatSessionState({
       }
 
       if (currentSessionId) resetForSelection.current?.(currentSessionId);
-      setIsLoadingSessionMessages(false);
+      setHistoryLoad(null);
       setCurrentSessionId(null);
       messagesOffsetRef.current = 0;
       setHasMoreMessages(false);
@@ -761,7 +815,7 @@ export function useChatSessionState({
     }
 
     if (!isActive) {
-      setIsLoadingSessionMessages(false);
+      setHistoryLoad(null);
       return;
     }
 
@@ -775,8 +829,8 @@ export function useChatSessionState({
 
     // Returning from another tab must not reset pagination or scroll. Refresh
     // a stale hydrated session through the bounded tail path instead.
-    if (isCurrentHydratedSession) {
-      setIsLoadingSessionMessages(false);
+    if (isCurrentHydratedSession && existingSlot?.status !== 'error') {
+      setHistoryLoad({ id: selectedSessionId, loading: false });
       if (sessionStore.isStale(selectedSessionId)) {
         void requestLatestMessages(selectedSessionId);
       }
@@ -808,15 +862,21 @@ export function useChatSessionState({
     lastLoadedSessionKeyRef.current = sessionKey;
 
     // Fetch from server → store updates → chatMessages re-derives automatically
-    setIsLoadingSessionMessages(true);
+    setHistoryLoad({ id: selectedSessionId, loading: true });
     const controller = new AbortController();
-    void loadFirstPage(selectedSessionId, controller.signal).finally(() => {
-      if (!controller.signal.aborted) setIsLoadingSessionMessages(false);
+    // Do not throw away already paged-in history on an in-memory return.
+    const load = pendingReading.current && existingSlot?.fetchedAt && existingSlot.status !== 'error'
+      ? requestLatestMessages(selectedSessionId).then(() => existingSlot)
+      : loadFirstPage(selectedSessionId, controller.signal);
+    void load.then((slot) => {
+      if (controller.signal.aborted) return;
+      setHistoryLoad(slot && slot.status !== 'error' ? { id: selectedSessionId, loading: false } : null);
     });
     return () => controller.abort();
   }, [
     reloadCount,
     loadFirstPage,
+    pendingReading,
     isActive,
     requestLatestMessages,
     canViewHistory,
@@ -879,6 +939,7 @@ export function useChatSessionState({
     reloadExternalMessages();
   }, [
     externalMessageUpdate,
+    isNearBottom,
     requestLatestMessages,
     scrollToBottom,
     selectedProject,
@@ -887,12 +948,13 @@ export function useChatSessionState({
   ]);
 
   // Search navigation target
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (observer) return; // Quote jumps belong to the navigated workspace, not the drawer.
     const session = selectedSession as Record<string, unknown> | null;
     const targetSnippet = session?.__searchTargetSnippet;
     const targetTimestamp = session?.__searchTargetTimestamp;
     if (typeof targetSnippet === 'string' && targetSnippet) {
+      jump();
       searchScrollActiveRef.current = true;
       setSearchTarget({
         snippet: targetSnippet,
@@ -905,16 +967,18 @@ export function useChatSessionState({
     // jump was left waiting for this session to open.
     const pendingQuoteJump = takePendingQuoteJump(selectedSession?.id);
     if (pendingQuoteJump) {
+      jump();
       searchScrollActiveRef.current = true;
       setSearchTarget(pendingQuoteJump);
     }
-  }, [observer, selectedSession]);
+  }, [jump, observer, selectedSession]);
 
   // Scroll to search target
   useEffect(() => {
     if (!isActive || !searchTarget || chatMessages.length === 0 || isLoadingSessionMessages) return;
 
     const target = searchTarget;
+    const requestedSession = activeSessionIdRef.current;
     if (searchScrollTimerRef.current) clearTimeout(searchScrollTimerRef.current);
     setSearchTarget(null);
 
@@ -939,6 +1003,7 @@ export function useChatSessionState({
                 && activeSessionIdRef.current === selectedSession.id
               ),
             });
+            if (requestedSession !== activeSessionIdRef.current || !searchScrollActiveRef.current) return;
             if (slot) {
               // Fetch the whole transcript so an old hit can be found, but do
               // not render all of it — the window below is widened to exactly
@@ -960,6 +1025,7 @@ export function useChatSessionState({
       // Resolve the target against the loaded transcript rather than the DOM.
       // The store is the freshest source here: the `fetchFromServer` above has
       // landed but `chatMessages` is from the render that scheduled this effect.
+      if (requestedSession !== activeSessionIdRef.current || !searchScrollActiveRef.current) return;
       const searchedSessionId = activeSessionIdRef.current;
       let messagesForSearch = searchedSessionId
         ? normalizedToChatMessages(sessionStore.getMessages(searchedSessionId))
@@ -1111,9 +1177,12 @@ export function useChatSessionState({
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    container.addEventListener('scroll', handleScroll);
-    return () => container.removeEventListener('scroll', handleScroll);
-  }, [handleScroll]);
+    const onScroll = () => {
+      if (observer || userInput.current) void handleScroll();
+    };
+    container.addEventListener('scroll', onScroll);
+    return () => container.removeEventListener('scroll', onScroll);
+  }, [handleScroll, observer, userInput]);
 
   // Lazy rows and streaming markdown can grow without adding a row. An observer
   // has no composer to drive follow; stay pinned only while the reader is at the tail.
@@ -1236,6 +1305,7 @@ export function useChatSessionState({
   // then scroll to the row's wrapper, which is in the DOM as soon as the row
   // is inside the window, mounted or not.
   const revealMessage = useCallback((message: ChatMessage) => {
+    jump();
     const keys = transcriptRowKeys(chatMessages);
     const currentIndex = chatMessages.indexOf(message);
     const key = currentIndex >= 0 ? keys[currentIndex] : transcriptRowKeys([message])[0];
@@ -1244,7 +1314,9 @@ export function useChatSessionState({
       setVisibleMessageCount((prev) => visibleCountToReveal(chatMessages.length, index, prev));
     }
 
+    const requestedSession = activeSessionIdRef.current;
     const attempt = (remaining: number) => {
+      if (requestedSession !== activeSessionIdRef.current) return;
       const container = scrollContainerRef.current;
       const element = container ? findRenderedMessageElement(container, key) : null;
       if (element) {
@@ -1256,16 +1328,17 @@ export function useChatSessionState({
       }
     };
     requestAnimationFrame(() => attempt(10));
-  }, [chatMessages]);
+  }, [chatMessages, jump]);
 
   // Scrolls to the reply a quote in a later turn was taken from, and flashes
   // it. Goes through the search jump because it needs the same things: the
   // rest of the transcript when the reply is on an older page, a window wide
   // enough to render it, and no scroll at all when nothing matches.
   const revealQuoteSource = useCallback((quote: string, quotedAt?: ChatMessage['timestamp']) => {
+    jump();
     searchScrollActiveRef.current = true;
     setSearchTarget({ quote, quotedAt });
-  }, []);
+  }, [jump]);
 
   return {
     chatMessages,

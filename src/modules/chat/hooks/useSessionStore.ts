@@ -786,6 +786,8 @@ export function useSessionStore() {
     sessionId: string,
     opts: {
       limit?: number;
+      /** Automatic restoration budgets each older page separately, including live-only pages. */
+      singlePage?: boolean;
       canRequest?: CanRequestHistory;
       beforePublish?: () => void;
     } = {},
@@ -818,7 +820,7 @@ export function useSessionStore() {
           );
 
           if (shiftedWhileFetching && !(refreshedTail && anchoredGrowth)) {
-            if (refreshedTail) break;
+            if (refreshedTail || opts.singlePage) break;
             refreshedTail = true;
             const latestResult = await refreshLatestSlotFromServer(
               sessionId,
@@ -852,7 +854,7 @@ export function useSessionStore() {
           }
           recomputeMergedIfNeeded(slot);
           changed = true;
-          if (prependedCount > 0 || olderMerge.prependedCount === 0) break;
+          if (opts.singlePage || prependedCount > 0 || olderMerge.prependedCount === 0) break;
         }
 
         // A store subscriber can render before the caller's await resumes.

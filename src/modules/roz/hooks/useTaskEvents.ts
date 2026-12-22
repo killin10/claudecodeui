@@ -11,6 +11,8 @@ export function useTaskEvents(enabled: boolean) {
   const [events, setEvents] = useState<RozTaskEvent[]>([]);
   // Reload historical links and file locations from cursor 0 when a task is removed on any device.
   const [revision, setRevision] = useState(0);
+  // A saved reading anchor can be on the last page of the initial event replay.
+  const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
   const cursorRef = useRef(0);
   const rowsRef = useRef<RozTaskEvent[]>([]);
   const generationRef = useRef(0);
@@ -41,11 +43,12 @@ export function useTaskEvents(enabled: boolean) {
     } catch (error) {
       console.error('Could not load Roz task updates', error);
     } finally {
+      if (generationRef.current === gen) setLoadedRevision(revision);
       if (inFlightGenRef.current === gen) {
         inFlightGenRef.current = 0;
       }
     }
-  }, []);
+  }, [revision]);
 
   useEffect(() => {
     generationRef.current += 1;
@@ -77,5 +80,5 @@ export function useTaskEvents(enabled: boolean) {
     refreshOnFocus: true,
   });
 
-  return enabled ? events : [];
+  return { events: enabled ? events : [], loaded: enabled && loadedRevision === revision };
 }
