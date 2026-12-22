@@ -211,7 +211,7 @@ test('resuming an Antigravity turn updates activity and announces session_upsert
     chatRunRegistry.clearAll();
     const alice = Number(userDb.createUser('alice', 'hash').id);
     const bob = Number(userDb.createUser('bob', 'hash').id);
-    sessionsDb.createAppSession('agy-active', 'antigravity', '/workspace/demo', 'Active agy');
+    sessionsDb.createAppSession('agy-active', 'antigravity', tmpdir(), 'Active agy');
     sessionsDb.assignOwner('agy-active', alice);
     sessionsDb.assignProviderSessionId('agy-active', 'native-agy-1');
     getConnection().prepare('UPDATE sessions SET updated_at = ? WHERE session_id = ?')

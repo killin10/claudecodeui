@@ -197,7 +197,20 @@
       }
     }
   },
+  "keepAwake": {
+    "title": "Garder éveillé l'ordinateur exécutant CloudCLI pendant que les agents travaillent",
+    "description": "Empêche l'ordinateur qui exécute CloudCLI de se mettre en veille de lui-même pendant qu'un agent travaille, y compris lorsqu'il attend votre réponse ou l'approbation d'un outil, afin que les longues exécutions ne soient pas interrompues. Fermer le capot d'un ordinateur portable peut toujours le mettre en veille.",
+    "unsupported": "Non disponible sur l'ordinateur qui exécute CloudCLI. Sous Linux, systemd (systemd-inhibit) est nécessaire ; WSL n'est pas pris en charge.",
+    "loadFailed": "Impossible de charger ce paramètre.",
+    "saveFailed": "Impossible d'enregistrer ce paramètre. Veuillez réessayer."
+  },
   "appearanceSettings": {
+    "chatFont": {
+      "section": "Discussion",
+      "label": "Police des messages",
+      "description": "Une police installée sur cet appareil, par exemple « Microsoft YaHei ». Séparez les polices de remplacement par des virgules. Laissez vide pour utiliser la police par défaut. Le code conserve sa police à chasse fixe.",
+      "placeholder": "Par défaut"
+    },
     "darkMode": {
       "label": "Mode sombre",
       "description": "Basculer entre les thèmes clair et sombre"

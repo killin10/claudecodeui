@@ -13,6 +13,7 @@ import { api } from '@/shared/api';
 import type { LLMProvider, NormalizedMessage } from '@/shared/types';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { findServerEchoForLocalUser, removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
+import { serverNowIso } from '@/shared/serverClock';
 import {
   hasReachedCachedTailTimeBoundary,
   mergeLatestServerPage,
@@ -724,6 +725,7 @@ export function useSessionStore() {
       limit?: number | null;
       offset?: number;
       canRequest?: CanRequestHistory;
+      beforePublish?: () => void;
       signal?: AbortSignal;
     } = {},
   ) => {
@@ -732,7 +734,7 @@ export function useSessionStore() {
     notify(sessionId);
 
     return enqueueHistoryMutation(slot, async () => {
-      const { canRequest = () => true, signal, ...requestOptions } = opts;
+      const { canRequest = () => true, signal, beforePublish, ...requestOptions } = opts;
       if (signal?.aborted || !canRequest()) {
         slot.status = 'idle';
         notify(sessionId);
@@ -760,6 +762,7 @@ export function useSessionStore() {
           slot.tokenUsage = data.tokenUsage;
         }
 
+        beforePublish?.();
         notify(sessionId);
         return slot;
       } catch (error) {
@@ -784,6 +787,7 @@ export function useSessionStore() {
     opts: {
       limit?: number;
       canRequest?: CanRequestHistory;
+      beforePublish?: () => void;
     } = {},
   ) => {
     const slot = getSlot(sessionId);
@@ -851,6 +855,8 @@ export function useSessionStore() {
           if (prependedCount > 0 || olderMerge.prependedCount === 0) break;
         }
 
+        // A store subscriber can render before the caller's await resumes.
+        if (prependedCount > 0) opts.beforePublish?.();
         if (changed) notify(sessionId);
         return { slot, prependedCount };
       } catch (error) {
@@ -1013,7 +1019,8 @@ export function useSessionStore() {
     const msg: NormalizedMessage = {
       id: streamId,
       sessionId,
-      timestamp: new Date().toISOString(),
+      // On the server's timeline, like the saved rows it is sorted among.
+      timestamp: serverNowIso(),
       provider: msgProvider,
       kind: 'stream_delta',
       content: accumulatedText,

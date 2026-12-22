@@ -15,9 +15,10 @@ export function useObservedSubscription(
 ) {
   const { subscribe, sendMessage, isConnected } = useWebSocket();
   const lastSeq = useRef(0);
-  const timer = useRef<number | null>(null);
-  const buffer = useRef('');
   useEffect(() => {
+    // Each subscription owns its buffers, independent of other mounted transcripts.
+    const timers = new Map<string, number>();
+    const buffers = new Map<string, string>();
     const unsubscribe = subscribe(frame => {
       // Never infer an id from the current selection, even for unsequenced frames.
       if (frame.sessionId !== sessionId) return;
@@ -26,14 +27,12 @@ export function useObservedSubscription(
         lastSeq.current = frame.seq;
       }
       if (frame.kind === 'history_truncated' && typeof frame.anchorId === 'string') store.truncateAt(sessionId, frame.anchorId);
-      applyTranscriptFrame(frame, sessionId, provider, store, timer, buffer);
+      applyTranscriptFrame(frame, sessionId, provider, store, timers, buffers);
       if (frame.kind === 'complete') void requestLatestMessages(sessionId);
     });
     return () => {
       unsubscribe();
-      if (timer.current !== null) clearTimeout(timer.current);
-      timer.current = null;
-      buffer.current = '';
+      clearTimeout(timers.get(sessionId));
     };
   }, [provider, requestLatestMessages, sessionId, store, subscribe]);
   useEffect(() => {

@@ -374,7 +374,7 @@ export function notifyBackgroundWorkCompleted({ userId, provider, sessionId = nu
   });
 }
 
-/** Provider adapters report a failed run without copying its message into webhooks. */
+/** Provider adapters and the WebSocket gateway report a failed run without copying its message into webhooks. */
 export function notifyRunFailed({ userId, provider, sessionId = null, error, sessionName = null }: RunNotice & { error: unknown }) {
   const errorMessage = normalizeErrorMessage(error);
 

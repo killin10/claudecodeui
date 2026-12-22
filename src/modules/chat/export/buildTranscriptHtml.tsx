@@ -1,7 +1,8 @@
 import { createElement } from 'react';
 
+import { readChatFontFamily } from '@/shared/chatFont';
 import type { ChatMessage, DiffLine, LLMProvider, Project } from '@/shared/types';
-import { formatDateTime24 } from '@/shared/utils';
+import { formatDateTime24, toChatFontFamilyCss } from '@/shared/utils';
 import { TranscriptExportDocument } from '@/modules/chat/export/TranscriptExportDocument';
 
 type BuildTranscriptHtmlInput = {
@@ -78,6 +79,10 @@ export async function buildTranscriptHtml(input: BuildTranscriptHtmlInput): Prom
   const isDark = document.documentElement.classList.contains('dark');
   const exportedAt = escapeHtml(formatDateTime24(input.exportedAt));
   const messageCount = input.messages.length;
+  // The chosen message font is a property on the app's own <html>, not a
+  // stylesheet rule, so the styles collected above do not carry it.
+  const chatFontFamily = toChatFontFamilyCss(readChatFontFamily());
+  const chatFontRule = chatFontFamily ? `:root { --chat-font-family: ${chatFontFamily}; }` : '';
 
   return `<!DOCTYPE html>
 <html lang="en" class="${isDark ? 'dark' : ''}">
@@ -89,6 +94,7 @@ export async function buildTranscriptHtml(input: BuildTranscriptHtmlInput): Prom
 ${styles}
 </style>
 <style>
+  ${chatFontRule}
   /* Export-only: the app styles above assume a fixed-height flex shell. */
   html, body { height: auto; overflow: visible; }
   body { background: hsl(var(--background)); color: hsl(var(--foreground)); margin: 0; }

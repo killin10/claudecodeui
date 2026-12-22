@@ -1,5 +1,8 @@
+import type { ChildProcess } from 'node:child_process';
+
 import crossSpawn from 'cross-spawn';
 
+import type { IProviderRuntime } from '@/shared/interfaces.js';
 import {
   appendFilesInputTag,
   appendImagesInputTag,
@@ -12,7 +15,8 @@ import { createCompleteMessage, createNormalizedMessage, flattenPromptForWindows
 // child_process.spawn everywhere else.
 const spawnFunction = crossSpawn;
 
-let activeCursorProcesses = new Map(); // Track active processes by session ID
+type CursorProcess = ChildProcess & { aborted?: boolean };
+const activeCursorProcesses = new Map<string, CursorProcess>();
 
 const WORKSPACE_TRUST_PATTERNS = [
   /workspace trust required/i,
@@ -29,7 +33,7 @@ function isWorkspaceTrustPrompt(text = '') {
   return WORKSPACE_TRUST_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-async function spawnCursor(command, options = {}, ws, context) {
+const spawnCursor: IProviderRuntime['run'] = async (command, options, ws, context) => {
   // Callers pass the stable app session id; the CLI resumes with the
   // provider-native id recorded on the session row. Both lookups run before the
   // promise is created: inside an async executor a rejected `resolveResumeModel`
@@ -37,7 +41,7 @@ async function spawnCursor(command, options = {}, ws, context) {
   const providerSessionId = context.resolveProviderSessionId(options.sessionId);
   const resolvedModel = await context.resolveResumeModel(options.sessionId, options.model);
 
-  return new Promise((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const {
       sessionId,
       projectPath,
@@ -56,6 +60,10 @@ async function spawnCursor(command, options = {}, ws, context) {
     // per run. Cursor surfaces completion twice (the `result` JSON line and
     // the process close), so the first emission wins.
     let completeSent = false;
+    // True while assistant text has been streamed that no `stream_end` has
+    // closed yet. Cursor never says where a message ends, so the next tool call
+    // is what closes it.
+    let assistantMessageOpen = false;
 
     // Use tools settings passed from frontend, or defaults
     const settings = toolsSettings || {
@@ -64,7 +72,7 @@ async function spawnCursor(command, options = {}, ws, context) {
     };
 
     // Build Cursor CLI command
-    const baseArgs = [];
+    const baseArgs: string[] = [];
 
     // Build flags allowing both resume and prompt together (reply in existing session)
     // Treat a known provider-native id as intention to resume
@@ -109,7 +117,7 @@ async function spawnCursor(command, options = {}, ws, context) {
     // id when the caller supplied one, so abort-by-app-id always works.
     const processKey = sessionId || Date.now().toString();
 
-    const settleOnce = (callback) => {
+    const settleOnce = (callback: () => void) => {
       if (settled) {
         return;
       }
@@ -117,13 +125,13 @@ async function spawnCursor(command, options = {}, ws, context) {
       callback();
     };
 
-    const runCursorProcess = (args, runReason = 'initial') => {
+    const runCursorProcess = (args: string[], runReason = 'initial') => {
       const isTrustRetry = runReason === 'trust-retry';
       let runSawWorkspaceTrustPrompt = false;
       let stdoutLineBuffer = '';
       let terminalNotificationSent = false;
 
-      const notifyTerminalState = ({ code = null, error = null, aborted = false } = {}) => {
+      const notifyTerminalState = ({ code = null, error, aborted = false }: { code?: number | null; error?: Error; aborted?: boolean }) => {
         if (terminalNotificationSent) {
           return;
         }
@@ -169,7 +177,7 @@ async function spawnCursor(command, options = {}, ws, context) {
         console.log('Retrying Cursor CLI with --trust after workspace trust prompt');
       }
 
-      const cursorProcess = spawnFunction('cursor-agent', args, {
+      const cursorProcess: CursorProcess = spawnFunction('cursor-agent', args, {
         cwd: workingDir,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env } // Inherit all environment variables
@@ -177,7 +185,7 @@ async function spawnCursor(command, options = {}, ws, context) {
 
       activeCursorProcesses.set(processKey, cursorProcess);
 
-      const shouldSuppressForTrustRetry = (text) => {
+      const shouldSuppressForTrustRetry = (text: string) => {
         if (hasRetriedWithTrust || args.includes('--trust')) {
           return false;
         }
@@ -189,7 +197,7 @@ async function spawnCursor(command, options = {}, ws, context) {
         return true;
       };
 
-      const processCursorOutputLine = (line) => {
+      const processCursorOutputLine = (line: string) => {
         if (!line || !line.trim()) {
           return;
         }
@@ -203,7 +211,7 @@ async function spawnCursor(command, options = {}, ws, context) {
               if (response.subtype === 'init') {
                 // Capture session ID
                 if (response.session_id && !capturedSessionId) {
-                  capturedSessionId = response.session_id;
+                  capturedSessionId = String(response.session_id);
 
                   // Legacy/direct callers without an app session id re-key the
                   // process under the provider-native id once it is known.
@@ -237,6 +245,19 @@ async function spawnCursor(command, options = {}, ws, context) {
               if (response.message && response.message.content && response.message.content.length > 0) {
                 const normalized = context.normalizeMessage(response, capturedSessionId || sessionId || null);
                 for (const msg of normalized) ws.send(msg);
+                assistantMessageOpen = assistantMessageOpen || normalized.length > 0;
+              }
+              break;
+
+            case 'tool_call':
+              // Cursor reports a tool call as an event of its own, between the
+              // assistant messages around it. The call itself is not drawn
+              // live, but it is where the message before it ends: without this
+              // the reply before a tool call and the one after it are streamed
+              // into a single row ("Let me check the file.Found it.").
+              if (assistantMessageOpen) {
+                assistantMessageOpen = false;
+                ws.send(createNormalizedMessage({ kind: 'stream_end', sessionId: capturedSessionId || sessionId || null, provider: 'cursor' }));
               }
               break;
 
@@ -268,7 +289,7 @@ async function spawnCursor(command, options = {}, ws, context) {
       };
 
       // Handle stdout (streaming JSON responses)
-      cursorProcess.stdout.on('data', (data) => {
+      cursorProcess.stdout?.on('data', (data: Buffer) => {
         const rawOutput = data.toString();
 
         // Stream chunks can split JSON objects across packets; keep trailing partial line.
@@ -282,7 +303,7 @@ async function spawnCursor(command, options = {}, ws, context) {
       });
 
       // Handle stderr
-      cursorProcess.stderr.on('data', (data) => {
+      cursorProcess.stderr?.on('data', (data: Buffer) => {
         const stderrText = data.toString();
         console.error('Cursor CLI stderr:', stderrText);
 
@@ -365,14 +386,14 @@ async function spawnCursor(command, options = {}, ws, context) {
       });
 
       // Close stdin since Cursor doesn't need interactive input
-      cursorProcess.stdin.end();
+      cursorProcess.stdin?.end();
     };
 
     runCursorProcess(baseArgs, 'initial');
   });
-}
+};
 
-function abortCursorSession(sessionId) {
+function abortCursorSession(sessionId: string) {
   const process = activeCursorProcesses.get(sessionId);
   if (process) {
     console.log(`Aborting Cursor session: ${sessionId}`);
@@ -386,22 +407,8 @@ function abortCursorSession(sessionId) {
   return false;
 }
 
-function isCursorSessionActive(sessionId) {
-  return activeCursorProcesses.has(sessionId);
-}
-
-function getActiveCursorSessions() {
-  return Array.from(activeCursorProcesses.keys());
-}
-
+/** Used by the Cursor provider to run and cancel CLI turns by app session id. */
 export const cursorRuntime = {
   run: spawnCursor,
   abort: abortCursorSession,
-};
-
-export {
-  spawnCursor,
-  abortCursorSession,
-  isCursorSessionActive,
-  getActiveCursorSessions
 };

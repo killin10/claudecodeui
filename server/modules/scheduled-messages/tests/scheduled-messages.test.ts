@@ -943,11 +943,10 @@ test('a session\'s next due message stays pending while its earlier send is goin
 
 test('shutdown leaves the next due message in the same session pending', async () => {
   await withIsolatedDatabase(async userId => {
-    sessionsDb.createAppSession('first', 'claude', '/tmp/project');
-    sessionsDb.createAppSession('second', 'claude', '/tmp/project');
+    // Use the fixture's real project directory so startup reaches the blocking runtime.
     for (const id of ['first', 'second']) {
       getConnection().prepare(`INSERT INTO scheduled_messages(id,user_id,session_id,content,scheduled_for)
-        VALUES(?,?,?,'Scheduled task','2020-01-01T00:00:00Z')`).run(id, userId, 'first');
+        VALUES(?,?,?,'Scheduled task','2020-01-01T00:00:00Z')`).run(id, userId, SESSION_ID);
     }
     let release: () => void = () => {};
     let started: () => void = () => {};

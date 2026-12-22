@@ -28,6 +28,32 @@ export const remarkDiagramFences = () => (tree: Root, file: { toString(): string
 
 // ---------------------------
 
+//----------------- CHAT FONT CSS ------------
+
+/** Names CSS gives a meaning to only while they are left unquoted. */
+const UNQUOTED_FONT_NAMES = new Set([
+  'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif',
+  'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong', '-apple-system', 'blinkmacsystemfont',
+]);
+
+/**
+ * Turns what the user typed ("Microsoft YaHei, sans-serif") into a CSS
+ * font-family list, or an empty string when nothing usable was typed.
+ *
+ * Used by applyChatFontFamily and by the chat's HTML export, which writes it
+ * into the exported file.
+ */
+export function toChatFontFamilyCss(typed: string): string {
+  return typed
+    .split(',')
+    .map((name) => name.replace(/["'\\;{}<>()]/g, '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .map((name) => (UNQUOTED_FONT_NAMES.has(name.toLowerCase()) ? name : `"${name}"`))
+    .join(', ');
+}
+
+// ---------------------------
+
 //----------------- CHAT TRANSCRIPT ------------
 
 /**

@@ -5,6 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import type { CliEnvironment, CliOutput } from '@/shared/types.js';
+import { stripAnsiSequences } from '@/shared/utils.js';
 
 import type { CliCommandFamilyName } from '../cli-command-framework.js';
 import { createCliService } from '../cli.service.js';
@@ -175,4 +176,19 @@ test('cli.ts fast path handles global flags before session and schedule subcomma
 
   assert.match(runCli(['--port', '8080', 'session', '--help']), /Usage: cloudcli session <command>/);
   assert.match(runCli(['--port=8080', 'schedule', '--help']), /Usage: cloudcli schedule <command>/);
+});
+
+test('status prints the upload size cap the server will enforce', async () => {
+  const uploadLimitLine = async (value?: string) => {
+    const harness = createHarness();
+    if (value !== undefined) {
+      harness.environment.UPLOAD_MAX_FILE_SIZE_MB = value;
+    }
+    assert.equal(await harness.service.run(['status']), 0);
+    return stripAnsiSequences(harness.logMessages.find((line) => line.includes('UPLOAD_MAX_FILE_SIZE_MB')) ?? '').trim();
+  };
+
+  assert.equal(await uploadLimitLine(), 'UPLOAD_MAX_FILE_SIZE_MB: 200 (default)');
+  assert.equal(await uploadLimitLine(' 300 '), 'UPLOAD_MAX_FILE_SIZE_MB: 300');
+  assert.equal(await uploadLimitLine('1GB'), 'UPLOAD_MAX_FILE_SIZE_MB: 1GB (invalid, using 200)');
 });

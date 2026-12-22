@@ -21,6 +21,7 @@ import type {
   SessionNavigationOptions,
 } from '@/shared/types';
 import { appendQuoteToDraft, buildQuoteBlock, setPendingQuoteJump } from '@/modules/chat/utils/quoteReply';
+import { useChatFontFamily } from '@/modules/chat/hooks/useChatFontFamily';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
@@ -90,6 +91,7 @@ function ChatInterface({
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
+  useChatFontFamily();
   const { t } = useTranslation('chat');
   const hostExecution = useChatHostExecution();
   const processingSessions = useProcessingSessions();
@@ -105,8 +107,10 @@ function ChatInterface({
   const [isModelLibraryOpen, setIsModelLibraryOpen] = useState(false);
   const handleOpenModelLibrary = useCallback(() => setIsModelLibraryOpen(true), []);
   const handleCloseModelLibrary = useCallback(() => setIsModelLibraryOpen(false), []);
-  const streamTimerRef = useRef<number | null>(null);
-  const accumulatedStreamRef = useRef('');
+  // Streamed text and its pending flush, keyed by session id: several
+  // sessions can be streaming at once and each writes its own transcript row.
+  const streamTimersRef = useRef(new Map<string, number>());
+  const accumulatedStreamsRef = useRef(new Map<string, string>());
   // When each session's `chat.subscribe` was last sent; idle acks older than
   // a later local request are discarded as stale.
   const statusCheckSentAtRef = useRef(new Map<string, number>());
@@ -115,12 +119,19 @@ function ChatInterface({
   // server replays only the events this client actually missed.
   const lastSeqRef = useRef(new Map<string, number>());
 
-  const resetStreamingState = useCallback(() => {
-    if (streamTimerRef.current) {
-      clearTimeout(streamTimerRef.current);
-      streamTimerRef.current = null;
+  const resetStreamingState = useCallback((sessionId?: string) => {
+    if (sessionId) {
+      clearTimeout(streamTimersRef.current.get(sessionId));
+      streamTimersRef.current.delete(sessionId);
+      accumulatedStreamsRef.current.delete(sessionId);
+      return;
     }
-    accumulatedStreamRef.current = '';
+    // Only unmount clears every session; navigation must not cut off other replies.
+    for (const pendingFlush of streamTimersRef.current.values()) {
+      clearTimeout(pendingFlush);
+    }
+    streamTimersRef.current.clear();
+    accumulatedStreamsRef.current.clear();
   }, []);
 
   const {
@@ -391,8 +402,8 @@ function ChatInterface({
     setTokenBudget,
     pendingPermissionRequests,
     setPendingPermissionRequests,
-    streamTimerRef,
-    accumulatedStreamRef,
+    streamTimersRef,
+    accumulatedStreamsRef,
     lastSeqRef,
     statusCheckSentAtRef,
     onSessionProcessing,

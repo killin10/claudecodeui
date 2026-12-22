@@ -14,6 +14,7 @@ import { createCachedDiffCalculator } from '@/modules/chat/utils/messageTransfor
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { findSearchTargetIndex, hasCertainQuoteSource, resolveSearchWindowSize } from '@/modules/chat/utils/searchTargetLocator';
 import { readSelectedProvider } from '@/shared/selectedProvider';
+import { toServerTimeMs } from '@/shared/serverClock';
 import type { SearchTarget } from '@/modules/chat/utils/searchTargetLocator';
 import { takePendingQuoteJump } from '@/modules/chat/utils/quoteReply';
 import { sideQuestionStore, useSideQuestions } from '@/modules/chat/hooks/useSideQuestions';
@@ -59,7 +60,7 @@ type WorkspaceSessionArgs = {
   newSessionTrigger?: number;
   processingSessions?: SessionActivityMap;
   onSessionIdle?: MarkSessionIdle;
-  resetStreamingState: () => void;
+  resetStreamingState: (sessionId: string) => void;
   /** When each session's `chat.subscribe` was last sent; guards stale idle acks. */
   statusCheckSentAtRef: MutableRefObject<Map<string, number>>;
   /** Highest live seq observed per session; sent as `lastSeq` on subscribe. */
@@ -96,6 +97,22 @@ function captureScrollRestoreState(container: HTMLDivElement): ScrollRestoreStat
   };
 }
 
+/**
+ * The scroll state a prepend should restore, taken once the older page is in
+ * hand. The scroll that triggered the load keeps going while the request is in
+ * flight (momentum on a phone, a slow link anywhere); restoring what was
+ * captured when the request went out undid that scrolling (#1574). The page
+ * may render synchronously on store notification, so capture before publishing
+ * to subscribers. A Chat tab hidden meanwhile has no layout to
+ * read, so the request-time state stands in.
+ */
+function latestScrollRestoreState(
+  container: HTMLDivElement,
+  requestState: ScrollRestoreState,
+): ScrollRestoreState {
+  return container.clientHeight > 0 ? captureScrollRestoreState(container) : requestState;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Helper: Convert a ChatMessage to a NormalizedMessage for the store */
 /* ------------------------------------------------------------------ */
@@ -106,10 +123,13 @@ function chatMessageToNormalized(
   provider: LLMProvider,
 ): NormalizedMessage | null {
   const id = `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  // The composer stamps its rows with the browser's clock. They are sorted and
+  // matched against saved rows, which carry the server's, so the time is moved
+  // onto the server's timeline here, the one place every composer row passes.
   const ts = msg.timestamp instanceof Date
-    ? msg.timestamp.toISOString()
+    ? new Date(toServerTimeMs(msg.timestamp.getTime())).toISOString()
     : typeof msg.timestamp === 'number'
-      ? new Date(msg.timestamp).toISOString()
+      ? new Date(toServerTimeMs(msg.timestamp)).toISOString()
       : String(msg.timestamp);
   const base = { id, sessionId, timestamp: ts, provider };
 
@@ -253,7 +273,6 @@ export function useChatSessionState({
      * - No dependence on route/tab/session-object identity changes.
      * - No coupling to unrelated external update signals.
      */
-    resetStreamingState?.();
     setCurrentSessionId(null);
     setPendingUserMessage(null);
     messagesOffsetRef.current = 0;
@@ -282,7 +301,7 @@ export function useChatSessionState({
       clearTimeout(loadAllFinishedTimerRef.current);
       loadAllFinishedTimerRef.current = null;
     }
-  }, [newSessionTrigger, onSessionIdle, resetStreamingState]);
+  }, [newSessionTrigger, onSessionIdle]);
 
   /* ---------------------------------------------------------------- */
   /*  Derive processing state for the viewed session                  */
@@ -473,13 +492,12 @@ export function useChatSessionState({
 
       isLoadingMoreRef.current = true;
       setIsLoadingMoreMessages(true);
-      let scrollRestoreState = captureScrollRestoreState(container);
-      // A slow page request must restore where the reader moved to, not where it began.
-      const updateRestoreState = () => { scrollRestoreState = captureScrollRestoreState(container); };
-      container.addEventListener('scroll', updateRestoreState, { passive: true });
+      const requestScrollState = captureScrollRestoreState(container);
+      let arrivalState: ScrollRestoreState | undefined;
 
       try {
         const result = await sessionStore.fetchMore(selectedSession.id, {
+          beforePublish: () => { arrivalState = latestScrollRestoreState(container, requestScrollState); },
           limit: SESSION_MESSAGES_PAGE_SIZE,
           canRequest: () => (
             isActiveRef.current
@@ -508,7 +526,7 @@ export function useChatSessionState({
           return false;
         }
 
-        pendingScrollRestoreRef.current = scrollRestoreState;
+        pendingScrollRestoreRef.current = arrivalState ?? latestScrollRestoreState(container, requestScrollState);
         setVisibleMessageCount((prev) => prev + SESSION_MESSAGES_PAGE_SIZE);
         if (!slot.hasMore) {
           allMessagesLoadedRef.current = true;
@@ -521,7 +539,6 @@ export function useChatSessionState({
         }
         return true;
       } finally {
-        container.removeEventListener('scroll', updateRestoreState);
         isLoadingMoreRef.current = false;
         setIsLoadingMoreMessages(false);
       }
@@ -732,7 +749,7 @@ export function useChatSessionState({
         return;
       }
 
-      resetForSelection.current?.();
+      if (currentSessionId) resetForSelection.current?.(currentSessionId);
       setIsLoadingSessionMessages(false);
       setCurrentSessionId(null);
       messagesOffsetRef.current = 0;
@@ -767,9 +784,6 @@ export function useChatSessionState({
     }
 
     const sessionChanged = currentSessionId !== null && currentSessionId !== selectedSessionId;
-    if (sessionChanged) {
-      resetForSelection.current?.();
-    }
 
     // Reset pagination/scroll state
     messagesOffsetRef.current = 0;
@@ -1131,10 +1145,14 @@ export function useChatSessionState({
     }
 
     const container = scrollContainerRef.current;
-    const scrollRestoreState = container ? captureScrollRestoreState(container) : null;
+    const requestScrollState = container ? captureScrollRestoreState(container) : null;
+    let arrivalState: ScrollRestoreState | undefined;
 
     try {
       const slot = await sessionStore.fetchFromServer(requestSessionId, {
+        beforePublish: () => {
+          if (container && requestScrollState) arrivalState = latestScrollRestoreState(container, requestScrollState);
+        },
         limit: null,
         offset: 0,
         canRequest: () => (
@@ -1146,8 +1164,8 @@ export function useChatSessionState({
       if (!isActiveRef.current || activeSessionIdRef.current !== requestSessionId) return;
 
       if (slot && slot.status !== 'error') {
-        if (scrollRestoreState) {
-          pendingScrollRestoreRef.current = scrollRestoreState;
+        if (container && requestScrollState) {
+          pendingScrollRestoreRef.current = arrivalState ?? latestScrollRestoreState(container, requestScrollState);
         }
 
         setHasMoreMessages(false);

@@ -2,6 +2,7 @@ import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { isRozTarget } from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { keepAwakeService } from '@/modules/system/index.js';
 import { AppError } from '@/shared/index.js';
 import type { RuntimeRunInterceptor } from '@/shared/index.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -33,6 +34,8 @@ type ProviderRuntimeServiceDependencies = {
    * unset so the runtime uses the SDK's own; tests supply a scripted stream.
    */
   createQuery?: ProviderRuntimeContext['createQuery'];
+  /** Takes a keep-awake hold for one run; the returned function releases it. */
+  holdKeepAwake(): () => void;
 };
 
 const defaultDependencies: ProviderRuntimeServiceDependencies = {
@@ -42,6 +45,7 @@ const defaultDependencies: ProviderRuntimeServiceDependencies = {
   resolveResumeModel: (provider, sessionId, requestedModel) =>
     providerModelsService.resolveResumeModel(provider, sessionId, requestedModel),
   getProviderModels: (provider, workspacePath) => providerModelsService.getProviderModels(provider, workspacePath, 'execution'),
+  holdKeepAwake: () => keepAwakeService.acquire(),
 };
 
 const runtimeRunInterceptors = new Set<RuntimeRunInterceptor>();
@@ -93,28 +97,34 @@ export function createProviderRuntimeService(
     },
   });
 
-  const run = (
+  const run = async (
     providerName: LLMProvider,
     command: string,
     options: AnyRecord,
     writer: ProviderRuntimeWriter,
   ): Promise<unknown> => {
     const provider = dependencies.resolveProvider(providerName);
-    for (const interceptor of runtimeRunInterceptors) {
-      const intercepted = interceptor(provider, command, options, writer, createRuntimeContext);
-      if (intercepted !== null) return intercepted;
+    // The hold covers both ordinary runs and intercepted Roz runs, until settlement.
+    const releaseKeepAwake = dependencies.holdKeepAwake();
+    try {
+      for (const interceptor of runtimeRunInterceptors) {
+        const intercepted = interceptor(provider, command, options, writer, createRuntimeContext);
+        if (intercepted !== null) return await intercepted;
+      }
+      if (isRozTarget({
+        sessionId: options.sessionId,
+        projectPath: options.projectPath,
+        cwd: options.cwd,
+      })) {
+        throw new AppError('Open this conversation from Roz.', {
+          statusCode: 403,
+          code: 'ROZ_SESSION_LOCKED',
+        });
+      }
+      return await provider.runtime.run(command, options, writer, createRuntimeContext(provider, options));
+    } finally {
+      releaseKeepAwake();
     }
-    if (isRozTarget({
-      sessionId: options.sessionId,
-      projectPath: options.projectPath,
-      cwd: options.cwd,
-    })) {
-      return Promise.reject(new AppError('Open this conversation from Roz.', {
-        statusCode: 403,
-        code: 'ROZ_SESSION_LOCKED',
-      }));
-    }
-    return provider.runtime.run(command, options, writer, createRuntimeContext(provider, options));
   };
 
   return {

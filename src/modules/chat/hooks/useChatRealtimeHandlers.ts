@@ -4,6 +4,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
 import { showCompletionTitleIndicator } from '@/modules/chat/utils/pageTitleNotification';
 import { playSessionNotification } from '@/shared/spokenSessionNames';
+import { noteServerTime, serverNowIso } from '@/shared/serverClock';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
@@ -32,8 +33,19 @@ type UseChatRealtimeHandlersArgs = {
   setTokenBudget: (budget: Record<string, unknown> | null) => void;
   pendingPermissionRequests: PendingPermissionRequest[];
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
-  streamTimerRef: MutableRefObject<number | null>;
-  accumulatedStreamRef: MutableRefObject<string>;
+  /**
+   * Pending flush timer per session id. Keyed by session because the row each
+   * flush writes to is already per session: a single timer let a terminal
+   * frame on one session cancel another session's pending flush.
+   */
+  streamTimersRef: MutableRefObject<Map<string, number>>;
+  /**
+   * Text streamed so far for the message each session is currently writing,
+   * keyed by session id. An entry exists exactly while that session has an
+   * open streamed row. A single accumulator flushed a background session's
+   * text into whichever session started the timer.
+   */
+  accumulatedStreamsRef: MutableRefObject<Map<string, string>>;
   /**
    * Highest live `seq` observed per session. Essential for reconnect catch-up:
    * `chat.subscribe` sends this value as `lastSeq` so the server replays only
@@ -82,8 +94,8 @@ export function useChatRealtimeHandlers({
   setTokenBudget,
   pendingPermissionRequests,
   setPendingPermissionRequests,
-  streamTimerRef,
-  accumulatedStreamRef,
+  streamTimersRef,
+  accumulatedStreamsRef,
   lastSeqRef,
   statusCheckSentAtRef,
   onSessionProcessing,
@@ -158,6 +170,10 @@ export function useChatRealtimeHandlers({
         }
 
         case 'chat_subscribed': {
+          // The server stamps this ack as it sends it, which makes it the
+          // measure of how far the browser's clock is from the server's.
+          noteServerTime(msg.timestamp);
+
           // Ack for chat.subscribe: authoritative processing state plus any
           // pending tool-permission prompts for the run.
           if (!sid) return;
@@ -225,7 +241,7 @@ export function useChatRealtimeHandlers({
                 id: `task_gone_${launch.toolId}`,
                 sessionId: sid,
                 provider,
-                timestamp: new Date().toISOString(),
+                timestamp: serverNowIso(),
                 taskId: msg.taskId,
                 toolUseId: launch.toolId,
                 status: 'stopped',
@@ -253,7 +269,7 @@ export function useChatRealtimeHandlers({
             sessionStore.appendRealtime(sid, {
               id: `protocol_error_${Date.now()}`,
               sessionId: sid,
-              timestamp: new Date().toISOString(),
+              timestamp: serverNowIso(),
               provider,
               kind: 'error',
               content: String(msg.error || 'Request failed'),
@@ -288,16 +304,7 @@ export function useChatRealtimeHandlers({
       /*  Provider NormalizedMessage handling                            */
       /* -------------------------------------------------------------- */
 
-      if (sid) {
-        if (sid === activeViewSessionId) {
-          applyTranscriptFrame(msg, sid, provider, sessionStore, streamTimerRef, accumulatedStreamRef);
-        } else if (msg.kind === 'stream_delta') {
-          // Ordinary workspaces cache background rows without touching the visible stream buffer.
-          if (typeof msg.id === 'string' && msg.id) sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
-        } else if (msg.kind !== 'stream_end' && msg.kind !== 'complete') {
-          applyTranscriptFrame(msg, sid, provider, sessionStore, streamTimerRef, accumulatedStreamRef);
-        }
-      }
+      if (sid) applyTranscriptFrame(msg, sid, provider, sessionStore, streamTimersRef.current, accumulatedStreamsRef.current);
 
       if (sid && msg.kind === 'status' && (msg.text === 'steer_uncertain' || msg.text === 'steer_cancelled') && typeof msg.steerMessageId === 'string') {
         onSteerOutcome?.(sid, msg.steerMessageId, msg.text === 'steer_cancelled' ? 'cancelled' : 'uncertain');
@@ -460,8 +467,8 @@ export function useChatRealtimeHandlers({
     setTokenBudget,
     pendingPermissionRequests,
     setPendingPermissionRequests,
-    streamTimerRef,
-    accumulatedStreamRef,
+    streamTimersRef,
+    accumulatedStreamsRef,
     lastSeqRef,
     statusCheckSentAtRef,
     onSessionProcessing,

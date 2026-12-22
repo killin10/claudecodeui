@@ -17,7 +17,7 @@ import {
   registerRozProviderHooks,
   resolveActiveRozContext,
 } from '@/modules/providers/services/roz-mcp-bridge.service.js';
-import { createProviderRuntimeService } from '@/modules/providers/services/provider-runtime.service.js';
+import { createProviderRuntimeService, registerRuntimeRunInterceptor } from '@/modules/providers/services/provider-runtime.service.js';
 import type { IProvider, IProviderRuntime } from '@/shared/interfaces.js';
 import type { LLMProvider } from '@/shared/types.js';
 
@@ -59,7 +59,10 @@ function createProvider(id: LLMProvider, runtime: IProviderRuntime): IProvider {
   } as unknown as IProvider;
 }
 
-function createService(providers: IProvider[]) {
+function createService(
+  providers: IProvider[],
+  overrides: NonNullable<Parameters<typeof createProviderRuntimeService>[0]> = {},
+) {
   const providerMap = new Map(providers.map((provider) => [provider.id, provider]));
   return createProviderRuntimeService({
     listProviders: () => providers,
@@ -80,6 +83,7 @@ function createService(providers: IProvider[]) {
         DEFAULT: 'default-model',
       };
     },
+    ...overrides,
   });
 }
 
@@ -227,4 +231,66 @@ test('fails closed on Roz sessions and workspaces when Roz runtime hooks are unr
     'raw-complete',
   );
   assert.deepEqual(rawRuns, ['allowed-ordinary']);
+});
+
+test('intercepted Roz runs keep their hold until the interceptor settles', async (t) => {
+  let releaseRun!: () => void;
+  const intercepted = new Promise<void>(resolve => { releaseRun = resolve; });
+  t.after(registerRuntimeRunInterceptor(() => intercepted));
+  let holds = 0;
+  const service = createService([createProvider('pi', createRuntime())], {
+    holdKeepAwake() {
+      holds++;
+      return () => { holds--; };
+    },
+  });
+  const run = service.run('pi', 'intercepted', {}, { send() {} });
+  await Promise.resolve();
+  assert.equal(holds, 1);
+  releaseRun();
+  await run;
+  assert.equal(holds, 0);
+});
+
+test('holds the computer awake for exactly as long as each run is in progress', async () => {
+  const events: string[] = [];
+  let holdCount = 0;
+  const holdKeepAwake = () => {
+    const hold = ++holdCount;
+    events.push(`hold ${hold}`);
+    return () => {
+      events.push(`release ${hold}`);
+    };
+  };
+  let finishRun: (value: unknown) => void = () => undefined;
+  const runtime = createRuntime({
+    run(command) {
+      events.push(`run ${command}`);
+      if (command === 'fails') {
+        return Promise.reject(new Error('CLI exited with code 1'));
+      }
+      if (command === 'throws') {
+        throw new Error('spawn failed');
+      }
+      return new Promise((resolve) => {
+        finishRun = resolve;
+      });
+    },
+  });
+  const service = createService([createProvider('claude', runtime)], { holdKeepAwake });
+  const writer = { send() {} };
+
+  const pending = service.run('claude', 'long', {}, writer);
+  await Promise.resolve();
+  assert.deepEqual(events, ['hold 1', 'run long']);
+
+  finishRun('complete');
+  assert.equal(await pending, 'complete');
+  assert.deepEqual(events, ['hold 1', 'run long', 'release 1']);
+
+  // Failed runs (the promise rejects, or the runtime throws before returning
+  // one) release their hold as well.
+  await assert.rejects(service.getRunner('claude')('fails', {}, writer), /code 1/);
+  await assert.rejects(service.run('claude', 'throws', {}, writer), /spawn failed/);
+  assert.deepEqual(events.slice(3), ['hold 2', 'run fails', 'release 2', 'hold 3', 'run throws', 'release 3']);
 });

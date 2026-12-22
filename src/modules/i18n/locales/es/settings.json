@@ -224,7 +224,20 @@
       }
     }
   },
+  "keepAwake": {
+    "title": "Mantener despierto el equipo de CloudCLI mientras trabajan los agentes",
+    "description": "Evita que el equipo en el que se ejecuta CloudCLI entre en suspensión por sí solo mientras un agente está trabajando, incluso mientras espera tu respuesta o la aprobación de una herramienta, para que las ejecuciones largas no se interrumpan. Cerrar la tapa de un portátil todavía puede suspenderlo.",
+    "unsupported": "No disponible en el equipo en el que se ejecuta CloudCLI. En Linux se necesita systemd (systemd-inhibit); WSL no es compatible.",
+    "loadFailed": "No se pudo cargar este ajuste.",
+    "saveFailed": "No se pudo guardar este ajuste. Inténtalo de nuevo."
+  },
   "appearanceSettings": {
+    "chatFont": {
+      "section": "Chat",
+      "label": "Fuente de los mensajes",
+      "description": "Una fuente instalada en este dispositivo, por ejemplo «Microsoft YaHei». Separa las alternativas con comas. Deja el campo vacío para usar la fuente predeterminada. El código conserva su fuente monoespaciada.",
+      "placeholder": "Predeterminada"
+    },
     "darkMode": {
       "label": "Modo oscuro",
       "description": "Alterna entre el tema claro y el oscuro"

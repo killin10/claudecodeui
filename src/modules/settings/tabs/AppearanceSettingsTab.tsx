@@ -5,6 +5,7 @@ import { useUiPreferences, useSetUiPreference } from '@/shared/context/UiPrefere
 import { useTheme } from '@/shared/context/ThemeContext';
 import type { CodeEditorSettingsState, ProjectSortOrder, ThemeMode } from '@/shared/types';
 import { LanguageSelector } from '@/modules/i18n';
+import ChatFontSettingsRow from '@/modules/settings/tabs/ChatFontSettingsRow';
 
 type AppearanceSettingsTabProps = {
   projectSortOrder: ProjectSortOrder;
@@ -89,6 +90,12 @@ export default function AppearanceSettingsTab({
               ariaLabel={t('appearanceSettings.keepProjectsExpanded.label', { defaultValue: 'Keep projects expanded' })}
             />
           </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t('appearanceSettings.chatFont.section', { defaultValue: 'Chat' })}>
+        <SettingsCard>
+          <ChatFontSettingsRow />
         </SettingsCard>
       </SettingsSection>
 

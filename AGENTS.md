@@ -2,9 +2,12 @@
 
 ## Sync upstream updates
 
-1. Sync upstream `main` to the fork's remote `main` (`origin/main`). If the fork already contains the target upstream commit, continue from that synced branch.
-2. Run `git fetch origin`, switch to local `main`, and run `git merge --ff-only origin/main`.
-3. Switch to `develop` and run `git merge main`. Verify with `git merge-base --is-ancestor main develop` (exit code 0).
+Start on a clean `develop` (`git status -sb`). Run each step in order and stop on error. Never force-push or push `develop`.
+
+1. Run `git remote -v`. Confirm `origin` is the fork and `upstream` fetches from `git@github.com:siteboon/claudecodeui.git`. If `upstream` is missing, run `git remote add -t main upstream git@github.com:siteboon/claudecodeui.git`. Stop if it points to another repository. Keep it fetch-only with `git remote set-url --push upstream /dev/null`, then run `git fetch upstream main`.
+2. Run `git switch main` and `git merge --ff-only upstream/main`. Verify `git rev-parse main upstream/main` prints the same commit twice; do not publish local-only commits.
+3. You may fast-forward the fork with `git push origin main`. Only `main` is authorized. If the push is rejected, stop and inspect the divergence.
+4. Run `git switch develop` and `git merge main`. Resolve any conflicts and complete the merge, respecting any required pre-commit review. Verify `git merge-base --is-ancestor main develop` exits with code 0.
 
 ## Local deployment
 
