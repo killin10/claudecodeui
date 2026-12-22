@@ -28,7 +28,7 @@ import {
   invalidateProviderModelCatalog,
   resetProviderModelCatalogCacheForTests,
 } from '@/shared/hooks/useProviderModelCatalog';
-import { workspacePanels } from '@/shared/utils';
+import { workspacePanels } from '@/modules/roz/utils/workspacePanels';
 import type { ChatHostExtension } from '@/shared/types';
 import type { RozTask, RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
 
@@ -243,12 +243,16 @@ describe('roz UI', () => {
       const view = mount();
       fireEvent.click(await view.findByRole('button', { name: /Build/ }));
       await view.findByText('observing:exec');
+      expect(view.getByRole('button', { name: 'roz:observing' }).getAttribute('aria-pressed')).toBe('true');
+      expect(view.getByRole('link', { name: 'roz:fullPage' }).getAttribute('href')).toBe('/session/retired');
       await update({ latestReviewSessionId: 'review' });
       await view.findByText('observing:review');
       await update({ latestReviewSessionId: 'review2' });
       await view.findByText('observing:review2');
       fireEvent.change(view.getByRole('combobox'), { target: { value: 'exec' } });
       await view.findByText('observing:exec');
+      expect(view.getByRole('button', { name: /Build/ }).getAttribute('aria-pressed')).toBe('false');
+      expect(view.getByRole('button', { name: 'roz:observe' }).getAttribute('aria-pressed')).toBe('false');
       await update({ latestSessionId: 'exec2', latestReviewSessionId: 'review3' });
       expect(view.getByText('observing:exec')).toBeTruthy();
       view.unmount();
@@ -350,10 +354,14 @@ describe('roz UI', () => {
       taskId: 'older', role: id === 'review' ? 'reviewer' : 'executor', provider: 'pi', displayStatus: 'completed',
     }));
     try {
-      const view = render(<MemoryRouter initialEntries={[{ pathname: '/roz', state: { rozObserveSessionId: 'old' } }]}>
-        <RozPage>chat</RozPage>
+      const event = { id: 43, task: 'older', title: 'Archive', kind: 'progress', body: 'Update',
+        sessionId: 'old', artifacts: [], run: 'run', time: 1 } satisfies RozTaskEvent;
+      const view = render(<MemoryRouter initialEntries={['/roz']}>
+        <RozPage><RozTaskEventCard event={event} onReply={vi.fn()} /></RozPage>
       </MemoryRouter>);
+      fireEvent.click(view.getByRole('button', { name: 'roz:observe' }));
       await view.findByText('observing:review');
+      expect(rozApi.taskSession).toHaveBeenCalledWith('old', expect.anything());
       expect(rozApi.tasks.mock.calls.filter(([, offset]) => offset === 200)).toHaveLength(1);
       view.unmount();
     } finally {
@@ -404,7 +412,7 @@ describe('roz UI', () => {
       expect(rozApi.taskSession).not.toHaveBeenCalled();
       expect(view.queryByRole('complementary')).toBeNull();
       if (mode === 'explicit') expect(openFileInEditorSpy).toHaveBeenCalledWith('/work/report');
-      if (mode === 'deleted' || mode === 'missing') expect(workspacePanels.get('roz:')).toBeUndefined();
+      if (mode === 'deleted' || mode === 'missing' || mode === 'explicit') expect(workspacePanels.get('roz:')).toBeUndefined();
     } finally {
       wide.mockRestore();
       workspacePanels.delete('roz:');
@@ -417,7 +425,7 @@ describe('roz UI', () => {
     try {
       rozApi.taskSession.mockResolvedValueOnce(new Response(null, { status: 404 }));
       const view = render(<MemoryRouter><SessionInspector sessionId="inspected" tasks={[]}
-        onObserve={vi.fn()} onClose={vi.fn()} onQuote={vi.fn()} /></MemoryRouter>);
+        onSelectSession={vi.fn()} onClose={vi.fn()} onQuote={vi.fn()} /></MemoryRouter>);
       await view.findByText('emptyProcess');
       const pane = view.getByRole('complementary');
       expect(pane.style.width).toBe('420px');

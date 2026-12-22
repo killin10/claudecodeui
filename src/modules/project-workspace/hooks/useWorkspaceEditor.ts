@@ -2,6 +2,7 @@ import { useContext, useLayoutEffect } from 'react';
 
 import { useEditorSidebar } from '@/modules/code-editor';
 import { EditorLeaveContext } from '@/modules/project-workspace/context/EditorLeaveContext';
+import { workspaceFiles } from '@/modules/roz';
 import type { useRozWorkspace } from '@/modules/roz';
 import type { Project, ProjectSession } from '@/shared/types';
 
@@ -27,7 +28,8 @@ export function useWorkspaceEditor({ selectedProject, selectedSession, routeSess
     ? roz?.panelKey ?? (session ? 'session:' + session : 'project:' + selectedProject.projectId)
     : null;
   const editor = useEditorSidebar({
-    selectedProject, panelKey, isMobile, concealed: Boolean(roz?.selected), explicitOpen: roz?.explicitOpen,
+    selectedProject, panelKey, workspacePanels: workspaceFiles, isMobile,
+    concealed: Boolean(roz?.selected), explicitOpen: roz?.explicitOpen,
   });
   const { confirmLeave } = editor;
   useLayoutEffect(() => guard?.register(confirmLeave), [confirmLeave, guard]);

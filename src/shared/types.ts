@@ -2,32 +2,6 @@ import type { TFunction } from 'i18next';
 import type { CSSProperties, ReactNode } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
-import type { RozSessionRole, RozTask } from '@shared/roz';
-
-//----------------- ROZ ------------
-
-/** Highest-priority status to emphasize in Roz entry points. */
-export type RozVisualState = 'paused' | 'attention' | 'replying' | 'unread' | 'active' | 'scheduled' | 'idle';
-
-/** Task groups and independent main-session signals shared by the sidebar and workspace header. */
-export type RozOverview = {
-  name: string;
-  groups: Record<'active' | 'attention' | 'scheduled', RozTask[]>;
-  visualState: RozVisualState;
-  mainSessionRunning: boolean;
-  unread: boolean;
-  attentionCount: number;
-  activeCount: number;
-  scheduledCount: number;
-  paused: boolean;
-  stripTasks: RozTask[];
-  sessionTasks: RozTask[];
-  latestAttentionTitle: string;
-  nextTrigger: { at: number; title: string } | null;
-};
-
-// ---------------------------
-
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */
@@ -1189,10 +1163,10 @@ export type CodeEditorDiffInfo = {
   [key: string]: unknown;
 };
 
-/** The single reloadable right-hand panel for a workspace; never an editor buffer or a diff. */
-export type WorkspacePanel =
-  | { kind: 'task'; taskId: string; role: RozSessionRole; pinnedSessionId?: string }
-  | { kind: 'file'; path: string; projectId: string; line: number | null; editorWidth: number; editorExpanded: boolean };
+/** Reloadable file metadata only, never an editor buffer or a diff. */
+export type WorkspaceFilePanel = {
+  kind: 'file'; path: string; projectId: string; line: number | null; editorWidth: number; editorExpanded: boolean;
+};
 
 /** A file handed to the code editor for viewing or editing, carrying its display name, workspace-relative path, owning DB projectId for read/save requests and any diff to highlight. */
 export type CodeEditorFile = {

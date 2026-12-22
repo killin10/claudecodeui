@@ -99,6 +99,7 @@ vi.mock('@/modules/project-workspace/hooks/useVisualViewportKeyboardOffset', () 
 }));
 
 vi.mock('@/modules/roz', () => ({
+  workspaceFiles: new Map(),
   RozPresenceProvider: Pass,
   useRozSession: (open: boolean) => ({
     // The loading test leaves Roz unresolved while the ordinary project list arrives.

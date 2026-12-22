@@ -3,10 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useEditorSidebar } from '@/modules/code-editor/hooks/useEditorSidebar';
 import { api } from '@/shared/api';
-import { workspacePanels } from '@/shared/utils';
+import { createSessionLru, parseWorkspaceFile } from '@/shared/utils';
+
+const workspacePanels = createSessionLru('test:files', parseWorkspaceFile);
 
 const project = { projectId: 'p', fullPath: '/p', displayName: 'Project' };
-const options = { selectedProject: project, isMobile: false, panelKey: 'session:a' };
+const options = { workspacePanels, selectedProject: project, isMobile: false, panelKey: 'session:a' };
 const tree = () => Response.json(['a', 'b'].map(name => ({ type: 'file', path: '/p/' + name, name })));
 const mount = () => renderHook(useEditorSidebar, { initialProps: options });
 

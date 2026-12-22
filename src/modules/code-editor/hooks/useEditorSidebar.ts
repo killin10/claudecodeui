@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
 import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
-import type { Project, CodeEditorDiffInfo, CodeEditorFile, FileTreeNode } from '@/shared/types';
-import { workspacePanels } from '@/shared/utils';
+import type { Project, CodeEditorDiffInfo, CodeEditorFile, FileTreeNode, WorkspaceFilePanel } from '@/shared/types';
+import type { createSessionLru } from '@/shared/utils';
 
 const normalize = (path: string) => path.replace(/\\/g, '/').replace(/\/$/, '');
 const fileName = (path: string) => normalize(path).split('/').pop() || path;
@@ -35,16 +35,19 @@ type UseEditorSidebarOptions = {
   selectedProject: Project | null;
   isMobile: boolean;
   initialWidth?: number;
-  panelKey?: string | null;
   concealed?: boolean;
   explicitOpen?: boolean;
-};
+} & (
+  | { panelKey?: undefined; workspacePanels?: undefined }
+  | { panelKey: string | null; workspacePanels: ReturnType<typeof createSessionLru<WorkspaceFilePanel>> }
+);
 
 export const useEditorSidebar = ({
   selectedProject,
   isMobile,
   initialWidth = 600,
   panelKey,
+  workspacePanels,
   concealed = false,
   explicitOpen = false,
 }: UseEditorSidebarOptions) => {
@@ -110,7 +113,7 @@ export const useEditorSidebar = ({
     if (mobile.current || !window.matchMedia(WORKSPACE_SPLIT_MEDIA).matches) return;
 
     const saved = workspacePanels.get(panelKey);
-    if (saved?.kind !== 'file') return;
+    if (!saved) return;
     if (saved.projectId !== projectId) {
       workspacePanels.delete(panelKey);
       return;
@@ -141,7 +144,7 @@ export const useEditorSidebar = ({
       setEditorExpanded(saved.editorExpanded);
     }).catch(() => { /* An unavailable tree isn't evidence of deletion. */ });
     return () => request.abort();
-  }, [panelKey, projectId, root, initialWidth, concealed, explicitOpen, confirmLeave, resetEditor]);
+  }, [panelKey, workspacePanels, projectId, root, initialWidth, concealed, explicitOpen, confirmLeave, resetEditor]);
 
   useLayoutEffect(() => {
     // A key transition resets the ref before this commit's old file can be
@@ -156,7 +159,7 @@ export const useEditorSidebar = ({
       kind: 'file', projectId: editingFile.projectId, path: editingFile.path,
       line: editingFile.line ?? null, editorWidth, editorExpanded,
     });
-  }, [panelKey, editingFile, editorWidth, editorExpanded, isResizing, concealed]);
+  }, [panelKey, workspacePanels, editingFile, editorWidth, editorExpanded, isResizing, concealed]);
 
   useLayoutEffect(() => () => { editingFileRef.current = null; }, []);
 
@@ -212,7 +215,7 @@ export const useEditorSidebar = ({
   const handleCloseEditor = useCallback(() => {
     if (panelKey && !concealed) workspacePanels.delete(panelKey);
     resetEditor();
-  }, [panelKey, concealed, resetEditor]);
+  }, [panelKey, workspacePanels, concealed, resetEditor]);
 
   const handleToggleEditorExpand = useCallback(() => {
     setEditorExpanded((previous) => !previous);

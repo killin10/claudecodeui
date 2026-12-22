@@ -1,14 +1,44 @@
 import { createContext, useContext } from 'react';
 
+import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
+import type { RozTask } from '@shared/roz';
+
+/** Follow the executor until an active review actually has a native session. */
+export function activeRozSessionId(task: RozTask) {
+  return task.activeSessionRole === 'reviewer' && task.latestReviewSessionId
+    ? task.latestReviewSessionId : task.latestSessionId;
+}
+
+export function createTaskObservation(
+  tasks: ReadonlyMap<string, RozTask>,
+  selected: string | null,
+  observe?: (sessionId: string, task?: RozTask) => void,
+) {
+  return {
+    enabled: Boolean(observe),
+    target(taskId: string, fallbackSessionId?: string | null) {
+      const task = tasks.get(taskId);
+      const live = task && activeRozSessionId(task);
+      const id = live || fallbackSessionId;
+      if (!id) return null;
+      return {
+        selected: id === selected,
+        href: rozSessionLink(id),
+        // Historical sessions need their own role binding, not today's task metadata.
+        open: observe && (() => observe(id, live ? task : undefined)),
+      };
+    },
+  };
+}
+
 /** Binds embedded workspace controls to the Roz header and coordinates the two side panels. */
 export const RozWorkspaceContext = createContext<{
   toolbar: HTMLElement | null;
   unread: boolean;
   selected: string | null;
-  activeSessions?: ReadonlyMap<string, string | null | undefined>;
+  observation?: ReturnType<typeof createTaskObservation>;
   panelKey: string;
   explicitOpen: boolean;
-  observe?: (id: string) => void;
   close: () => void;
 } | null>(null);
 

@@ -9,9 +9,10 @@ import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
 import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
-import { activeRozSessionId, applyRozReplyPrefix, isCliDefaultSentinel, workspacePanels } from '@/shared/utils';
+import { applyRozReplyPrefix, isCliDefaultSentinel } from '@/shared/utils';
+import { workspacePanels } from '@/modules/roz/utils/workspacePanels';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
-import { RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
+import { activeRozSessionId, createTaskObservation, RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { TaskGroupChip } from '@/modules/roz/TaskGroupChip';
 import { ActiveTaskStrip } from '@/modules/roz/ActiveTaskStrip';
@@ -36,7 +37,7 @@ import {
   readRozOutputPath,
 } from '@/modules/roz/utils/rozNavigation';
 import { taskDisplayStatus } from '@shared/roz';
-import type { RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
+import type { RozTask, RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
 
 const wideSnapshot = () => window.matchMedia(WORKSPACE_SPLIT_MEDIA).matches;
 function listenWidth(listener: () => void) {
@@ -248,7 +249,7 @@ export function RozPage({
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   // Keep a native fallback for historical links and tasks outside the overview's first page.
   const [selection, setSelection] = useState<{ id: string; taskId?: string; pinned: boolean } | null>(null);
-  const activeSessions = useMemo(() => new Map(overview.sessionTasks.map(task => [task.id, activeRozSessionId(task)])),
+  const tasksById = useMemo(() => new Map(overview.sessionTasks.map(task => [task.id, task])),
     [overview.sessionTasks]);
   // Hand off a one-shot draft edit to the existing left composer without touching the URL.
   const [quote, setQuote] = useState<ChatHostExtension['pendingComposerTransform']>(null);
@@ -260,15 +261,19 @@ export function RozPage({
   const enabled = main && ready && wide && !isMobile;
   const visible = enabled && activeTab === 'chat';
   const followedTask = !selection?.pinned ? selection?.taskId : undefined;
-  const liveId = followedTask && activeSessions.get(followedTask);
+  const currentTask = followedTask && tasksById.get(followedTask);
+  const liveId = currentTask && activeRozSessionId(currentTask);
   const selected = visible ? liveId || selection?.id || null : null;
   const close = useCallback(() => {
     if (workspacePanels.get(panelKey)?.kind === 'task') workspacePanels.delete(panelKey);
     setSelection(null);
   }, [panelKey]);
-  const observe = useCallback((id: string, pinned = false) => {
+  const observe = useCallback((id: string, source?: RozTask | 'dropdown') => {
     onSelectChat?.();
-    const task = overview.sessionTasks.find(item => item.latestSessionId === id || item.latestReviewSessionId === id);
+    // Only routes, historical links and the native dropdown need a reverse lookup.
+    const task = source && source !== 'dropdown' ? source
+      : overview.sessionTasks.find(item => item.latestSessionId === id || item.latestReviewSessionId === id);
+    const pinned = source === 'dropdown' && (!task || activeRozSessionId(task) !== id);
     if (task) {
       workspacePanels.set(panelKey, {
         kind: 'task', taskId: task.id, role: task.latestReviewSessionId === id ? 'reviewer' : 'executor',
@@ -292,7 +297,7 @@ export function RozPage({
   const { findInspectorTask } = overview;
   // Resolve a historical link once when its task is outside the live page. Depend on the
   // missing id, not the overview snapshot: findInspectorTask itself publishes a snapshot.
-  const missingTask = followedTask && !activeSessions.has(followedTask) ? followedTask : null;
+  const missingTask = followedTask && !currentTask ? followedTask : null;
   useEffect(() => {
     if (!missingTask) return;
     const request = new AbortController();
@@ -329,9 +334,10 @@ export function RozPage({
   }, [visible, outputPath, requestedSession, selection, findInspectorTask, panelKey]);
 
   const host = useMemo(() => ({
-    toolbar, unread: overview.unread, selected, activeSessions, observe: enabled ? observe : undefined,
+    toolbar, unread: overview.unread, selected,
+    observation: createTaskObservation(tasksById, selected, enabled ? observe : undefined),
     close, panelKey, explicitOpen: Boolean(outputPath || (enabled && requestedSession)),
-  }), [toolbar, overview.unread, selected, activeSessions, enabled, observe, close, panelKey, outputPath, requestedSession]);
+  }), [toolbar, overview.unread, selected, tasksById, enabled, observe, close, panelKey, outputPath, requestedSession]);
   function quoteTask(task: RozTaskSessionContext) {
     const event = task.questionEvent ?? task.conversationEvent;
     setQuote({ id: 'inspector:' + task.taskId, apply: value => replaceRozTaskReplyPrefix(value, event ?? task.taskId, task.taskTitle) });
@@ -417,7 +423,7 @@ export function RozPage({
                   <NavLink key={chip.key} to="/roz/settings?section=execution" className={`rounded-full border px-2 py-0.5 text-[11px] ${chip.tone}`}>{chip.label}</NavLink>
                 ) : (
                   <TaskGroupChip key={chip.key} tasks={overview.groups[chip.key]} label={chip.label} tone={chip.tone}
-                    observe={host.observe} onReply={onSelectChat} />
+                    onReply={onSelectChat} />
                 ))}
               </div>
             ) : showReadyHint && (
@@ -497,7 +503,7 @@ export function RozPage({
           </NavLink>
         </div>
       )}
-      {main && <ActiveTaskStrip tasks={overview.stripTasks} selected={selected} onObserve={host.observe} onClose={close} />}
+      {main && <ActiveTaskStrip tasks={overview.stripTasks} />}
       <div className={main ? 'flex min-h-0 min-w-0 flex-1' : 'hidden'}>
       <div className="min-h-0 min-w-0 flex-1">
         {sessionState ? (
@@ -544,7 +550,8 @@ export function RozPage({
           children
         )}
       </div>
-      {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks} onObserve={observe} onClose={close} onQuote={quoteTask} onResolved={resolved} />}
+      {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks}
+        onSelectSession={id => observe(id, 'dropdown')} onClose={close} onQuote={quoteTask} onResolved={resolved} />}
       </div>
       {!main &&
         (settings ? (

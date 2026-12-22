@@ -6,8 +6,8 @@ import { Link } from 'react-router-dom';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { TaskProviderIcon } from '@/modules/roz/TaskSessionControls';
 import { TaskStatus } from '@/modules/roz/TaskStatus';
-import { rozReplyLink, rozSessionLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
-import { activeRozSessionId } from '@/shared/utils';
+import { rozReplyLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
+import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 import { taskDisplayStatus } from '@shared/roz';
 import type { RozTask } from '@shared/roz';
 
@@ -15,16 +15,15 @@ type ChipProps = {
   tasks: RozTask[];
   label: string;
   tone: string;
-  observe?: (id: string) => void;
   onReply?: () => void;
 };
 
 const action = 'rounded border px-2 py-1 text-xs hover:bg-accent focus-visible:ring-2';
 
-function TaskRow({ task, observe, close, onReply }: Pick<ChipProps, 'observe' | 'onReply'> & { task: RozTask; close: () => void }) {
+function TaskRow({ task, close, onReply }: Pick<ChipProps, 'onReply'> & { task: RozTask; close: () => void }) {
   const { t } = useTranslation('roz');
   const status = taskDisplayStatus(task);
-  const session = activeRozSessionId(task);
+  const target = useRozWorkspace()?.observation?.target(task.id);
   return <li className="space-y-2 p-3">
     <div className="flex items-center gap-2">
       <TaskProviderIcon {...task} />
@@ -33,9 +32,9 @@ function TaskRow({ task, observe, close, onReply }: Pick<ChipProps, 'observe' | 
     </div>
     <TaskExecutionLabel provider={task.provider} model={task.model} />
     <div className="flex flex-wrap gap-1.5">
-      {session && (observe
-        ? <button className={action} type="button" onClick={() => { close(); observe(session); }}>{t('observe')}</button>
-        : <Link className={action} to={rozSessionLink(session)} onClick={close}>{t('viewSession')}</Link>)}
+      {target && (target.open
+        ? <button className={action} type="button" onClick={() => { close(); target.open?.(); }}>{t('observe')}</button>
+        : <Link className={action} to={target.href} onClick={close}>{t('viewSession')}</Link>)}
       <Link className={action} to={rozTaskLink(task.id)} onClick={close}>{t('taskDetails')}</Link>
       {status === 'waiting' && <Link className={action} to={task.questionEvent ? rozReplyLink(task.questionEvent) : '/roz'}
         state={task.questionEvent ? undefined : { replyTask: { id: task.id, title: task.title } }}
@@ -45,7 +44,7 @@ function TaskRow({ task, observe, close, onReply }: Pick<ChipProps, 'observe' | 
 }
 
 /** In-place task group; portal positioning keeps it out of the workspace overflow and backdrop filters. */
-export function TaskGroupChip({ tasks, label, tone, observe, onReply }: ChipProps) {
+export function TaskGroupChip({ tasks, label, tone, onReply }: ChipProps) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -91,7 +90,7 @@ export function TaskGroupChip({ tasks, label, tone, observe, onReply }: ChipProp
       className="fixed z-50 w-[min(22rem,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-xl border bg-card text-card-foreground shadow-lg"
       style={{ ...anchor, maxHeight: `min(24rem, calc(100dvh - ${anchor.top + 8}px))` }}>
       <div className="border-b px-3 py-2 text-xs font-semibold">{label}</div>
-      <ul className="divide-y">{tasks.map(task => <TaskRow key={task.id} task={task} observe={observe} onReply={onReply} close={() => setAnchor(null)} />)}</ul>
+      <ul className="divide-y">{tasks.map(task => <TaskRow key={task.id} task={task} onReply={onReply} close={() => setAnchor(null)} />)}</ul>
     </div>, document.body)}
   </>;
 }

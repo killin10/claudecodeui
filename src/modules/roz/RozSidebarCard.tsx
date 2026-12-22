@@ -7,7 +7,7 @@ import { RozAvatar, RozRobotIcon } from '@/modules/roz/RozAvatar';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { taskDisplayStatus } from '@shared/roz';
-import type { RozOverview } from '@/shared/types';
+import type { RozOverview } from '@/modules/roz/hooks/useRozOverview';
 import { formatTime24 } from '@/shared/utils';
 import { ROZ_CONVERSATION_PATH } from '@/modules/roz/utils/rozNavigation';
 

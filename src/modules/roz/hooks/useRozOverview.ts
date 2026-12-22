@@ -5,9 +5,29 @@ import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
 import { api, readApiJson } from '@/shared/api';
 import { ROZ_TASK_STATES } from '@/shared/constants';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
-import type { RozOverview, RozVisualState, ServerEvent } from '@/shared/types';
+import type { ServerEvent } from '@/shared/types';
 import { taskDisplayStatus } from '@shared/roz';
 import type { RozSettings, RozTask } from '@shared/roz';
+
+/** Highest-priority status to emphasize in Roz entry points. */
+export type RozVisualState = 'paused' | 'attention' | 'replying' | 'unread' | 'active' | 'scheduled' | 'idle';
+
+/** Task groups and independent main-session signals shared by the sidebar and workspace header. */
+export type RozOverview = {
+  name: string;
+  groups: Record<'active' | 'attention' | 'scheduled', RozTask[]>;
+  visualState: RozVisualState;
+  mainSessionRunning: boolean;
+  unread: boolean;
+  attentionCount: number;
+  activeCount: number;
+  scheduledCount: number;
+  paused: boolean;
+  stripTasks: RozTask[];
+  sessionTasks: RozTask[];
+  latestAttentionTitle: string;
+  nextTrigger: { at: number; title: string } | null;
+};
 
 const EMPTY_OVERVIEW: RozOverview = {
   name: '',

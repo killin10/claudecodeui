@@ -1,13 +1,12 @@
-import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { PaletteOpsProvider, usePaletteOpsRegister } from '@/modules/command-palette';
 import { useFileOpenResolver } from '@/modules/project-workspace/hooks/useFileOpenResolver';
 import { useWorkspaceEditor } from '@/modules/project-workspace/hooks/useWorkspaceEditor';
-import { RozPage, useRozWorkspace } from '@/modules/roz';
+import { RozPage, useRozWorkspace, workspaceFiles as workspacePanels } from '@/modules/roz';
 import { api } from '@/shared/api';
-import { workspacePanels } from '@/shared/utils';
 
 const alpha = { projectId: 'alpha', fullPath: '/alpha', displayName: 'Alpha' };
 const beta = { projectId: 'beta', fullPath: '/beta', displayName: 'Beta' };
@@ -73,8 +72,44 @@ function EmbeddedEditor() {
   });
   const resolve = useFileOpenResolver(beta, editor.handleFileOpen);
   usePaletteOpsRegister({ openFileInEditor: path => resolve(path) });
-  return <output>{location.state ? 'requested' : 'consumed'}:{editor.editingFile?.path}</output>;
+  return <>
+    <button onClick={() => { if (editor.handleFileOpen('/beta/new.ts')) roz?.close(); }}>Open file</button>
+    <output>{location.state ? 'requested' : 'consumed'}:{editor.editingFile?.path}</output>
+  </>;
 }
+
+it('gives explicit observation priority over a saved file and restores only the last accepted panel', async () => {
+  workspacePanels.set('roz:', saved);
+  const task = { id: 'one', title: 'Build', status: 'running', provider: 'pi', latestSessionId: 'exec' };
+  vi.spyOn(api.roz, 'tasks').mockImplementation(async () => Response.json([task]));
+  vi.spyOn(api.roz, 'settings').mockImplementation(async () => Response.json({}));
+  // Hold the transcript request so only the workspace and panel lifecycles participate.
+  vi.spyOn(api.roz, 'taskSession').mockImplementation(() => new Promise(() => {}));
+  const mount = (state?: { rozObserveSessionId: string }) => render(
+    <MemoryRouter initialEntries={[{ pathname: '/roz', state }]}>
+      <PaletteOpsProvider><RozPage><EmbeddedEditor /></RozPage></PaletteOpsProvider>
+    </MemoryRouter>,
+  );
+  const first = mount({ rozObserveSessionId: 'exec' });
+  await first.findByRole('combobox');
+  expect(api.getFiles).not.toHaveBeenCalled();
+  fireEvent.click(first.getByText('Open file'));
+  await first.findByText('consumed:/beta/new.ts');
+  expect(first.queryByRole('combobox')).toBeNull();
+  first.unmount();
+
+  const second = mount();
+  await second.findByText('consumed:/beta/new.ts');
+  fireEvent.click(await second.findByRole('button', { name: /Build/ }));
+  await second.findByRole('combobox');
+  expect(second.getByText('consumed:')).toBeTruthy();
+  second.unmount();
+
+  const third = mount();
+  await third.findByRole('combobox');
+  expect(third.getByText('consumed:')).toBeTruthy();
+  expect(api.getFiles).toHaveBeenCalledTimes(1);
+});
 
 it('does not restore an old Roz file after consuming a slow relative rozOutputPath', async () => {
   workspacePanels.set('roz:', saved);

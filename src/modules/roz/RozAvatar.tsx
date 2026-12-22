@@ -1,6 +1,6 @@
 import { Bot } from 'lucide-react';
 
-import type { RozVisualState } from '@/shared/types';
+import type { RozVisualState } from '@/modules/roz/hooks/useRozOverview';
 
 type RozAvatarProps = {
   state: RozVisualState;

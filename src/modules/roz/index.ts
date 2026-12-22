@@ -1,5 +1,6 @@
 export { TaskSessionIdentity, TaskSessionObserver } from '@/modules/roz/TaskSessionControls';
 export { useTaskSession } from '@/modules/roz/hooks/useTaskSession';
+export { workspaceFiles } from '@/modules/roz/utils/workspacePanels';
 export { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 export { RozPresenceProvider } from '@/modules/roz/context/RozPresenceProvider';
 export { RozPage } from '@/modules/roz/RozPage';
