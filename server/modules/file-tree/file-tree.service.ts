@@ -99,7 +99,8 @@ function resolvePathInsideProject(projectRoot: string, targetPath: string): stri
     : path.resolve(projectRoot, targetPath);
   const normalizedProjectRoot = path.resolve(projectRoot) + path.sep;
 
-  if (!resolvedPath.startsWith(normalizedProjectRoot)) {
+  // Never interpret a viewer's workspace shortcut as a literal project-local "~".
+  if (/^~(?:$|[\\/])/.test(targetPath) || !resolvedPath.startsWith(normalizedProjectRoot)) {
     throw createFileTreeError('Path must be under project root', 403, 'PATH_OUTSIDE_PROJECT');
   }
 
@@ -340,6 +341,12 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     return validation.resolvedPath || targetPath;
   }
 
+  async function resolveUnderReadableRoots(projectRoot: string, candidatePath: string): Promise<string | null> {
+    const readOnlyPath = await dependencies.workspace.resolveReadOnlyRootPath(candidatePath);
+    // Projects imported from existing sessions can live outside the configured workspace.
+    return readOnlyPath ?? resolvePathUnderRoots(candidatePath, [projectRoot, dependencies.workspace.rootPath]);
+  }
+
   /**
    * Resolves a path the viewer is allowed to read.
    *
@@ -356,19 +363,31 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
    * the project can be changed.
    */
   async function resolveReadablePath(projectRoot: string, targetPath: string): Promise<string> {
-    if (path.isAbsolute(targetPath)) {
-      const readOnlyPath = await dependencies.workspace.resolveReadOnlyRootPath(targetPath);
-      if (readOnlyPath) {
-        return readOnlyPath;
-      }
-
-      const workspacePath = await resolvePathUnderRoots(targetPath, [dependencies.workspace.rootPath]);
-      if (workspacePath) {
-        return workspacePath;
-      }
+    const expanded = expandWorkspacePath(dependencies.workspace.rootPath, targetPath);
+    const candidatePath = path.resolve(projectRoot, expanded);
+    const readablePath = await resolveUnderReadableRoots(projectRoot, candidatePath);
+    if (readablePath) {
+      return readablePath;
     }
 
-    return resolvePathInsideProject(projectRoot, targetPath);
+    // realpath fails for missing files too. Only report 404 when the closest
+    // existing ancestor is readable. Never fall back to a lexical project
+    // check: even a project-local link can point outside every allowed root.
+    let current = candidatePath;
+    while (true) {
+      try {
+        await fileSystem.lstat(current);
+        break;
+      } catch (error) {
+        const parent = path.dirname(current);
+        if (readErrorCode(error) !== 'ENOENT' || parent === current) break;
+        current = parent;
+      }
+    }
+    if (current !== candidatePath && await resolveUnderReadableRoots(projectRoot, current)) {
+      throw createFileTreeError('File not found', 404, 'FILE_NOT_FOUND');
+    }
+    throw createFileTreeError('Path must be under project root', 403, 'PATH_OUTSIDE_PROJECT');
   }
 
   async function cleanupTemporaryFiles(files: FileTreeUploadedFile[]): Promise<void> {

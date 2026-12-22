@@ -4,6 +4,7 @@ import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { text } from 'node:stream/consumers';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -331,7 +332,7 @@ test('listProjectFiles shares the entry limit across nested directories', async 
   );
 });
 
-test('readTextFile rejects traversal before invoking the filesystem adapter', async () => {
+test('readTextFile rejects traversal before reading any content', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const readPaths: string[] = [];
   const fileSystem = createFakeFileSystem({
@@ -352,7 +353,7 @@ test('readTextFile rejects traversal before invoking the filesystem adapter', as
 });
 
 test('readTextFile reports a directory as a client error, not a 500', async () => {
-  const projectRoot = path.resolve('file-tree-test-project');
+  const projectRoot = path.dirname(testDirectory);
   const fileSystem = createFakeFileSystem({
     readTextFile: async () => {
       const error = new Error('EISDIR: illegal operation on a directory, read');
@@ -363,7 +364,7 @@ test('readTextFile reports a directory as a client error, not a 500', async () =
   const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
 
   await assert.rejects(
-    service.readTextFile('project-1', 'decisions'),
+    service.readTextFile('project-1', path.basename(testDirectory)),
     (error: unknown) => error instanceof AppError
       && error.code === 'EISDIR'
       && error.statusCode === 400
@@ -456,6 +457,9 @@ test('the temp directory can be browsed and read, but never written to', async (
 
     const opened = await service.readTextFile('project-1', outputPath);
     assert.equal(opened.content, 'what the agent found');
+    const relativeOutput = path.relative(projectRoot, outputPath);
+    assert.equal((await service.readTextFile('project-1', relativeOutput)).content, opened.content);
+    await assert.rejects(service.openFile('project-1', relativeOutput + '.missing'), { statusCode: 404 });
 
     const streamed = await service.openFile('project-1', outputPath);
     streamed.stream.destroy();
@@ -532,6 +536,48 @@ test('reading through a symlink out of the temp directory is still refused', asy
   }
 });
 
+test('a registered project outside the workspace remains a read root, even through a link', async (t) => {
+  const fixture = await fsPromises.mkdtemp(path.join(testDirectory, 'file-tree-registered-'));
+  t.after(() => fsPromises.rm(fixture, { recursive: true, force: true }));
+  const workspace = path.join(fixture, 'workspace');
+  const project = path.join(fixture, 'project');
+  const linkedProject = path.join(fixture, 'linked-project');
+  await fsPromises.mkdir(workspace);
+  await fsPromises.mkdir(project);
+  await fsPromises.symlink(project, linkedProject);
+  await fsPromises.writeFile(path.join(project, 'README.md'), 'project content');
+  await fsPromises.writeFile(path.join(fixture, 'outside.md'), 'outside');
+  await fsPromises.symlink(fixture, path.join(project, 'escape'));
+
+  for (const root of [project, linkedProject]) {
+    const service = createRealFileSystemService(root, workspace);
+    const opened = await service.readTextFile('project-1', 'README.md');
+    assert.equal(opened.content, 'project content');
+    const streamed = await service.openFile('project-1', path.join(root, 'README.md'));
+    assert.equal(await text(streamed.stream), opened.content);
+    await assert.rejects(service.readTextFile('project-1', 'missing.md'), { statusCode: 404 });
+    await assert.rejects(service.openFile('project-1', 'missing/file.md'), { statusCode: 404 });
+
+    const forbidden = { statusCode: 403, code: 'PATH_OUTSIDE_PROJECT' };
+    for (const ref of ['../outside.md', 'escape/outside.md', 'escape/missing.md']) {
+      await assert.rejects(service.readTextFile('project-1', ref), forbidden);
+      await assert.rejects(service.openFile('project-1', ref), forbidden);
+    }
+  }
+});
+
+test('writes reject the bare workspace alias instead of modifying a literal project file', async (t) => {
+  const project = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'file-tree-alias-'));
+  t.after(() => fsPromises.rm(project, { recursive: true, force: true }));
+  const service = createRealFileSystemService(project);
+  const literal = path.join(project, '~');
+  await fsPromises.writeFile(literal, 'original');
+  const forbidden = { statusCode: 403, code: 'PATH_OUTSIDE_PROJECT' };
+  await assert.rejects(service.saveTextFile('project-1', '~', 'changed'), forbidden);
+  await assert.rejects(service.deleteEntry({ projectId: 'project-1', targetPath: '~' }), forbidden);
+  assert.equal(await fsPromises.readFile(literal, 'utf8'), 'original');
+});
+
 test('a file in another folder of the workspace can be read, but never written to', async () => {
   // Both sit beside this file, outside every read-only root, for the reason
   // given in the symlink test above.
@@ -550,26 +596,51 @@ test('a file in another folder of the workspace can be read, but never written t
 
     const service = createRealFileSystemService(projectRoot, workspaceRoot);
 
-    const opened = await service.readTextFile('project-1', reportPath);
-    assert.equal(opened.content, 'what the run found');
-    const streamed = await service.openFile('project-1', reportPath);
-    streamed.stream.destroy();
+    const projectId = 'project-1';
+    const canonicalReport = await fsPromises.realpath(reportPath);
+    for (const ref of [
+      reportPath, '../.runs/run-1/report.md', 'a/../../.runs/run-1/report.md', '~/.runs/run-1/report.md',
+    ]) {
+      const opened = await service.readTextFile(projectId, ref);
+      assert.equal(opened.path, canonicalReport);
+      assert.equal(opened.content, 'what the run found');
+      const streamed = await service.openFile(projectId, ref);
+      assert.equal(await text(streamed.stream), opened.content);
+    }
 
-    await assert.rejects(
-      service.saveTextFile('project-1', reportPath, 'overwritten'),
-      (error: unknown) => (error as AppError).code === 'PATH_OUTSIDE_PROJECT',
-    );
-    await assert.rejects(
-      service.deleteEntry({ projectId: 'project-1', targetPath: reportPath }),
-      (error: unknown) => (error as AppError).code === 'PATH_OUTSIDE_PROJECT',
-    );
+    const forbidden = { statusCode: 403, code: 'PATH_OUTSIDE_PROJECT' };
+    for (const dir of [siblingDirectory, '../.runs/run-1', '~/.runs/run-1', '~']) {
+      const targetPath = path.join(dir, 'report.md');
+      await assert.rejects(service.saveTextFile(projectId, targetPath, 'changed'), forbidden);
+      await assert.rejects(service.createEntry({ projectId, parentPath: dir, name: 'new.md', type: 'file' }), forbidden);
+      await assert.rejects(service.renameEntry({ projectId, oldPath: targetPath, newName: 'new.md' }), forbidden);
+      await assert.rejects(service.deleteEntry({ projectId, targetPath }), forbidden);
+      const temporaryPath = path.join(projectRoot, 'upload.tmp');
+      await fsPromises.writeFile(temporaryPath, 'upload');
+      await assert.rejects(service.storeUploadedFiles({
+        projectId, targetPath: dir, relativePaths: [], requestedFileCount: 1,
+        files: [{ originalName: 'new.md', temporaryPath, size: 6, mimeType: 'text/plain' }],
+      }), forbidden);
+    }
+    assert.deepEqual(await fsPromises.readdir(siblingDirectory), ['report.md']);
+
     assert.equal(await fsPromises.readFile(reportPath, 'utf8'), 'what the run found');
 
-    // A link inside the workspace does not open what lies outside it.
-    await assert.rejects(
-      service.readTextFile('project-1', path.join(workspaceRoot, 'escape', 'secret.txt')),
-      (error: unknown) => (error as AppError).code === 'PATH_OUTSIDE_PROJECT',
-    );
+    for (const ref of ['missing.md', '../.runs/missing.md', '~/.runs/missing/report.md', reportPath + '.missing']) {
+      await assert.rejects(service.readTextFile(projectId, ref), { statusCode: 404 });
+      await assert.rejects(service.openFile(projectId, ref), { statusCode: 404 });
+    }
+
+    await fsPromises.symlink(outsideDirectory, path.join(projectRoot, 'escape'));
+    const outsidePath = path.join(outsideDirectory, 'secret.txt');
+    for (const ref of [
+      path.relative(projectRoot, outsidePath), path.relative(projectRoot, outsidePath + '.missing'),
+      path.join(workspaceRoot, 'escape', 'secret.txt'), '../escape/secret.txt', '~/escape/secret.txt',
+      'escape/secret.txt', '../escape/missing.md',
+    ]) {
+      await assert.rejects(service.readTextFile(projectId, ref), forbidden);
+      await assert.rejects(service.openFile(projectId, ref), forbidden);
+    }
   } finally {
     await fsPromises.rm(workspaceRoot, { recursive: true, force: true });
     await fsPromises.rm(outsideDirectory, { recursive: true, force: true });

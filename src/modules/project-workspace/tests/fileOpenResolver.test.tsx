@@ -60,6 +60,30 @@ test('an absolute path inside the project resolves to itself, as before', async 
   assert.equal(onFileOpen.mock.calls[0][0], `${ROOT}/src/foo.ts`);
 });
 
+test.each([
+  '../sibling/CLAUDE.md',
+  'a/../../sibling/CLAUDE.md',
+  './a//./../../sibling/CLAUDE.md',
+  '~/sibling/CLAUDE.md',
+])('keeps %s instead of opening the project copy', async (ref) => {
+  const { resolve, onFileOpen } = setup();
+  const diffInfo = { old_string: 'before', new_string: 'after' };
+  resolve(ref, diffInfo, 12);
+  await waitFor(() => assert.equal(onFileOpen.mock.calls.length, 1));
+  assert.deepEqual(onFileOpen.mock.calls, [[ref, diffInfo, 12]]);
+  assert.equal(getFiles.mock.calls.length, 0);
+});
+
+test.each(['./src/foo.ts', 'a/b/../foo.ts', 'src/../foo.ts'])(
+  'keeps matching project-local reference %s',
+  async (ref) => {
+    const { resolve, onFileOpen } = setup();
+    resolve(ref);
+    await waitFor(() => assert.equal(onFileOpen.mock.calls[0]?.[0], `${ROOT}/src/foo.ts`));
+    assert.equal(getFiles.mock.calls.length, 1);
+  },
+);
+
 test('partial references still match against the tree', async () => {
   const { resolve, onFileOpen } = setup();
   resolve('foo.ts');

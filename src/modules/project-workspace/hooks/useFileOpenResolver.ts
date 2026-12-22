@@ -26,6 +26,19 @@ const normalize = (value: string): string => value.replace(/\\/g, '/');
 // POSIX one answer an honest 404 instead of opening some other file.
 const isAbsoluteRef = (value: string): boolean => /^(\/|[A-Za-z]:\/)/.test(value);
 
+// Only check depth; the server needs the original reference, not a rewritten path.
+function needsExactPath(ref: string): boolean {
+  if (isAbsoluteRef(ref) || ref.startsWith('~/')) return true;
+
+  let depth = 0;
+  for (const segment of ref.split('/')) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..' && depth === 0) return true;
+    depth += segment === '..' ? -1 : 1;
+  }
+  return false;
+}
+
 const flatten = (nodes: FileNode[], out: FlatFile[]): void => {
   for (const node of nodes) {
     if (node.type === 'file') {
@@ -67,6 +80,7 @@ export function useFileOpenResolver(
   onFileOpen: OnFileOpen,
 ): OnFileOpen {
   const projectId = selectedProject?.projectId;
+  // Cache the in-flight request so repeated partial references share one tree per project.
   const cacheRef = useRef<{ projectId?: string; files: Promise<FlatFile[]> | null }>({
     projectId: undefined,
     files: null,
@@ -106,12 +120,8 @@ export function useFileOpenResolver(
       // link text can carry surrounding whitespace, which the API would take as
       // part of the filename and answer with a 404.
       const ref = normalize(filePath).trim();
-      // An absolute path already names one exact file: matching it against the
-      // tree can only send it somewhere else — `/home/user/.config/NOTES.md`
-      // used to fall through to the filename match and silently open the
-      // project's own `NOTES.md`. A path that exists is unaffected; one that no
-      // longer does now reports that instead of opening a same-named file.
-      if (isAbsoluteRef(ref)) {
+      // A basename fallback could silently substitute a same-named project file.
+      if (needsExactPath(ref)) {
         onFileOpen(ref, diffInfo, line);
         return;
       }
