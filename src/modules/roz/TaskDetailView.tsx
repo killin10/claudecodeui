@@ -1,8 +1,6 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import {
   ArrowLeft,
   Clock,
@@ -14,6 +12,7 @@ import {
 
 import { api, readApiJson } from '@/shared/api';
 import { copyTextToClipboard, createClientToken, formatDateTime24 } from '@/shared/utils';
+import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { TaskDependencies } from '@/modules/roz/TaskDependencies';
@@ -37,16 +36,6 @@ const RUN_KEYS: Record<string, string> = {
   succeeded: 'succeeded',
   cancelled: 'cancelled',
 };
-
-function TaskMarkdown({ children }: { children: string }) {
-  return (
-    <div className="prose prose-sm max-w-none overflow-x-auto break-words leading-relaxed text-foreground/95 dark:prose-invert [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p]:whitespace-pre-line [&_ul]:my-1.5">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>
-        {children}
-      </ReactMarkdown>
-    </div>
-  );
-}
 
 /** Rendered by RozTasksView on `/roz/tasks/:id` to inspect and control a single task. */
 export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh: () => Promise<void> }) {

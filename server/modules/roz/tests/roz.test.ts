@@ -39,6 +39,9 @@ test('background reports stay quiet and scannable without changing the reporting
   assert.match(task, /deliver_result.summary.*5 seconds.*first sentence.*short commit or link/);
   assert.match(task, /2–4.*bold keywords.*limitations.*one line.*verification and deployment/);
   assert.match(task, /64-character SHA.*cleanup.*deployment IDs.*artifact/);
+  assert.match(task, /read-only.*1,500–2,000.*main table.*summary/i);
+  assert.match(task, /multi-section designs.*oversized tables/);
+  assert.match(rozInstructions(''), /taskUpdates.recent.*read_artifact/);
   assert.match(task, /ask_user\(summary, question, eventKey, artifacts\?\)/);
   assert.match(task, /distinct eventKey.*only for retries/);
   assert.match(task, /cumulative digest.*80–180.*entire task/);
@@ -920,6 +923,30 @@ test('a bound task can report after its submission ends and retry a delivered oc
   } finally {
     server.close();
   }
+});
+
+test('recent updates index only the artifacts of each event without paths or bodies', async () => {
+  const { recordTaskEvent, taskContext, taskEvents } = await import('../roz-events.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('context-owner','unused')").run().lastInsertRowid);
+  const task = rozService.create(owner, execution('context'), {
+    title: 'Report', requirement: 'Compare', criteria: 'Summarize', requiresApproval: false,
+  });
+  const run = db.prepare(`UPDATE roz_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(task.id) as RozRun;
+  recordTaskEvent(run, 'progress', 'Preparing');
+  reportResult(run, 'ready', { outcome: 'completed', summary: 'Inline table',
+    artifacts: ['First', 'Second'].map(title => ({ title, body: 'Only on demand' })) });
+  const index = rozService.detail(owner, task.id).artifacts.reverse().map(({ id, title, version }) => ({ id, title, version }));
+  assert.equal(index.length, 2);
+  const { recent } = taskContext(owner);
+  assert.equal(recent.length, 2);
+  assert.ok(!('artifacts' in recent[0]));
+  assert.deepEqual(recent[1].artifacts, index);
+  assert.equal(recent[1].body, 'Inline table');
+  assert.ok(!JSON.stringify(recent).includes('Only on demand'));
+  assert.ok(!taskContext(1).recent.some(row => row.taskId === task.id));
+  assert.deepEqual(taskEvents(owner, 0)[1].artifacts.map(a => a.version), [1, 2]);
+  settle(run, 'succeeded', '');
 });
 
 test('deleting a task drains its run and keeps its conversation, reported files and artifact versions', async () => {

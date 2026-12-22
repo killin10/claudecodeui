@@ -21,7 +21,7 @@ import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
 import { validateConsolidationSettings } from './roz-digest-settings.js';
 import { rozContext } from './roz-context-store.js';
-import { recordTaskEvent } from './roz-events.js';
+import { recordTaskEvent, type taskContext } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
 import { wakeRozWorker } from './roz-wake.js';
@@ -69,10 +69,7 @@ export type RozMainRunInput = RozRunInputBase & {
   task?: undefined;
   rozName?: string;
   interactive?: true;
-  taskUpdates?: {
-    recent: Array<{ taskId: string; run: string; role: string; body: string }>;
-    questions: Array<{ taskId: string; title: string; questionId: string; question: string; revision: number }>;
-  };
+  taskUpdates?: ReturnType<typeof taskContext>;
   quotedEvent?: { taskId: string; kind: string; reference: string; body: string };
 };
 

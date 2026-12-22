@@ -238,5 +238,5 @@ export type RozTaskEvent = {
   deleted?: number;
   filesReported?: number;
   files?: RozOutputFile[];
-  artifacts: { id: string; title: string; path?: string }[];
+  artifacts: { id: string; title: string; version?: number; path?: string }[];
 };

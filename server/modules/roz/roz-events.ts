@@ -1,7 +1,7 @@
 import { rozDb } from '@/modules/database/index.js';
 import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifications/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import type { RozRun, RozTaskEvent, RozArchivedMainPage } from '@/shared/index.js';
+import type { RozArtifact, RozRun, RozTaskEvent, RozArchivedMainPage } from '@/shared/index.js';
 
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozArtifactPath } from './roz-paths.js';
@@ -95,6 +95,7 @@ export function taskEvents(owner: number, after: number): RozTaskEvent[] {
     list.push({
       id: artifact.id,
       title: artifact.title,
+      version: artifact.version,
       path: !workspaceMoving && artifact.baseDirectory
         ? rozArtifactPath(artifact.baseDirectory, artifact.task, artifact.version)
         : undefined,
@@ -126,7 +127,22 @@ export function archivedMainTurns(owner: number, session: string, before: number
 
 /** Both new and resumed main threads receive recent task messages and outstanding questions. Used by `roz-session.ts` and `roz-worker.ts`. */
 export function taskContext(owner: number) {
-  return rozDb.getTaskContext(owner);
+  const { recent, questions } = rozDb.getTaskContext(owner);
+  // A run may report several times. Batch by the exact timeline entries, never by run or task.
+  const byEntry = new Map<number, Pick<RozArtifact, 'id' | 'title' | 'version'>[]>();
+  for (const { timelineEntryId, id, title, version } of rozDb.listEventArtifactsForEntries(recent.map(row => row.id))) {
+    if (timelineEntryId == null) continue;
+    const artifacts = byEntry.get(timelineEntryId) ?? [];
+    artifacts.push({ id, title, version });
+    byEntry.set(timelineEntryId, artifacts);
+  }
+  return {
+    questions,
+    recent: recent.map(({ id, ...event }) => {
+      const artifacts = byEntry.get(id);
+      return { ...event, ...(artifacts && { artifacts }) };
+    }),
+  };
 }
 
 /** Resolve a quoted conversation event against the authenticated owner's durable transcript. Used by `roz-mcp.ts`, `roz-session.ts`, and `roz-worker.ts`. */

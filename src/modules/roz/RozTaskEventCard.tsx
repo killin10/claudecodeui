@@ -1,10 +1,10 @@
-import { Activity, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, FileText } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Activity, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, CircleHelp } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import ReactMarkdown from 'react-markdown';
 import { Link, useLocation } from 'react-router-dom';
-import remarkGfm from 'remark-gfm';
 
+import { ArtifactReader } from '@/modules/roz/ArtifactReader';
+import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import {
   normalizeRozEventHash,
   rozEventHash,
@@ -150,6 +150,56 @@ function EventTime({ time }: { time: number }) {
   );
 }
 
+const PREVIEW_HEIGHT = 360;
+
+function EventBody({ event, targeted }: { event: RozTaskEvent; targeted: boolean }) {
+  const { t } = useTranslation('roz');
+  const location = useLocation();
+  const content = useRef<HTMLDivElement>(null);
+  // The rendered height depends on wrapping, code and tables, not character count.
+  const [overflows, setOverflows] = useState(false);
+  const long = event.kind === 'delivery' && overflows;
+  // An explicit collapse lasts until a new quoted jump needs the whole passage.
+  const [choice, setChoice] = useState<{ open: boolean; key: string }>();
+  const quoted = targeted && typeof location.state?.rozQuote === 'string';
+  const expanded = quoted && choice?.key !== location.key ? true : Boolean(choice?.open);
+  const clipped = long && !expanded;
+
+  useLayoutEffect(() => {
+    const node = content.current;
+    if (!node || event.kind !== 'delivery') return;
+    const measure = () => setOverflows(node.scrollHeight > PREVIEW_HEIGHT);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [event.kind, event.body]);
+
+  const Chevron = expanded ? ChevronUp : ChevronDown;
+  return (
+    <div className="min-w-0">
+      <div data-quote-body
+        data-quote-prefix={!event.deleted && event.kind !== 'system' ? formatRozTaskReplyPrefix(event.id, event.title) : undefined}
+        onFocusCapture={() => { if (clipped) setChoice({ open: true, key: location.key }); }}
+        style={clipped ? {
+          maxHeight: PREVIEW_HEIGHT, overflow: 'clip',
+          maskImage: 'linear-gradient(black calc(100% - 48px), transparent)',
+        } : undefined}>
+        <div ref={content}><TaskMarkdown>{event.body}</TaskMarkdown></div>
+      </div>
+      {long && (
+        <button type="button" data-quote-ignore="true" aria-expanded={expanded}
+          className="mx-auto flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium text-primary hover:bg-accent"
+          onClick={() => setChoice({ open: !expanded, key: location.key })}>
+          {t(expanded ? 'collapseDelivery' : 'expandDelivery')}
+          <Chevron aria-hidden="true" size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 type RozTaskEventCardProps = {
   collapsedByDefault?: boolean;
   event: RozTaskEvent;
@@ -197,7 +247,7 @@ export function RozTaskEventCard({
     return () => clearTimeout(timer);
   }, [targeted, collapsed, location.key, location.state]);
 
-  const cardClass = `rounded-xl border text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`;
+  const cardClass = `min-w-0 max-w-full rounded-xl border text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`;
   const badge = (
     <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${style.badge}`}>
       <KindIcon aria-hidden="true" className="h-3 w-3" />
@@ -243,43 +293,12 @@ export function RozTaskEventCard({
           </button>
         )}
       </div>
-      <div
-        data-quote-body
-        data-quote-prefix={!event.deleted && event.kind !== 'system' ? formatRozTaskReplyPrefix(event.id, event.title) : undefined}
-        className="prose prose-sm max-w-none overflow-x-auto break-words leading-relaxed text-foreground/95 dark:prose-invert [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_p]:whitespace-pre-line [&_ul]:my-1.5"
-      >
-        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>
-          {event.body}
-        </ReactMarkdown>
-      </div>
+      <EventBody key={event.id} event={event} targeted={targeted} />
       {event.artifacts.length > 0 && (
-        <div data-quote-ignore="true" className="space-y-1.5">
-          {event.artifacts.map((artifact) => (
-            <div key={artifact.id} className="rounded-lg border border-border/60 bg-background/70 px-2.5 py-1.5">
-              {artifact.path && onFileOpen ? (
-                <button
-                  type="button"
-                  className="flex w-full items-start gap-2 text-start text-primary hover:underline"
-                  onClick={() => onFileOpen(artifact.path!)}
-                >
-                  <FileText aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{artifact.title}</span>
-                    <code className="block break-all text-xs text-muted-foreground">{artifact.path}</code>
-                  </span>
-                </button>
-              ) : (
-                !event.deleted && (
-                  <Link
-                    to={rozTaskLink(event.task, artifact.id)}
-                    className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
-                  >
-                    <FileText aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                    {artifact.title}
-                  </Link>
-                )
-              )}
-            </div>
+        <div data-quote-ignore="true" className="min-w-0 space-y-1.5">
+          {event.artifacts.map(artifact => (
+            <ArtifactReader key={artifact.id} artifact={artifact} taskId={event.task}
+              deleted={event.deleted} onFileOpen={onFileOpen} />
           ))}
         </div>
       )}

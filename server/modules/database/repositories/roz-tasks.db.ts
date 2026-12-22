@@ -974,7 +974,7 @@ export const rozTasksDb = {
   },
 
   getTaskContext(owner: number): {
-    recent: Array<{ taskId: string; run: string; role: string; body: string }>;
+    recent: Array<{ id: number; taskId: string; run: string; role: string; body: string }>;
     questions: Array<{ taskId: string; title: string; questionId: string; question: string; revision: number }>;
   } {
     const db = getConnection();
@@ -982,12 +982,12 @@ export const rozTasksDb = {
       recent: (
         db
           .prepare(
-            `SELECT m.subject_task_id AS taskId, ${TIMELINE_RUN_REF_SQL} AS run, m.role, m.body
+            `SELECT m.id, m.subject_task_id AS taskId, ${TIMELINE_RUN_REF_SQL} AS run, m.role, m.body
              FROM roz_timeline_entries m
              WHERE m.owner = ? AND m.entry_kind = 'task_event' AND m.role <> 'system'
              ORDER BY m.id DESC LIMIT 16`,
           )
-          .all(owner) as Array<{ taskId: string; run: string; role: string; body: string }>
+          .all(owner) as Array<{ id: number; taskId: string; run: string; role: string; body: string }>
       ).reverse(),
       questions: db
         .prepare(

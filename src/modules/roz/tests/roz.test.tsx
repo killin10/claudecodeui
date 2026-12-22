@@ -225,7 +225,7 @@ describe('roz UI', () => {
     }
   });
 
-  it('renders task event cards with artifact/file open callbacks and hides reply for deleted tasks', () => {
+  it('keeps artifact paths in tooltips, opens delivered files and hides reply for deleted tasks', () => {
     const opened: string[] = [];
     const replied: Array<[number, string]> = [];
     const activeEvent: RozTaskEvent = {
@@ -254,7 +254,8 @@ describe('roz UI', () => {
     assert.equal(getByText('zai-coding-cn/glm-5.3').tagName, 'CODE');
     assert.equal(getByText('roz:openSession').closest('a')?.pathname, '/session/session-1');
     getByText('Pi · fixture-model');
-    fireEvent.click(getByText('Summary'));
+    assert.equal(getByText('Summary').closest('button')?.title, '/tmp/summary.md');
+    assert.equal(queryByText('/tmp/summary.md'), null);
     fireEvent.click(getByRole('button', { expanded: false }));
     const body = getByText('主服务实测');
     assert.equal(body.closest('[data-quote-ignore]'), null);
@@ -264,7 +265,7 @@ describe('roz UI', () => {
     }
     fireEvent.click(getByText('/tmp/report.md'));
     fireEvent.click(getByText('roz:reply'));
-    assert.deepEqual(opened, ['/tmp/summary.md', '/tmp/report.md']);
+    assert.deepEqual(opened, ['/tmp/report.md']);
     assert.deepEqual(replied, [[12, 'Weekly Report']]);
 
     rerender(
@@ -1652,7 +1653,10 @@ describe('roz UI', () => {
     const catalogs = Object.values(import.meta.glob<Record<string,string>>('../../../../shared/i18n/roz/*.json',{eager:true,import:'default'}));
     expect(catalogs).toHaveLength(15);
     for (const catalog of catalogs) {
-      for (const key of ['expandProgress', 'collapseProgress']) expect(catalog[key]?.trim()).toBeTruthy();
+      for (const key of ['expandProgress', 'collapseProgress', 'expandDelivery', 'collapseDelivery',
+        'copyArtifact', 'openInEditor', 'artifactError', 'artifactCopied', 'artifactCopyFailed']) {
+        expect(catalog[key]?.trim()).toBeTruthy();
+      }
       const keys = Object.keys(catalogs[0]).filter(key=>key.startsWith('consolidation'));
       expect(keys.length).toBeGreaterThanOrEqual(15);
       for (const key of keys) expect(catalog[key]?.trim()).toBeTruthy();
