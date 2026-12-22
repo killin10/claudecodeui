@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import SubscriptionUsagePanel from '@/modules/chat/modals/SubscriptionUsagePanel';
 import { setActiveAuthUserKey } from '@/shared/authToken';
+import { SUBSCRIPTION_PROVIDERS } from '@/shared/constants';
 import type { SubscriptionUsage } from '@/shared/types';
 
 const subscriptionUsage = vi.hoisted(() => vi.fn());
@@ -94,6 +95,47 @@ describe('SubscriptionUsagePanel', () => {
     getByText('Google AI Pro');
     getByText('chat:subscriptionUsage.resetPassed');
     getByText('GLM Coding Plan is not connected in OpenCode.');
+  });
+
+  it.each([
+    [null, '—', null],
+    [Number.NaN, '—', null],
+    [-1, '0%', 0],
+    [0, '0%', 0],
+    [Number.EPSILON, '<1%', Number.EPSILON],
+    [0.12, '<1%', 0.12],
+    [0.125, '<1%', 0.125],
+    [0.4997, '<1%', 0.4997],
+    [0.99, '<1%', 0.99],
+    [0.999, '<1%', 0.999],
+    [1, '1%', 1],
+    [12.5, '13%', 12.5],
+    [100, '100%', 100],
+    [101, '100%', 100],
+  ] as const)('shows %s as %s without rounding the progress value for any provider', async (usedPercent, label, value) => {
+    // Return parsed data directly so JSON serialization cannot turn NaN into null before rendering.
+    subscriptionUsage.mockImplementation(async (provider: SubscriptionUsage['provider']) => ({
+      json: async () => ({
+        data: {
+          provider, status: 'ok', plan: null, observedAt: null,
+          windows: [{
+            key: 'primary', period: 'five_hour', scope: provider, usedPercent,
+            resetsAt: provider === 'codex' ? '2026-11-08T12:00:00Z' : null,
+          }],
+        } satisfies SubscriptionUsage,
+      }),
+    }));
+    const { findByRole } = render(<SubscriptionUsagePanel />);
+    for (const provider of SUBSCRIPTION_PROVIDERS) {
+      const bar = await findByRole('progressbar', { name: `chat:subscriptionUsage.period.five_hour · ${provider}` });
+      const fill = bar.firstElementChild as HTMLElement;
+      const text = within(bar.parentElement!).getByText(label);
+      assert.equal(bar.getAttribute('aria-valuenow'), value === null ? null : String(value));
+      assert.equal(fill.style.width, `${value ?? 0}%`);
+      assert.equal(fill.style.minWidth, value !== null && value > 0 ? '2px' : '');
+      assert.equal(text.classList.contains('line-through'), provider === 'codex');
+      assert.equal(fill.classList.contains('bg-muted-foreground/30'), provider === 'codex');
+    }
   });
 
   it('refresh asks the server to bypass its cache', async () => {

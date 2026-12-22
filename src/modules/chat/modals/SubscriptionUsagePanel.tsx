@@ -34,6 +34,12 @@ function windowLabel(t: TFunction, window: SubscriptionUsageWindow): string {
   return window.scope ? `${period} · ${window.scope}` : period;
 }
 
+function formatUsedPercent(percent: number | null): string {
+  if (percent === null) return '—';
+  if (percent > 0 && percent < 1) return '<1%';
+  return `${Math.round(percent)}%`;
+}
+
 function barTone(percent: number): string {
   if (percent >= 90) return 'bg-red-500';
   if (percent >= 70) return 'bg-amber-500';
@@ -45,14 +51,17 @@ function QuotaRow({ window, now }: { window: SubscriptionUsageWindow; now: numbe
   const resetsAtMs = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   // Data captured before the reset (Codex logs, cached answers) no longer says anything about the new window.
   const hasReset = Number.isFinite(resetsAtMs) && resetsAtMs <= now;
-  const percent = window.usedPercent === null ? null : Math.min(100, Math.max(0, window.usedPercent));
+  const { usedPercent } = window;
+  const percent = usedPercent !== null && Number.isFinite(usedPercent)
+    ? Math.min(100, Math.max(0, usedPercent))
+    : null;
 
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-3 text-xs">
         <span className="font-medium text-foreground">{windowLabel(t, window)}</span>
         <span className={`font-mono font-semibold ${hasReset ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
-          {percent === null ? '—' : `${Math.round(percent)}%`}
+          {formatUsedPercent(percent)}
         </span>
       </div>
       <div
@@ -65,7 +74,7 @@ function QuotaRow({ window, now }: { window: SubscriptionUsageWindow; now: numbe
       >
         <div
           className={`h-full rounded-full transition-[width] ${hasReset ? 'bg-muted-foreground/30' : barTone(percent ?? 0)}`}
-          style={{ width: `${percent ?? 0}%` }}
+          style={{ width: `${percent ?? 0}%`, minWidth: percent !== null && percent > 0 ? 2 : undefined }}
         />
       </div>
       <div className="flex flex-wrap justify-between gap-x-3 text-[11px] text-muted-foreground">
