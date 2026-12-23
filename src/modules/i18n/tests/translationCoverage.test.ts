@@ -63,14 +63,15 @@ test.each(languages.map(language => language.value))('%s registers diagram contr
 describe('roz inspector locale coverage', () => {
   test.each(languages.map(language => language.value))('%s registers all task and header keys without fallback', locale => {
     const roz = flatten(i18n.getResourceBundle(locale, 'roz'));
-    expect([...roz.keys()].sort()).toEqual([...flatten(i18n.getResourceBundle('en', 'roz')).keys()].sort());
+    expect([...roz.keys()]).toEqual([...flatten(i18n.getResourceBundle('en', 'roz')).keys()]);
     for (const key of ['observe', 'observing', 'quoteLeft', 'fullPage', 'resizeInspector', 'splitOn', 'splitOff', 'emptyProcess', 'activeTasksLabel',
       'instructionsHint', 'profileHint', 'memoryHint', 'memoryTopics', 'noTopics', 'topicName', 'topicBody',
       'contextConflict', 'reloadContext', 'newTopic', 'confirmTopicDelete', 'characters']) {
       expect(roz.get(key)?.trim()).toBeTruthy();
     }
     for (const key of ['schedulerControl', 'schedulerControlHint', 'pauseScheduling', 'pausedBanner', 'pausedSubtitle',
-      'backToTasks', 'executionRequirement', 'acceptanceCriteria', 'taskManagement', 'requirements', 'executorAndModel', 'pathCopyFailed']) {
+      'backToTasks', 'executionRequirement', 'acceptanceCriteria', 'taskManagement', 'requirements', 'executorAndModel', 'pathCopyFailed',
+      'allTasks', 'scheduledTasks', 'filterTasks', 'searchTasks', 'clearTaskSearch', 'noMatchingTasks', 'resetTaskFilters', 'nextRun']) {
       const text = roz.get(key)?.trim();
       expect(text, key).toBeTruthy();
       if (locale !== 'en') expect(text, key).not.toBe(i18n.getResource('en', 'roz', key));

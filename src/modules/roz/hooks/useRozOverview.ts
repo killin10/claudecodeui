@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
 import { api, readApiJson } from '@/shared/api';
 import { ROZ_TASK_STATES } from '@/shared/constants';
+import { hasUpcomingRozCheck } from '@/shared/utils';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import type { ServerEvent } from '@/shared/types';
 import { taskDisplayStatus } from '@shared/roz';
@@ -26,7 +27,6 @@ export type RozOverview = {
   stripTasks: RozTask[];
   sessionTasks: RozTask[];
   latestAttentionTitle: string;
-  nextTrigger: { at: number; title: string } | null;
 };
 
 const EMPTY_OVERVIEW: RozOverview = {
@@ -42,7 +42,6 @@ const EMPTY_OVERVIEW: RozOverview = {
   stripTasks: [],
   sessionTasks: [],
   latestAttentionTitle: '',
-  nextTrigger: null,
 };
 
 function isAttentionTask(task: RozTask): boolean {
@@ -51,11 +50,6 @@ function isAttentionTask(task: RozTask): boolean {
 
 function isActiveTask(task: RozTask): boolean {
   return ROZ_TASK_STATES[taskDisplayStatus(task)].group === 'active';
-}
-
-function isScheduledTask(task: RozTask, now: number): boolean {
-  if (!task.nextCheck || task.nextCheck <= now) return false;
-  return task.status !== 'stopped' && task.status !== 'completed' && task.status !== 'paused';
 }
 
 function withPresence(overview: RozOverview, presence: Pick<RozOverview, 'mainSessionRunning' | 'unread'>): RozOverview {
@@ -79,12 +73,7 @@ export function deriveRozOverview(
   const paused = Boolean(settings?.paused);
   const attention = tasks.filter(isAttentionTask).sort((a, b) => b.updated - a.updated);
   const active = tasks.filter(isActiveTask);
-  const scheduled = tasks
-    .filter((task) => isScheduledTask(task, now))
-    .sort((a, b) => (a.nextCheck ?? Number.MAX_SAFE_INTEGER) - (b.nextCheck ?? Number.MAX_SAFE_INTEGER));
-
-  const nextTask = scheduled[0];
-  const nextTrigger = nextTask?.nextCheck ? { at: nextTask.nextCheck, title: nextTask.title } : null;
+  const scheduled = tasks.filter(task => hasUpcomingRozCheck(task, now));
 
   return withPresence({
     ...EMPTY_OVERVIEW,
@@ -97,7 +86,6 @@ export function deriveRozOverview(
     sessionTasks: tasks.filter(task => !task.deletion && (task.latestSessionId || task.latestReviewSessionId)).sort((a, b) => b.updated - a.updated),
     stripTasks: tasks.filter(task => !task.deletion && (isAttentionTask(task) || isActiveTask(task))),
     latestAttentionTitle: attention[0]?.title ?? '',
-    nextTrigger,
   }, presence);
 }
 

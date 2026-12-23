@@ -16,8 +16,8 @@ const handleRozTaskEvent = (event: ServerEvent, triggerRefresh: () => void) => {
  * it synchronized via WebSocket notifications, focus refresh, and visibility-aware polling.
  */
 export function useRozTasks(taskId?: string) {
-  // Latest task list snapshot for the overview route (`/roz/tasks`).
-  const [tasks, setTasks] = useState<RozTask[]>([]);
+  // Use the same clock for relative times and scheduled filters until the next list refresh.
+  const [list, setList] = useState<{ tasks: RozTask[]; receivedAt: number }>({ tasks: [], receivedAt: 0 });
   // Latest detail snapshot for a selected task route (`/roz/tasks/:id`).
   const [detail, setDetail] = useState<RozDetail>();
   // Most recent fetch error, displayed without wiping already-loaded data on transient failures.
@@ -36,7 +36,7 @@ export function useRozTasks(taskId?: string) {
       } else {
         const items = await readApiJson<RozTask[]>(await api.roz.tasks());
         if (ticket.current !== seq) return;
-        setTasks(items);
+        setList({ tasks: items, receivedAt: Date.now() });
       }
       setLoaded(true);
       setError('');
@@ -64,5 +64,5 @@ export function useRozTasks(taskId?: string) {
     refreshOnFocus: true,
   });
 
-  return { tasks, detail, error, loaded, refresh };
+  return { ...list, detail, error, loaded, refresh };
 }

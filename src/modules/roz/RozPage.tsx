@@ -377,13 +377,6 @@ export function RozPage({
         tone: 'border-border/80 bg-muted/60 text-foreground',
       });
     }
-    if (overview.scheduledCount > 0) {
-      statusChips.push({
-        key: 'scheduled',
-        label: t('statusScheduled', { count: overview.scheduledCount }),
-        tone: 'border-border/70 bg-muted/60 text-muted-foreground',
-      });
-    }
   }
   // Keep concurrent status groups clear of the workspace tabs on phones.
   const stackChips = statusChips.length > 1 || (statusChips.length > 0 && overview.mainSessionRunning && connection === 'disconnected');

@@ -1,149 +1,153 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useMatch, useSearchParams } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { useMatch, useSearchParams } from 'react-router-dom';
+import { ChevronRight, Search, X } from 'lucide-react';
 
 import { useRozTasks } from '@/modules/roz/hooks/useRozTasks';
-import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { TaskDetailView } from '@/modules/roz/TaskDetailView';
+import { TaskListRow } from '@/modules/roz/TaskListRow';
 import { ROZ_TASK_STATES } from '@/shared/constants';
-import { formatDateTime24 } from '@/shared/utils';
-import { TaskDependencies } from '@/modules/roz/TaskDependencies';
-import { TaskReviewStatus, TaskStatus } from '@/modules/roz/TaskStatus';
-import {
-  ROZ_CONVERSATION_PATH,
-  rozReplyLink,
-  rozSessionLink,
-  rozTaskLink,
-  createRozOutputLocationState,
-} from '@/modules/roz/utils/rozNavigation';
-import { taskDisplayStatus } from '@shared/roz';
+import { hasUpcomingRozCheck } from '@/shared/utils';
+import { rozProviders, taskDisplayStatus } from '@shared/roz';
 import type { RozTask } from '@shared/roz';
 
-function TaskLink({ task }: { task: RozTask }) {
-  const { t, i18n } = useTranslation('roz');
-  const minutes = Math.max(0, Math.floor((Date.now() - task.updated) / 60000));
-  const relative = new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto' });
-  const date = new Date(task.updated);
-  const live = task.latestReviewSessionId ? task.activeSessionRole === 'executor'
-    : task.latestSessionRunState === 'active' && taskDisplayStatus(task) === 'running';
-  const preview = (taskDisplayStatus(task) === 'waiting' && task.question) || task.summary || task.requirement;
-  return (
-    <div>
-      <Link
-        to={rozTaskLink(task.id)}
-        className="group flex items-center gap-3 px-4 py-3.5 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary sm:px-5"
-      >
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <strong className="min-w-0 break-words text-sm font-semibold">{task.title}</strong>
-            <span className="inline-flex items-center gap-2">
-              <TaskReviewStatus policy={task.reviewPolicy} />
-              <TaskStatus status={taskDisplayStatus(task)} />
-            </span>
-          </div>
-          {preview && <p className="mt-1 line-clamp-2 break-words text-sm text-muted-foreground">{preview}</p>}
-          <div className="mt-2 flex min-w-0 items-center gap-3">
-            <TaskExecutionLabel provider={task.provider} model={task.model} />
-            <code title={task.cwd} dir="auto" className="max-w-[55%] truncate text-xs text-muted-foreground">{task.cwd || t('inheritDirectory')}</code>
-          </div>
-          <time
-            dateTime={date.toISOString()}
-            title={formatDateTime24(date, i18n.language)}
-            className="mt-1 block text-xs text-muted-foreground"
-          >
-            {minutes < 60
-              ? relative.format(-minutes, 'minute')
-              : minutes < 1440
-                ? relative.format(-Math.floor(minutes / 60), 'hour')
-                : date.toLocaleDateString(i18n.language)}
-          </time>
-        </div>
-        <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-muted-foreground" />
-      </Link>
-      <TaskDependencies task={task} className="mx-4 mb-3 sm:mx-5" />
-      {task.latestSessionId && <Link className="mx-4 mb-3 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium hover:bg-muted" to={rozSessionLink(task.latestSessionId)}>
-        {live && <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />}
-        {t(live ? 'liveSession' : 'viewSession')}
-      </Link>}
-      {task.latestReviewSessionId && <Link className="mb-3 me-4 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium hover:bg-muted" to={rozSessionLink(task.latestReviewSessionId)}>
-        {task.activeSessionRole === 'reviewer' && <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />}
-        {t('reviewSession')}
-      </Link>}
-      {taskDisplayStatus(task) === 'waiting' && task.questionEvent && (
-        <Link
-          className="mx-4 mb-3 inline-block text-sm text-primary hover:underline"
-          to={rozReplyLink(task.questionEvent)}
-        >
-          {t('replyInChat')}
-        </Link>
-      )}
-      {task.status === 'completed' && (task.latestArtifact || task.latestFile) && (
-        <Link
-          className="mx-4 mb-3 inline-block text-sm text-primary hover:underline"
-          to={task.latestArtifact ? rozTaskLink(task.id, task.latestArtifact) : ROZ_CONVERSATION_PATH}
-          state={task.latestArtifact || !task.latestFile ? undefined : createRozOutputLocationState(task.latestFile)}
-        >
-          {t('outputs')}
-        </Link>
-      )}
-    </div>
-  );
+const GROUPS = [
+  { key: 'attention', label: 'attentionTasks', accent: 'bg-amber-500' },
+  { key: 'active', label: 'inProgress', accent: 'bg-blue-600 dark:bg-blue-500' },
+  { key: 'scheduled', label: 'scheduledTasks', accent: 'bg-violet-500' },
+  { key: 'paused', label: 'paused', accent: 'bg-muted-foreground/50' },
+  { key: 'closed', label: 'closedTasks', accent: 'bg-muted-foreground/35' },
+] as const;
+
+// Mask literal code before stripping emphasis. Delimited matches exclude their own
+// opener from the body, so malformed input cannot repeatedly scan a long suffix.
+function plainPreview(source: string): string {
+  const code: string[] = [];
+  return source
+    .replace(/\0/g, ' ')
+    .replace(/(`{1,3})([^`]+)\1/g, (_, _ticks, text: string) => '\0' + (code.push(text) - 1) + '\0')
+    .replace(/^[\t ]*(?:#{1,6}|[-+*]|\d+[.)]|>)[\t ]+/gm, '')
+    .replace(/!?\[([^[\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, '$1')
+    .replace(/(\*{2,3})(?![\s*])([^*\n]*?[^\s*])\1(?!\*)/g, '$2')
+    .replace(/(?<![\d*/])\*(?![\s*.])([^*\n]*?[^\s*])\*(?!\*)/g, '$1')
+    .replace(/(?<!\w)(_{1,2})(?![\s_])([^_\n]*?[^\s_])\1(?!\w)/g, '$2')
+    .replace(/\0(\d+)\0/g, (_, index) => code[Number(index)])
+    .replace(/\s+/g, ' ').trim();
 }
 
-function TaskList({
-  tasks,
-  showClosed,
-  setShowClosed,
-}: {
+function listItem(task: RozTask) {
+  const status = taskDisplayStatus(task);
+  const preview = plainPreview((status === 'waiting' && task.question) || task.summary || task.requirement || '');
+  const group = ROZ_TASK_STATES[status].group;
+  return { task, preview, group, accent: GROUPS.find(entry => entry.key === group)!.accent };
+}
+
+function matchesSearch({ task, preview }: ReturnType<typeof listItem>, query: string) {
+  return !query || [task.title, preview, task.summary, task.question, task.requirement, task.cwd,
+    rozProviders[task.provider], task.model, task.trackingCron].some(value => value?.toLowerCase().includes(query));
+}
+
+function TaskList({ tasks, now, query, setQuery, showClosed, setShowClosed }: {
   tasks: RozTask[];
-  showClosed?: boolean;
+  now: number;
+  query: string;
+  setQuery: (value: string) => void;
+  showClosed: boolean;
   setShowClosed: (open: boolean) => void;
 }) {
   const { t } = useTranslation('roz');
-  const groups = { attention: 'attentionTasks', active: 'inProgress', scheduled: 'scheduled', paused: 'paused', closed: 'closedTasks' } as const;
-  if (!tasks.length) {
+  const [params, setParams] = useSearchParams();
+  const input = useRef<HTMLInputElement>(null);
+  const items = useMemo(() => tasks.map(listItem), [tasks]);
+  const search = query.trim().toLowerCase();
+  const matches = items.filter(item => matchesSearch(item, search));
+  const groups = GROUPS.map(group => ({ ...group, rows: matches.filter(item => item.group === group.key) }));
+  // The legacy scheduled URL also covers active tasks with an upcoming trigger.
+  // Keep the all view disjoint, but count exactly what each filter will open.
+  const filters = [{ key: 'all', label: 'allTasks', accent: '', rows: matches }, ...groups.map(group =>
+    group.key === 'scheduled'
+      ? { ...group, rows: matches.filter(item => item.group === 'scheduled' || hasUpcomingRozCheck(item.task, now)) }
+      : group)];
+  const selected = filters.find(filter => filter.key === params.get('view')) ?? filters[0];
+  const scope = selected.key;
+  const activeFilter = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // A deep link or browser Back can select a filter beyond the phone's visible strip.
+    activeFilter.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [scope]);
+
+  function select(key: string) {
+    const next = new URLSearchParams(params);
+    if (key === 'all') next.delete('view');
+    else next.set('view', key);
+    if (next.toString() !== params.toString()) setParams(next);
+  }
+
+  function cards(rows: typeof items) {
     return (
-      <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-        {t('empty')}
-      </p>
+      <div className="divide-y divide-border overflow-hidden rounded-[14px] border bg-card">
+        {rows.map(({ task, preview, accent }) => (
+          <TaskListRow key={task.id} task={task} now={now} preview={preview} accent={accent} />
+        ))}
+      </div>
     );
   }
+
   return (
     <>
-      {(Object.keys(groups) as (keyof typeof groups)[]).map((group) => {
-        const rows = tasks.filter((task) => ROZ_TASK_STATES[taskDisplayStatus(task)].group === group);
-        if (!rows.length) return null;
-        const expanded = group !== 'closed' || (showClosed ?? rows.length === tasks.length);
-        const heading = (
-          <>
-            {t(groups[group])}
-            <span className="ml-2 text-xs font-normal tabular-nums text-muted-foreground">{rows.length}</span>
-          </>
-        );
-        return (
-          <section key={group} className="space-y-2">
-            <h2 className="text-sm font-semibold">
-              {group === 'closed' ? (
-                <button
-                  className="flex items-center py-1"
-                  aria-expanded={expanded}
-                  onClick={() => setShowClosed(!expanded)}
-                >
-                  {heading}
-                  <ChevronRight aria-hidden="true" size={14} className={expanded ? 'ml-1 rotate-90' : 'ml-1'} />
-                </button>
-              ) : (
-                heading
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="group" aria-label={t('filterTasks')} className="flex max-w-full gap-1 overflow-x-auto rounded-xl border bg-card p-[3px]">
+          {filters.map(({ key, label, accent, rows }) => (
+            <button key={key} ref={key === scope ? activeFilter : null} type="button" aria-pressed={key === scope} onClick={() => select(key)}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium transition-colors focus-visible:outline-primary ${key === scope
+                ? 'bg-foreground text-card' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'}`}>
+              {key !== scope && rows.length > 0 && (key === 'attention' || key === 'active') && (
+                <span aria-hidden className={`size-1.5 rounded-full ${accent}`} />
               )}
+              <span>{t(label)}</span><span className="text-[11px] font-semibold tabular-nums opacity-80">{rows.length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="relative flex w-full items-center sm:w-[280px]">
+          <Search aria-hidden size={14} className="pointer-events-none absolute start-3 text-muted-foreground" />
+          <input ref={input} type="search" aria-label={t('searchTasks')} placeholder={t('searchTasks')}
+            value={query} onChange={event => setQuery(event.target.value)}
+            className="h-9 w-full rounded-[10px] border bg-card pe-8 ps-9 text-[13px] outline-none focus:border-primary [&::-webkit-search-cancel-button]:hidden" />
+          {query && <button type="button" aria-label={t('clearTaskSearch')} onClick={() => { setQuery(''); input.current?.focus(); }}
+            className="absolute end-1 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+            <X aria-hidden size={14} />
+          </button>}
+        </div>
+      </div>
+      {!selected.rows.length ? (
+        <div className="rounded-[14px] border border-dashed bg-card px-5 py-9 text-center text-[13px] text-muted-foreground">
+          <p role="status">{t(search || scope !== 'all' ? 'noMatchingTasks' : 'empty')}</p>
+          {(search || scope !== 'all') && (
+            <button type="button" className="mt-2 text-primary hover:underline" onClick={() => { setQuery(''); select('all'); }}>
+              {t('resetTaskFilters')}
+            </button>
+          )}
+        </div>
+      ) : scope !== 'all' ? cards(selected.rows) : groups.map(({ key, rows, label, accent }) => {
+        if (!rows.length) return null;
+        const collapsible = key === 'closed' && !search;
+        const heading = <>
+          <span aria-hidden className={`size-1.5 rounded-full ${accent}`} />
+          <span>{t(label)}</span>
+          <span className="rounded-full bg-muted px-2 py-px text-[11px] font-medium tabular-nums text-muted-foreground">{rows.length}</span>
+        </>;
+        return (
+          <section key={key} className="space-y-2">
+            <h2 className="flex items-center gap-2 px-0.5 text-[13px] font-semibold">
+              {collapsible ? (
+                <button type="button" className="-ms-1 flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-muted"
+                  aria-expanded={showClosed} onClick={() => setShowClosed(!showClosed)}>
+                  {heading}
+                  <ChevronRight aria-hidden size={14} className={showClosed ? 'rotate-90' : 'rtl:rotate-180'} />
+                </button>
+              ) : heading}
             </h2>
-            {expanded && (
-              <div className="divide-y divide-border/60 overflow-hidden rounded-xl border bg-card">
-                {rows.map((task) => (
-                  <TaskLink key={task.id} task={task} />
-                ))}
-              </div>
-            )}
+            {(!collapsible || showClosed) && cards(rows)}
           </section>
         );
       })}
@@ -155,31 +159,22 @@ function TaskList({
 export function RozTasksView() {
   const { t } = useTranslation('roz');
   const id = useMatch('/roz/tasks/:id')?.params.id;
-  const [params] = useSearchParams();
-  const scope = params.get('view');
-  const { tasks, detail, error, loaded, refresh } = useRozTasks(id);
+  const { tasks, receivedAt, detail, error, loaded, refresh } = useRozTasks(id);
   // Keep the reader's history group open after returning from task details.
-  const [showClosed, setShowClosed] = useState<boolean>();
+  const [showClosed, setShowClosed] = useState(false);
+  // Preserve local search across detail visits without publishing it in the URL.
+  const [query, setQuery] = useState('');
 
   return (
     <div className="flex-1 overflow-y-auto bg-muted/30">
-      <div className={`mx-auto px-4 py-5 sm:px-6 sm:py-7 ${id ? 'max-w-6xl space-y-4 [overflow-wrap:anywhere]' : 'max-w-3xl space-y-5'}`}>
-        {error && (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        )}
+      <div className={`mx-auto px-4 py-5 sm:px-6 sm:py-7 ${id ? 'max-w-6xl space-y-4 [overflow-wrap:anywhere]' : 'max-w-5xl space-y-[18px]'}`}>
+        {error && <p role="alert" className="text-destructive">{error}</p>}
         {!loaded ? (
           !error && <p role="status">{t('common:status.loading')}</p>
         ) : id ? (
           detail && <TaskDetailView key={id} detail={detail} refresh={refresh} />
         ) : (
-          <TaskList tasks={tasks.filter(task => {
-            const status = taskDisplayStatus(task);
-            if (scope === 'attention' || scope === 'active') return ROZ_TASK_STATES[status].group === scope;
-            if (scope === 'scheduled') return Boolean(task.nextCheck && task.nextCheck > Date.now() && !['stopped', 'completed', 'paused'].includes(task.status));
-            return true;
-          })} showClosed={showClosed} setShowClosed={setShowClosed} />
+          <TaskList tasks={tasks} now={receivedAt} query={query} setQuery={setQuery} showClosed={showClosed} setShowClosed={setShowClosed} />
         )}
       </div>
     </div>

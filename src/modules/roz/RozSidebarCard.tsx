@@ -8,21 +8,11 @@ import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { taskDisplayStatus } from '@shared/roz';
 import type { RozOverview } from '@/modules/roz/hooks/useRozOverview';
-import { formatTime24 } from '@/shared/utils';
 import { ROZ_CONVERSATION_PATH } from '@/modules/roz/utils/rozNavigation';
-
-function formatTriggerClock(timestamp: number, language: string): string {
-  try {
-    return formatTime24(new Date(timestamp), language);
-  } catch {
-    return new Date(timestamp).toTimeString().slice(0, 5);
-  }
-}
 
 function resolveSubtitle(
   overview: RozOverview,
   t: (key: string, options?: Record<string, unknown>) => string,
-  language: string,
 ): string {
   if (overview.visualState === 'paused') {
     return t('pausedSubtitle');
@@ -36,12 +26,6 @@ function resolveSubtitle(
   if (overview.visualState === 'replying' || overview.visualState === 'unread') return t(overview.visualState);
   if (overview.visualState === 'active') {
     return t('activeSubtitle', { count: overview.activeCount });
-  }
-  if (overview.nextTrigger) {
-    return t('nextReminderSubtitle', {
-      time: formatTriggerClock(overview.nextTrigger.at, language),
-      title: overview.nextTrigger.title,
-    });
   }
   return t('standbySubtitle');
 }
@@ -64,13 +48,13 @@ type RozSidebarCardProps = {
  */
 export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSidebarCardProps) {
   const inRouter = useInRouterContext();
-  const { t, i18n } = useTranslation('roz');
+  const { t } = useTranslation('roz');
   const overview = useRozOverview();
 
   if (!inRouter) return null;
 
   const title = overview.displayName;
-  const subtitle = resolveSubtitle(overview, t, i18n.language);
+  const subtitle = resolveSubtitle(overview, t);
 
   const tooltip = presenceDescription(title, subtitle, overview, t);
   const isWorking = !overview.paused && overview.visualState !== 'attention' && (overview.mainSessionRunning || overview.activeCount > 0);
@@ -167,13 +151,13 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
  */
 export function RozHeaderChip({ className = '' }: { className?: string }) {
   const inRouter = useInRouterContext();
-  const { t, i18n } = useTranslation('roz');
+  const { t } = useTranslation('roz');
   const overview = useRozOverview();
 
   if (!inRouter) return null;
 
   const title = overview.displayName;
-  const tooltip = presenceDescription(title, resolveSubtitle(overview, t, i18n.language), overview, t);
+  const tooltip = presenceDescription(title, resolveSubtitle(overview, t), overview, t);
   const chipTitle = overview.visualState === 'idle' ? title : tooltip;
   const surface =
     overview.visualState === 'attention'
