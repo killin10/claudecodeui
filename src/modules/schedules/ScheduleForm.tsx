@@ -1,6 +1,6 @@
-import { ChevronDown } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { ChevronDown, X } from 'lucide-react';
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api, readApiJson } from '@/shared/api';
@@ -20,7 +20,7 @@ import {
   buildCron,
   COMMON_TIME_ZONES,
   DEFAULT_CRON_HELPER,
-  describeCron,
+  parseCron,
   listTimeZones,
   localTimeZone,
   quickRunAtValues,
@@ -70,7 +70,7 @@ const TimeZoneSelect = memo(function TimeZoneSelect({
 
 function Field({ id, label, hint, children }: { id?: string; label: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <label htmlFor={id} className="block text-sm font-medium text-foreground/80">{label}</label>
       {children}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
@@ -84,15 +84,15 @@ export function ScheduleForm({
   initialSessionId,
   onSaved,
   onClose,
-  onBusyChange,
+  canCloseRef,
 }: {
   task: Schedule | null;
   initialSessionId: string;
   onSaved: () => void;
   onClose: () => void;
-  onBusyChange?: (busy: boolean) => void;
+  canCloseRef?: Ref<() => boolean>;
 }) {
-  const { t, i18n } = useTranslation('schedules');
+  const { t } = useTranslation('schedules');
   const form = useRef<HTMLFormElement>(null);
   // Retains one idempotency token per logical create payload across retries until inputs change or saving succeeds.
   const createToken = useRef<{ key: string; token: string } | null>(null);
@@ -107,6 +107,12 @@ export function ScheduleForm({
   // Timing drafts drive automatic preview independently of unrelated form fields.
   // The cron string is the only saved recurring rule; the helper above it just writes this value.
   const [cron, setCron] = useState(task?.cron ?? buildCron(DEFAULT_CRON_HELPER));
+  // Explicit custom selection must work even before the user changes a preset's valid cron.
+  const [custom, setCustom] = useState(() => !parseCron(cron));
+  // Users may inspect the underlying rule and misfire policy without changing frequency.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const isCustom = custom || !parseCron(cron);
+  const showAdvanced = advancedOpen || isCustom;
   // The one-time draft is the wall-clock time in the chosen zone, as the picker shows it.
   const [runAtLocal, setRunAtLocal] = useState(task?.runAt ? toZonedInputValue(task.runAt, task.timezone) : '');
   // Misfire policy stays controlled so toggling recurring/once never loses the user's pick.
@@ -139,7 +145,29 @@ export function ScheduleForm({
 
   const timeZones = useMemo(() => listTimeZones(timezone, task?.timezone ?? ''), [task?.timezone, timezone]);
   const runAtIso = mode === 'once' ? zonedInputValueToIso(runAtLocal, timezone) : null;
-  const quickTimes = useMemo(() => quickRunAtValues(timezone), [timezone]);
+  const quickTimes = mode === 'once' ? quickRunAtValues(timezone) : [];
+
+  function selectOnce() {
+    if (!task && !runAtLocal) setRunAtLocal(quickRunAtValues(timezone)[0].value);
+    setMode('once');
+  }
+
+  // Keep long text uncontrolled. Compare it only at close, together with the saved fields,
+  // not UI state such as an expanded panel or an asynchronously resolved session title.
+  const initial = useRef({ mode, timezone, cron, runAtLocal, misfirePolicy, model, permissionMode });
+  useImperativeHandle(canCloseRef, () => () => {
+    if (busy) return false;
+    const fields = form.current!.elements;
+    const name = fields.namedItem('name') as HTMLInputElement;
+    const message = fields.namedItem('message') as HTMLTextAreaElement;
+    const start = initial.current;
+    const dirty = name.value !== name.defaultValue || message.value !== message.defaultValue
+      || (!task && session && session.sessionId !== initialSessionId)
+      || mode !== start.mode || timezone !== start.timezone
+      || (mode === 'cron' ? cron !== start.cron || misfirePolicy !== start.misfirePolicy : runAtLocal !== start.runAtLocal)
+      || model !== start.model || permissionMode !== start.permissionMode;
+    return !dirty || window.confirm(t('discardChanges'));
+  });
 
   const provider = session?.provider as LLMProvider | undefined;
   const projectPath = session?.projectPath ?? undefined;
@@ -182,7 +210,6 @@ export function ScheduleForm({
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    onBusyChange?.(true);
     setError('');
     try {
       const data = new FormData(form.current!);
@@ -229,7 +256,6 @@ export function ScheduleForm({
       setError((e as Error).message);
     } finally {
       setBusy(false);
-      onBusyChange?.(false);
     }
   }
 
@@ -240,21 +266,24 @@ export function ScheduleForm({
       className="flex min-h-0 w-full flex-col text-sm"
       aria-label={t('form')}
     >
-      <h2 className="shrink-0 border-b border-border/60 px-5 py-4 text-base font-semibold text-foreground">
-        {t(task ? 'edit' : 'create')}
-      </h2>
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">
-        <Field id="schedule-name" label={t('name')}>
-          <Input id="schedule-name" name="name" required maxLength={200} defaultValue={task?.name} className="bg-background" />
-        </Field>
-
-        <Field label={t('session')}>
-          <ScheduleSessionPicker
-            initialId={task?.sessionId ?? initialSessionId}
-            disabled={Boolean(task)}
-            onChange={handleSessionChange}
-          />
-        </Field>
+      <div className="flex shrink-0 items-center justify-between border-b px-5 py-3">
+        <h2 className="text-[15px] font-semibold">{t(task ? 'edit' : 'create')}</h2>
+        <Button variant="ghost" size="icon" type="button" className="h-7 w-7" aria-label={t('common:buttons.close')}
+          disabled={busy} onClick={onClose}><X /></Button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field id="schedule-name" label={t('name')}>
+            <Input id="schedule-name" name="name" required maxLength={200} defaultValue={task?.name} className="bg-background" />
+          </Field>
+          <Field label={t('session')}>
+            <ScheduleSessionPicker
+              initialId={task?.sessionId ?? initialSessionId}
+              disabled={Boolean(task)}
+              onChange={handleSessionChange}
+            />
+          </Field>
+        </div>
 
         <Field id="schedule-message" label={t('message')}>
           <textarea
@@ -262,9 +291,9 @@ export function ScheduleForm({
             name="message"
             required
             maxLength={1000000}
-            rows={6}
+            rows={4}
             defaultValue={task?.message}
-            className={cn(CONTROL_CLASSES, 'h-36 min-h-24 resize-y py-2')}
+            className={cn(CONTROL_CLASSES, 'h-24 min-h-24 resize-y py-2')}
           />
         </Field>
 
@@ -273,68 +302,68 @@ export function ScheduleForm({
             <span className="text-sm font-medium text-foreground/80">{t('timing')}</span>
             <PillBar>
               <Pill isActive={mode === 'cron'} onClick={() => setMode('cron')}>{t('recurring')}</Pill>
-              <Pill isActive={mode === 'once'} onClick={() => setMode('once')}>{t('once')}</Pill>
+              <Pill isActive={mode === 'once'} onClick={selectOnce}>{t('once')}</Pill>
             </PillBar>
           </div>
 
-          {mode === 'cron' ? (
-            <div className="space-y-3">
-              <ScheduleCronHelper cron={cron} onChange={setCron} controlClassName={CONTROL_CLASSES} />
-              <Field id="schedule-cron" label="Cron" hint={t('cronHelp')}>
-                <Input
-                  id="schedule-cron"
-                  name="cron"
-                  required
-                  value={cron}
-                  onChange={(event) => setCron(event.target.value)}
-                  className="bg-background font-mono"
-                />
-                <p className="text-xs text-foreground/80">{describeCron(cron, i18n.language)}</p>
-              </Field>
-            </div>
-          ) : (
-            <Field id="schedule-run-at" label={t('runAt')} hint={t('onceHelp')}>
+          <div className="flex flex-wrap items-start gap-2">
+            {mode === 'cron' ? (
+              <ScheduleCronHelper
+                cron={cron}
+                custom={custom}
+                onCustom={() => setCustom(true)}
+                onChange={value => { setCustom(false); setCron(value); }}
+                controlClassName={CONTROL_CLASSES}
+              />
+            ) : (
               <Input
                 id="schedule-run-at"
                 type="datetime-local"
+                aria-label={t('runAt')}
                 required
                 value={runAtLocal}
                 onChange={(event) => setRunAtLocal(event.target.value)}
-                className="bg-background"
+                className="min-w-0 flex-[1_1_210px] bg-background"
               />
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {quickTimes.map((quick) => (
-                  <button
-                    key={quick.key}
-                    type="button"
-                    onClick={() => setRunAtLocal(quick.value)}
-                    className={cn(
-                      'rounded-full border px-2.5 py-0.5 text-xs transition-colors',
-                      runAtLocal === quick.value
-                        ? 'border-primary/60 bg-primary/10 text-foreground'
-                        : 'border-border text-muted-foreground hover:border-primary/50 hover:text-foreground',
-                    )}
-                  >
-                    {t(`quick.${quick.key}`)}
-                  </button>
-                ))}
-              </div>
-            </Field>
+            )}
+            <div className="min-w-0 flex-[1_1_170px]">
+              <label className="sr-only" htmlFor="schedule-timezone">{t('timezone')}</label>
+              <TimeZoneSelect
+                id="schedule-timezone"
+                name="timezone"
+                value={timezone}
+                zones={timeZones}
+                onChange={setTimezone}
+                className={CONTROL_CLASSES}
+              />
+            </div>
+          </div>
+          {mode === 'once' && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {quickTimes.map((quick) => (
+                <button
+                  key={quick.key}
+                  type="button"
+                  onClick={() => {
+                    const choice = quickRunAtValues(timezone).find(item => item.key === quick.key);
+                    if (choice) setRunAtLocal(choice.value);
+                  }}
+                  className={cn(
+                    'rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+                    runAtLocal === quick.value
+                      ? 'border-primary/60 bg-primary/10 text-foreground'
+                      : 'border-border text-muted-foreground hover:border-primary/50 hover:text-foreground',
+                  )}
+                >
+                  {t(`quick.${quick.key}`)}
+                </button>
+              ))}
+            </div>
           )}
-
-          <Field id="schedule-timezone" label={t('timezone')}>
-            <TimeZoneSelect
-              id="schedule-timezone"
-              name="timezone"
-              value={timezone}
-              zones={timeZones}
-              onChange={setTimezone}
-              className={CONTROL_CLASSES}
-            />
-          </Field>
 
           {(mode === 'cron' || runAtIso) ? (
             <SchedulePreview
+              key={mode === 'cron' ? cron + timezone : runAtIso + timezone}
               cron={mode === 'cron' ? cron : null}
               runAt={runAtIso}
               timezone={timezone}
@@ -344,18 +373,44 @@ export function ScheduleForm({
           )}
 
           {mode === 'cron' && (
-            <Field id="schedule-misfire" label={t('misfire')}>
-              <select
-                id="schedule-misfire"
-                name="misfirePolicy"
-                value={misfirePolicy}
-                onChange={(event) => setMisfirePolicy(event.target.value === 'latest' ? 'latest' : 'skip')}
-                className={CONTROL_CLASSES}
+            <div className="space-y-2">
+              <button
+                type="button"
+                aria-expanded={showAdvanced}
+                onClick={() => setAdvancedOpen(!showAdvanced)}
+                disabled={isCustom}
+                className="flex w-full items-center justify-between gap-2 text-left text-xs text-muted-foreground hover:text-foreground"
               >
-                <option value="skip">{t('skip')}</option>
-                <option value="latest">{t('latest')}</option>
-              </select>
-            </Field>
+                <span className="min-w-0 break-words">{t('advancedTiming')} · <code>{cron}</code> · {t(misfirePolicy)}</span>
+                <ChevronDown className={cn('h-4 w-4 shrink-0 transition-transform', showAdvanced && 'rotate-180')} />
+              </button>
+              {showAdvanced && (
+                <div className="grid gap-3 border-t border-dashed pt-2 sm:grid-cols-2">
+                  <Field id="schedule-cron" label="Cron" hint={t('cronHelp')}>
+                    <Input
+                      id="schedule-cron"
+                      name="cron"
+                      required
+                      value={cron}
+                      onChange={(event) => setCron(event.target.value)}
+                      className="bg-background font-mono"
+                    />
+                  </Field>
+                  <Field id="schedule-misfire" label={t('misfire')}>
+                    <select
+                      id="schedule-misfire"
+                      name="misfirePolicy"
+                      value={misfirePolicy}
+                      onChange={(event) => setMisfirePolicy(event.target.value === 'latest' ? 'latest' : 'skip')}
+                      className={CONTROL_CLASSES}
+                    >
+                      <option value="skip">{t('skip')}</option>
+                      <option value="latest">{t('latest')}</option>
+                    </select>
+                  </Field>
+                </div>
+              )}
+            </div>
           )}
         </div>
 

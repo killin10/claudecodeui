@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { api } from '@/shared/api';
@@ -43,13 +43,16 @@ const task: Schedule = {
 };
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
-// Edit, history and delete live behind each card's overflow menu.
+const expandTiming = () => fireEvent.click(screen.getByRole('button', { name: /advancedTiming/ }));
+const editTask = () => fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+// Only secondary actions remain behind the overflow menu.
 const openMenuItem = (name: string) => {
   fireEvent.click(screen.getByRole('button', { name: 'more' }));
   fireEvent.click(screen.getByRole('menuitem', { name }));
 };
 beforeEach(() => {
   resetProviderModelCatalogCacheForTests();
+  vi.spyOn(api.providers, 'capabilities').mockImplementation(async () => json({ success: true, data: { providers: [] } }));
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -106,7 +109,8 @@ test('create binds an existing session, previews timezone, and sends named confi
   fireEvent.change(screen.getByLabelText('timezone'), {
     target: { value: 'Asia/Shanghai' },
   });
-  await screen.findByText(/Monday through Friday/);
+  await screen.findByRole('listitem');
+  expect(screen.queryByText(/Monday through Friday/)).toBeNull();
   fireEvent.submit(screen.getByRole('form'));
   await waitFor(() => expect(saved).toHaveBeenCalled());
   expect(create.mock.calls[0][0]).toMatchObject({
@@ -151,9 +155,10 @@ test('a preview response for an outdated draft cannot restore stale timing', asy
   );
   render(<ScheduleForm task={task} initialSessionId="" onSaved={() => {}} onClose={() => {}} />);
   await waitFor(() => expect(api.schedules.preview).toHaveBeenCalledTimes(1));
+  expandTiming();
   fireEvent.change(screen.getByLabelText('Cron'), { target: { value: '* * * * *' } });
   await act(async () => resolve(json({ times: ['2030-01-01T01:00:00Z'] })));
-  await waitFor(() => expect(screen.queryByText(/Monday through Friday/)).toBeNull());
+  expect(screen.queryByRole('listitem')).toBeNull();
 });
 
 test('history shows each run\'s state and failure reason, offers cancellation, and no stored output', async () => {
@@ -177,7 +182,7 @@ test('history shows each run\'s state and failure reason, offers cancellation, a
     .mockResolvedValue(json({ ...run, state: 'cancelled' }));
   render(
     <MemoryRouter>
-      <ScheduleHistory scheduleId="task" />
+      <ScheduleHistory scheduleId="task" onCollapse={() => {}} />
     </MemoryRouter>,
   );
   await screen.findByText('states.waiting-for-input');
@@ -200,7 +205,7 @@ test('page pauses a task without cancelling submissions and shows API errors', a
     </MemoryRouter>,
   );
   await screen.findByText('Daily review');
-  fireEvent.click(screen.getByText('pause'));
+  fireEvent.click(screen.getByRole('switch', { checked: true }));
   await screen.findByText('Task changed');
   expect(action).toHaveBeenCalledWith('task', 'pause', {});
   expect(cancel).not.toHaveBeenCalled();
@@ -297,15 +302,14 @@ test('HTTP browsers without randomUUID can manually trigger a task', async () =>
   }
 });
 
-test('timing preview updates automatically, shows five dates below Cron, and survives unrelated edits', async () => {
+test('timing preview updates automatically, shows five dates without repeating the rule, and survives unrelated edits', async () => {
   render(<ScheduleForm task={task} initialSessionId="" onSaved={() => {}} onClose={() => {}} />);
   const preview = screen.getByRole('region', { name: 'preview' });
   await waitFor(() => expect(within(preview).getAllByRole('listitem')).toHaveLength(5));
   expect(screen.queryByRole('button', { name: 'preview' })).toBeNull();
-  expect(
-    screen.getByLabelText('Cron').compareDocumentPosition(preview) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+  expect(screen.queryByLabelText('Cron')).toBeNull();
+  expect(within(preview).queryByText(/Monday through Friday/)).toBeNull();
+  expandTiming();
   fireEvent.change(screen.getByLabelText('message'), {
     target: { value: 'New message' },
   });
@@ -327,6 +331,7 @@ test('invalid timing shows an inline error and recovers when the draft is correc
   vi.mocked(api.schedules.preview).mockRejectedValueOnce(new Error('Invalid cron'));
   render(<ScheduleForm task={task} initialSessionId="" onSaved={() => {}} onClose={() => {}} />);
   await screen.findByText('Invalid cron');
+  expandTiming();
   fireEvent.change(screen.getByLabelText('Cron'), { target: { value: '0 10 * * *' } });
   await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(5));
   expect(screen.queryByText('Invalid cron')).toBeNull();
@@ -436,9 +441,10 @@ test('edit opens the selected task in a dialog and cancelling preserves the list
   const update = vi.spyOn(api.schedules, 'update');
   render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
   await screen.findByText('Daily review');
-  const list = screen.getByText('intro').parentElement!.parentElement!;
+  const list = screen.getByRole('article').closest('.overflow-y-auto')!;
   list.scrollTop = 800;
-  openMenuItem('edit');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  editTask();
   const dialog = screen.getByRole('dialog', { name: 'edit' });
   expect(within(dialog).getByLabelText('name')).toHaveProperty('value', task.name);
   expect(list.contains(within(dialog).getByRole('form'))).toBe(false);
@@ -447,7 +453,8 @@ test('edit opens the selected task in a dialog and cancelling preserves the list
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(list.scrollTop).toBe(800);
   expect(update).not.toHaveBeenCalled();
-  openMenuItem('edit');
+  expect(confirm).toHaveBeenCalledWith('discardChanges');
+  editTask();
   expect(screen.getByLabelText('message')).toHaveProperty('value', task.message);
 });
 
@@ -468,7 +475,7 @@ test('save keeps the dialog open while pending, retains failed drafts, and close
   const update = vi.spyOn(api.schedules, 'update').mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }));
   render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
   await screen.findByText('Daily review');
-  openMenuItem('edit');
+  editTask();
   fireEvent.change(screen.getByLabelText('message'), { target: { value: 'Updated prompt' } });
   fireEvent.submit(screen.getByRole('form'));
   fireEvent.keyDown(screen.getByLabelText('name'), { key: 'Escape' });
@@ -479,7 +486,199 @@ test('save keeps the dialog open while pending, retains failed drafts, and close
   update.mockResolvedValueOnce(json(task));
   fireEvent.submit(screen.getByRole('form'));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(await screen.findByText('feedback.saved')).toBeTruthy();
   expect(update).toHaveBeenLastCalledWith('task', expect.objectContaining({ message: 'Updated prompt', revision: 2 }));
+});
+
+function Navigation() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return <button onClick={() => navigate(-1)}>{location.search}</button>;
+}
+
+test('attention is independent of enabled status, synced with navigation and compatible with session preselection', async () => {
+  const items: Schedule[] = [task,
+    { ...task, scheduleId: 'a', name: 'Interrupted', lastState: 'interrupted', enabled: false },
+    { ...task, scheduleId: 'b', name: 'Blocked', lastState: 'waiting-for-input', projectPath: '/demo' },
+    { ...task, scheduleId: 'c', name: 'Failure', lastState: 'failed' },
+  ];
+  vi.mocked(api.schedules.list).mockImplementation(async () => json({ items, nextToken: null }));
+  render(<MemoryRouter initialEntries={['/schedules?status=attention&sessionId=session&other=1']}>
+    <Navigation /><SchedulesPage />
+  </MemoryRouter>);
+  await screen.findByText('Target');
+  fireEvent.click(screen.getByText('close'));
+  expect(screen.getByText('?status=attention&other=1')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'filters.attention 3', pressed: true })).toBeTruthy();
+  expect(screen.getAllByRole('article')).toHaveLength(3);
+  expect(screen.queryByText(task.name)).toBeNull();
+  fireEvent.click(screen.getByText('filters.paused'));
+  expect(screen.getAllByRole('article')).toHaveLength(1);
+  fireEvent.click(screen.getByText('?status=paused&other=1'));
+  expect(screen.getAllByRole('article')).toHaveLength(3);
+  const search = screen.getByLabelText('filterPlaceholder');
+  fireEvent.change(search, { target: { value: '/DEMO' } });
+  expect(screen.getAllByRole('article')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'clearSearch' }));
+  expect(screen.getAllByRole('article')).toHaveLength(3);
+  fireEvent.change(search, { target: { value: 'absent' } });
+  fireEvent.click(screen.getByText('resetFilters'));
+  expect(screen.getByText('?other=1')).toBeTruthy();
+  expect(search).toHaveProperty('value', '');
+  expect(screen.getAllByRole('article')).toHaveLength(4);
+});
+
+test('prioritizes failures and active runs, strips markup, shows only foreign zones and warns on overrides', async () => {
+  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const foreign = local === 'UTC' ? 'Asia/Tokyo' : 'UTC';
+  const items: Schedule[] = [{ ...task, timezone: local },
+    { ...task, name: 'Queued', scheduleId: 'q', lastState: 'queued', timezone: local },
+    { ...task, name: 'Failed', scheduleId: 'f', lastState: 'failed', timezone: foreign,
+      model: 'big-model', permissionMode: 'bypass-permissions', message: '## **Inspect**\n- [report](https://example.org) `task_id`' },
+  ];
+  vi.mocked(api.schedules.list).mockResolvedValue(json({ items, nextToken: null }));
+  render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
+  const [failed, queued, normal] = await screen.findAllByRole('article');
+  expect(within(failed).getByText('Inspect report task_id')).toBeTruthy();
+  expect(within(failed).getByText('big-model')).toBeTruthy();
+  expect(within(failed).getByText(/bypass-permissions/).className).toContain('amber');
+  expect(within(failed).getByText(foreign)).toBeTruthy();
+  expect(screen.queryByText(local)).toBeNull();
+  expect(queued.querySelector('.animate-pulse')).toBeTruthy();
+  expect(within(queued).getByRole('button', { name: 'runNow' })).toHaveProperty('disabled', true);
+  expect(within(normal).getByText(task.name)).toBeTruthy();
+});
+
+test('concurrent switches lock only their own row and refresh counters independently', async () => {
+  const other = { ...task, scheduleId: 'other', name: 'Other', enabled: false };
+  let items = [task, other];
+  vi.mocked(api.schedules.list).mockImplementation(async () => json({ items, nextToken: null }));
+  let finish!: (response: Response) => void;
+  const action = vi.spyOn(api.schedules, 'action')
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockImplementationOnce(async () => {
+      items = [task, { ...other, enabled: true }];
+      return json({});
+    });
+  render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
+  const first = await screen.findByRole('switch', { checked: true });
+  fireEvent.click(first);
+  expect(first).toHaveProperty('disabled', true);
+  fireEvent.click(screen.getByRole('switch', { checked: false }));
+  await screen.findByText('feedback.resume');
+  expect(action).toHaveBeenLastCalledWith('other', 'resume', {});
+  expect(first).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'filters.enabled 2' })).toBeTruthy();
+  await act(async () => finish(json({})));
+  expect(first).toHaveProperty('disabled', false);
+  expect(screen.getByText('feedback.pause')).toBeTruthy();
+});
+
+test('manual run reloads an open drawer, highlights failed and interrupted runs and can collapse', async () => {
+  const run = { snapshot: task, scheduledFor: task.nextRunAt, sessionId: task.sessionId, source: 'manual' };
+  vi.spyOn(api.schedules, 'runs')
+    .mockResolvedValueOnce(json({ items: [], nextToken: null }))
+    .mockResolvedValueOnce(json({ items: ['failed', 'interrupted'].map(state => ({
+      ...run, runId: state, state, reason: state + ' reason',
+    })), nextToken: null }));
+  vi.spyOn(api.schedules, 'action').mockResolvedValue(json({}));
+  render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
+  const toggle = await screen.findByTitle('history');
+  fireEvent.click(toggle);
+  await screen.findByText('noRuns');
+  fireEvent.click(screen.getByText('runNow'));
+  expect((await screen.findByText('failed reason')).className).toContain('bg-red');
+  expect(screen.getByText('interrupted reason').className).toContain('bg-red');
+  expect(screen.getByText('feedback.run')).toBeTruthy();
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(screen.getByText('collapse'));
+  expect(screen.queryByText('historyRetention')).toBeNull();
+});
+
+test('manual retry keeps history reachable when another issue remains in the attention filter', async () => {
+  const other = { ...task, scheduleId: 'other', name: 'Other issue', lastState: 'failed' };
+  let state = 'failed';
+  vi.mocked(api.schedules.list).mockImplementation(async () => json({
+    items: [{ ...task, lastState: state }, other], nextToken: null,
+  }));
+  vi.spyOn(api.schedules, 'action').mockImplementation(async () => {
+    state = 'queued';
+    return json({});
+  });
+  vi.spyOn(api.schedules, 'runs').mockImplementation(async () => json({ items: [], nextToken: null }));
+  render(<MemoryRouter initialEntries={['/schedules?status=attention&source=test']}>
+    <Navigation /><SchedulesPage />
+  </MemoryRouter>);
+  fireEvent.click((await screen.findAllByText('runNow'))[0]);
+  await screen.findByText('?source=test');
+  expect(screen.getByRole('region', { name: 'history' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'filters.attention 1' })).toBeTruthy();
+});
+
+test('late manual run cannot steal a newer history selection', async () => {
+  const items = [task, { ...task, scheduleId: 'other', name: 'Other' }];
+  vi.mocked(api.schedules.list).mockImplementation(async () => json({ items, nextToken: null }));
+  let finish!: (response: Response) => void;
+  vi.spyOn(api.schedules, 'action').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  vi.spyOn(api.schedules, 'runs').mockImplementation(async () => json({ items: [], nextToken: null }));
+  render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
+  const [first, second] = await screen.findAllByRole('article');
+  fireEvent.click(within(first).getByText('runNow'));
+  fireEvent.click(within(second).getByTitle('history'));
+  await within(second).findByText('noRuns');
+  await act(async () => finish(json({})));
+  expect(within(second).getByText('historyRetention')).toBeTruthy();
+});
+
+test('dirty create protects overlay and Escape, but a reverted draft closes immediately', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
+  fireEvent.click(screen.getByText('create'));
+  const message = screen.getByLabelText('message');
+  fireEvent.change(message, { target: { value: 'Draft' } });
+  fireEvent.keyDown(message, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('dialog').previousElementSibling!);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(message).toHaveProperty('value', 'Draft');
+  fireEvent.change(message, { target: { value: '' } });
+  fireEvent.click(screen.getByText('close'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(confirm).toHaveBeenCalledTimes(2);
+});
+
+test('editing an existing custom rule never hides the input mid-edit and guards a timing-only change', async () => {
+  vi.mocked(api.schedules.list).mockResolvedValue(json({
+    items: [{ ...task, cron: '*/20 * * * *' }], nextToken: null,
+  }));
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
+  await screen.findByText(task.name);
+  editTask();
+  const cron = screen.getByLabelText('Cron');
+  fireEvent.change(cron, { target: { value: '0 12 * * *' } });
+  expect(cron.isConnected).toBe(true);
+  fireEvent.click(screen.getByText('close'));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText('Cron')).toHaveProperty('value', '0 12 * * *');
+});
+
+test('custom expands raw cron and policy; once defaults to an hour ahead in the chosen zone and retains edits', () => {
+  render(<ScheduleForm task={null} initialSessionId="" onSaved={() => {}} onClose={() => {}} />);
+  expect(screen.queryByLabelText('misfire')).toBeNull();
+  expect(screen.getByRole('button', { name: /advancedTiming.*skip/ }).textContent).toContain('0 9 * * 1-5');
+  fireEvent.change(screen.getByLabelText('helper.frequency'), { target: { value: '' } });
+  expect(screen.getByLabelText('Cron')).toHaveProperty('value', '0 9 * * 1-5');
+  fireEvent.change(screen.getByLabelText('misfire'), { target: { value: 'latest' } });
+  fireEvent.change(screen.getByLabelText('timezone'), { target: { value: 'UTC' } });
+  fireEvent.click(screen.getByText('once'));
+  const value = (screen.getByLabelText('runAt') as HTMLInputElement).value;
+  expect(Math.abs(Date.parse(value + 'Z') - Date.now() - 3600000)).toBeLessThan(61000);
+  expect(screen.queryByText('runAtInvalid')).toBeNull();
+  fireEvent.change(screen.getByLabelText('runAt'), { target: { value: '2031-01-01T09:00' } });
+  fireEvent.click(screen.getByText('recurring'));
+  expect(screen.getByLabelText('misfire')).toHaveProperty('value', 'latest');
+  fireEvent.click(screen.getByText('once'));
+  expect(screen.getByLabelText('runAt')).toHaveProperty('value', '2031-01-01T09:00');
 });
 
 test('session navigation opens the creation dialog with its session preselected', async () => {
@@ -497,19 +696,22 @@ test('the list is flat with each card naming its session, filters by status and 
   vi.mocked(api.schedules.list).mockImplementation(async () => json({ items: [task, fired], nextToken: null }));
   render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
   await screen.findByText('Daily review');
-  // No per-session sections or counts; the enabled task is listed before the completed one.
+  expect(screen.queryByText('intro')).toBeNull();
+  expect(screen.queryByText('filters.attention')).toBeNull();
   expect(screen.queryByRole('region', { name: 'Other session' })).toBeNull();
   const cards = screen.getAllByRole('article');
   expect(within(cards[0]).getByText('Daily review')).toBeTruthy();
   expect(within(cards[0]).getByText('enabled')).toBeTruthy();
   expect(within(cards[1]).getByText('Other session')).toBeTruthy();
   expect(within(cards[1]).getByText('completed')).toBeTruthy();
+  expect(within(cards[1]).queryByRole('switch')).toBeNull();
+  expect(cards[0].querySelector('.animate-pulse')).toBeNull();
 
-  fireEvent.click(screen.getByRole('button', { name: 'filters.completed' }));
+  fireEvent.click(screen.getByRole('button', { name: 'filters.completed 1' }));
   expect(screen.queryByText('Daily review')).toBeNull();
   expect(screen.getByText('Release notes')).toBeTruthy();
 
-  fireEvent.click(screen.getByRole('button', { name: 'filters.all' }));
+  fireEvent.click(screen.getByRole('button', { name: 'filters.all 2' }));
   fireEvent.change(screen.getByLabelText('filterPlaceholder'), { target: { value: 'daily' } });
   expect(screen.getByText('Daily review')).toBeTruthy();
   expect(screen.queryByText('Release notes')).toBeNull();
@@ -546,6 +748,7 @@ test('a one-time task is picked as wall-clock time in the chosen zone and sent a
 
 test('the cron helper only writes the cron field, and reads back rules it can show', async () => {
   render(<ScheduleForm task={null} initialSessionId="" onSaved={() => {}} onClose={() => {}} />);
+  expandTiming();
   const cronField = () => (screen.getByLabelText('Cron') as HTMLInputElement).value;
   const frequency = screen.getByLabelText('helper.frequency') as HTMLSelectElement;
   expect(frequency.value).toBe('weekdays');
@@ -687,7 +890,7 @@ test('create reuses clientToken for identical retries and mints a fresh token af
   expect(create.mock.calls[2][0]).toMatchObject({ message: 'Run updated diagnostics' });
 });
 
-test('load more appends only the next page incrementally instead of re-fetching earlier pages', async () => {
+test('counts and searches all pages without re-fetching earlier cursors', async () => {
   const page1Task: Schedule = { ...task, scheduleId: 'task-1', name: 'Page 1 task' };
   const page2Task: Schedule = { ...task, scheduleId: 'task-2', name: 'Page 2 task' };
   const page3Task: Schedule = { ...task, scheduleId: 'task-3', name: 'Page 3 task' };
@@ -706,18 +909,9 @@ test('load more appends only the next page incrementally instead of re-fetching 
     </MemoryRouter>,
   );
 
-  await screen.findByText('Page 1 task');
-  expect(listSpy).toHaveBeenCalledTimes(1);
-  expect(listSpy).toHaveBeenLastCalledWith(undefined);
-
-  fireEvent.click(screen.getByRole('button', { name: 'loadMore' }));
-  await screen.findByText('Page 2 task');
-  expect(screen.getByText('Page 1 task')).toBeTruthy();
-  expect(listSpy).toHaveBeenCalledTimes(2);
-  expect(listSpy).toHaveBeenLastCalledWith('cursor-2');
-
-  fireEvent.click(screen.getByRole('button', { name: 'loadMore' }));
   await screen.findByText('Page 3 task');
+  expect(screen.getByRole('button', { name: 'filters.all 3' })).toBeTruthy();
+  expect(listSpy.mock.calls.map(([token]) => token)).toEqual([undefined, 'cursor-2', 'cursor-3']);
   expect(screen.getByText('Page 1 task')).toBeTruthy();
   expect(screen.getByText('Page 2 task')).toBeTruthy();
   expect(listSpy).toHaveBeenCalledTimes(3);

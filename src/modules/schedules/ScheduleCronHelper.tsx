@@ -24,8 +24,14 @@ const pad = (value: number) => String(value).padStart(2, '0');
  * hand; picking a frequency then replaces it.
  */
 export function ScheduleCronHelper({
-  cron, onChange, controlClassName,
-}: { cron: string; onChange: (cron: string) => void; controlClassName: string }) {
+  cron, custom, onCustom, onChange, controlClassName,
+}: {
+  cron: string;
+  custom: boolean;
+  onCustom: () => void;
+  onChange: (cron: string) => void;
+  controlClassName: string;
+}) {
   const { t } = useTranslation('schedules');
   // Fields the current frequency does not use (e.g. the time while hourly), kept so switching back restores them.
   const [remembered, setRemembered] = useState<CronHelperState>(() => parseCron(cron) ?? DEFAULT_CRON_HELPER);
@@ -36,7 +42,7 @@ export function ScheduleCronHelper({
     const typed = parseCron(cron, remembered);
     if (typed) setRemembered(typed);
   }
-  const parsed = parseCron(cron, remembered);
+  const parsed = custom ? null : parseCron(cron, remembered);
   const state = parsed ?? remembered;
 
   const apply = (patch: Partial<CronHelperState>) => {
@@ -53,13 +59,16 @@ export function ScheduleCronHelper({
         <select
           aria-label={t('helper.frequency')}
           value={parsed ? parsed.frequency : ''}
-          onChange={(event) => event.target.value && apply({ frequency: event.target.value as CronHelperFrequency })}
+          onChange={(event) => {
+            if (event.target.value) apply({ frequency: event.target.value as CronHelperFrequency });
+            else onCustom();
+          }}
           className={cn(controlClassName, 'w-auto min-w-32')}
         >
-          {!parsed && <option value="">{t('helper.custom')}</option>}
           {FREQUENCIES.map((frequency) => (
             <option key={frequency} value={frequency}>{t(`helper.frequencies.${frequency}`)}</option>
           ))}
+          <option value="">{t('helper.custom')}</option>
         </select>
 
         {parsed && parsed.frequency === 'monthly' && (

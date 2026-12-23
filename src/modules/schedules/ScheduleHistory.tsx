@@ -8,10 +8,11 @@ import type { ScheduleRun } from '@/shared/types';
 import { useScheduleFeed } from '@/modules/schedules/hooks/useScheduleFeed';
 import { ScheduleTime } from '@/modules/schedules/ScheduleTime';
 import { ScheduleStatus } from '@/modules/schedules/ScheduleStatus';
-import { isRunInProgress } from '@/modules/schedules/utils/scheduleTiming';
+import { cn } from '@/shared/utils';
+import { isRunInProgress, localTimeZone } from '@/modules/schedules/utils/scheduleTiming';
 
 /** Task history lists each run's state and failure reason; the reply itself is read in the session. */
-export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
+export function ScheduleHistory({ scheduleId, onCollapse }: { scheduleId: string; onCollapse: () => void }) {
   const { t } = useTranslation('schedules');
   // Action errors stay separate from feed fetch errors so a background refresh never hides a cancel failure.
   const [error, setError] = useState('');
@@ -42,10 +43,13 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
   }
 
   return (
-    <section className="mt-4 space-y-3" aria-label={t('history')}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-medium text-foreground">{t('history')}</h3>
-        <p className="text-xs text-muted-foreground">{t('historyRetention')}</p>
+    <section className="space-y-2.5 border-t bg-muted/20 px-4 py-3" aria-label={t('history')}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <h3 className="text-[13px] font-semibold">{t('history')}</h3>
+          <p className="text-[11px] text-muted-foreground">{t('historyRetention')}</p>
+        </div>
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onCollapse}>{t('collapse')}</Button>
       </div>
       {(error || fetchError) && (
         <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -62,17 +66,14 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
       )}
       <div className="space-y-2">
         {page?.items.map((run) => (
-          <div key={run.runId} className="space-y-1.5 rounded-lg border border-border/60 bg-background/60 px-3 py-2 text-sm">
+          <div key={run.runId} className="space-y-1.5 rounded-lg border border-border/60 bg-card px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <ScheduleTime value={run.scheduledFor} timezone={run.snapshot.timezone} />
-              <span className="text-xs text-muted-foreground">{run.snapshot.timezone}</span>
+              {run.snapshot.timezone !== localTimeZone() && <span className="text-muted-foreground">{run.snapshot.timezone}</span>}
               <ScheduleStatus kind="run" state={run.state} />
               <Badge variant="secondary" className="px-1.5 py-0 text-[11px] font-medium">{t(run.source)}</Badge>
-            </div>
-            {run.reason && <p className="break-words text-xs text-muted-foreground">{run.reason}</p>}
-            <div className="flex flex-wrap items-center gap-1">
               <Link
-                className="px-2 text-xs text-primary hover:underline"
+                className="ml-auto text-xs text-primary hover:underline"
                 to={`/session/${encodeURIComponent(run.sessionId)}`}
               >
                 {t('openSession')}
@@ -89,6 +90,13 @@ export function ScheduleHistory({ scheduleId }: { scheduleId: string }) {
                 </Button>
               )}
             </div>
+            {run.reason && (
+              <p className={cn(
+                'break-words text-xs text-muted-foreground',
+                (run.state === 'failed' || run.state === 'interrupted')
+                  && 'rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-2 text-red-800 dark:text-red-300',
+              )}>{run.reason}</p>
+            )}
           </div>
         ))}
       </div>

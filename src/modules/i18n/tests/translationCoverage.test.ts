@@ -250,7 +250,10 @@ describe('schedules translations', () => {
     expect(i18n.hasResourceBundle(locale, 'schedules')).toBe(true);
     const source = flatten(i18n.getResourceBundle('en', 'schedules'));
     const actual = flatten(i18n.getResourceBundle(locale, 'schedules'));
-    expect(source.has('title')).toBe(true);
+    for (const key of [
+      'title', 'summary', 'filters.attention', 'clearSearch', 'resetFilters', 'toggle', 'collapse',
+      'feedback.pause', 'feedback.resume', 'feedback.run', 'feedback.saved', 'advancedTiming', 'discardChanges',
+    ]) expect(actual.has(key), key).toBe(true);
     expect([...actual.keys()].sort()).toEqual([...source.keys()].sort());
     for (const [key, template] of source) {
       const value = actual.get(key)!;

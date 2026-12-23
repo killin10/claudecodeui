@@ -11,6 +11,8 @@ type PaginatedResult<T> = {
 };
 
 type UseScheduleFeedOptions = {
+  /** Task filters and counters need the whole list, while history is paged on demand. */
+  allPages?: boolean;
   /** Optional handler overriding which WebSocket events trigger a debounced refresh. */
   onEvent?: (event: ServerEvent, triggerRefresh: () => void) => void;
 };
@@ -37,6 +39,7 @@ export function useScheduleFeed<T>(
   const [error, setError] = useState('');
   // Initial loading flag hides empty-state copy until a response arrives.
   const [loading, setLoading] = useState(true);
+  const allPages = options?.allPages;
   const pageRef = useRef<PaginatedResult<T> | null>(null);
   const pages = useRef(1);
   const generation = useRef(0);
@@ -66,7 +69,7 @@ export function useScheduleFeed<T>(
   const refresh = useCallback(async () => {
     const current = ++generation.current;
     try {
-      const loaded = await loadPages(pages.current, current);
+      const loaded = await loadPages(allPages ? Infinity : pages.current, current);
       if (!loaded) return;
       pages.current = Math.max(1, loaded.loadedPages);
       pageRef.current = loaded.result;
@@ -77,7 +80,7 @@ export function useScheduleFeed<T>(
     } finally {
       if (generation.current === current) setLoading(false);
     }
-  }, [loadPages]);
+  }, [allPages, loadPages]);
 
   useEffect(() => {
     const requestEpoch = generation;
