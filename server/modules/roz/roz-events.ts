@@ -25,6 +25,12 @@ function notificationSummary(body: string) {
   return chars.length > 180 ? chars.slice(0, 179).join('').trimEnd() + '…' : plain;
 }
 
+/** Shared by public progress and roz-results' internal review handoffs. Returns the task-local timeline entry. */
+export function recordTaskActivity(run: Pick<RozRun, 'owner' | 'task'>, body: string, now = Date.now()) {
+  rozDb.updateTaskSummary(run.owner, run.task, body, now);
+  return rozDb.insertMessage(run.owner, run.task, 'system', body);
+}
+
 /** Roz reports and pre-run questions append to the same durable conversation and publish on commit. */
 export function recordTaskEvent(
   run: Pick<RozRun, 'id' | 'owner' | 'task' | 'provider' | 'model'>,
@@ -34,10 +40,7 @@ export function recordTaskEvent(
   now = Date.now(),
   preview = body,
 ) {
-  if (kind === 'progress') {
-    rozDb.updateTaskSummary(run.owner, run.task, body, now);
-    rozDb.insertMessage(run.owner, run.task, 'system', body);
-  }
+  if (kind === 'progress') recordTaskActivity(run, body, now);
   const eventId = rozDb.insertTaskEventMessage(run, kind, body, now, reportKey);
   const { owner, task: taskId, provider } = run;
   afterCommit(() => {

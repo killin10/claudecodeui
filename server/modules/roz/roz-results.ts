@@ -6,7 +6,7 @@ import { rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { isAssistantReply, redactSessionText, type RozExecution, type RozRun, type RozStatus, type NormalizedMessage } from '@/shared/index.js';
 
-import { recordTaskEvent } from './roz-events.js';
+import { recordTaskActivity, recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import type { RozRunUsage } from './roz-run-usage.js';
 import { rozWorkspace } from './roz-workspace.js';
@@ -157,7 +157,9 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
   const round = policy.round + Number(reviewing);
   const label = reviewing ? strings.reviewerRole : comments ? strings.reviewChanges : strings.reviewApproved;
   // The summary is the human-readable verdict. Structured comments go to the executor, not a second list.
-  const eventId = recordTaskEvent(run, 'progress', '**' + label + ' ' + round + '/' + policy.maxRounds + '**\n\n' + summary, id);
+  const eventId = recordTaskActivity(run, '**' + label + ' ' + round + '/' + policy.maxRounds + '**\n\n' + summary);
+  // The task message anchors the receipt and artifacts, but must never advance the main conversation cursor.
+  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
   persistArtifacts(run, id, eventId, artifacts);
   rozDb.markRunReported(run.id);
   const request = reviewing

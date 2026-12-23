@@ -12,7 +12,9 @@ import { createCompleteMessage, createNormalizedMessage, type RozRun } from '@/s
 const root = await mkdtemp(path.join(tmpdir(), 'roz-review-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
 await writeFile(process.env.DATABASE_PATH, '');
-const { rozService } = await import('../roz.service.js');
+const { connectedClients } = await import('@/modules/websocket/index.js');
+const { rozService, runCommittedTransaction } = await import('../roz.service.js');
+const { referencedEvent, taskContext, taskEvents } = await import('../roz-events.js');
 const { reviewResult, settle } = await import('../roz-results.js');
 const { rozWorker } = await import('../roz-worker.js');
 const { handleRozMcpJsonRpc: rpc } = await import('../roz-mcp.js');
@@ -87,14 +89,71 @@ test('review Git evidence includes staged, unstaged and untracked changes withou
   assert.deepEqual(await readReviewGit(cwd), evidence);
 });
 
+test('review handoffs publish task-only activity and artifacts without advancing the main cursor', async t => {
+  const id = create();
+  const frames: unknown[] = [];
+  const client = { userId: 1, readyState: 1, send: (frame: string) => frames.push(JSON.parse(frame)) };
+  connectedClients.add(client);
+  t.after(() => connectedClients.delete(client));
+  const strings = rozStrings(1);
+  for (const [action, label, round] of [
+    ['request_review', strings.reviewerRole, 1],
+    ['request_changes', strings.reviewChanges, 1],
+    ['request_review', strings.reviewerRole, 2],
+    ['approve_review', strings.reviewApproved, 2],
+  ] as const) {
+    const run = start(id);
+    const summary = action + ' round ' + round;
+    const args = { summary, artifacts: [{ title: action, body: summary }],
+      ...(action === 'request_changes' && { comments: [{ body: 'Fix' }] }) };
+    const receipt = await call(run, action, args);
+    assert.equal(await call(run, action, args), receipt);
+    assert.deepEqual(frames.splice(0), [{ kind: 'roz_task_event' }]);
+    const { eventId, round: reportedRound } = JSON.parse(receipt);
+    assert.equal(reportedRound, round);
+    const detail = rozService.detail(1, id);
+    const body = '**' + label + ' ' + round + '/2**\n\n' + summary;
+    assert.equal(detail.task.summary, body);
+    assert.deepEqual(detail.messages.at(-1), { id: eventId, task: id, role: 'system', body, card: '' });
+    assert.equal(detail.artifacts[0].body, summary);
+    assert.equal(rozDb.listEventArtifactsForEntries([eventId])[0].id, detail.artifacts[0].id);
+    assert.equal(detail.conversationEvent, undefined);
+    assert.deepEqual(rozDb.readActiveReport(run.token), { reported: true, progress: 0 });
+    assert.equal(rozDb.needsExecutorReport(run.id), false);
+    finish(run);
+  }
+  assert.equal(rozDb.latestIncomingEntryId(1), 0);
+  assert.deepEqual(taskEvents(1, 0), []);
+  assert.deepEqual(taskContext(1).recent, []);
+  assert.equal(rozService.detail(1, id).artifacts.length, 4);
+});
+
+test('rolled back review activity does not broadcast or leave a task message', t => {
+  const id = create();
+  const run = start(id);
+  const messages = rozService.detail(1, id).messages;
+  const send = t.mock.fn();
+  const client = { userId: 1, readyState: 1, send };
+  connectedClients.add(client);
+  t.after(() => connectedClients.delete(client));
+  assert.throws(() => runCommittedTransaction(() => {
+    reviewResult(run, 'rollback', 'request_review', { summary: 'Not committed' });
+    throw new Error('rollback');
+  }), /rollback/);
+  assert.equal(send.mock.callCount(), 0);
+  assert.deepEqual(rozService.detail(1, id).messages, messages);
+});
+
 test('two rounds serialize by task, reuse separate sessions and unlock dependencies only on settled delivery', async () => {
   const id = create();
   const child = create({ enabled: true }, [id]);
   const first = start(id);
   assert.equal(task(id).reviewPolicy?.maxRounds, 2);
   await call(first, 'deliver_result', {}, true);
+  const progress = JSON.parse(await call(first, 'notify_user', { message: 'Update' }));
   await call(first, 'request_review');
   await call(first, 'request_review');
+  assert.deepEqual(rozDb.readActiveReport(first.token), { reported: true, progress: progress.eventId });
   assert.equal(task(id).reviewPolicy?.round, 1);
   assert.equal(rozDb.listEligibleRuns().length, 1);
   assert.equal(task(id).question, '');
@@ -115,7 +174,7 @@ test('two rounds serialize by task, reuse separate sessions and unlock dependenc
   const artifacts = [{ title: 'Findings', body: 'Evidence' }];
   const summary = 'Fix before release.\n\n- **Race**: Fix race (\x60file:2\x60)';
   await call(reviewer, 'request_changes', { comments, artifacts, summary });
-  assert.equal(rozDb.listRawTaskEvents(1, 0).at(-1)?.body, '**' + rozStrings(1).reviewChanges + ' 1/2**\n\n' + summary);
+  assert.equal(task(id).summary, '**' + rozStrings(1).reviewChanges + ' 1/2**\n\n' + summary);
   assert.equal(rozService.detail(1, id).artifacts[0].body, 'Evidence');
   assert.equal(rozDb.findLatestRozSession(1,id,'reviewer')?.id, reviewer.session);
   await call(reviewer, 'approve_review', {}, true);
@@ -134,9 +193,12 @@ test('two rounds serialize by task, reuse separate sessions and unlock dependenc
   finish(next);
   const approved = start(id);
   assert.equal(approved.session, first.session);
-  await call(approved, 'deliver_result');
+  const delivery = JSON.parse(await call(approved, 'deliver_result'));
   assert.deepEqual(runs(child), []);
   finish(approved);
+  assert.deepEqual(taskEvents(1, 0).map(e => [e.id, e.kind]), [[progress.eventId, 'progress'], [delivery.eventId, 'delivery']]);
+  assert.deepEqual(taskContext(1).recent.map(e => e.body), ['Update', 'deliver_result']);
+  assert.equal(referencedEvent(1, `[quote](/roz#roz-event-${delivery.eventId})`)?.taskId, id);
   assert.equal(runs(child).length, 1);
   assert.deepEqual(runs(id).map(run => run.role), ['executor','reviewer','executor','reviewer','executor']);
 });
@@ -615,6 +677,7 @@ test('human questions, escalations and exhausted budgets never auto-approve', as
   const first = start(direct);
   await call(first, 'ask_user', { question: 'Human?' });
   assert.equal(task(direct).question, 'Human?');
+  assert.equal(taskEvents(1, 0).at(-1)?.kind, 'question');
   assert.equal(task(direct).reviewPolicy?.round, 0);
   finish(first);
   for (const escalate of [true,false]) {
@@ -633,6 +696,9 @@ test('human questions, escalations and exhausted budgets never auto-approve', as
     }
     assert.equal(task(id).status, 'waiting');
     assert.ok(task(id).questionId);
+    const events = taskEvents(1, 0).filter(event => event.task === id);
+    assert.deepEqual(events.map(event => event.kind), ['question']);
+    assert.ok(events[0].body.includes(escalate ? 'Decide?' : rozStrings(1).reviewLimit));
     assert.equal(task(id).reviewPolicy?.round, 1);
   }
 });
@@ -657,6 +723,7 @@ test('review exceptions including a crash after approval and silent success fail
     }
     assert.ok(task(id).questionId);
     assert.equal(task(id).status, 'waiting');
+    assert.deepEqual(taskEvents(1, 0).filter(e => e.task === id).map(e => [e.kind, e.body]), [['question', task(id).question]]);
     assert.ok(!runs(id).some(row => row.state === 'queued'));
   }
 });
@@ -765,6 +832,7 @@ test('worker does not restart the grace window for an expired submission without
   try {
     await t.waitFor(() => assert.equal(runs(id)[0].state, 'failed'));
     assert.match(runs(id)[0].error, /ROZ_MISSING_REPORT/);
+    assert.equal(taskEvents(1, 0).at(-1)?.kind, 'issue');
   } finally {
     await rozWorker.close();
   }
