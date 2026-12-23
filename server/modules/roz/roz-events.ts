@@ -129,7 +129,7 @@ export function archivedMainTurns(owner: number, session: string, before: number
   return { turns, before: rows.length > limit ? turns[0].id : null };
 }
 
-/** Both new and resumed main threads receive recent task messages and outstanding questions. Used by `roz-session.ts` and `roz-worker.ts`. */
+/** Recent task messages and outstanding questions for the main task snapshot and Roz service input type. */
 export function taskContext(owner: number) {
   const { recent, questions } = rozDb.getTaskContext(owner);
   // A run may report several times. Batch by the exact timeline entries, never by run or task.
@@ -149,12 +149,109 @@ export function taskContext(owner: number) {
   };
 }
 
-/** Resolve a quoted conversation event against the authenticated owner's durable transcript. Used by `roz-mcp.ts`, `roz-session.ts`, and `roz-worker.ts`. */
+// Pair only equal-length backtick runs within a paragraph. Index the last possible
+// closer first so unmatched openers neither hide later links nor rescan the suffix.
+function maskInlineCode(paragraph: string) {
+  if (!paragraph.includes('`')) return paragraph;
+  const last = new Map<number, number>();
+  for (const match of paragraph.matchAll(/`+/g)) last.set(match[0].length, match.index);
+  const parts: string[] = [];
+  let start = 0, width = 0;
+  for (const match of paragraph.matchAll(/`+/g)) {
+    if (width) {
+      if (match[0].length === width) {
+        start = match.index + width;
+        width = 0;
+      }
+      continue;
+    }
+    let before = match.index;
+    while (before && paragraph[before - 1] === '\\') before--;
+    const escaped = (match.index - before) % 2;
+    const size = match[0].length - escaped;
+    if ((last.get(size) ?? -1) > match.index) {
+      parts.push(paragraph.slice(start, match.index + escaped));
+      width = size;
+    }
+  }
+  parts.push(paragraph.slice(start));
+  return parts.join(' ');
+}
+
+// Fences take precedence over inline spans. A quoted fence ends with its blockquote;
+// an unclosed top-level fence consumes the rest of the message.
+function* prose(request: string) {
+  const lines: string[] = [];
+  let fence = '';
+  let depth = 0;
+  for (const line of request.split(/\r\n?|\n/)) {
+    const prefix = /^[ \t]*(?:>[ \t]*)*/.exec(line)![0];
+    const level = prefix.split('>').length - 1;
+    const content = line.slice(prefix.length);
+    if (level !== depth || !content) {
+      if (lines.length) yield maskInlineCode(lines.join('\n'));
+      lines.length = 0;
+      if (level < depth) fence = '';
+      if (!fence) depth = level;
+    }
+    if (fence) {
+      const close = /^(`{3,}|~{3,})[ \t]*$/.exec(content);
+      if (level === depth && close?.[1].startsWith(fence)) fence = '';
+      continue;
+    }
+    const open = /^(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})/.exec(content);
+    if (open && (open[1][0] === '~' || !content.includes('`', open[0].length))) {
+      if (lines.length) yield maskInlineCode(lines.join('\n'));
+      lines.length = 0;
+      fence = open[1];
+    } else if (content) lines.push(line);
+  }
+  if (lines.length) yield maskInlineCode(lines.join('\n'));
+}
+
+// Tokenize brackets rather than retrying a full label match at every '['.
+// Destination segments cannot consume a later link's opening parenthesis.
+function* referenceLinks(request: string) {
+  const token = /\\.|!\[|\[|\n|\]\(\/(roz|assistant)(?:#\1-event-(\d+)|\/tasks\/([^()\s/#?]+)(?:[?#][^()\s]*)?)\)|\]/g;
+  for (const paragraph of prose(request)) {
+    const labels: boolean[] = [];
+    for (const [part, prefix, eventId, taskId] of paragraph.matchAll(token)) {
+      if (part === '\n') labels.length = 0;
+      else if (part === '[' || part === '![') labels.push(part === '[');
+      else if (part[0] === ']' && labels.pop() && prefix) yield { eventId, taskId };
+    }
+  }
+}
+
+/** Roz main runs and MCP guards resolve links from the user request, never from supplied labels or cached context. */
+export function referencedEvents(owner: number, request: string) {
+  const quotes: NonNullable<ReturnType<typeof rozDb.getReferencedEvent>>[] = [];
+  if (typeof request !== 'string' || !request.includes('](/')) return quotes;
+  const seen = new Set<string>();
+  for (const { eventId, taskId } of referenceLinks(request)) {
+    const task = taskId && rozDb.getTask(owner, taskId);
+    const quote = eventId ? rozDb.getReferencedEvent(owner, eventId)
+      : task && { taskId: task.id, kind: 'task', reference: task.id, body: task.title };
+    if (!quote) continue;
+    const key = JSON.stringify([quote.taskId, quote.kind, quote.reference]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    quotes.push(quote);
+  }
+  return quotes;
+}
+
+/** Backward-compatible first quote for Roz's single-reference consumers and regression tests. */
 export function referencedEvent(owner: number, request: string) {
-  const match = /^\[[^\n]*?\]\(\/(roz|assistant)(?:#\1-event-(\d+)|\/tasks\/([^)\s/#?]+)(?:[?#][^)\s]*)?)\)/.exec(request);
-  if (!match) return undefined;
-  if (match[2]) return rozDb.getReferencedEvent(owner, match[2]);
-  // A task link identifies the task, not a particular question or run.
-  const task = rozDb.getTask(owner, match[3]);
-  return task && { taskId: task.id, kind: 'task', reference: task.id, body: task.title };
+  return referencedEvents(owner, request).at(0);
+}
+
+/** Interactive roz-session and queued roz-worker turns use the same owner-scoped task snapshot. */
+export function mainTaskContext(owner: number, request: string) {
+  const quotes = referencedEvents(owner, request);
+  return {
+    taskUpdates: taskContext(owner),
+    quotedEvent: quotes[0],
+    quotedEvents: quotes.length > 1 ? quotes : undefined,
+  };
 }

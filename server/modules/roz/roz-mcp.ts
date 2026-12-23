@@ -8,7 +8,7 @@ import { resolveTaskExecution } from './roz-actions.js';
 import { rozDigestService } from './roz-digest.service.js';
 import { rozSessionReader } from './roz-session-reader.service.js';
 import { reportResult, reviewResult } from './roz-results.js';
-import { recordTaskEvent, referencedEvent } from './roz-events.js';
+import { recordTaskEvent, referencedEvents } from './roz-events.js';
 import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
 import { rozService, bounded, command, parseRozRunInput, parseExecution } from './roz.service.js';
@@ -285,8 +285,8 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
   }
   const id = bounded(args.taskId, 'taskId', 80);
   if (name === 'manage_task') {
-    const quote = referencedEvent(owner, parseRozRunInput(run.input).request);
-    if (quote && quote.taskId !== id) throw new Error('Select the task in the quoted message.');
+    const quotes = referencedEvents(owner, parseRozRunInput(run.input).request);
+    if (quotes.length && !quotes.some(q => q.taskId === id)) throw new Error('Select the task in the quoted message.');
     if (!['reschedule','dependencies','pause','resume','stop'].includes(String(args.action))) throw new Error('Unknown task action.');
     return command(owner, run.id + ':manage:' + id + ':' + args.action, args, () => rozService.change(owner,id,args));
   }
@@ -297,10 +297,14 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
     });
   }
   if (name === 'reply_to_task') {
+    const quotes = referencedEvents(owner, parseRozRunInput(run.input).request);
+    if (quotes.length) {
+      const taskQuotes = quotes.filter(q => q.taskId === id);
+      const questions = taskQuotes.filter(q => q.kind === 'question');
+      if (!taskQuotes.length || (questions.length && !questions.some(q => q.reference === args.questionId)))
+        throw new Error('The reply must target the quoted task and its original question. Check its current state.');
+    }
     // A newly assigned task can only receive a follow-up from a later user message.
-    const quote = referencedEvent(owner, parseRozRunInput(run.input).request);
-    if (quote && (quote.taskId !== id || (quote.kind === 'question' && args.questionId !== quote.reference)))
-      throw new Error('The reply must target the quoted task and its original question. Check its current state.');
     if (rozDb.isTaskCreatedByRun(owner, id, run.id))
       throw new Error('This task was just accepted. Wait for a new user reply.');
     return command(owner, run.id + ':reply:' + id, args, () => {

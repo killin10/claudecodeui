@@ -864,6 +864,146 @@ test('task questions survive supplements, validate references, and deliver a tex
   ]);
 });
 
+test('quoted links resolve in order, deduplicate by event identity and ignore foreign or missing records', async () => {
+  const { referencedEvents, referencedEvent } = await import('../roz-events.js');
+  const { rozDb } = await import('@/modules/database/index.js');
+  const owner = Number(getConnection().prepare("INSERT INTO users(username,password_hash) VALUES ('quotes','unused')").run().lastInsertRowid);
+  const create = (user: number) => {
+    const task = rozService.create(user, execution('events'), {
+      title: 'Same title', requirement: 'Check', criteria: 'Report', requiresApproval: false,
+    });
+    const [run] = rozService.detail(user, task.id).runs;
+    const event = (body: string) => rozDb.insertTaskEventMessage({ ...run, owner: user, task: task.id }, 'delivery', body, Date.now());
+    return { id: task.id, run: run.id, event };
+  };
+  const local = create(owner);
+  const other = create(1);
+  const first = local.event('First');
+  const request = [
+    `text [foreign](/roz/tasks/${other.id}) [foreign](/assistant#assistant-event-${other.event('Private')})`,
+    '[gone](/roz/tasks/missing) [gone](/roz#roz-event-999999999)',
+    `[one](/assistant#assistant-event-${first}) [same](/roz#roz-event-${local.event('Later')})`,
+    `[details](/roz/tasks/${local.id}?view=all#artifact-x)[alias](/assistant/tasks/${local.id})`,
+  ].join('\n');
+  const delivery = { taskId: local.id, kind: 'delivery', reference: local.run, body: 'First' };
+  assert.deepEqual(referencedEvents(owner, request), [
+    delivery, { taskId: local.id, kind: 'task', reference: local.id, body: 'Same title' },
+  ]);
+  assert.deepEqual(referencedEvent(owner, request), delivery);
+  const link = `[example](/roz#roz-event-${first})`;
+  for (const example of [
+    '`' + link + '`', 'before ``x` ' + link + ' `` after', 'a `line\n' + link + '\nend`',
+    '```log\n' + link + '\n```', '  ~~~~ts\r\n~~~\r\n' + link + '\r\n~~~~~  ',
+    '````\n```\n' + link + '\n````', '> ~~~\n> ' + link + '\n> ~~~',
+    '1) ```log\n   ' + link + '\n   ```', '```\n' + link, '~~~\n' + link,
+    '\\' + link, '!' + link, `[x](/roz#assistant-event-${first})`, `[x](/roz/tasks/${local.id}/else)`,
+  ]) assert.deepEqual(referencedEvents(owner, example), [], example);
+  assert.deepEqual(referencedEvents(owner, 'unmatched ` ' + link), [delivery]);
+  assert.deepEqual(referencedEvents(owner, '```js\n' + link + '\n```\n' + link), [delivery]);
+  assert.deepEqual(referencedEvents(owner, link.replace('example', '[test] `code`')), [delivery]);
+  assert.deepEqual(referencedEvents(owner, '['.repeat(30000) + ' text ' + link), [delivery]);
+});
+
+test('main chat references scope MCP replies and management to each quoted task and its own questions', async () => {
+  const { rozDb } = await import('@/modules/database/index.js');
+  const { runRozChat } = await import('../roz-session.js');
+  const { resolveActiveRozContext } = await import('@/modules/providers/index.js');
+  const { handleRozMcpJsonRpc } = await import('../roz-mcp.js');
+  const { parseRozRunInput } = await import('../roz.service.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('multi-chat','unused')").run().lastInsertRowid);
+  const selection = execution('quotes');
+  rozService.saveSettings(owner, { model: selection.model });
+  const binding = rozService.ensureRozSession(owner, '', selection);
+  const { directory } = rozDb.getRozSessionForEnsure(owner, binding)!;
+  const session = 'multi-quote-chat';
+  sessionsDb.createAppSession(session, selection.provider, directory);
+  rozDb.attachRuntimeSession(binding, session);
+  const create = (title: string) => rozService.create(owner, selection, {
+    title, requirement: 'Check', criteria: 'Report', requiresApproval: false,
+  }).id;
+  const report = (id: string, question = '') => {
+    const run = db.prepare(`UPDATE roz_runs SET state='active' WHERE task_id=? AND state='queued' RETURNING ${ROZ_RUN_COLS}`).get(id) as RozRun;
+    const { eventId } = reportResult(run, 'report', {
+      outcome: question ? 'waiting' : 'completed', summary: 'Report', question, artifacts: [],
+    });
+    settle(run, 'succeeded', '');
+    return eventId;
+  };
+  const a = create('A'), b = create('B'), c = create('C');
+  const delivery = `[A](/roz#roz-event-${report(a)})`;
+  const old = `[B](/roz#roz-event-${report(b, 'Old?')})`;
+  const target = (taskId: string) => ({ taskId, revision: rozService.task(owner, taskId).revision });
+  rozService.reply(owner, b, { ...target(b), body: 'Clarify' });
+  const question = `[B](/assistant#assistant-event-${report(b, 'Which?')})`;
+  const questionId = rozService.task(owner, b).questionId;
+  const hidden = `[C](/roz/tasks/${c})`;
+  const request = [delivery, 'Thanks. `' + hidden + '`', '~~~', hidden, '~~~', `[B](/assistant/tasks/${b}) ${old} ${question} v2`].join('\n');
+  const writer = { userId: owner, send() {} };
+  const replyError = 'The reply must target the quoted task and its original question. Check its current state.';
+  const manageError = 'Select the task in the quoted message.';
+  function tools() {
+    const context = resolveActiveRozContext(directory, session)!;
+    const input = parseRozRunInput(context.context!);
+    assert.ok(!input.task);
+    async function call(name: string, args: Record<string, unknown>, error?: string) {
+      const response = await handleRozMcpJsonRpc(context.capability, {
+        id: 1, method: 'tools/call', params: { name, arguments: args },
+      });
+      assert.equal(response.status, 200);
+      const result = response.payload!.result!;
+      const value = (result.content as { text: string }[])[0].text;
+      assert.equal(Boolean(result.isError), Boolean(error), value);
+      if (error) assert.equal(value, error);
+    }
+    return {
+      input,
+      reply: (id: string, answer?: string, error?: string) =>
+        call('reply_to_task', { ...target(id), body: 'v2', questionId: answer }, error),
+      pause: (id: string, error?: string) => call('manage_task', { ...target(id), action: 'pause' }, error),
+    };
+  }
+  await runRozChat(session, owner, delivery, writer, async () => {
+    const { input, reply, pause } = tools();
+    assert.equal(input.quotedEvent?.taskId, a);
+    assert.equal(input.quotedEvents, undefined);
+    assert.deepEqual(parseRozRunInput(JSON.stringify({ quotedEvent: input.quotedEvent })), {
+      instructions: '', profile: '', memory: '', request: '', quotedEvent: input.quotedEvent,
+    });
+    await reply(b, questionId, replyError);
+    await pause(b, manageError);
+  });
+  await runRozChat(session, owner, old, writer, async () => {
+    // Even a valid current questionId cannot replace the single quoted stale one.
+    const { reply } = tools();
+    await reply(b, questionId, replyError);
+    await reply(b, undefined, replyError);
+  });
+  await runRozChat(session, owner, request, writer, async () => {
+    const { input, reply, pause } = tools();
+    await reply(c, undefined, replyError);
+    await pause(c, manageError);
+    await reply(b, undefined, replyError);
+    await reply(b, 'wrong', replyError);
+    await reply(b, questionId);
+    await reply(a);
+    await pause(b);
+    await pause(a);
+    assert.ok(input.quotedEvents);
+    assert.deepEqual(input.quotedEvent, input.quotedEvents[0]);
+    assert.deepEqual(input.quotedEvents.map(({ kind }) => kind), ['delivery', 'task', 'question', 'question']);
+    assert.deepEqual(input.quotedEvents[3], { taskId: b, kind: 'question', reference: questionId, body: 'Report\n\nWhich?' });
+  });
+  assert.equal(rozService.task(owner, b).status, 'paused');
+  assert.equal(rozService.task(owner, c).status, 'queued');
+  await runRozChat(session, owner, '`' + delivery + '`', writer, async () => {
+    const { input, reply, pause } = tools();
+    assert.equal(input.quotedEvent, undefined);
+    await reply(c);
+    await pause(c);
+  });
+});
+
 test('Antigravity tasks sharing a directory receive separate turn capabilities, revoked on recovery and completion', async () => {
   const { randomBytes } = await import('node:crypto');
   const { sessionControlDb } = await import('@/modules/database/index.js');

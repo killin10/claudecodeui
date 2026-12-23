@@ -19,7 +19,7 @@ import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { ensureRuntimeSession } from './roz-session.js';
-import { taskContext, referencedEvent } from './roz-events.js';
+import { mainTaskContext } from './roz-events.js';
 import {
   afterCommit,
   rozService,
@@ -109,8 +109,7 @@ function claim(run: RozRun): boolean {
     // A handoff already contains its own artifacts; avoid duplicating large diffs.
     if (!context.review) context.latestArtifacts = rozDb.listLatestRunArtifacts(run.task);
   } else if (!isTaskRunInput(context)) {
-    context.quotedEvent = referencedEvent(run.owner, context.request);
-    context.taskUpdates = taskContext(run.owner);
+    Object.assign(context, mainTaskContext(run.owner, context.request));
     context.history = rozDb
       .listMessages(run.owner, '', Number.MAX_SAFE_INTEGER, 200)
       .filter((item) => item.role !== 'user' || item.id < run.revision)

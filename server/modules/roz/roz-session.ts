@@ -9,7 +9,7 @@ import { dispatchIdentity, isOwnerScopedProvider } from '@/shared/index.js';
 import type { RozExecution, ProviderRuntimeWriter, SessionSubmission } from '@/shared/index.js';
 
 import { rozStrings } from './roz-i18n.js';
-import { taskContext, referencedEvent } from './roz-events.js';
+import { mainTaskContext } from './roz-events.js';
 import { extractRunUsage, type RozRunUsage } from './roz-run-usage.js';
 import { wakeRozWorker } from './roz-wake.js';
 import { rozService, runCommittedTransaction, serializeRozRunInput } from './roz.service.js';
@@ -217,8 +217,7 @@ export async function runRozChat(
       memory,
       ...(memoryTopics?.length && { memoryTopics }),
       history,
-      taskUpdates: taskContext(owner),
-      quotedEvent: referencedEvent(owner, content),
+      ...mainTaskContext(owner, content),
       request: content,
     });
     rozDb.insertActiveMainRun({

@@ -21,7 +21,7 @@ import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
 import { validateConsolidationSettings } from './roz-digest-settings.js';
 import { rozContext } from './roz-context-store.js';
-import { recordTaskEvent, type taskContext } from './roz-events.js';
+import { recordTaskEvent, type referencedEvents, type taskContext } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
 import { wakeRozWorker } from './roz-wake.js';
@@ -70,7 +70,8 @@ export type RozMainRunInput = RozRunInputBase & {
   rozName?: string;
   interactive?: true;
   taskUpdates?: ReturnType<typeof taskContext>;
-  quotedEvent?: { taskId: string; kind: string; reference: string; body: string };
+  quotedEvent?: ReturnType<typeof referencedEvents>[number];
+  quotedEvents?: ReturnType<typeof referencedEvents>;
 };
 
 /** Discriminated input JSON stored on `roz_runs.input` (task run vs main conversation run). Used within `roz`. */
