@@ -159,6 +159,7 @@ describe('roz UI', () => {
     rozApi.digestStatus.mockImplementation(async () => Response.json({readyCount:0,pendingCount:0,failedCount:0,skippedCount:0,hourlyUsed:0,maxPerHour:20}));
     rozApi.saveSettings.mockReset();
     rozApi.tasks.mockReset();
+    rozApi.taskCommand.mockReset();
     rozApi.models.mockReset();
     rozApi.openSession.mockReset();
     rozApi.events.mockReset();
@@ -731,6 +732,151 @@ describe('roz UI', () => {
     ));
   });
 
+  const detailTask: RozTask = {
+    id: 'detail', title: 'Test task', updated: 1, revision: 3, status: 'waiting', approval: 0,
+    provider: 'pi', model: 'test', effort: 'high', permissionMode: 'default', cwd: '/original',
+    summary: '', question: 'Proceed?', questionId: 'q', requirement: 'Read the log', criteria: 'No writes',
+  };
+
+  function renderDetail(task = detailTask) {
+    return render(<MemoryRouter><TaskDetailView detail={{
+      task, messages: [], artifacts: [], conversationEvent: 4,
+      files: [{ path: '/result', change: 'created' }],
+      runs: [{ ...task, role: 'reviewer', state: 'failed', session: 'review', submission: '', error: 'Run failed' }],
+    }} refresh={async () => {}} /></MemoryRouter>);
+  }
+
+  it('keeps the reply, requirements and run information visible in the two-column workspace', () => {
+    const view = renderDetail();
+    expect(view.getByRole('link', { name: 'backToTasks' }).getAttribute('href')).toBe('/roz/tasks');
+    const rail = view.getByRole('complementary');
+    expect(rail.classList.contains('lg:sticky')).toBe(true);
+    expect(rail.parentElement?.classList.contains('lg:grid-cols-[minmax(0,1fr)_340px]')).toBe(true);
+    expect(rail.textContent).toContain('high');
+    expect(view.getByText(/default/).className).toContain('amber');
+    expect(view.getByText('Proceed?').closest('section')?.className).toContain('amber');
+    expect(view.getByText('replyInChat').closest('a')?.getAttribute('href')).toBe('/roz#roz-reply-4');
+    expect(view.getByText('executionRequirement').closest('details')?.open).toBe(true);
+    expect(view.getByText('acceptanceCriteria').parentElement?.textContent).toContain('No writes');
+    expect(view.getByText('reviewerRole').closest('li')?.textContent).toContain('#1');
+    expect(view.getByText('Run failed').className).toContain('red');
+    expect(view.getByText('common:status.failed').querySelector('.rounded-full')).toBeTruthy();
+  });
+
+  it.each(['failed', 'interrupted'] as const)('highlights %s and omits absent criteria', status => {
+    const view = renderDetail({ ...detailTask, status, summary: 'Problem', question: '', criteria: '' });
+    expect(view.getByText('Problem').closest('section')?.className).toContain('red');
+    expect(view.queryByText('acceptanceCriteria')).toBeNull();
+    expect(view.getByText('executionRequirement')).toBeTruthy();
+  });
+
+  it('copies file and workspace paths independently and clears feedback after 1.5 seconds', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    vi.useFakeTimers();
+    try {
+      const view = renderDetail();
+      const buttons = view.getAllByRole('button', { name: 'common:fileOperations.copyPath' });
+      for (const button of buttons) await act(async () => { fireEvent.click(button); });
+      expect(writeText.mock.calls).toEqual([['/result'], ['/original']]);
+      act(() => vi.advanceTimersByTime(1499));
+      expect(view.getAllByText('chat:codeBlock.copied')).toHaveLength(2);
+      act(() => vi.advanceTimersByTime(1));
+      expect(view.queryByText('chat:codeBlock.copied')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  function editDetail() {
+    rozApi.models.mockImplementation(async () => Response.json({ DEFAULT: 'test', OPTIONS: [] }));
+    const view = renderDetail();
+    fireEvent.click(view.getByRole('button', { name: 'common:buttons.edit' }));
+    return view;
+  }
+
+  it('discards inline edits and requires a separate inline confirmation to delete', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      const view = editDetail();
+      const save = view.getByText('settings:actions.saveChanges') as HTMLButtonElement;
+      expect(save.disabled).toBe(true);
+      expect(view.getByLabelText('workDirectory').closest('aside')).toBeTruthy();
+      fireEvent.change(view.getByLabelText('workDirectory'), { target: { value: '/changed' } });
+      expect(save.disabled).toBe(false);
+      fireEvent.click(view.getByText('common:buttons.cancel'));
+      expect(view.getByText('/original')).toBeTruthy();
+      fireEvent.click(view.getByText('common:buttons.edit'));
+      fireEvent.click(view.getByText('common:buttons.delete'));
+      expect(view.getByText('deleteConfirm')).toBeTruthy();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(rozApi.taskCommand).not.toHaveBeenCalled();
+      rozApi.taskCommand.mockResolvedValueOnce(Response.json({}));
+      await act(async () => { fireEvent.click(view.getByText('confirmTopicDelete')); });
+      expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', expect.objectContaining({ action: 'delete', revision: 3 }));
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it('saves just the directory when the execution override is reverted', async () => {
+    const view = editDetail();
+    const mode = view.getByLabelText('chat:codex.permissionMode');
+    fireEvent.change(mode, { target: { value: 'plan' } });
+    fireEvent.change(mode, { target: { value: 'default' } });
+    expect(view.getByText('settings:actions.saveChanges').matches(':disabled')).toBe(true);
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...detailTask, cwd: '', revision: 4 }));
+    fireEvent.change(view.getByLabelText('workDirectory'), { target: { value: '' } });
+    fireEvent.click(view.getByText('settings:actions.saveChanges'));
+    await view.findByText('inheritDirectory');
+    expect(rozApi.taskCommand).toHaveBeenCalledTimes(1);
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', expect.objectContaining({ action: 'directory', cwd: '' }));
+  });
+
+  it('locks the whole editor during save, stops on directory failure and keeps the draft', async () => {
+    const view = editDetail();
+    let resolve!: (value: Response) => void;
+    rozApi.taskCommand.mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+    fireEvent.change(view.getByLabelText('workDirectory'), { target: { value: '/bad' } });
+    fireEvent.change(view.getByLabelText('chat:codex.permissionMode'), { target: { value: 'plan' } });
+    fireEvent.click(view.getByText('settings:actions.saveChanges'));
+    expect(view.getByLabelText('executor').matches(':disabled')).toBe(true);
+    expect(view.getByText('common:buttons.delete').matches(':disabled')).toBe(true);
+    expect(view.getByText('pause').matches(':disabled')).toBe(true);
+    resolve(Response.json({ error: 'Unknown directory' }, { status: 400 }));
+    expect((await view.findByRole('alert')).textContent).toContain('Unknown directory');
+    expect(rozApi.taskCommand).toHaveBeenCalledTimes(1);
+    expect((view.getByLabelText('workDirectory') as HTMLInputElement).value).toBe('/bad');
+    expect((view.getByLabelText('chat:codex.permissionMode') as HTMLSelectElement).value).toBe('plan');
+  });
+
+  it('chains directory and execution revisions and only retries the failed command with the same token', async () => {
+    const view = editDetail();
+    const moved = { ...detailTask, cwd: '/new', revision: 7 };
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json(moved))
+      .mockRejectedValueOnce(new Error('Network failure'))
+      .mockResolvedValueOnce(Response.json({ ...moved, permissionMode: 'plan', revision: 8 }));
+    fireEvent.change(view.getByLabelText('workDirectory'), { target: { value: '/new/' } });
+    fireEvent.change(view.getByLabelText('chat:codex.permissionMode'), { target: { value: 'plan' } });
+    fireEvent.click(view.getByText('settings:actions.saveChanges'));
+    const alert = await view.findByRole('alert');
+    expect(alert.textContent).toContain('Network failure');
+    expect(alert.previousElementSibling?.tagName).toBe('HEADER');
+    const calls = rozApi.taskCommand.mock.calls;
+    expect(calls[0][1]).toMatchObject({ action: 'directory', cwd: '/new/', revision: 3 });
+    expect((view.getByLabelText('workDirectory') as HTMLInputElement).value).toBe('/new');
+    expect(calls[1][1]).toMatchObject({ action: 'execution', permissionMode: 'plan', revision: 7 });
+    expect(calls[1][1].requestId).not.toBe(calls[0][1].requestId);
+    fireEvent.click(view.getByText('settings:actions.saveChanges'));
+    await view.findByText('common:buttons.edit');
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toEqual(calls[1]);
+    expect(view.queryByRole('alert')).toBeNull();
+  });
+
   it('renders safe GFM across task details and keeps question navigation separate from body links', () => {
     const markdown = '~~old~~\n\n- [x] checked\n\n| Key |\n| --- |\n| value |\n\n![tracker](/pixel) <iframe src="/raw"></iframe>';
     const task: RozTask = {
@@ -807,11 +953,11 @@ describe('roz UI', () => {
     }));
     rozApi.taskCommand.mockResolvedValue(Response.json({ accepted: true }));
     const view = render(<MemoryRouter><TaskDetailView detail={{ task, artifacts: [], runs: [], messages: [] }} refresh={async () => {}} /></MemoryRouter>);
-    fireEvent.click(view.getByRole('button', { name: 'taskManagement' }));
+    fireEvent.click(view.getByRole('button', { name: 'common:buttons.edit' }));
     fireEvent.change(view.getByLabelText('executor'), { target: { value: 'pi' } });
     await view.findByRole('option', { name: 'service/test' });
     fireEvent.change(view.getByLabelText('model'), { target: { value: 'service/test' } });
-    fireEvent.click(view.getByRole('button', { name: 'saveExecution' }));
+    fireEvent.click(view.getByRole('button', { name: 'settings:actions.saveChanges' }));
     await waitFor(() => expect(rozApi.taskCommand).toHaveBeenCalledWith('task-pi', expect.objectContaining({
       revision: 3, action: 'execution', provider: 'pi', model: 'service/test',
     })));
@@ -1200,9 +1346,11 @@ describe('roz UI', () => {
     rozApi.taskDetail.mockImplementation(async () => Response.json({ task, runs: [], messages: [], artifacts: [] }));
     const list = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
     await list.findByText(displayStatus, { selector: 'a span' });
+    expect(list.container.querySelector('.max-w-3xl')).toBeTruthy();
     list.unmount();
     const detail = render(<MemoryRouter initialEntries={['/roz/tasks/reminder']}><RozTasksView /></MemoryRouter>);
     await detail.findByText(displayStatus);
+    expect(detail.container.querySelector('.max-w-6xl')).toBeTruthy();
   });
 
   it.each(['/roz/tasks', '/roz/tasks/child'])('links prerequisites on %s without nesting links', async route => {

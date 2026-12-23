@@ -43,7 +43,7 @@ function ExecutionField({
   );
 }
 
-/** Used by RozSettings and TaskDetailView to pick an executor, model, effort level, and permission mode. */
+/** Used by RozSettings and TaskDashboard to pick an executor, model, effort level, and permission mode. */
 export function ExecutionSelect({
   value,
   change,
@@ -126,7 +126,7 @@ export function ExecutionSelect({
     })
     : (authStatus?.error || t('settings:agents.authStatus.notConnected'));
   return (
-    <div className={compact ? 'grid gap-3 text-sm sm:grid-cols-2' : 'divide-y divide-border'}>
+    <div className={compact ? 'grid grid-cols-1 gap-3 text-sm' : 'divide-y divide-border'}>
       <ExecutionField id={id + 'provider'} label={t('executor')} compact={compact}>
         {draftProviders?.length === 1 ? (
           <output id={id + 'provider'} className="block text-sm font-medium sm:text-end">
@@ -213,7 +213,7 @@ export function ExecutionSelect({
         <div
           role="status"
           className={compact
-            ? 'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 sm:col-span-2'
+            ? 'flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200'
             : 'px-4 py-3'}
         >
           <div
@@ -242,7 +242,7 @@ export function ExecutionSelect({
         </div>
       )}
       {error && (
-        <span className={compact ? 'block text-sm text-destructive sm:col-span-2' : 'block p-3 text-sm text-destructive'} role="alert">
+        <span className={compact ? 'block text-sm text-destructive' : 'block p-3 text-sm text-destructive'} role="alert">
           {error}
         </span>
       )}

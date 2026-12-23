@@ -163,7 +163,7 @@ export function RozTasksView() {
 
   return (
     <div className="flex-1 overflow-y-auto bg-muted/30">
-      <div className="mx-auto max-w-3xl space-y-5 px-4 py-5 sm:px-6 sm:py-7">
+      <div className={`mx-auto px-4 py-5 sm:px-6 sm:py-7 ${id ? 'max-w-6xl space-y-4 [overflow-wrap:anywhere]' : 'max-w-3xl space-y-5'}`}>
         {error && (
           <p role="alert" className="text-destructive">
             {error}

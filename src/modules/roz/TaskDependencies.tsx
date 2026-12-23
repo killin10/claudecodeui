@@ -5,7 +5,7 @@ import { rozTaskLink } from '@/modules/roz/utils/rozNavigation';
 import { ROZ_TASK_STATES, ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import type { RozTask } from '@shared/roz';
 
-/** RozTasksView and TaskDetailView link accessible parents without fetching each task separately. */
+/** RozTasksView and TaskDashboard link accessible parents without fetching each task separately. */
 export function TaskDependencies({ task, className = '' }: { task: RozTask; className?: string }) {
   const { t } = useTranslation('roz');
   if (!task.dependsOn?.length) return null;
