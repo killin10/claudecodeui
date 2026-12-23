@@ -1,5 +1,5 @@
 import { rozDb } from '@/modules/database/index.js';
-import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import { providerCapabilitiesService, providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozExecution } from '@/shared/index.js';
@@ -17,6 +17,60 @@ function runWebCommand<T>(owner: number, operation: string, body: Record<string,
 function resolveRozModelWorkspace(owner: number, explicitPath?: string): string | undefined {
   const candidate = explicitPath?.trim() || rozDb.getWorkspacePath(owner)?.trim();
   return candidate || undefined;
+}
+
+// The provider owns discovery, caching and in-flight deduplication. Limit only this caller's wait.
+async function taskCatalog(provider: RozExecution['provider'], workspacePath?: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      providerModelsService.getProviderModels(provider, workspacePath, 'execution'),
+      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 5000); }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** MCP creation, first review handoff and Web task commands resolve overrides before entering command(). */
+export async function resolveTaskExecution(
+  input: Record<string, unknown>, previous: RozExecution, workspacePath: string | undefined,
+  role: 'executor' | 'reviewer' = 'executor',
+): Promise<RozExecution> {
+  // Web settings deliberately keep parseExecution's reset-on-change behavior.
+  const selection = parseExecution(input, previous);
+  const switched = selection.provider !== previous.provider;
+  const changed = switched || selection.model !== previous.model;
+  const inheritModel = switched && input.model == null && previous.model;
+  const inheritEffort = changed && input.effort == null && previous.effort;
+  // As before, explicit reviewer choices are validated at session allocation, not at handoff.
+  const validate = role === 'executor' && Boolean(selection.model || selection.effort);
+  if (!validate && !inheritModel && !inheritEffort) return selection;
+
+  const catalog = changed ? await taskCatalog(selection.provider, workspacePath) : undefined;
+  // On lookup failure parseExecution has already cleared implicit overrides. Explicit
+  // choices survive and still undergo normal validation when the runtime starts.
+  if (changed && !catalog) return selection;
+  if (catalog) {
+    if (inheritModel && catalog.OPTIONS.some(option => option.value === previous.model)) {
+      selection.model = previous.model;
+    }
+    if (inheritEffort && providerCapabilitiesService.getProviderCapabilities(selection.provider).supportsEffort) {
+      const option = catalog.OPTIONS.find(entry => entry.value === (selection.model || catalog.DEFAULT));
+      // Native variants (notably OpenCode) need not be in the generic custom-model levels.
+      if (option?.effort?.values.some(level => level.value === previous.effort)) selection.effort = previous.effort;
+    }
+  }
+
+  // Do not materialize the default: an empty selection must follow the runtime's current default.
+  if (validate) {
+    await sessionControlService.validateModel(
+      selection.provider, workspacePath, selection.model || undefined, selection.effort, catalog,
+    );
+  }
+  return selection;
 }
 
 /** Validates executor selection, persists settings idempotently, and syncs workspace markdown files. Used by `roz.routes.ts`. */
@@ -82,14 +136,7 @@ export async function executeTaskCommand(
   let validatedExecution: RozExecution | undefined;
   if (['model', 'execution'].includes(String(body.action))) {
     const task = rozService.task(owner, taskId);
-    const selection = parseExecution(body, task);
-    const model = await sessionControlService.validateModel(
-      selection.provider,
-      resolveRozModelWorkspace(owner, task.cwd),
-      selection.model || undefined,
-      selection.effort,
-    );
-    validatedExecution = { ...selection, model };
+    validatedExecution = await resolveTaskExecution(body, task, resolveRozModelWorkspace(owner, task.cwd));
   }
   return runWebCommand(owner, `task.command:${taskId}`, body, () =>
     rozService.change(owner, taskId, input, validatedExecution),

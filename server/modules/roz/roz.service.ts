@@ -228,7 +228,7 @@ function reviewPolicy(value: unknown): RozTask['reviewPolicy'] {
   if (provider !== undefined && (typeof provider !== 'string' || !Object.hasOwn(rozProviders, provider))) invalid('unsupported');
   const options = {
     ...(provider !== undefined && { provider: provider as RozExecution['provider'] }),
-    ...(model !== undefined && { model: bounded(model, 'model', 256) }),
+    ...(model !== undefined && { model: model === '' ? '' : bounded(model, 'model', 256) }),
     ...(effort !== undefined && { effort: bounded(effort, 'effort', 80, true) }),
     ...(focus !== undefined && { focus: bounded(focus, 'focus', 8000) }),
   };
@@ -766,15 +766,15 @@ export const rozService = {
     return null;
   },
   continueReview,
-  queueReviewTurn(owner: number, id: string, request: string, review: NonNullable<RozTaskRunInput['review']>) {
+  queueReviewTurn(owner: number, id: string, request: string, review: NonNullable<RozTaskRunInput['review']>, reviewer?: RozExecution) {
     const item = task(owner, id);
-    // advanceReview already reserved this round. Resolve defaults on the first
-    // handoff of each stage, then pin the reviewer across its remaining rounds.
+    // First-round overrides are prepared before the receipt transaction. Later
+    // rounds stay pinned to the reviewer chosen at this stage's first handoff.
     let selection: RozExecution = item;
     if (review.action === 'request_review') {
       const previous = item.reviewPolicy?.round === 1 ? undefined : rozDb.findLatestRozSession(owner, id, 'reviewer');
       const defaults = preferences(owner);
-      selection = parseReviewExecution(item.reviewPolicy, previous ?? defaults.reviewExecution ?? defaults);
+      selection = reviewer ?? parseReviewExecution(item.reviewPolicy, previous ?? defaults.reviewExecution ?? defaults);
     }
     const result = schedule(owner, id, selection, item.revision, request, { review });
     afterCommit(() => wakeRozWorker());

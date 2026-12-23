@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 
 import { rozDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
-import { rozProviders, type RozRun } from '@/shared/index.js';
+import { rozProviders, type RozExecution, type RozRun } from '@/shared/index.js';
 
+import { resolveTaskExecution } from './roz-actions.js';
 import { rozDigestService } from './roz-digest.service.js';
 import { rozSessionReader } from './roz-session-reader.service.js';
 import { reportResult, reviewResult } from './roz-results.js';
@@ -13,13 +14,27 @@ import { rozWorkspace } from './roz-workspace.js';
 import { rozService, bounded, command, parseRozRunInput, parseExecution } from './roz.service.js';
 
 const text = { type: 'string' };
+const executionFields = {
+  model: {
+    type: 'string',
+    description: 'Explicit model ID, or "" for the runtime default. Omit to inherit; on a provider switch only an exact match in the target workspace catalog is kept. Missing or unavailable catalog entries fall back to the runtime default.',
+  },
+  effort: {
+    type: 'string',
+    description: 'Explicit reasoning effort, or "" to clear. Omit to inherit; after a provider or model change, keep it only if the target model (including the runtime default) supports it, otherwise clear it.',
+  },
+};
 const stageFields = {
   requiresApproval: { type: 'boolean' },
   title: { type: 'string', minLength: 1, maxLength: 200 },
   criteria: { type: 'string', minLength: 1, maxLength: 8000 },
   review: { type: 'object', additionalProperties: false, required: ['enabled'], properties: {
     enabled: { type: 'boolean' }, maxRounds: { type: 'integer', minimum: 1, maximum: 3, default: 2 },
-    provider: { type: 'string', enum: Object.keys(rozProviders) }, model: text, effort: text, focus: text,
+    provider: {
+      type: 'string', enum: Object.keys(rozProviders),
+      description: 'Override the review executor (defaults to review settings, then main settings at first handoff). A switch inherits only compatible model and effort. The reviewer is pinned for later rounds.',
+    },
+    ...executionFields, focus: text,
   } },
 };
 const dependsOn = {
@@ -74,13 +89,9 @@ const tools = [
       provider: {
         type: 'string',
         enum: Object.keys(rozProviders),
-        description: 'Optional executor explicitly requested by the user. Otherwise use the configured task default executor (or inherit the main turn).',
+        description: 'Override the executor when requested by the user. Defaults to task settings, then the main turn. Switching providers inherits only compatible model and effort.',
       },
-      model: { type: 'string', description: 'Optional cloud model explicitly requested for this task.' },
-      effort: {
-        type: 'string',
-        description: 'Optional reasoning effort explicitly requested for this task.',
-      },
+      ...executionFields,
     },
     ['title', 'requirement', 'criteria', 'requiresApproval'],
   ),
@@ -179,14 +190,27 @@ function requireRunningTask(run: RozRun, review = false) {
   }
 }
 
-function report(run: RozRun, name: string, args: Record<string, unknown>) {
+async function report(run: RozRun & { capability: string }, name: string, args: Record<string, unknown>) {
   const input = parseRozRunInput(run.input);
   if (!availableTools(run, input).some(entry => entry.name === name)) throw new Error('Unknown task tool.');
   const message = name === 'notify_user' ? bounded(args.message, 'message', 8000) : '';
   const key = bounded(args.eventKey ?? (message || undefined), 'eventKey', args.eventKey ? 300 : 8000);
   const scope = args.eventKey && !input.task?.reviewPolicy ? null : run.id;
   const id = createHash('sha256').update(JSON.stringify([run.rozSessionId, scope, name, key])).digest('hex');
+  let reviewer: RozExecution | undefined;
+  if (name === 'request_review' && !rozDb.getRunReportedFlag(run.id)) {
+    const current = rozService.task(run.owner, run.task);
+    const policy = current.reviewPolicy;
+    if (policy?.enabled && policy.round === 0 && (policy.provider || policy.model !== undefined)
+        && !rozService.reviewConflict(run, current)) {
+      const defaults = rozService.preferences(run.owner);
+      reviewer = await resolveTaskExecution(policy, defaults.reviewExecution ?? defaults,
+        current.cwd || rozDb.getWorkspacePath(run.owner) || undefined, 'reviewer');
+    }
+  }
   return command(run.owner, 'report:' + id, args, () => {
+    if (reviewer && (liveRun(run.capability) ?? reportingRun(run.capability))?.id !== run.id)
+      throw new Error('Roz turn has ended.');
     const review = name === 'request_review' || run.role === 'reviewer';
     requireRunningTask(run, review);
     if (input.task?.reviewPolicy?.enabled) {
@@ -194,7 +218,7 @@ function report(run: RozRun, name: string, args: Record<string, unknown>) {
       if (name === 'deliver_result' && input.review?.action !== 'approve_review' && !input.humanReviewReply)
         throw new Error('Request review before delivery.');
     }
-    if (review) return reviewResult(run, id, name, args);
+    if (review) return reviewResult(run, id, name, args, reviewer);
     if (name === 'notify_user') return { eventId: recordTaskEvent(run, 'progress', message) };
     const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
     return reportResult(run, id, { ...args, artifacts: args.artifacts ?? [],
@@ -242,22 +266,11 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
     const defaults = rozService.preferences(owner);
     const configuredTaskDefault = defaults.taskExecution ?? null;
     const baseExecution = configuredTaskDefault ?? run;
-    const selection = parseExecution({ provider: args.provider, model: args.model, effort: args.effort }, baseExecution);
-    if (
-      configuredTaskDefault !== null
-      || args.provider !== undefined
-      || args.model !== undefined
-      || args.effort !== undefined
-    ) {
-      const modelWorkspace = cwd || rozDb.getWorkspacePath(owner) || undefined;
-      selection.model = await sessionControlService.validateModel(
-        selection.provider,
-        modelWorkspace,
-        selection.model || undefined,
-        selection.effort,
-      );
-      if (!liveRun(run.capability)) throw new Error('Roz turn has ended.');
-    }
+    const override = { provider: args.provider, model: args.model, effort: args.effort };
+    const selection = configuredTaskDefault || Object.values(override).some(value => value !== undefined)
+      ? await resolveTaskExecution(override, baseExecution, cwd || rozDb.getWorkspacePath(owner) || undefined)
+      : parseExecution(override, baseExecution);
+    if (!liveRun(run.capability)) throw new Error('Roz turn has ended.');
     return command(owner, run.id + ':create:' + bounded(args.title, 'title', 200), args, () =>
       rozService.create(
         owner,

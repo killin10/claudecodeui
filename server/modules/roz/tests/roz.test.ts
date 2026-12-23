@@ -484,6 +484,76 @@ test('opening a bound chat reuses its session and native sends use an owner-scop
   assert.throws(() => resolveActiveRozContext(directory, sessionId));
 });
 
+test('task overrides check exact model IDs and native effort options, not just the generic provider levels', async t => {
+  const { providerModelsService } = await import('@/modules/providers/index.js');
+  const { executeTaskCommand } = await import('../roz-actions.js');
+  const shared = 'openai/gpt-6.3-astra';
+  const option = (value: string, ...levels: string[]) => ({
+    value, label: value, ...(levels.length && { effort: { values: levels.map(value => ({ value })) } }),
+  });
+  t.mock.method(providerModelsService, 'getProviderModels', async (provider: string) => {
+    if (provider === 'antigravity') return { DEFAULT: 'neon', OPTIONS: [option('neon', 'high')] };
+    if (provider === 'codex') return { DEFAULT: 'gpt-6.3-astra', OPTIONS: [option('gpt-6.3-astra', 'low')] };
+    return { DEFAULT: 'plain', OPTIONS: [option(shared, 'high', 'deep'), option('plain'), option('small', 'low', 'high')] };
+  });
+  const change = async (override: Record<string, unknown>, effort = 'high') => {
+    const task = rozService.create(1, { provider: 'pi', model: shared, effort, permissionMode: 'auto' },
+      { title: 'Change', requirement: 'Work', criteria: 'Done', requiresApproval: false });
+    const updated = await executeTaskCommand(1, task.id, { requestId: task.id, action: 'execution', revision: 1, ...override });
+    return [updated.model, updated.effort, updated.permissionMode];
+  };
+  assert.deepEqual(await change({ provider: 'opencode' }), [shared, 'high', 'default']);
+  assert.deepEqual(await change({ provider: 'opencode' }, 'deep'), [shared, 'deep', 'default']);
+  assert.deepEqual(await change({ provider: 'codex' }), ['', '', 'default']);
+  assert.deepEqual(await change({ provider: 'antigravity' }), ['', 'high', 'default']);
+  assert.deepEqual(await change({ model: 'small' }), ['small', 'high', 'auto']);
+  assert.deepEqual(await change({ model: 'plain' }), ['plain', '', 'auto']);
+  assert.deepEqual(await change({ provider: 'opencode', model: 'small', effort: 'low' }), ['small', 'low', 'default']);
+  assert.deepEqual(await change({ provider: 'opencode', effort: '' }), [shared, '', 'default']);
+  assert.deepEqual(await change({ provider: 'opencode', model: '' }), ['', '', 'default']);
+  await assert.rejects(change({ provider: 'opencode', permissionMode: 'auto' }), { statusCode: 400 });
+  await assert.rejects(change({ provider: 'opencode', model: 'missing' }), { code: 'INVALID_MODEL' });
+  await assert.rejects(change({ model: 'plain', effort: 'high' }), { code: 'INVALID_EFFORT' });
+});
+
+test('unverified inherited fields clear without erasing explicit choices; settings still reset on switch', async t => {
+  const { providerModelsService } = await import('@/modules/providers/index.js');
+  const { resolveTaskExecution } = await import('../roz-actions.js');
+  const { parseExecution } = await import('../roz.service.js');
+  const previous = { provider: 'pi' as const, model: 'openai/gpt-6.3-astra', effort: 'high', permissionMode: 'plan' };
+  const reset = { provider: 'antigravity', model: '', effort: '', permissionMode: 'default' };
+  assert.deepEqual(parseExecution({ provider: 'antigravity' }, previous), reset);
+  const probe = t.mock.method(providerModelsService, 'getProviderModels', async () => {
+    throw new Error('offline');
+  });
+  assert.deepEqual(await resolveTaskExecution({ provider: 'antigravity', model: 'neon' }, previous, root),
+    { ...reset, model: 'neon' });
+  assert.deepEqual(await resolveTaskExecution({ provider: 'antigravity', effort: 'low' }, previous, root),
+    { ...reset, effort: 'low' });
+  probe.mock.mockImplementation(async () => ({
+    DEFAULT: 'acp-default', OPTIONS: [{ value: 'acp-default', label: 'CLI default', isCliDefault: true }],
+  }));
+  // Antigravity's generic matrix includes high, but the CLI default does not advertise it.
+  assert.deepEqual(await resolveTaskExecution({ provider: 'antigravity' }, previous, root), reset);
+  probe.mock.resetCalls();
+  assert.deepEqual(await resolveTaskExecution({ provider: 'antigravity', model: '', effort: '' }, previous, root), reset);
+  assert.equal(probe.mock.callCount(), 0);
+});
+
+test('a stalled catalog cannot hold a task override open or trigger a second validation probe', async t => {
+  const { providerModelsService } = await import('@/modules/providers/index.js');
+  const { executeTaskCommand } = await import('../roz-actions.js');
+  const task = rozService.create(1, { ...execution('shared'), effort: 'high' },
+    { title: 'Timeout', requirement: 'Work', criteria: 'Done', requiresApproval: false });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const probe = t.mock.method(providerModelsService, 'getProviderModels', () => new Promise(() => {}));
+  const pending = executeTaskCommand(1, task.id, { requestId: task.id, action: 'execution', revision: 1, provider: 'pi' });
+  t.mock.timers.tick(5000);
+  const updated = await pending;
+  assert.deepEqual([updated.model, updated.effort], ['', '']);
+  assert.equal(probe.mock.callCount(), 1);
+});
+
 test('executor switches preserve earlier run settings while effort changes resume the task binding', () => {
   const initial = { provider: 'codex' as const, model: 'shared-name', effort: 'high', permissionMode: 'plan' };
   const task = rozService.create(1, initial, {
@@ -1709,7 +1779,7 @@ test('separate task default execution persists, survives partial main updates, v
 
   // 2. Saving a separate task default validates both main and task execution, and partial main updates preserve taskExecution.
   const validatedCalls: Array<{ provider: string; model?: string | null; effort?: string }> = [];
-  t.mock.method(
+  const validation = t.mock.method(
     sessionControlService,
     'validateModel',
     async (provider: string, _cwd: string | undefined, model?: string | null, effort?: string) => {
@@ -1875,6 +1945,12 @@ test('separate task default execution persists, survives partial main updates, v
   } }[];
   const replySchema = schemas.find(tool => tool.name === 'reply_to_task')!.inputSchema;
   const createSchema = schemas.find(tool => tool.name === 'create_task')!.inputSchema;
+  const reviewSchema = createSchema.properties.review as { properties: Record<string, unknown> };
+  for (const { properties } of [createSchema, reviewSchema]) {
+    for (const key of ['provider', 'model', 'effort']) {
+      assert.match((properties[key] as { description: string }).description, /inherit/i);
+    }
+  }
   assert.deepEqual(replySchema.required, ['taskId', 'revision', 'body']);
   for (const key of ['title', 'criteria', 'review', 'requiresApproval']) {
     assert.deepEqual(replySchema.properties[key], createSchema.properties[key]);
@@ -1913,11 +1989,40 @@ test('separate task default execution persists, survives partial main updates, v
   assert.equal(defaultTask.effort, 'high');
   assert.equal(defaultTask.permissionMode, 'bypassPermissions');
 
+  const { providerModelsService } = await import('@/modules/providers/index.js');
+  validation.mock.restore();
+  const probes: unknown[] = [];
+  t.mock.method(providerModelsService, 'getProviderModels', async (provider: string, cwd: string, purpose: string) => {
+    probes.push([provider, cwd, purpose, db.inTransaction]);
+    if (provider === 'antigravity') throw new Error('offline');
+    const value = provider === 'opencode' ? 'anthropic/claude-sonnet-4' : 'gpt-5.6-sol';
+    const options = [{ value, label: value, effort: { values: [{ value: 'high' }] } }];
+    if (provider === 'opencode' || provider === 'pi') {
+      options.push({ value: mainExecution.model, label: 'Main', effort: { values: [] } });
+    }
+    return { DEFAULT: value, OPTIONS: options };
+  });
+  const shared = await callCreateTask({ title: 'Shared model', provider: 'opencode', cwd: root });
+  const sharedTask = rozService.task(owner, shared.id);
+  assert.deepEqual([sharedTask.model, sharedTask.effort, sharedTask.permissionMode], ['anthropic/claude-sonnet-4', 'high', 'default']);
+  assert.deepEqual(probes, [['opencode', sharedTask.cwd, 'execution', false]]);
+  const fallback = await callCreateTask({ title: 'Use provider default', provider: 'codex' });
+  const fallbackRun = rozService.detail(owner, fallback.id).runs[0];
+  assert.deepEqual([fallbackRun.model, fallbackRun.effort], ['', 'high']);
+  assert.deepEqual(probes[1], ['codex', rozDb.getWorkspacePath(owner) || undefined, 'execution', false]);
+  const offline = await callCreateTask({ title: 'Offline', provider: 'antigravity' });
+  const offlineTask = rozService.task(owner, offline.id);
+  assert.deepEqual([offlineTask.model, offlineTask.effort], ['', '']);
+  const reset = await callCreateTask({ title: 'Reset both', provider: 'opencode', model: '', effort: '' });
+  const resetTask = rozService.task(owner, reset.id);
+  assert.deepEqual([resetTask.model, resetTask.effort], ['', '']);
+
   // 3b. Explicit per-task override -> overrides `taskExecution` (Codex).
   const overrideTaskRes = await callCreateTask({ title: 'Explicit override', provider: 'codex', model: 'gpt-5.6-sol' });
   const overrideTask = rozService.task(owner, overrideTaskRes.id);
   assert.equal(overrideTask.provider, 'codex');
   assert.equal(overrideTask.model, 'gpt-5.6-sol');
+  assert.equal(overrideTask.effort, 'high');
 
   // 3c. Clearing `taskExecution: null` -> new tasks inherit the main turn again (OpenCode).
   const cleared = await saveValidatedSettings(owner, {
@@ -1930,4 +2035,6 @@ test('separate task default execution persists, survives partial main updates, v
   const inheritedTask = rozService.task(owner, inheritedTaskRes.id);
   assert.equal(inheritedTask.provider, 'opencode');
   assert.equal(inheritedTask.model, 'opencode-main-2');
+  const fromTurn = await callCreateTask({ title: 'Switch from main turn', provider: 'pi' });
+  assert.equal(rozService.task(owner, fromTurn.id).model, 'opencode-main-2');
 });

@@ -4,7 +4,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import { isAssistantReply, redactSessionText, type RozRun, type RozStatus, type NormalizedMessage } from '@/shared/index.js';
+import { isAssistantReply, redactSessionText, type RozExecution, type RozRun, type RozStatus, type NormalizedMessage } from '@/shared/index.js';
 
 import { recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
@@ -125,7 +125,7 @@ function reviewComments(value: unknown) {
 }
 
 /** MCP applies one role transition, its timeline record and successor inside the receipt transaction. */
-export function reviewResult(run: RozRun, id: string, action: string, args: Record<string, unknown>) {
+export function reviewResult(run: RozRun, id: string, action: string, args: Record<string, unknown>, reviewer?: RozExecution) {
   const task = rozService.task(run.owner, run.task);
   if (rozDb.getRunReportedFlag(run.id) ||
       (action === 'request_review') === (run.role === 'reviewer')) throw new RozError('invalidResult');
@@ -167,7 +167,7 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
       : 'Review approved. Continue the original requirement, including authorized deployment and acceptance, then deliver_result. Respect separate human approval requirements.';
   const next = rozService.queueReviewTurn(run.owner, run.task, request, {
     action, sourceRun: run.id, summary, artifacts, comments, note,
-  });
+  }, reviewer);
   return { eventId, round, ...next };
 }
 

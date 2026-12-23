@@ -17,7 +17,7 @@ const { reviewResult, settle } = await import('../roz-results.js');
 const { rozWorker } = await import('../roz-worker.js');
 const { handleRozMcpJsonRpc: rpc } = await import('../roz-mcp.js');
 const { createSubmissionResult, sessionControlService } = await import('@/modules/session-control/index.js');
-const { providerTokenUsageService, sessionsService } = await import('@/modules/providers/index.js');
+const { providerModelsService, providerTokenUsageService, sessionsService } = await import('@/modules/providers/index.js');
 const { rozStrings } = await import('../roz-i18n.js');
 await initializeDatabase();
 const db = getConnection();
@@ -792,6 +792,55 @@ test('worker submits non-plan review and surfaces only the last nonempty reply i
   } finally {
     await rozWorker.close();
   }
+});
+
+test('first review resolves against the handoff workspace and pins inherited fields across retries and rounds', async t => {
+  const model = 'openai/gpt-6.3-astra';
+  const id = create({ enabled: true, provider: 'opencode' });
+  const executor = start(id);
+  rozService.saveSettings(1, { reviewExecution: { ...selection, model, effort: 'high', permissionMode: 'auto' } });
+  const probe = t.mock.method(providerModelsService, 'getProviderModels', async () => ({
+    DEFAULT: model, OPTIONS: [{ value: model, label: model, effort: { values: [{ value: 'high' }] } }],
+  }));
+  await call(executor, 'request_review');
+  await call(executor, 'request_review');
+  finish(executor);
+  const reviewer = start(id);
+  assert.deepEqual([reviewer.provider, reviewer.model, reviewer.effort, reviewer.permissionMode],
+    ['opencode', model, 'high', 'default']);
+  await call(reviewer, 'request_changes', { comments: ['fix'] });
+  finish(reviewer);
+  const fix = start(id);
+  rozService.saveSettings(1, { reviewExecution: { ...selection, model: 'changed' } });
+  await call(fix, 'request_review');
+  finish(fix);
+  const next = start(id);
+  assert.equal(next.session, reviewer.session);
+  assert.deepEqual([next.model, next.effort], [model, 'high']);
+  assert.deepEqual(probe.mock.calls.map(call => call.arguments), [['opencode', root, 'execution']]);
+});
+
+test('a revision during reviewer discovery supersedes the handoff without reserving a round', async t => {
+  rozService.saveSettings(1, { ...selection, effort: 'high' });
+  const id = create({ enabled: true, provider: 'opencode' });
+  const run = start(id);
+  t.mock.method(providerModelsService, 'getProviderModels', async () => {
+    rozService.change(1, id, { action: 'directory', cwd: root, revision: task(id).revision });
+    return { DEFAULT: 'test', OPTIONS: [{ value: 'test', label: 'Test' }] };
+  });
+  assert.equal(JSON.parse(await call(run, 'request_review')).reason, 'reviewRevisionChanged');
+  assert.equal(task(id).reviewPolicy?.round, 0);
+  assert.ok(!runs(id).some(row => row.role === 'reviewer'));
+});
+
+test('explicit empty reviewer fields clear defaults', async () => {
+  rozService.saveSettings(1, { ...selection, effort: 'high' });
+  const id = create({ enabled: true, model: '', effort: '' });
+  const executor = start(id);
+  await call(executor, 'request_review');
+  finish(executor);
+  const reviewer = start(id);
+  assert.deepEqual([reviewer.model, reviewer.effort], ['', '']);
 });
 
 test('review settings inherit missing fields, reject invalid modes and reset on provider change', () => {
