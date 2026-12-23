@@ -72,6 +72,14 @@ beforeEach(() => {
   onRenameSession.mockResolvedValue(true);
 });
 
+test('an unnamed new session keeps its placeholder and whitespace does not hide a local name', () => {
+  const view = renderTitle({ selectedSession: { id: 'new', summary: '  ', __provider: 'opencode' } });
+  assert.equal(titleHeading().textContent, 'New Session');
+  view.unmount();
+  renderTitle({ selectedSession: { id: 'old', summary: '  ', name: 'Local title' } });
+  assert.equal(titleHeading().textContent, 'Local title');
+});
+
 test('double-clicking the session title opens an input seeded with the title, focused and selected', () => {
   renderTitle();
 

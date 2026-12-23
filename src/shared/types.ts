@@ -2052,6 +2052,13 @@ export type SessionTitleSearchResult = {
   lastActivity: string | null;
 };
 
+/** Opens a sidebar conversation using its row title or a one-shot message search target. */
+export type SidebarConversationTarget = Pick<SessionTitleSearchResult, 'sessionId' | 'provider' | 'projectId'> & {
+  sessionTitle?: string;
+  messageTimestamp?: string | null;
+  messageSnippet?: string;
+};
+
 /** All conversation matches found inside a single project during a search, grouped so the results can be rendered under one project heading. */
 export type ConversationProjectResult = {
   // Emitted by the provider search service so the sidebar can map a

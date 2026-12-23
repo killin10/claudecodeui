@@ -4,7 +4,7 @@ import type { NavigateFunction } from 'react-router-dom';
 import { EditorLeaveContext } from '@/modules/project-workspace/context/EditorLeaveContext';
 import { PROJECT_DRAFT_PATH } from '@/shared/constants';
 import { api } from '@/shared/api';
-import { fetchSessionListPrefix, parseSessionActivity } from '@/shared/utils';
+import { fetchSessionListPrefix, getSessionOwnName, parseSessionActivity } from '@/shared/utils';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
 import type { RozWorkspaceSelection, ServerEvent,
   AppTab,
@@ -40,6 +40,7 @@ type UseProjectsStateArgs = {
 type SessionUpsertedEvent = ServerEvent & {
   sessionId: string;
   providerSessionId?: string | null;
+  metadataOnly?: boolean;
   projectTotal?: number;
   provider: LLMProvider;
   session: ProjectSession;
@@ -98,10 +99,31 @@ const getSessionProvider = (session: ProjectSession): LLMProvider => {
     : DEFAULT_PROVIDER;
 };
 
-const normalizeSessionProvider = (session: ProjectSession): ProjectSession => ({
-  ...session,
-  __provider: getSessionProvider(session),
-});
+// Partial rows (including optimistic registrations) must not erase a known title.
+function keepSessionTitle(next: ProjectSession, previous: ProjectSession): ProjectSession {
+  if (!next.summary?.trim() && previous.summary?.trim()) return { ...next, summary: previous.summary };
+  if (!getSessionOwnName(next) && previous.name?.trim()) return { ...next, name: previous.name };
+  return next;
+}
+
+// Chat consumes a search jump on each new selection identity, not on metadata updates.
+function mergeSessionMetadata(previous: ProjectSession, incoming: ProjectSession): ProjectSession {
+  const { __searchTargetSnippet: _snippet, __searchTargetTimestamp: _timestamp, ...session } = previous;
+  return keepSessionTitle({ ...session, ...incoming }, previous);
+}
+
+// A snapshot can bring an off-page selection back into the sidebar before
+// the indexer supplies its title. Keep the same fallback on both copies.
+function keepPageTitles(project: Project, previous: Project | undefined, selected: ProjectSession | null): Project {
+  if (!project.sessions?.some(row => !getSessionOwnName(row))) return project;
+  const known = new Map(previous?.sessions?.map(row => [row.id, row]));
+  if (selected && getSessionOwnName(selected)) known.set(selected.id, selected);
+  const sessions = project.sessions.map(row => {
+    const prior = known.get(row.id);
+    return prior ? keepSessionTitle(row, prior) : row;
+  });
+  return { ...project, sessions };
+}
 
 const projectsHaveChanges = (
   prevProjects: Project[],
@@ -219,14 +241,7 @@ const upsertSessionIntoProject = (project: Project, event: SessionUpsertedEvent)
 
     for (const [index, session] of sessions.entries()) {
       if (index === existingIndex) {
-        const updated = { ...session, ...normalizedSession };
-        // Never let a later upsert that carries an empty summary blank out a
-        // title we already have. Fresh sessions momentarily broadcast an empty
-        // custom_name before the disk indexer fills it in, which would
-        // otherwise flash the row back to the "New session" placeholder.
-        if (!normalizedSession.summary?.trim() && session.summary?.trim()) {
-          updated.summary = session.summary;
-        }
+        const updated = keepSessionTitle({ ...session, ...normalizedSession }, session);
         if (serialize(session) !== serialize(updated)) {
           changed = true;
         }
@@ -276,6 +291,10 @@ function isProjectDelta(event: ServerEvent, projectId: string): boolean {
 }
 
 function applySidebarDelta(projects: Project[], event: ServerEvent): Project[] {
+  if (event.kind === 'local_rename' && event.sessionId && typeof event.summary === 'string') {
+    const { sessionId, summary } = event;
+    return projects.map(project => renameSessionInProject(project, sessionId, summary));
+  }
   if (event.kind === 'session_removed') {
     return projects.map(project => {
       const sessions = (project.sessions ?? []).filter(session => session.id !== event.sessionId);
@@ -495,8 +514,8 @@ export function useProjectsState({
     return () => setProjectsForSpokenNames([]);
   }, [projects]);
 
-  /** URL session id whose backend lookup already ran (or is in flight) — one attempt per id. */
-  const sessionLookupRef = useRef<string | null>(null);
+  // One attempt per URL visit. Identity distinguishes the first A from the second in A → B → A.
+  const sessionLookupRef = useRef<{ sessionId: string } | null>(null);
   /**
    * Generation of the newest `/api/projects` request. Several independent
    * triggers call refreshProjectsSilently (a rename, a service-worker
@@ -509,10 +528,6 @@ export function useProjectsState({
   // Replay deltas received during a snapshot so HTTP cannot overwrite live state.
   const sidebarSnapshotsRef = useRef(new Set<ServerEvent[]>());
   const projectPageRequestsRef = useRef(new Map<string, number>());
-
-  useEffect(() => {
-    sessionLookupRef.current = null;
-  }, [sessionId]);
 
   const markSessionAttention = useCallback((targetSessionId?: string | null) => {
     if (!targetSessionId) {
@@ -593,16 +608,15 @@ export function useProjectsState({
       }
 
       const freshProjects = deltas.reduce(applySidebarDelta, expandedData);
+      const selected = selectedSessionRef.current;
       setProjects((prevProjects) => {
+        const previousById = new Map(prevProjects.map(project => [project.projectId, project]));
         const mergedProjects = mergeTaskMasterCache(freshProjects, prevProjects).map((project) => {
           const currentPageRequest = projectPageRequestsRef.current.get(project.projectId) ?? 0;
           const snapshotPageRequest = pageRequestsBeforeFetch.get(project.projectId) ?? 0;
-          if (currentPageRequest === snapshotPageRequest) {
-            return project;
-          }
-          const prevProject = prevProjects.find((candidate) => candidate.projectId === project.projectId);
-          if (!prevProject) {
-            return project;
+          const prevProject = previousById.get(project.projectId);
+          if (currentPageRequest === snapshotPageRequest || !prevProject) {
+            return keepPageTitles(project, prevProject, selected);
           }
           return {
             ...project,
@@ -646,7 +660,9 @@ export function useProjectsState({
         const refreshed = freshProjects.flatMap(project => project.sessions ?? [])
           .find(session => session.id === previous.id);
         if (!refreshed) return previous;
-        const next = { ...previous, ...refreshed, __provider: refreshed.__provider ?? previous.__provider };
+        const next = mergeSessionMetadata(previous, {
+          ...refreshed, __provider: refreshed.__provider ?? previous.__provider,
+        });
         return serialize(next) === serialize(previous) ? previous : next;
       });
     } catch (error) {
@@ -734,7 +750,7 @@ export function useProjectsState({
 
     setSelectedSession((previousSession) => (
       previousSession?.id === newSessionId
-        ? { ...previousSession, ...optimisticSession }
+        ? mergeSessionMetadata(previousSession, optimisticSession)
         : optimisticSession
     ));
   }, []);
@@ -948,6 +964,14 @@ export function useProjectsState({
         return mergeProjectSelectionMetadata(previousProject, upsert.project);
       });
 
+      // A rename from another client may never enter this project's loaded page.
+      const renamedTitle = upsert.metadataOnly && upsert.session.summary?.trim();
+      if (renamedTitle && currentSelectedSession?.id === upsert.sessionId) {
+        setSelectedSession(previous => previous?.id === upsert.sessionId && previous.summary !== renamedTitle
+          ? mergeSessionMetadata(previous, { id: upsert.sessionId, summary: renamedTitle })
+          : previous);
+      }
+
       const aliasedSelectedSessionId =
         typeof upsert.providerSessionId === 'string' && upsert.providerSessionId !== upsert.sessionId
           ? upsert.providerSessionId
@@ -968,10 +992,7 @@ export function useProjectsState({
           return previousSession;
         }
 
-        return {
-          ...previousSession,
-          ...normalizedSelectedSession,
-        };
+        return mergeSessionMetadata(previousSession, normalizedSelectedSession);
       });
 
       if (sessionId === aliasedSelectedSessionId) {
@@ -996,44 +1017,38 @@ export function useProjectsState({
   }, [clearSessionAttention, effectiveSelectedSession?.id, isSessionViewVisible, sessionId]);
 
   useEffect(() => {
+    if (sessionLookupRef.current?.sessionId !== sessionId || isRozSelectionActive) {
+      sessionLookupRef.current = null;
+    }
     // Roz owns a private session derived above without touching project selection state.
     if (!sessionId || isRozSelectionActive) {
       return;
     }
 
-    // Project membership is resolved through `projectId` after the migration.
+    const current = selectedSession?.id === sessionId ? selectedSession : null;
+    const hasTitle = Boolean(current && getSessionOwnName(current));
+    let hasOwner = Boolean(selectedProject && selectedProject.projectId === current?.__projectId);
     for (const project of projects) {
       const match = project.sessions?.find((session) => session.id === sessionId);
-      if (match) {
-        const normalizedSession = normalizeSessionProvider(match);
-        const shouldUpdateProject = selectedProject?.projectId !== project.projectId;
-        const shouldUpdateSession =
-          selectedSession?.id !== sessionId || selectedSession.__provider !== normalizedSession.__provider;
-
-        if (shouldUpdateProject) {
-          setSelectedProject(project);
-        }
-        if (shouldUpdateSession) {
-          setSelectedSession(normalizedSession);
-        }
-        return;
+      if (!match) continue;
+      hasOwner = true;
+      if (selectedProject?.projectId !== project.projectId) setSelectedProject(project);
+      const row = { ...match, __provider: getSessionProvider(match), __projectId: project.projectId };
+      const rowTitle = getSessionOwnName(row);
+      if (!current) {
+        setSelectedSession(row);
+      } else if (current.__provider !== row.__provider || (!hasTitle && rowTitle)) {
+        setSelectedSession(mergeSessionMetadata(current, row));
       }
+      if (rowTitle) return;
+      break;
     }
 
-    if (selectedSession?.id === sessionId) {
-      return;
-    }
-
-    // Session id is in the URL but not present on any loaded project payload.
-    // The payloads are paginated (only each project's first session page is
-    // loaded), so this is normal for deep links to older sessions. Never guess
-    // the owning project from local state — that used to bind the session to
-    // whatever project happened to be selected. Ask the backend instead; one
-    // lookup per URL id.
-    if (sessionLookupRef.current === sessionId) {
-      return;
-    }
-    sessionLookupRef.current = sessionId;
+    // A page hit or a sidebar pick can still be just a placeholder. Conversely
+    // a titled off-page pick with a known owner needs no extra request.
+    if ((hasTitle && hasOwner) || sessionLookupRef.current) return;
+    const lookup = { sessionId };
+    sessionLookupRef.current = lookup;
 
     void (async () => {
       let details: SessionDetailsApiPayload['data'] | null = null;
@@ -1048,7 +1063,7 @@ export function useProjectsState({
       }
 
       // The user navigated elsewhere while the lookup was in flight.
-      if (sessionIdRef.current !== sessionId) {
+      if (sessionIdRef.current !== sessionId || sessionLookupRef.current !== lookup) {
         return;
       }
 
@@ -1106,25 +1121,23 @@ export function useProjectsState({
         });
       }
 
-      const resolvedSession: ProjectSession = {
-        id: sessionId,
-        summary: details.summary ?? '',
-        createdAt: details.createdAt ?? undefined,
-        lastActivity: details.lastActivity ?? undefined,
-        __provider:
-          typeof details.provider === 'string' && details.provider.trim()
-            ? (details.provider as LLMProvider)
-            : readSelectedProvider(),
-        __projectId: resolvedProjectId,
-      };
-
-      setSelectedSession((previousSession) =>
-        previousSession?.id === sessionId
-          ? { ...previousSession, ...resolvedSession }
-          : resolvedSession,
-      );
+      setSelectedSession((previous) => {
+        const same = previous?.id === sessionId ? previous : null;
+        // A rename or a newer list response may have supplied a name during the request.
+        const resolved: ProjectSession = {
+          id: sessionId,
+          summary: details.summary?.trim() ?? '',
+          createdAt: details.createdAt ?? same?.createdAt,
+          lastActivity: same?.lastActivity ?? details.lastActivity ?? undefined,
+          __provider: (details.provider?.trim() as LLMProvider) || same?.__provider || readSelectedProvider(),
+          __projectId: resolvedProjectId ?? same?.__projectId,
+        };
+        if (!same) return resolved;
+        if (getSessionOwnName(same)) resolved.summary = same.summary;
+        return mergeSessionMetadata(same, resolved);
+      });
     })();
-  }, [isRozSelectionActive, navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__projectId, selectedSession?.__provider]);
+  }, [isRozSelectionActive, navigate, sessionId, projects, selectedProject, selectedSession]);
 
   // Sidebar picks mutate selection before navigation, including draft → draft
   // where the URL doesn't change. Ask before scheduling either state update.
@@ -1154,7 +1167,7 @@ export function useProjectsState({
       // even when the picked session is outside its first page.
       const owner = project ?? projectsRef.current.find(item => item.projectId === session.__projectId);
       if (owner) setSelectedProject(owner);
-      setSelectedSession(session);
+      setSelectedSession(previous => previous?.id === session.id ? keepSessionTitle(session, previous) : session);
 
       if (activeTab === 'tasks' || activeTab === 'browser') {
         setActiveTab('chat');
@@ -1230,6 +1243,11 @@ export function useProjectsState({
       return false;
     }
 
+    // Replay the confirmation even if the socket is offline and the in-flight
+    // snapshot contains the pre-rename title (possibly outside the current page).
+    for (const deltas of sidebarSnapshotsRef.current) {
+      deltas.push({ kind: 'local_rename', sessionId: sessionIdToRename, summary: trimmed });
+    }
     setProjects((previousProjects) => {
       let changed = false;
       const nextProjects = previousProjects.map((project) => {
@@ -1259,12 +1277,7 @@ export function useProjectsState({
       if (previousSession?.id !== sessionIdToRename || previousSession.summary === trimmed) {
         return previousSession;
       }
-      // A session opened from a Conversations search hit carries the one-shot
-      // jump target the chat reads off every new `selectedSession` identity.
-      // Leave it behind, or the rename would scroll the transcript back to the
-      // matched message and flash the search highlight again.
-      const { __searchTargetSnippet: _snippet, __searchTargetTimestamp: _timestamp, ...session } = previousSession;
-      return { ...session, summary: trimmed };
+      return mergeSessionMetadata(previousSession, { id: sessionIdToRename, summary: trimmed });
     });
 
     return true;
@@ -1287,11 +1300,12 @@ export function useProjectsState({
         () => deltas.filter((event) => isProjectDelta(event, projectId)).length,
       );
       if (projectPageRequestsRef.current.get(projectId) !== request) return;
-      const projectDeltas = deltas.filter((event) => isProjectDelta(event, projectId));
+      const selected = selectedSessionRef.current;
+      const projectDeltas = deltas.filter(event => event.kind === 'local_rename' || isProjectDelta(event, projectId));
       setProjects((previous) =>
         previous.map((candidate) => {
           if (candidate.projectId !== projectId) return candidate;
-          const nextRow = { ...candidate, ...page };
+          const nextRow = keepPageTitles({ ...candidate, ...page }, candidate, selected);
           return projectDeltas.reduce(applySidebarDelta, [nextRow])[0] ?? nextRow;
         }),
       );
@@ -1329,6 +1343,7 @@ export function useProjectsState({
       attentionSessionIds,
       onProjectSelect: handleProjectSelect,
       onSessionSelect: handleSessionSelect,
+      onRenameSession: renameSession,
       onNewSession: handleNewSession,
       onSessionDelete: handleSessionDelete,
       onLoadMoreSessions: loadMoreProjectSessions,
@@ -1352,6 +1367,7 @@ export function useProjectsState({
       handleSessionDelete,
       loadMoreProjectSessions,
       handleSessionSelect,
+      renameSession,
       handleSidebarRefresh,
       isLoadingProjects,
       isMobile,

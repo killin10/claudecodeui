@@ -14,13 +14,14 @@ import type { Project, ProjectSession } from '@/shared/types';
 
 const projectsResponse = vi.fn();
 const renameSessionResponse = vi.fn();
+const detailsResponse = vi.fn();
 
 vi.mock('@/shared/api', () => ({
   api: {
     projects: () => projectsResponse(),
     renameSession: (...args: unknown[]) => renameSessionResponse(...args),
     projectTaskmaster: () => Promise.resolve({ ok: false }),
-    sessionDetails: () => Promise.resolve({ ok: false }),
+    sessionDetails: (id: string) => detailsResponse(id),
     projectSessions: () => Promise.resolve({ ok: false }),
   },
 }));
@@ -42,14 +43,15 @@ const buildProject = (overrides: Partial<Project> = {}): Project => ({
 const renderProjectsState = async () => {
   const { useProjectsState } = await import('@/modules/project-workspace/hooks/useProjectsState');
 
-  return renderHook(() =>
+  return renderHook(({ sessionId }: { sessionId?: string }) =>
     useProjectsState({
-      sessionId: undefined,
+      sessionId,
       navigate: vi.fn(),
       subscribe: () => () => {},
       isMobile: false,
       isSessionProcessing: () => false,
     }),
+    { initialProps: {} as { sessionId?: string } },
   );
 };
 
@@ -72,10 +74,112 @@ beforeEach(() => {
   localStorage.clear();
   projectsResponse.mockReset();
   renameSessionResponse.mockReset();
+  detailsResponse.mockReset().mockResolvedValue({ ok: false });
 });
 
 afterEach(() => {
   vi.resetModules();
+});
+
+const details = (summary: string, project = buildProject()) => ({
+  ok: true, json: async () => ({ data: { summary, provider: 'opencode', project, createdAt: '2026-01-01' } }),
+});
+
+async function renderRoute(sessions: ProjectSession[] = []) {
+  const project = buildProject({ sessions });
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [project] });
+  const { result, rerender } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.projects.length, 1));
+  const pick = (session: ProjectSession) => {
+    act(() => result.current.handleSessionSelect(session, project));
+    rerender({ sessionId: session.id });
+  };
+  return { result, rerender, pick };
+}
+
+test('a titled off-page selection survives an empty page hit, provider correction and re-selection', async () => {
+  const { result, pick } = await renderRoute();
+  pick({ id: 'old', summary: 'MR31559004', __provider: 'opencode', __projectId: 'project-1' });
+  assert.equal(result.current.selectedSession?.summary, 'MR31559004');
+  const row: ProjectSession = { id: 'old', summary: '', __provider: 'pi' };
+  projectsResponse.mockResolvedValue({ ok: true, json: async () => [buildProject({ sessions: [row] })] });
+  await act(async () => result.current.refreshProjectsSilently());
+  assert.equal(result.current.selectedSession?.summary, 'MR31559004');
+  assert.equal(result.current.selectedSession?.__provider, 'pi');
+  assert.equal(result.current.projects[0].sessions?.[0].summary, 'MR31559004');
+  pick(row);
+  assert.equal(result.current.selectedSession?.summary, 'MR31559004');
+  assert.equal(detailsResponse.mock.calls.length, 0);
+});
+
+test.each([true, false])('a placeholder with a matching URL hydrates once (on page: %s)', async (onPage) => {
+  const placeholder: ProjectSession = { id: 'old', summary: ' ', __provider: 'opencode' };
+  const { result, pick } = await renderRoute(onPage ? [placeholder] : []);
+  detailsResponse.mockResolvedValue(details('Recovered title'));
+  pick({ ...placeholder, __searchTargetSnippet: 'one-shot' });
+  await act(async () => {});
+  assert.deepEqual(detailsResponse.mock.calls, [['old']]);
+  assert.equal(result.current.selectedSession?.summary, 'Recovered title');
+  assert.equal(result.current.selectedSession?.createdAt, '2026-01-01');
+  assert.equal(result.current.selectedSession?.__searchTargetSnippet, undefined);
+});
+
+test('a truly unnamed session only looks up once, and a name alone needs no lookup', async () => {
+  const { result, pick } = await renderRoute();
+  detailsResponse.mockResolvedValue(details(''));
+  pick({ id: 'new' });
+  await act(async () => result.current.refreshProjectsSilently());
+  assert.equal(result.current.selectedSession?.summary, '');
+  pick({ id: 'named', name: 'Local title', __projectId: 'project-1' });
+  assert.deepEqual(detailsResponse.mock.calls, [['new']]);
+});
+
+test('neither delayed details nor an older project snapshot undo a confirmed rename', async () => {
+  const { result, pick } = await renderRoute();
+  let resolveDetails!: (response: ReturnType<typeof details>) => void;
+  detailsResponse.mockImplementationOnce(() => new Promise(resolve => { resolveDetails = resolve; }));
+  pick({ id: 'old', __provider: 'opencode' });
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  projectsResponse.mockImplementationOnce(async () => {
+    await wait;
+    return { ok: true, json: async () => [buildProject({ sessions: [{ id: 'old', summary: 'Stale' }] })] };
+  });
+  const refresh = result.current.refreshProjectsSilently();
+  renameSessionResponse.mockResolvedValue({ ok: true });
+  await act(async () => { await result.current.renameSession('old', 'Edited'); });
+  await act(async () => { resolveDetails(details('Outdated')); });
+  assert.equal(result.current.selectedSession?.summary, 'Edited');
+  await act(async () => { release(); await refresh; });
+  assert.equal(result.current.selectedSession?.summary, 'Edited');
+  assert.equal(result.current.projects[0].sessions?.[0].summary, 'Edited');
+});
+
+test('a titled selection still resolves an owner absent from the sidebar', async () => {
+  const { result, rerender } = await renderRoute();
+  detailsResponse.mockResolvedValue(details('Old title', buildProject({ projectId: 'unlisted' })));
+  act(() => result.current.handleSessionSelect({ id: 'old', summary: 'Clicked title', __projectId: 'unlisted' }));
+  rerender({ sessionId: 'old' });
+  await act(async () => {});
+  assert.equal(result.current.selectedProject?.projectId, 'unlisted');
+  assert.equal(result.current.selectedSession?.summary, 'Clicked title');
+});
+
+test('a deep link resolves the owner and ignores stale lookups across A → B → A', async () => {
+  const { result, rerender } = await renderRoute([session]);
+  let release!: (response: ReturnType<typeof details>) => void;
+  detailsResponse.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  rerender({ sessionId: 'old' });
+  rerender({ sessionId: session.id });
+  assert.equal(result.current.selectedSession?.summary, session.summary);
+  detailsResponse.mockResolvedValue(details('Current title', buildProject({ projectId: 'other' })));
+  rerender({ sessionId: 'old' });
+  await act(async () => {});
+  assert.equal(result.current.selectedProject?.projectId, 'other');
+  await act(async () => { release(details('Outdated')); });
+  assert.equal(result.current.selectedProject?.projectId, 'other');
+  assert.equal(result.current.selectedSession?.summary, 'Current title');
+  assert.deepEqual(detailsResponse.mock.calls, [['old'], ['old']]);
 });
 
 test('a confirmed rename updates the selected session and its sidebar row in place', async () => {

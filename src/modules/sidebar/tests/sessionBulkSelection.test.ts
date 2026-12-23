@@ -346,6 +346,7 @@ const renderController = (onSessionDelete = vi.fn(), initialActivity: SessionAct
         onRefresh: noop,
         onProjectSelect: noop,
         onSessionSelect: noop,
+        onRenameSession: vi.fn(),
         onSessionDelete,
         onLoadMoreSessions: noop,
         onProjectDelete: noop,

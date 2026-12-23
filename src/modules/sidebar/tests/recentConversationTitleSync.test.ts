@@ -62,6 +62,7 @@ const renderController = (initialProjects: Project[], overrides: Partial<Paramet
     setCurrentProject: vi.fn(),
     setSidebarVisible: vi.fn(),
     sidebarVisible: true,
+    onRenameSession: vi.fn(),
     ...overrides,
   }),
   { initialProps: { projects: initialProjects } },
@@ -122,14 +123,39 @@ test('conversation hits select the session with its project, never the draft act
   const setCurrentProject = vi.fn();
   const { result } = renderController([project], { onSessionSelect, onProjectSelect, setCurrentProject });
   await waitFor(() => assert.equal(result.current.recentConversations.length, 2));
-  act(() => result.current.handleConversationResultClick(project.projectId, 'session-1', 'claude'));
-  act(() => result.current.handleConversationResultClick(project.projectId, 'off-page', 'pi', 'time', 'snippet'));
+  act(() => result.current.handleConversationResultClick(conversation('session-1', 'Original title')));
+  act(() => result.current.handleConversationResultClick({
+    projectId: project.projectId, sessionId: 'off-page', provider: 'pi', messageTimestamp: 'time', messageSnippet: 'snippet',
+  }));
   assert.equal(onProjectSelect.mock.calls.length, 0);
   assert.deepEqual(setCurrentProject.mock.calls, [[project], [project]]);
   assert.deepEqual(onSessionSelect.mock.calls, [
     [{ ...project.sessions?.[0], __projectId: project.projectId, __searchTargetTimestamp: null, __searchTargetSnippet: null }, project],
     [{ id: 'off-page', __provider: 'pi', __projectId: project.projectId, __searchTargetTimestamp: 'time', __searchTargetSnippet: 'snippet' }, project],
   ]);
+});
+
+test('a conversation supplies its title immediately even outside the loaded page, but never promotes an id fallback', async () => {
+  const project = buildProject({ blank: ' ' });
+  const onSessionSelect = vi.fn();
+  const { result } = renderController([project], { onSessionSelect });
+  await waitFor(() => assert.equal(result.current.recentConversations.length, 2));
+  for (const id of ['old', 'blank', 'unnamed']) {
+    act(() => result.current.handleConversationResultClick({
+      ...conversation(id, id === 'unnamed' ? id : 'MR31559004'), provider: 'opencode',
+    }));
+  }
+  assert.deepEqual(onSessionSelect.mock.calls.map(([session]) => session.summary), ['MR31559004', 'MR31559004', undefined]);
+  assert.equal(onSessionSelect.mock.calls[0][0].__provider, 'opencode');
+});
+
+test('a sidebar rename uses the workspace rename action even outside the project page', async () => {
+  const onRenameSession = vi.fn().mockResolvedValue(true);
+  const { result } = renderController([buildProject({})], { onRenameSession });
+  await waitFor(() => assert.equal(result.current.recentConversations.length, 2));
+  await act(async () => { await result.current.updateSessionSummary('project-1', 'session-1', ' Edited ', 'claude'); });
+  assert.deepEqual(onRenameSession.mock.calls, [['session-1', 'Edited']]);
+  assert.equal(result.current.recentConversations[0].sessionTitle, 'Edited');
 });
 
 test('SQLite CURRENT_TIMESTAMP and ISO instants share the same UTC sort and stale-event guard', async () => {
@@ -157,7 +183,7 @@ test('live deltas add, reorder and remove conversations without fetching the fee
     subscribe, projects, selectedProject: null, selectedSession: null,
     activeSessions: new Set<string>(), backgroundSessionIds: new Set<string>(),
     isLoading: false, isMobile: false, t, onRefresh: vi.fn(), onProjectSelect: vi.fn(),
-    onSessionSelect: vi.fn(), setCurrentProject: vi.fn(), setSidebarVisible: vi.fn(), sidebarVisible: true,
+    onSessionSelect: vi.fn(), onRenameSession: vi.fn(), setCurrentProject: vi.fn(), setSidebarVisible: vi.fn(), sidebarVisible: true,
   }));
   await waitFor(() => assert.equal(result.current.recentConversations.length, 2));
   const calls = recentConversationsResponse.mock.calls.length;
@@ -212,6 +238,7 @@ test('session deltas do not update unloaded recentConversations when on the proj
     setCurrentProject: vi.fn(),
     setSidebarVisible: vi.fn(),
     sidebarVisible: true,
+    onRenameSession: vi.fn(),
   }));
 
   act(() => {

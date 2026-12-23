@@ -23,6 +23,7 @@ type SidebarProps = {
   onProjectSelect: (project: Project) => void;
   onSessionSelect: (session: ProjectSession, project?: Project) => void;
   onNewSession: (project: Project) => void;
+  onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
   onSessionDelete?: (sessionId: string) => void;
   onLoadMoreSessions?: (projectId: string) => Promise<void> | void;
   // `projectId` is the DB identifier; the sidebar hands it back to the parent
@@ -51,6 +52,7 @@ function Sidebar({
   attentionSessionIds,
   onProjectSelect,
   onSessionSelect,
+  onRenameSession,
   onNewSession,
   onSessionDelete,
   onLoadMoreSessions,
@@ -164,6 +166,7 @@ function Sidebar({
     onRefresh,
     onProjectSelect,
     onSessionSelect,
+    onRenameSession,
     onSessionDelete,
     onLoadMoreSessions,
     onProjectDelete,

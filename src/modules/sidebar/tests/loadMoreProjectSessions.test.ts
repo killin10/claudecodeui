@@ -54,6 +54,7 @@ const renderController = (onLoadMoreSessions: (projectId: string) => Promise<voi
   onRefresh: vi.fn(),
   onProjectSelect: vi.fn(),
   onSessionSelect: vi.fn(),
+  onRenameSession: vi.fn(),
   onLoadMoreSessions,
   setCurrentProject: vi.fn(),
   setSidebarVisible: vi.fn(),

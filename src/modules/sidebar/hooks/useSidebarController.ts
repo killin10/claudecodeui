@@ -2,10 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { TFunction } from 'i18next';
 
 import { api } from '@/shared/api';
-import { fetchSessionListPrefix, parseSessionActivity } from '@/shared/utils';
+import { fetchSessionListPrefix, getConversationSummary, parseSessionActivity } from '@/shared/utils';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
-import type { ServerEvent, ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
+import type { ServerEvent, ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarConversationTarget, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
 import {
   filterProjects,
   getAllSessions,
@@ -99,6 +99,7 @@ type UseSidebarControllerArgs = {
   onRefresh: () => Promise<void> | void;
   onProjectSelect: (project: Project) => void;
   onSessionSelect: (session: ProjectSession, project?: Project) => void;
+  onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
   onSessionDelete?: (sessionId: string) => void;
   onLoadMoreSessions?: (projectId: string) => Promise<void> | void;
   // `projectId` is the DB-assigned identifier; callbacks use that post-migration.
@@ -123,6 +124,7 @@ export function useSidebarController({
   onRefresh,
   onProjectSelect,
   onSessionSelect,
+  onRenameSession,
   onSessionDelete,
   onLoadMoreSessions,
   onProjectDelete,
@@ -1212,18 +1214,16 @@ export function useSidebarController({
 
   // Recent, pinned and search hits may belong to another project or fall outside its loaded page.
   // Select both together: onProjectSelect is specifically the draft navigation action.
-  const handleConversationResultClick = useCallback((
-    projectId: string | null,
-    sessionId: string,
-    provider: string,
-    messageTimestamp?: string | null,
-    messageSnippet?: string | null,
-  ) => {
+  const handleConversationResultClick = useCallback(({
+    projectId, sessionId, provider, sessionTitle, messageTimestamp, messageSnippet,
+  }: SidebarConversationTarget) => {
     const project = projects.find(candidate => candidate.projectId === projectId);
     const existing = project && getProjectSessions(project).find(session => session.id === sessionId);
+    const title = getConversationSummary(sessionId, sessionTitle);
     if (project) setCurrentProject(project);
     onSessionSelect({
       ...existing,
+      ...(title && !existing?.summary?.trim() ? { summary: title } : {}),
       id: sessionId,
       __provider: existing?.__provider ?? ((provider || 'claude') as LLMProvider),
       __projectId: projectId ?? undefined,
@@ -1242,7 +1242,7 @@ export function useSidebarController({
     const matchingProject = activeProject ?? archivedProject ?? null;
     const sessionPayload: ProjectSession = {
       id: session.sessionId,
-      summary: session.sessionTitle,
+      summary: getConversationSummary(session.sessionId, session.sessionTitle),
       __provider: session.provider,
       __projectId: matchingProject?.projectId ?? session.projectId ?? undefined,
     };
@@ -1328,8 +1328,7 @@ export function useSidebarController({
         return;
       }
       try {
-        const response = await api.renameSession(sessionId, trimmed);
-        if (response.ok) {
+        if (await onRenameSession(sessionId, trimmed)) {
           // onRefresh reloads projects, not the recents feed, so a row renamed
           // from the Conversations list kept its old title until the next fetch.
           // Patching in place also preserves the pages already loaded past the
@@ -1341,7 +1340,6 @@ export function useSidebarController({
           )));
           await onRefresh();
         } else {
-          console.error('[Sidebar] Failed to rename session:', response.status);
           alert(t('messages.renameSessionFailed'));
         }
       } catch (error) {
@@ -1351,7 +1349,7 @@ export function useSidebarController({
         setActiveRename(null);
       }
     },
-    [onRefresh, t],
+    [onRefresh, onRenameSession, t],
   );
 
   /**

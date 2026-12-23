@@ -202,6 +202,7 @@ test('metadata-only upserts update lists without marking attention or reloading 
   const before = result.current.externalMessageUpdate;
   act(() => emit({ ...buildUpsert(null), metadataOnly: true }));
   assert.equal(result.current.externalMessageUpdate, before);
+  assert.equal(result.current.selectedSession?.summary, 'merged session');
 });
 
 test('an unseen existing session does not inflate the project total and removal uses server totals', async () => {

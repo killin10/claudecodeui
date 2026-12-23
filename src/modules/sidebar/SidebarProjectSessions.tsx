@@ -3,7 +3,7 @@ import { ChevronRight, Trash2 } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Button } from '@/shared/ui';
-import { cn } from '@/shared/utils';
+import { cn, getConversationSummary } from '@/shared/utils';
 import type { LLMProvider, Project, ProjectSession, SessionWithProvider, SidebarSessionSelection } from '@/shared/types';
 import SidebarSessionItem from '@/modules/sidebar/SidebarSessionItem';
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
@@ -111,7 +111,7 @@ export default function SidebarProjectSessions({
       forkedFromSessionId: pin.forkedFromSessionId,
       forkAncestors: pin.forkAncestors,
       ...ancestors.get(pin.sessionId),
-      id: pin.sessionId, summary: pin.sessionTitle, __provider: pin.provider,
+      id: pin.sessionId, summary: getConversationSummary(pin.sessionId, pin.sessionTitle), __provider: pin.provider,
       __projectId: project.projectId, lastActivity: pin.lastActivity ?? undefined,
     }));
     return buildProjectSessionTree([...sessions, ...offPagePins], project.projectId, projectPins.map((pin) => pin.sessionId));

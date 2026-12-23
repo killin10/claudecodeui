@@ -449,6 +449,12 @@ export const playChatCompletionSound = (options = {}): Promise<void> => playNoti
 /** Browser tab title shown when no project or session is selected. Private to the title helpers. */
 const DEFAULT_PAGE_TITLE = 'CloudCLI UI';
 
+/** Exclude the server's id fallback when using a conversation row to select a session. */
+export const getConversationSummary = (sessionId: string, sessionTitle?: string): string => {
+  const title = sessionTitle?.trim();
+  return title && title !== sessionId ? title : '';
+};
+
 /**
  * Reads a session's own name: the persisted `summary` (the custom name the sessions API
  * returns for every provider, Cursor included), else the `name` a Cursor session object
@@ -456,7 +462,7 @@ const DEFAULT_PAGE_TITLE = 'CloudCLI UI';
  * which says nothing in place of a placeholder.
  */
 export const getSessionOwnName = (session: ProjectSession): string =>
-  (session.summary as string) || (session.name as string) || '';
+  session.summary?.trim() || session.name?.trim() || '';
 
 /**
  * Resolves the human-readable label for a session: its own name (`getSessionOwnName`),

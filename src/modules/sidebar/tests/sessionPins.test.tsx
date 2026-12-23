@@ -106,6 +106,37 @@ test('Projects places pins inside their own project; Conversations collects pins
   assert.equal(Boolean(screen.queryByText('Pinned sessions')), false);
 });
 
+test('Conversations opens both off-page pins and recents with the title shown on the row', async () => {
+  const pin = { ...conversation('old'), provider: 'opencode' as const };
+  const recent = conversation('recent');
+  mocks.load.mockResolvedValue(response([pin]));
+  const open = vi.fn();
+  render(
+    <SessionPinsProvider projects={PROJECTS}>
+      <SidebarContent {...contentProps('conversations')} recentConversations={[recent]} onConversationResultClick={open} />
+    </SessionPinsProvider>,
+  );
+  fireEvent.click(await screen.findByText(pin.sessionTitle));
+  fireEvent.click(screen.getByText(recent.sessionTitle));
+  assert.deepEqual(open.mock.calls, [[pin], [recent]]);
+});
+
+test('an off-page pin reflects the selected title while the pin refresh is pending', async () => {
+  const pin = conversation('old');
+  mocks.load.mockResolvedValue(response([pin]));
+  const props = contentProps('conversations');
+  const open = vi.fn();
+  props.projectListProps = { ...listProps, selectedSession: { id: pin.sessionId, summary: 'Just renamed' } };
+  render(
+    <SessionPinsProvider projects={PROJECTS}>
+      <SidebarContent {...props} onConversationResultClick={open} />
+    </SessionPinsProvider>,
+  );
+  const pinned = await screen.findByTestId('pinned-sessions-section');
+  fireEvent.click(within(pinned).getByText('Just renamed'));
+  assert.equal(open.mock.calls[0][0].sessionTitle, 'Just renamed');
+});
+
 test('unpin uses the server response in both views and returns the session to the recent feed', async () => {
   const { rerender } = render(<SessionPinsProvider projects={PROJECTS}><SidebarContent {...contentProps('conversations')} /></SessionPinsProvider>);
   await waitFor(() => assert.ok(screen.queryByTestId('pinned-sessions-section')));
@@ -324,8 +355,8 @@ test('title and message search results share the same pin without opening the co
   fireEvent.click(messages.getByText(match.snippet));
   fireEvent.click(titles.getByText(result.sessionTitle));
   assert.deepEqual(open.mock.calls, [
-    [null, result.sessionId, result.provider, match.timestamp, match.snippet],
-    [null, result.sessionId, result.provider],
+    [{ projectId: null, sessionId: result.sessionId, provider: result.provider, messageTimestamp: match.timestamp, messageSnippet: match.snippet }],
+    [result],
   ]);
 
   fireEvent.click(titleUnpin);

@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 
 import { SidebarSessionTooltip } from '@/modules/sidebar/SidebarSessionTooltip';
 import { Button, LLMProviderLogo, Tooltip } from '@/shared/ui';
-import { cn } from '@/shared/utils';
+import { cn, getSessionOwnName } from '@/shared/utils';
 import type { ProjectSession, RecentConversationListItem, SessionRowActions } from '@/shared/types';
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
@@ -29,11 +29,7 @@ type SidebarRecentConversationsProps = {
    * conversation can be renamed, copied, forked or archived from here too.
    */
   sessionActions: SessionRowActions;
-  onConversationSelect: (
-    projectId: string | null,
-    sessionId: string,
-    provider: string,
-  ) => void;
+  onConversationSelect: (conversation: RecentConversationListItem) => void;
   onLoadMore: () => void;
   onRetry: () => void;
   t: TFunction;
@@ -183,8 +179,13 @@ export default function SidebarRecentConversations({
       )}
 
       <div className="space-y-0.5">
-        {rows.map((conversation) => {
-          const isSelected = String(selectedSession?.id ?? '') === conversation.sessionId;
+        {rows.map((row) => {
+          const isSelected = selectedSession?.id === row.sessionId;
+          // Confirmed renames reach the selection before the next pin/feed refresh.
+          const selectedTitle = isSelected && getSessionOwnName(selectedSession);
+          const conversation = selectedTitle && selectedTitle !== row.sessionTitle
+            ? { ...row, sessionTitle: selectedTitle }
+            : row;
           const age = formatCompactAge(conversation.lastActivity, currentTime);
           const hasBackgroundWork = sessionActions.backgroundSessionIds.has(conversation.sessionId);
           const isProcessing = sessionActions.activeSessions.has(conversation.sessionId) && !hasBackgroundWork;
@@ -200,11 +201,7 @@ export default function SidebarRecentConversations({
               return;
             }
             event.preventDefault();
-            onConversationSelect(
-              conversation.projectId,
-              conversation.sessionId,
-              conversation.provider,
-            );
+            onConversationSelect(conversation);
           };
 
           return (

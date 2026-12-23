@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import { parseSessionActivity } from '@/shared/utils';
+import { getSessionOwnName, parseSessionActivity } from '@/shared/utils';
 import { PROVIDER_DISPLAY_NAMES } from '@/shared/constants';
 import type {
   LLMProvider,
@@ -56,7 +56,7 @@ const getSessionDate = (session: SessionWithProvider): Date => {
 };
 
 const getSessionName = (session: SessionWithProvider, t: TFunction): string => {
-  return session.summary || session.name || t('projects.newSession');
+  return getSessionOwnName(session) || t('projects.newSession');
 };
 
 const getSessionTime = (session: SessionWithProvider): string => {

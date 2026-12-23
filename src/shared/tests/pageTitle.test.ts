@@ -3,13 +3,20 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
 import type { Project, ProjectSession } from '@/shared/types';
-import { getPageTitle } from '@/shared/utils';
+import { getConversationSummary, getPageTitle } from '@/shared/utils';
 
 const project: Project = {
   projectId: 'project-1',
   displayName: 'My Project',
   fullPath: '/projects/my-project',
 };
+
+test('conversation id fallbacks and blank names are not stored titles', () => {
+  assert.equal(getConversationSummary('old', ' old '), '');
+  assert.equal(getConversationSummary('old', ' Actual title '), 'Actual title');
+  assert.equal(getPageTitle(project, { id: 'old', summary: ' ', name: 'Local name' }), 'Local name');
+  assert.equal(getPageTitle(project, { id: 'new', summary: ' ', name: ' ' }), 'New Session');
+});
 
 test('uses the selected session summary as the page title', () => {
   const session: ProjectSession = {

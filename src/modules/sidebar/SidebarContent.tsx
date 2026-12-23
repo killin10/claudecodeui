@@ -6,7 +6,7 @@ import type { TFunction } from 'i18next';
 import { useSidebarScrollAnchor } from '@/modules/sidebar/hooks/useSidebarScrollAnchor';
 import { SidebarSessionTooltip } from '@/modules/sidebar/SidebarSessionTooltip';
 import { LLMProviderLogo, ScrollArea } from '@/shared/ui';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SidebarConversationTarget, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
 import { formatCompactAge, getAllSessions } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SidebarFooter from '@/modules/sidebar/SidebarFooter';
 import SidebarHeader from '@/modules/sidebar/SidebarHeader';
@@ -118,7 +118,7 @@ type SidebarContentProps = {
   onDeleteArchivedSession: (session: ArchivedSessionListItem) => void;
   // Conversation result clicks pass back the DB projectId (or null when the
   // server couldn't resolve it). Consumers must handle the null case.
-  onConversationResultClick: (projectId: string | null, sessionId: string, provider: string, messageTimestamp?: string | null, messageSnippet?: string | null) => void;
+  onConversationResultClick: (target: SidebarConversationTarget) => void;
   onRefresh: () => void;
   isRefreshing: boolean;
   onCreateProject: () => void;
@@ -323,11 +323,7 @@ export default function SidebarContent({
                         <button
                           type="button"
                           className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left"
-                          onClick={() => onConversationResultClick(
-                            session.projectId,
-                            session.sessionId,
-                            session.provider,
-                          )}
+                          onClick={() => onConversationResultClick(session)}
                         >
                           <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-muted/60">
                             <LLMProviderLogo provider={session.provider} className="h-3.5 w-3.5" />
@@ -408,15 +404,14 @@ export default function SidebarContent({
                           <button
                             type="button"
                             className="min-w-0 flex-1 rounded-md px-2 py-2 text-left"
-                            onClick={() => onConversationResultClick(
-                              // Pass the DB projectId (preferred) so the parent can
-                              // cross-reference with the loaded projects list.
-                              projectResult.projectId,
-                              session.sessionId,
-                              session.provider || session.matches[0]?.provider || 'claude',
-                              session.matches[0]?.timestamp,
-                              session.matches[0]?.snippet
-                            )}
+                            onClick={() => onConversationResultClick({
+                              // Content matches can show generated excerpts rather than a stored title.
+                              projectId: projectResult.projectId,
+                              sessionId: session.sessionId,
+                              provider: session.provider || session.matches[0]?.provider || 'claude',
+                              messageTimestamp: session.matches[0]?.timestamp,
+                              messageSnippet: session.matches[0]?.snippet,
+                            })}
                           >
                             <div className="mb-1 flex min-h-5 items-center gap-1.5">
                               <MessageSquare className="h-3 w-3 flex-shrink-0 text-primary" />
