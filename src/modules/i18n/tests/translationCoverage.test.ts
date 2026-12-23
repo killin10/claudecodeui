@@ -69,6 +69,11 @@ describe('roz inspector locale coverage', () => {
       'contextConflict', 'reloadContext', 'newTopic', 'confirmTopicDelete', 'characters']) {
       expect(roz.get(key)?.trim()).toBeTruthy();
     }
+    for (const key of ['schedulerControl', 'schedulerControlHint', 'pauseScheduling', 'pausedBanner', 'pausedSubtitle']) {
+      const text = roz.get(key)?.trim();
+      expect(text, key).toBeTruthy();
+      if (locale !== 'en') expect(text, key).not.toBe(i18n.getResource('en', 'roz', key));
+    }
     for (const key of ['changedFilesCount', 'createdFilesCount', 'modifiedFilesCount']) {
       expect(placeholdersOf(roz.get(key) ?? '')).toEqual(['{{count}}']);
     }

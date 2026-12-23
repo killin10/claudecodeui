@@ -56,7 +56,7 @@ export function ExecutionSettings({ draft, edit, toggleSeparate }: {
           )}
         </SettingsCard>
       </SettingsSection>
-      <SettingsSection title={t('schedulerControl')}>
+      <SettingsSection title={t('schedulerControl')} description={t('schedulerControlHint')}>
         <SettingsCard>
           <SettingsRow label={t('pauseScheduling')}>
             <SettingsToggle ariaLabel={t('pauseScheduling')} checked={Boolean(draft.paused)} onChange={paused => edit({ paused })} />

@@ -1847,6 +1847,8 @@ describe('roz UI', () => {
     fireEvent.change(name, { target: { value: 'Sol' } });
     expect(view.getByText('Sol')).toBeTruthy();
     go('executionTab');
+    expect(view.getByRole('heading', { name: 'schedulerControl' })).toBeTruthy();
+    expect(view.getByText('schedulerControlHint')).toBeTruthy();
     fireEvent.click(view.getByRole('switch', { name: 'pauseScheduling' }));
     go('digestTitle');
     expect(view.getAllByRole('button', { name: 'executionTab' })[0].querySelector('[role="img"]')).not.toBeNull();

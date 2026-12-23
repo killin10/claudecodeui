@@ -154,7 +154,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
           {isWorking && (
             <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85" />
           )}
-          <span className="truncate">{subtitle}</span>
+          <span className={overview.visualState === 'paused' ? '[overflow-wrap:anywhere]' : 'truncate'}>{subtitle}</span>
         </p>
       </div>
     </NavLink>

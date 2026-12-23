@@ -497,7 +497,7 @@ export function RozPage({
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <PauseCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t('pausedBanner')}</span>
+            <span className="[overflow-wrap:anywhere]">{t('pausedBanner')}</span>
           </span>
           <NavLink to="/roz/settings?section=execution" className="shrink-0 font-medium underline underline-offset-2">
             {t('manageSettings')}
