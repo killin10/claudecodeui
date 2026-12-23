@@ -27,6 +27,8 @@ export type AcpTurnBinding = {
   promptPrefix: ContentBlock[];
   request: string;
   trustedTools?: readonly string[];
+  /** Verify a tool-only delivery against the current Roz turn, not the model's tool titles. */
+  readReport?: () => { reported: boolean; progress: number };
 };
 
 // ---------------------------

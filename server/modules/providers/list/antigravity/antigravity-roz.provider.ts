@@ -1,3 +1,4 @@
+import { rozDb } from '@/modules/database/index.js';
 import { getRozMcpEndpointUrl } from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import { preflightTurnScopedRozRun } from '@/modules/providers/services/roz-turn-preflight.js';
 import type { AcpTurnBinding } from '@/shared/types.js';
@@ -20,5 +21,6 @@ export async function bindAntigravityRozTurn(cwd: string, sessionId: string): Pr
     ],
     request: preflight.request,
     trustedTools: preflight.toolNames,
+    readReport: () => rozDb.readActiveReport(preflight.capability),
   };
 }

@@ -624,7 +624,7 @@ describe('roz UI', () => {
     expect(rozApi.saveSettings).not.toHaveBeenCalled();
   });
 
-  it('RozSettings retains idempotency requestId across retries and derives provider default permission mode', async () => {
+  it('RozSettings retains idempotency requestId and compatible permission mode across retries', async () => {
     rozApi.workspace.mockResolvedValue(
       new Response(JSON.stringify({ displayDirectory: '/ws', directory: '/ws', target: '', error: '' })),
     );
@@ -652,7 +652,7 @@ describe('roz UI', () => {
             provider: 'opencode',
             model: '',
             effort: '',
-            permissionMode: 'plan',
+            permissionMode: 'default',
             instructions: 'Initial',
             profile: '',
             memory: '',
@@ -668,7 +668,7 @@ describe('roz UI', () => {
     fireEvent.click(submitButton);
     await findByText('Temporary failure');
 
-    // Retry without changing inputs: must keep identical requestId and derived defaultPermissionMode ('plan').
+    // Retry without changing inputs: must keep identical requestId and the inherited mode.
     fireEvent.click(submitButton);
     await waitFor(() => assert.equal(rozApi.saveSettings.mock.calls.length, 2));
     const firstPayload = rozApi.saveSettings.mock.calls[0][0] as {
@@ -682,7 +682,7 @@ describe('roz UI', () => {
       provider: string;
     };
     assert.equal(firstPayload.provider, 'opencode');
-    assert.equal(firstPayload.permissionMode, 'plan');
+    assert.equal(firstPayload.permissionMode, 'default');
     assert.equal(secondPayload.requestId, firstPayload.requestId);
   });
 
@@ -1411,6 +1411,17 @@ describe('roz UI', () => {
     assert.equal(queryByRole('button', { name: 'statusActive:1' }), null);
     assert.ok(getAllByRole('link').some((link) => link.getAttribute('href') === '/roz'));
     assert.ok(getAllByRole('link').some((link) => link.getAttribute('href') === '/roz/settings'));
+  });
+
+  it.each([true, false])('ExecutionSelect inherits compatible modes and falls back only to default (compact=%s)', compact => {
+    const change = vi.fn();
+    const view = render(<ExecutionSelect compact={compact} change={change}
+      value={{ provider: 'pi', model: '', effort: '', permissionMode: 'plan' }} />);
+    const picker = view.getByLabelText('executor');
+    fireEvent.change(picker, { target: { value: 'antigravity' } });
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ permissionMode: 'plan' }));
+    fireEvent.change(picker, { target: { value: 'codex' } });
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ permissionMode: 'default' }));
   });
 
   it('ExecutionSelect deduplicates Antigravity sentinel defaults, filters presets, handles installed=false/authenticated=null, and forwards workspacePath', async () => {
@@ -2181,7 +2192,7 @@ describe('roz UI', () => {
         provider: 'codex' as const,
         model: 'gpt-5.6-sol',
         effort: '',
-        permissionMode: 'bypassPermissions',
+        permissionMode: 'default',
       },
     };
     rozApi.saveSettings
@@ -2216,7 +2227,7 @@ describe('roz UI', () => {
         provider: 'codex',
         model: 'gpt-5.6-sol',
         effort: '',
-        permissionMode: 'bypassPermissions',
+        permissionMode: 'default',
       },
     });
 

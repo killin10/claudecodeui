@@ -16,7 +16,7 @@ import {
   type RozTask,
 } from '@/shared/index.js';
 
-import { ROZ_NAME_LIMIT, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST } from '../../../shared/roz.js';
+import { ROZ_NAME_LIMIT, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST, inheritedPermissionMode } from '../../../shared/roz.js';
 import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
 import { validateConsolidationSettings } from './roz-digest-settings.js';
@@ -186,8 +186,10 @@ export function parseExecution(input: Record<string, unknown>, previous: RozExec
   );
   const retained = provider === previous.provider && model === previous.model ? previous.effort : '';
   const executor = provider as RozExecution['provider'];
-  const mode = input.permissionMode ?? (provider === previous.provider ? previous.permissionMode : 'default');
   const { permissionModes } = providerCapabilitiesService.getProviderCapabilities(executor);
+  const mode = input.permissionMode === undefined
+    ? inheritedPermissionMode(previous.permissionMode, permissionModes)
+    : input.permissionMode;
   if (typeof mode !== 'string' || !permissionModes.includes(mode)) invalid('invalidPermissionMode');
   return {
     provider: executor,

@@ -701,6 +701,30 @@ export const rozRunsDb = {
     return true;
   },
 
+  // ACP can finish without text after a successful tool-only report. Scope the
+  // checkpoint to this active turn, never to a reusable session report token.
+  readActiveReport(capability: string) {
+    const row = getConnection().prepare(`SELECT reported, (
+      SELECT MAX(e.id) FROM roz_timeline_entries e
+      WHERE e.run_id = r.id AND e.entry_kind = 'task_event' AND e.role = 'progress'
+    ) AS progress FROM roz_runs r WHERE r.capability = ? AND r.state = 'active'`)
+      .get(capability) as { reported: number; progress: number | null } | undefined;
+    return { reported: Boolean(row?.reported), progress: row?.progress ?? 0 };
+  },
+
+  // A progress receipt acknowledges a baseline or detached handoff without closing the
+  // run to later reports. Only a real cron firing may finish quietly (not setup or a deadline).
+  needsExecutorReport(runId: string): boolean {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_runs r
+      JOIN roz_tasks t ON t.id = r.task_id
+      JOIN roz_sessions b ON b.id = r.roz_session_id
+      LEFT JOIN roz_triggers tr ON tr.id = r.trigger_id
+      WHERE r.id = ? AND r.state = 'active' AND r.reporting_mode = 'tools' AND b.role = 'executor'
+        AND r.reported = 0 AND t.deletion = 0 AND t.status <> 'stopping' AND tr.kind IS NOT 'cron'
+        AND NOT EXISTS (SELECT 1 FROM roz_timeline_entries e
+          WHERE e.run_id = r.id AND e.entry_kind = 'task_event' AND e.role = 'progress')`).get(runId));
+  },
+
   getRunReportedFlag(runId: string): number {
     const row = getConnection()
       .prepare('SELECT reported FROM roz_runs WHERE id = ?')

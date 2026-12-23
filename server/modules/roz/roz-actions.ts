@@ -39,7 +39,7 @@ export async function resolveTaskExecution(
   input: Record<string, unknown>, previous: RozExecution, workspacePath: string | undefined,
   role: 'executor' | 'reviewer' = 'executor',
 ): Promise<RozExecution> {
-  // Web settings deliberately keep parseExecution's reset-on-change behavior.
+  // Web settings reset model and effort on change; permission inheritance is shared by all callers.
   const selection = parseExecution(input, previous);
   const switched = selection.provider !== previous.provider;
   const changed = switched || selection.model !== previous.model;

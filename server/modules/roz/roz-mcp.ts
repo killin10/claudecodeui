@@ -32,7 +32,7 @@ const stageFields = {
     enabled: { type: 'boolean' }, maxRounds: { type: 'integer', minimum: 1, maximum: 3, default: 2 },
     provider: {
       type: 'string', enum: Object.keys(rozProviders),
-      description: 'Override the review executor (defaults to review settings, then main settings at first handoff). A switch inherits only compatible model and effort. The reviewer is pinned for later rounds.',
+      description: 'Override the review executor (defaults to review settings, then main settings at first handoff). A switch inherits compatible model, effort and permission mode (otherwise default permissions). The reviewer is pinned for later rounds.',
     },
     ...executionFields, focus: text,
   } },
@@ -89,7 +89,7 @@ const tools = [
       provider: {
         type: 'string',
         enum: Object.keys(rozProviders),
-        description: 'Override the executor when requested by the user. Defaults to task settings, then the main turn. Switching providers inherits only compatible model and effort.',
+        description: 'Override the executor when requested by the user. Defaults to task settings, then the main turn. Switching providers inherits compatible model, effort and permission mode (otherwise default permissions).',
       },
       ...executionFields,
     },

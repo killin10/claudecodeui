@@ -504,8 +504,8 @@ test('task overrides check exact model IDs and native effort options, not just t
   };
   assert.deepEqual(await change({ provider: 'opencode' }), [shared, 'high', 'default']);
   assert.deepEqual(await change({ provider: 'opencode' }, 'deep'), [shared, 'deep', 'default']);
-  assert.deepEqual(await change({ provider: 'codex' }), ['', '', 'default']);
-  assert.deepEqual(await change({ provider: 'antigravity' }), ['', 'high', 'default']);
+  assert.deepEqual(await change({ provider: 'codex' }), ['', '', 'auto']);
+  assert.deepEqual(await change({ provider: 'antigravity' }), ['', 'high', 'auto']);
   assert.deepEqual(await change({ model: 'small' }), ['small', 'high', 'auto']);
   assert.deepEqual(await change({ model: 'plain' }), ['plain', '', 'auto']);
   assert.deepEqual(await change({ provider: 'opencode', model: 'small', effort: 'low' }), ['small', 'low', 'default']);
@@ -516,12 +516,14 @@ test('task overrides check exact model IDs and native effort options, not just t
   await assert.rejects(change({ model: 'plain', effort: 'high' }), { code: 'INVALID_EFFORT' });
 });
 
-test('unverified inherited fields clear without erasing explicit choices; settings still reset on switch', async t => {
+test('unverified inherited fields clear without erasing explicit choices; settings reset model but retain compatible permission on switch', async t => {
   const { providerModelsService } = await import('@/modules/providers/index.js');
   const { resolveTaskExecution } = await import('../roz-actions.js');
   const { parseExecution } = await import('../roz.service.js');
   const previous = { provider: 'pi' as const, model: 'openai/gpt-6.3-astra', effort: 'high', permissionMode: 'plan' };
-  const reset = { provider: 'antigravity', model: '', effort: '', permissionMode: 'default' };
+  const reset = { provider: 'antigravity', model: '', effort: '', permissionMode: 'plan' };
+  assert.equal(parseExecution({ provider: 'antigravity', permissionMode: 'default' }, previous).permissionMode, 'default');
+  assert.throws(() => parseExecution({ provider: 'antigravity', permissionMode: null }, previous), RozError);
   assert.deepEqual(parseExecution({ provider: 'antigravity' }, previous), reset);
   const probe = t.mock.method(providerModelsService, 'getProviderModels', async () => {
     throw new Error('offline');
@@ -581,7 +583,7 @@ test('executor switches preserve earlier run settings while effort changes resum
       ['opencode', 'shared-name', ''],
     ],
   );
-  assert.deepEqual(runs.map(run => run.permissionMode), ['plan', 'bypassPermissions', 'default']);
+  assert.deepEqual(runs.map(run => run.permissionMode), ['plan', 'bypassPermissions', 'bypassPermissions']);
   assert.equal(runs[0].binding, runs[1].binding);
   assert.notEqual(runs[1].binding, runs[2].binding);
 });
@@ -968,6 +970,42 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
   assert.equal((await list(resumed.capability)).status, 401);
 });
 
+test('an empty tool-reporting run fails once, preserving the next cron after a refusal', async () => {
+  const { queueDueChecks } = await import('../roz.service.js');
+  const { taskEvents } = await import('../roz-events.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('empty-owner','unused')").run().lastInsertRowid);
+  for (const recurring of [false, true]) {
+    const item = rozService.create(owner, execution('baseline'), {
+      title: 'Inspect', requirement: 'Checks', criteria: 'Report', requiresApproval: false,
+      ...(recurring ? { cron: '0 21 * * 0', timezone: 'Asia/Shanghai' } : {}),
+    });
+    const activate = () => {
+      db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(item.id);
+      return db.prepare(`UPDATE roz_runs SET state='active', reporting_mode='tools' WHERE task_id=? AND state='queued'
+        RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
+    };
+    const first = activate();
+    settle(first, 'succeeded', 'not a receipt');
+    settle(first, 'succeeded', '');
+    const { task, runs } = rozService.detail(owner, item.id);
+    assert.equal(runs[0].state, 'failed');
+    assert.ok(runs[0].error);
+    assert.equal(task.status, recurring ? 'running' : 'failed');
+    assert.deepEqual(taskEvents(owner, 0).filter(event => event.task === item.id).map(event => event.kind), ['issue']);
+    if (!recurring) continue;
+    assert.equal(task.nextCheck, item.nextCheck);
+    queueDueChecks(new Date(item.nextCheck! + 1));
+    const check = activate();
+    settle(check, 'failed', 'permission denied');
+    assert.equal(rozService.task(owner, item.id).status, 'running');
+    assert.equal(rozService.detail(owner, item.id).runs[0].state, 'failed');
+    queueDueChecks(new Date(rozService.task(owner, item.id).nextCheck! + 1));
+    settle(activate(), 'succeeded', '');
+    assert.equal(rozService.detail(owner, item.id).runs[0].state, 'succeeded');
+  }
+});
+
 test('a bound task can report after its submission ends and retry a delivered occurrence', async () => {
   const { default: express } = await import('express');
   const { randomBytes } = await import('node:crypto');
@@ -982,9 +1020,15 @@ test('a bound task can report after its submission ends and retry a delivered oc
   const capability = randomBytes(32).toString('hex');
   db.prepare("UPDATE roz_sessions SET session_id='background',report_token=? WHERE id=?").run(capability, run.rozSessionId);
   db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(row.id);
-  settle(run, 'succeeded', '{"outcome":"completed","summary":"only setup","artifacts":[]}');
+  // A background handoff is acknowledged while active; the final delivery can arrive later.
+  const { handleRozMcpJsonRpc } = await import('../roz-mcp.js');
+  const progress = {eventKey:'observed-1',message:'still monitoring'};
+  const ack = await handleRozMcpJsonRpc(capability, { id: 1, method: 'tools/call', params: { name: 'notify_user', arguments: progress } });
+  assert.equal(ack.status, 200);
+  settle(run, 'succeeded', '');
   const events = () => taskEvents(1, 0).filter(e => e.task === row.id);
-  assert.equal(events().length, 0);
+  assert.deepEqual(events().map(event => event.kind), ['progress']);
+  assert.equal(rozService.detail(1,row.id).runs[0].state, 'succeeded');
   assert.equal(rozService.task(1,row.id).status,'running');
   assert.equal(rozService.detail(1, row.id).task.displayStatus, 'awaitingResult');
   const app = express();
@@ -1003,8 +1047,7 @@ test('a bound task can report after its submission ends and retry a delivered oc
     };
     assert.ok((await call('list_tasks', {})).isError);
     assert.ok(!(await call('read_memory', {})).isError);
-    assert.equal(events().length, 0);
-    const progress = {eventKey:'observed-1',message:'still monitoring'};
+    assert.equal(events().length, 1);
     await call('notify_user', progress);
     await call('notify_user', progress);
     const result = {eventKey:'alarm-1',summary:'Time is up',digest:'Monitoring finished',
@@ -1776,6 +1819,10 @@ test('separate task default execution persists, survives partial main updates, v
 
   // 1. Default settings inherit main conversation execution (`taskExecution: null`).
   assert.equal(rozService.settings(owner).taskExecution, null);
+  rozService.saveSettings(owner, { provider: 'pi', permissionMode: 'bypassPermissions' });
+  const inherited = rozService.saveSettings(owner, { provider: 'codex', taskExecution: { provider: 'antigravity' } });
+  assert.equal(inherited.permissionMode, 'bypassPermissions');
+  assert.equal(inherited.taskExecution?.permissionMode, 'bypassPermissions');
 
   // 2. Saving a separate task default validates both main and task execution, and partial main updates preserve taskExecution.
   const validatedCalls: Array<{ provider: string; model?: string | null; effort?: string }> = [];
@@ -2004,7 +2051,7 @@ test('separate task default execution persists, survives partial main updates, v
   });
   const shared = await callCreateTask({ title: 'Shared model', provider: 'opencode', cwd: root });
   const sharedTask = rozService.task(owner, shared.id);
-  assert.deepEqual([sharedTask.model, sharedTask.effort, sharedTask.permissionMode], ['anthropic/claude-sonnet-4', 'high', 'default']);
+  assert.deepEqual([sharedTask.model, sharedTask.effort, sharedTask.permissionMode], ['anthropic/claude-sonnet-4', 'high', 'bypassPermissions']);
   assert.deepEqual(probes, [['opencode', sharedTask.cwd, 'execution', false]]);
   const fallback = await callCreateTask({ title: 'Use provider default', provider: 'codex' });
   const fallbackRun = rozService.detail(owner, fallback.id).runs[0];
@@ -2012,7 +2059,8 @@ test('separate task default execution persists, survives partial main updates, v
   assert.deepEqual(probes[1], ['codex', rozDb.getWorkspacePath(owner) || undefined, 'execution', false]);
   const offline = await callCreateTask({ title: 'Offline', provider: 'antigravity' });
   const offlineTask = rozService.task(owner, offline.id);
-  assert.deepEqual([offlineTask.model, offlineTask.effort], ['', '']);
+  assert.deepEqual([offlineTask.model, offlineTask.effort, offlineTask.permissionMode], ['', '', 'bypassPermissions']);
+  assert.equal(fallbackRun.permissionMode, 'bypassPermissions');
   const reset = await callCreateTask({ title: 'Reset both', provider: 'opencode', model: '', effort: '' });
   const resetTask = rozService.task(owner, reset.id);
   assert.deepEqual([resetTask.model, resetTask.effort], ['', '']);

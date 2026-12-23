@@ -46,6 +46,7 @@ function start(id: string) {
   const run = rozDb.listEligibleRuns().find(r => r.task === id && r.state === 'queued');
   assert.ok(run);
   const token = randomBytes(32).toString('hex');
+  run.input = JSON.stringify({ ...JSON.parse(run.input), reporting: 'tools' });
   assert.ok(rozDb.claimQueuedRun(run.id, run.input, token, 'tools'));
   rozDb.markTaskRunningIfQueued(id);
   const session = run.rozSessionId;
@@ -338,7 +339,9 @@ test('running executor keeps its tool snapshot; disabling review supersedes queu
   rozService.reply(1, id, { revision: task(id).revision, body: 'Fix', review: { enabled: true } });
   const listed = (await rpc(first.token, { id: 1, method: 'tools/list' })).payload!.result!.tools as { name: string }[];
   assert.ok(!listed.some(tool => tool.name === 'request_review'));
+  const nextRevision = task(id).revision;
   finish(first);
+  assert.equal(task(id).revision, nextRevision);
   await queuedReview(id);
   const reviewer = start(id);
   await call(reviewer, 'request_changes', { comments: ['Fix'] });
@@ -751,6 +754,47 @@ test('a reply during session allocation stops the reviewer or approved executor 
   }
 });
 
+test('worker does not restart the grace window for an expired submission without a report', async t => {
+  const id = create({ enabled: false });
+  const run = start(id);
+  sessionControlDb.transition(run.submission, ['running'], 'succeeded');
+  db.prepare("UPDATE session_submissions SET updated_at='2025-01-01T00:00:00Z' WHERE id=?").run(run.submission);
+  t.mock.method(sessionsService, 'listRunningSessions', async () => []);
+  t.mock.method(providerTokenUsageService, 'getSessionTokenUsage', async () => null);
+  rozWorker.start();
+  try {
+    await t.waitFor(() => assert.equal(runs(id)[0].state, 'failed'));
+    assert.match(runs(id)[0].error, /ROZ_MISSING_REPORT/);
+  } finally {
+    await rozWorker.close();
+  }
+});
+
+test('worker waits for background work and accepts a detached receipt racing submission completion', async t => {
+  const id = create({ enabled: false });
+  const run = start(id);
+  const token = db.prepare('SELECT report_token FROM roz_sessions WHERE id=?').pluck().get(run.rozSessionId) as string;
+  assert.ok(token);
+  sessionControlDb.transition(run.submission, ['running'], 'succeeded');
+  let background = true;
+  const probe = t.mock.method(sessionsService, 'listRunningSessions', async () =>
+    background ? [{ sessionId: run.session, background: true }] : []);
+  t.mock.method(providerTokenUsageService, 'getSessionTokenUsage', async () => null);
+  rozWorker.start();
+  try {
+    await t.waitFor(() => assert.ok(probe.mock.callCount()));
+    assert.equal(runs(id)[0].state, 'active');
+    background = false;
+    await t.waitFor(() => assert.ok(probe.mock.callCount() >= 2), { timeout: 3000 });
+    assert.equal(runs(id)[0].state, 'active');
+    await call({ ...run, token }, 'deliver_result');
+    await t.waitFor(() => assert.equal(runs(id)[0].state, 'succeeded'), { timeout: 3000 });
+    assert.equal(task(id).status, 'completed');
+  } finally {
+    await rozWorker.close();
+  }
+});
+
 test('worker submits non-plan review and surfaces only the last nonempty reply if no verdict arrives', async t => {
   rozService.saveSettings(1, { ...selection, permissionMode: 'bypassPermissions' });
   const id = create();
@@ -792,6 +836,17 @@ test('worker submits non-plan review and surfaces only the last nonempty reply i
   } finally {
     await rozWorker.close();
   }
+});
+
+test('cross-provider review inherits bypass at handoff without changing the executor', async t => {
+  rozService.saveSettings(1, { reviewExecution: { ...selection, permissionMode: 'bypassPermissions' } });
+  t.mock.method(providerModelsService, 'getProviderModels', async () => ({ DEFAULT: 'other', OPTIONS: [] }));
+  const id = create({ enabled: true, provider: 'antigravity' });
+  const executor = start(id);
+  await call(executor, 'request_review');
+  finish(executor);
+  assert.equal(start(id).permissionMode, 'bypassPermissions');
+  assert.equal(task(id).permissionMode, 'default');
 });
 
 test('first review resolves against the handoff workspace and pins inherited fields across retries and rounds', async t => {
@@ -843,12 +898,12 @@ test('explicit empty reviewer fields clear defaults', async () => {
   assert.deepEqual([reviewer.model, reviewer.effort], ['', '']);
 });
 
-test('review settings inherit missing fields, reject invalid modes and reset on provider change', () => {
+test('review settings inherit compatible modes and reject invalid explicit modes', () => {
   rozService.saveSettings(1, { ...selection, permissionMode: 'bypassPermissions', reviewExecution: { model: 'review' } });
   assert.equal(rozService.settings(1).reviewExecution?.permissionMode, 'bypassPermissions');
   assert.throws(() => rozService.saveSettings(1, { reviewExecution: { permissionMode: 'unknown' } }));
   rozService.saveSettings(1, { reviewExecution: { provider: 'antigravity' } });
-  assert.equal(rozService.settings(1).reviewExecution?.permissionMode, 'default');
+  assert.equal(rozService.settings(1).reviewExecution?.permissionMode, 'bypassPermissions');
 });
 
 test('review inherits main or dedicated permissions including saved plan across all providers', async () => {

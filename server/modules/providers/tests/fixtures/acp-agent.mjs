@@ -134,7 +134,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         break;
       }
       send({ id: 'permission', method: 'session/request_permission', params: { sessionId,
-        toolCall: { toolCallId: 'edit', title: 'Edit note' },
+        toolCall: { toolCallId: 'edit', title: 'Edit note', kind: 'edit', rawInput: { path: 'secret' } },
         options: [
           { optionId: 'persistent', kind: 'allow_always', name: 'Always' },
           { optionId: 'yes', kind: 'allow_once', name: 'Once' },
@@ -153,6 +153,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'edit', status: allowed ? 'completed' : 'failed',
         content: allowed ? [{ type: 'diff', path: 'note', oldText: '', newText: 'hello' }] : [],
         rawOutput: allowed ? 'written' : 'denied' });
+      if (mode === 'denied') chunk('  ');
+      if (mode === 'recovered') {
+        update({ sessionUpdate: 'tool_call', toolCallId: 'alternative', title: 'Read', kind: 'read', status: 'completed' });
+        chunk('Recovered');
+      }
       finish('end_turn');
   }
 }

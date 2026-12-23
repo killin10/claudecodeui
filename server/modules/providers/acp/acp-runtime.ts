@@ -329,7 +329,12 @@ export class AcpRuntime implements IProviderRuntime {
     const prompt = turn.client.prompt(nativeId, [...promptPrefix, ...input]);
     turn.prompt = prompt;
     const { stopReason } = await prompt;
-    if (stopReason !== 'end_turn' && !turn.cancelled) throw new Error(`ACP turn stopped: ${stopReason}`);
+    if (turn.cancelled) return;
+    if (stopReason !== 'end_turn') throw new Error(`ACP turn stopped: ${stopReason}`);
+    const denied = turn.approvals.unresolvedDenial;
+    if (denied) {
+      throw new Error(`ACP unattended permission denied (${denied}, ${stopReason})`);
+    }
   }
 
   private async start(
@@ -347,6 +352,7 @@ export class AcpRuntime implements IProviderRuntime {
     const approvals = new AcpPermissions(this.provider, sessionId, writer, {
       unattended,
       trustedRozTools: binding?.trustedTools,
+      readReport: binding?.readReport,
     });
     const { executable, args } = this.launch(permissionMode, Boolean(binding));
     const turn: ActiveTurn = {
@@ -377,6 +383,10 @@ export class AcpRuntime implements IProviderRuntime {
               tokenBudget: { used, total: size, ...(costUsd !== undefined ? { cost: costUsd } : {}) },
             }));
             return;
+          }
+          // Earlier text, thinking, and parallel tool completions are not recovery.
+          if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text' && update.content.text.trim()) {
+            approvals.noteAnswer();
           }
           transcript.update(update);
         },

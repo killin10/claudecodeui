@@ -151,6 +151,42 @@ for (const allow of [true, false]) {
   });
 }
 
+test('unattended denial followed by end_turn fails without leaking tool input or accepting earlier text', async t => {
+  const f = fixture(t, 'denied');
+  await assert.rejects(f.run({ unattended: true }), /^Error: ACP unattended permission denied \(edit, end_turn\)$/);
+  assert.equal(f.frames.at(-1)?.exitCode, 1);
+  assert.equal(f.frames.at(-2)?.kind, 'error');
+  assert.doesNotMatch(f.frames.at(-2)?.content ?? '', /note|secret/);
+  assert.ok(!f.frames.some(row => row.kind === 'permission_request'));
+});
+
+test('an unattended denial can recover with a later answer or a confirmed tool-only delivery', async t => {
+  const f = fixture(t, 'recovered');
+  await f.run({ unattended: true });
+  assert.equal(f.frames.at(-1)?.exitCode, 0);
+  const delivered = fixture(t, 'denied', null, {
+    bindTurn: () => ({ request: 'test', mcpServers: [], promptPrefix: [], readReport: () => ({ reported: true, progress: 0 }) }),
+  });
+  await delivered.run({ unattended: true });
+  assert.equal(delivered.frames.at(-1)?.exitCode, 0);
+});
+
+test('only progress acknowledged after the last denial counts as recovery', async () => {
+  let progress = 1;
+  const approvals = new AcpPermissions('antigravity', 'session', { send() {} }, {
+    unattended: true, readReport: () => ({ reported: false, progress }),
+  });
+  const deny = () => approvals.ask({
+    sessionId: 'session', toolCall: { toolCallId: 'execute', kind: 'execute' }, options: [],
+  }, new AbortController().signal);
+  await deny();
+  assert.equal(approvals.unresolvedDenial, 'execute');
+  progress++;
+  assert.equal(approvals.unresolvedDenial, undefined);
+  await deny();
+  assert.equal(approvals.unresolvedDenial, 'execute');
+});
+
 test('a resumed turn applies its selected model and native permission mode before prompting', async t => {
   const f = fixture(t, 'load', 'native-fixture-id');
   const done = f.run({ model: 'model-high', permissionMode: 'acceptEdits' });
@@ -429,6 +465,12 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   assert.deepEqual(reportCalls, [{ session: appSessionId, token: reportToken }]);
   assert.equal(binding.request, 'Run check');
   assert.ok(binding.trustedTools?.includes('read_memory'));
+  assert.deepEqual(binding.readReport?.(), { reported: false, progress: 0 });
+  const event = rozDb.insertTaskEventMessage({ id: 'run-agy-pa-1', owner: ownerId, task: taskId, provider: 'antigravity', model: '' },
+    'progress', 'Baseline', now);
+  assert.deepEqual(binding.readReport?.(), { reported: false, progress: event });
+  rozDb.markRunReported('run-agy-pa-1');
+  assert.equal(binding.readReport?.().reported, true);
   assert.equal(binding.promptPrefix[0]?.type, 'text');
   assert.match((binding.promptPrefix[0] as { text: string }).text, /AGY_ROLE/);
   assert.match((binding.promptPrefix[0] as { text: string }).text, /REPORT_SCRIPT\(cccccc\)/);

@@ -2,6 +2,11 @@
 export const rozProviders = { opencode: 'OpenCode', codex: 'Codex', antigravity: 'Antigravity', pi: 'Pi' } as const;
 export type RozExecution = { provider: keyof typeof rozProviders; model: string; effort: string; permissionMode: string };
 
+/** Shared by Roz's execution picker and server parser; explicit overrides are validated separately. */
+export function inheritedPermissionMode(previous: string, supported: readonly string[]): string {
+  return supported.includes(previous) ? previous : 'default';
+}
+
 export type RozTriggerKind = 'cron' | 'once' | 'deadline' | 'file_watch' | 'heartbeat';
 
 export type RozTriggerSummary = {

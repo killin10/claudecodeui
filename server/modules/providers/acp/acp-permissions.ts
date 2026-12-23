@@ -3,12 +3,13 @@ import { randomUUID } from 'node:crypto';
 import type { RequestPermissionRequest, RequestPermissionResponse } from '@agentclientprotocol/sdk';
 
 import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifications/index.js';
-import type { AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeWriter } from '@/shared/types.js';
+import type { AcpTurnBinding, AnyRecord, LLMProvider, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
 
 const buildNotificationEvent = createNotificationEvent as (input: AnyRecord) => unknown;
 const sendUserNotification = notifyUserIfEnabled as (input: AnyRecord) => void;
 
+const TOOL_KINDS = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode']);
 const NON_MCP_TOOL_KINDS = new Set(['execute', 'edit', 'delete', 'move', 'write']);
 const ROZ_MCP_PREFIX = /^(?:(?:mcp[_-]+)?cloudcli_roz[.:/_-]+|roz_)/i;
 
@@ -17,17 +18,32 @@ export class AcpPermissions {
   private pending = new Map<string, { message: NormalizedMessage; settle(allow?: boolean): void }>();
   private readonly unattended: boolean;
   private readonly trustedRozTools: ReadonlySet<string>;
+  private readonly readReport?: AcpTurnBinding['readReport'];
+  // Turn-local only. Never retain native tool names, arguments, or permission option IDs.
+  private denial?: { kind: string; progress: number };
 
   constructor(
     private provider: LLMProvider,
     private sessionId: string,
     private writer: ProviderRuntimeWriter,
-    options: { unattended?: boolean; trustedRozTools?: readonly string[] } = {},
+    options: { unattended?: boolean; trustedRozTools?: readonly string[]; readReport?: AcpTurnBinding['readReport'] } = {},
   ) {
     this.unattended = Boolean(options.unattended);
+    this.readReport = options.readReport;
     this.trustedRozTools = new Set(
       (options.trustedRozTools ?? []).map((name) => name.trim().toLowerCase()).filter(Boolean),
     );
+  }
+
+  noteAnswer() {
+    this.denial = undefined;
+  }
+
+  get unresolvedDenial() {
+    if (!this.denial) return;
+    const receipt = this.readReport?.();
+    if (receipt && (receipt.reported || receipt.progress > this.denial.progress)) return;
+    return this.denial.kind;
   }
 
   private isTrustedRozTool(request: RequestPermissionRequest): boolean {
@@ -61,6 +77,8 @@ export class AcpPermissions {
       }
     }
     if (this.unattended) {
+      const kind = request.toolCall.kind ?? 'other';
+      this.denial = { kind: TOOL_KINDS.has(kind) ? kind : 'other', progress: this.readReport?.().progress ?? 0 };
       const reject = request.options.find(item => item.kind === 'reject_once');
       return Promise.resolve({
         outcome: reject ? { outcome: 'selected', optionId: reject.optionId } : { outcome: 'cancelled' },

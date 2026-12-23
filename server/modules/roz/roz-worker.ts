@@ -45,6 +45,8 @@ const terminalWokenRuns = new Set<string>();
 // Limit new allocations per tick, never the number of outstanding tasks.
 const CLAIM_BATCH_SIZE = 32;
 const ACTIVE_POLL_MS = 750;
+// Give an in-flight detached receipt a bounded window based on durable submission time.
+const REPORT_GRACE_MS = 5_000;
 const IDLE_SWEEP_MS = 60_000;
 const COMMAND_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -209,6 +211,8 @@ async function processRun(run: RozRun) {
   }
   watchedSubmissions.delete(run.submission);
   if (!(await quiescent(run, stop))) return;
+  if (!stop && run.task && row.state === 'succeeded' && Date.now() - Date.parse(row.updatedAt) < REPORT_GRACE_MS
+    && rozDb.needsExecutorReport(run.id)) return;
   const snapshot = run.session && await providerTokenUsageService.getSessionTokenUsage(run.session).catch(() => null);
   // Recheck AFTER the async lookup: another turn may already own the session
   // snapshot. In that case leave the earlier run's observed token_budget alone.

@@ -13,7 +13,7 @@ import {
 } from '@/shared/hooks/useProviderModelCatalog';
 import { Button, SettingsRow } from '@/shared/ui';
 import { formatModelDisplayLabel, isCliDefaultOption, isCliDefaultSentinel } from '@/shared/utils';
-import { rozProviders } from '@shared/roz';
+import { inheritedPermissionMode, rozProviders } from '@shared/roz';
 import type { RozExecution } from '@shared/roz';
 
 const FIELD_STYLE =
@@ -137,11 +137,14 @@ export function ExecutionSelect({
             id={id + 'provider'}
             className={fieldStyle}
             value={value.provider}
+            disabled={!draftProviders && !capabilities}
             onChange={(event) => {
               const nextProvider = event.target.value as RozExecution['provider'];
+              const supported = capabilities?.[nextProvider]?.permissionModes;
+              if (!draftProviders && !supported) return;
               change({
                 provider: nextProvider,
-                permissionMode: capabilities?.[nextProvider]?.defaultPermissionMode ?? 'default',
+                permissionMode: inheritedPermissionMode(permissionMode, supported ?? []),
                 model: '',
                 effort: '',
               });

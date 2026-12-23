@@ -249,6 +249,11 @@ export function settle(
   reviewReplies?: NormalizedMessage[],
 ) {
   runCommittedTransaction(() => {
+    // Recheck inside the settlement transaction: a late receipt may have won the race.
+    if (state === 'succeeded' && run.task && rozDb.needsExecutorReport(run.id)) {
+      state = 'failed';
+      output = `${rozStrings(run.owner).failed} [ROZ_MISSING_REPORT]`;
+    }
     const ok = state === 'succeeded';
     const ending = rozDb.isRunEndRequested(run.id);
     if (!rozDb.settleActiveRun(run.id, state, ok ? '' : output, usage)) return;
@@ -293,11 +298,17 @@ export function settle(
     if (current.status === 'stopping') {
       status = state === 'interrupted' ? 'interrupted' : ending ? 'completed' : 'stopped';
     } else if (ok) {
-      // Task runs report progress, questions, and deliverables via scoped MCP tools
-      // (including asynchronous follow-up reports after the initial turn ends).
+      // Acknowledged handoffs remain open to late delivery; cron checks may be quiet.
       return;
     }
     const outcome = status;
+    // Fail the occurrence, not the recurring schedule. Do not strand an already queued reply.
+    if (status === 'failed' && rozDb.hasQueuedSuccessor(run)) {
+      // The successor owns the revision; incrementing it here invalidates its review snapshot.
+      recordTaskEvent(run, 'issue', summary);
+      return;
+    }
+    if (status === 'failed' && current.trackingCron) status = 'running';
     if (current.status === 'paused') status = 'paused';
     rozDb.cancelPendingInteractions(run.task);
     rozDb.updateTaskReport(run.task, status, summary, Date.now());
