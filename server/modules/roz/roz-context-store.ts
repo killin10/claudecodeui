@@ -358,15 +358,21 @@ export const rozContext = {
   validateDraft(content: string, limit: number) {
     validate(content, limit);
   },
-  consolidationInput(owner: number) {
+  consolidationInput(owner: number, include?: (memory: string) => boolean) {
     const root = workspace(owner, false, 'consolidation');
-    const load = (field: 'profile' | 'memory') => {
-      const content = read(path.join(root, field + '.md'), limitFor(field));
+    const memory = read(path.join(root, 'memory.md'));
+    // A short index needs no stock review, even if unrelated files are unavailable.
+    if (include && !include(memory ?? '')) return null;
+    const checked = (content: string | null) => {
       if (content) checkCredentials(content);
       return { content: content ?? '', version: content === null ? null : hash(content) };
     };
+    // Expose only redacted rules; the original version still detects changes hidden by redaction.
+    const instructions = checked(read(path.join(root, 'instructions.md'), limitFor('instructions')));
     return {
-      profile: load('profile'), memory: load('memory'),
+      instructions: { ...instructions, content: redactSessionText(instructions.content) },
+      profile: checked(read(path.join(root, 'profile.md'), limitFor('profile'))),
+      memory: checked(memory),
       topics: topicFiles(root).map(item => ({ ...item, version: hash(item.content) })),
     };
   },

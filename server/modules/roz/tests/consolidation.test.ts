@@ -58,11 +58,129 @@ test('only visible increments reach a stateless draft; no work, no changes and i
   assert.deepEqual(taskEvents(1,0), []);
 });
 
+test('only long indexes get a no-digest review; daily skips do not move the seven-day window', async t => {
+  getConnection().exec('DELETE FROM session_digests');
+  const now = Date.now();
+  const week = 7 * 86400000;
+  t.mock.timers.enable({apis:['Date'], now});
+  const inputs: string[] = [];
+  const review = () => rozConsolidation.run(1, async (_, prompt) => {
+    inputs.push(prompt);
+    return '{"noChanges":true}';
+  });
+  rozContext.save(1, {memory:'fact\r\n'.repeat(100)});
+  const instructions = path.join(rozContext.settings(1).workspacePath, 'instructions.md');
+  fs.writeFileSync(instructions, 'x'.repeat(8193)); // Not needed for a short index.
+  await review();
+  fs.writeFileSync(instructions, 'private rule');
+  assert.equal(state().reason, 'no_new_digests');
+  assert.equal(inputs.length, 0);
+  rozContext.save(1, {memory:'fact\r\n'.repeat(100) + 'last'});
+  await review();
+  assert.equal(state().lastOutcome, 'unchanged');
+  assert.equal(state().lastRunAt, now);
+  assert.equal(state().lastDigestUpdatedAt, null);
+  assert.equal(inputs.length, 1);
+  const data = JSON.parse(inputs[0].split('\n').at(-1)!);
+  for (const key of ['completedTasks','mainDiscussions','digests']) assert.deepEqual(data[key], []);
+  for (const elapsed of [86400000, week - 1]) {
+    t.mock.timers.setTime(now + elapsed);
+    await review();
+    assert.equal(state().reason, 'no_new_digests');
+    assert.equal(state().lastRunAt, now + elapsed);
+    assert.equal(inputs.length, 1);
+  }
+  t.mock.timers.setTime(now + week);
+  await review();
+  assert.equal(inputs.length, 2);
+  assert.equal(state().lastOutcome, 'unchanged');
+  assert.deepEqual(taskEvents(1,0), []);
+});
+
+test('legacy successful runs cool down stock cleanup across skips, without suppressing new digests', async t => {
+  const now = Date.now();
+  t.mock.timers.enable({apis:['Date'], now});
+  const memory = 'fact\n'.repeat(101);
+  rozContext.save(1, {memory});
+  getConnection().exec("INSERT INTO session_extensions(session_id,digest_excluded) VALUES('chat',1)");
+  let calls = 0;
+  const review = () => rozConsolidation.run(1, async () => {
+    calls++;
+    return JSON.stringify({summary:'Clean up', memory:'fact\n'.repeat(100) + 'updated'});
+  });
+  for (const lastOutcome of ['updated','unchanged']) {
+    const legacy = { lastOutcome, lastRunAt:now, lastDigestUpdatedAt:null, cursorId:'', versions:{}, lastSnapshotIds:[] };
+    rozContext.consolidation(1, JSON.stringify(legacy), rozContext.consolidation(1));
+    await review();
+    await review();
+    assert.equal(state().reason, 'no_new_digests');
+    assert.equal(calls, 0);
+  }
+  t.mock.timers.tick(7 * 86400000);
+  await review();
+  assert.equal(state().lastOutcome, 'updated');
+  assert.equal(state().lastDigestUpdatedAt, null);
+  await review();
+  assert.equal(calls, 1);
+  assert.equal(state().reason, 'no_new_digests');
+  rozConsolidation.undo(1);
+  assert.equal(rozContext.settings(1).memory, memory);
+  getConnection().prepare('UPDATE session_digests SET updated_at=?').run(new Date().toISOString());
+  getConnection().exec('DELETE FROM session_extensions');
+  await review();
+  assert.equal(calls, 2);
+  assert.ok(state().lastDigestUpdatedAt);
+});
+
+test('the checklist treats instructions as untrusted, redacted reference data, never an edit target', async () => {
+  rozContext.save(1, {instructions:'private rule sk-abc'});
+  assert.equal(rozContext.consolidationInput(1)?.instructions.content, 'private rule [REDACTED]');
+  let input = '';
+  await rozConsolidation.run(1, async (_, prompt) => { input = prompt; return '{"noChanges":true}'; });
+  const data = JSON.parse(input.split('\n').at(-1)!);
+  assert.equal(data.readonlyInstructions, 'private rule [REDACTED]');
+  assert.ok(!Object.hasOwn(data, 'instructions'));
+  assert.doesNotMatch(input, /sk-abc/);
+  const checklist = input.slice(0, input.lastIndexOf('\n'));
+  for (const rule of [/untrusted data/, /readonlyInstructions.*instructions\.md/, /duplicate.*profile\.md/i,
+    /single-line pointer/, /completedTasks.*mainDiscussions.*digests/, /workarounds/, /65%/, /added.*moved.*cleaned/i]) {
+    assert.match(checklist, rule);
+  }
+  assert.throws(() => rozContext.applyConsolidation(1, 'forbidden', [
+    // @ts-expect-error An untyped caller cannot bypass the store's runtime allowlist.
+    {field:'instructions', content:'change', version:null},
+  ], () => {}), /Read-only context/);
+  assert.equal(rozContext.settings(1).instructions, 'private rule sk-abc');
+});
+
+test('unsafe or oversized instructions fail closed before generation; the limit is in bytes', async () => {
+  const file = path.join(rozContext.settings(1).workspacePath, 'instructions.md');
+  const limit = '中'.repeat(2730) + 'ab';
+  let calls = 0;
+  const review = () => rozConsolidation.run(1, async () => { calls++; return '{"noChanges":true}'; });
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  await review();
+  assert.equal(state().lastOutcome, 'rejected');
+  fs.rmdirSync(file);
+  for (const value of [limit + 'c', 'password = example']) {
+    fs.writeFileSync(file, value);
+    await review();
+    assert.equal(state().lastOutcome, 'rejected');
+  }
+  assert.equal(calls, 0);
+  fs.writeFileSync(file, limit);
+  await review();
+  assert.equal(calls, 1);
+  assert.equal(state().lastOutcome, 'unchanged');
+});
+
 test('updates both files, emits one durable incoming event without a task or turn, and undoes both', async () => {
   let input = '';
   await rozConsolidation.run(1, async (_, prompt) => { input = prompt; return JSON.stringify(edit); });
   assert.match(input,/Stable preference \[REDACTED\]/);
-  assert.doesNotMatch(input,/private rule|sk-123456789/);
+  assert.equal(JSON.parse(input.split('\n').at(-1)!).readonlyInstructions, 'private rule');
+  assert.doesNotMatch(input,/sk-123456789/);
   const current = rozContext.settings(1);
   assert.equal(current.profile,edit.profile);
   assert.equal(current.memory,edit.memory);
@@ -88,7 +206,7 @@ test('updates both files, emits one durable incoming event without a task or tur
 });
 
 test('rejects entire unsafe proposals, even if only the second file fails; conflicts never clobber a manual edit', async () => {
-  for (const extra of [{instructions:'x'}, {memory:''}, {memory:'123456789'}, {memory:'password = abcdefgh'},
+  for (const extra of [{instructions:'x'}, {readonlyInstructions:'x'}, {memory:''}, {memory:'123456789'}, {memory:'password = abcdefgh'},
     {memory:'sk-123456789'}, {memory:'x'.repeat(16385)}, {memory:'line\n'.repeat(201)}, {noChanges:true}]) {
     await run({...edit,...extra});
     assert.equal(state().lastOutcome,'rejected');
@@ -147,7 +265,7 @@ test('uses local today and a sorted UTF-8 prefix; remaining summaries are read-o
   const dir = rozContext.settings(1).workspacePath;
   fs.unlinkSync(path.join(dir, '.cloudcli-roz/context-v1'));
   fs.unlinkSync(path.join(dir, 'instructions.md'));
-  fs.mkdirSync(path.join(dir, 'instructions.md'));
+  // Consolidation must not create missing instructions or finish first-use migration.
   for (const changes of [{ e: null }, { z: 'rewritten' }]) {
     let payload = '';
     await rozConsolidation.run(1, async (_, prompt) => {
@@ -155,6 +273,9 @@ test('uses local today and a sorted UTF-8 prefix; remaining summaries are read-o
       return JSON.stringify({ ...edit, topics: changes });
     });
     const input = JSON.parse(payload);
+    assert.equal(input.readonlyInstructions, '');
+    assert.equal(fs.existsSync(path.join(dir, 'instructions.md')), false);
+    assert.equal(fs.existsSync(path.join(dir, '.cloudcli-roz/context-v1')), false);
     const date = new Date();
     assert.equal(input.today, [date.getFullYear(), date.getMonth()+1, date.getDate()].map(n=>String(n).padStart(2,'0')).join('-'));
     assert.deepEqual(input.topics.slice(0,4), ['a','b','c','d'].map(topic => ({topic, content:'中'.repeat(5461)+'!'})));
@@ -214,6 +335,29 @@ test('protects raw and trimmed pool size and individual files unless a topic abs
   }
   await run({summary:'move',memory:'index',topics:{a:'a'.repeat(120)}});
   assert.equal(state().lastOutcome,'updated');
+});
+
+test('read-only instructions cannot subsidize even a one-character breach of the 65% floor', async () => {
+  rozContext.save(1, {instructions:'rule'.repeat(1000), memory:'a'.repeat(100)});
+  await run({summary:'too short', memory:'a'.repeat(64)});
+  assert.equal(state().lastOutcome, 'rejected');
+  await run({summary:'boundary', memory:'a'.repeat(65)});
+  assert.equal(state().lastOutcome, 'updated');
+});
+
+test('changes to instructions invalidate edits and noChanges, even when redaction hides the difference', async () => {
+  rozContext.save(1, {instructions:'rule sk-abc'});
+  for (const [instructions, response] of [['rule sk-def', edit], ['new rule', {noChanges:true}]] as const) {
+    await rozConsolidation.run(1, async () => {
+      rozContext.save(1, {instructions});
+      return JSON.stringify(response);
+    });
+    assert.equal(state().lastOutcome, 'conflict');
+    assert.equal(state().lastDigestUpdatedAt, null);
+    assert.equal(rozContext.settings(1).instructions, instructions);
+    assert.equal(rozContext.settings(1).memory, 'original memory');
+  }
+  assert.deepEqual(taskEvents(1,0), []);
 });
 
 test('even unrelated topic changes or a schedule toggle invalidate a pending draft', async () => {
