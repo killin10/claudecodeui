@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { DEFAULT_ROZ_CONSOLIDATION } from '@shared/roz';
 import type { RozConsolidationStatus, RozContextSnapshot, RozSettings } from '@shared/roz';
+import { MemoryDiff } from '@/modules/roz/MemoryDiff';
 import { api, readApiJson } from '@/shared/api';
 import { formatDateTime24 } from '@/shared/utils';
 import { Button, SettingsCard, SettingsRow, SettingsToggle } from '@/shared/ui';
@@ -102,7 +103,9 @@ export function ConsolidationSettings({ draft, edit, blocked, reload }: {
           {status.lastError && <p className="text-destructive">{status.lastError}</p>}
           {status.lastDiff && <details>
             <summary className="cursor-pointer text-primary">{t('consolidationDiff')}</summary>
-            <pre dir="ltr" className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs text-foreground">{status.lastDiff}</pre>
+            <div className="mt-2 max-h-60 overflow-auto">
+              <MemoryDiff text={status.lastDiff} />
+            </div>
           </details>}
         </div>}
         <details>

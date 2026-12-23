@@ -16,6 +16,7 @@ import { activeRozSessionId, createTaskObservation, RozWorkspaceContext } from '
 import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { TaskGroupChip } from '@/modules/roz/TaskGroupChip';
 import { ActiveTaskStrip } from '@/modules/roz/ActiveTaskStrip';
+import { MemoryDiff } from '@/modules/roz/MemoryDiff';
 import { RozMessageDot } from '@/modules/roz/RozMessageDot';
 import { RozAvatar, RozRobotIcon } from '@/modules/roz/RozAvatar';
 import { RozSettings } from '@/modules/roz/RozSettings';
@@ -147,7 +148,7 @@ function RozChatHostBridge({
       if (event.kind === 'system') return (
         <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm text-foreground">
           <strong data-quote-ignore="true">{t('consolidationTitle')}</strong>
-          <pre data-quote-body dir="auto" className="whitespace-pre-wrap break-words text-xs">{event.body}</pre>
+          <div data-quote-body dir="auto"><MemoryDiff text={event.body} /></div>
           <NavLink data-quote-ignore="true" className="inline-block text-primary underline" to="/roz/settings">{t('consolidationReview')}</NavLink>
         </div>
       );

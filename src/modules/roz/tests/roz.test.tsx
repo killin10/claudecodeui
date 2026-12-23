@@ -940,13 +940,16 @@ describe('roz UI', () => {
     const question = render(<MemoryRouter>{questionCard}</MemoryRouter>);
     assert.ok(question.getByText(taskEvent.body).closest('[data-quote-body]'));
     question.unmount();
-    const notice = { ...taskEvent, kind: 'system', body: 'Daily notes' };
+    const summary = 'memory.md · Daily notes';
+    const notice = { ...taskEvent, kind: 'system', body: `${summary}\nmemory.md\n@@ 3 @@\n+- 新规则` };
     const systemCard = capturedExtension?.renderTimelineEvent?.(
       { ...injected, hostEvent: { ...injected.hostEvent!, data: notice } }, { quoteIntoComposer: vi.fn() },
     );
     const view = render(<MemoryRouter>{systemCard}</MemoryRouter>);
-    assert.ok(view.getByText('Daily notes').closest('[data-quote-body]'));
-    assert.equal(view.getByText('Daily notes').closest('[data-quote-prefix], [data-quote-ignore]'), null);
+    const quote = view.getByText(summary).closest('[data-quote-body]');
+    assert.equal(quote?.textContent, notice.body);
+    assert.equal(view.getByText('- 新规则').closest('[data-quote-body]'), quote);
+    assert.equal(view.getByText('- 新规则').closest('[data-quote-prefix], [data-quote-ignore]'), null);
     assert.ok(view.getByText('consolidationTitle').closest('[data-quote-ignore="true"]'));
     assert.ok(view.getByText('consolidationReview').closest('[data-quote-ignore="true"]'));
 
@@ -1879,7 +1882,7 @@ describe('roz UI', () => {
     rozApi.settings.mockImplementation(async () => Response.json(settings));
     rozApi.saveSettings.mockImplementation(async patch => Response.json(settings={...settings,...patch}));
     rozApi.consolidationStatus.mockImplementation(async () => Response.json(updated
-      ? {lastRunAt:new Date(2026, 0, 1, 0, 5).getTime(),lastOutcome:'updated',lastDiff:'memory/build.md\n+new fact',lastSummary:'added',canUndo:true}
+      ? {lastRunAt:new Date(2026, 0, 1, 0, 5).getTime(),lastOutcome:'updated',lastDiff:'memory/build.md\n@@ 1 @@\n+new fact',lastSummary:'added',canUndo:true}
       : {running:false}));
     rozApi.contextHistory.mockImplementation(async () => Response.json([{id:'id',timestamp:new Date(2026, 0, 1, 14, 35).getTime(),file:'profile.md',summary:'snapshot'}]));
     rozApi.consolidate.mockImplementation(async () => {
@@ -1911,7 +1914,9 @@ describe('roz UI', () => {
     expect(view.getByText(/00:05:00 · consolidation_updated/)).toBeTruthy();
     expect(view.getByText(/14:35:00 · snapshot/)).toBeTruthy();
     fireEvent.click(view.getByText('consolidationDiff'));
-    expect(view.getByText(/memory\/build\.md\s+\+new fact/)).toBeTruthy();
+    const preview = view.getByText('new fact').closest('details');
+    expect(preview?.querySelector('code')?.textContent).toBe('memory/build.md');
+    expect(preview?.textContent).toContain('memory/build.md\n@@ 1 @@\n+new fact');
     expect(view.getByText(topics[0].summary)).toBeTruthy();
     await click('consolidationUndo');
     await view.findByDisplayValue('original');
