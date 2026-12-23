@@ -72,7 +72,12 @@ export function parseWorkspaceFile(panel: WorkspaceFilePanel): WorkspaceFilePane
 
 // ---------------------------
 
-//----------------- MARKDOWN DIAGRAMS ------------
+//----------------- MARKDOWN FENCES ------------
+
+/** Match only complete react-markdown language classes, not names like diff-example. */
+export function isDiffFence(className?: string): boolean {
+  return /(?:^|\s)language-(?:diff|patch)(?:\s|$)/i.test(className ?? '');
+}
 
 /** CommonMark accepts EOF as a fence end. Keep partial diagram fences as code until the delimiter arrives. */
 export const remarkDiagramFences = () => (tree: Root, file: { toString(): string }) => {

@@ -26,6 +26,7 @@ export { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, Command
 export { DarkModeToggle } from '@/shared/ui/DarkModeToggle';
 export { Dialog, DialogTrigger, DialogContent, DialogTitle } from '@/shared/ui/Dialog';
 export { Input } from '@/shared/ui/Input';
+export { MarkdownDiff } from '@/shared/ui/MarkdownDiff';
 export { LLMProviderLogo } from '@/shared/ui/LLMProviderLogo';
 export { OpenCodePermissionsEditor } from '@/shared/ui/OpenCodePermissionsEditor';
 export { SettingsSection } from '@/shared/ui/SettingsSection';
