@@ -243,6 +243,7 @@ export const schedulesDb = {
           model, permission_mode, enabled, deleted, revision, next_run_at, created_at, updated_at
         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
+          session_id=excluded.session_id,
           name=excluded.name,
           message=excluded.message,
           cron=excluded.cron,

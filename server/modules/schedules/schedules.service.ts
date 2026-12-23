@@ -7,12 +7,13 @@ import {
   sessionsDb,
 } from '@/modules/database/index.js';
 import { peekReceipt, runWithReceipt, sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
-import { broadcastSchedulesChanged, chatRunRegistry } from '@/modules/websocket/index.js';
+import { broadcastSchedulesChanged, broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import {
   AppError,
   cursor,
   fields,
   invalid,
+  isOwnerScopedProvider,
   pageSize,
   readCursor,
 } from '@/shared/index.js';
@@ -42,12 +43,23 @@ function owned(userId: number, id: string, includeDeleted = false): Schedule {
     invalid('Schedule not found.', 'SCHEDULE_NOT_FOUND', 404);
   return task;
 }
+
+// Top-level identifiers let the existing replay and permanent-deletion guards track the new target.
+type Rotation = {
+  scheduleId: string;
+  sessionId: string;
+  previousSessionId: string;
+  previousSessionArchived: boolean;
+  schedule: Schedule;
+};
+
 function activeSession(userId: number, id: string) {
   const session = sessionsDb.getSessionById(id);
   if (!session || session.isArchived || !sessionsDb.canAccessSession(id, userId) || rozSession(id))
     invalid('Target session is missing or archived.', 'SESSION_UNAVAILABLE', 409);
   if (chatRunRegistry.isMutationReserved(id))
     invalid('Target session is being modified.', 'SESSION_BUSY', 409);
+  return session;
 }
 function save(task: Schedule, changes: Partial<Schedule>, now = new Date()): Schedule {
   const updated = {
@@ -214,6 +226,7 @@ export const schedulesService = {
   async update(userId: number, id: string, raw: unknown) {
     const { revision: expected, ...changes } = fields(raw, [
       'revision',
+      'sessionId',
       'name',
       'message',
       'cron',
@@ -228,14 +241,14 @@ export const schedulesService = {
     const definition = scheduleDefinition({ ...definitionOf(before), ...changes });
     await sessionControlService.validateOverrides(
       userId,
-      before.sessionId,
+      definition.sessionId,
       definition.model,
       definition.permissionMode,
     );
     const updated = getConnection().transaction(() => {
       const current = owned(userId, id);
       revision(expected, current);
-      activeSession(userId, current.sessionId);
+      activeSession(userId, definition.sessionId);
       const timingChanged =
         definition.cron !== current.cron ||
         definition.runAt !== current.runAt ||
@@ -244,10 +257,70 @@ export const schedulesService = {
         ? nextScheduleTime(definition, new Date())
         : current.nextRunAt;
       if (current.enabled && !nextRunAt) invalid('runAt must be in the future.');
-      return save(current, { ...definition, nextRunAt: current.enabled ? nextRunAt : null });
+      save(current, { ...definition, nextRunAt: current.enabled ? nextRunAt : null });
+      // Re-read the join so the response describes the new provider, project and title.
+      return owned(userId, id);
     })();
+    if (before.sessionId !== updated.sessionId) announce(userId, before);
     announce(userId, updated);
     return updated;
+  },
+  async rotateSession(userId: number, id: string, raw: unknown): Promise<Rotation> {
+    const { revision: expected, archivePrevious = true, clientToken } =
+      fields(raw, ['revision', 'archivePrevious', 'clientToken']);
+    if (typeof archivePrevious !== 'boolean') invalid('archivePrevious must be boolean.');
+    const operation = 'schedule.rotate-session';
+    const input = { scheduleId: id, revision: expected, archivePrevious };
+    const replay = peekReceipt<Rotation>({
+      userId, operation, token: clientToken, input, validateReplay: validateScheduleReplay,
+    });
+    if (replay) return replay;
+
+    const before = owned(userId, id);
+    revision(expected, before);
+    const previousSessionId = before.sessionId;
+    const previous = activeSession(userId, previousSessionId);
+    const createSession = await sessionControlService.prepareEmptySessionCopy(userId, previousSessionId);
+
+    let changed = false;
+    const commit = getConnection().transaction(() =>
+      receipt(userId, operation, clientToken, input, () => {
+        const current = owned(userId, id);
+        revision(expected, current);
+        if (current.sessionId !== previousSessionId)
+          invalid('Schedule target changed. Reload and retry.', 'REVISION_CONFLICT', 409);
+        if (archivePrevious) {
+          // withIdleSession holds the mutation reservation. Even paused tasks may resume later.
+          if (schedulesDb.listForSession(previousSessionId).some(task => task.scheduleId !== id))
+            invalid('Another schedule targets this session. Retry without archiving it.', 'SESSION_SHARED', 409);
+        } else {
+          activeSession(userId, previousSessionId);
+        }
+        const sessionId = createSession();
+        activeSession(userId, sessionId);
+        // schedules_archive pauses every enabled task still pointing to the old session.
+        save(current, { sessionId });
+        if (archivePrevious) sessionsDb.updateSessionIsArchived(previousSessionId, true);
+        changed = true;
+        return {
+          scheduleId: id, sessionId, previousSessionId, previousSessionArchived: archivePrevious,
+          schedule: owned(userId, id),
+        };
+      }),
+    );
+    const result = archivePrevious
+      ? await sessionControlService.withIdleSession(previousSessionId, () => commit.immediate())
+      : commit.immediate();
+    if (changed) {
+      announce(userId, before);
+      announce(userId, result.schedule);
+      if (archivePrevious) {
+        broadcastSessionRemoved(previousSessionId, previous.project_path,
+          isOwnerScopedProvider(previous.provider) ? userId : undefined);
+      }
+      void broadcastSessionUpserted(result.sessionId).catch(error => console.error('[Schedules] Broadcast failed', error));
+    }
+    return result;
   },
   change(userId: number, id: string, action: 'pause' | 'resume' | 'delete') {
     const changed = getConnection().transaction(() => {

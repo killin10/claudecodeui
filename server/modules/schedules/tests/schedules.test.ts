@@ -116,6 +116,189 @@ test('trigger is atomic, deduplicated and snapshots settings; next overlap is re
   );
 });
 
+test('rebind validates retained overrides on the new target and preserves in-flight history', async (t) => {
+  const { user, id, create, home } = await fixture(t);
+  sessionsDb.createAppSession('new', 'claude', home, 'Other');
+  const task = await create({ model: 'fixture', permissionMode: 'plan' });
+  const run = schedulesService.run(user, task.scheduleId);
+  const edit = (changes = {}) => schedulesService.update(user, task.scheduleId, {
+    revision: task.revision, sessionId: 'new', ...changes,
+  });
+  const frames: string[] = [];
+  connectedClients.add({ readyState: 1, userId: user, send(data: string) {
+    const frame = JSON.parse(data);
+    if (frame.kind === 'schedules_changed') frames.push(frame.sessionId);
+  } } as never);
+  t.after(() => { connectedClients.clear(); });
+
+  chatRunRegistry.reserveMutation('new');
+  try {
+    await assert.rejects(edit(), { code: 'SESSION_BUSY' });
+  } finally {
+    chatRunRegistry.releaseMutation('new');
+  }
+  sessionsDb.updateSessionIsArchived('new', true);
+  await assert.rejects(edit(), /archived/);
+  sessionsDb.updateSessionIsArchived('new', false);
+  t.mock.method(providerModelsService, 'getProviderModels', async (provider: string) => ({
+    DEFAULT: 'other', OPTIONS: [{ value: provider === 'claude' ? 'other' : 'fixture' }],
+  }));
+  await assert.rejects(edit(), { code: 'INVALID_MODEL' });
+  assert.deepEqual(frames, []);
+  const result = await edit({ model: null });
+  assert.equal(result.sessionTitle, 'Other');
+  assert.equal(result.provider, 'claude');
+  assert.equal(result.permissionMode, 'plan');
+  assert.equal(result.nextRunAt, task.nextRunAt);
+  assert.equal(result.revision, task.revision + 1);
+  assert.deepEqual(frames, [id, 'new']);
+  await assert.rejects(edit(), { code: 'REVISION_CONFLICT' });
+  assert.equal(sessionControlDb.pending(id), 1);
+  assert.equal(schedulesDb.run(run.runId)?.snapshot.sessionId, id);
+  sessionControlDb.transition(run.submissionId!, ['queued'], 'succeeded');
+  sessionsDb.updateSessionIsArchived(id, true);
+  assert.equal(schedulesDb.get(task.scheduleId)?.enabled, true);
+  const next = schedulesService.run(user, task.scheduleId);
+  assert.equal(next.sessionId, 'new');
+  sessionsDb.deleteSessionById(id);
+  assert.equal(schedulesDb.get(task.scheduleId)?.sessionId, 'new');
+  assert.deepEqual(schedulesService.runs(user, task.scheduleId, {}).items, [next]);
+});
+
+test('rebind checks visibility, Roz exclusion and inherited permission compatibility', async (t) => {
+  const { user, home, create } = await fixture(t);
+  const task = await create({ permissionMode: 'auto' });
+  const edit = (sessionId: string, changes = {}) => schedulesService.update(user, task.scheduleId, {
+    revision: task.revision, sessionId, ...changes,
+  });
+  const other = Number(userDb.createUser('another', 'hash').id);
+  sessionsDb.createAppSession('private', 'antigravity', home);
+  sessionsDb.assignOwner('private', other);
+  sessionsDb.createAppSession('roz', 'codex', home);
+  getConnection().prepare("INSERT INTO roz_sessions(id, owner, model, directory, session_id) VALUES ('binding', ?, 'm', ?, 'roz')")
+    .run(user, home);
+  for (const target of ['missing', 'private', 'roz'])
+    await assert.rejects(edit(target), { code: 'SESSION_NOT_FOUND' });
+  sessionsDb.createAppSession('oc', 'opencode', home);
+  await assert.rejects(edit('oc'), /Permission mode/);
+  const changed = await edit('oc', { permissionMode: null });
+  assert.equal(changed.permissionMode, null);
+});
+
+test('rotate-session copies OpenCode runtime to an empty session before archiving and replays once', async (t) => {
+  const { user, home, create } = await fixture(t);
+  const old = 'opencode-source';
+  sessionsDb.createAppSession(old, 'opencode', home, 'Long running weekly review session');
+  sessionsDb.setSessionModel(old, 'vendor/model');
+  sessionsDb.setSessionEffort(old, 'high');
+  sessionsDb.setSessionPermissionMode(old, 'bypassPermissions');
+  const task = await create({ sessionId: old, model: 'fixture', misfirePolicy: 'latest' });
+  const run = schedulesService.run(user, task.scheduleId);
+  sessionControlDb.transition(run.submissionId!, ['queued'], 'succeeded');
+  const frames: string[] = [];
+  connectedClients.add({ readyState: 1, userId: user, send(data: string) {
+    const frame = JSON.parse(data);
+    if (frame.kind === 'schedules_changed') frames.push(frame.sessionId);
+  } } as never);
+  t.after(() => { connectedClients.clear(); });
+  const rotate = (args = {}) => schedulesService.rotateSession(user, task.scheduleId, {
+    revision: task.revision, clientToken: 'rotate-1', ...args,
+  });
+  const result = await rotate();
+  assert.equal(result.previousSessionId, old);
+  assert.equal(result.previousSessionArchived, true);
+  assert.notEqual(result.sessionId, old);
+  const fresh = sessionsDb.getSessionById(result.sessionId)!;
+  assert.equal(fresh.provider_session_id, null);
+  assert.equal(fresh.jsonl_path, null);
+  assert.equal(fresh.forked_from_session_id, null);
+  const source = sessionsDb.getSessionById(old)!;
+  for (const key of ['project_path', 'provider', 'custom_name', 'model', 'effort', 'permission_mode'] as const)
+    assert.equal(fresh[key], source[key]);
+  assert.ok(source.isArchived);
+  assert.deepEqual(schedulesDb.get(task.scheduleId), result.schedule);
+  assert.equal(result.schedule.enabled, true);
+  assert.equal(result.schedule.nextRunAt, task.nextRunAt);
+  assert.equal(result.schedule.model, 'fixture');
+  assert.equal(result.schedule.revision, task.revision + 1);
+  assert.equal(schedulesService.runs(user, task.scheduleId, {}).items[0].sessionId, old);
+  assert.deepEqual(await rotate(), result);
+  assert.deepEqual(frames, [old, fresh.session_id]);
+  await assert.rejects(rotate({ archivePrevious: false }), { code: 'IDEMPOTENCY_CONFLICT' });
+  await assert.rejects(rotate({ clientToken: 'another' }), { code: 'REVISION_CONFLICT' });
+  sessionsDb.deleteSessionById(fresh.session_id);
+  await assert.rejects(rotate(), { code: 'RESOURCE_DELETED' });
+});
+
+test('rotation refuses shared, running and queued targets before creation; keeping the old session is safe', async (t) => {
+  const { user, id, create } = await fixture(t);
+  const task = await create({ enabled: false });
+  const other = await create({ enabled: false });
+  const rotate = (archivePrevious = true) => schedulesService.rotateSession(user, task.scheduleId, {
+    revision: task.revision, archivePrevious,
+  });
+  const createSession = t.mock.method(sessionsDb, 'createAppSession');
+  await assert.rejects(rotate(), { code: 'SESSION_SHARED', statusCode: 409 });
+  schedulesService.change(user, other.scheduleId, 'delete');
+  const running = t.mock.method(sessionsService, 'listRunningSessions', async () => [{ sessionId: id }]);
+  await assert.rejects(rotate(), { code: 'SESSION_BUSY', statusCode: 409 });
+  running.mock.restore();
+  const db = getConnection();
+  db.prepare("INSERT INTO scheduled_messages (id,user_id,session_id,content,options,scheduled_for,status) VALUES ('later',?,?,'test','{}',?,'pending')")
+    .run(user, id, new Date().toISOString());
+  await assert.rejects(rotate(), { code: 'SESSION_BUSY' });
+  db.prepare("DELETE FROM scheduled_messages WHERE id='later'").run();
+  db.prepare("INSERT INTO session_drafts (user_id, draft_scope, draft_text, queued_message) VALUES (?,?,'','{}')").run(user, id);
+  await assert.rejects(rotate(), { code: 'SESSION_BUSY' });
+  db.prepare('DELETE FROM session_drafts WHERE draft_scope=?').run(id);
+  const run = schedulesService.run(user, task.scheduleId);
+  await assert.rejects(rotate(), { code: 'SESSION_BUSY' });
+  assert.equal(createSession.mock.callCount(), 0);
+  const result = await rotate(false);
+  assert.equal(result.previousSessionArchived, false);
+  assert.equal(result.schedule.enabled, false);
+  assert.equal(result.schedule.nextRunAt, null);
+  assert.ok(!sessionsDb.getSessionById(id)?.isArchived);
+  assert.equal(schedulesDb.run(run.runId)?.state, 'queued');
+});
+
+test('rotation resolves native effort, rechecks revision after async work and never clones stale settings', async (t) => {
+  const { user, home, create } = await fixture(t);
+  sessionsDb.createAppSession('native', 'opencode', home);
+  sessionsDb.assignProviderSessionId('native', 'external');
+  sessionsDb.setSessionModel('native', 'vendor/model');
+  const task = await create({ sessionId: 'native' });
+  const rotate = (revision: number) => schedulesService.rotateSession(user, task.scheduleId, { revision });
+  t.mock.method(providerModelsService, 'resolveSessionModel', async () => ({
+    provider: 'opencode', model: 'vendor/model', effort: 'max', source: 'session',
+  }));
+  const pending = rotate(task.revision);
+  const paused = schedulesService.change(user, task.scheduleId, 'pause');
+  await assert.rejects(pending, { code: 'REVISION_CONFLICT' });
+  assert.equal(sessionsDb.getSessionById('native')?.isArchived, 0);
+  const stale = rotate(paused.revision);
+  sessionsDb.setSessionEffort('native', 'low');
+  await assert.rejects(stale, { code: 'SESSION_CHANGED' });
+  assert.equal(schedulesDb.get(task.scheduleId)?.sessionId, 'native');
+  getConnection().prepare("UPDATE sessions SET effort=NULL WHERE session_id='native'").run();
+  const result = await rotate(paused.revision);
+  assert.equal(sessionsDb.getSessionById(result.sessionId)?.effort, 'max');
+  assert.equal(result.schedule.enabled, false);
+});
+
+test('rotation rolls back creation, rebind and archive together on receipt failure', async (t) => {
+  const { user, id, create } = await fixture(t);
+  const task = await create();
+  t.mock.method(sessionControlDb, 'saveReceipt', () => { throw new Error('disk failure'); });
+  await assert.rejects(schedulesService.rotateSession(user, task.scheduleId, {
+    revision: task.revision, clientToken: 'fail',
+  }), /disk failure/);
+  assert.deepEqual(getConnection().prepare('SELECT session_id FROM sessions').all(), [{ session_id: id }]);
+  assert.ok(!sessionsDb.getSessionById(id)?.isArchived);
+  assert.equal(schedulesDb.get(task.scheduleId)?.revision, task.revision);
+  assert.ok(!chatRunRegistry.isMutationReserved(id));
+});
+
 test('failed persistence rolls back both enqueue and schedule progression', async (t) => {
   const { id, create } = await fixture(t);
   const task = await create();
@@ -273,6 +456,14 @@ test('API authenticates CLI keys and browser users, rejects unknown fields, pagi
   assert.notEqual(second.items[0].scheduleId, first.items[0].scheduleId);
   assert.equal((await fetch(url + '/schedules?unknown=1', { headers })).status, 400);
   assert.equal((await fetch(url + '/browser')).status, 200);
+  const rotate = (body: unknown) => fetch(url + '/browser/' + first.items[0].scheduleId + '/rotate-session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  assert.equal((await rotate({ revision: 1, archivePrevious: 'false' })).status, 400);
+  assert.equal((await rotate({ revision: 1, unknown: true })).status, 400);
+  assert.equal((await rotate({})).status, 409);
+  assert.equal((await rotate({ revision: 1 })).status, 409);
+  assert.equal((await rotate({ revision: 1, archivePrevious: false })).status, 200);
 });
 
 test('installed-shape CLI manages schedules through HTTP and returns actual execution state', async (t) => {
@@ -300,7 +491,8 @@ test('installed-shape CLI manages schedules through HTTP and returns actual exec
   const task = JSON.parse(created.out);
   const opts = ['--schedule-id', task.scheduleId];
   assert.equal((await call(['list', '--query', 'items[0].name', '--output', 'tsv'])).out.trim(), 'CLI task');
-  const updated = await call(['update', ...opts, '--revision', String(task.revision), '--name', 'Edited', '--inherit-model']);
+  sessionsDb.createAppSession('cli-target', 'codex', home, 'New target');
+  const updated = await call(['update', ...opts, '--revision', String(task.revision), '--name', 'Edited', '--inherit-model', '--session-id', 'cli-target']);
   assert.equal(updated.code, 0, updated.err);
   const fired = await call(['run', ...opts, '--client-token', 'cli-run']);
   assert.equal(fired.code, 0, fired.err);
@@ -309,6 +501,12 @@ test('installed-shape CLI manages schedules through HTTP and returns actual exec
   const cancelled = await call(['run', 'cancel', ...opts, '--run-id', execution.runId]);
   assert.equal(cancelled.code, 0, cancelled.err);
   assert.equal(JSON.parse(cancelled.out).state, 'cancelled');
+  const rotate = ['rotate-session', ...opts, '--revision', String(JSON.parse(updated.out).revision), '--no-archive-previous', '--client-token', 'cli-rotate'];
+  const rotated = await call(rotate);
+  assert.equal(rotated.code, 0, rotated.err);
+  assert.equal(JSON.parse(rotated.out).previousSessionId, 'cli-target');
+  assert.equal(JSON.parse(rotated.out).previousSessionArchived, false);
+  assert.deepEqual(JSON.parse((await call(rotate)).out), JSON.parse(rotated.out));
   const paused = await call(['pause', ...opts]);
   assert.equal(JSON.parse(paused.out).enabled, false);
   assert.equal((await call(['delete', ...opts])).code, 0);

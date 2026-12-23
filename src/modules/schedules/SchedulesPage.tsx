@@ -4,7 +4,7 @@ import { CheckCircle2, Clock, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
-import { api, readApiJson } from '@/shared/api';
+import { api, ApiRequestError, readApiJson } from '@/shared/api';
 import { Button, Dialog, DialogContent, DialogTitle, Input, Pill, PillBar, Shimmer } from '@/shared/ui';
 import type { Schedule, ScheduleTaskStatus } from '@/shared/types';
 import { cn, createClientToken } from '@/shared/utils';
@@ -12,6 +12,10 @@ import { ScheduleForm } from '@/modules/schedules/ScheduleForm';
 import { ScheduleCard } from '@/modules/schedules/ScheduleCard';
 import { useScheduleFeed } from '@/modules/schedules/hooks/useScheduleFeed';
 import { scheduleTaskStatus } from '@/modules/schedules/utils/scheduleTiming';
+
+type Confirmation =
+  | { task: Schedule; kind: 'delete' }
+  | { task: Schedule; kind: 'rotate'; archivePrevious: boolean; clientToken: string };
 
 type StatusFilter = 'all' | 'attention' | ScheduleTaskStatus;
 const STATUS_FILTERS: StatusFilter[] = ['all', 'attention', 'enabled', 'paused', 'completed'];
@@ -83,8 +87,8 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
   const [history, setHistory] = useState<{ id: string; submission?: string } | null>(null);
   // Mutation failures remain visible independently from background fetches and delete errors.
   const [error, setError] = useState('');
-  // Keep a failed deletion in its own dialog even when another row completes concurrently.
-  const [deleteError, setDeleteError] = useState('');
+  // A confirmation failure belongs to its dialog even if another card finishes concurrently.
+  const [confirmError, setConfirmError] = useState('');
   // Multiple rows can be pending independently, including across filter changes.
   const [busyIds, setBusyIds] = useState<string[]>([]);
   // A fresh notice restarts the dismissal timer even for repeated actions on the same task.
@@ -94,11 +98,11 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
     const timer = setTimeout(() => setNotice(null), 3600);
     return () => clearTimeout(timer);
   }, [notice]);
-  // Deletion uses the same themed dialog as the rest of the workspace.
-  const [pendingDelete, setPendingDelete] = useState<Schedule | null>(null);
+  // Freeze the confirmed revision and keep the same token for retries of the same choice.
+  const [pending, setPending] = useState<Confirmation | null>(null);
   // Free-text filter over task names, prompts and session titles; local to this page.
   const [search, setSearch] = useState('');
-  const deleting = pendingDelete !== null && busyIds.includes(pendingDelete.scheduleId);
+  const confirming = pending !== null && busyIds.includes(pending.task.scheduleId);
   const runTokens = useRef(new Map<string, string>());
   // A late submission may refresh its own drawer but must not undo newer navigation.
   const pendingHistory = useRef<string | null>(null);
@@ -114,16 +118,25 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
   }, [data.items, search, statusFilter]);
   const isFiltered = Boolean(search.trim()) || statusFilter !== 'all';
 
-  async function action(task: Schedule, kind: 'pause' | 'resume' | 'run' | 'delete') {
+  async function action(input: Confirmation | { task: Schedule; kind: 'pause' | 'resume' | 'run' }) {
+    const { task, kind } = input;
     const id = task.scheduleId;
     if (busyIds.includes(id)) return;
     setBusyIds(current => [...current, id]);
-    const reportError = kind === 'delete' ? setDeleteError : setError;
+    const reportError = kind === 'delete' || kind === 'rotate' ? setConfirmError : setError;
     reportError('');
     try {
       if (kind === 'delete') {
         await readApiJson(await api.schedules.remove(task.scheduleId));
-        setPendingDelete(null);
+        setPending(null);
+      } else if (kind === 'rotate') {
+        const result = await readApiJson<{ previousSessionArchived: boolean }>(
+          await api.schedules.action(id, 'rotate-session', {
+            revision: task.revision, archivePrevious: input.archivePrevious, clientToken: input.clientToken,
+          }),
+        );
+        setPending(null);
+        setNotice({ text: t(result.previousSessionArchived ? 'feedback.rotatedArchived' : 'feedback.rotated') });
       } else {
         if (kind === 'run') {
           if (!runTokens.current.has(id)) runTokens.current.set(id, createClientToken());
@@ -151,7 +164,11 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
       }
       await data.refresh();
     } catch (e) {
-      reportError((e as Error).message);
+      const code = kind === 'rotate' && e instanceof ApiRequestError ? e.code : undefined;
+      if (code === 'SESSION_SHARED') reportError(t('rotateShared'));
+      else if (code === 'SESSION_BUSY' && kind === 'rotate' && input.archivePrevious)
+        reportError(t('rotateBusy'));
+      else reportError((e as Error).message);
     } finally {
       setBusyIds(current => current.filter(value => value !== id));
     }
@@ -282,14 +299,18 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
                 expanded={history?.id === task.scheduleId}
                 historyKey={history?.submission}
                 onEdit={() => setEditing(task)}
-                onAction={(kind) => void action(task, kind)}
+                onAction={(kind) => void action({ task, kind })}
                 onHistory={() => {
                   pendingHistory.current = null;
                   setHistory(history?.id === task.scheduleId ? null : { id: task.scheduleId });
                 }}
+                onRotate={() => {
+                  setConfirmError('');
+                  setPending({ task, kind: 'rotate', archivePrevious: true, clientToken: createClientToken() });
+                }}
                 onDelete={() => {
-                  setDeleteError('');
-                  setPendingDelete(task);
+                  setConfirmError('');
+                  setPending({ task, kind: 'delete' });
                 }}
               />
             ))}
@@ -319,37 +340,51 @@ export function SchedulesPage({ mobileMenu }: { mobileMenu?: ReactNode }) {
       </Dialog>
 
       <Dialog
-        open={pendingDelete !== null}
+        open={pending !== null}
         onOpenChange={(open) => {
-          if (!open && !deleting) setPendingDelete(null);
+          if (!open && !confirming) setPending(null);
         }}
       >
-        <DialogContent className="max-w-sm p-5">
-          <DialogTitle className="not-sr-only text-base font-semibold text-foreground">
-            {t('delete')} · {pendingDelete?.name}
+        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto p-5">
+          <DialogTitle className="not-sr-only break-words text-base font-semibold text-foreground">
+            {t(pending?.kind ?? 'delete')} · {pending?.task.name}
           </DialogTitle>
-          <p className="mt-2 text-sm text-muted-foreground">{t('deleteConfirm')}</p>
-          {deleteError && (
+          <p className="mt-2 text-sm text-muted-foreground">{t(pending?.kind === 'rotate' ? 'rotateConfirm' : 'deleteConfirm')}</p>
+          {pending?.kind === 'rotate' && (
+            <label className="mt-3 flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={pending.archivePrevious}
+                disabled={confirming}
+                onChange={event => {
+                  setPending({ ...pending, archivePrevious: event.target.checked, clientToken: createClientToken() });
+                  setConfirmError('');
+                }}
+              />
+              {t('archivePrevious')}
+            </label>
+          )}
+          {confirmError && (
             <p role="alert" className="mt-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {deleteError}
+              {confirmError}
             </p>
           )}
           <div className="mt-5 flex justify-end gap-2">
             <Button
               size="sm"
               variant="outline"
-              disabled={deleting}
-              onClick={() => setPendingDelete(null)}
+              disabled={confirming}
+              onClick={() => setPending(null)}
             >
               {t('common:buttons.cancel')}
             </Button>
             <Button
               size="sm"
-              variant="destructive"
-              disabled={deleting}
-              onClick={() => pendingDelete && void action(pendingDelete, 'delete')}
+              variant={pending?.kind === 'delete' ? 'destructive' : 'default'}
+              disabled={confirming}
+              onClick={() => pending && void action(pending)}
             >
-              {t('delete')}
+              {t(pending?.kind ?? 'delete')}
             </Button>
           </div>
         </DialogContent>

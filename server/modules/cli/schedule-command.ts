@@ -24,9 +24,14 @@ const SCHEDULE_COMMANDS: Record<string, CliCommandDefinition> = {
   list: { options: PAGE, description: 'List your active and paused schedules.' },
   show: { options: ID, required: ID, description: 'Show a schedule and its revision.' },
   update: {
-    options: [...ID, ...DEFINITION, 'revision', 'inherit-model', 'inherit-permission-mode'],
+    options: [...ID, ...DEFINITION, 'session-id', 'revision', 'inherit-model', 'inherit-permission-mode'],
     required: [...ID, 'revision'],
     description: 'Edit future occurrences; revision is required to prevent lost edits.',
+  },
+  'rotate-session': {
+    options: [...ID, 'revision', 'no-archive-previous', 'client-token'],
+    required: [...ID, 'revision'],
+    description: 'Switch to a fresh session with the same settings. Archive the old one unless --no-archive-previous.',
   },
   pause: {
     options: ID,
@@ -92,13 +97,13 @@ async function buildScheduleInput(
 // Consumed by session-cli.ts to register the `cloudcli schedule` command family.
 export const SCHEDULE_COMMAND_FAMILY: CliCommandFamily = {
   commands: SCHEDULE_COMMANDS,
-  booleans: ['stdin', 'paused', 'inherit-model', 'inherit-permission-mode'],
+  booleans: ['stdin', 'paused', 'no-archive-previous', 'inherit-model', 'inherit-permission-mode'],
   listQueryKeys: ['starting-token'],
   helpLines: [
     'Timing: exactly one of --cron (five numeric fields) or --run-at (ISO timestamp with offset), plus --timezone.',
     'Missed occurrences: --misfire-policy skip|latest (default skip). An unfinished previous execution skips the next trigger.',
-    'create/run: --client-token deduplicates retries. run success acknowledges enqueue, not model completion; use run show.',
-    'Updates require --revision from show. Use --inherit-model/--inherit-permission-mode to clear overrides.',
+    'create/run/rotate-session: --client-token deduplicates retries. run success acknowledges enqueue, not model completion; use run show.',
+    'Update and rotate-session require --revision from show. Use update --session-id to rebind. Use --inherit-model/--inherit-permission-mode to clear overrides.',
     'Pause/delete only stop future triggers; use run cancel to stop an existing execution.',
   ],
   validate(command, options, fail) {
@@ -123,6 +128,11 @@ export const SCHEDULE_COMMAND_FAMILY: CliCommandFamily = {
       case 'create': return context.request('POST', '/schedules', await buildScheduleInput(command, options, context));
       case 'update': return context.request('PATCH', resource, await buildScheduleInput(command, options, context));
       case 'preview': return context.request('POST', '/schedules/preview', await buildScheduleInput(command, options, context));
+      case 'rotate-session': return context.request('POST', resource + '/rotate-session', {
+        revision: context.numberOption(options, 'revision', 0),
+        archivePrevious: !options['no-archive-previous'],
+        clientToken: options['client-token'],
+      });
       case 'pause':
       case 'resume': return context.request('POST', resource + '/' + command, {});
       case 'delete': return context.request('DELETE', resource);

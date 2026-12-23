@@ -118,9 +118,7 @@ export function ScheduleForm({
   // Misfire policy stays controlled so toggling recurring/once never loses the user's pick.
   const [misfirePolicy, setMisfirePolicy] = useState<'skip' | 'latest'>(task?.misfirePolicy ?? 'skip');
   // Model and permission overrides stay controlled across async catalog loads and provider changes.
-  const [model, setModel] = useState(() => (
-    task?.model && !isCliDefaultSentinel(task.model) ? task.model : ''
-  ));
+  const [model, setModel] = useState(task?.model ?? '');
   const [permissionMode, setPermissionMode] = useState(task?.permissionMode ?? '');
   // The target session, so the model and permission pickers can follow its provider.
   const [session, setSession] = useState<ScheduleTargetSession | null>(null);
@@ -133,7 +131,8 @@ export function ScheduleForm({
   const handleSessionChange = useCallback((nextSession: ScheduleTargetSession | null) => {
     const nextProvider = nextSession?.provider as LLMProvider | undefined;
     const previousProvider = previousProviderRef.current;
-    if (previousProvider && nextProvider && nextProvider !== previousProvider) {
+    // Only reset an unsaved creation draft. Rebinding must validate the saved overrides as-is.
+    if (!task && previousProvider && nextProvider && nextProvider !== previousProvider) {
       setModel('');
       providerToValidateRef.current = nextProvider;
     }
@@ -141,7 +140,7 @@ export function ScheduleForm({
       previousProviderRef.current = nextProvider;
     }
     setSession(nextSession);
-  }, []);
+  }, [task]);
 
   const timeZones = useMemo(() => listTimeZones(timezone, task?.timezone ?? ''), [task?.timezone, timezone]);
   const runAtIso = mode === 'once' ? zonedInputValueToIso(runAtLocal, timezone) : null;
@@ -162,7 +161,7 @@ export function ScheduleForm({
     const message = fields.namedItem('message') as HTMLTextAreaElement;
     const start = initial.current;
     const dirty = name.value !== name.defaultValue || message.value !== message.defaultValue
-      || (!task && session && session.sessionId !== initialSessionId)
+      || (session && session.sessionId !== (task?.sessionId ?? initialSessionId))
       || mode !== start.mode || timezone !== start.timezone
       || (mode === 'cron' ? cron !== start.cron || misfirePolicy !== start.misfirePolicy : runAtLocal !== start.runAtLocal)
       || model !== start.model || permissionMode !== start.permissionMode;
@@ -191,7 +190,10 @@ export function ScheduleForm({
     (value) => !providerAllowedModes || providerAllowedModes.has(value) || value === task?.permissionMode || value === permissionMode,
   );
   const rawModelOptions = modelCatalog?.OPTIONS ?? null;
-  const isModelCliDefault = (value: string) => (
+  // A legacy default sentinel belongs to the old provider. When rebinding, show it
+  // explicitly and let the server validate it unless the user chooses to inherit.
+  const rebinding = task && session && task.sessionId !== session.sessionId;
+  const isModelCliDefault = (value: string) => !(rebinding && value === task.model) && (
     isCliDefaultOption(rawModelOptions?.find((option) => option.value === value))
     || isCliDefaultSentinel(value)
   );
@@ -213,7 +215,8 @@ export function ScheduleForm({
     setError('');
     try {
       const data = new FormData(form.current!);
-      if (!task && !String(data.get('sessionId') ?? '').trim()) {
+      const sessionId = String(data.get('sessionId') ?? '').trim();
+      if (!sessionId) {
         throw new Error(t('chooseSession'));
       }
       if (mode === 'once' && !runAtIso) {
@@ -221,12 +224,15 @@ export function ScheduleForm({
       }
       const trimmedModel = model.trim();
       const body = {
+        sessionId,
         name: String(data.get('name')),
         message: String(data.get('message')),
         cron: mode === 'cron' ? cron : null,
-        runAt: mode === 'once' ? runAtIso : null,
+        // The minute-precision picker must not round an untouched API timestamp on rebind.
+        runAt: mode === 'once' && task?.runAt && runAtLocal === initial.current.runAtLocal && timezone === task.timezone
+          ? task.runAt : runAtIso,
         timezone,
-        misfirePolicy: mode === 'cron' ? misfirePolicy : 'skip',
+        misfirePolicy: mode === 'cron' || task?.runAt ? misfirePolicy : 'skip',
         model: trimmedModel && !isModelCliDefault(trimmedModel) ? trimmedModel : null,
         permissionMode: permissionMode || null,
       };
@@ -235,17 +241,13 @@ export function ScheduleForm({
           await api.schedules.update(task.scheduleId, { ...body, revision: task.revision }),
         );
       } else {
-        const createPayload = {
-          ...body,
-          sessionId: String(data.get('sessionId')),
-        };
-        const payloadKey = JSON.stringify(createPayload);
+        const payloadKey = JSON.stringify(body);
         if (createToken.current?.key !== payloadKey) {
           createToken.current = { key: payloadKey, token: createClientToken() };
         }
         await readApiJson(
           await api.schedules.create({
-            ...createPayload,
+            ...body,
             clientToken: createToken.current.token,
           }),
         );
@@ -279,7 +281,7 @@ export function ScheduleForm({
           <Field label={t('session')}>
             <ScheduleSessionPicker
               initialId={task?.sessionId ?? initialSessionId}
-              disabled={Boolean(task)}
+              disabled={busy}
               onChange={handleSessionChange}
             />
           </Field>
@@ -439,7 +441,7 @@ export function ScheduleForm({
                   <Input
                     id="schedule-model"
                     name="model"
-                    value={model}
+                    value={selectedModelValue}
                     onChange={(event) => setModel(event.target.value)}
                     placeholder={t('inherit')}
                     className="bg-background"

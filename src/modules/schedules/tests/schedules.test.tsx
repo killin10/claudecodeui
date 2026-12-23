@@ -165,7 +165,7 @@ test('history shows each run\'s state and failure reason, offers cancellation, a
   const run: ScheduleRun = {
     runId: 'r',
     scheduleId: 'task',
-    sessionId: 'session',
+    sessionId: 'prior/session',
     scheduledFor: '2030-01-01T00:00:00Z',
     source: 'scheduled',
     state: 'waiting-for-input',
@@ -188,7 +188,7 @@ test('history shows each run\'s state and failure reason, offers cancellation, a
   await screen.findByText('states.waiting-for-input');
   expect(screen.getByText('Provider stopped')).toBeTruthy();
   // The reply is read in the session, linked from the row; there is no separate result view.
-  expect(screen.getByText('openSession')).toBeTruthy();
+  expect(screen.getByText('openSession').getAttribute('href')).toBe('/session/prior%2Fsession');
   expect(screen.queryByRole('button', { name: 'result' })).toBeNull();
   fireEvent.click(screen.getByText('cancelRun'));
   await waitFor(() => expect(cancel).toHaveBeenCalledWith('task', 'r'));
@@ -352,6 +352,63 @@ test('session dropdown selects with the keyboard, closes on Escape, and retains 
   fireEvent.keyDown(screen.getByLabelText('searchSessions'), { key: 'Escape' });
   expect(trigger.getAttribute('aria-expanded')).toBe('false');
   expect(document.activeElement).toBe(trigger);
+});
+
+test('editing rebinds without clearing overrides or changing a precise one-time instant', async () => {
+  const update = vi.spyOn(api.schedules, 'update').mockResolvedValue(json(task));
+  vi.mocked(api.schedules.sessions).mockResolvedValue(json({
+    items: [{ sessionId: 'other', title: 'Other', provider: 'claude', projectPath: '/other' }],
+    nextToken: null,
+  }));
+  const once = { ...task, cron: null, runAt: '2030-01-01T01:00:19.300Z', model: 'saved', permissionMode: 'plan' as const };
+  render(<ScheduleForm task={once} initialSessionId="" onSaved={() => {}} onClose={() => {}} />);
+  await screen.findByText('Target');
+  fireEvent.click(screen.getByRole('combobox', { name: 'session' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Other/ }));
+  fireEvent.submit(screen.getByRole('form'));
+  await waitFor(() => expect(update).toHaveBeenCalledWith('task', expect.objectContaining({
+    revision: 2, sessionId: 'other', model: 'saved', permissionMode: 'plan', runAt: once.runAt,
+  })));
+});
+
+test('a legacy explicit model is not silently erased when changing the session', async () => {
+  const update = vi.spyOn(api.schedules, 'update').mockResolvedValue(json(task));
+  vi.mocked(api.schedules.sessions).mockResolvedValue(json({
+    items: [{ sessionId: 'other', title: 'Other', provider: 'claude', projectPath: '/other' }],
+    nextToken: null,
+  }));
+  render(<ScheduleForm task={{ ...task, model: 'pi-default' }} initialSessionId="" onSaved={() => {}} onClose={() => {}} />);
+  await screen.findByText('Target');
+  fireEvent.click(screen.getByRole('combobox', { name: 'session' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Other/ }));
+  fireEvent.submit(screen.getByRole('form'));
+  await waitFor(() => expect(update).toHaveBeenCalledWith('task', expect.objectContaining({ model: 'pi-default' })));
+});
+
+test('rotation keeps the conflict dialog open and retries without archiving', async () => {
+  const action = vi.spyOn(api.schedules, 'action')
+    .mockResolvedValueOnce(json({ error: { code: 'SESSION_SHARED', message: 'shared' } }, 409))
+    .mockResolvedValueOnce(json({ previousSessionArchived: false }));
+  render(<MemoryRouter><SchedulesPage /></MemoryRouter>);
+  await screen.findByText('Daily review');
+  openMenuItem('rotate');
+  const dialog = screen.getByRole('dialog');
+  const checkbox = within(dialog).getByRole('checkbox') as HTMLInputElement;
+  expect(checkbox.checked).toBe(true);
+  const confirm = within(dialog).getByRole('button', { name: 'rotate' });
+  fireEvent.click(confirm);
+  await within(dialog).findByText('rotateShared');
+  expect(action).toHaveBeenCalledWith('task', 'rotate-session', {
+    revision: 2, archivePrevious: true, clientToken: expect.any(String),
+  });
+  fireEvent.click(checkbox);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(action.mock.calls[1][2]).toMatchObject({ revision: 2, archivePrevious: false });
+  expect(action.mock.calls[1][2]).not.toEqual(expect.objectContaining({
+    clientToken: (action.mock.calls[0][2] as { clientToken: string }).clientToken,
+  }));
+  expect(screen.getByText('feedback.rotated')).toBeTruthy();
 });
 
 test('deleting uses the themed confirmation dialog and preserves the task when cancelled', async () => {

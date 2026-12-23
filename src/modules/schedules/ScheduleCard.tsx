@@ -1,4 +1,4 @@
-import { ArrowUpRight, CalendarClock, ChevronDown, Loader2, MoreHorizontal, Pencil, Play, Repeat, Trash2 } from 'lucide-react';
+import { ArrowUpRight, CalendarClock, ChevronDown, Loader2, MoreHorizontal, Pencil, Play, Repeat, RotateCw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -27,13 +27,14 @@ const OVERRIDE_STYLE = 'max-w-full truncate rounded-md border bg-muted/30 px-1.5
 
 /** SchedulesPage shows task controls and current configuration above the latest execution and its inline history. */
 export function ScheduleCard({
-  task, busy, expanded, historyKey, onEdit, onDelete, onAction, onHistory,
+  task, busy, expanded, historyKey, onEdit, onRotate, onDelete, onAction, onHistory,
 }: {
   task: Schedule;
   busy: boolean;
   expanded: boolean;
   historyKey?: string;
   onEdit: () => void;
+  onRotate: () => void;
   onDelete: () => void;
   onAction: (action: 'pause' | 'resume' | 'run') => void;
   onHistory: () => void;
@@ -115,6 +116,7 @@ export function ScheduleCard({
                 triggerClassName="h-8 w-8 px-0 text-muted-foreground sm:h-7 sm:w-7"
                 items={[
                   { key: 'session', label: t('openSession'), icon: ArrowUpRight, onSelect: () => navigate(sessionPath) },
+                  { key: 'rotate', label: t('rotate'), icon: RotateCw, onSelect: onRotate },
                   { key: 'delete', label: t('delete'), icon: Trash2, isDanger: true, showDividerBefore: true, onSelect: onDelete },
                 ]}
               />

@@ -328,7 +328,7 @@ export const api = {
     list: (startingToken?: string) => get(`/api/schedules${query({ startingToken, maxItems: 100 })}`),
     create: (body: unknown) => post('/api/schedules', body),
     update: (id: string, body: unknown) => patch(`/api/schedules/${encodeURIComponent(id)}`, body),
-    action: (id: string, action: 'pause' | 'resume' | 'run', body: unknown = {}) => post(`/api/schedules/${encodeURIComponent(id)}/${action}`, body),
+    action: (id: string, action: 'pause' | 'resume' | 'run' | 'rotate-session', body: unknown = {}) => post(`/api/schedules/${encodeURIComponent(id)}/${action}`, body),
     remove: (id: string) => del(`/api/schedules/${encodeURIComponent(id)}`),
     preview: (body: unknown) => post('/api/schedules/preview', body),
     sessions: (search: string, startingToken?: string) => get(`/api/schedules/sessions${query({ search, startingToken, maxItems: 100 })}`),

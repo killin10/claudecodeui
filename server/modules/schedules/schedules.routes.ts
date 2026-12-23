@@ -81,6 +81,12 @@ export function createSchedulesRouter(browser = false) {
     );
   }
   router.post(
+    '/:id/rotate-session',
+    asyncHandler(async (req, res) =>
+      res.json(await schedulesService.rotateSession(user(res), id(req), req.body ?? {})),
+    ),
+  );
+  router.post(
     '/:id/run',
     asyncHandler(async (req, res) =>
       res.status(202).json(schedulesService.run(user(res), id(req), req.body ?? {})),

@@ -328,13 +328,38 @@ export const sessionControlService = {
       await validatedModel(provider, row.project_path ?? undefined, model);
     }
   },
-  async change(userId: number, id: string, action: 'archive' | 'restore' | 'delete') {
-    visibleSession(id, userId);
-    if (action === 'restore') {
-      const restored = sessionsService.restoreSessionById(id);
-      await broadcastSessionUpserted(id);
-      return restored;
-    }
+  /** Schedules resolves native selections before its transaction; the returned writer never broadcasts. */
+  async prepareEmptySessionCopy(userId: number, id: string) {
+    const source = visibleSession(id, userId);
+    const provider = source.provider as LLMProvider;
+    const projectPath = source.project_path;
+    if (!projectPath || !(await fs.stat(projectPath).catch(() => null))?.isDirectory())
+      invalid('The previous session project is unavailable.', 'PROJECT_UNAVAILABLE', 409);
+    // A native session (notably OpenCode) may have recorded its variant only in provider storage.
+    const selection = source.provider_session_id && (!source.model || !source.effort)
+      ? await providerModelsService.resolveSessionModel(provider, { sessionId: id })
+      : null;
+    return () => {
+      const current = visibleSession(id, userId);
+      if (current.isArchived || current.provider !== provider || current.project_path !== projectPath ||
+          current.provider_session_id !== source.provider_session_id || current.model !== source.model ||
+          current.effort !== source.effort)
+        invalid('Session changed during rotation. Retry.', 'SESSION_CHANGED', 409);
+
+      // Use the app-session insert, not a fork or the announcing create/rename path.
+      const sessionId = randomUUID();
+      sessionsDb.createAppSession(sessionId, provider, projectPath, current.custom_name ?? undefined);
+      if (isOwnerScopedProvider(provider)) sessionsDb.assignOwner(sessionId, userId);
+      const model = current.model ?? selection?.model;
+      const effort = current.effort ?? selection?.effort;
+      if (model) sessionsDb.setSessionModel(sessionId, model);
+      if (effort) sessionsDb.setSessionEffort(sessionId, effort);
+      sessionsDb.setSessionPermissionMode(sessionId, permission(userId, provider, id));
+      return sessionId;
+    };
+  },
+  /** Session changes and schedule rotation hold the same run reservation through the archive write. */
+  async withIdleSession<T>(id: string, perform: () => T | Promise<T>): Promise<T> {
     if (!chatRunRegistry.reserveMutation(id)) {
       invalid('Session is being modified.', 'SESSION_BUSY', 409);
     }
@@ -343,10 +368,21 @@ export const sessionControlService = {
       if (running.has(id) || chatRunRegistry.isProcessing(id) || sessionControlDb.pending(id) || sessionControlDb.hasOtherPending(id)) {
         invalid('Session has active work or pending messages. Stop or cancel them first.', 'SESSION_BUSY', 409);
       }
-      return await sessionsService.deleteOrArchiveSessionById(id, { force: action === 'delete', deletedFromDisk: action === 'delete' });
+      return await perform();
     } finally {
       chatRunRegistry.releaseMutation(id);
     }
+  },
+  async change(userId: number, id: string, action: 'archive' | 'restore' | 'delete') {
+    visibleSession(id, userId);
+    if (action === 'restore') {
+      const restored = sessionsService.restoreSessionById(id);
+      await broadcastSessionUpserted(id);
+      return restored;
+    }
+    return this.withIdleSession(id, () =>
+      sessionsService.deleteOrArchiveSessionById(id, { force: action === 'delete', deletedFromDisk: action === 'delete' }),
+    );
   },
   async messages(userId: number, id: string, input: Record<string, unknown>) {
     visibleSession(id, userId);
