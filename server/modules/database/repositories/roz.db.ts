@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS roz_followups (
   anchor_ref TEXT NOT NULL CHECK (length(anchor_ref) BETWEEN 1 AND 128),
   title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 48),
   point TEXT NOT NULL CHECK (length(trim(point)) BETWEEN 1 AND 160),
+  source_excerpt TEXT,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until > 0),
   closed_at INTEGER CHECK (closed_at IS NULL OR closed_at > 0),
   updated_at INTEGER NOT NULL CHECK (updated_at > 0),
@@ -790,7 +791,12 @@ export function initializeRoz(db: Database) {
         rozRunsDb.markLegacyMainTools(null, db);
       }
 
-      if (db.prepare("INSERT OR IGNORE INTO app_config(key,value) VALUES ('roz.followups-tools','1')").run().changes) {
+      // Anchor kinds are length-bounded, not enumerated. Preserve rows, undo tombstones and indexes in place.
+      if (!getColumnNames(db, 'roz_followups').includes('source_excerpt')) {
+        db.exec('ALTER TABLE roz_followups ADD COLUMN source_excerpt TEXT');
+      }
+      if (db.prepare(`INSERT INTO app_config(key,value) VALUES ('roz.followups-tools','2')
+        ON CONFLICT(key) DO UPDATE SET value='2' WHERE value='1'`).run().changes) {
         rozRunsDb.markLegacyMainTools(null, db);
       }
 

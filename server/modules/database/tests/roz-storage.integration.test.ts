@@ -20,6 +20,8 @@ async function withLegacyStore(run: (root: string) => Promise<void>) {
   closeConnection();
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
   try {
+    // Keep the fixture isolated even when the checkout has a legacy database.
+    await writeFile(process.env.DATABASE_PATH, '');
     const db = getConnection();
     db.exec(INIT_SCHEMA_SQL);
     db.exec(await readFile(fixture, 'utf8'));
@@ -116,6 +118,52 @@ test('upgrades the eed4f0ac store without breaking references, search or command
       assert.equal(db.prepare("SELECT count(*) FROM idempotency_receipts WHERE scope='agent.command' OR token='assistant.main'").pluck().get(), 0);
       assert.ok(sessionDigestsDb.search(1, { query: 'Historical task' }).some(row => row.ref_id === 'task'));
     }
+  });
+});
+
+test('v1 Follow-ups upgrade preserves rows and indexes, admits new anchors and refreshes frozen tools once', async () => {
+  await withLegacyStore(async () => {
+    const db = getConnection();
+    await initializeDatabase();
+    db.exec(`
+      DROP TABLE roz_followups;
+      CREATE TABLE IF NOT EXISTS roz_followups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        anchor_kind TEXT NOT NULL CHECK (length(anchor_kind) BETWEEN 1 AND 32),
+        anchor_ref TEXT NOT NULL CHECK (length(anchor_ref) BETWEEN 1 AND 128),
+        title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 48),
+        point TEXT NOT NULL CHECK (length(trim(point)) BETWEEN 1 AND 160),
+        snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until > 0),
+        closed_at INTEGER CHECK (closed_at IS NULL OR closed_at > 0),
+        updated_at INTEGER NOT NULL CHECK (updated_at > 0),
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+        CHECK (closed_at IS NULL OR snoozed_until IS NULL),
+        UNIQUE(owner,anchor_kind,anchor_ref)
+      );
+      CREATE INDEX IF NOT EXISTS idx_roz_followups_live
+        ON roz_followups(owner,updated_at DESC,id DESC) WHERE closed_at IS NULL;
+      INSERT INTO roz_followups(owner,anchor_kind,anchor_ref,title,point,updated_at,version,snoozed_until)
+        VALUES (1,'main_message','11','Existing','Keep',101,4,222);
+      UPDATE roz_sessions SET provider='codex',legacy_tools=0 WHERE id='main';
+      UPDATE sessions SET provider_session_id='thread' WHERE session_id='runtime';
+      UPDATE app_config SET value='1' WHERE key='roz.followups-tools';
+    `);
+    const indexes = () => db.prepare("SELECT name,sql FROM sqlite_master WHERE type='index' AND tbl_name='roz_followups' ORDER BY name").all();
+    const original = indexes();
+    const old = db.prepare('SELECT * FROM roz_followups').get();
+    await initializeDatabase();
+    assert.equal(rozDb.findLatestRozSession(1, '')?.legacyTools, 1);
+    db.exec("UPDATE roz_sessions SET legacy_tools=0 WHERE id='main'");
+    for (const kind of ['manual', 'task', 'session'] as const)
+      rozDb.insertFollowup(1, { kind, ref: '11' }, kind, 'Point', 200);
+    await initializeDatabase();
+    assert.equal(rozDb.findLatestRozSession(1, '')?.legacyTools, 0);
+    assert.deepEqual(indexes(), original);
+    assert.deepEqual(db.prepare('SELECT * FROM roz_followups WHERE id=1').get(), { ...old as object, source_excerpt: null });
+    assert.equal(rozDb.followupRows(1).length, 4);
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
+    assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='roz_followups'").all(), []);
   });
 });
 

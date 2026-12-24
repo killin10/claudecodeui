@@ -58,7 +58,8 @@ const plain = (s: string) =>
 export function followupText(item: Followup, body: string) {
   const label = plain(item.title) || 'Follow-ups';
   const title = item.source.available && item.source.href ? '[' + label + '](' + item.source.href + ')' : label;
-  return title + ' · ' + plain(item.point) + '\n' + body;
+  const point = plain(item.point);
+  return title + (point ? ' · ' + point : '') + '\n' + body;
 }
 
 function optimistic(items: Followup[], pending: Pending[], now: number) {

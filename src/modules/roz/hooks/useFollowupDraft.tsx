@@ -9,6 +9,10 @@ import type { ChatHostExtension } from '@/shared/types';
 export function useFollowupDraft(): ChatHostExtension['draftReference'] {
   const { t } = useTranslation('roz');
   const { session, draft, accepted, compose, dispatch, active } = useContext(FollowupsContext)!;
+  const kind = draft?.anchor.kind;
+  const sourceLabel = kind === 'task' || kind === 'task_delivery'
+    ? draft?.source.available ? (kind === 'task' ? 'taskDetails' : 'eventDelivery') : 'deletedTask'
+    : kind === 'session' || kind === 'main_message' ? 'conversation' : null;
   return useMemo(
     () =>
       draft && active
@@ -31,15 +35,9 @@ export function useFollowupDraft(): ChatHostExtension['draftReference'] {
                     {draft.point}
                   </p>
                 </div>
-                <span className="max-w-[25%] truncate text-muted-foreground">
-                  {t(
-                    !draft.source.available
-                      ? 'deletedTask'
-                      : draft.anchor.kind === 'task_delivery'
-                        ? 'eventDelivery'
-                        : 'conversation',
-                  )}
-                </span>
+                {sourceLabel && (
+                  <span className="max-w-[25%] truncate text-muted-foreground">{t(sourceLabel)}</span>
+                )}
                 <button
                   className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg hover:bg-muted"
                   type="button"
@@ -52,6 +50,6 @@ export function useFollowupDraft(): ChatHostExtension['draftReference'] {
             ),
           }
         : undefined,
-    [draft, active, session, accepted, compose, dispatch, t],
+    [draft, active, session, accepted, compose, dispatch, sourceLabel, t],
   );
 }

@@ -80,6 +80,116 @@ function deliver(run = start(), candidate: unknown = decision) {
   );
 }
 
+test('manual input checks owner and canonical links before deduplication; deletion leaves only safe context', () => {
+  const { task } = start();
+  sessionsDb.createAppSession('chat-1', 'pi', root);
+  sessionsDb.assignOwner('chat-1', 1);
+  sessionsDb.createAppSession('unowned', 'pi', root);
+  const add = (title: string, sourceRef?: unknown, owner = 1) =>
+    followups.createTool(owner, { title, sourceRef });
+  const pure = add('  Ｐlan    A ');
+  assert.equal(add('plan a').id, pure.id);
+  assert.equal(add('plan a', undefined, 2).status, 'created');
+  assert.equal(followups.list(1).items[0].anchor.kind, 'manual');
+  assert.equal(followups.list(1).items[0].source.href, null);
+  assert.equal(mainTaskContext(1, '').workingMemory?.[0].id, pure.id);
+  for (const bad of ['https://evil/session/chat-1', '//evil', 'javascript:alert(1)', '/session/../chat-1',
+    '/session/chat-1?x', '/session/%2fchat-1', '/roz/tasks/chat-1', 'missing', 'unowned', null, {}]) {
+    assert.throws(() => add('plan a', bad), { code: 'invalid_source' });
+  }
+  for (const ref of [task, '/session/chat-1']) {
+    assert.throws(() => add('foreign', ref, 2), { code: 'invalid_source' });
+  }
+  const linked = add('Review', '/roz/tasks/' + task);
+  assert.equal(add('Other', task).id, linked.id);
+  const chat = add('Check', 'chat-1');
+  assert.equal(add('Again', '/session/chat-1').id, chat.id);
+  assert.equal(followups.list(1).items.find(i => i.id === chat.id)?.source.href, '/session/chat-1');
+  assert.equal(followups.source(1, linked.id).href, '/roz/tasks/' + task);
+  assert.deepEqual(followups.readTool(1, 'list_followups', {}), followups.list(1).items);
+  for (const { id } of [pure, linked, chat]) {
+    const read = followups.readTool(1, 'read_followup', { id });
+    assert.equal('excerpt' in read, id !== pure.id);
+    assert.throws(() => followups.readTool(2, 'read_followup', { id }), { statusCode: 404 });
+  }
+  for (const { id } of [pure, linked, chat]) {
+    change(id, 1, 'snooze');
+    change(id, 2, 'resume');
+    change(id, 3, 'close');
+    change(id, 4, 'reopen');
+  }
+  rozDb.markTaskDeleting(task, Date.now());
+  const deleted = followups.list(1).items.find(i => i.id === linked.id)!;
+  assert.equal(deleted.source.href, null);
+  assert.equal(deleted.source.excerpt, 'Design');
+  assert.deepEqual(followups.readTool(1, 'read_followup', { id: linked.id }), deleted);
+  assert.throws(() => add('Again', task), { code: 'invalid_source' });
+  assert.throws(() => followups.source(1, linked.id), { statusCode: 404 });
+});
+
+test('MCP can replace closed task and session anchors without reviving old content or consuming unrelated undo', () => {
+  const { task } = start();
+  sessionsDb.createAppSession('chat-2', 'pi', root);
+  sessionsDb.assignOwner('chat-2', 1);
+  const live = followups.createTool(1, { title: 'Other' });
+  for (const sourceRef of ['/roz/tasks/' + task, '/session/chat-2']) {
+    const old = followups.createTool(1, { sourceRef, title: 'Old', question: 'Before?' });
+    change(old.id, 1, 'close');
+    const closed = rozDb.followupState(1, old.id);
+    assert.ok(closed?.closed_at);
+    assert.equal(followups.createTool(1, { sourceRef, title: 'OTHER' }).id, live.id);
+    assert.deepEqual(rozDb.followupState(1, old.id), closed);
+    const input = { sourceRef, title: 'New ' + old.source.kind, question: 'After?' };
+    assert.throws(() => runCommittedTransaction(() => {
+      followups.createTool(1, input);
+      throw Error('rollback');
+    }), /rollback/);
+    assert.deepEqual(rozDb.followupState(1, old.id), closed);
+    const next = followups.createTool(1, input);
+    assert.equal(next.status, 'created');
+    assert.notEqual(next.id, old.id);
+    assert.equal(next.source.href, sourceRef);
+    assert.equal(next.title, input.title);
+    assert.equal(followups.list(1).items.find(i => i.id === next.id)?.point, input.question);
+    assert.equal(rozDb.followupState(1, old.id), undefined);
+    assert.throws(() => change(old.id, 2, 'reopen'), { statusCode: 404 });
+    assert.equal(followups.createTool(1, input).id, next.id);
+  }
+});
+
+test('a full list rejects source recreation without invalidating the previous close receipt', () => {
+  const sourceRef = '/roz/tasks/' + start().task;
+  const old = followups.createTool(1, { sourceRef, title: 'Old' });
+  change(old.id, 1, 'close');
+  const closed = rozDb.followupState(1, old.id);
+  const live = Array.from({ length: 20 }, (_, n) => followups.createTool(1, { title: String(n) }));
+  assert.throws(() => followups.createTool(1, { sourceRef, title: 'New' }), { code: 'capacity' });
+  assert.deepEqual(rozDb.followupState(1, old.id), closed);
+  change(live[0].id, 1, 'close');
+  change(old.id, 2, 'reopen');
+  assert.equal(followups.list(1).items.find(i => i.id === old.id)?.title, 'Old');
+});
+
+test('MCP retries, normalized titles and limits include snoozed items; only new items broadcast', (t) => {
+  const frames: string[] = [];
+  const client = { userId: 1, readyState: 1, send: (frame: string) => frames.push(frame) };
+  connectedClients.add(client);
+  t.after(() => connectedClients.delete(client));
+  const input = { title: '  One  ', question: ' Why? ' };
+  const ack = followups.createTool(1, input);
+  assert.deepEqual(followups.createTool(1, input), { ...ack, status: 'existing' });
+  assert.equal(frames.length, 1);
+  assert.equal(JSON.parse(frames[0]).kind, 'roz_followups_changed');
+  assert.equal(followups.list(1).items[0].point, 'Why?');
+  assert.equal(ack.title, 'One');
+  change(ack.id, 1, 'snooze');
+  for (const bad of [{ title: ' ' }, { title: '📕'.repeat(49) }, { question: '中'.repeat(161) }, { question: 'token=abc' }])
+    assert.throws(() => followups.createTool(1, { ...input, ...bad }), { code: 'invalid_followup' });
+  for (let n = 1; n < 20; n++) followups.createTool(1, { title: String(n) });
+  assert.equal(followups.createTool(1, { title: 'ONE' }).status, 'existing');
+  assert.throws(() => followups.createTool(1, { title: 'Extra' }), { code: 'capacity' });
+});
+
 test('receipts, owner isolation, same anchor, CAS, expiry and rollback notifications', (t) => {
   const frames: string[] = [];
   const client = { userId: 1, readyState: 1, send: (frame: string) => frames.push(frame) };
@@ -264,6 +374,39 @@ test('duplicate and absent native text require selection; live main tools read o
   assert.equal((await call('read_followup', { id, owner: 2 }))?.isError, true);
   assert.equal((await call('close_followup', { id }))?.isError, true);
   assert.equal(mainTaskContext(1, '[Test](/roz?followupSource=' + id + ')').workingMemory, undefined);
+  const tools = (await rpc(first.capability, { id: 1, method: 'tools/list' })).payload?.result?.tools as {name:string}[];
+  assert.deepEqual(tools.filter(t => t.name.includes('followup')).map(t => t.name).sort(),
+    ['create_followup', 'list_followups', 'read_followup']);
+  const add = (args: object) => call('create_followup', args);
+  const { task } = start();
+  const sourceRef = '/roz/tasks/' + task;
+  const result = async (args: object) => {
+    const reply = await add(args);
+    assert.ok(reply && !reply.isError);
+    return JSON.parse((reply.content as { text: string }[])[0].text);
+  };
+  const linked = await result({ title: 'Check', question: 'Ship?', sourceRef });
+  assert.equal(linked.status, 'created');
+  assert.equal(linked.source.href, sourceRef);
+  assert.equal(linked.title, 'Check');
+  const same = await result({ title: 'Other', sourceRef: task });
+  assert.equal(same.status, 'existing');
+  assert.equal(same.id, linked.id);
+  assert.equal((await result({ title: 'CHECK' })).id, linked.id);
+  assert.equal((await result({ title: 'No link' })).source.href, null);
+  for (const extra of [{ owner: 2 }, { sourceRef: 'https://evil' }, { action: 'close' }, { title: '' }])
+    assert.equal((await add({ title: 'Skip', ...extra }))?.isError, true);
+  process.env.ROZ_FOLLOWUPS_MODE = 'off';
+  assert.match(JSON.stringify(await add({ title: 'Off' })), /disabled|off/i);
+  delete process.env.ROZ_FOLLOWUPS_MODE;
+  assert.equal(followups.list(1).items.length, 3);
+  for (const patch of ["kind='heartbeat'", "scheduled_for='2026-12-23'"]) {
+    db.prepare('UPDATE roz_runs SET ' + patch + ' WHERE id=?').run(first.id);
+    assert.equal((await rpc(first.capability, { id: 1, method: 'tools/list' })).status, 401);
+    assert.equal(await add({ title: 'Denied' }), undefined);
+    assert.equal(followups.list(1).items.length, 3);
+    db.prepare("UPDATE roz_runs SET kind='main', scheduled_for=NULL WHERE id=?").run(first.id);
+  }
   rozDb.settleActiveRun(first.id, 'succeeded', '');
   sessionControlDb.transition(first.submissionId, ['running'], 'succeeded');
   native('Repeated');
@@ -351,6 +494,9 @@ test('REST rejects invalid owners, unsupported anchors and concurrent stale edit
       body: JSON.stringify(body),
     });
   assert.equal((await call('', 'GET', undefined, '')).status, 401);
+  const manual = { requestId: randomUUID(), title: 'Via REST' };
+  assert.equal((await call('', 'POST', manual)).status, 400);
+  assert.equal((await call('', 'POST', { ...manual, sourceRef: '/session/chat-1' })).status, 400);
   const input = message();
   assert.equal((await call('', 'POST', { ...input, anchor: { kind: 'main_message', ref: '01' } })).status, 400);
   assert.equal((await call('', 'POST', { ...input, owner: 2 })).status, 400);
@@ -374,13 +520,21 @@ test('executor cannot enumerate or read arbitrary Follow-ups, including by guess
   sessionControlDb.transition(submissionId, ['queued'], 'running');
   rozDb.setRunSession(run.id, session);
   rozDb.setRunSubmission(run.id, submissionId);
+  const { rozInstructions } = await import('../roz-report.js');
+  assert.match(rozInstructions(''), /create_followup.*this turn/);
+  assert.doesNotMatch(rozInstructions(run.task), /create_followup/);
   assert.ok(requiredRozTools('').includes('list_followups'));
+  assert.ok(requiredRozTools('').includes('create_followup'));
+  assert.ok(!requiredRozTools(run.task).includes('create_followup'));
+  assert.ok(!requiredRozTools(run.task, true).includes('create_followup'));
+  const listed = await rpc(run.token, { id: 1, method: 'tools/list' });
+  assert.doesNotMatch(JSON.stringify(listed.payload?.result), /followup/);
   assert.ok(!requiredRozTools(run.task, true).includes('read_followup'));
-  for (const name of ['read_followup', 'list_followups']) {
+  for (const name of ['read_followup', 'list_followups', 'create_followup']) {
     const result = await rpc(run.token, {
       id: 1,
       method: 'tools/call',
-      params: { name, arguments: name === 'read_followup' ? { id } : {} },
+      params: { name, arguments: name === 'read_followup' ? { id } : name === 'create_followup' ? { title: 'Forbidden' } : {} },
     });
     assert.equal(result.payload?.result?.isError, true);
   }

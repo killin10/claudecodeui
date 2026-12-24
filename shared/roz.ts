@@ -11,13 +11,13 @@ export function unsafeFollowupText(value: string): boolean {
   return path.test(value) || sensitive.test(value);
 }
 
-/** A durable owner-scoped timeline entry, never a provider message id. */
-export type FollowupAnchor = { kind: 'main_message' | 'task_delivery'; ref: string };
+/** Owner-scoped timeline entry, task or app session. Manual refs are opaque server-generated IDs. */
+export type FollowupAnchor = { kind: 'main_message' | 'task_delivery' | 'manual' | 'task' | 'session'; ref: string };
 /** Live view; closed rows are retained briefly for undo, never returned by the list. */
 export type Followup = {
   id: number; version: number; anchor: FollowupAnchor; title: string; point: string;
   state: 'open' | 'snoozed'; updatedAt: number; snoozedUntil: number | null;
-  source: { available: boolean; href: string | null };
+  source: { available: boolean; href: string | null; excerpt?: string };
 };
 /** The complete bounded snapshot; use serverNow for time-based state changes. */
 export type FollowupSnapshot = { mode: 'off' | 'manual' | 'auto'; serverNow: number; items: Followup[] };

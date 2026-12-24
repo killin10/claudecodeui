@@ -7,6 +7,7 @@ type Row = {
   version: number;
   title: string;
   point: string;
+  source_excerpt: string | null;
   anchor_kind: FollowupAnchor['kind'];
   anchor_ref: string;
   updated_at: number;
@@ -15,6 +16,13 @@ type Row = {
   available: number;
   taskId: string | null;
 };
+
+// Shared workspace visibility is insufficient: require the exact app ID and an explicit owner.
+// A Roz binding must also belong to that owner and must not reference a removed task.
+const validSession = `NOT EXISTS (
+  SELECT 1 FROM roz_sessions b LEFT JOIN roz_tasks t ON t.id=b.task_id AND t.owner=b.owner AND t.deletion=0
+  WHERE b.session_id=s.session_id AND (b.owner<>s.user_id OR (b.task_id IS NOT NULL AND t.id IS NULL))
+)`;
 
 // Historical task events survive deletion. A surviving id alone is not evidence of access.
 const sources = `FROM roz_timeline_entries e
@@ -29,18 +37,28 @@ export const rozFollowupsDb = {
     // Filter the bounded live set before joining; an anchor lookup also sees its undo tombstone.
     return getConnection()
       .prepare(
-        `SELECT f.*, e.subject_task_id AS taskId, e.id IS NOT NULL AS available
+        `SELECT f.*, COALESCE(e.subject_task_id,t.id) AS taskId,
+        (e.id IS NOT NULL OR t.id IS NOT NULL OR s.session_id IS NOT NULL) AS available
       FROM roz_followups f LEFT JOIN roz_timeline_entries e ON e.owner=f.owner
       AND e.id=CAST(f.anchor_ref AS INTEGER) AND e.stream_task_id IS NULL AND e.body<>''
       AND ((f.anchor_kind='main_message' AND e.entry_kind='message' AND e.role IN ('user','assistant') AND e.subject_task_id IS NULL)
         OR (f.anchor_kind='task_delivery' AND e.entry_kind='task_event' AND e.role='delivery' AND EXISTS (
           SELECT 1 FROM roz_tasks t WHERE t.owner=f.owner AND t.id=e.subject_task_id AND t.deletion=0)))
+      LEFT JOIN roz_tasks t ON f.anchor_kind='task' AND t.id=f.anchor_ref AND t.owner=f.owner AND t.deletion=0
+      LEFT JOIN sessions s ON f.anchor_kind='session' AND s.session_id=f.anchor_ref AND s.user_id=f.owner AND ${validSession}
       WHERE f.owner=? AND ${anchor ? 'f.anchor_kind=? AND f.anchor_ref=?' : 'f.closed_at IS NULL'}`,
       )
       .all(owner, ...(anchor ? [anchor.kind, anchor.ref] : [])) as Row[];
   },
 
   followupSource(owner: number, anchor: FollowupAnchor) {
+    if (anchor.kind === 'task' || anchor.kind === 'session') {
+      const query = anchor.kind === 'task'
+        ? 'SELECT title AS body, id AS taskId FROM roz_tasks WHERE owner=? AND id=? AND deletion=0'
+        : `SELECT COALESCE(s.custom_name,'') AS body, NULL AS taskId FROM sessions s
+           WHERE s.user_id=? AND s.session_id=? AND ${validSession}`;
+      return getConnection().prepare(query).get(owner, anchor.ref) as { body: string; taskId: string | null } | undefined;
+    }
     return getConnection()
       .prepare(`SELECT e.body, e.subject_task_id AS taskId ${sources} AND e.id=@ref`)
       .get({ owner, ...anchor }) as { body: string; taskId: string | null } | undefined;
@@ -52,14 +70,14 @@ export const rozFollowupsDb = {
       .get(owner, id) as Pick<Row, 'version' | 'closed_at' | 'snoozed_until'> | undefined;
   },
 
-  insertFollowup(owner: number, anchor: FollowupAnchor, title: string, point: string, now: number) {
+  insertFollowup(owner: number, anchor: FollowupAnchor, title: string, point: string, now: number, excerpt: string | null = null) {
     return Number(
       getConnection()
         .prepare(
           `INSERT INTO roz_followups
-      (owner,anchor_kind,anchor_ref,title,point,updated_at) VALUES (?,?,?,?,?,?)`,
+      (owner,anchor_kind,anchor_ref,title,point,updated_at,source_excerpt) VALUES (?,?,?,?,?,?,?)`,
         )
-        .run(owner, anchor.kind, anchor.ref, title, point, now).lastInsertRowid,
+        .run(owner, anchor.kind, anchor.ref, title, point, now, excerpt).lastInsertRowid,
     );
   },
 
@@ -70,6 +88,10 @@ export const rozFollowupsDb = {
       WHERE owner=? AND id=? AND version=?`,
       )
       .run(now, until, closed ? now : null, owner, id, version).changes;
+  },
+
+  deleteClosedFollowup(owner: number, id: number) {
+    getConnection().prepare('DELETE FROM roz_followups WHERE owner=? AND id=? AND closed_at IS NOT NULL').run(owner, id);
   },
 
   pruneFollowups(owner: number, cutoff: number) {

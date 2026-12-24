@@ -169,7 +169,7 @@ test('two rounds serialize by task, reuse separate sessions and unlock dependenc
   assert.equal(rozService.taskSession(1, reviewer.session).otherSessionId, first.session);
   const tools = (await rpc(reviewer.token, {id: 2, method:'tools/list'})).payload!.result!.tools as {name:string}[];
   assert.deepEqual(tools.map(t => t.name), ['approve_review','request_changes','escalate_to_user','read_memory']);
-  for (const name of ['ask_user','deliver_result','request_review','create_task','update_memory']) await call(reviewer, name, {}, true);
+  for (const name of ['ask_user','deliver_result','request_review','create_task','update_memory','create_followup']) await call(reviewer, name, {}, true);
   const comments = [{ path: 'file', line: 2, body: 'Fix race' }];
   const artifacts = [{ title: 'Findings', body: 'Evidence' }];
   const summary = 'Fix before release.\n\n- **Race**: Fix race (\x60file:2\x60)';

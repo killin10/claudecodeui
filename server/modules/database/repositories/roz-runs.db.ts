@@ -736,6 +736,7 @@ export const rozRunsDb = {
     getConnection().prepare('DELETE FROM roz_runs WHERE owner = ? AND task_id = ?').run(owner, taskId);
   },
 
+  // MCP selects main tools by the absence of a task. Only a current interactive binding may meet that test.
   findLiveRunByCapability(capability: string): (RozRun & { capability: string }) | undefined {
     const row = getConnection()
       .prepare(
@@ -743,7 +744,9 @@ export const rozRunsDb = {
          JOIN roz_sessions b ON b.id = r.roz_session_id AND b.owner = r.owner AND b.task_id IS r.task_id
          JOIN session_submissions s ON s.id = r.submission_id
          WHERE r.capability = ? AND s.user_id = r.owner AND s.session_id = r.session_id
-           AND r.state = 'active' AND s.state IN ('running', 'waiting-for-input')`,
+           AND r.state = 'active' AND s.state IN ('running', 'waiting-for-input')
+           AND (r.task_id IS NOT NULL OR (r.kind='main' AND r.scheduled_for IS NULL AND r.trigger_id IS NULL
+             AND b.role='executor' AND b.is_current=1 AND b.session_id=r.session_id))`,
       )
       .get(capability) as RozRunRow | undefined;
     return row ? { ...decodeRun(row), capability: row.capability ?? '' } : undefined;

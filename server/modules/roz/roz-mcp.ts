@@ -4,6 +4,8 @@ import { rozDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { rozProviders, type RozExecution, type RozRun } from '@/shared/index.js';
 
+import { FOLLOWUP_LIMITS } from '../../../shared/roz.js';
+
 import { followups } from './roz-followups.service.js';
 import { resolveTaskExecution } from './roz-actions.js';
 import { rozDigestService } from './roz-digest.service.js';
@@ -65,6 +67,11 @@ const tools = [
     { state: { type:'string',enum:['open','snoozed','all'] } }, []),
   tool('read_followup', 'Read one Follow-up with a short source preview if available.',
     { id:{type:'integer',minimum:1} }, ['id']),
+  tool('create_followup', 'Only on explicit user request or confirmation this turn. Add one Follow-up; never modify or close one.', {
+    title: { type: 'string', minLength: 1, maxLength: FOLLOWUP_LIMITS.title },
+    question: { type: 'string', maxLength: FOLLOWUP_LIMITS.point },
+    sourceRef: { type: 'string', description: 'Optional owner-local /roz/tasks/:id or /session/:id path, or unique app ID. Omit for manual.' },
+  }, ['title']),
   tool('update_profile', 'With explicit consent, replace with content or patch a unique oldText with newText.', editFields, ['mode', 'summary']),
   tool('update_memory', 'With explicit consent, replace with content, patch unique oldText with newText or delete a named topic. Omit topic for memory.md.',
     { ...editFields, topic, mode: { enum: ['replace', 'patch', 'delete'] } }, ['mode', 'summary']),
@@ -241,13 +248,11 @@ async function report(run: RozRun & { capability: string }, name: string, args: 
 
 async function invoke(run: RozRun & { capability: string }, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
-  if (name === 'read_followup' || name === 'list_followups') {
+  if (name === 'read_followup' || name === 'list_followups' || name === 'create_followup') {
     // Task requirements and replies can be supplied by a model, not a verified human.
-    // A report token, reviewer or executor therefore cannot authorize this read.
-    if (run.task || run.role === 'reviewer' || liveRun(run.capability)?.id !== run.id ||
-        rozDb.findLatestRozSession(owner,'')?.id !== run.rozSessionId ||
-        rozDb.getRozSessionRuntimeId(run.rozSessionId) !== run.session) throw new Error('Unavailable');
-    return followups.readTool(owner, name, args);
+    // A report token, reviewer or executor therefore cannot authorize access.
+    if (run.task || run.role === 'reviewer' || liveRun(run.capability)?.id !== run.id) throw new Error('Unavailable');
+    return name === 'create_followup' ? followups.createTool(owner, args) : followups.readTool(owner, name, args);
   }
   if (name === 'read_memory') {
     if (run.task) {
@@ -416,5 +421,5 @@ export function requiredRozTools(task: string, reviewer = false): readonly strin
   if (reviewer) return reviewerTools.map(tool => tool.name);
   return task
     ? taskTools.map(tool => tool.name)
-    : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task', 'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'update_profile', 'update_memory', 'read_memory', 'list_followups', 'read_followup'];
+    : ['create_task', 'list_tasks', 'get_task', 'read_artifact', 'reply_to_task', 'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'update_profile', 'update_memory', 'read_memory', 'list_followups', 'read_followup', 'create_followup'];
 }

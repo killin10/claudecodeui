@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { rozDb } from '@/modules/database/index.js';
@@ -75,17 +76,25 @@ function clip(value: string, limit: number) {
 function item(row: Row, now: number): Followup {
   const { id, version, title, point, anchor_kind: kind, anchor_ref: ref, updated_at: updatedAt } = row;
   const snoozedUntil = row.snoozed_until;
-  const href = kind === 'task_delivery' ? '/roz#roz-event-' + ref : '/roz?followupSource=' + id;
+  const href = kind === 'task' ? '/roz/tasks/' + encodeURIComponent(ref)
+    : kind === 'session' ? '/session/' + encodeURIComponent(ref)
+    : kind === 'task_delivery' ? '/roz#roz-event-' + ref
+    : kind === 'main_message' ? '/roz?followupSource=' + id : null;
   return {
     id,
     version,
     title,
-    point,
+    // The v1 table requires a nonempty point. Don't repeat a title-only entry in cards or drafts.
+    point: point === title && kind !== 'task_delivery' && kind !== 'main_message' ? '' : point,
     anchor: { kind, ref },
     updatedAt,
     snoozedUntil,
     state: snoozedUntil && snoozedUntil > now ? 'snoozed' : 'open',
-    source: { available: !!row.available, href: row.available ? href : null },
+    source: {
+      available: !!row.available,
+      href: row.available ? href : null,
+      ...(row.source_excerpt && { excerpt: row.source_excerpt }),
+    },
   };
 }
 
@@ -161,25 +170,63 @@ function changed(owner: number, receipt: FollowupReceipt, auto = false) {
   return receipt;
 }
 
-const normalize = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
+const normalize = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 
 function insert(owner: number, anchor: FollowupAnchor, title: string, point: string, auto: boolean): FollowupReceipt {
+  const direct = anchor.kind === 'manual' || anchor.kind === 'task' || anchor.kind === 'session';
   const now = Date.now();
   rozDb.pruneFollowups(owner, now - 7 * day);
-  const origin = rozDb.followupSource(owner, anchor);
-  if (!origin) fail('unavailable', 404);
+  const origin = anchor.kind === 'manual' ? undefined : rozDb.followupSource(owner, anchor);
+  if (!origin && anchor.kind !== 'manual') {
+    if (direct) fail('invalid_source');
+    fail('unavailable', 404);
+  }
   const existing = rozDb.followupRows(owner, anchor)[0];
   if (existing) {
     const { id, version } = existing;
-    if (existing.closed_at) fail('closed', 409, { id, version });
-    return { id, version, effect: 'existing' };
+    if (existing.closed_at === null) return { id, version, effect: 'existing' };
+    if (!direct) fail('closed', 409, { id, version });
   }
   const live = rozDb.followupRows(owner);
+  // Timeline captures keep their existing explicit duplicate confirmation. Direct additions never override it.
+  const sameTitle = live.find((r) => normalize(r.title) === normalize(title));
+  if (direct && sameTitle) return { id: sameTitle.id, version: sameTitle.version, effect: 'existing' };
   if (live.length >= (auto ? limits.auto : limits.manual)) fail('capacity', 409);
-  if (auto && live.some((r) => r.taskId === origin.taskId || normalize(r.title) === normalize(title)))
-    fail('duplicate', 409);
-  const id = rozDb.insertFollowup(owner, anchor, title, point, now);
+  if (auto && (sameTitle || live.some((r) => r.taskId === origin?.taskId))) fail('duplicate', 409);
+  // Retain only a safe, short task label, never a task body or a session transcript.
+  const label = anchor.kind === 'task' && origin ? redactSessionText(origin.body).trim() : '';
+  const excerpt = label && !unsafeFollowupText(label) && !/[\p{Cc}\p{Cf}]/u.test(label) ? clip(label, limits.title) : null;
+  // Direct links have no timeline button to reopen them. Only an admitted replacement
+  // consumes the closed anchor, in the same transaction and with a fresh ID for stale undo.
+  if (existing) rozDb.deleteClosedFollowup(owner, existing.id);
+  const id = rozDb.insertFollowup(owner, anchor, title, point || title, now, excerpt);
   return changed(owner, { id, version: 1, effect: 'created' }, auto);
+}
+
+function directAnchor(owner: number, sourceRef: unknown): FollowupAnchor {
+  if (sourceRef === undefined || sourceRef === '') return { kind: 'manual', ref: randomUUID() };
+  if (typeof sourceRef !== 'string' || sourceRef.length > 150) fail('invalid_source');
+  const match = /^(?:\/(roz\/tasks|session)\/)?([\w-][\w.-]{0,127})$/.exec(sourceRef.trim());
+  if (!match) fail('invalid_source');
+  const [, route, ref] = match;
+  if (route) return { kind: route === 'session' ? 'session' : 'task', ref };
+  // Never guess between two real sources that happen to share an ID.
+  const task = rozDb.followupSource(owner, { kind: 'task', ref });
+  const session = rozDb.followupSource(owner, { kind: 'session', ref });
+  if (!!task === !!session) fail('invalid_source');
+  return { kind: task ? 'task' : 'session', ref };
+}
+
+function createTool(owner: number, args: Input) {
+  if (mode() === 'off') throw new Error('Follow-ups disabled (mode=off).');
+  fields(args, ['title', 'question', 'sourceRef']);
+  const title = text(args.title, limits.title);
+  const point = args.question === undefined || args.question === '' ? '' : text(args.question, limits.point);
+  return runCommittedTransaction(() => {
+    const receipt = insert(owner, directAnchor(owner, args.sourceRef), title, point, false);
+    const found = list(owner).items.find(i => i.id === receipt.id)!;
+    return { status: receipt.effect, id: found.id, title: found.title, source: { kind: found.anchor.kind, ...found.source } };
+  });
 }
 
 function create(owner: number, args: Input) {
@@ -279,10 +326,10 @@ function memory(owner: number, request: string, quoted: Set<string>) {
   for (const i of items) {
     if (
       i.state !== 'open' ||
-      !i.source.available ||
+      (!i.source.available && i.anchor.kind !== 'manual') ||
       serverNow - touched(i) >= limits.stale ||
       (i.anchor.kind === 'task_delivery' && quoted.has(i.anchor.ref)) ||
-      request.includes('](/roz?followupSource=' + i.id + ')')
+      (i.source.href && request.includes('](' + i.source.href + ')'))
     )
       continue;
     result.push({ id: i.id, title: clip(i.title, 24), point: clip(i.point, 48) });
@@ -324,5 +371,5 @@ async function write(owner: number, args: Input, id?: number) {
   return fail('busy', 503);
 }
 
-/** Bounded, owner-scoped working memory. No model write endpoint. */
-export const followups = { list, source, create, change, write, resolve, capture, memory, readTool, mode };
+/** Owner-scoped working memory for Roz HTTP, main MCP and eligible final reports. */
+export const followups = { list, source, create, change, write, resolve, capture, memory, readTool, createTool, mode };

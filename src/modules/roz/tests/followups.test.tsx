@@ -226,6 +226,37 @@ test('send receipt must match this session and request, not another tab', async 
   expect(listeners.size).toBe(1);
   view.unmount();
 });
+test('MCP items appear on invalidation, only live linked sources navigate, clearing hides the trigger', async () => {
+  let rows: Followup[] = [];
+  const load = vi.spyOn(api.roz, 'followups').mockImplementation(async () => response(rows));
+  const tree = render(<MemoryRouter><FollowupsProvider session="main"><FollowupsPanel /></FollowupsProvider></MemoryRouter>);
+  await act(async () => { await load.mock.results[0].value; });
+  expect(screen.queryByRole('button')).toBeNull();
+  const manual: Followup = { ...item, title: 'Manual', point: '', anchor: { kind: 'manual', ref: 'm' },
+    source: { available: false, href: null } };
+  rows = [
+    manual,
+    { ...item, id: 4, title: 'Task', anchor: { kind: 'task', ref: 't' }, source: { available: true, href: '/roz/tasks/t' } },
+    { ...item, id: 5, title: 'Session', anchor: { kind: 'session', ref: 's' }, source: { available: true, href: '/session/s' } },
+  ];
+  emit({ kind: 'roz_followups_changed', effect: 'created', auto: false });
+  fireEvent.click(await screen.findByRole('button', { name: 'Follow-ups 3' }));
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByText(i18n.t('roz:deletedTask'))).toBeNull();
+  expect(screen.getAllByRole('link').map(el => el.getAttribute('href'))).toEqual(['/roz/tasks/t', '/session/s']);
+  expect(followupText(manual, 'draft')).toBe('Manual\ndraft');
+  expect(followupText(rows[1], 'draft')).toContain('[Task](/roz/tasks/t)');
+  expect(followupText(rows[2], 'draft')).toContain('[Session](/session/s)');
+  rows[1] = { ...rows[1], source: { available: false, href: null, excerpt: 'Old task' } };
+  emit({ kind: 'roz_task_deleted' });
+  await screen.findByText(/Old task/);
+  expect(screen.getAllByRole('link')).toHaveLength(1);
+  rows = [];
+  emit({ kind: 'roz_followups_changed' });
+  await waitFor(() => expect(tree.container.querySelector('button')).toBeNull());
+  tree.unmount();
+});
+
 test('header hides when empty; auto capture supports undo; continue only mounts the reference', async () => {
   let rows: Followup[] = [];
   vi.spyOn(api.roz, 'followups').mockImplementation(async () => response(rows));

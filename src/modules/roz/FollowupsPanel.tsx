@@ -85,7 +85,9 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
   const days = Math.floor((state.now - Math.max(item.updatedAt, item.snoozedUntil ?? 0)) / FOLLOWUP_DAY);
   const later = item.state === 'snoozed';
   const busy = state.busy(item);
-  const delivery = item.anchor.kind === 'task_delivery';
+  const kind = item.anchor.kind;
+  const delivery = kind === 'task_delivery';
+  const direct = kind === 'task' || kind === 'session';
   return (
     <article
       data-followup={item.id}
@@ -104,11 +106,14 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
           </span>
         )}
       </div>
-      <p dir="auto" className="mt-1 text-sm leading-relaxed">
-        {item.point}
-      </p>
+      {item.point && <p dir="auto" className="mt-1 text-sm leading-relaxed">{item.point}</p>}
       <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
-        {item.source.available ? (
+        {kind === 'manual' ? null : direct && item.source.available && item.source.href ? (
+          <Link className={action + ' -ms-2'} to={item.source.href} onClick={() => state.setPanel(false)}>
+            <Link2 size={13} />
+            {t(kind === 'task' ? 'taskDetails' : 'conversation')}
+          </Link>
+        ) : item.source.available ? (
           <button
             type="button"
             disabled={busy}
@@ -120,7 +125,10 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
             <ChevronRight size={11} className="rtl:rotate-180" />
           </button>
         ) : (
-          <span>{t(delivery ? 'deletedTask' : 'followupConflict')}</span>
+          <span>
+            {t(delivery || kind === 'task' ? 'deletedTask' : 'followupConflict')}
+            {item.source.excerpt && <> · <bdi>{item.source.excerpt}</bdi></>}
+          </span>
         )}
         <span className="inline-flex items-center gap-1">
           {later && <Clock3 size={12} />}
