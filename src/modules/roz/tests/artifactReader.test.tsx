@@ -14,6 +14,9 @@ vi.mock('@/shared/utils', async load => ({
   copyTextToClipboard: vi.fn(async () => true),
 }));
 
+const openFileInEditor = vi.hoisted(() => vi.fn());
+vi.mock('@/modules/command-palette', () => ({ usePaletteOps: () => ({ openFileInEditor }) }));
+
 const path = '/Users/example/.cloudcli-roz/artifacts/task-uuid/2.md';
 const artifact = { id: 'a2', version: 2, title: 'Findings', path };
 const markdown = '# Results\n\n|A|B|\n|-|-|\n|1|2|\n\n~~~\ncode\n~~~\n\n[unsafe](javascript:alert) <img src="/bad">';
@@ -38,6 +41,39 @@ afterEach(() => {
 });
 
 describe('Roz artifact reader', () => {
+  it('opens delivery links in place and releases the reader for linked files, not blocked or web links', async () => {
+    const body = '[浅色](file:///tmp/浅色.png) [blocked](data:text/plain,foo) [web](https://example.org)';
+    vi.spyOn(api.roz, 'taskDetail').mockResolvedValue(Response.json({ artifacts: [{ ...artifact, body }] }));
+    const view = await card({ body: '[打开交互原型](file:///tmp/demo.html) [unsafe](javascript:alert)' });
+    expect(view.getByText('unsafe').tagName).toBe('SPAN');
+    expect(fireEvent.click(view.getByText('打开交互原型'))).toBe(false);
+    expect(openFileInEditor).toHaveBeenCalledWith('/tmp/demo.html', null);
+    fireEvent.click(view.getByTitle(path));
+    const panel = within(view.getByRole('dialog'));
+    const blocked = await panel.findByText('blocked');
+    expect(blocked.tagName).toBe('SPAN');
+    fireEvent.click(blocked);
+    expect(panel.getByText('web').getAttribute('target')).toBe('_blank');
+    expect(fireEvent.click(panel.getByText('浅色'))).toBe(false);
+    expect(openFileInEditor).toHaveBeenLastCalledWith('/tmp/浅色.png', null);
+    expect(view.queryByRole('dialog')).toBeNull();
+  });
+
+  it('dismisses the modal on SPA navigation inside the reader', async () => {
+    vi.spyOn(api.roz, 'taskDetail').mockResolvedValue(Response.json({ artifacts: [
+      { ...artifact, body: '[任务](/roz/tasks/task)' },
+    ] }));
+    const view = await card();
+    fireEvent.click(view.getByTitle(path));
+    const link = await within(view.getByRole('dialog')).findByRole('link', { name: '任务' });
+    // Stop jsdom's unsupported new-tab navigation after React handles the modified click.
+    document.addEventListener('click', event => event.preventDefault(), { once: true });
+    fireEvent.click(link, { ctrlKey: true });
+    expect(view.queryByRole('dialog')).not.toBeNull();
+    expect(fireEvent.click(link)).toBe(false);
+    expect(view.queryByRole('dialog')).toBeNull();
+  });
+
   it('keeps paths out of the text, loads on demand, copies the selected Markdown and opens its file only on request', async () => {
     const detail = vi.spyOn(api.roz, 'taskDetail').mockResolvedValue(Response.json({ artifacts: [
       { id: 'other', body: 'Wrong version' }, { ...artifact, body: markdown },

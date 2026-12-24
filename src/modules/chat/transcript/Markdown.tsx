@@ -1,5 +1,5 @@
 import React, { memo, useContext, useMemo, useState } from 'react';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import ReactMarkdown from 'react-markdown';
 import type { Nodes, Root } from 'mdast';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
@@ -7,7 +7,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { useTranslation } from 'react-i18next';
-import { Link, useInRouterContext, useNavigate } from 'react-router-dom';
+import { useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { HtmlSandboxFrame, MermaidDiagram, SvgDiagram } from '@/modules/code-editor';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
@@ -16,7 +16,8 @@ import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
 import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
 import { MarkdownDiff } from '@/shared/ui';
-import { copyTextToClipboard, isDiffFence, remarkDiagramFences } from '@/shared/utils';
+import { MarkdownLink } from '@/shared/ui/MarkdownLink';
+import { copyTextToClipboard, isDiffFence, markdownUrlTransform, remarkDiagramFences } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
@@ -91,111 +92,6 @@ const readQuoteReference = (blockquote: HTMLElement): QuoteReference => {
     quote,
     sessionId: sourceLink?.getAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE) ?? null,
   };
-};
-
-// Links to the wider web (or in-page anchors) keep normal browser navigation;
-// everything else is treated as a workspace file reference.
-const isExternalHref = (href?: string): boolean =>
-  !!href && (/^(https?:|mailto:|tel:|data:)/i.test(href) || href.startsWith('#'));
-
-// CloudCLI's own client-side routes (see src/App.tsx). These start with `/`
-// and would otherwise be mistaken for absolute filesystem paths.
-const APP_ROUTE_PATTERN = /^\/(?:(?:roz|assistant)(?:[/?#].*)?|(?:workspace|schedules)?(?:[?#].*)?|session\/[^/?#]+(?:[?#].*)?)$/;
-const isAppRouteHref = (href?: string): href is string => Boolean(href && APP_ROUTE_PATTERN.test(href));
-
-// Navigates to CloudCLI in-app routes via React Router when mounted inside a
-// Router, falling back to a plain anchor in standalone/unit-test renders.
-function AppRouteLink({ href, children }: { href: string; children?: React.ReactNode }) {
-  const inRouter = useInRouterContext();
-  if (inRouter) {
-    return (
-      <Link to={href} className="text-blue-600 hover:underline dark:text-blue-400">
-        {children}
-      </Link>
-    );
-  }
-  return (
-    <a href={href} className="text-blue-600 hover:underline dark:text-blue-400">
-      {children}
-    </a>
-  );
-}
-
-// Match trailing `:line`, `:line:col`, or GitHub-style `#L10` / `#L10-L20`
-// (with optional column `C\d+`) so the editor can open the target line.
-const LINE_SUFFIX_PATTERN = /(?::(\d+)(?::\d+)?|#L(\d+)(?:C\d+)?(?:-L\d+(?:C\d+)?)?)$/i;
-
-// Read the trailing line suffix so the editor can reveal it.
-// Both this and stripLineSuffix are anchored at the end, so callers pass an
-// already-trimmed reference.
-const lineFromRef = (value: string): number | null => {
-  const match = value.match(LINE_SUFFIX_PATTERN);
-  const line = match?.[1] ?? match?.[2];
-  return line ? Number(line) : null;
-};
-
-// Strip a trailing `:line` / `:line:col` or `#L10` / `#L10-L20` suffix.
-const stripLineSuffix = (value: string): string => value.replace(LINE_SUFFIX_PATTERN, '');
-
-// Convert a `file://` URI into a filesystem path the editor API accepts.
-const stripFileScheme = (value: string): string => {
-  if (!/^file:\/\//i.test(value)) {
-    return value;
-  }
-  const withoutScheme = value.replace(/^file:\/\/(?:localhost)?/i, '');
-  // Standard Windows file URIs carry a leading slash (`file:///C:/...`).
-  return /^\/[a-z]:[\\/]/i.test(withoutScheme) ? withoutScheme.slice(1) : withoutScheme;
-};
-
-// react-markdown's defaultUrlTransform strips any URI whose scheme is not
-// http(s)/mailto/tel/irc(s)/xmpp — which drops `file://...` links (and
-// root-level `filename.ext:12` refs, where the filename before `:` looks like
-// a scheme). Preserve local file references while keeping dangerous schemes
-// like `javascript:` or `vbscript:` blocked.
-const markdownUrlTransform = (url: string): string => {
-  const safe = defaultUrlTransform(url);
-  if (safe) {
-    return safe;
-  }
-  const trimmed = url.trim();
-  if (
-    /^file:\/\//i.test(trimmed)
-    || /^[a-z]:[\\/]/i.test(trimmed)
-    || /^[^:/?#\s]+\.[a-z0-9]+:\d+(?::\d+)?$/i.test(trimmed)
-  ) {
-    return trimmed;
-  }
-  return '';
-};
-
-// Markdown hrefs are URLs, while the editor needs a filesystem path. Decode
-// once at this boundary; repeated decoding would rename literal `%20` files.
-const decodeFileHref = (value: string): string => {
-  // Match one UTF-8 character at a time so a literal percent or an invalid
-  // byte sequence cannot prevent valid escapes elsewhere from decoding.
-  return value.replace(
-    /%(?:[0-7][\da-f]|[cd][\da-f]%[89ab][\da-f]|e[\da-f](?:%[89ab][\da-f]){2}|f[0-4](?:%[89ab][\da-f]){3})/gi,
-    (encodedCharacter) => {
-      try {
-        return decodeURIComponent(encodedCharacter);
-      } catch {
-        // Preserve invalid UTF-8 (including overlong or surrogate encodings).
-        return encodedCharacter;
-      }
-    },
-  );
-};
-
-// A usable file path contains a separator or a filename with an extension.
-const looksLikeFilePath = (value?: string): value is string => {
-  if (!value) {
-    return false;
-  }
-  const cleaned = stripLineSuffix(stripFileScheme(value.trim()));
-  if (!cleaned || cleaned === '#') {
-    return false;
-  }
-  return /[\\/]/.test(cleaned) || /\.[a-z0-9]+$/i.test(cleaned);
 };
 
 // Extract plain text from link children so a reference rendered only as link
@@ -591,59 +487,11 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
           );
         }
 
-        if (isAppRouteHref(href)) {
-          return <AppRouteLink href={href}>{linkChildren}</AppRouteLink>;
-        }
-
-        // Prefer the href when it is a real path; otherwise fall back to the
-        // link text, since models often emit `[src/foo.ts]()` with an empty href.
-        const linkText = childrenToText(linkChildren);
-        // Classify a decoded copy, retaining the original for line metadata.
-        const fileRef = looksLikeFilePath(href && decodeFileHref(href))
-          ? href
-          : looksLikeFilePath(linkText) ? linkText : undefined;
-
-        if (fileRef && !isExternalHref(href)) {
-          // Normalized once for every branch below: the href arrives
-          // trimmed from the parser, but the link-text fallback keeps a
-          // trailing space (``[`src/foo.ts:12` ]()``), and that space
-          // defeats the `$`-anchored suffix strip.
-          const reference = fileRef.trim();
-          // Strip line metadata and `file://` before decoding so an
-          // encoded colon or `#` in a filename is not mistaken for line
-          // metadata. Link text is already literal text and must not be
-          // URL-decoded.
-          const path = stripFileScheme(stripLineSuffix(reference));
-          const filePath = href === fileRef ? decodeFileHref(path) : path;
-          // The task's directories do not belong to the main project's file tree.
-          if (openFile && filePath.endsWith('/')) return <span>{linkChildren}</span>;
-          return (
-            <a
-              href={href || fileRef}
-              className="cursor-pointer text-blue-600 hover:underline dark:text-blue-400"
-              onClick={(event) => {
-                event.preventDefault();
-                if (filePath.endsWith('/')) {
-                  openDirectory(filePath);
-                  return;
-                }
-                (openFile ?? openFileInEditor)(filePath, lineFromRef(reference));
-              }}
-            >
-              {linkChildren}
-            </a>
-          );
-        }
-
         return (
-          <a
-            href={href}
-            className="text-blue-600 hover:underline dark:text-blue-400"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
+          <MarkdownLink href={href} fallbackText={childrenToText(linkChildren)}
+            openFile={openFile ?? openFileInEditor} openDirectory={openFile ? undefined : openDirectory}>
             {linkChildren}
-          </a>
+          </MarkdownLink>
         );
       },
     }),

@@ -7,6 +7,7 @@ const ROZ_REPLY_HASH_PATTERN = /^#(?:roz|assistant)-reply-(\d+)$/;
 
 type RozOutputLocationState = {
   rozOutputPath: string;
+  rozOutputLine?: number;
 };
 
 /** Route path for the Roz conversation view. */
@@ -65,8 +66,8 @@ export function rozTaskLink(taskId: string, artifactId?: string | null): string 
 }
 
 /** Builds typed router location state requesting the Roz conversation view to open a file in the editor. */
-export function createRozOutputLocationState(filePath: string): RozOutputLocationState {
-  return { rozOutputPath: filePath };
+export function createRozOutputLocationState(filePath: string, line?: number | null): RozOutputLocationState {
+  return line ? { rozOutputPath: filePath, rozOutputLine: line } : { rozOutputPath: filePath };
 }
 
 /** Extracts a valid output file path from untyped React Router location state. */

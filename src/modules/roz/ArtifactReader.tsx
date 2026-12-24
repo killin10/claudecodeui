@@ -70,7 +70,7 @@ function ReaderContent({ artifact, taskId, deleted, onFileOpen, titleId }: Artif
       <article className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-7">
         {deleted || body === null ? <p role="alert">{t(deleted ? 'deletedTask' : 'artifactError')}</p>
           : body === undefined ? <p role="status">{t('common:status.loading')}</p>
-          : <TaskMarkdown>{body}</TaskMarkdown>}
+          : <TaskMarkdown onNavigate={() => onOpenChange(false)}>{body}</TaskMarkdown>}
       </article>
     </>
   );

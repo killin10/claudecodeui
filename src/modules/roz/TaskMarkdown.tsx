@@ -3,10 +3,12 @@ import type { ComponentProps } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { usePaletteOps } from '@/modules/command-palette';
+import { MarkdownLink } from '@/shared/ui/MarkdownLink';
 import { MarkdownDiff } from '@/shared/ui';
-import { isDiffFence } from '@/shared/utils';
+import { isDiffFence, markdownUrlTransform } from '@/shared/utils';
 
-// Keep ReactMarkdown's safe URL transform and scroll wide blocks independently.
+// Scroll wide blocks independently.
 const blocks = {
   table: ({ children }: ComponentProps<'table'>) => (
     <div className="my-2 max-w-full overflow-x-auto overscroll-x-contain">
@@ -31,10 +33,28 @@ const blocks = {
 };
 
 /** Shared by Roz task details, event bodies and the read-only artifact viewer. */
-export const TaskMarkdown = memo(function TaskMarkdown({ children }: { children: string }) {
+export const TaskMarkdown = memo(function TaskMarkdown({ children, openFile, onNavigate }: {
+  children: string;
+  openFile?: (path: string, line: number | null) => void;
+  onNavigate?: () => void;
+}) {
+  const { openFileInEditor, openDirectory } = usePaletteOps();
+  const components = {
+    ...blocks,
+    a: ({ href, children: label }: ComponentProps<'a'>) => {
+      // A sanitized destination is not a link, even if the label resembles a file.
+      if (!href) return <span>{label}</span>;
+      return (
+        <MarkdownLink href={href} openFile={openFile ?? openFileInEditor}
+          openDirectory={openFile ? undefined : openDirectory} onNavigate={onNavigate}>
+          {label}
+        </MarkdownLink>
+      );
+    },
+  };
   return (
     <div className="task-markdown prose prose-sm flow-root min-w-0 max-w-none break-words leading-[1.7] text-foreground/95 dark:prose-invert [&_li]:my-1.5 [&_ol]:my-2 [&_p]:my-2 [&_p]:whitespace-pre-line [&_ul]:my-2">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={blocks} skipHtml disallowedElements={['img']}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={markdownUrlTransform} skipHtml disallowedElements={['img']}>
         {children}
       </ReactMarkdown>
     </div>

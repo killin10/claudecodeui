@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -38,6 +38,16 @@ function PanelHeading({ children, count }: { children: ReactNode; count?: ReactN
     </summary>
   );
 }
+
+// The workspace is hidden on detail routes. Use the same handoff as the output list.
+const DetailMarkdown = memo(function DetailMarkdown({ children }: { children: string }) {
+  const navigate = useNavigate();
+  return (
+    <TaskMarkdown openFile={(path, line) => navigate(ROZ_CONVERSATION_PATH, {
+      state: createRozOutputLocationState(path, line),
+    })}>{children}</TaskMarkdown>
+  );
+});
 
 function OutputPath({ path }: { path: string }) {
   return (
@@ -79,7 +89,7 @@ function Outputs({ files = [], artifacts }: Pick<RozDetail, 'files' | 'artifacts
           </PanelHeading>
           <article className="space-y-3 p-4">
             {artifact.path && <div className="flex items-center gap-2"><OutputPath path={artifact.path} /></div>}
-            <TaskMarkdown>{artifact.body}</TaskMarkdown>
+            <DetailMarkdown>{artifact.body}</DetailMarkdown>
           </article>
         </details>
       ))}
@@ -212,7 +222,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
                 {waiting || issue ? <AlertCircle aria-hidden size={14} /> : <MessageCircle aria-hidden size={14} />}
                 {t(waiting ? 'waiting' : issue ? 'eventIssue' : status === 'completed' ? 'eventDelivery' : 'latestUpdate')}
               </h3>
-              {current && <TaskMarkdown>{current}</TaskMarkdown>}
+              {current && <DetailMarkdown>{current}</DetailMarkdown>}
               {waiting && event && <Link className={PRIMARY} to={rozReplyLink(event)}><MessageCircle aria-hidden size={14} />{t('replyInChat')}</Link>}
             </section>
           )}
@@ -223,11 +233,11 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
               <div className="space-y-3 p-4">
                 {task.requirement && <section className="rounded-xl border bg-muted/30 p-4">
                   <h4 className="mb-2 w-fit rounded-full border bg-card px-2 py-1 text-xs font-semibold">{t('executionRequirement')}</h4>
-                  <TaskMarkdown>{task.requirement}</TaskMarkdown>
+                  <DetailMarkdown>{task.requirement}</DetailMarkdown>
                 </section>}
                 {task.criteria && <section className="rounded-xl border bg-muted/30 p-4">
                   <h4 className="mb-2 w-fit rounded-full bg-primary/10 px-2 py-1 text-xs font-semibold text-primary">{t('acceptanceCriteria')}</h4>
-                  <TaskMarkdown>{task.criteria}</TaskMarkdown>
+                  <DetailMarkdown>{task.criteria}</DetailMarkdown>
                 </section>}
               </div>
             </details>
@@ -246,7 +256,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
                       </Link>
                     )}
                   </div>
-                  <TaskMarkdown>{message.body}</TaskMarkdown>
+                  <DetailMarkdown>{message.body}</DetailMarkdown>
                 </li>
               ))}
             </ol>

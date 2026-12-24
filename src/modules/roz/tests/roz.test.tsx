@@ -878,6 +878,22 @@ describe('roz UI', () => {
     expect(view.queryByRole('alert')).toBeNull();
   });
 
+  it('hands off a detail file and its line to the visible Roz workspace, not the hidden editor', () => {
+    function Destination() {
+      const location = useLocation();
+      return <output>{JSON.stringify([location.pathname, location.state])}</output>;
+    }
+    const task = { ...detailTask, requirement: '[结果](file:///tmp/报告.md#L7) [目录](file:///tmp/)' };
+    const view = render(<MemoryRouter initialEntries={['/roz/tasks/t']}>
+      <TaskDetailView detail={{ task, runs: [], messages: [], artifacts: [] }} refresh={async () => {}} />
+      <Destination />
+    </MemoryRouter>);
+    expect(view.getByText('目录').tagName).toBe('SPAN');
+    expect(fireEvent.click(view.getByText('结果'))).toBe(false);
+    expect(view.getByRole('status').textContent).toBe(JSON.stringify(['/roz', { rozOutputPath: '/tmp/报告.md', rozOutputLine: 7 }]));
+    expect(openFileInEditorSpy).not.toHaveBeenCalled();
+  });
+
   it('renders safe GFM across task details and keeps question navigation separate from body links', () => {
     const markdown = '~~old~~\n\n- [x] checked\n\n| Key |\n| --- |\n| value |\n\n![tracker](/pixel) <iframe src="/raw"></iframe>';
     const task: RozTask = {
@@ -1258,7 +1274,7 @@ describe('roz UI', () => {
     }
   });
 
-  it('RozPage opens rozOutputPath in editor when ready and clears location state', async () => {
+  it.each([null, 7])('RozPage opens rozOutputPath with line %s when ready and clears location state', async line => {
     rozApi.events.mockResolvedValue(new Response(JSON.stringify([])));
     let currentState: unknown = 'initial';
     function StateProbe({ onState }: { onState: (state: unknown) => void }) {
@@ -1269,7 +1285,7 @@ describe('roz UI', () => {
       return null;
     }
     render(
-      <MemoryRouter initialEntries={[{ pathname: '/roz', state: { rozOutputPath: '/tmp/report.md' } }]}>
+      <MemoryRouter initialEntries={[{ pathname: '/roz', state: { rozOutputPath: '/tmp/report.md', rozOutputLine: line } }]}>
         <RozPage
           sessionState={{
             sessionId: 'fixture-session',
@@ -1290,7 +1306,7 @@ describe('roz UI', () => {
         </RozPage>
       </MemoryRouter>,
     );
-    await waitFor(() => assert.deepEqual(openFileInEditorSpy.mock.calls, [['/tmp/report.md']]));
+    await waitFor(() => assert.deepEqual(openFileInEditorSpy.mock.calls, [line ? ['/tmp/report.md', line] : ['/tmp/report.md']]));
     await waitFor(() => assert.equal(currentState, null));
   });
 

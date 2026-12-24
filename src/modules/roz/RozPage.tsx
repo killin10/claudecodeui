@@ -264,6 +264,7 @@ export function RozPage({
   const { owner } = useMainPresence();
   const panelKey = 'roz:' + owner;
   const outputPath = readRozOutputPath(location.state);
+  const outputLine = location.state?.rozOutputLine;
   const requestedSession = typeof location.state?.rozObserveSessionId === 'string' ? location.state.rozObserveSessionId : '';
   const enabled = main && ready && wide && !isMobile;
   const visible = enabled && activeTab === 'chat';
@@ -353,12 +354,13 @@ export function RozPage({
     if (!main || !ready || (!outputPath && !requestedSession)) return;
     if (outputPath) {
       if (!selection && workspacePanels.get(panelKey)?.kind === 'task') workspacePanels.delete(panelKey);
-      openFileInEditor(outputPath);
+      if (Number.isSafeInteger(outputLine) && outputLine > 0) openFileInEditor(outputPath, outputLine);
+      else openFileInEditor(outputPath);
     } else if (enabled) {
       observe(requestedSession);
     }
     navigate(ROZ_CONVERSATION_PATH, { replace: true, state: null });
-  }, [enabled, main, navigate, observe, openFileInEditor, outputPath, panelKey, ready, requestedSession, selection]);
+  }, [enabled, main, navigate, observe, openFileInEditor, outputPath, outputLine, panelKey, ready, requestedSession, selection]);
 
   const statusChips: Array<{ key: keyof typeof overview.groups | 'paused'; label: string; tone: string }> = [];
   if (overview.paused) {

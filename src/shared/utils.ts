@@ -2,6 +2,7 @@ import { clsx } from 'clsx';
 import type { ClassValue } from 'clsx';
 import type { i18n as I18n } from 'i18next';
 import type { Nodes, Root } from 'mdast';
+import { defaultUrlTransform } from 'react-markdown';
 import { twMerge } from 'tailwind-merge';
 
 import { CLI_DEFAULT_SENTINEL_LABELS, CLI_DEFAULT_SENTINELS, PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
@@ -73,7 +74,28 @@ export function parseWorkspaceFile(panel: WorkspaceFilePanel): WorkspaceFilePane
 
 // ---------------------------
 
-//----------------- MARKDOWN FENCES ------------
+//----------------- MARKDOWN LINKS AND FENCES ------------
+
+// react-markdown's defaultUrlTransform strips any URI whose scheme is not
+// http(s)/mailto/irc(s)/xmpp — which drops `file://...` links (and
+// root-level `filename.ext:12` refs, where the filename before `:` looks like
+// a scheme). Preserve local file references while keeping dangerous schemes
+// like `javascript:` or `vbscript:` blocked.
+export const markdownUrlTransform = (url: string): string => {
+  const safe = defaultUrlTransform(url);
+  if (safe) {
+    return safe;
+  }
+  const trimmed = url.trim();
+  if (
+    /^file:\/\//i.test(trimmed)
+    || /^[a-z]:[\\/]/i.test(trimmed)
+    || /^[^:/?#\s]+\.[a-z0-9]+:\d+(?::\d+)?$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return '';
+};
 
 /** Match only complete react-markdown language classes, not names like diff-example. */
 export function isDiffFence(className?: string): boolean {
