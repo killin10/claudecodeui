@@ -131,6 +131,9 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
     !isCommandOrFileEditToolResponse &&
     !message.isThinking;
 
+  // A host card can own an action even when it has no copyable transcript text.
+  const assistantAction = message.type === 'assistant' && (shouldShowAssistantCopyControl || message.hostEvent) && hostAction;
+
   const formattedTime = useMemo(
     () => message.timestamp === '' ? '' : formatTime24(new Date(message.timestamp), undefined, { timeStyle: 'medium' }),
     [message.timestamp],
@@ -206,7 +209,9 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
     >
       {message.type === 'user' ? (
         /* User turn on the right: claude.ai-style attachment cards above the bubble */
-        <div className="flex w-full items-end space-x-0 sm:w-auto sm:max-w-[85%] sm:space-x-3 md:max-w-md lg:max-w-lg xl:max-w-xl">
+        <div className={`flex w-full items-end space-x-0 sm:w-auto sm:max-w-[85%] sm:space-x-3 md:max-w-md lg:max-w-lg xl:max-w-xl ${
+          hostAction && message.transcriptAnchorId && (onEditMessage || onForkFromMessage) ? 'max-[375px]:min-w-full' : ''
+        }`}>
           <div className="flex min-w-0 flex-1 flex-col items-end gap-2 sm:flex-initial">
             {message.images && message.images.length > 0 && (
               <ChatMessageImages
@@ -251,10 +256,10 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
                       <GitBranchIcon className="h-3.5 w-3.5" />
                     </button>
                   )}
-                  {shouldShowUserCopyControl && hostAction}
                   {shouldShowUserCopyControl && (
                     <MessageCopyControl content={userCopyContent} messageType="user" />
                   )}
+                  {shouldShowUserCopyControl && hostAction}
                   <span>{formattedTime}</span>
                 </div>
               </div>
@@ -508,20 +513,20 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
               <MemoryCitations citations={message.memoryCitations} />
             )}
 
-            {(shouldShowAssistantCopyControl || showTime) && (
-              <div className="mt-1 flex w-full items-center gap-2 text-[11px] text-gray-400 dark:text-gray-500">
+            {(shouldShowAssistantCopyControl || showTime || assistantAction) && (
+              <div className={`mt-1 flex w-full items-center text-[11px] text-gray-400 dark:text-gray-500 ${assistantAction ? 'gap-1 sm:gap-2' : 'gap-2'}`}>
                 {shouldShowAssistantCopyControl && (
-                  <MessageCopyControl content={assistantCopyContent} messageType="assistant" />
+                  <MessageCopyControl content={assistantCopyContent} messageType="assistant" compact={!!assistantAction} />
                 )}
                 {shouldShowAssistantCopyControl && (
                   <MessageSpeakControl content={assistantCopyContent} />
                 )}
-                {shouldShowAssistantCopyControl && hostAction}
+                {assistantAction}
                 {/* Which model actually answered, as the provider recorded it
                     on this row. Provenance rather than an affordance, so unlike
                     copy and speak it is not gated on the copy control, and an
                     exported transcript keeps it wherever the footer renders. */}
-                <MessageModelLabel model={message.model} />
+                <MessageModelLabel model={message.model} truncate={!!assistantAction} />
                 {showTime && <span>{formattedTime}</span>}
               </div>
             )}

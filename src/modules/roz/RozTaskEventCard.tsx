@@ -14,7 +14,6 @@ import {
 } from '@/modules/roz/utils/rozNavigation';
 import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
-import { DeliveryFollowup } from '@/modules/roz/FollowupsPanel';
 import { applyRozReplyPrefix, copyTextToClipboard, formatDateTime24, highlightTranscriptTarget } from '@/shared/utils';
 import type { RozOutputFile, RozTaskEvent, RozTaskEventKind } from '@shared/roz';
 
@@ -346,7 +345,6 @@ export function RozTaskEventCard({
           {event.sessionId && <Link className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-accent" to={rozSessionLink(event.sessionId)}>
             {t(observation?.enabled ? 'roz:fullPage' : 'roz:openSession')}
           </Link>}
-          <DeliveryFollowup event={event} />
         </div>
       )}
     </div>

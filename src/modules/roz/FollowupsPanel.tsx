@@ -18,7 +18,8 @@ export function FollowupsProvider({ session, children }: { session: string; chil
 type State = ReturnType<typeof useFollowups>;
 const action =
   'inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50';
-const primary = action + ' text-teal-700 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-950/60';
+const primaryTone = 'text-teal-700 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-950/60';
+const primary = action + ' ' + primaryTone;
 
 function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMessage }) {
   const state = useContext(Context);
@@ -40,7 +41,10 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
       data-quote-ignore="true"
       title={label}
       aria-label={label}
-      className={cn(existing ? primary : action + ' text-muted-foreground', event && 'sm:ms-auto')}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium leading-[15px] transition-colors disabled:opacity-50',
+        existing ? primaryTone : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+      )}
       disabled={!!existing && state.busy(existing)}
       onClick={() => {
         if (existing) state.show(existing.id);
@@ -48,25 +52,28 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
         else if (message) void state.resolve(message.type, body, nativeId);
       }}
     >
-      <Icon size={14} className={event ? undefined : 'hidden md:block'} />
-      <span className="whitespace-nowrap">{label}</span>
+      <Icon size={14} className="hidden md:block" />
+      {label}
     </button>
   );
 }
 
-/** Used by RozTaskEventCard as the trailing action for available deliveries. */
-export function DeliveryFollowup({ event }: { event: RozTaskEvent }) {
-  return event.kind === 'delivery' && !event.deleted ? <SaveButton event={event} /> : null;
-}
-
+/** Used by RozPage for both conversation and task delivery footers. */
 export function MessageFollowup({ message }: { message: ChatMessage }) {
+  // Only archived conversation turns have null data. Never resolve a task event as a main message.
+  if (message.hostEvent && message.hostEvent.data !== null) {
+    const event = message.hostEvent.data as RozTaskEvent | undefined;
+    return event?.kind === 'delivery' && !event.deleted && Number.isSafeInteger(event.id) && event.id > 0 &&
+      typeof event.title === 'string' && typeof event.body === 'string' && event.body.trim()
+      ? <SaveButton event={event} />
+      : null;
+  }
   if (
     (message.type !== 'user' && message.type !== 'assistant') ||
     message.isTaskNotification ||
     message.isCompactSummary ||
     message.compact ||
     message.commandName ||
-    message.hostEvent?.data ||
     String(message.id).startsWith('local_')
   )
     return null;

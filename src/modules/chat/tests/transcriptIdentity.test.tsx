@@ -8,7 +8,7 @@ import { TranscriptExportDocument } from '@/modules/chat/export/TranscriptExport
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
-import type { ChatMessage } from '@/shared/types';
+import type { ChatHostExtension, ChatMessage } from '@/shared/types';
 
 const user: ChatMessage = { type: 'user', content: 'Review this', timestamp: 1 };
 const reply: ChatMessage = { type: 'assistant', content: 'Reviewed.', model: 'gpt-6.3-astra', timestamp: 60000 };
@@ -20,10 +20,10 @@ const tool = (timestamp: number, toolName = 'Read'): ChatMessage => ({
 const group = [tool(30000), tool(40000)];
 const noop = () => undefined;
 
-function renderPane(messages: ChatMessage[], author?: string, showThinking = false) {
+function renderPane(messages: ChatMessage[], author?: string, showThinking = false, messageAction?: ChatHostExtension['messageAction']) {
   return render(
     <UiPreferencesProvider>
-      <ChatHostExtensionContext.Provider value={{ assistantAuthorLabel: author }}>
+      <ChatHostExtensionContext.Provider value={{ assistantAuthorLabel: author, messageAction }}>
         <ChatMessagesPane
           renderHostEvent={(message) => message.content} onOpenQuoteSource={noop}
           readOnly provider="opencode" selectedSession={{ id: 'test' }} currentSessionId="test"
@@ -163,6 +163,23 @@ test('a group after hidden reasoning shows the host author', () => {
   expectReplyTime(ui, 60000);
   expect(ui.getByRole('button', { name: /x2/ }).previousElementSibling?.textContent).toBe('Host author');
   expect(ui.getAllByText('Host author')).toHaveLength(1);
+});
+
+test('host cards and replies share the footer action even when a card has no copyable text', () => {
+  const card = { ...reply, hostEvent: { id: '7', anchorId: 'card', data: {} } };
+  const files = { ...card, content: '', hostEvent: { id: '8', anchorId: 'files', data: {} } };
+  const ui = renderPane([user, reply, card, files], undefined, false, () => <button>Save</button>);
+  const userAction = ui.getByText(clock(1)).previousElementSibling;
+  expect(userAction?.textContent).toBe('Save');
+  expect(userAction?.previousElementSibling?.querySelector('button')).toBeTruthy();
+  const footers = ui.getAllByText(clock(60000)).map(time => time.parentElement!);
+  expect(footers).toHaveLength(3);
+  for (const footer of footers) {
+    const action = footer.querySelector(':scope > button');
+    expect(action?.textContent).toBe('Save');
+    expect(action?.nextElementSibling?.textContent).toBe('gpt-6.3-astra');
+  }
+  expect(footers[2].querySelectorAll('button')).toHaveLength(1);
 });
 
 test('archived user turns keep interactive quotes in the host timeline', () => {

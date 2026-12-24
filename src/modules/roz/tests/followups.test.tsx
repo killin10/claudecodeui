@@ -6,13 +6,13 @@ import { i18n } from '@/modules/i18n';
 import { RozTaskEventCard } from '@/modules/roz/RozTaskEventCard';
 import { createTaskObservation, RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { api } from '@/shared/api';
-import type { ServerEvent } from '@/shared/types';
-import { DeliveryFollowup, FollowupsPanel, FollowupsProvider, MessageFollowup } from '@/modules/roz/FollowupsPanel';
+import type { ChatMessage, ServerEvent } from '@/shared/types';
+import { FollowupsPanel, FollowupsProvider, MessageFollowup } from '@/modules/roz/FollowupsPanel';
 import { FollowupsContext } from '@/modules/roz/context/FollowupsContext';
 import { useFollowupDraft } from '@/modules/roz/hooks/useFollowupDraft';
 import { useFollowups, followupText, extractFollowup } from '@/modules/roz/hooks/useFollowups';
 import { rozLocales } from '@shared/i18n/roz';
-import type { Followup } from '@shared/roz';
+import type { Followup, RozTaskEvent } from '@shared/roz';
 
 const listeners = vi.hoisted(() => new Set<(e: ServerEvent) => void>());
 vi.mock('@/shared/context/WebSocketContext', () => {
@@ -54,62 +54,89 @@ test('all Roz locales use the same Follow-ups action and membership labels', () 
   }
 });
 
-test('delivery keeps task controls together and aligns only the trailing bookmark on wider screens', async () => {
+const delivery: RozTaskEvent = {
+  id: 7, task: 't', title: 'Plan', run: 'r', kind: 'delivery', body: 'Which plan?', time: 1, artifacts: [], sessionId: 'exec',
+};
+
+function eventMessage(data: unknown): ChatMessage {
+  return { type: 'assistant', content: 'Wrapper', timestamp: 1, hostEvent: { id: '99', anchorId: 'event', data } };
+}
+
+test.each([false, true])('delivery keeps only task controls in the card (attachments: %s)', async (attached) => {
   vi.spyOn(api.roz, 'followups').mockImplementation(async () => response([]));
   const observation = createTaskObservation(new Map(), null, vi.fn());
   const workspace = { observation, toolbar: null, unread: false, selected: null, panelKey: '', explicitOpen: false, close: vi.fn() };
-  const card = (body: string) => (
+  const event = attached ? { ...delivery, artifacts: [{ id: 'a', title: 'Report' }] } : delivery;
+  const view = render(
     <MemoryRouter>
       <RozWorkspaceContext.Provider value={workspace}>
         <FollowupsProvider session="one">
-          <RozTaskEventCard
-            event={{ id: 7, task: 't', title: 'Plan', run: 'r', kind: 'delivery', body, time: 1, artifacts: [], sessionId: 'exec' }}
-            onReply={vi.fn()}
-          />
+          <RozTaskEventCard event={event} onReply={vi.fn()} />
+          <MessageFollowup message={eventMessage(event)} />
         </FollowupsProvider>
       </RozWorkspaceContext.Provider>
-    </MemoryRouter>
+    </MemoryRouter>,
   );
-  const view = render(card('Which plan?'));
   const bookmark = await view.findByRole('button', { name: 'Follow-up' });
   const reply = view.getByRole('button', { name: i18n.t('roz:reply') });
-  const actions = () => Array.from(reply.parentElement!.children, el => el.textContent);
-  const controls = [i18n.t('roz:reply'), i18n.t('roz:observe'), i18n.t('roz:fullPage')];
-  expect(actions()).toEqual([...controls, 'Follow-up']);
-  expect(reply.parentElement!.classList.contains('flex-wrap')).toBe(true);
-  expect(bookmark.classList.contains('sm:ms-auto')).toBe(true);
-  expect(bookmark.classList.contains('ms-auto')).toBe(false);
-  view.rerender(card(''));
-  expect(actions()).toEqual(controls);
+  expect(Array.from(reply.parentElement!.children, el => el.textContent)).toEqual([
+    i18n.t('roz:reply'), i18n.t('roz:observe'), i18n.t('roz:fullPage'),
+  ]);
+  expect(reply.parentElement!.parentElement!.contains(bookmark)).toBe(false);
   view.unmount();
 });
 
-test('delivery and message actions show membership only for their own anchor', async () => {
+test('delivery uses its own id, body and title even when a main message shares the same ref', async () => {
   const rows: Followup[] = [];
   vi.spyOn(api.roz, 'followups').mockImplementation(async () => response(rows));
+  const create = vi.spyOn(api.roz, 'createFollowup').mockImplementation(async () => {
+    rows.push(rows.length ? { ...item, id: 4, anchor: { kind: 'main_message', ref: '7' } } : item);
+    return Response.json({ id: rows.at(-1)!.id, version: 1, effect: 'created' });
+  });
   const view = render(
     <FollowupsProvider session="one">
-      <DeliveryFollowup
-        event={{ id: 7, task: 't', title: 'Plan', run: 'r', kind: 'delivery', body: 'Which plan?', time: 1, artifacts: [] }}
-      />
-      <MessageFollowup
-        message={{ type: 'user', content: 'Next?', timestamp: 2, hostEvent: { id: '8', anchorId: 'm', data: null } }}
-      />
+      <MessageFollowup message={eventMessage(delivery)} />
+      <MessageFollowup message={{ type: 'user', content: 'Next?', timestamp: 2, hostEvent: { id: '7', anchorId: 'm', data: null } }} />
+      <MessageFollowup message={{ type: 'assistant', content: 'Reply', timestamp: 3 }} />
     </FollowupsProvider>,
   );
-  const [delivery, message] = await screen.findAllByRole('button', { name: 'Follow-up' });
-  expect([delivery.textContent, message.textContent]).toEqual(['Follow-up', 'Follow-up']);
-  rows.push(item);
-  emit({ kind: 'roz_followups_changed' });
-  expect(await screen.findByRole('button', { name: 'In Follow-ups' })).toBe(delivery);
-  expect(delivery.classList.contains('sm:ms-auto')).toBe(true);
-  expect(delivery.classList.contains('text-teal-700')).toBe(true);
-  expect(message.classList.contains('sm:ms-auto')).toBe(false);
+  const buttons = await screen.findAllByRole('button', { name: 'Follow-up' });
+  expect(buttons).toHaveLength(3);
+  const [bookmark, message, reply] = buttons;
+  expect(bookmark.className).toBe(message.className);
+  expect(bookmark.className).toBe(reply.className);
+  expect(bookmark.classList.contains('sm:ms-auto')).toBe(false);
+  fireEvent.click(bookmark);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({
+    anchor: { kind: 'task_delivery', ref: '7' }, title: 'Plan', point: 'Which plan?',
+  }));
+  expect(await screen.findByRole('button', { name: 'In Follow-ups' })).toBe(bookmark);
+  expect(bookmark.classList.contains('text-teal-700')).toBe(true);
   expect(message.textContent).toBe('Follow-up');
-  rows.push({ ...item, id: 4, anchor: { kind: 'main_message', ref: '8' } });
-  emit({ kind: 'roz_followups_changed' });
+  fireEvent.click(message);
+  expect(create).toHaveBeenLastCalledWith(expect.objectContaining({
+    anchor: { kind: 'main_message', ref: '7' }, point: 'Next?',
+  }));
   await waitFor(() => expect(message.textContent).toBe('In Follow-ups'));
-  expect(delivery.textContent).toBe('In Follow-ups');
+  expect(bookmark.className).toBe(message.className);
+  expect(reply.textContent).toBe('Follow-up');
+  view.unmount();
+});
+
+test('non-deliveries, deleted and invalid events never fall back to main messages', async () => {
+  vi.spyOn(api.roz, 'followups').mockImplementation(async () => response([]));
+  const excluded = [
+    ...['progress', 'question', 'system', 'issue'].map(kind => ({ ...delivery, kind })),
+    { ...delivery, deleted: 1 }, { ...delivery, id: undefined }, { ...delivery, body: '' },
+  ];
+  const view = render(
+    <FollowupsProvider session="one">
+      <section>{excluded.map((data, index) => <MessageFollowup key={index} message={eventMessage(data)} />)}</section>
+      <MessageFollowup message={{ type: 'assistant', content: 'Ready', timestamp: 1 }} />
+    </FollowupsProvider>,
+  );
+  await view.findByRole('button', { name: 'Follow-up' });
+  expect(view.container.querySelector('section button')).toBeNull();
   view.unmount();
 });
 

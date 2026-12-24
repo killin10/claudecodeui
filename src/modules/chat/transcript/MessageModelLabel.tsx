@@ -12,7 +12,7 @@ import { formatAnsweringModelLabel } from '@/modules/chat/utils/modelLabel';
  * what this one ran on. A reply the provider reported no model for (a row it
  * fabricated locally, such as the usage-limit notice) gets no label at all.
  */
-const MessageModelLabel = memo(({ model }: { model?: string }) => {
+const MessageModelLabel = memo(({ model, truncate }: { model?: string; truncate?: boolean }) => {
   const { t } = useTranslation('chat');
   const label = formatAnsweringModelLabel(model);
 
@@ -29,7 +29,7 @@ const MessageModelLabel = memo(({ model }: { model?: string }) => {
     <span
       title={answeredBy}
       aria-label={answeredBy}
-      className="whitespace-nowrap text-[10px] font-semibold tracking-wide"
+      className={`text-[10px] font-semibold tracking-wide ${truncate ? 'max-w-fit flex-1 truncate' : 'whitespace-nowrap'}`}
     >
       {label}
     </span>
