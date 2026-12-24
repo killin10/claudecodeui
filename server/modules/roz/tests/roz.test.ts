@@ -34,6 +34,19 @@ after(async () => {
 test('background reports stay quiet and scannable without changing the reporting protocol', async () => {
   const { rozInstructions } = await import('../roz-report.js');
   const task = rozInstructions('task');
+  const reportingRules = [
+    /notify_user, ask_user and deliver_result:.*status updates.*recurring health checks.*decision requests/,
+    /Start .*with one sentence.*what you did.*what you concluded/,
+    /all user decisions and actions.*single numbered list \(1\.\.N\).*not.*separate lists or prose/,
+    /each item.*issue.*specific change you recommend/i,
+    /Summarize passing checks briefly.*without.*step-by-step log/,
+    /everyday language.*not internal shorthand.*boilerplate.*jargon/,
+  ];
+  for (const rule of reportingRules) {
+    assert.match(task, rule);
+    assert.doesNotMatch(rozInstructions(''), rule);
+    assert.doesNotMatch(rozInstructions('task', true), rule);
+  }
   assert.match(task, /notify_user.*0–1.*1–2 sentences/);
   assert.match(task, /routine gates.*tests.*candidate freezes.*deployment checks/);
   assert.match(task, /deliver_result.summary.*5 seconds.*first sentence.*short commit or link/);
