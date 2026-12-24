@@ -14,6 +14,7 @@ import {
 } from '@/modules/roz/utils/rozNavigation';
 import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
+import { DeliveryFollowup } from '@/modules/roz/FollowupsPanel';
 import { applyRozReplyPrefix, copyTextToClipboard, formatDateTime24, highlightTranscriptTarget } from '@/shared/utils';
 import type { RozOutputFile, RozTaskEvent, RozTaskEventKind } from '@shared/roz';
 
@@ -328,7 +329,7 @@ export function RozTaskEventCard({
         <span data-quote-ignore="true" className="text-xs text-muted-foreground">{t('roz:noDeliveredFiles')}</span>
       )}
       {event.files && event.files.length > 0 && (
-        <DeliveredFiles key={event.id} files={event.files} onFileOpen={onFileOpen} />
+        <DeliveredFiles key={'files:'+event.id} files={event.files} onFileOpen={onFileOpen} />
       )}
       {!event.deleted && (
         <div data-quote-ignore="true" className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2.5">
@@ -339,6 +340,7 @@ export function RozTaskEventCard({
           >
             {t('roz:reply')}
           </button>
+          <DeliveryFollowup event={event}/>
           {target?.open && <button type="button" aria-pressed={observed}
             className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent"
             onClick={target.open}>{t(observed ? 'roz:observing' : 'roz:observe')}</button>}

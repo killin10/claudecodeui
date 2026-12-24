@@ -219,9 +219,14 @@ export function hasUpcomingRozCheck(task: RozTask, now: number): boolean {
 /** Match a leading task link or event anchor, including legacy assistant URLs. */
 const ROZ_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/(roz|assistant)(?:#\1-event-\d+|\/tasks\/[^)\s]+)\)\s*/;
 
+/** Remove just the trusted leading Roz task destination, not links in the body. */
+export function stripRozReplyPrefix(value: string): string {
+  return value.replace(ROZ_REPLY_PREFIX_PATTERN, '');
+}
+
 /** Shared by RozPage's reply button and selection actions; keep blockquotes on their own line. */
 export function applyRozReplyPrefix(value: string, prefix: string): string {
-  const body = value.replace(ROZ_REPLY_PREFIX_PATTERN, '');
+  const body = stripRozReplyPrefix(value);
   return body.startsWith('>') ? `${prefix.trimEnd()}\n\n${body}` : prefix + body;
 }
 

@@ -1,3 +1,38 @@
+//----------------- ROZ FOLLOW-UPS ------------
+/** Local time thresholds, in milliseconds. Only the server chooses write timestamps. */
+export const FOLLOWUP_DAY = 86_400_000;
+/** Auto capture stops at seven; user-initiated additions have a separate hard limit. */
+export const FOLLOWUP_LIMITS = { auto: 7, manual: 20, title: 48, point: 160, stale: 14 * FOLLOWUP_DAY } as const;
+/** Share the excerpt guard across extraction and admission. A bare route such as
+ * /schedules is not a local path; absolute paths must have another segment. */
+export function unsafeFollowupText(value: string): boolean {
+  const path = /(?:^|\s)(?:(?:~|\.\.?|[a-z]:)[/\\]\S|\\\S|\/[^/\s]+\/[^/\s]+)/i;
+  const sensitive = /(?:\w+:\/\/|www\.|\bbearer\s|[\w+/=-]{40,}|(?:password|secret|token|api[_-]?key)\s*[:=]|\[REDACTED\])/i;
+  return path.test(value) || sensitive.test(value);
+}
+
+/** A durable owner-scoped timeline entry, never a provider message id. */
+export type FollowupAnchor = { kind: 'main_message' | 'task_delivery'; ref: string };
+/** Live view; closed rows are retained briefly for undo, never returned by the list. */
+export type Followup = {
+  id: number; version: number; anchor: FollowupAnchor; title: string; point: string;
+  state: 'open' | 'snoozed'; updatedAt: number; snoozedUntil: number | null;
+  source: { available: boolean; href: string | null };
+};
+/** The complete bounded snapshot; use serverNow for time-based state changes. */
+export type FollowupSnapshot = { mode: 'off' | 'manual' | 'auto'; serverNow: number; items: Followup[] };
+/** An operation acknowledgement is not a fresh snapshot. */
+export type FollowupReceipt = { id: number; version: number; effect: 'created' | 'existing' | 'changed' };
+/** Available versioned mutations on a captured item. */
+export type FollowupAction = 'snooze' | 'resume' | 'close' | 'reopen';
+/** Only an exact, unique native match can be saved without selecting a source. */
+export type FollowupResolution = {
+  exact: boolean;
+  candidates: { anchor: FollowupAnchor; at: number; excerpt: string }[];
+  before: number | null;
+};
+// ---------------------------
+
 /** Executors with native support for Roz sessions and scoped task tools. */
 export const rozProviders = { opencode: 'OpenCode', codex: 'Codex', antigravity: 'Antigravity', pi: 'Pi' } as const;
 export type RozExecution = { provider: keyof typeof rozProviders; model: string; effort: string; permissionMode: string };

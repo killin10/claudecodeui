@@ -33,6 +33,7 @@ import type { ChatHostExtension } from '@/shared/types';
 import type { RozTask, RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
 
 const rozApi = vi.hoisted(() => ({
+  followups: vi.fn(async () => Response.json({mode:'manual',serverNow:Date.now(),items:[]})),
   workspace: vi.fn(),
   previewWorkspaceMove: vi.fn(),
   moveWorkspace: vi.fn(),

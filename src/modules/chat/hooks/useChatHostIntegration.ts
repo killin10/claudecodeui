@@ -55,6 +55,11 @@ export function useChatHostIntegration({
     textareaRef.current?.focus();
   }, [setInput, textareaRef]);
 
+  const reference = hostExtension?.draftReference;
+  useEffect(() => {
+    if (reference) textareaRef.current?.focus();
+  }, [reference, textareaRef]);
+
   const pendingComposerTransform = hostExtension?.pendingComposerTransform;
   const onComposerTransformApplied = hostExtension?.onComposerTransformApplied;
   useEffect(() => {

@@ -934,7 +934,7 @@ export const rozTasksDb = {
            m.id,
            COALESCE(m.subject_task_id,'') AS task,
            COALESCE(t.title,'') AS title,
-           (t.deletion = 2) AS deleted,
+           (t.deletion <> 0) AS deleted,
            r.session_id AS sessionId,
            m.files_reported AS filesReported,
            m.role AS kind,
@@ -1025,7 +1025,8 @@ export const rozTasksDb = {
       .prepare(
         `SELECT m.subject_task_id AS taskId, m.role AS kind, ${TIMELINE_RUN_REF_SQL} AS reference, m.body
          FROM roz_timeline_entries m
-         WHERE m.id = ? AND m.owner = ? AND m.entry_kind = 'task_event' AND m.role <> 'system'`,
+         WHERE m.id = ? AND m.owner = ? AND m.entry_kind = 'task_event' AND m.role <> 'system'
+           AND EXISTS (SELECT 1 FROM roz_tasks t WHERE t.id=m.subject_task_id AND t.owner=m.owner AND t.deletion=0)`,
       )
       .get(eventId, owner) as { taskId: string; kind: string; reference: string; body: string } | undefined;
   },

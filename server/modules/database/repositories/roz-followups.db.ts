@@ -1,0 +1,114 @@
+import { getConnection } from '@/modules/database/connection.js';
+
+import type { FollowupAnchor } from '../../../../shared/roz.js';
+
+type Row = {
+  id: number;
+  version: number;
+  title: string;
+  point: string;
+  anchor_kind: FollowupAnchor['kind'];
+  anchor_ref: string;
+  updated_at: number;
+  snoozed_until: number | null;
+  closed_at: number | null;
+  available: number;
+  taskId: string | null;
+};
+
+// Historical task events survive deletion. A surviving id alone is not evidence of access.
+const sources = `FROM roz_timeline_entries e
+  LEFT JOIN roz_tasks t ON t.id=e.subject_task_id AND t.owner=e.owner AND t.deletion=0
+  WHERE e.owner=@owner AND e.stream_task_id IS NULL AND e.body<>''
+    AND ((@kind='main_message' AND e.entry_kind='message' AND e.role IN ('user','assistant') AND e.subject_task_id IS NULL)
+      OR (@kind='task_delivery' AND e.entry_kind='task_event' AND e.role='delivery' AND t.id IS NOT NULL))`;
+
+/** The Roz facade uses these owner-scoped queries inside its existing command transactions. */
+export const rozFollowupsDb = {
+  followupRows(owner: number, anchor?: FollowupAnchor): Row[] {
+    // Filter the bounded live set before joining; an anchor lookup also sees its undo tombstone.
+    return getConnection()
+      .prepare(
+        `SELECT f.*, e.subject_task_id AS taskId, e.id IS NOT NULL AS available
+      FROM roz_followups f LEFT JOIN roz_timeline_entries e ON e.owner=f.owner
+      AND e.id=CAST(f.anchor_ref AS INTEGER) AND e.stream_task_id IS NULL AND e.body<>''
+      AND ((f.anchor_kind='main_message' AND e.entry_kind='message' AND e.role IN ('user','assistant') AND e.subject_task_id IS NULL)
+        OR (f.anchor_kind='task_delivery' AND e.entry_kind='task_event' AND e.role='delivery' AND EXISTS (
+          SELECT 1 FROM roz_tasks t WHERE t.owner=f.owner AND t.id=e.subject_task_id AND t.deletion=0)))
+      WHERE f.owner=? AND ${anchor ? 'f.anchor_kind=? AND f.anchor_ref=?' : 'f.closed_at IS NULL'}`,
+      )
+      .all(owner, ...(anchor ? [anchor.kind, anchor.ref] : [])) as Row[];
+  },
+
+  followupSource(owner: number, anchor: FollowupAnchor) {
+    return getConnection()
+      .prepare(`SELECT e.body, e.subject_task_id AS taskId ${sources} AND e.id=@ref`)
+      .get({ owner, ...anchor }) as { body: string; taskId: string | null } | undefined;
+  },
+
+  followupState(owner: number, id: number) {
+    return getConnection()
+      .prepare('SELECT version,closed_at,snoozed_until FROM roz_followups WHERE owner=? AND id=?')
+      .get(owner, id) as Pick<Row, 'version' | 'closed_at' | 'snoozed_until'> | undefined;
+  },
+
+  insertFollowup(owner: number, anchor: FollowupAnchor, title: string, point: string, now: number) {
+    return Number(
+      getConnection()
+        .prepare(
+          `INSERT INTO roz_followups
+      (owner,anchor_kind,anchor_ref,title,point,updated_at) VALUES (?,?,?,?,?,?)`,
+        )
+        .run(owner, anchor.kind, anchor.ref, title, point, now).lastInsertRowid,
+    );
+  },
+
+  updateFollowup(owner: number, id: number, version: number, now: number, until: number | null, closed: boolean) {
+    return getConnection()
+      .prepare(
+        `UPDATE roz_followups SET version=version+1,updated_at=?,snoozed_until=?,closed_at=?
+      WHERE owner=? AND id=? AND version=?`,
+      )
+      .run(now, until, closed ? now : null, owner, id, version).changes;
+  },
+
+  pruneFollowups(owner: number, cutoff: number) {
+    getConnection()
+      .prepare(
+        `DELETE FROM roz_followups WHERE id IN
+      (SELECT id FROM roz_followups WHERE owner=? AND closed_at<? LIMIT 100)`,
+      )
+      .run(owner, cutoff);
+  },
+
+  hasFollowupTrigger(owner: number, task: string) {
+    return !!getConnection().prepare('SELECT 1 FROM roz_triggers WHERE owner=? AND task_id=? LIMIT 1').get(owner, task);
+  },
+
+  // User revision and assistant run_id are the only supported native -> timeline associations.
+  followupCandidates(
+    owner: number,
+    binding: string,
+    role: 'user' | 'assistant',
+    before: number,
+    submission: string | null,
+    body: string | null,
+  ) {
+    const join = role === 'user' ? 'e.id=r.revision' : 'e.run_id=r.id';
+    return getConnection()
+      .prepare(
+        `SELECT DISTINCT e.id, e.body, e.created_at
+      FROM roz_runs r JOIN roz_timeline_entries e ON ${join} AND e.owner=r.owner
+      WHERE r.owner=? AND r.roz_session_id=? AND r.kind='main' AND r.task_id IS NULL
+        AND e.entry_kind='message' AND e.stream_task_id IS NULL AND e.subject_task_id IS NULL
+        AND e.role=? AND e.body<>'' AND e.id<? AND (? IS NULL OR r.submission_id=?)
+        AND (? IS NULL OR trim(replace(e.body,char(13),''),char(10)||char(9)||' ')=?)
+      ORDER BY e.id DESC LIMIT 11`,
+      )
+      .all(owner, binding, role, before, submission, submission, body, body) as Array<{
+      id: number;
+      body: string;
+      created_at: string;
+    }>;
+  },
+};

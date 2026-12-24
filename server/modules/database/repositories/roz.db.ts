@@ -2,6 +2,7 @@ import type { Database } from 'better-sqlite3';
 
 import { ensureTrigger } from '@/modules/database/connection.js';
 
+import { rozFollowupsDb } from './roz-followups.db.js';
 import { rozRunsDb } from './roz-runs.db.js';
 import { rozTasksDb } from './roz-tasks.db.js';
 import { rozWorkspaceDb } from './roz-workspace.db.js';
@@ -175,6 +176,22 @@ CREATE TABLE IF NOT EXISTS roz_profiles (
   daily_run_limit INTEGER NOT NULL DEFAULT 0,
   max_concurrent_runs INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS roz_followups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  anchor_kind TEXT NOT NULL CHECK (length(anchor_kind) BETWEEN 1 AND 32),
+  anchor_ref TEXT NOT NULL CHECK (length(anchor_ref) BETWEEN 1 AND 128),
+  title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 48),
+  point TEXT NOT NULL CHECK (length(trim(point)) BETWEEN 1 AND 160),
+  snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until > 0),
+  closed_at INTEGER CHECK (closed_at IS NULL OR closed_at > 0),
+  updated_at INTEGER NOT NULL CHECK (updated_at > 0),
+  version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+  CHECK (closed_at IS NULL OR snoozed_until IS NULL),
+  UNIQUE(owner,anchor_kind,anchor_ref)
+);
+CREATE INDEX IF NOT EXISTS idx_roz_followups_live
+  ON roz_followups(owner,updated_at DESC,id DESC) WHERE closed_at IS NULL;
 CREATE TABLE IF NOT EXISTS roz_tasks (${ROZ_TASKS_TABLE_COLUMNS_SQL});
 CREATE TABLE IF NOT EXISTS roz_triggers (${ROZ_TRIGGERS_TABLE_COLUMNS_SQL});
 CREATE TABLE IF NOT EXISTS roz_sessions (${ROZ_SESSIONS_TABLE_COLUMNS_SQL});
@@ -773,6 +790,10 @@ export function initializeRoz(db: Database) {
         rozRunsDb.markLegacyMainTools(null, db);
       }
 
+      if (db.prepare("INSERT OR IGNORE INTO app_config(key,value) VALUES ('roz.followups-tools','1')").run().changes) {
+        rozRunsDb.markLegacyMainTools(null, db);
+      }
+
       // Remove legacy per-row snapshot triggers from earlier installs.
       for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
         for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
@@ -845,6 +866,7 @@ export function initializeRoz(db: Database) {
  */
 export const rozDb = {
   ...rozWorkspaceDb,
+  ...rozFollowupsDb,
   ...rozTasksDb,
   ...rozRunsDb,
 };

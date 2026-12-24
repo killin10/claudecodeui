@@ -9,6 +9,7 @@ import { isAssistantReply, redactSessionText, type RozExecution, type RozRun, ty
 import { recordTaskActivity, recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import type { RozRunUsage } from './roz-run-usage.js';
+import { followups } from './roz-followups.service.js';
 import { rozWorkspace } from './roz-workspace.js';
 import {
   afterCommit,
@@ -221,7 +222,12 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
     }
   }
   if (next === 'completed') reconcileDependentTasks(origin.owner, origin.task);
-  return { eventId, status: next };
+  const eligible = result.decision !== undefined && result.outcome === 'completed' &&
+    next === 'completed' && !question && !queued && !paused;
+  return {
+    eventId, status: next,
+    ...(eligible && { followupEffect: followups.capture(origin, current, eventId, result.decision) }),
+  };
 }
 
 // Only the first diagnostic line belongs in the question and its notification preview.

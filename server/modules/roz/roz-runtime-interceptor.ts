@@ -8,6 +8,7 @@ import {
   registerRozProviderHooks,
   registerRuntimeRunInterceptor,
 } from '@/modules/providers/index.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, dispatchIdentity } from '@/shared/index.js';
 import type {
   ActiveRozRunContext,
@@ -67,6 +68,12 @@ export function resolveRozActiveContext(
     const input = JSON.parse(context.context);
     Object.assign(input, rozContext.task(context.owner));
     input.memory = '';
+    delete input.workingMemory;
+    return { ...context, context: JSON.stringify(input) };
+  }
+  if (context.context && process.env.ROZ_FOLLOWUPS_MODE === 'off') {
+    const input = JSON.parse(context.context);
+    delete input.workingMemory;
     return { ...context, context: JSON.stringify(input) };
   }
   return context;
@@ -94,8 +101,20 @@ export function createRozRuntimeInterceptor(runChat: RozChatRunner): RuntimeRunI
     return runChat(session.session_id, Number(writer.userId), command, writer, (output, selection) => {
       if (provider.id !== selection.provider) throw new Error('Roz executor changed.');
       const model = selection.model || session.model;
+      // The interactive run has committed its user message by this point. Echo
+      // only the opaque receipt, not the text, and never forward it to a provider.
+      const { followupReceipt, ...runtimeOptions } = options;
+      if (typeof followupReceipt === 'string' && /^[a-f0-9]{32}$/.test(followupReceipt)) {
+        try {
+          broadcastToConnectedClients(JSON.stringify({
+            kind: 'roz_followup_accepted', sessionId: session.session_id, receipt: followupReceipt,
+          }), Number(writer.userId));
+        } catch {
+          console.warn('Follow-ups receipt unavailable');
+        }
+      }
       const scoped = {
-        ...options,
+        ...runtimeOptions,
         cwd: session.project_path,
         projectPath: session.project_path,
         model,

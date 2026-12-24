@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -12,6 +12,7 @@ import type {
 } from 'react';
 import { EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIcon } from 'lucide-react';
 
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
@@ -297,6 +298,7 @@ export default function ChatComposer({
   const hasPendingPermissions = pendingPermissionRequests.length > 0;
   const hasActivityIndicator = Boolean(activity && !hasPendingPermissions);
 
+  const reference = useContext(ChatHostExtensionContext)?.draftReference;
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
   const canQueueDraft = isLoading && hasAnyInput;
@@ -372,6 +374,7 @@ export default function ChatComposer({
         <SteeredMessageCard key={steer.messageId} steer={steer} providerLabel={providerLabel} />
       ))}
 
+      {reference && <div className="chat-content-width mx-auto">{reference.bar}</div>}
       {queuedDraft && (
         <QueuedMessageCard
           content={queuedDraft.content}

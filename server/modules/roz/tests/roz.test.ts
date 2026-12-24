@@ -1814,6 +1814,7 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
         const sid = String(options.sessionId ?? '');
         const cwd = String(options.cwd ?? options.projectPath ?? '');
         const active = resolveActiveRozContext(cwd, sid);
+        assert.ok(!('followupReceipt' in options));
         seenRuns.push({
           sessionId: sid,
           cwd: options.cwd,
@@ -1840,7 +1841,7 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
   const boundPromise = interceptor(
     fakeProvider,
     'hello Roz',
-    { sessionId: boundSessionId, projectPath: '/wrong/path' },
+    { sessionId: boundSessionId, projectPath: '/wrong/path', followupReceipt: '0'.repeat(32) },
     { userId: owner, send() {} },
     fakeCreateRuntimeContext,
   );

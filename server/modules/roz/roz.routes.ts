@@ -14,6 +14,7 @@ import { rozConsolidation } from './roz-consolidation.service.js';
 import { rozDigestWorker } from './roz-digest-worker.js';
 import { rozDigestService } from './roz-digest.service.js';
 import { archivedMainTurns, mainPresence, taskEvents } from './roz-events.js';
+import { followups } from './roz-followups.service.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
@@ -49,6 +50,20 @@ export function rozRouter() {
         typeof req.query.workspacePath === 'string' ? req.query.workspacePath : undefined,
       ),
     )));
+  router.use('/followups', (_req,res,next) => {
+    res.set('Cache-Control','no-store');
+    next();
+  });
+  const followupId = (value: string) => /^\d+$/.test(value) && String(Number(value)) === value ? Number(value) : NaN;
+  router.get('/followups', (req,res) => res.json(followups.list(owner(req))));
+  router.post('/followups/resolve', (req,res) => res.json(followups.resolve(owner(req),plainBody(req))));
+  router.get('/followups/:id/source', (req,res) => res.json(followups.source(owner(req),followupId(req.params.id))));
+  router.post('/followups', asyncHandler(async (req,res) => {
+    res.json(await followups.write(owner(req),plainBody(req)));
+  }));
+  router.patch('/followups/:id', asyncHandler(async (req,res) => {
+    res.json(await followups.write(owner(req),plainBody(req),followupId(String(req.params.id))));
+  }));
   router.get('/presence', (req, res) => res.json(mainPresence(owner(req))));
   router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0))));
   router.get('/sessions/:session/task', (req, res) => res.json(

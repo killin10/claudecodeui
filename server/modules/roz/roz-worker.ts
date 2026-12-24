@@ -81,6 +81,8 @@ function claim(run: RozRun): boolean {
   const context = parseRozRunInput(run.input);
   if (skipStaleReview(run, context, 'queued')) return false;
   let reportingMode: string | null = null;
+  // Never reuse a queued snapshot, even when the refreshed main list is empty.
+  if ('workingMemory' in context) delete context.workingMemory;
   if (run.task && isTaskRunInput(context)) {
     // Rebuild the allowed fields even for queued work from older releases.
     context.memory = '';

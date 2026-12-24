@@ -199,6 +199,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
       socket.send(JSON.stringify(message));
     } else {
       console.warn('WebSocket not connected');
+      return false;
     }
   }, []);
 

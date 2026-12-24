@@ -69,6 +69,7 @@ export type RozMainRunInput = RozRunInputBase & {
   task?: undefined;
   rozName?: string;
   interactive?: true;
+  workingMemory?: Array<{ id: number; title: string; point: string }>;
   taskUpdates?: ReturnType<typeof taskContext>;
   quotedEvent?: ReturnType<typeof referencedEvents>[number];
   quotedEvents?: ReturnType<typeof referencedEvents>;
@@ -94,6 +95,7 @@ export function parseRozRunInput(raw: string): RozRunInput {
     throw new RozError('invalidResult');
   }
   const record = parsed as Record<string, unknown>;
+  if (record.task) delete record.workingMemory;
   return {
     instructions: typeof record.instructions === 'string' ? record.instructions : '',
     profile: typeof record.profile === 'string' ? record.profile : '',

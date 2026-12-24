@@ -362,6 +362,8 @@ export type GatewayEventKind =
   | 'schedules_changed'
   | 'session_submission_changed'
   | 'roz_task_event'
+  | 'roz_followups_changed'
+  | 'roz_followup_accepted'
   | 'roz_task_deleted'
   | 'roz_session_bound'
   | 'roz_main_turn_settled'

@@ -282,6 +282,9 @@ export async function runRozChat(
         completeEvent,
       );
     }
+    // Make the final assistant timeline anchor available without waiting for
+    // the worker's idle sweep. Settlement still checks the submission state.
+    wakeRozWorker();
   }
 }
 

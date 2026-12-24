@@ -3,6 +3,7 @@ import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifica
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozArtifact, RozRun, RozTaskEvent, RozArchivedMainPage } from '@/shared/index.js';
 
+import { followups } from './roz-followups.service.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozArtifactPath } from './roz-paths.js';
 import { afterCommit, rozService } from './roz.service.js';
@@ -224,7 +225,7 @@ function* referenceLinks(request: string) {
 }
 
 /** Roz main runs and MCP guards resolve links from the user request, never from supplied labels or cached context. */
-export function referencedEvents(owner: number, request: string) {
+export function referencedEvents(owner: number, request: string, quoted?: Set<string>) {
   const quotes: NonNullable<ReturnType<typeof rozDb.getReferencedEvent>>[] = [];
   if (typeof request !== 'string' || !request.includes('](/')) return quotes;
   const seen = new Set<string>();
@@ -233,6 +234,7 @@ export function referencedEvents(owner: number, request: string) {
     const quote = eventId ? rozDb.getReferencedEvent(owner, eventId)
       : task && { taskId: task.id, kind: 'task', reference: task.id, body: task.title };
     if (!quote) continue;
+    if (eventId) quoted?.add(eventId);
     const key = JSON.stringify([quote.taskId, quote.kind, quote.reference]);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -248,8 +250,11 @@ export function referencedEvent(owner: number, request: string) {
 
 /** Interactive roz-session and queued roz-worker turns use the same owner-scoped task snapshot. */
 export function mainTaskContext(owner: number, request: string) {
-  const quotes = referencedEvents(owner, request);
+  const quoted = new Set<string>();
+  const quotes = referencedEvents(owner, request, quoted);
+  const workingMemory = followups.memory(owner, request, quoted);
   return {
+    ...(workingMemory && {workingMemory}),
     taskUpdates: taskContext(owner),
     quotedEvent: quotes[0],
     quotedEvents: quotes.length > 1 ? quotes : undefined,

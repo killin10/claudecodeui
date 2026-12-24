@@ -1,7 +1,8 @@
-import { memo, useCallback, useMemo, useRef } from 'react';
+import { useContext, memo, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
 
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { formatTime24, isGroupedChatMessage } from '@/shared/utils';
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider, DiffLine, Project, QuoteReference } from '@/shared/types';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
@@ -119,6 +120,10 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
       : undefined),
     [isExporting, message, onOpenQuoteSource],
   );
+  const messageAction = useContext(ChatHostExtensionContext)?.messageAction;
+  const hostAction = !isExporting && !message.isThinking && !message.isToolUse && !message.isStreaming &&
+    !message.isLocalCommand && !message.isLocalCommandStdout && !message.sideQuestion &&
+    !message.toolResult && messageAction?.(message);
   const shouldShowUserCopyControl = !isExporting && message.type === 'user' && userCopyContent.trim().length > 0;
   const shouldShowAssistantCopyControl = !isExporting &&
     message.type === 'assistant' &&
@@ -246,6 +251,7 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
                       <GitBranchIcon className="h-3.5 w-3.5" />
                     </button>
                   )}
+                  {shouldShowUserCopyControl && hostAction}
                   {shouldShowUserCopyControl && (
                     <MessageCopyControl content={userCopyContent} messageType="user" />
                   )}
@@ -510,6 +516,7 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
                 {shouldShowAssistantCopyControl && (
                   <MessageSpeakControl content={assistantCopyContent} />
                 )}
+                {shouldShowAssistantCopyControl && hostAction}
                 {/* Which model actually answered, as the provider recorded it
                     on this row. Provenance rather than an affordance, so unlike
                     copy and speak it is not gated on the copy control, and an

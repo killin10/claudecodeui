@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -12,6 +12,7 @@ import type {
 import { useDropzone } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
 
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { isProviderCommand } from '@/shared/utils';
 import { api, ApiRequestError } from '@/shared/api';
 import {
@@ -353,6 +354,13 @@ export function useChatComposerState({
   // to currentSessionId for a just-established session that hasn't been
   // handed back to the parent's `selectedSession` prop yet.
   const sessionKey = selectedSession?.id || currentSessionId || null;
+  const draftReference = useContext(ChatHostExtensionContext)?.draftReference;
+  // A removed or replaced chip cannot accompany an upload already in progress.
+  const referenceRef = useRef(draftReference);
+  useLayoutEffect(() => {
+    referenceRef.current = draftReference;
+    return () => { referenceRef.current = undefined; };
+  }, [draftReference]);
   // Always the composer's own `sendMessage`, never `useWebSocket()` directly,
   // which throws outside a provider and would break the composer's tests.
   const askSideQuestion = useAskSideQuestion(sendMessage);
@@ -997,7 +1005,9 @@ export function useChatComposerState({
       fromComposer = true,
       submittedScope = fromComposer ? draftScopeRef.current : queuedSessionKey,
       submittedRevision = readInputRevision(submittedScope),
-    }: { fromComposer?: boolean; submittedScope?: string | null; submittedRevision?: number } = {}) => {
+      original = durableDraft.content,
+      accepted,
+    }: { original?: string; accepted?: () => void; fromComposer?: boolean; submittedScope?: string | null; submittedRevision?: number } = {}) => {
       const queuedFromOpenComposer = fromComposer && draftScopeRef.current === submittedScope;
       let clearedSubmittedText = false;
       // Attachments are not kept per chat: the queued ones leave even when another chat is
@@ -1006,7 +1016,7 @@ export function useChatComposerState({
         setAttachedFiles((files) => files.filter((file) => !durableDraft.attachments.includes(file)));
       }
       if (queuedFromOpenComposer && readInputRevision(submittedScope) === submittedRevision
-        && inputValueRef.current === durableDraft.content) {
+        && inputValueRef.current === original) {
         clearedSubmittedText = true;
         setInput('');
         inputValueRef.current = '';
@@ -1021,7 +1031,7 @@ export function useChatComposerState({
         }
       } else if (fromComposer && !queuedFromOpenComposer && submittedScope
         && readInputRevision(submittedScope) === submittedRevision
-        && readDraftText(submittedScope) === durableDraft.content) {
+        && readDraftText(submittedScope) === original) {
         // The route can change during an upload before the bound session does, so
         // only the draft that was submitted is cleared.
         clearedSubmittedText = true;
@@ -1057,7 +1067,7 @@ export function useChatComposerState({
             timestamp: new Date(),
           });
           const withTypedSince = (typedSince: string) => (
-            [durableDraft.content, typedSince].filter((part) => part.trim()).join('\n\n')
+            [original, typedSince].filter((part) => part.trim()).join('\n\n')
           );
           if (draftScopeRef.current === submittedScope) {
             const restored = clearedSubmittedText || !fromComposer
@@ -1079,6 +1089,7 @@ export function useChatComposerState({
         }
       }
 
+      accepted?.();
       // Recorded under the session the message was queued FOR, and before
       // the session-switch return below — the queued text must be
       // recallable even when it dispatches without this composer.
@@ -1318,6 +1329,23 @@ export function useChatComposerState({
       // A turn is already in flight: stash this message instead of sending it.
       // Upload attached files now so the queued record contains durable image
       // descriptors that can be sent even if another session is open later.
+      const reference = !queuedSubmission && !editingAnchorId && currentInput.trim() &&
+        !submitOptions?.steerIntoTurn && !submitOptions?.skipCommandInterception &&
+        !currentInput.trimStart().startsWith('/') && draftReference?.session === sessionKey
+        ? draftReference : undefined;
+      const compose = async () => {
+        if (!reference) return currentInput;
+        const content = await reference.compose(currentInput);
+        return referenceRef.current === reference && draftScopeRef.current === submittedScope &&
+          readInputRevision(submittedScope) === submittedRevision ? content : null;
+      };
+      const queue = async (target: string | null, uploadedAttachments: unknown[], options: QueuedDraft['options']) => {
+        const content = reference ? await compose() : currentInput;
+        if (content === null) return;
+        await queueMessage({ content, attachments: currentAttachments, uploadedAttachments, options }, target,
+          { submittedScope, submittedRevision, original: currentInput, accepted: reference?.accepted });
+      };
+
       if (isLoading) {
         // A run can restart in the tiny gap between scheduling and flushing a
         // queued submission. Put the same durable draft back without uploading
@@ -1360,12 +1388,7 @@ export function useChatComposerState({
           return;
         }
 
-        await queueMessage({
-          content: currentInput,
-          attachments: currentAttachments,
-          uploadedAttachments,
-          options: queuedOptions,
-        }, queuedSessionKey, { submittedScope, submittedRevision });
+        await queue(queuedSessionKey, uploadedAttachments, queuedOptions);
         return;
       }
 
@@ -1520,20 +1543,17 @@ export function useChatComposerState({
             return;
           }
           // Attachments were uploaded above; queue the same descriptors.
-          await queueMessage({
-            content: currentInput,
-            attachments: currentAttachments,
-            uploadedAttachments,
-            options: sendOptions,
-          }, targetSessionId, { submittedScope, submittedRevision });
+          await queue(targetSessionId, uploadedAttachments, sendOptions);
           return;
         }
       }
 
+      const outgoing = reference ? await compose() : messageContent;
+      if (outgoing === null) return;
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
       const userMessage: ChatMessage = {
         type: 'user',
-        content: currentInput,
+        content: outgoing,
         images: attachmentRecords.filter(isImageAttachment),
         files: attachmentRecords.filter((attachment) => !isImageAttachment(attachment)),
         timestamp: new Date(),
@@ -1543,7 +1563,30 @@ export function useChatComposerState({
         ...(editingAnchorId ? { replacesAnchorId: editingAnchorId } : {}),
       };
 
-      addMessage(userMessage);
+      const frame = {
+        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
+        sessionId: targetSessionId,
+        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
+        content: outgoing,
+        options: { ...sendOptions, attachments: uploadedAttachments },
+      };
+      // Host validation can outlast a connection. A refused socket write must not
+      // clear the draft, echo it, or mark the session as processing.
+      if (reference) {
+        try {
+          const sent: unknown = reference.dispatch
+            ? await reference.dispatch(extra => sendMessage({ ...frame, options: { ...frame.options, ...extra } }))
+            : sendMessage(frame);
+          if (sent === false) return;
+        } catch {
+          return;
+        }
+        reference.accepted();
+      }
+      // A receipt belongs to the submitted session even after navigation.
+      // Only the local echo and viewport actions belong to the open chat.
+      const stillOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId;
+      if (!reference || stillOpen) addMessage(userMessage);
       // Mark this request as processing in the per-session activity map (the
       // single source of truth the indicator derives from). The id is always
       // concrete at this point — no pending placeholder exists anymore.
@@ -1552,25 +1595,17 @@ export function useChatComposerState({
         canInterrupt: true,
       });
 
-      setIsUserScrolledUp(false);
-      setTimeout(() => scrollToBottom(), 100);
+      if (!reference || stillOpen) {
+        setIsUserScrolledUp(false);
+        setTimeout(() => {
+          if (!reference || draftScopeRef.current === submittedScope) scrollToBottom();
+        }, 100);
+      }
 
       // One message shape for every provider. The backend resolves the
       // provider, project path, and provider-native resume id from the
       // session row; `options` only carries composer-level preferences.
-      sendMessage({
-        // Replacing an already-sent message is its own frame: it changes the
-        // shape of the conversation, so it gets validated separately and can
-        // report why it was refused.
-        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
-        sessionId: targetSessionId,
-        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
-        content: messageContent,
-        options: {
-          ...sendOptions,
-          attachments: uploadedAttachments,
-        },
-      });
+      if (!reference) sendMessage(frame);
       // Only this send's edit: an edit begun in another chat during the upload stays.
       setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
 
@@ -1581,15 +1616,15 @@ export function useChatComposerState({
       recordSentMessage(currentInput, targetSessionId);
       // Attachments are not kept per chat, so only the ones just sent go.
       setAttachedFiles((files) => files.filter((file) => !currentAttachments.includes(file)));
-      // A brand-new chat moves from its project scope to its allocated session id meanwhile.
-      const stillOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId;
       if (!stillOpen) {
-        // The chat left keeps text the user went back and edited during the upload.
-        if (submittedScope && readDraftText(submittedScope) === currentInput) {
+        // Keep newer edits, including ones made while a host receipt was pending.
+        if (submittedScope && (!reference || readInputRevision(submittedScope) === submittedRevision)
+          && readDraftText(submittedScope) === currentInput) {
           writeDraftText(submittedScope, '');
         }
         return;
       }
+      if (reference && readInputRevision(submittedScope) !== submittedRevision) return;
       if (submittedScope) {
         writeDraftText(submittedScope, '');
       }
@@ -1605,6 +1640,7 @@ export function useChatComposerState({
     },
     [
       selectedSession,
+      draftReference,
       askBeforeSendingOverBackgroundWork,
       askSideQuestionAndClear,
       onClearContext,

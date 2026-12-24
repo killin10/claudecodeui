@@ -722,6 +722,11 @@ export const api = {
 
   // Roz workspace, settings, tasks, events, and embedded session binding.
   roz: {
+    followups: () => get('/api/roz/followups', {signal: AbortSignal.timeout(10000)}),
+    resolveFollowup: (body: unknown) => post('/api/roz/followups/resolve',body),
+    followupSource: (id: number) => get(`/api/roz/followups/${id}/source`),
+    createFollowup: (body: unknown) => post('/api/roz/followups',body,{signal: AbortSignal.timeout(10000)}),
+    changeFollowup: (id: number,body: unknown) => patch(`/api/roz/followups/${id}`,body,{signal: AbortSignal.timeout(10000)}),
     models: (provider: string, options: ApiRequestOptions & { workspacePath?: string } = {}) => {
       const { workspacePath, ...requestOptions } = options;
       return get(`/api/roz/models${query({ provider, ...(workspacePath ? { workspacePath } : {}) })}`, requestOptions);

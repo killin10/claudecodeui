@@ -477,6 +477,15 @@ type ChatHostComposerTransform = {
 
 /** Generic host-extension contract allowing outer feature modules to extend Chat without reverse imports. */
 export type ChatHostExtension = {
+  messageAction?: (message: ChatMessage) => ReactNode;
+  /** The host owns the chip. Chat snapshots its text only for an ordinary send. */
+  draftReference?: {
+    session: string;
+    bar: ReactNode;
+    compose: (body: string) => Promise<string | null>;
+    dispatch?: (send: (options: Record<string, unknown>) => unknown) => Promise<boolean>;
+    accepted: () => void;
+  };
   execution?: ChatExecutionOverride;
   /** Localized reply author; does not replace provider or model metadata. */
   assistantAuthorLabel?: string;

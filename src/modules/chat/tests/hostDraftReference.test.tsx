@@ -1,0 +1,212 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+
+import '@/modules/i18n';
+import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
+import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
+import type { ChatHostExtension } from '@/shared/types';
+import type * as Drafts from '@/shared/chatDrafts';
+import { appendQueuedMessage, readDraftText, resetChatDrafts, writeDraftText } from '@/shared/chatDrafts';
+import { readInputHistory } from '@/modules/chat/hooks/useInputHistory';
+
+vi.mock('@/shared/chatDrafts', async (importOriginal) => ({
+  ...(await importOriginal<typeof Drafts>()),
+  appendQueuedMessage: vi.fn(),
+}));
+afterEach(() => {
+  resetChatDrafts();
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function composer(loading = false, host = true) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      Response.json(url.includes('capabilities') ? { success: true, data: { providers: [] } } : []),
+    ),
+  );
+  const sendMessage = vi.fn();
+  const accepted = vi.fn();
+  const compose = vi.fn(async (body: string) => 'REF ' + body);
+  const extension: ChatHostExtension = { draftReference: { session: 'one', bar: <i />, compose, accepted } };
+  const args: Parameters<typeof useChatComposerState>[0] = {
+    selectedProject: { projectId: 'test', displayName: 'test', fullPath: '/project' },
+    selectedSession: { id: 'one' },
+    currentSessionId: 'one',
+    provider: 'pi',
+    permissionMode: 'default',
+    cyclePermissionMode: vi.fn(),
+    resolvePermissionModeForProvider: () => 'default',
+    currentProviderModel: 'test',
+    currentProviderEffort: 'medium',
+    isLoading: loading,
+    canAbortSession: false,
+    tokenBudget: null,
+    sendMessage,
+    onSessionProcessing: vi.fn(),
+    scrollToBottom: vi.fn(),
+    addMessage: vi.fn(),
+    setIsUserScrolledUp: vi.fn(),
+    setPendingPermissionRequests: vi.fn(),
+  };
+  const view = renderHook(
+    (session: string) =>
+      useChatComposerState({
+        ...args,
+        selectedSession: { id: session },
+        currentSessionId: session,
+      }),
+    {
+      initialProps: 'one',
+      wrapper: ({ children }) => (
+        <ChatHostExtensionContext.Provider value={host ? extension : undefined}>
+          {children}
+        </ChatHostExtensionContext.Provider>
+      ),
+    },
+  );
+  const type = (body: string) => act(() => view.result.current.setInput(body));
+  type('draft');
+  const submit = (queued?: Parameters<typeof view.result.current.handleSubmit>[1]) =>
+    act(async () => {
+      await view.result.current.handleSubmit({ preventDefault: vi.fn() } as never, queued);
+    });
+  return { args, sendMessage, view, compose, accepted, submit, type, extension };
+}
+
+test('host attaches once only on successful ordinary send, never on a queued retry', async () => {
+  const { sendMessage, compose, accepted, submit, view } = composer();
+  sendMessage.mockReturnValueOnce(false);
+  await submit();
+  expect(accepted).not.toHaveBeenCalled();
+  expect(view.result.current.input).toBe('draft');
+  await submit();
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ content: 'REF draft' }));
+  expect(accepted).toHaveBeenCalledTimes(1);
+  await submit({ content: 'REF draft', attachments: [], uploadedAttachments: [] });
+  expect(compose).toHaveBeenCalledTimes(2);
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ content: 'REF draft' }));
+});
+test('failed persistence restores plain text and keeps the reference; queue snapshots it once', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { view, accepted, submit } = composer(true);
+  vi.mocked(appendQueuedMessage).mockRejectedValueOnce(Error('offline'));
+  await submit();
+  expect(view.result.current.input).toBe('draft');
+  expect(accepted).not.toHaveBeenCalled();
+  vi.mocked(appendQueuedMessage).mockImplementationOnce(
+    async (_key, draft) => ({ queuedMessage: draft, appended: false }) as never,
+  );
+  await submit();
+  expect(view.result.current.queuedDraft?.content).toBe('REF draft');
+  expect(accepted).toHaveBeenCalledTimes(1);
+});
+test('side questions, steering and slash commands never borrow host context', async () => {
+  const { type, view, compose, submit, accepted } = composer();
+  type('/btw why?');
+  await submit();
+  type('steer');
+  await act(async () => {
+    await view.result.current.handleSendMenuChoice('steer');
+  });
+  expect(compose).not.toHaveBeenCalled();
+  expect(accepted).not.toHaveBeenCalled();
+});
+test('admission refusal or a superseded draft never clears new input', async () => {
+  const { view, submit, extension, type, accepted } = composer();
+  extension.draftReference!.dispatch = async () => false;
+  await submit();
+  expect(accepted).not.toHaveBeenCalled();
+  expect(view.result.current.input).toBe('draft');
+  extension.draftReference!.dispatch = async () => {
+    view.result.current.setInput('newer');
+    return true;
+  };
+  await submit();
+  expect(accepted).toHaveBeenCalledOnce();
+  expect(view.result.current.input).toBe('newer');
+  type('reset');
+});
+test.each(['', 'later edit'])('receipt after navigation only cleans the submitted draft: %s', async (edited) => {
+  const { args, view, extension, accepted, type } = composer();
+  let release!: (ok: boolean) => void;
+  const receipt = new Promise<boolean>((resolve) => {
+    release = resolve;
+  });
+  const dispatch = vi.fn(() => receipt);
+  extension.draftReference!.dispatch = dispatch;
+  const file = new File(['body'], 'note.txt', { type: 'text/plain' });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      Response.json(
+        url === '/api/assets/files' ? { attachments: [{ path: '/assets/note.txt', mimeType: 'text/plain' }] } : [],
+      ),
+    ),
+  );
+  act(() => view.result.current.setAttachedFiles([file]));
+  let sending!: Promise<void>;
+  await act(async () => {
+    sending = view.result.current.handleSubmit({ preventDefault: vi.fn() } as never);
+  });
+  expect(dispatch).toHaveBeenCalledOnce();
+  expect(readDraftText('one')).toBe('draft');
+  view.rerender('two');
+  type('other session');
+  if (edited) writeDraftText('one', edited);
+  const otherFile = new File(['next'], 'new.txt');
+  act(() => view.result.current.setAttachedFiles([file, otherFile]));
+  await act(async () => {
+    release(true);
+    await sending;
+  });
+  expect(accepted).toHaveBeenCalledOnce();
+  expect(args.addMessage).not.toHaveBeenCalled();
+  expect(args.setIsUserScrolledUp).not.toHaveBeenCalled();
+  expect(args.onSessionProcessing).toHaveBeenCalledWith('one', expect.anything());
+  expect(readInputHistory('one').at(-1)).toBe('draft');
+  expect(view.result.current.attachedFiles).toEqual([otherFile]);
+  expect(readDraftText('one')).toBe(edited);
+  expect(readDraftText('two')).toBe('other session');
+  expect(view.result.current.input).toBe('other session');
+  view.rerender('one');
+  expect(view.result.current.input).toBe(edited);
+});
+
+test('upload failure keeps both draft and pending chip, without composing or sending', async () => {
+  const { view, submit, sendMessage, accepted, compose } = composer();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      throw Error('upload failed');
+    }),
+  );
+  act(() => view.result.current.setAttachedFiles([new File(['text'], 'note.txt', { type: 'text/plain' })]));
+  await submit();
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(accepted).not.toHaveBeenCalled();
+  expect(compose).not.toHaveBeenCalled();
+  expect(view.result.current.input).toBe('draft');
+});
+test('an edited turn does not carry a new reference', async () => {
+  const { view, submit, sendMessage, accepted } = composer();
+  act(() =>
+    view.result.current.beginEditMessage({
+      type: 'user',
+      content: 'replacement',
+      timestamp: 1,
+      transcriptAnchorId: 't',
+    }),
+  );
+  await submit();
+  expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'chat.edit-send', content: 'replacement' }));
+  expect(accepted).not.toHaveBeenCalled();
+});
+test('a non-host chat still sends exactly the draft', async () => {
+  const { submit, sendMessage } = composer(false, false);
+  await submit();
+  expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ content: 'draft' }));
+});

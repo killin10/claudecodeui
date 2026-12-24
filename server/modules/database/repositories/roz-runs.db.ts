@@ -543,7 +543,7 @@ export const rozRunsDb = {
   updateRunForRestart(runId: string, submissionId: string, capability: string, instruction: string) {
     getConnection()
       .prepare(
-        "UPDATE roz_runs SET submission_id = ?, capability = ?, input = json_set(input, '$.restartInstruction', ?) WHERE id = ?",
+        "UPDATE roz_runs SET submission_id = ?, capability = ?, input = json_set(json_remove(input, '$.workingMemory'), '$.restartInstruction', ?) WHERE id = ?",
       )
       .run(toNullableId(submissionId), toNullableId(capability), instruction, runId);
   },
