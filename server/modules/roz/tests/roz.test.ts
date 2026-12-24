@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,7 @@ await writeFile(process.env.DATABASE_PATH, '');
 const { rozService, command, pruneOldCommands } = await import('../roz.service.js');
 const { reportResult, settle } = await import('../roz-results.js');
 const { resumeRozRun } = await import('../roz-session.js');
+const { rozInstructions } = await import('../roz-report.js');
 before(async () => {
   assert.equal(getConnection().name, process.env.DATABASE_PATH);
   await initializeDatabase();
@@ -31,8 +33,7 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-test('background reports stay quiet and scannable without changing the reporting protocol', async () => {
-  const { rozInstructions } = await import('../roz-report.js');
+test('background reports stay quiet and scannable without changing the reporting protocol', () => {
   const task = rozInstructions('task');
   const reportingRules = [
     /notify_user, ask_user and deliver_result:.*status updates.*recurring health checks.*decision requests/,
@@ -71,6 +72,28 @@ test('background reports stay quiet and scannable without changing the reporting
   assert.match(task, /cumulative digest.*80–180.*entire task/);
   assert.match(task, /never create external timers.*trackingCron.*deadline fires/);
   assert.doesNotMatch(rozInstructions(''), /deliver_result.summary/);
+});
+
+test('execution instructions keep artifacts structured and readable', () => {
+  const task = rozInstructions('task');
+  assert.match(task, /design proposals, analysis reports.*artifacts.*complete, natural sentences/);
+  assert.match(task, /user scenarios and behavior.*rules and limits.*implementation and acceptance criteria/);
+  assert.match(task, /headings, lists or tables/);
+  assert.match(task, /Never save space.*telegraphic shorthand or stacked phrases/);
+  assert.match(task, /Do not mix user behavior with low-level parameters.*cram fields or test cases into one paragraph/);
+});
+
+test('reviewers must request a specific rewrite when readability impairs understanding', () => {
+  const review = rozInstructions('task', true);
+  assert.match(review, /design proposals, analysis reports and delivery summaries for readability/);
+  assert.match(review, /telegraphic shorthand.*dense jargon.*poor structure.*mixing user behavior with implementation details/);
+  assert.match(review, /obscures meaning, call request_changes.*what to rewrite and how/);
+});
+
+test('background readability rules leave the main prompt byte-for-byte unchanged', () => {
+  // Pin the main prompt from 5ace982b without duplicating its full text.
+  assert.equal(createHash('sha256').update(rozInstructions('')).digest('hex'),
+    'f73ec323b1c6359ac3c01f4620845a8b7786cd423e6aae6980b69e84ef6cf7df');
 });
 
 test('memory summaries use top-level single-line frontmatter or the first body line', async () => {
