@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { nextScheduleTime, scheduleTiming } from '@/modules/schedules/index.js';
-import { providerCapabilitiesService } from '@/modules/providers/index.js';
+import { providerCapabilitiesService, providerRuntimeService } from '@/modules/providers/index.js';
+import { submissionDispatcher } from '@/modules/session-control/index.js';
 import { getConnection, rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import {
@@ -51,6 +52,8 @@ export type RozTaskRunInput = RozRunInputBase & {
     artifacts: Array<{ title: string; body: string }>;
   };
   reviewGit?: Record<string, string>;
+  /** Codex fixes the tool set at thread creation, even across live policy changes. */
+  nativeReviewTools?: boolean;
   humanReviewReply?: boolean;
   /** Marks only automatic rechecks, so a newer reply may safely replace them. */
   refreshReview?: boolean;
@@ -253,6 +256,55 @@ export function command<T>(owner: number, key: string, args: unknown, apply: () 
     const result = apply();
     rozDb.insertCommand(owner, key, fingerprint, JSON.stringify(result));
     return result;
+  });
+}
+
+// Only the promise for concurrent retries is transient. The committed command
+// and its FIFO fallback already describe the safe outcome if the process exits.
+const steeringReplies = new Map<string, Promise<boolean>>();
+
+function replyTarget(owner: number, item: RozTask, approval: number, input: Record<string, unknown>) {
+  if (item.status !== 'running' || item.approval || approval || item.questionId || input.questionId ||
+      input.approve || input.reopen || rozDb.getGovernance(owner).paused ||
+      rozDb.hasRunInState({ task: item.id, state: 'queued' })) return;
+  const run = rozDb.steerableExecutor(owner, item.id);
+  if (!run || run.revision !== item.revision ||
+      !providerCapabilitiesService.getProviderCapabilities(run.provider).supportsSteering) return;
+  const context = parseRozRunInput(run.input);
+  if (!isTaskRunInput(context) || context.approvalQuestion || context.humanReviewReply) return;
+  return { run, context };
+}
+
+async function steerReply(target: NonNullable<ReturnType<typeof replyTarget>>, current: RozTask,
+  body: string, fallback: string, commandKey?: string) {
+  const { run, context } = target;
+  const { owner } = run;
+  const { id, title, criteria, approval, reviewPolicy, revision } = current;
+  const stage = { revision, title, criteria, approval, reviewPolicy };
+  const message = [
+    'Live correction from reply_to_task. Immediately stop work conflicting with this update.',
+    'Follow the full user message and latest task fields below. Earlier review approvals do not cover this revision.',
+    reviewPolicy?.enabled
+      ? 'Request fresh review before deployment or commit. If request_review is not listed, use the supplied local reporting command.'
+      : 'Review is disabled for this stage.',
+    JSON.stringify(stage), body,
+  ].join('\n\n');
+  // chat.steer only forwards attachment descriptors and messageId, never this internal flag.
+  const accepted = await providerRuntimeService.steer(run.provider, run.session, message,
+    { messageId: fallback, rozReply: true });
+  if (!accepted) return false;
+  return runCommittedTransaction(() => {
+    const live = rozDb.steerableExecutor(owner, id);
+    if (!live || live.id !== run.id || live.submission !== run.submission || live.revision !== run.revision) return false;
+    // Only adopt this reply's snapshot, never a later queued revision or an old authorization.
+    if (run.provider === 'codex') context.nativeReviewTools ??= Boolean(context.task.reviewPolicy?.enabled);
+    Object.assign(context.task, stage);
+    context.request = body;
+    if (context.review?.action === 'approve_review') delete context.review;
+    if (!rozDb.consumeSteeredReply(run, fallback, revision, serializeRozRunInput(context))) return false;
+    if (commandKey) rozDb.markReplySteered(owner, commandKey);
+    notifyTasksChanged(owner);
+    return true;
   });
 }
 
@@ -870,7 +922,16 @@ export const rozService = {
       return current;
     });
   },
-  reply(owner: number, id: string, input: Record<string, unknown>) {
+  async replyCommand(owner: number, id: string, input: Record<string, unknown>, key: string) {
+    const receipt = command(owner, key, input, () => {
+      rozService.reply(owner, id, input, key);
+      const { title, status } = task(owner, id);
+      return { taskId: id, accepted: true, title, status, effective: 'next_run' as 'next_run' | 'steered' };
+    });
+    const pending = steeringReplies.get(key);
+    return pending && await pending ? { ...receipt, effective: 'steered' as const } : receipt;
+  },
+  reply(owner: number, id: string, input: Record<string, unknown>, commandKey?: string) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
       const title = input.title === undefined ? item.title : bounded(input.title, 'title', 200);
@@ -913,15 +974,27 @@ export const rozService = {
           JSON.stringify({ body, approved: input.approve === true }),
         );
       }
+      const target = !beforeFirst && replyTarget(owner, item, approval, input);
+      const stale = rozDb.supersedeReviewer(id, policy === undefined);
       if (item.reviewPolicy) {
-        // Keep actionable comments on ordinary supplements, not instructions to fix a superseded phase.
-        rozDb.cancelPendingReviews(id, { includeChanges: policy !== undefined || criteria !== item.criteria });
+        // Keep comments from a completed reviewer, never the handoff of a refunded round.
+        rozDb.cancelPendingReviews(id, { includeChanges: Boolean(stale) || policy !== undefined || criteria !== item.criteria });
       }
+      if (stale) afterCommit(() => {
+        // The dispatcher verifies submission ownership and publishes terminal.
+        // A transient refusal leaves the run active for the worker to retry.
+        void submissionDispatcher.cancel(owner, stale.session, stale.submission)
+          .catch(() => {}).finally(wakeRozWorker);
+      });
       rozDb.insertMessage(owner, id, 'user', body);
       const status = ['paused', 'running'].includes(item.status) ? item.status : 'queued';
       rozDb.updateTaskAfterReply(id, status, Date.now(), { title, criteria, approval, reviewPolicy: policy });
       const current = task(owner, id);
       notifyTasksChanged(owner, title !== item.title);
+      const log = (steered: boolean) => console.info('[Roz] reply_to_task', {
+        task: id, revision: current.revision, effective: steered ? 'steered' : 'next_run',
+      });
+      if (!target) afterCommit(() => log(false));
       if (beforeFirst) {
         // Bound the accumulated request at write time, never truncate accepted instructions at unlock.
         bounded(rozDb.firstRunAdditions(owner, id), 'body', 100000, true);
@@ -942,7 +1015,21 @@ export const rozService = {
             ? rozDb.isReviewQuestion(owner, id, item.questionId) : undefined,
         },
       );
-      afterCommit(() => wakeRozWorker());
+      // Reserve a durable successor before the asynchronous RPC. FIFO prevents
+      // it from running ahead of this turn; a racing report sees it immediately.
+      afterCommit(() => {
+        wakeRozWorker();
+        if (!target) return;
+        const pending = steerReply(target, current, body, result.run, commandKey)
+          .catch(() => false)
+          .then(steered => {
+            if (commandKey) steeringReplies.delete(commandKey);
+            log(steered);
+            if (!steered) wakeRozWorker();
+            return steered;
+          });
+        if (commandKey) steeringReplies.set(commandKey, pending);
+      });
       return result;
     });
   },

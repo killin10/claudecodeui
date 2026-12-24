@@ -181,6 +181,7 @@ async function submit(run: RozRun) {
   });
   if (submittedId && running) {
     watchedSubmissions.set(submittedId, run.id);
+    submissionDispatcher.wake();
   }
 }
 
@@ -207,11 +208,14 @@ async function processRun(run: RozRun) {
   const row = sessionControlService.submission(run.owner, run.session, run.submission);
   if (['queued', 'running', 'waiting-for-input'].includes(row.state)) {
     if (running) watchedSubmissions.set(run.submission, run.id);
-    if (stop) await submissionDispatcher.cancel(run.owner, run.session, run.submission);
+    if (run.role === 'reviewer' && run.error === 'superseded') {
+      // Never free the slot on a failed abort: the submission may still be running.
+      await submissionDispatcher.cancel(run.owner, run.session, run.submission).catch(() => {});
+    } else if (stop) await submissionDispatcher.cancel(run.owner, run.session, run.submission);
     return;
   }
   watchedSubmissions.delete(run.submission);
-  if (!(await quiescent(run, stop))) return;
+  if (!(await quiescent(run, stop || (run.role === 'reviewer' && run.error === 'superseded')))) return;
   if (!stop && run.task && row.state === 'succeeded' && Date.now() - Date.parse(row.updatedAt) < REPORT_GRACE_MS
     && rozDb.needsExecutorReport(run.id)) return;
   const snapshot = run.session && await providerTokenUsageService.getSessionTokenUsage(run.session).catch(() => null);

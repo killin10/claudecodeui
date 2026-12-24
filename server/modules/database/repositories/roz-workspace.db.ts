@@ -25,6 +25,12 @@ export const rozWorkspaceDb = {
     idempotencyReceiptsDb.save(owner, ROZ_COMMAND_SCOPE, key, fingerprint, resultJson);
   },
 
+  // Change the replay answer in the same commit that consumes this reply's fallback.
+  markReplySteered(owner: number, key: string) {
+    getConnection().prepare(`UPDATE idempotency_receipts SET response=json_set(response,'$.effective','steered')
+      WHERE user_id=? AND scope=? AND token=?`).run(owner, ROZ_COMMAND_SCOPE, key);
+  },
+
   pruneOldCommands(keepPerOwner: number, maxAgeDays = 30, nowMs = Date.now()) {
     idempotencyReceiptsDb.pruneRozCommands(keepPerOwner, maxAgeDays, nowMs);
   },

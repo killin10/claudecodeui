@@ -354,6 +354,24 @@ for (const withImages of [false, true]) {
   });
 }
 
+test('Codex only accepts a controlled Roz correction while the same native turn is live', async t => {
+  const host = Reflect.construct(CodexRozHost, [{ owner: 1, task: 'task', role: 'executor', capability: '', context: null }]);
+  t.mock.method(CodexRozHost, 'forSession', () => host);
+  const { run, rpc } = fixture(t, () => {});
+  const running = run({ unattended: true });
+  await new Promise(resolve => setImmediate(resolve));
+  const original = rpc.call.bind(rpc);
+  t.mock.method(rpc, 'call', async (method: string, params: AnyRecord) => {
+    if (method !== 'turn/steer') return original(method, params);
+    if (params.clientUserMessageId === 'late') rpc.complete();
+    return { turnId: 'turn' };
+  });
+  assert.equal(await codexRuntime.steer('app-session', 'direct', { messageId: 'direct' }), false);
+  assert.equal(await codexRuntime.steer('app-session', 'reply', { messageId: 'reply', rozReply: true }), true);
+  assert.equal(await codexRuntime.steer('app-session', 'late', { messageId: 'late', rozReply: true }), false);
+  await running;
+});
+
 test('Codex steering only falls back on an explicit inactive-turn rejection', async t => {
   const { run, rpc } = fixture(t, () => {});
   const running = run();

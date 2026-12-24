@@ -1859,6 +1859,28 @@ test('missed background completion and delivery events reconcile cards, release 
   }
 });
 
+test('OpenCode limits Roz inbox steering to controlled replies', async t => {
+  const { registerRozProviderHooks } = await import('../services/roz-mcp-bridge.service.js');
+  t.after(() => registerRozProviderHooks(null));
+  registerRozProviderHooks({
+    resolveActiveContext: () => ({ owner: 1, task: 'task', role: 'executor', capability: '', reportToken: '', context: null }),
+  });
+  let direct: Promise<boolean> | undefined;
+  let reply: Promise<boolean> | undefined;
+  const result = await runTurn({
+    scenario: { steps: [], steering: 'normal' },
+    onFrame(frame) {
+      if (frame.content !== 'ready to steer' || reply) return;
+      direct = opencodeRuntime.steer('app-session', 'direct', { messageId: 'direct' });
+      reply = opencodeRuntime.steer('app-session', 'new scope', { messageId: 'correction', rozReply: true });
+    },
+  });
+  assert.equal(result.error, null);
+  assert.equal(await direct, false);
+  assert.equal(await reply, true);
+  assert.ok(result.frames.some(frame => frame.steerMessageId === 'correction' && frame.content === 'new scope'));
+});
+
 for (const steering of ['normal', 'stranded'] as const) {
   test(`V2 steering ${steering}: native inbox reaches the transcript before completion`, async () => {
     let sent: Promise<boolean> | undefined;

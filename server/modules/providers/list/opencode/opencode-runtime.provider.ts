@@ -431,10 +431,11 @@ class OpenCodeRun {
   }
 
   private async steer(command: string, options: AnyRecord): Promise<boolean> {
-    if (this.isRoz || !this.foregroundStarted || this.rootIdle || this.error || this.ended || this.turn.aborted || this.completeSent || !this.turn.client || !this.turn.providerSessionId) {
+    if ((this.isRoz && options.rozReply !== true) || !this.foregroundStarted || this.rootIdle || this.error || this.ended || this.turn.aborted || this.completeSent || !this.turn.client || !this.turn.providerSessionId) {
       return false;
     }
-    return this.steering.send(command, options);
+    const accepted = await this.steering.send(command, options);
+    return accepted && (!this.isRoz || !(this.ended || this.completeSent || this.turn.aborted || this.error));
   }
 
   private sessionId = () => this.appSessionId ?? this.turn.providerSessionId ?? this.turn.key;

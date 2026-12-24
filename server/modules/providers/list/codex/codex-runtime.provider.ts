@@ -233,7 +233,7 @@ class CodexRun {
 
   private async sendSteer(command: string, options: AnyRecord): Promise<boolean> {
     const turnId = this.events.activeTurns.get(this.threadId);
-    if (this.roz || !turnId || !this.connection || this.stopped || this.reportedComplete || this.mainComplete) {
+    if ((this.roz && options.rozReply !== true) || !turnId || !this.connection || this.stopped || this.reportedComplete || this.mainComplete) {
       return false;
     }
     const cwd = this.options.cwd || this.options.projectPath || process.cwd();
@@ -247,7 +247,8 @@ class CodexRun {
         clientUserMessageId: options.messageId, input,
       }, { disconnectOnTimeout: false });
       if (result?.turnId !== turnId) throw new Error('Codex returned an unexpected steering turn ID');
-      return true;
+      // Native completion can win before terminal probes finish and the submission settles.
+      return !this.roz || (!this.stopped && this.events.activeTurns.get(this.threadId) === turnId);
     } catch (error) {
       // Only a native precondition rejection is safe to resend as a new turn.
       if (error instanceof Error && 'code' in error && error.code === -32600

@@ -25,6 +25,11 @@ type RozRunRow = {
   reported: number;
 };
 
+function refundReviewRounds(taskId: string, count: number) {
+  if (count) getConnection().prepare(`UPDATE roz_tasks SET review_policy = json_set(review_policy, '$.round',
+    max(0, json_extract(review_policy, '$.round') - ?)) WHERE id=? AND review_policy <> ''`).run(count, taskId);
+}
+
 function toNullableId(value: string | null | undefined): string | null {
   return value && value.length > 0 ? value : null;
 }
@@ -189,7 +194,7 @@ export const rozRunsDb = {
 
   // Roz worker checks the first submitted turn before resuming a thread with fixed native tools.
   executorReviewToolsChanged(rozSessionId: string, enabled: boolean) {
-    const initial = getConnection().prepare(`SELECT json_extract(input, '$.task.reviewPolicy.enabled')
+    const initial = getConnection().prepare(`SELECT COALESCE(json_extract(input, '$.nativeReviewTools'), json_extract(input, '$.task.reviewPolicy.enabled'))
       FROM roz_runs WHERE roz_session_id = ? AND submission_id IS NOT NULL ORDER BY seq LIMIT 1`)
       .pluck().get(rozSessionId);
     return initial !== undefined && Boolean(initial) !== enabled;
@@ -416,10 +421,45 @@ export const rozRunsDb = {
       .all({ taskId, state: options.state ?? 'queued', id: options.id ?? null,
         includeChanges: Number(Boolean(options.includeChanges)), now: new Date().toISOString() }) as
         Array<Pick<RozRun, 'role'>>;
-    const refund = retired.filter(row => row.role === 'reviewer').length;
-    if (refund) db.prepare(`UPDATE roz_tasks SET review_policy = json_set(review_policy, '$.round',
-      max(0, json_extract(review_policy, '$.round') - ?)) WHERE id=? AND review_policy <> ''`).run(refund, taskId);
+    refundReviewRounds(taskId, retired.filter(row => row.role === 'reviewer').length);
     return retired.length;
+  },
+
+  // Keep the FIFO slot until submission terminal. The cancellation reason is also
+  // the one-shot refund guard across replies, late verdicts and worker restarts.
+  supersedeReviewer(taskId: string, refund: boolean) {
+    const retired = getConnection().prepare(`UPDATE roz_runs SET error='superseded'
+      WHERE task_id=? AND state='active' AND submission_id IS NOT NULL AND error<>'superseded'
+        AND roz_session_id IN (SELECT id FROM roz_sessions WHERE task_id=? AND role='reviewer')
+      RETURNING session_id AS session, submission_id AS submission`).get(taskId, taskId) as
+      Pick<RozRun, 'session' | 'submission'> | undefined;
+    if (retired && refund) refundReviewRounds(taskId, 1);
+    return retired;
+  },
+
+  isSupersededReviewer(runId: string) {
+    return Boolean(getConnection().prepare("SELECT 1 FROM roz_runs WHERE id=? AND state='active' AND error='superseded'").get(runId));
+  },
+
+  // Used before injection and again in the ACK transaction: a terminal submission
+  // can still have an active Roz row while the worker drains native background work.
+  steerableExecutor(owner: number, taskId: string): RozRun | undefined {
+    const row = getConnection().prepare(`SELECT r.*, b.role FROM roz_runs r
+      JOIN roz_sessions b ON b.id=r.roz_session_id AND b.session_id=r.session_id AND b.is_current=1
+      JOIN session_submissions s ON s.id=r.submission_id AND s.session_id=r.session_id AND s.user_id=r.owner
+      WHERE r.owner=? AND r.task_id=? AND r.state='active' AND b.role='executor'
+        AND s.state='running' AND r.reported=0 AND r.trigger_id IS NULL`).get(owner, taskId) as RozRunRow | undefined;
+    return row && decodeRun(row);
+  },
+
+  // Caller holds the reply ACK transaction. Never consume a later reply, a
+  // claimed successor or a fallback that a stop has already cancelled.
+  consumeSteeredReply(run: RozRun, fallback: string, revision: number, input: string) {
+    const db = getConnection();
+    if (!db.prepare(`DELETE FROM roz_runs WHERE id=? AND task_id=? AND revision=?
+      AND state='queued' AND submission_id IS NULL`).run(fallback, run.task, revision).changes) return false;
+    db.prepare('UPDATE roz_runs SET revision=?, input=? WHERE id=?').run(revision, input, run.id);
+    return true;
   },
 
   /** The worker checks the FIFO tail without counting the queued candidate itself. */

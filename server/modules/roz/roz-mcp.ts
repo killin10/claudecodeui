@@ -6,6 +6,7 @@ import { rozProviders, type RozExecution, type RozRun } from '@/shared/index.js'
 
 import { FOLLOWUP_LIMITS } from '../../../shared/roz.js';
 
+import { RozError } from './roz-i18n.js';
 import { followups } from './roz-followups.service.js';
 import { resolveTaskExecution } from './roz-actions.js';
 import { rozDigestService } from './roz-digest.service.js';
@@ -136,7 +137,7 @@ const tools = [
   ),
   tool(
     'reply_to_task',
-    'Deliver the user’s actual answer or new instructions. Omit unchanged fields. requiresApproval:true starts a fresh draft gate; false cannot waive a pending gate. Use approve:true only with the current questionId and explicit approval. Supplying review replaces the policy and resets its budget; enabled:false disables it.',
+    'Deliver the user’s actual answer or new instructions. effective: steered means accepted by the running executor; next_run means saved for later execution. Omit unchanged fields. requiresApproval:true starts a fresh draft gate; false cannot waive a pending gate. Use approve:true only with the current questionId and explicit approval. Supplying review replaces the policy and resets its budget; enabled:false disables it.',
     {
       ...stageFields,
       taskId: text,
@@ -194,7 +195,7 @@ const reviewerTools = [
 function availableTools(run: RozRun, input = parseRozRunInput(run.input)) {
   if (!run.task) return tools;
   if (run.role === 'reviewer') return reviewerTools;
-  // A reply applies to the next turn. Match this turn's prompt and delivery gate even during a concurrent edit.
+  // Only an acknowledged steer updates the effective snapshot; queued edits never change this turn’s tools.
   return input.task?.reviewPolicy?.enabled ? reviewTaskTools : taskTools;
 }
 
@@ -228,8 +229,13 @@ async function report(run: RozRun & { capability: string }, name: string, args: 
     }
   }
   return command(run.owner, 'report:' + id, args, () => {
-    if (reviewer && (liveRun(run.capability) ?? reportingRun(run.capability))?.id !== run.id)
-      throw new Error('Roz turn has ended.');
+    if (reviewer) {
+      const live = liveRun(run.capability) ?? reportingRun(run.capability);
+      if (live?.id !== run.id) throw new Error('Roz turn has ended.');
+      // A steering ACK during asynchronous model discovery changed this same
+      // run's scope. Reject the stale request without retiring the live turn.
+      if (live.revision !== run.revision) throw new RozError('reviewRevisionChanged', 409);
+    }
     const review = name === 'request_review' || run.role === 'reviewer';
     requireRunningTask(run, review);
     if (input.task?.reviewPolicy?.enabled) {
@@ -332,11 +338,7 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
     // A newly assigned task can only receive a follow-up from a later user message.
     if (rozDb.isTaskCreatedByRun(owner, id, run.id))
       throw new Error('This task was just accepted. Wait for a new user reply.');
-    return command(owner, run.id + ':reply:' + id, args, () => {
-      rozService.reply(owner, id, args);
-      const { title, status } = rozService.task(owner, id);
-      return { taskId: id, accepted: true, title, status, effective: 'next_run' };
-    });
+    return rozService.replyCommand(owner, id, args, run.id + ':reply:' + id);
   }
   const detail = rozService.detail(owner, id);
   if (name === 'get_task')

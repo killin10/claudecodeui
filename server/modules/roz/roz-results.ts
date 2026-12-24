@@ -10,6 +10,7 @@ import { recordTaskActivity, recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import type { RozRunUsage } from './roz-run-usage.js';
 import { followups } from './roz-followups.service.js';
+import { wakeRozWorker } from './roz-wake.js';
 import { rozWorkspace } from './roz-workspace.js';
 import {
   afterCommit,
@@ -188,7 +189,9 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
   const question = queued && result.outcome === 'completed' ? '' : validated.question;
   const paused = current.status === 'paused';
   const next = paused && (queued || question) ? 'paused' : reviewQuestion && question ? 'waiting' : queued ? 'queued' : status;
-  rozDb.updateTaskReport(origin.task, next, summary, Date.now(), validated.digest);
+  // A superseded delivery is progress. The queued reply owns this revision
+  // and must still be able to request review after it takes over.
+  rozDb.updateTaskReport(origin.task, next, summary, Date.now(), validated.digest, !queued || Boolean(question));
 
   let eventId: number;
   if (queued && !question) {
@@ -262,6 +265,11 @@ export function settle(
       state = 'failed';
       output = `${rozStrings(run.owner).failed} [ROZ_MISSING_REPORT]`;
     }
+    const superseded = run.role === 'reviewer' && rozDb.isSupersededReviewer(run.id);
+    if (superseded) {
+      state = 'cancelled';
+      output = '';
+    }
     const ok = state === 'succeeded';
     const ending = rozDb.isRunEndRequested(run.id);
     if (!rozDb.settleActiveRun(run.id, state, ok ? '' : output, usage)) return;
@@ -278,6 +286,8 @@ export function settle(
         rozDb.failTaskDeletion(run.task, output, Date.now());
       return;
     }
+    if (rozDb.hasQueuedSuccessor(run)) afterCommit(wakeRozWorker);
+    if (superseded && current.status !== 'stopping') return;
     const reported = rozDb.getRunReportedFlag(run.id);
     if (run.role === 'reviewer' && (!reported || !ok) && current.status !== 'stopping') {
       // Even an acknowledged approval cannot survive an interrupted reviewer.
@@ -311,7 +321,7 @@ export function settle(
     }
     const outcome = status;
     // Fail the occurrence, not the recurring schedule. Do not strand an already queued reply.
-    if (status === 'failed' && rozDb.hasQueuedSuccessor(run)) {
+    if ((status === 'failed' || (status === 'interrupted' && current.status !== 'stopping')) && rozDb.hasQueuedSuccessor(run)) {
       // The successor owns the revision; incrementing it here invalidates its review snapshot.
       recordTaskEvent(run, 'issue', summary);
       return;

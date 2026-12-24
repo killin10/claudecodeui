@@ -712,10 +712,10 @@ export const rozTasksDb = {
       .run(id);
   },
 
-  updateTaskReport(id: string, status: RozStatus, summary: string, updated: number, digest = '') {
+  updateTaskReport(id: string, status: RozStatus, summary: string, updated: number, digest = '', advanceRevision = true) {
     getConnection()
-      .prepare("UPDATE roz_tasks SET status=?, summary=?, digest=COALESCE(NULLIF(?,''),digest), updated=?, revision=revision+1 WHERE id=?")
-      .run(status, summary, digest, updated, id);
+      .prepare("UPDATE roz_tasks SET status=?, summary=?, digest=COALESCE(NULLIF(?,''),digest), updated=?, revision=revision+? WHERE id=?")
+      .run(status, summary, digest, updated, Number(advanceRevision), id);
   },
 
   updateTaskSummary(owner: number, id: string, summary: string, updated: number) {

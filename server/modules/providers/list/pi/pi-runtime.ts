@@ -420,14 +420,14 @@ export const piRuntime: IProviderRuntime = {
   askSideQuestion: askPiSideQuestion,
   async steer(sessionId, command, options) {
     const turn = active.get(sessionId);
-    if (!turn || !turn.canSteer || !turn.rpc) return false;
+    const rozReply = options.rozReply === true;
+    if (!turn || !turn.canSteer(rozReply) || !turn.rpc) return false;
     const messageId = typeof options.messageId === 'string' && options.messageId.length > 0
       ? options.messageId
       : undefined;
     return turn.dedupeSteer(messageId, async () => {
-      if (!turn.canSteer || !turn.rpc) return false;
-      const prepared = await preparePiUserInput(command, options, turn.projectPath, true);
-      if (!turn.canSteer || !turn.rpc) return false;
+      const prepared = await preparePiUserInput(command, options, turn.projectPath, !turn.isRoz);
+      if (!turn.canSteer(rozReply) || !turn.rpc) return false;
       const entry = {
         messageId,
         content: command,
@@ -440,6 +440,9 @@ export const piRuntime: IProviderRuntime = {
           message: prepared.message,
           ...(prepared.rpcImages.length > 0 ? { images: prepared.rpcImages } : {}),
         });
+        // Pi can send agent_settled in the ACK batch, before the usage lookup
+        // and submission terminal. Keep Roz's fallback in that case.
+        if (rozReply && !turn.canSteer(rozReply)) return false;
         if (response.disposition === 'handled') {
           turn.dropSteer(entry);
           const persisted = turn.transcript.user(

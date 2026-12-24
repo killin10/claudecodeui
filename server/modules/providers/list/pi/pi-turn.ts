@@ -101,10 +101,10 @@ export class PiTurn {
     this.onPlanApproved = callbacks.onPlanApproved;
   }
 
-  /** Whether this turn has a live RPC connection capable of accepting steering input. */
-  get canSteer(): boolean {
+  /** A Roz correction may only follow the original prompt, never start its own turn. */
+  canSteer(rozReply = false): boolean {
     return Boolean(
-      !this.isRoz
+      (!this.isRoz || (rozReply && this.initialUserMessageSeen))
       && this.rpc
       && !this.rpc.signal.aborted
       && !this.cancelled.signal.aborted

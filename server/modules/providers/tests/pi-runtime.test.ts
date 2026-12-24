@@ -1986,9 +1986,13 @@ test('Pi handles Windows powershell normalization, steer deduplication/cancellat
   const finishFrames: NormalizedMessage[] = [];
   const finishTurn = new PiTurn('app-steer-cancel', { send: (msg) => finishFrames.push(msg as NormalizedMessage) }, {});
   finishTurn.rpc = { signal: new AbortController().signal, send() {} } as never;
-  assert.equal(finishTurn.canSteer, true);
+  assert.equal(finishTurn.canSteer(), true);
   finishTurn.isRoz = true;
-  assert.equal(finishTurn.canSteer, false);
+  assert.equal(finishTurn.canSteer(), false);
+  assert.equal(finishTurn.canSteer(true), false);
+  finishTurn.event({ type: 'message_start', message: { role: 'user' } });
+  assert.equal(finishTurn.canSteer(), false);
+  assert.equal(finishTurn.canSteer(true), true);
   finishTurn.isRoz = false;
   finishTurn.queueSteer({ messageId: 'unconsumed-1', content: 'change course', images: [], files: [] });
   finishTurn.queueSteer({ messageId: 'unconsumed-2', content: 'also check docs', images: [], files: [] });
@@ -2113,11 +2117,16 @@ rl.on('line', (line) => {
       emit({ type: 'agent_settled', aborted: false });
       return;
     }
-    if (mode === 'steer-wait') return;
+    if (mode === 'steer-wait' || mode === 'steer-terminal') return;
     emit({ type: 'agent_settled', aborted: false });
     return;
   }
   if (cmd.type === 'steer') {
+    if (mode === 'steer-terminal') {
+      const reply = { type: 'response', id: cmd.id, command: 'steer', success: true, data: { disposition: 'queued' } };
+      process.stdout.write(JSON.stringify(reply) + '\\n' + JSON.stringify({ type: 'agent_settled', aborted: false }) + '\\n');
+      return;
+    }
     setTimeout(() => {
       emit({ type: 'response', id: cmd.id, command: 'steer', success: true, data: { disposition: 'handled' } });
       emit({ type: 'agent_settled', aborted: false });
@@ -2215,6 +2224,19 @@ rl.on('line', (line) => {
   const echoedSteer = steerFrames.find((m) => m.role === 'user' && m.id === 'dedupe-id-1');
   assert.equal(echoedSteer?.steerMessageId, 'dedupe-id-1');
 
+  // Pi can acknowledge its queue and end the agent in one RPC batch, before
+  // the submission terminal. Roz must keep the durable next run in this race.
+  process.env.FAKE_PI_MODE = 'steer-terminal';
+  const terminal = sessionsDb.createSession('pi-steer-terminal', 'pi', projectDir, 'Ending');
+  const ctxTerminal = makeCtx();
+  const ending = piRuntime.run('start', { sessionId: terminal, projectPath: projectDir }, {
+    send: () => {},
+    setSessionId: id => ctxTerminal._bound.set(terminal, id),
+  }, ctxTerminal);
+  await waitUntil(() => ctxTerminal._bound.has(terminal));
+  assert.equal(await piRuntime.steer!(terminal, 'late', { messageId: 'late', rozReply: true }), false);
+  await ending;
+
   // 4c. askPiSideQuestion uses --tools read,grep,find,ls and inherits sessionRow.model when request.model is null.
   process.env.FAKE_PI_MODE = 'side';
   const nativeSideId = 'native-side-1';
@@ -2245,7 +2267,7 @@ rl.on('line', (line) => {
   const spawns = logged.filter((row) => row.event === 'spawn');
   assert.equal(spawns[0].argv[spawns[0].argv.indexOf('--name') + 1], 'My Named Pi Session');
   const steerCmds = logged.filter((row) => row.event === 'cmd' && row.cmd.type === 'steer');
-  assert.equal(steerCmds.length, 1);
+  assert.deepEqual(steerCmds.map(row => row.cmd.message), ['focus on error handling', 'late']);
 
   const sideSpawn = spawns.at(-1);
   assert.equal(sideSpawn.argv.includes('--no-tools'), false);
