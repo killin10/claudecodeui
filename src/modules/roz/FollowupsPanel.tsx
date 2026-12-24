@@ -1,7 +1,7 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Bookmark, Check, ChevronRight, Clock3, CornerDownLeft, Link2, X } from 'lucide-react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Bookmark, Check, Clock3, CornerDownLeft, Link2, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { FollowupsContext as Context } from '@/modules/roz/context/FollowupsContext';
@@ -10,8 +10,9 @@ import { cn } from '@/shared/utils';
 import { useFollowups } from '@/modules/roz/hooks/useFollowups';
 import { FOLLOWUP_DAY, FOLLOWUP_LIMITS as limits, type Followup, type RozTaskEvent } from '@shared/roz';
 
-export function FollowupsProvider({ session, children }: { session: string; children: ReactNode }) {
-  const value = useFollowups(session);
+/** RozPage shares owner-scoped captures between the task list and the main chat. */
+export function FollowupsProvider({ session, tasks, children }: { session: string; tasks?: boolean; children: ReactNode }) {
+  const value = useFollowups(session, Boolean(session || tasks));
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
@@ -87,7 +88,6 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
   const busy = state.busy(item);
   const kind = item.anchor.kind;
   const delivery = kind === 'task_delivery';
-  const direct = kind === 'task' || kind === 'session';
   return (
     <article
       data-followup={item.id}
@@ -108,22 +108,16 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
       </div>
       {item.point && <p dir="auto" className="mt-1 text-sm leading-relaxed">{item.point}</p>}
       <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
-        {kind === 'manual' ? null : direct && item.source.available && item.source.href ? (
-          <Link className={action + ' -ms-2'} to={item.source.href} onClick={() => state.setPanel(false)}>
-            <Link2 size={13} />
-            {t(kind === 'task' ? 'taskDetails' : 'conversation')}
-          </Link>
-        ) : item.source.available ? (
-          <button
-            type="button"
-            disabled={busy}
+        {kind === 'manual' ? null : item.source.available && item.source.href ? (
+          <Link
             className={action + ' -ms-2'}
-            onClick={() => void state.inspect(item.id)}
+            to={item.source.href}
+            state={delivery ? { rozFollowup: item.id } : undefined}
+            onClick={() => state.setPanel(false)}
           >
             <Link2 size={13} />
-            {t(delivery ? 'eventDelivery' : 'conversation')}
-            <ChevronRight size={11} className="rtl:rotate-180" />
-          </button>
+            {t(delivery ? 'eventDelivery' : kind === 'task' ? 'taskDetails' : 'conversation')}
+          </Link>
         ) : (
           <span>
             {t(delivery || kind === 'task' ? 'deletedTask' : 'followupConflict')}
@@ -142,12 +136,8 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
       </div>
       {item.source.available && state.preview?.id === item.id && (
         <div className="mb-2 max-h-44 overflow-y-auto whitespace-pre-wrap rounded-lg bg-muted/60 p-2 text-xs leading-relaxed">
+          <p role="status" className="mb-1 font-medium">{t('followupPreview')}</p>
           <p dir="auto">{state.preview.excerpt}</p>
-          {delivery && item.source.href && (
-            <Link className={primary} to={item.source.href} onClick={() => state.setPanel(false)}>
-              {t('followupDelivery')}
-            </Link>
-          )}
         </div>
       )}
       <div className="-mx-1 flex flex-wrap items-center gap-0.5 border-t border-border/60 text-muted-foreground">
@@ -297,10 +287,11 @@ function Contents({ state, onContinue }: { state: State; onContinue?: () => void
   );
 }
 
+/** RozPage header action and popover for saved items. */
 export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
   const state = useContext(Context)!;
   const { t } = useTranslation('roz');
-  const { panel, setPanel, show, inspect, active, items, note } = state;
+  const { panel, setPanel, show, items, note } = state;
   // Measure the real anchor rather than assuming fixed navigation widths.
   const trigger = useRef<HTMLButtonElement>(null);
   // Scope keyboard focus and dismiss only outside interactions.
@@ -309,16 +300,6 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
   const lastFocus = useRef<HTMLElement | null>(null);
   // Align the portalled popover with the header even after a resize.
   const [position, setPosition] = useState({ right: 16, top: 60 });
-  const location = useLocation();
-  const navigate = useNavigate();
-  const sourceId = Number(new URLSearchParams(location.search).get('followupSource'));
-  const linked = items.find((i) => i.id === sourceId);
-  useEffect(() => {
-    if (!active || !Number.isSafeInteger(sourceId) || sourceId <= 0) return;
-    show(sourceId);
-    if (linked?.source.available) void inspect(sourceId);
-    navigate({ search: '' }, { replace: true });
-  }, [active, linked?.source.available, sourceId, show, inspect, navigate]);
   useLayoutEffect(() => {
     if (!panel) return;
     const update = () => {

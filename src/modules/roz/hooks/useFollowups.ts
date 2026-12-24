@@ -90,7 +90,7 @@ function optimistic(items: Followup[], pending: Pending[], now: number) {
 }
 
 /** Mounted once under the owner/session key. WS is an invalidation, never the data source. */
-export function useFollowups(session: string) {
+export function useFollowups(session: string, enabled = Boolean(session)) {
   const { t } = useTranslation('roz');
   // Keep the last confirmed snapshot visible across transient failures.
   const [data, setData] = useState<FollowupSnapshot>();
@@ -123,7 +123,7 @@ export function useFollowups(session: string) {
   // An invalidation during a read requires a fresh tail read.
   const dirty = useRef(false);
   const refresh = useCallback(async () => {
-    if (!session) return;
+    if (!enabled) return;
     dirty.current = true;
     if (flight.current) return flight.current;
     const gen = generation.current;
@@ -144,9 +144,9 @@ export function useFollowups(session: string) {
       if (gen === generation.current) flight.current = undefined;
     })();
     return flight.current;
-  }, [session]);
+  }, [enabled]);
   useRealtimePolling({
-    enabled: !!session,
+    enabled,
     onRefresh: refresh,
     connectedPollMs: 60000,
     disconnectedPollMs: 15000,
@@ -327,21 +327,11 @@ export function useFollowups(session: string) {
       if (gen === generation.current) error();
     }
   }
-  const inspect = useCallback(
-    async (id: number) => {
-      const gen = generation.current;
-      try {
-        const row = await readApiJson<{ excerpt: string }>(await api.roz.followupSource(id));
-        if (gen === generation.current) setPreview({ id, excerpt: row.excerpt });
-      } catch {
-        if (gen === generation.current) {
-          error();
-          void refresh();
-        }
-      }
-    },
-    [refresh, error],
-  );
+  const previewSource = useCallback((id: number, excerpt?: string) => {
+    show(id);
+    if (excerpt) setPreview({ id, excerpt });
+    else error();
+  }, [error, show]);
 
   const compose = useCallback(
     async (body: string) => {
@@ -423,7 +413,7 @@ export function useFollowups(session: string) {
     resolve,
     resolved,
     preview,
-    inspect,
+    previewSource,
     resume,
     draft,
     compose,

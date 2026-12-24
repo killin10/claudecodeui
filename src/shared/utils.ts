@@ -172,6 +172,11 @@ export function transcriptRowKeys(messages: ChatMessage[]): string[] {
   return keys;
 }
 
+/** A folded tool has no row of its own. Match its actual group, never a timestamp neighbour. */
+export function findRenderedMessageElement(container: HTMLElement, key: string): HTMLElement | null {
+  return container.querySelector<HTMLElement>(`[data-message-key~="${key}"]`);
+}
+
 /** Reduce Markdown source and rendered selections to comparable letters and digits. */
 export const toQuoteMatchText = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
@@ -208,9 +213,9 @@ function quotedBlock(row: HTMLElement, quote: string): HTMLElement | null {
 }
 
 /** Center and flash a search hit or the quoted passage inside a mounted reply or host card. */
-export function highlightTranscriptTarget(row: HTMLElement, quote?: string): void {
+export function highlightTranscriptTarget(row: HTMLElement, quote?: string, behavior: ScrollBehavior = 'smooth'): void {
   const target = (quote && quotedBlock(row, quote)) || row;
-  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  target.scrollIntoView({ block: 'center', behavior });
   target.classList.add('search-highlight-flash');
   setTimeout(() => target.classList.remove('search-highlight-flash'), 4000);
 }

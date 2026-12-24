@@ -285,7 +285,7 @@
   "followupFull": "Лимит — 20. Сначала закройте запись.",
   "followupSource": "Источник",
   "followupChoose": "Выберите исходное сообщение",
-  "followupDelivery": "Открыть результат",
+  "followupPreview": "Не удалось найти исходное сообщение. Показан отрывок.",
   "followupReplace": "Заменить текущую ссылку?",
   "followupReopen": "Открыть заново?",
   "followupDuplicate": "Такой заголовок уже есть. Сохранить отдельно?",

@@ -149,6 +149,25 @@ describe('LazyMessageRow', () => {
     expect(readingRow.getBoundingClientRect().top).toBe(previousTop);
   });
 
+  it.each([0, 80])('only pins a centered jump until the reader moves (%i px)', (movement) => {
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+    render(<Harness initiallyNearViewport={false} />);
+    const observer = StubIntersectionObserver.instances[0];
+    const placeholder = observer.observed[0] as HTMLElement;
+    const pane = placeholder.parentElement!;
+    pane.scrollTop = 200 + movement;
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 320, 480);
+    // A visible estimated row above the card shrinks by 34 px as Chat mounts it.
+    placeholder.getBoundingClientRect = () => new DOMRect(0, 100 - movement, 320, 100);
+    const card = document.createElement('div');
+    pane.appendChild(card);
+    card.dataset.centeredCard = '';
+    card.getBoundingClientRect = () =>
+      new DOMRect(0, 400 - pane.scrollTop - (placeholder.childElementCount ? 34 : 0), 320, 80);
+    fireIntersection(observer, placeholder, true);
+    expect(pane.scrollTop).toBe(movement ? 280 : 166);
+  });
+
   it('unmounts to a placeholder of the measured height and remounts when near again', () => {
     vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
 

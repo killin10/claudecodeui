@@ -285,7 +285,7 @@
   "followupFull": "Limit von 20 erreicht. Erst einen Eintrag schließen.",
   "followupSource": "Quelle",
   "followupChoose": "Ursprüngliche Nachricht wählen",
-  "followupDelivery": "Ergebnis öffnen",
+  "followupPreview": "Die ursprüngliche Nachricht wurde nicht gefunden. Hier ist ein Auszug.",
   "followupReplace": "Aktuellen Verweis ersetzen?",
   "followupReopen": "Eintrag wieder öffnen?",
   "followupDuplicate": "Gleicher Titel. Separat speichern?",

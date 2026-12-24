@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import type { MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { highlightTranscriptTarget, transcriptRowKeys } from '@/shared/utils';
+import { findRenderedMessageElement, highlightTranscriptTarget, transcriptRowKeys } from '@/shared/utils';
 import { api } from '@/shared/api';
 import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
@@ -33,11 +33,6 @@ const SEARCH_TARGET_CONTEXT_MESSAGES = 20;
  */
 const SEARCH_SCROLL_RETRIES = 20;
 const SEARCH_SCROLL_RETRY_DELAY_MS = 150;
-
-/** A folded tool has no row of its own. Match its actual group, never a timestamp neighbour. */
-function findRenderedMessageElement(container: HTMLElement, key: string): HTMLElement | null {
-  return container.querySelector<HTMLElement>(`[data-message-key~="${key}"]`);
-}
 
 /** Stable empty list so `chatMessages` keeps its identity while no session is selected. */
 const NO_MESSAGES: NormalizedMessage[] = [];
@@ -1355,6 +1350,9 @@ export function useChatSessionState({
     currentSessionId,
     setCurrentSessionId,
     isLoadingSessionMessages,
+    historySettled: Boolean(isActive && selectedSession && (
+      (historyLoad?.id === selectedSession.id && !historyLoad.loading) || retrySession === selectedSession.id
+    )),
     onRetryHistory: retrySession && retrySession === viewedSession ? reloadHistory : undefined,
     isLoadingMoreMessages,
     hasMoreMessages,

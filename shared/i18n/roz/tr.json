@@ -285,7 +285,7 @@
   "followupFull": "20 kayıt sınırına ulaştınız. Önce birini kapatın.",
   "followupSource": "Kaynak",
   "followupChoose": "Asıl mesajı seçin",
-  "followupDelivery": "Sonucu aç",
+  "followupPreview": "Özgün ileti bulunamadı. Bir alıntı gösteriliyor.",
   "followupReplace": "Geçerli alıntı değiştirilsin mi?",
   "followupReopen": "Tekrar açılsın mı?",
   "followupDuplicate": "Aynı başlık var. Ayrı kaydedilsin mi?",

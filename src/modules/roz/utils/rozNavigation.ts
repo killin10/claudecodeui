@@ -13,6 +13,12 @@ type RozOutputLocationState = {
 /** Route path for the Roz conversation view. */
 export const ROZ_CONVERSATION_PATH = ROZ_ROUTE;
 
+/** A Follow-up link identifies a saved item, not a native message or timeline id. */
+export function followupSourceId(search: string): number | null {
+  const raw = new URLSearchParams(search).get('followupSource');
+  return raw && /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
+}
+
 /** Builds the DOM anchor id for one Roz task event card. */
 export function rozEventAnchorId(id: number | string): string {
   return `${ROZ_EVENT_PREFIX}${id}`;

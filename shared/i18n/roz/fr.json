@@ -285,7 +285,7 @@
   "followupFull": "Limite de 20 atteinte. Fermez un élément.",
   "followupSource": "Source",
   "followupChoose": "Choisir le message original",
-  "followupDelivery": "Voir le résultat",
+  "followupPreview": "Message d’origine introuvable. Voici un extrait.",
   "followupReplace": "Remplacer la référence actuelle ?",
   "followupReopen": "Rouvrir cet élément ?",
   "followupDuplicate": "Titre identique. Enregistrer séparément ?",

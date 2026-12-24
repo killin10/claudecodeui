@@ -285,7 +285,7 @@
   "followupFull": "已有 20 項，請先關閉一項。",
   "followupSource": "來源",
   "followupChoose": "請選擇原訊息",
-  "followupDelivery": "檢視交付",
+  "followupPreview": "無法定位原訊息，以下為原文摘錄。",
   "followupReplace": "取代目前的引用？",
   "followupReopen": "重新加入 Follow-ups 嗎？",
   "followupDuplicate": "有同名項目，仍要單獨加入 Follow-ups 嗎？",

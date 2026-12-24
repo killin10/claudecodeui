@@ -19,6 +19,11 @@ export type Followup = {
   state: 'open' | 'snoozed'; updatedAt: number; snoozedUntil: number | null;
   source: { available: boolean; href: string | null; excerpt?: string };
 };
+/** On-demand, redacted source. Only a unique match within the mounted binding may locate a native turn. */
+export type FollowupSource = {
+  anchor: FollowupAnchor; href: string | null; excerpt: string;
+  native?: { session: string; role: 'user' | 'assistant'; unique: boolean; truncated: boolean };
+};
 /** The complete bounded snapshot; use serverNow for time-based state changes. */
 export type FollowupSnapshot = { mode: 'off' | 'manual' | 'auto'; serverNow: number; items: Followup[] };
 /** An operation acknowledgement is not a fresh snapshot. */

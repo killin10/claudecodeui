@@ -366,6 +366,12 @@ test('duplicate and absent native text require selection; live main tools read o
     String(first.answer),
   );
   const { id } = followups.create(1, first.input);
+  assert.deepEqual(followups.source(1, id).native, { session, role: 'user', unique: true, truncated: false });
+  assert.throws(() => followups.source(2, id), { statusCode: 404 });
+  const answer = followups.create(1, { ...first.input, requestId: randomUUID(),
+    anchor: { kind: 'main_message', ref: String(first.answer) } });
+  assert.deepEqual(followups.source(1, answer.id).native, { session, role: 'assistant', unique: true, truncated: false });
+  change(answer.id, 1, 'close');
   const call = async (name: string, params = {}) =>
     (await rpc(first.capability, { id: 1, method: 'tools/call', params: { name, arguments: params } })).payload?.result;
   const response = await call('read_followup', { id });
@@ -410,6 +416,13 @@ test('duplicate and absent native text require selection; live main tools read o
   rozDb.settleActiveRun(first.id, 'succeeded', '');
   sessionControlDb.transition(first.submissionId, ['running'], 'succeeded');
   native('Repeated');
+  assert.equal(followups.source(1, id).native?.unique, false);
+  const common = '文'.repeat(605);
+  db.prepare('UPDATE roz_timeline_entries SET body=? WHERE owner=1 AND role=\'user\' AND body=?').run(common + 'A', 'Repeated');
+  db.prepare('UPDATE roz_timeline_entries SET body=? WHERE id=?').run(common + 'B', first.input.anchor.ref);
+  const long = followups.source(1, id);
+  assert.equal(long.native?.truncated, true);
+  assert.equal(long.native?.unique, false);
   assert.equal(followups.resolve(1, args).exact, false);
   assert.equal(followups.resolve(1, args).candidates.length, 2);
   assert.equal(
@@ -417,6 +430,16 @@ test('duplicate and absent native text require selection; live main tools read o
     first.input.anchor.ref,
   );
   assert.equal((await rpc(first.capability, { id: 1, method: 'tools/list' })).status, 401);
+});
+
+test('legacy source exposes only a clipped, redacted excerpt without a native binding', () => {
+  const { id } = followups.create(1, message('Bearer do-not-return\npassword=do-not-return\n' + '中'.repeat(700)));
+  const row = followups.source(1, id);
+  assert.equal(row.native, undefined);
+  assert.equal(Array.from(row.excerpt).length, 600);
+  assert.ok(row.excerpt.startsWith('[REDACTED]'));
+  assert.doesNotMatch(JSON.stringify(row), /do-not-return/);
+  assert.equal(row.href, '/roz?followupSource=' + id);
 });
 
 test('single-segment routes and commands are not file paths in either capture mode', () => {

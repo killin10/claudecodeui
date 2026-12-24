@@ -306,7 +306,7 @@ export function RozTaskEventCard({
   }
 
   return (
-    <div ref={cardRef} className={`space-y-3 px-3 py-3 sm:p-4 ${cardClass}`}>
+    <div ref={cardRef} data-centered-card={targeted ? '' : undefined} className={`space-y-3 px-3 py-3 sm:p-4 ${cardClass}`}>
       <div data-quote-ignore="true" className="relative flex flex-wrap items-center gap-2 border-b border-border/50 pb-2.5">
         {badge}
         {event.deleted ? (

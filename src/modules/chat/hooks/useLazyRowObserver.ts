@@ -24,15 +24,31 @@ function updateRowsAtReadingPosition(
     return;
   }
 
-  const viewportTop = container.getBoundingClientRect().top;
+  const viewport = container.getBoundingClientRect();
+  const center = (viewport.top + viewport.bottom) / 2;
+  let mountingAboveCenter = false;
   let lowestBottom = -Infinity;
   let anchor: Element | null = null;
   for (const { target, isIntersecting } of entries) {
     if (!isIntersecting || !container.contains(target)) continue;
-    const bottom = target.getBoundingClientRect().bottom;
-    if (bottom <= viewportTop && bottom >= lowestBottom) {
+    const { top, bottom } = target.getBoundingClientRect();
+    if (top < center && bottom > viewport.top) mountingAboveCenter = true;
+    if (bottom <= viewport.top && bottom >= lowestBottom) {
       lowestBottom = bottom;
       anchor = target.nextElementSibling;
+    }
+  }
+
+  // Visible placeholders between the viewport edge and a just-centered hit can
+  // shrink too. Preserve that hit only while it is still exactly at the center;
+  // once the user scrolls, the ordinary offscreen anchor owns the viewport again.
+  if (mountingAboveCenter) {
+    for (const hit of container.querySelectorAll('[data-centered-card], .search-highlight-flash')) {
+      const rect = hit.getBoundingClientRect();
+      if (rect.height && Math.abs((rect.top + rect.bottom) / 2 - center) <= 1) {
+        anchor = hit;
+        break;
+      }
     }
   }
 

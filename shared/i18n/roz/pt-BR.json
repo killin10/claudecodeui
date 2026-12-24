@@ -285,7 +285,7 @@
   "followupFull": "Limite de 20. Feche um item primeiro.",
   "followupSource": "Origem",
   "followupChoose": "Escolha a mensagem original",
-  "followupDelivery": "Ver entrega",
+  "followupPreview": "Não foi possível localizar a mensagem original. Veja um trecho.",
   "followupReplace": "Substituir a referência atual?",
   "followupReopen": "Reabrir este item?",
   "followupDuplicate": "Título já usado. Salvar separadamente?",

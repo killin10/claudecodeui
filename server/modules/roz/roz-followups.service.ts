@@ -14,6 +14,7 @@ import {
   type FollowupReceipt,
   type FollowupResolution,
   type FollowupSnapshot,
+  type FollowupSource,
 } from '../../../shared/roz.js';
 
 import { afterCommit, command, runCommittedTransaction } from './roz.service.js';
@@ -111,12 +112,37 @@ function list(owner: number): FollowupSnapshot {
   return { serverNow, mode: mode(), items };
 }
 
-function source(owner: number, id: number) {
+// Mask credential assignments before clipping; a preview can split a token mid-value.
+function sourceText(body: string) {
+  return redactSessionText(body)
+    .replace(/(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|credential)s?["']?\s*[:=].*$/gim, '[REDACTED]')
+    .replace(/--(?:token|password|api-key|secret)\s+.*$/gim, '[REDACTED]')
+    .replace(/\bBasic\s+\S+/gi, '[REDACTED]');
+}
+
+function source(owner: number, id: number): FollowupSource {
   positive(id);
   const found = list(owner).items.find((i) => i.id === id);
   const row = found?.source.available && rozDb.followupSource(owner, found.anchor);
   if (!found || !row) fail('unavailable', 404);
-  return { anchor: found.anchor, href: found.source.href, excerpt: clip(redactSessionText(row.body), 600) };
+  const safe = sourceText(row.body);
+  const excerpt = clip(safe, 600);
+  const result: FollowupSource = { anchor: found.anchor, href: found.source.href, excerpt };
+  if (found.anchor.kind === 'main_message') {
+    const turn = rozDb.followupNativeTurn(owner, Number(found.anchor.ref));
+    if (turn) {
+      const { binding, session, role } = turn;
+      // An identical earlier turn may be outside the client's loaded tail.
+      const truncated = excerpt !== safe;
+      const body = (truncated ? excerpt.slice(0, -1) : excerpt).replaceAll('\r', '').trim();
+      const matches = safe === row.body && body
+        ? rozDb.followupCandidates(owner, binding, role, Number.MAX_SAFE_INTEGER, null, body, truncated)
+        : [];
+      const unique = matches.length === 1 && String(matches[0].id) === found.anchor.ref;
+      result.native = { session, role, unique, truncated };
+    }
+  }
+  return result;
 }
 
 function resolve(owner: number, args: Input): FollowupResolution {
@@ -153,7 +179,7 @@ function resolve(owner: number, args: Input): FollowupResolution {
     candidates: rows.slice(0, 10).map((r) => ({
       anchor: { kind: 'main_message', ref: String(r.id) },
       at: Date.parse(r.created_at),
-      excerpt: clip(redactSessionText(r.body), 160),
+      excerpt: clip(sourceText(r.body), 160),
     })),
     before: rows.length > 10 ? rows[9].id : null,
   };

@@ -285,7 +285,7 @@
   "followupFull": "מגבלה של 20. יש לסגור פריט תחילה.",
   "followupSource": "מקור",
   "followupChoose": "בחירת ההודעה המקורית",
-  "followupDelivery": "הצגת התוצאה",
+  "followupPreview": "לא ניתן לאתר את ההודעה המקורית. מוצג קטע ממנה.",
   "followupReplace": "להחליף את הציטוט הנוכחי?",
   "followupReopen": "לפתוח מחדש?",
   "followupDuplicate": "כותרת זהה קיימת. לשמור בנפרד?",

@@ -16,6 +16,7 @@ import { activeRozSessionId, createTaskObservation, RozWorkspaceContext } from '
 import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { TaskGroupChip } from '@/modules/roz/TaskGroupChip';
 import { FollowupsPanel, FollowupsProvider, MessageFollowup } from '@/modules/roz/FollowupsPanel';
+import { useFollowupNavigation } from '@/modules/roz/hooks/useFollowupNavigation';
 import { useFollowupDraft } from '@/modules/roz/hooks/useFollowupDraft';
 import { ActiveTaskStrip } from '@/modules/roz/ActiveTaskStrip';
 import { MemoryDiff } from '@/modules/roz/MemoryDiff';
@@ -33,6 +34,7 @@ import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
 import { useTaskEvents } from '@/modules/roz/hooks/useTaskEvents';
 import {
   ROZ_CONVERSATION_PATH,
+  followupSourceId,
   normalizeRozEventHash,
   rozEventAnchorId,
   rozEventHash,
@@ -81,7 +83,9 @@ function RozChatHostBridge({
   const navigate = useNavigate();
   const { owner } = useMainPresence();
   const { events, loaded } = useTaskEvents(Boolean(execution));
-  const { archive, failed, loading, loadOlder } = useArchivedMainTurns(sessionId);
+  const history = useArchivedMainTurns(sessionId);
+  const { archive, failed, loading, loadOlder } = history;
+  const messageJump = useFollowupNavigation(chatVisible, history, loaded);
   // Use durable ids across the full feed, even when the archive hides some rows.
   const latestByTask = useMemo(() => {
     const latest = new Map<string, number>();
@@ -199,7 +203,8 @@ function RozChatHostBridge({
       ),
       timelineEvents,
       // A hidden chat cannot load older history, but the host would still mark the anchor handled.
-      activeTimelineAnchorId: chatVisible ? activeTimelineAnchorId : null,
+      activeTimelineAnchorId: chatVisible ? messageJump?.anchorId ?? activeTimelineAnchorId : null,
+      messageJump,
       renderTimelineEvent,
       applyQuotePrefix: applyRozReplyPrefix,
       pendingComposerTransform: chatVisible ? quote ?? pendingComposerTransform : null,
@@ -207,6 +212,7 @@ function RozChatHostBridge({
     }),
     [
       activeTimelineAnchorId,
+      messageJump,
       chatVisible,
       archive.before,
       owner,
@@ -252,6 +258,12 @@ export function RozPage({
   const overview = useRozOverview();
   const main = Boolean(useMatch(ROZ_CONVERSATION_PATH));
   const settings = Boolean(useMatch('/roz/settings'));
+  const tasks = !main && !settings;
+  // A cold Tasks visit has no binding yet. Keep its draft on the first open, but
+  // still remount all session-scoped state when a real binding rotates.
+  const [firstSession, setFirstSession] = useState(sessionState?.sessionId);
+  if (!firstSession && sessionState?.sessionId) setFirstSession(sessionState.sessionId);
+  const followupKey = sessionState?.sessionId === firstSession ? '' : sessionState?.sessionId;
   const ready = sessionState
     ? Boolean(sessionState.hasSession && sessionState.ready && sessionState.execution)
     : true;
@@ -278,10 +290,11 @@ export function RozPage({
     if (lastNavigation.current === location.key) return;
     lastNavigation.current = location.key;
     if (!main || activeTab === 'chat') return;
-    if (/^#roz-event-\d+$/.test(normalizeRozEventHash(location.hash)) || parseRozReplyEventId(location.hash) !== null) {
+    if (followupSourceId(location.search) || /^#roz-event-\d+$/.test(normalizeRozEventHash(location.hash))
+      || parseRozReplyEventId(location.hash) !== null) {
       onSelectChat?.();
     }
-  }, [activeTab, location.hash, location.key, main, onSelectChat]);
+  }, [activeTab, location.hash, location.key, location.search, main, onSelectChat]);
 
   const enabled = main && ready && wide && !isMobile;
   const visible = enabled && activeTab === 'chat';
@@ -410,7 +423,7 @@ export function RozPage({
 
   return (
     <RozWorkspaceContext.Provider value={host}>
-    <FollowupsProvider key={owner + ':' + sessionState?.sessionId} session={sessionState?.sessionId || ''}>
+    <FollowupsProvider key={owner + ':' + followupKey} session={sessionState?.sessionId || ''} tasks={tasks}>
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
       <header className={`pwa-header-safe flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b border-border/60 bg-background/95 px-2 py-2 backdrop-blur-sm sm:px-4 ${stackChips ? 'max-sm:flex-wrap' : ''}`}>
         <div className={`flex min-w-0 max-w-[44%] shrink-0 items-center gap-1.5 sm:max-w-none sm:shrink sm:gap-2.5 ${stackChips ? 'max-sm:contents' : ''}`}>
@@ -452,7 +465,10 @@ export function RozPage({
           </div>
         </div>
         {main && <div ref={setToolbar} className={`scrollbar-hide ms-auto min-w-8 overflow-x-auto ${stackChips ? 'max-sm:flex-1' : ''}`} />}
-        {main && ready && <FollowupsPanel onContinue={onSelectChat} />}
+        {((main && ready) || tasks) && <FollowupsPanel onContinue={() => {
+          if (tasks) navigate(ROZ_CONVERSATION_PATH);
+          onSelectChat?.();
+        }} />}
         <nav
           aria-label={overview.displayName}
           className={`flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/45 p-0.5 ${main ? '' : 'ms-auto'}`}

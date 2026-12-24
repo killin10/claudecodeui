@@ -496,6 +496,14 @@ export type ChatHostExtension = {
   timelineEvents?: ChatMessage[];
   /** Optional anchor id from the host route (e.g. `roz-event-42`) that requires loading older history if currently clipped. */
   activeTimelineAnchorId?: string | null;
+  /** One visible navigation. Host cards may center themselves; native targets must match uniquely. */
+  messageJump?: {
+    key: string;
+    anchorId: string;
+    matches?: (row: ChatMessage) => boolean;
+    selfCentering?: boolean;
+    onResult: (found: boolean) => void;
+  };
   renderTimelineEvent?: (
     message: ChatMessage,
     helpers: {

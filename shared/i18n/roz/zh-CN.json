@@ -285,7 +285,7 @@
   "followupFull": "已有 20 项，先关闭一项再添加。",
   "followupSource": "来源",
   "followupChoose": "请选择原消息",
-  "followupDelivery": "查看交付",
+  "followupPreview": "未能定位原消息，以下为原文摘录。",
   "followupReplace": "替换当前引用？",
   "followupReopen": "重新加入 Follow-ups 吗？",
   "followupDuplicate": "有同名项，仍要单独加入 Follow-ups 吗？",

@@ -107,6 +107,19 @@ export const rozFollowupsDb = {
     return !!getConnection().prepare('SELECT 1 FROM roz_triggers WHERE owner=? AND task_id=? LIMIT 1').get(owner, task);
   },
 
+  // Use the same authoritative associations in reverse. A legacy entry without a run
+  // is archive-only, even if its text also occurs in the current conversation.
+  followupNativeTurn(owner: number, id: number) {
+    return getConnection().prepare(`
+      SELECT e.role, s.session_id AS session, s.id AS binding
+      FROM roz_timeline_entries e JOIN roz_runs r ON r.owner=e.owner AND
+        ((e.role='user' AND r.revision=e.id) OR (e.role='assistant' AND r.id=e.run_id))
+      JOIN roz_sessions s ON s.id=r.roz_session_id AND s.owner=e.owner AND s.task_id IS NULL
+      WHERE e.owner=? AND e.id=? AND e.entry_kind='message' AND e.stream_task_id IS NULL
+        AND e.subject_task_id IS NULL AND r.kind='main' AND r.task_id IS NULL AND s.session_id IS NOT NULL
+    `).get(owner, id) as { role: 'user' | 'assistant'; session: string; binding: string } | undefined;
+  },
+
   // User revision and assistant run_id are the only supported native -> timeline associations.
   followupCandidates(
     owner: number,
@@ -115,7 +128,10 @@ export const rozFollowupsDb = {
     before: number,
     submission: string | null,
     body: string | null,
+    prefix = false,
   ) {
+    const normalized = "trim(replace(e.body,char(13),''),char(10)||char(9)||' ')";
+    const match = prefix ? `instr(${normalized},?)=1` : `${normalized}=?`;
     const join = role === 'user' ? 'e.id=r.revision' : 'e.run_id=r.id';
     return getConnection()
       .prepare(
@@ -124,7 +140,7 @@ export const rozFollowupsDb = {
       WHERE r.owner=? AND r.roz_session_id=? AND r.kind='main' AND r.task_id IS NULL
         AND e.entry_kind='message' AND e.stream_task_id IS NULL AND e.subject_task_id IS NULL
         AND e.role=? AND e.body<>'' AND e.id<? AND (? IS NULL OR r.submission_id=?)
-        AND (? IS NULL OR trim(replace(e.body,char(13),''),char(10)||char(9)||' ')=?)
+        AND (? IS NULL OR ${match})
       ORDER BY e.id DESC LIMIT 11`,
       )
       .all(owner, binding, role, before, submission, submission, body, body) as Array<{

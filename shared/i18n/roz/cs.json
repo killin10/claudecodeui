@@ -285,7 +285,7 @@
   "followupFull": "Limit 20. Nejdřív zavřete jednu položku.",
   "followupSource": "Zdroj",
   "followupChoose": "Vyberte původní zprávu",
-  "followupDelivery": "Zobrazit výsledek",
+  "followupPreview": "Původní zprávu se nepodařilo najít. Zobrazuje se úryvek.",
   "followupReplace": "Nahradit současný odkaz?",
   "followupReopen": "Znovu otevřít?",
   "followupDuplicate": "Stejný název. Uložit zvlášť?",
