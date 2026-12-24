@@ -1015,6 +1015,8 @@ export type ProviderRunFunction = (
  * `providerSessionId`. Only readers that parse a per-session file honour it.
  */
 export type FetchHistoryOptions = {
+  /** Roz executor inspection reads saved history only, without terminal replay or model probes. */
+  readOnly?: boolean;
   projectPath?: string;
   limit?: number | null;
   offset?: number;

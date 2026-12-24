@@ -1054,7 +1054,8 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
     assert.deepEqual(JSON.parse(bound.context!).memoryTopics, memoryTopics);
     assert.doesNotMatch(bound.context!, /Private/);
     const tools = (await list(bound.capability)).payload?.result?.tools as Array<{ name: string }>;
-    assert.deepEqual(tools.map(tool => tool.name), ['notify_user', 'ask_user', 'deliver_result', 'read_memory']);
+    assert.deepEqual(tools.map(tool => tool.name), ['notify_user', 'ask_user', 'deliver_result', 'read_memory',
+      'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'list_tasks', 'get_task', 'read_artifact']);
     assert.deepEqual(requiredRozTools(turn.task.id), tools.map(tool => tool.name));
   }
   const call = async (name: string, args: object, error = false) => {
@@ -1469,6 +1470,7 @@ test('background reporting uses one static helper script with separate private t
   assert.ok(!instructions.includes(token), 'bearer token must never be embedded in prompt instructions');
   assert.ok(instructions.includes('report.cjs'));
   assert.match(instructions, /request_review when task.reviewPolicy.enabled/);
+  assert.match(instructions, /read-only history tools.*active turn/);
   const script = await readFile(path.join(dir, 'report.cjs'), 'utf8');
   assert.ok(!script.includes(token), 'bearer token must never be embedded in static helper script');
   assert.equal((await readFile(path.join(dir, `${session}.token`), 'utf8')).trim(), token);

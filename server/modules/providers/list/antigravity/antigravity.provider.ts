@@ -343,7 +343,7 @@ export const antigravityProvider: IProvider = {
       return sessionMessagesDb.searchMessages(session.session_id, userId, isAborted);
     },
     async fetchHistory(id, options) {
-      if (!antigravityTerminalOpen(id)) {
+      if (!options?.readOnly && !antigravityTerminalOpen(id)) {
         try {
           await finishAntigravityTerminalHistory(id);
         } catch (error) {

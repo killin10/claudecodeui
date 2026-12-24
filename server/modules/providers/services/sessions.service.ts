@@ -208,6 +208,7 @@ async function readClearedContextSegment(
   provider: LLMProvider,
   projectPath: string,
   segment: ClearedContextSegment,
+  readOnly?: boolean,
 ): Promise<NormalizedMessage[]> {
   const providerSessions = providerRegistry.resolveProvider(provider).sessions;
   const transcriptPath = provider === 'codex' && segment.jsonlPath
@@ -218,6 +219,7 @@ async function readClearedContextSegment(
     projectPath,
     providerSessionId: segment.providerSessionId,
     transcriptPath: transcriptPath ?? undefined,
+    readOnly,
   });
 
   // A reader that parses a per-session file cannot find this part without its
@@ -229,7 +231,7 @@ async function readClearedContextSegment(
     ? null
     : await sessionHistoryCache.getFullHistory({
       sessionId: `${sessionId}\u0000${segment.providerSessionId}`,
-      transcriptPath,
+      transcriptPath: readOnly ? null : transcriptPath,
       loadFull,
     }) ?? await loadFull();
 
@@ -258,6 +260,7 @@ async function readCurrentContextHistory(
   session: { session_id: string; provider: string; provider_session_id: string | null; project_path: string | null; jsonl_path: string | null },
   requestedLimit: number | null,
   requestedOffset: number,
+  readOnly?: boolean,
 ): Promise<FetchHistoryResult> {
   const sessionId = session.session_id;
 
@@ -286,7 +289,8 @@ async function readCurrentContextHistory(
   // still names a compressed copy and resume has already recreated the plain one.
   const indexedPath = usesTranscriptFileCache ? session.jsonl_path : null;
   const transcriptPath = provider === 'codex' && indexedPath ? resolveCodexRollout(indexedPath) : indexedPath;
-  const fullHistory = await sessionHistoryCache.getFullHistory({
+  // An inspection may omit usage metadata; don't populate the interactive cache with it.
+  const fullHistory = readOnly ? null : await sessionHistoryCache.getFullHistory({
     sessionId,
     transcriptPath,
     loadFull: () => providerSessions.fetchHistory(sessionId, {
@@ -315,6 +319,7 @@ async function readCurrentContextHistory(
       offset: requestedOffset,
       projectPath,
       providerSessionId,
+      readOnly,
     });
   }
 
@@ -804,7 +809,7 @@ export const sessionsService = {
 
   async fetchHistory(
     sessionId: string,
-    options: Pick<FetchHistoryOptions, 'limit' | 'offset'> = {},
+    options: Pick<FetchHistoryOptions, 'limit' | 'offset' | 'readOnly'> = {},
   ): Promise<FetchHistoryResult> {
     const session = sessionsDb.getSessionById(sessionId);
     if (!session) {
@@ -830,7 +835,7 @@ export const sessionsService = {
     if (clearedSegments.length > 0) {
       const messages: NormalizedMessage[] = [];
       for (const segment of clearedSegments) {
-        messages.push(...await readClearedContextSegment(sessionId, provider, projectPath, segment));
+        messages.push(...await readClearedContextSegment(sessionId, provider, projectPath, segment, options.readOnly));
       }
 
       // Nothing has run since the last clear until the next run announces its
@@ -838,7 +843,7 @@ export const sessionsService = {
       // would let the client keep showing the cleared context's numbers.
       let tokenUsage: unknown = null;
       if (session.provider_session_id) {
-        const current = await readCurrentContextHistory(session, null, 0);
+        const current = await readCurrentContextHistory(session, null, 0, options.readOnly);
         messages.push(...current.messages);
         tokenUsage = current.tokenUsage;
       }
@@ -854,7 +859,7 @@ export const sessionsService = {
       };
     }
 
-    return readCurrentContextHistory(session, requestedLimit, requestedOffset);
+    return readCurrentContextHistory(session, requestedLimit, requestedOffset, options.readOnly);
   },
 
   /**

@@ -415,7 +415,7 @@ export async function fetchPiSessionHistory(
   const offset = options.offset ?? 0;
   const { page: messages, hasMore } = sliceTailPage(allMessages, limit, offset);
   const storedUsage = sessionExtensionsDb.readUsage(sessionId);
-  const nativeUsage = findPiTokenUsageInBranch(branch);
+  const nativeUsage = options.readOnly ? null : findPiTokenUsageInBranch(branch);
   let tokenUsage: unknown = storedUsage;
   if (nativeUsage) {
     const total = storedUsage?.total ?? await lookupPiModelContextWindow(nativeUsage.model);

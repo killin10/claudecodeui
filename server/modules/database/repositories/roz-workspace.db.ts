@@ -80,6 +80,12 @@ export const rozWorkspaceDb = {
 
   //----------------- WORKSPACES ------------
 
+  // Digest inspection must not create a profile or bootstrap a workspace.
+  getWorkspace(owner: number): RozWorkspaceRow | undefined {
+    return getConnection().prepare(`SELECT ${WORKSPACE_COLUMNS} FROM roz_profiles WHERE owner = ?`)
+      .get(owner) as RozWorkspaceRow | undefined;
+  },
+
   ensureWorkspace(owner: number, identity: string): RozWorkspaceRow {
     const db = getConnection();
     db.prepare('INSERT OR IGNORE INTO roz_profiles (owner, identity) VALUES (?, ?)').run(owner, identity);

@@ -128,7 +128,7 @@ function chatBranch(owner: number, searching: boolean, onlyOpenItems?: boolean) 
       ${searching ? chatText : 'NULL'} AS search_text
       FROM session_digests d JOIN sessions s ON s.session_id=d.session_id
       ${digestRuleJoins('d.owner')}
-      WHERE d.owner=? AND d.status='ready' AND d.digest_version>0 AND ${digestReason} IS NULL AND s.isArchived=0
+      WHERE d.owner=? AND (s.user_id IS NULL OR s.user_id=d.owner) AND d.status='ready' AND d.digest_version>0 AND ${digestReason} IS NULL AND s.isArchived=0
       ${visible.clause} ${onlyOpenItems ? "AND d.open_items_json<>'[]'" : ''}`,
     args: [owner, ...visible.params],
   };

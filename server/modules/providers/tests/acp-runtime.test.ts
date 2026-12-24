@@ -438,19 +438,9 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   );
 
   // Complete tool list passes and injects background report instructions with persistent reportToken.
+  registerRozRuntime();
   const reportCalls: Array<{ session: string; token: string }> = [];
   registerRozProviderHooks({
-    handleMcp: async (token) => {
-      if (token !== turnCapability) return { status: 401 };
-      return {
-        status: 200,
-        payload: {
-          result: {
-            tools: ['notify_user', 'ask_user', 'deliver_result', 'read_memory'].map(name => ({ name })),
-          },
-        },
-      };
-    },
     instructions: () => 'AGY_ROLE',
     backgroundReportInstructions: async (session, token) => {
       reportCalls.push({ session, token });
@@ -465,6 +455,8 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   assert.deepEqual(reportCalls, [{ session: appSessionId, token: reportToken }]);
   assert.equal(binding.request, 'Run check');
   assert.ok(binding.trustedTools?.includes('read_memory'));
+  assert.ok(binding.trustedTools?.includes('read_session'));
+  assert.ok(!binding.trustedTools?.includes('reply_to_task'));
   assert.deepEqual(binding.readReport?.(), { reported: false, progress: 0 });
   const event = rozDb.insertTaskEventMessage({ id: 'run-agy-pa-1', owner: ownerId, task: taskId, provider: 'antigravity', model: '' },
     'progress', 'Baseline', now);

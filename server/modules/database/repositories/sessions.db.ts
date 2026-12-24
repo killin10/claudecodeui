@@ -906,11 +906,18 @@ export const sessionsDb = {
   /** Canonical, owner-visible metadata used by the Roz session reader. Never accept native IDs here. */
   inspectionRows(owner: number, filter: {
     id?: string; ids?: string[]; since?: string; until?: string; projectPath?: string; provider?: string;
-    kind?: string; includeMainHistory?: boolean; includeArchived?: boolean; limit?: number; offset?: number;
+    kind?: string; includeMainHistory?: boolean; includeArchived?: boolean; limit?: number; offset?: number; ownedOnly?: boolean;
   }) {
     const visibility = ownerVisibilityFilter(owner, { alias: 's' });
     const clauses = ['1=1' + visibility.clause];
     const params: Array<string | number> = [...visibility.params];
+    if (filter.ownedOnly) {
+      // Interactive workspaces can be shared. Executors need an explicit owner,
+      // a Roz binding, or the same single-user fallback as the digest queue.
+      clauses.push(`(s.user_id=? OR (s.user_id IS NULL AND (a.owner=? OR
+        ?=(SELECT min(id) FROM users WHERE is_active=1 HAVING count(*)=1))))`);
+      params.push(owner, owner, owner);
+    }
     clauses.push('(a.task_id IS NULL OR t.owner = ?)');
     params.push(owner);
     if (!filter.includeArchived) clauses.push('s.isArchived = 0');

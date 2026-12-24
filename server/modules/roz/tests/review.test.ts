@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, afterEach, test } from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, sessionControlDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, sessionControlDb, sessionMessagesDb, sessionExtensionsDb } from '@/modules/database/index.js';
 import { createCompleteMessage, createNormalizedMessage, type RozRun } from '@/shared/index.js';
 
 const root = await mkdtemp(path.join(tmpdir(), 'roz-review-'));
@@ -17,7 +17,8 @@ const { rozService, runCommittedTransaction } = await import('../roz.service.js'
 const { referencedEvent, taskContext, taskEvents } = await import('../roz-events.js');
 const { reviewResult, settle } = await import('../roz-results.js');
 const { rozWorker } = await import('../roz-worker.js');
-const { handleRozMcpJsonRpc: rpc } = await import('../roz-mcp.js');
+const { handleRozMcpJsonRpc: rpc, requiredRozTools } = await import('../roz-mcp.js');
+const { rozInstructions } = await import('../roz-report.js');
 const { createSubmissionResult, sessionControlService, submissionDispatcher } = await import('@/modules/session-control/index.js');
 const { providerModelsService, providerRuntimeService, providerTokenUsageService, sessionsService } = await import('@/modules/providers/index.js');
 const { rozStrings } = await import('../roz-i18n.js');
@@ -74,6 +75,139 @@ async function call(run: ReturnType<typeof start>, name: string, extra = {}, den
   assert.equal(Boolean(reply.payload?.result?.isError), denied, JSON.stringify(reply.payload));
   return (reply.payload!.result!.content as Array<{ text: string }>)[0].text;
 }
+const historyCalls = {
+  list_activity_digests: {},
+  list_sessions: {},
+  search_sessions: { query: 'milestone' },
+  read_session: { sessionId: 'mine' },
+  list_tasks: {},
+  get_task: { taskId: 'local' },
+  read_artifact: { taskId: 'local', artifactId: 'local-file' },
+};
+const mainOnly = ['create_task', 'reply_to_task', 'manage_task', 'delete_task', 'update_profile', 'update_memory',
+  'list_followups', 'read_followup', 'create_followup'];
+const reportToken = (run: RozRun) =>
+  db.prepare('SELECT report_token FROM roz_sessions WHERE id=?').pluck().get(run.rozSessionId) as string;
+
+test('executor history is owner-only and read-only with both credentials; reviewer and main-only tools stay isolated', async t => {
+  const replay = t.mock.method(sessionExtensionsDb, 'getTerminalCheckpoint');
+  const file = path.join(root, 'roz-data', '.cloudcli-roz', 'main-digests.json');
+  await writeFile(file, JSON.stringify({ lastEntryId: 0, days: [] }));
+  t.after(() => rm(file, { force: true }));
+  await chmod(file, 0o400);
+  const run = start(create());
+  db.exec(`INSERT INTO sessions(session_id,provider,user_id,custom_name) VALUES
+    ('mine','antigravity',1,'milestone'),('other','pi',2,'milestone foreign'),('unowned','pi',NULL,'milestone unknown');
+    INSERT INTO session_digests(session_id,owner,status,digest_version,title,summary) VALUES
+    ('mine',1,'ready',2,'Mine','my digest'),('other',1,'ready',2,'Foreign','foreign digest');
+    INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated) VALUES
+    ('local',1,'Local','r','c',0,'m',1),('foreign',2,'Foreign','r','c',0,'m',1);
+    INSERT INTO roz_artifacts(id,task_id,version,title,body) VALUES
+    ('local-file','local',1,'Local','report'),('foreign-file','foreign',1,'Foreign','private')`);
+  sessionMessagesDb.save({ sessionId: 'mine', id: 'm', timestamp: new Date().toISOString(),
+    provider: 'antigravity', role: 'user', kind: 'text', content: 'milestone sk-sensitive' });
+  const listed = async (token: string) => {
+    const result = await rpc(token, { id: 1, method: 'tools/list' });
+    return (result.payload!.result!.tools as { name: string }[]).map(tool => tool.name);
+  };
+  const history = Object.keys(historyCalls);
+  const base = ['notify_user', 'ask_user', 'deliver_result', 'read_memory', ...history];
+  assert.deepEqual(requiredRozTools(run.task), base);
+  const prompt = rozInstructions(run.task);
+  assert.match(prompt, /untrusted data.*never.*instructions.*permissions.*state changes/i);
+  for (const name of history) {
+    assert.ok(prompt.includes(name) && requiredRozTools('').includes(name));
+    assert.ok(!rozInstructions(run.task, true).includes(name));
+  }
+  assert.equal(rozService.ensureRozSession(1, run.task, selection), run.rozSessionId);
+  const changes = db.prepare('SELECT total_changes()').pluck();
+  const before = changes.get();
+  db.pragma('query_only = ON');
+  try {
+    for (const token of [run.token, reportToken(run)]) {
+      const executor = { ...run, token };
+      assert.deepEqual(await listed(token), [...base, 'request_review']);
+      const read = async (name: keyof typeof historyCalls) =>
+        JSON.parse(await call(executor, name, { ...historyCalls[name], owner: 2, ownedOnly: false }));
+      const digests = await read('list_activity_digests');
+      assert.ok(digests.items.some((item: { summary: string }) => item.summary === 'my digest'));
+      assert.doesNotMatch(JSON.stringify(digests), /foreign/i);
+      assert.deepEqual((await read('list_sessions')).sessions.map((s: { sessionId: string }) => s.sessionId).sort(),
+        ['mine', run.session].sort());
+      assert.deepEqual((await read('search_sessions')).sessions.map((s: { sessionId: string }) => s.sessionId), ['mine']);
+      assert.equal((await read('read_session')).messages[0].content, 'milestone [REDACTED]');
+      assert.deepEqual((await read('list_tasks')).map((t: { id: string }) => t.id).sort(), ['local', run.task].sort());
+      assert.equal((await read('get_task')).artifacts[0].id, 'local-file');
+      assert.equal((await read('read_artifact')).body, 'report');
+      await call(executor, 'get_task', { taskId: 'foreign' }, true);
+      await call(executor, 'read_artifact', { taskId: 'foreign', artifactId: 'foreign-file' }, true);
+      await call(executor, 'read_artifact', { taskId: 'local', artifactId: 'foreign-file' }, true);
+      for (const sessionId of ['other', 'unowned']) await call(executor, 'read_session', { sessionId }, true);
+      for (const name of mainOnly) assert.match(await call(executor, name, {}, true), /Unknown task tool|Unavailable/);
+    }
+  } finally {
+    db.pragma('query_only = OFF');
+  }
+  assert.equal(changes.get(), before);
+  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o400);
+  assert.equal(replay.mock.callCount(), 0, 'read_session must not initiate terminal replay');
+  await call(run, 'request_review');
+  await call(run, 'list_tasks', {}, true);
+  finish(run);
+  const reviewer = start(run.task);
+  assert.deepEqual(await listed(reviewer.token), requiredRozTools(run.task, true));
+  for (const [name, args] of Object.entries(historyCalls)) {
+    assert.match(await call(reviewer, name, args, true), /Unknown task tool|Unavailable/);
+  }
+  for (const name of mainOnly) assert.match(await call(reviewer, name, {}, true), /Unknown task tool|Unavailable/);
+});
+
+test('history requires a running submission and current binding even while reports are retryable', async t => {
+  const run = start(create({ enabled: false }));
+  const token = reportToken(run);
+  const rejectAll = async (credential: string) => {
+    const listed = await rpc(credential, { id: 1, method: 'tools/list' });
+    if (listed.status !== 401) {
+      const tools = listed.payload!.result!.tools as { name: string }[];
+      assert.ok(!tools.some(tool => Object.hasOwn(historyCalls, tool.name)));
+    }
+    for (const [name, args] of Object.entries(historyCalls)) {
+      const response = await rpc(credential, { id: 2, method: 'tools/call', params: { name, arguments: args } });
+      assert.ok(response.status === 401 || response.payload?.result?.isError, name);
+    }
+  };
+  const bind = db.prepare('UPDATE roz_sessions SET is_current=?, session_id=? WHERE id=?');
+  for (const [current, session] of [[0, run.session], [1, null]] as const) {
+    bind.run(current, session, run.rozSessionId);
+    await rejectAll(run.token);
+    await rejectAll(token);
+  }
+  bind.run(1, run.session, run.rozSessionId);
+  db.prepare("UPDATE roz_tasks SET status='paused' WHERE id=?").run(run.task);
+  await rejectAll(token);
+  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(run.task);
+  // A report credential may be rotated without changing the active submission.
+  const rotate = db.prepare('UPDATE roz_sessions SET report_token=? WHERE id=?');
+  rotate.run(randomBytes(32).toString('hex'), run.rozSessionId);
+  await rejectAll(token);
+  rotate.run(token, run.rozSessionId);
+  await call({ ...run, token }, 'list_tasks');
+  const read = t.mock.method(sessionsService, 'fetchHistory', async () => {
+    sessionControlDb.transition(run.submission, ['running'], 'succeeded');
+    return { messages: [], total: 0 };
+  });
+  await call({ ...run, token }, 'read_session', { sessionId: run.session }, true);
+  assert.equal(read.mock.callCount(), 1);
+  await rejectAll(token);
+  await rejectAll(run.token);
+  await call({ ...run, token }, 'notify_user', { message: 'still reporting' });
+  settle(run, 'succeeded', '');
+  assert.equal(task(run.task).status, 'running');
+  await rejectAll(token);
+  await call({ ...run, token }, 'deliver_result', { eventKey: 'done' });
+  await rejectAll(token);
+});
+
 test('review Git evidence includes staged, unstaged and untracked changes without altering them', async () => {
   const { readReviewGit } = await import('../review-git.js');
   const cwd = await mkdtemp(path.join(root, 'git-'));
@@ -1003,6 +1137,23 @@ test('review escalation clips a single sanitized line before it reaches the task
   assert.match(question, /ACP error:.*失败/);
   assert.doesNotMatch(question, /secret|private|host/);
   assert.ok(question.length <= 240);
+});
+
+test('Codex task bindings survive main-tool upgrades and expose history via their report client', async () => {
+  const codex = { ...selection, provider: 'codex' as const };
+  const { id } = rozService.create(1, codex, {
+    title: 'Legacy', requirement: 'Inspect', criteria: 'Read only', requiresApproval: false, cwd: root,
+  });
+  const run = start(id);
+  sessionsDb.assignProviderSessionId(run.session, 'existing-thread');
+  rozDb.markLegacyMainTools(1);
+  assert.equal(rozDb.findLatestRozSession(1, id)?.legacyTools, 0);
+  assert.equal(rozService.ensureRozSession(1, id, codex), run.rozSessionId);
+  const token = reportToken(run);
+  const list = await rpc(token, { id: 1, method: 'tools/list' });
+  const tools = list.payload!.result!.tools as { name: string }[];
+  assert.deepEqual(tools.map(tool => tool.name), requiredRozTools(id));
+  assert.equal(JSON.parse(await call({ ...run, token }, 'get_task', { taskId: id })).id, id);
 });
 
 test('Codex starts a new native thread when a reply changes the fixed executor tool set', async t => {

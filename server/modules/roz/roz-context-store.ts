@@ -65,7 +65,7 @@ function directory(parent: string, child: string) {
   return dir;
 }
 
-function read(file: string, limit = 16384): string | null {
+function read(file: string, limit = 16384, repairMode = true): string | null {
   const info = stat(file);
   if (!info) return null;
   if (!info.isFile() || info.nlink !== 1) reject('Unsafe context file or link.');
@@ -74,7 +74,7 @@ function read(file: string, limit = 16384): string | null {
   try {
     const opened = fs.fstatSync(fd);
     if (opened.dev !== info.dev || opened.ino !== info.ino || opened.nlink !== 1 || opened.size > limit) conflict();
-    if ((info.mode & 0o777) !== 0o600) fs.fchmodSync(fd, 0o600);
+    if (repairMode && (info.mode & 0o777) !== 0o600) fs.fchmodSync(fd, 0o600);
     return fs.readFileSync(fd, 'utf8');
   } finally {
     fs.closeSync(fd);
@@ -386,9 +386,19 @@ export const rozContext = {
     if (commitChanges(root, changes, publish).length) contextChanged(owner);
   },
   mainDigests(owner: number, next?: string, previous?: string | null) {
-    const file = path.join(workspace(owner, next !== undefined, 'consolidation'), META, 'main-digests.json');
     const limit = 1024 * 1024;
-    if (next === undefined) return read(file, limit);
+    if (next === undefined) {
+      // Pure projection: no lazy profile creation, context migration or chmod.
+      const row = rozDb.getWorkspace(owner);
+      const db = getConnection();
+      if (!row || (!row.directory && db.memory && !temporary.has(db))) return null;
+      const meta = path.join(row.directory || defaultRoot(row), META);
+      checkPath(meta);
+      if (!stat(meta)) return null;
+      if (read(path.join(meta, 'identity'), 16384, false) !== row.identity) reject('Workspace identity mismatch.');
+      return read(path.join(meta, 'main-digests.json'), limit, false);
+    }
+    const file = path.join(workspace(owner, true, 'consolidation'), META, 'main-digests.json');
     if (Buffer.byteLength(next) > limit) reject('Main digests too large.');
     atomic(file, next, previous, limit);
     return next;

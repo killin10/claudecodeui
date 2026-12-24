@@ -106,13 +106,13 @@ export const rozRunsDb = {
     const task = toNullableId(taskId);
     return getConnection()
       .prepare(
-        `SELECT id, provider, model, effort, permission_mode AS permissionMode, cwd, legacy_tools AS legacyTools
+        `SELECT id, provider, model, effort, permission_mode AS permissionMode, cwd, legacy_tools AS legacyTools, is_current AS isCurrent
          FROM roz_sessions
          WHERE owner = ? AND task_id IS ? AND role = ?
          ORDER BY is_current DESC, generation DESC
          LIMIT 1`,
       )
-      .get(owner, task, role) as (RozExecution & { id: string; cwd: string; legacyTools: number }) | undefined;
+      .get(owner, task, role) as (RozExecution & { id: string; cwd: string; legacyTools: number; isCurrent: number }) | undefined;
   },
 
   insertRozSession(input: {

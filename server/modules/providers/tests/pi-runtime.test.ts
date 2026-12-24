@@ -2558,20 +2558,6 @@ test('Pi Roz keeps userPrompt clean, uses persistent reportToken, unwraps legacy
   const capturedReportArgs: Array<{ session: string; token: string }> = [];
   registerRozRuntime();
   registerRozProviderHooks({
-    handleMcp: async (token, req) => {
-      if (token !== turnCapability) return { status: 401 };
-      if (req.method === 'tools/list') {
-        return {
-          status: 200,
-          payload: {
-            result: {
-              tools: ['notify_user', 'ask_user', 'deliver_result', 'read_memory'].map(name => ({ name })),
-            },
-          },
-        };
-      }
-      return { status: 200, payload: { result: {} } };
-    },
     instructions: () => 'ROLE_INSTRUCTIONS',
     backgroundReportInstructions: async (session, token) => {
       capturedReportArgs.push({ session, token });
@@ -2587,6 +2573,8 @@ test('Pi Roz keeps userPrompt clean, uses persistent reportToken, unwraps legacy
   assert.equal(binding.userPrompt, 'Check status');
   assert.equal(binding.token, turnCapability);
   assert.ok(binding.tools?.includes('mcp__cloudcli_roz__read_memory'));
+  assert.ok(binding.tools?.includes('mcp__cloudcli_roz__read_artifact'));
+  assert.ok(!binding.tools?.includes('mcp__cloudcli_roz__list_followups'));
   assert.deepEqual(capturedReportArgs, [{ session: appSessionId, token: reportToken }]);
   assert.match(binding.systemPrompt ?? '', /ROLE_INSTRUCTIONS/);
   assert.match(binding.systemPrompt ?? '', /REPORT_HELPER\(aaaaaa\)/);
