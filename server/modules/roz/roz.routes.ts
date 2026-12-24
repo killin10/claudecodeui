@@ -18,6 +18,7 @@ import { followups } from './roz-followups.service.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
+import { previewCleanup } from './roz-cleanup.js';
 import { rozService } from './roz.service.js';
 
 /** Mounted by the composition root after authentication and bounded JSON parsing. */
@@ -158,6 +159,9 @@ export function rozRouter() {
     );
   });
   router.get('/tasks/:id', (req, res) => res.json(rozService.detail(owner(req), String(req.params.id))));
+  router.get('/tasks/:id/worktree/cleanup', asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store').json(await previewCleanup(owner(req), String(req.params.id)));
+  }));
   router.post('/tasks/:id/commands', asyncHandler(async (req, res) =>
     res.json(await executeTaskCommand(owner(req), String(req.params.id), plainBody(req)))));
 

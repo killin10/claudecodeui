@@ -4,7 +4,15 @@ import path from 'node:path';
 
 import { getDatabasePath, isRozWorktree, rozDb, rozWorktreeRoot } from '@/modules/database/index.js';
 import { managedWorktrees } from '@/modules/worktrees/index.js';
-import { canonicalFuturePath, type RozTask, type RozWorktree } from '@/shared/index.js';
+import { canonicalFuturePath, type RozOutputFile, type RozTask, type RozWorktree } from '@/shared/index.js';
+
+/** Task detail, event history and downstream input share a generation-aware view, not a file backup. */
+export function outputFileView(file: ReturnType<typeof rozDb.listTaskOutputFiles>[number]): RozOutputFile {
+  const root = file.retiredRoot;
+  const relative = root ? path.relative(root, file.path) : '';
+  const retired = root && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+  return { path: file.path, change: file.change, ...(retired && { unavailable: 'Worktree 已清理' as const }) };
+}
 
 function overlaps(a: string, b: string) {
   return a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep);

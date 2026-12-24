@@ -3,7 +3,7 @@ import spawn from 'cross-spawn';
 
 import { isRozWorktree } from '@/modules/database/index.js';
 import type { GitCommandResult, GitCommandRunner, WorktreePorcelainEntry } from '@/shared/types.js';
-import { AppError, canonicalFuturePath, normalizeProjectPath } from '@/shared/utils.js';
+import { AppError, canonicalFuturePath, managedGitEnvironment, normalizeProjectPath } from '@/shared/utils.js';
 
 /**
  * Default `GitCommandRunner`: spawns `git <args>` in `cwd` and captures output.
@@ -12,7 +12,17 @@ import { AppError, canonicalFuturePath, normalizeProjectPath } from '@/shared/ut
  */
 export function runGitCommand(args: string[], cwd: string, options?: { timeout: number; env: NodeJS.ProcessEnv }): Promise<GitCommandResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd, shell: false, ...options });
+    // Managed fetches may spawn an SSH/credential helper holding the pipes open.
+    const group = Boolean(options && process.platform !== 'win32');
+    const child = spawn('git', args, { cwd, shell: false, env: options?.env, detached: group });
+    const timeout = options && setTimeout(() => {
+      if (!child.pid) return;
+      try {
+        if (group) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch { /* already exited */ }
+      reject(new AppError('Git operation timed out', { statusCode: 504 }));
+    }, options.timeout);
     child.stdin?.end();
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
@@ -29,6 +39,7 @@ export function runGitCommand(args: string[], cwd: string, options?: { timeout: 
     });
 
     child.on('error', (error) => {
+      clearTimeout(timeout);
       reject(
         new AppError(`Failed to run git: ${error.message}`, {
           code: 'GIT_SPAWN_FAILED',
@@ -38,20 +49,31 @@ export function runGitCommand(args: string[], cwd: string, options?: { timeout: 
     });
 
     child.on('close', (code) => {
+      clearTimeout(timeout);
       if (code === 0) {
         resolve({ stdout, stderr });
         return;
       }
 
       reject(
-        new AppError(`git ${args.join(' ')} failed`, {
+        Object.assign(new AppError(`git ${args.join(' ')} failed`, {
           code: 'GIT_COMMAND_FAILED',
           statusCode: 500,
           details: (stderr || stdout).trim(),
-        }),
+        }), { exitCode: code }),
       );
     });
   });
+}
+
+/** Managed checkout, proof and cleanup services share the same bounded, noninteractive Git runner. */
+export function runManagedGit(args: string[], cwd: string) {
+  return runGitCommand(args, cwd, { env: managedGitEnvironment(), timeout: 15000 });
+}
+
+/** Managed services use this only for text refs and IDs; porcelain callers keep raw output. */
+export async function managedGit(cwd: string, ...args: string[]) {
+  return (await runManagedGit(args, cwd)).stdout.trimEnd();
 }
 
 /**

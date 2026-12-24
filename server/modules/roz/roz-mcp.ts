@@ -296,6 +296,7 @@ function readHistory(owner: number, name: string, args: Record<string, unknown>,
   if (name === 'get_task')
     return {
       ...detail.task,
+      ...(detail.task.worktree && { files: detail.files }),
       artifacts: detail.artifacts.map(({ id, title, version }) => ({ id, title, version })),
     };
   if (name === 'read_artifact') {

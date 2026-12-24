@@ -6,6 +6,7 @@ import { rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { isAssistantReply, redactSessionText, type RozExecution, type RozRun, type RozStatus, type NormalizedMessage } from '@/shared/index.js';
 
+import { outputFileView } from './roz-paths.js';
 import { recordTaskActivity, recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import type { RozRunUsage } from './roz-run-usage.js';
@@ -14,6 +15,7 @@ import { wakeRozWorker } from './roz-wake.js';
 import { rozWorkspace } from './roz-workspace.js';
 import {
   afterCommit,
+  type RozTaskRunInput,
   rozService,
   bounded,
   isTaskRunInput,
@@ -21,6 +23,21 @@ import {
   reconcileDependentTasks,
   runCommittedTransaction,
 } from './roz.service.js';
+
+/** The worker checks queued downstream snapshots again in the enqueue transaction.
+ * Do not rebuild the input or replace the user's evidence with newer deliveries. */
+export function filterRetiredOutputs(context: RozTaskRunInput) {
+  context.upstreamTasks = context.upstreamTasks?.map(parent => {
+    if (!parent.files?.length) return parent;
+    const retired = new Set<string>();
+    for (const row of rozDb.listTaskOutputFiles(parent.id).reverse()) {
+      const file = outputFileView(row);
+      if (file.unavailable) retired.add(file.path);
+      else retired.delete(file.path);
+    }
+    return retired.size ? { ...parent, files: parent.files.filter(file => !retired.has(file.path)) } : parent;
+  });
+}
 
 /** OpenCode emits cumulative snapshots per native part. Replace snapshots and preserve part order. */
 function rozOutputParts(events: NormalizedMessage[]) {

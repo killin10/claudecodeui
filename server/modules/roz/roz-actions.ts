@@ -5,6 +5,8 @@ import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozExecution } from '@/shared/index.js';
 
 import { validateConsolidationSettings, validateDigestSettings } from './roz-digest-settings.js';
+import { cleanWorktree } from './roz-cleanup.js';
+import { replacementBase } from './roz-worktree.js';
 import { effectiveCwd } from './roz-paths.js';
 import { rozWorkspace } from './roz-workspace.js';
 import { RozError } from './roz-i18n.js';
@@ -130,6 +132,11 @@ export async function executeTaskCommand(
   taskId: string,
   body: Record<string, unknown>,
 ) {
+  if (body.action === 'cleanWorktree') {
+    bounded(body.requestId, 'requestId', 128);
+    return cleanWorktree(owner, taskId, body);
+  }
+  const base = body.action === 'rebuildWorktree' ? await replacementBase(owner, taskId, body) : undefined;
   let input: Record<string, unknown> = body;
   if (input.action === 'directory') {
     input = { ...input, cwd: input.cwd === '' ? '' : await rozWorkspace.resolveDirectory(input.cwd, false) };
@@ -143,7 +150,7 @@ export async function executeTaskCommand(
     validatedExecution = await resolveTaskExecution(body, task, resolveRozModelWorkspace(owner, catalogPath));
   }
   return runWebCommand(owner, `task.command:${taskId}`, body, () =>
-    rozService.change(owner, taskId, input, validatedExecution),
+    rozService.change(owner, taskId, input, validatedExecution, base),
   );
 }
 

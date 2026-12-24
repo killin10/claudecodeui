@@ -24,7 +24,8 @@ import { validateConsolidationSettings } from './roz-digest-settings.js';
 import { rozContext } from './roz-context-store.js';
 import { recordTaskEvent, type referencedEvents, type taskContext } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
-import { effectiveCwd, type planTaskWorktree, rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
+import { effectiveCwd, outputFileView, type planTaskWorktree, rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
+import { blockedWorktree, reopenWorktree } from './roz-worktree.js';
 import { wakeRozWorker } from './roz-wake.js';
 
 type RozRunInputBase = {
@@ -435,7 +436,7 @@ function upstreamOutputs(owner: number, ids: string[]) {
       artifacts: output.artifacts.map(({ title, version }) => ({
         title, path: directory ? rozArtifactPath(directory, id, version) : null,
       })),
-      files: rozDb.listTaskOutputFiles(id, 100),
+      files: rozDb.listTaskOutputFiles(id, 100).map(outputFileView).filter(file => !file.unavailable),
     }];
   });
 }
@@ -770,13 +771,14 @@ function detail(owner: number, id: string): RozDetail {
   const conversationEvent = rozDb.getLatestTaskConversationEventId(owner, id, item.questionId);
   // Progress and delivery already have task-local summaries. Questions are posted to the main conversation.
   const questions = rozDb.listTaskQuestions(owner, id);
-  const files = rozDb.listTaskOutputFiles(id);
+  const files = rozDb.listTaskOutputFiles(id).map(outputFileView);
   const triggers = rozDb.listTaskTriggers(id);
   return {
     files,
     triggers,
     conversationEvent,
-    task: item,
+    task: item.worktree && item.worktree.state !== 'invalid'
+      ? { ...item, worktree: { ...item.worktree, effectiveCwd: effectiveCwd(item) } } : item,
     messages: rozDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200),
     questions,
     artifacts,
@@ -1021,6 +1023,7 @@ export const rozService = {
             ? rozDb.isReviewQuestion(owner, id, item.questionId) : undefined,
         },
       );
+      if (item.worktree?.state === 'removed') reopenWorktree(owner, id);
       // Reserve a durable successor before the asynchronous RPC. FIFO prevents
       // it from running ahead of this turn; a racing report sees it immediately.
       afterCommit(() => {
@@ -1039,13 +1042,32 @@ export const rozService = {
       return result;
     });
   },
-  change(owner: number, id: string, input: Record<string, unknown>, parsedExecution?: RozExecution) {
+  change(owner: number, id: string, input: Record<string, unknown>, parsedExecution?: RozExecution, replacementSha?: string) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
       if (item.worktree && (input.action === 'directory' || input.cron !== undefined || input.runAt !== undefined))
         invalid('actionUnavailable', 409);
       if (input.worktree !== undefined || input.worktreeBranch !== undefined || input.worktreeBranchMode !== undefined)
         invalid('actionUnavailable', 409);
+      if (item.worktree?.state === 'removing') invalid('actionUnavailable', 409);
+      if (input.action === 'retryWorktree' || input.action === 'rebuildWorktree') {
+        const w = blockedWorktree(owner, id, input);
+        const rebuild = input.action === 'rebuildWorktree';
+        if (rebuild) {
+          if (!w.canRebuild || !replacementSha || w.branchMode !== 'existing' || w.state !== 'pending')
+            invalid('actionUnavailable', 409);
+          rozDb.revokeWorktreeAuthorization(w.blockedRunId!);
+          rozDb.retireWorktreeSessions(owner, id, 'bound');
+        }
+        // A failed add may go back through preflight, never adopt a partial directory.
+        rozDb.saveWorktree(owner, id, { ...w, blockedRunId: undefined, reason: undefined, canRebuild: undefined,
+          state: w.state === 'ready' ? 'ready' : 'pending', operationId: undefined, expectedSha: undefined,
+          ...(rebuild && { branch: 'roz/' + id, branchMode: 'auto' as const, branchOwned: false,
+            tip: undefined, mergeKind: undefined, mergedBaseSha: undefined, baseSha: undefined, rebuildFrom: replacementSha }) });
+        notifyTasksChanged(owner);
+        afterCommit(() => wakeRozWorker());
+        return task(owner, id);
+      }
       // All accepted changes below advance revision. Rejected changes roll back the refund too.
       const retired = item.reviewPolicy && rozDb.cancelPendingReviews(id);
       const finishChange = () => {

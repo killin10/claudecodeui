@@ -29,11 +29,19 @@ type RozEventArtifactRow = {
 
 /** Raw output file row returned for batch attachment onto task timeline events. */
 type RozEventFileRow = {
+  retiredRoot: string | null;
   task: string;
   timelineEntryId: number | null;
   path: string;
   change: 'created' | 'modified';
 };
+
+// A reused absolute path is not evidence that an earlier delivery is readable again.
+const OUTPUT_FILES = `SELECT f.task_id AS task, f.timeline_entry_id AS timelineEntryId, f.path, f.change,
+  CASE WHEN json_valid(t.worktree) THEN CASE
+    WHEN f.id <= json_extract(t.worktree,'$.removedThrough') OR json_extract(t.worktree,'$.state') IN ('removed','removing')
+    THEN json_extract(t.worktree,'$.worktreePath') END END AS retiredRoot
+  FROM roz_output_files f JOIN roz_tasks t ON t.id=f.task_id`;
 
 /** SQL expression projecting normalized `(interaction_id, run_id, report_key)` into the legacy `run`/`reference` DTO string. */
 const TIMELINE_RUN_REF_SQL = `COALESCE(
@@ -106,6 +114,14 @@ const TASK_DISPLAY_PROJECTION_SQL = `${ROZ_TASK_PROJECTION_SQL},
 
 type TaskRow = Omit<RozTask, 'worktree'> & { depends_on: string; review_policy: string; worktree: string | null };
 
+// An ordinary edit must never extend an idle lease. Keep the transition in the status UPDATE.
+const WORKTREE_CLOCK = `CASE WHEN json_valid(worktree) THEN CASE
+  WHEN @status NOT IN ('completed','stopped','failed','interrupted')
+    THEN json_remove(worktree,'$.terminalAt','$.needsAttention')
+  WHEN status IS NOT @status OR json_extract(worktree,'$.terminalAt') IS NULL
+    THEN json_set(worktree,'$.terminalAt',CAST(@updated AS INTEGER))
+  ELSE worktree END ELSE worktree END`;
+
 function decodeWorktree(raw: string | null): RozTask['worktree'] {
   if (raw === null) return null;
   const invalid = { state: 'invalid' as const, reason: 'Worktree 记录损坏，已阻止运行。' };
@@ -118,7 +134,11 @@ function decodeWorktree(raw: string | null): RozTask['worktree'] {
       || typeof w.relativeDir !== 'string' || typeof w.branchOwned !== 'boolean'
       || !Number.isSafeInteger(w.generation) || w.generation < 1
       || (w.state === 'pending' && w.branchOwned)
-      || (w.state === 'ready' && (w.branchOwned !== (w.branchMode !== 'existing')
+      || (w.terminalAt !== undefined && (!Number.isSafeInteger(w.terminalAt) || w.terminalAt < 0))
+      || (w.baseline !== undefined && (typeof w.baseline !== 'string' || !w.baseline || w.baseline === w.branch))
+      || [w.tip, w.baseSha, w.mergedBaseSha, w.rebuildFrom].some(sha => sha !== undefined
+        && (typeof sha !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)))
+      || (['ready','removed','removing'].includes(w.state) && (w.branchOwned !== (w.branchMode !== 'existing')
         || typeof w.baseSha !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(w.baseSha)))) return invalid;
     return w;
   } catch { return invalid; }
@@ -173,6 +193,20 @@ export const rozTasksDb = {
       .prepare(`SELECT ${ROZ_TASK_PROJECTION_SQL} FROM roz_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
       .get(id, owner) as TaskRow | undefined;
     return row && decodeTask(row);
+  },
+
+  /** Roz worker snapshots identities only; each operation reloads the task under its own fence. */
+  worktreeCandidates(recovery: boolean) {
+    return getConnection().prepare(`SELECT owner,id,worktree FROM roz_tasks t
+      WHERE deletion=0 AND CASE WHEN json_valid(worktree) THEN json_extract(worktree,'$.state') END
+      ${recovery ? "IN ('creating','removing','ready')" : `= 'ready' AND status IN ('completed','stopped')
+        AND NOT EXISTS (SELECT 1 FROM roz_runs WHERE task_id=t.id AND state IN ('queued','active'))`}`)
+      .all() as Array<{ owner: number; id: string; worktree: string }>;
+  },
+
+  /** Roz keeps historical paths even across reconstruction at the same location. */
+  lastOutputId(id: string) {
+    return getConnection().prepare('SELECT COALESCE(MAX(id),0) FROM roz_output_files WHERE task_id=?').pluck().get(id) as number;
   },
 
   /** Roz worker has checked the generation, operation and run inside this same transaction. */
@@ -684,6 +718,7 @@ export const rozTasksDb = {
     // Omission must preserve any round refund from cancelPendingReviews. The NOT NULL column encodes disabled as ''.
     const policy = stage.reviewPolicy;
     getConnection().prepare(`UPDATE roz_tasks SET revision = revision + 1, status = ?, updated = ?,
+      worktree=CASE WHEN json_valid(worktree) THEN json_remove(worktree,'$.terminalAt','$.needsAttention') ELSE worktree END,
       title = ?, criteria = ?, approval = ?, review_policy = COALESCE(?, review_policy) WHERE id = ?`)
       .run(status, updated, stage.title, stage.criteria, stage.approval, policy === undefined ? null : policy ? JSON.stringify(policy) : '', id);
   },
@@ -731,8 +766,8 @@ export const rozTasksDb = {
 
   updateTaskStatus(id: string, status: RozStatus, updated: number) {
     getConnection()
-      .prepare('UPDATE roz_tasks SET status=?,revision=revision+1,updated=? WHERE id=?')
-      .run(status, updated, id);
+      .prepare(`UPDATE roz_tasks SET status=@status,revision=revision+1,updated=@updated,worktree=${WORKTREE_CLOCK} WHERE id=@id`)
+      .run({ status, updated, id });
   },
 
   markTaskRunningIfQueued(id: string) {
@@ -743,8 +778,9 @@ export const rozTasksDb = {
 
   updateTaskReport(id: string, status: RozStatus, summary: string, updated: number, digest = '', advanceRevision = true) {
     getConnection()
-      .prepare("UPDATE roz_tasks SET status=?, summary=?, digest=COALESCE(NULLIF(?,''),digest), updated=?, revision=revision+? WHERE id=?")
-      .run(status, summary, digest, updated, Number(advanceRevision), id);
+      .prepare(`UPDATE roz_tasks SET status=@status, summary=@summary, digest=COALESCE(NULLIF(@digest,''),digest),
+        updated=@updated, revision=revision+@advance,worktree=${WORKTREE_CLOCK} WHERE id=@id`)
+      .run({ status, summary, digest, updated, advance: Number(advanceRevision), id });
   },
 
   updateTaskSummary(owner: number, id: string, summary: string, updated: number) {
@@ -1012,10 +1048,7 @@ export const rozTasksDb = {
     const placeholders = entryIds.map(() => '?').join(',');
     return getConnection()
       .prepare(
-        `SELECT task_id AS task, timeline_entry_id AS timelineEntryId, path, change
-         FROM roz_output_files
-         WHERE timeline_entry_id IN (${placeholders})
-         ORDER BY id ASC`,
+        `${OUTPUT_FILES} WHERE f.timeline_entry_id IN (${placeholders}) ORDER BY f.id ASC`,
       )
       .all(...entryIds) as RozEventFileRow[];
   },
@@ -1128,10 +1161,10 @@ export const rozTasksDb = {
     return inserted.version;
   },
 
-  listTaskOutputFiles(taskId: string, limit = -1): NonNullable<RozDetail['files']> {
+  listTaskOutputFiles(taskId: string, limit = -1) {
     return getConnection()
-      .prepare('SELECT path, change FROM roz_output_files WHERE task_id = ? ORDER BY id DESC LIMIT ?')
-      .all(taskId, limit) as NonNullable<RozDetail['files']>;
+      .prepare(`${OUTPUT_FILES} WHERE f.task_id = ? ORDER BY f.id DESC LIMIT ?`)
+      .all(taskId, limit) as RozEventFileRow[];
   },
 
   upsertOutputFile(

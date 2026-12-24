@@ -13,6 +13,7 @@ import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { managedWorktrees } from '@/modules/worktrees/index.js';
 import { rozProviders, type RozRun } from '@/shared/index.js';
 
+import { recoverWorktrees, sweepWorktrees } from './roz-cleanup.js';
 import { blockWorktree, prepareWorktree, requireReadyWorktree } from './roz-worktree.js';
 import { effectiveCwd } from './roz-paths.js';
 import { readReviewGit } from './review-git.js';
@@ -36,7 +37,7 @@ import {
   type RozRunInput,
   type RozTaskRunInput,
 } from './roz.service.js';
-import { rozOutputText, settle } from './roz-results.js';
+import { filterRetiredOutputs, rozOutputText, settle } from './roz-results.js';
 import { extractRunUsage } from './roz-run-usage.js';
 import { registerRozWorkerWaker } from './roz-wake.js';
 
@@ -53,6 +54,14 @@ const ACTIVE_POLL_MS = 750;
 const REPORT_GRACE_MS = 5_000;
 const IDLE_SWEEP_MS = 60_000;
 const COMMAND_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
+let maintenance: Promise<void> | undefined;
+let nextSweepAt = 0;
+
+function maintainWorktrees(work: Promise<void>) {
+  maintenance = work.catch(error => console.error('[Roz] Worktree maintenance failed', error))
+    .finally(() => { maintenance = undefined; });
+}
 
 let lastPruneAt = 0;
 let running = false;
@@ -89,7 +98,10 @@ function refreshTaskInput(run: RozRun, context: RozTaskRunInput, current: RozTas
   context.task.criteria = current.criteria;
   context.task.reviewPolicy = current.reviewPolicy;
   context.task.approval = current.approval;
-  if (current.revision !== run.revision) context.approvalQuestion = '';
+  if (current.revision !== run.revision) {
+    context.approvalQuestion = '';
+    if (current.worktree) context.humanReviewReply = undefined;
+  }
   context.task.question = current.question;
   context.task.questionId = current.questionId;
   // A handoff already contains its own artifacts; avoid duplicating large diffs.
@@ -235,6 +247,10 @@ async function submit(run: RozRun) {
       }
     }
     if (context && skipStaleReview(run, context, 'active')) return;
+    if (context?.task && context.upstreamTasks?.length) {
+      filterRetiredOutputs(context);
+      run.input = serializeRozRunInput(context);
+    }
     sessionsDb.setSessionPermissionMode(run.session, run.permissionMode);
     const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
       model: run.model || undefined,
@@ -336,6 +352,10 @@ function scheduleNext(delayMs: number, force = false) {
 function tick() {
   if (!running) return;
   const now = Date.now();
+  if (!maintenance && now >= nextSweepAt) {
+    nextSweepAt = now + 3600_000;
+    maintainWorktrees(sweepWorktrees());
+  }
   if (now - lastPruneAt >= COMMAND_PRUNE_INTERVAL_MS) {
     lastPruneAt = now;
     try {
@@ -393,6 +413,9 @@ export const rozWorker = {
     if (running) return;
     runCommittedTransaction(() => reconcileDependentTasks());
     running = true;
+    // A recovered removing operation is reconciled, never replayed at startup.
+    nextSweepAt = Date.now() + 3600_000;
+    if (!maintenance) maintainWorktrees(recoverWorktrees());
     rozDigestWorker.start();
     lastPruneAt = Date.now();
     try {
@@ -438,6 +461,7 @@ export const rozWorker = {
     }
     await Promise.allSettled([
       ...inFlightRuns,
+      maintenance,
       rozDigestWorker.drain(),
       drainTaskDeletions(),
       rozWorkspace.drain(),

@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
 import {
   findWorktreeEntryByPath,
   parseWorktreeListPorcelain,
+  runGitCommand,
   validateWorktreeBranchName,
 } from '@/modules/worktrees/services/worktree-git.service.js';
 import { AppError } from '@/shared/utils.js';
+
+test('a failed Git spawn releases the timeout before close is delivered', async t => {
+  const child = new EventEmitter();
+  t.mock.method(childProcess, 'spawn', () => child);
+  const clear = t.mock.method(globalThis, 'clearTimeout');
+  const result = runGitCommand(['version'], '.', { env: {}, timeout: 15000 });
+  child.emit('error', new Error('ENOENT'));
+  const released = clear.mock.callCount();
+  child.emit('close', -2);
+  await assert.rejects(result, { code: 'GIT_SPAWN_FAILED' });
+  assert.equal(released, 1);
+});
 
 const SAMPLE_PORCELAIN = [
   'worktree /home/user/repo',

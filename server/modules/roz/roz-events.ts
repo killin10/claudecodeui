@@ -5,7 +5,7 @@ import type { RozArtifact, RozRun, RozTaskEvent, RozArchivedMainPage } from '@/s
 
 import { followups } from './roz-followups.service.js';
 import { RozError, rozStrings } from './roz-i18n.js';
-import { rozArtifactPath } from './roz-paths.js';
+import { outputFileView, rozArtifactPath } from './roz-paths.js';
 import { afterCommit, rozService } from './roz.service.js';
 
 const notices = {
@@ -111,7 +111,7 @@ export function taskEvents(owner: number, after: number): RozTaskEvent[] {
   for (const file of rozDb.listOutputFilesForEntries(entryIds)) {
     if (file.timelineEntryId == null) continue;
     const list = filesByEntry.get(file.timelineEntryId) ?? [];
-    list.push({ path: file.path, change: file.change });
+    list.push(outputFileView(file));
     filesByEntry.set(file.timelineEntryId, list);
   }
   return rows.map((row) => ({

@@ -188,6 +188,8 @@ export type RozWorktree = {
   commonDir: string;
   worktreePath: string;
   relativeDir: string;
+  /** Computed for task detail and get_task; never used as a trusted path. */
+  effectiveCwd?: string;
   branch: string;
   branchMode: 'auto' | 'existing' | 'create';
   branchOwned: boolean;
@@ -198,6 +200,18 @@ export type RozWorktree = {
   expectedSha?: string;
   operationId?: string;
   terminalAt?: number;
+  needsAttention?: boolean;
+  needsCheck?: boolean;
+  mergedBaseSha?: string;
+  mergeKind?: 'ancestor' | 'squash';
+  branchDeleted?: boolean;
+  /** Invalidates outstanding manual confirmations after an unsuccessful attempt. */
+  lastCleanupAttempt?: string;
+  /** Last output row in a retired checkout. The next generation uses the same absolute path. */
+  removedThrough?: number;
+  canRebuild?: boolean;
+  /** Explicit replacement of a missing external branch, pinned before enqueue. */
+  rebuildFrom?: string;
   tip?: string;
   blockedRunId?: string;
   reason?: string;
@@ -261,7 +275,7 @@ export type RozRun = RozExecution & {
   submission: string;
   error: string;
 };
-export type RozOutputFile = { path: string; change: 'created' | 'modified' };
+export type RozOutputFile = { path: string; change: 'created' | 'modified'; unavailable?: 'Worktree 已清理' };
 export type RozDetail = {
   files?: RozOutputFile[];
   triggers?: RozTriggerSummary[];

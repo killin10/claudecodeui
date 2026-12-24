@@ -41,7 +41,8 @@ LEFT JOIN roz_tasks t ON t.id = r.task_id AND t.owner = r.owner
 LEFT JOIN roz_profiles a ON a.owner = r.owner`;
 // CASE keeps malformed JSON local to one task. Its first claim records a durable, non-runnable reason.
 const NOT_BLOCKED = `CASE WHEN json_valid(t.worktree)
-  THEN json_extract(t.worktree, '$.blockedRunId') IS NOT r.id ELSE 1 END`;
+  THEN json_extract(t.worktree, '$.blockedRunId') IS NOT r.id
+    AND json_extract(t.worktree, '$.state') IS NOT 'removing' ELSE 1 END`;
 const QUEUED_AND_READY = `r.state = 'queued'
   AND COALESCE(a.target, '') = ''
   AND (
@@ -275,6 +276,13 @@ export const rozRunsDb = {
       .run(owner, taskId);
   },
 
+  /** Cleanup retires both roles. A later rebuild must preserve fresh, unbound sessions reserved for queued replies. */
+  retireWorktreeSessions(owner: number, taskId: string, scope: 'all' | 'bound' = 'all') {
+    getConnection().prepare(`UPDATE roz_sessions SET legacy_tools=1, report_token=NULL
+      WHERE owner=? AND task_id=? AND (?='all' OR session_id IS NOT NULL)`)
+      .run(owner, taskId, scope);
+  },
+
   listTaskRuntimeSessions(owner: number, taskId: string) {
     return getConnection()
       .prepare(
@@ -421,10 +429,17 @@ export const rozRunsDb = {
         AND (roz_session_id IN (SELECT id FROM roz_sessions WHERE task_id=@taskId AND role='reviewer')
           OR json_extract(input,'$.review.action')='approve_review' OR json_extract(input,'$.refreshReview')=1
           OR (@includeChanges AND json_extract(input,'$.review.action')='request_changes'))
-      RETURNING (SELECT role FROM roz_sessions WHERE id=roz_runs.roz_session_id) AS role`)
+      RETURNING id, (SELECT role FROM roz_sessions WHERE id=roz_runs.roz_session_id) AS role`)
       .all({ taskId, state: options.state ?? 'queued', id: options.id ?? null,
         includeChanges: Number(Boolean(options.includeChanges)), now: new Date().toISOString() }) as
-        Array<Pick<RozRun, 'role'>>;
+        Array<Pick<RozRun, 'role' | 'id'>>;
+    // A newer instruction can retire a blocked review. Never strand the next FIFO row
+    // behind a cancelled id; partial checkouts remain fenced by their own state.
+    if (retired.length) db.prepare(`UPDATE roz_tasks SET worktree=json_remove(worktree,'$.blockedRunId','$.reason','$.canRebuild')
+      WHERE id=? AND CASE WHEN json_valid(worktree) THEN json_extract(worktree,'$.state') IN ('pending','ready')
+        AND json_extract(worktree,'$.blockedRunId') IN (
+          SELECT value FROM json_each(?)
+        ) END`).run(taskId, JSON.stringify(retired.map(row => row.id)));
     refundReviewRounds(taskId, retired.filter(row => row.role === 'reviewer').length);
     return retired.length;
   },
@@ -645,6 +660,16 @@ export const rozRunsDb = {
         )
         .run(inputJson, toNullableId(capability), toNullableId(reportingMode), now, runId, now.slice(0, 10) + 'T00:00:00.000Z').changes > 0
     );
+  },
+
+  /** Roz replacement retains the FIFO row and evidence, but never a prior branch's approval or handoff. */
+  revokeWorktreeAuthorization(id: string) {
+    const update = getConnection().prepare(`UPDATE roz_runs SET capability=NULL, input=json_remove(
+      CASE WHEN json_extract(input,'$.review.action')='approve_review'
+        THEN json_set(json_remove(input,'$.review'),'$.request','The branch changed. Recheck the task and request fresh review before deployment.')
+        ELSE input END, '$.approvalQuestion', '$.humanReviewReply', '$.reviewGit')
+      WHERE id=? AND state='queued' AND submission_id IS NULL`).run(id);
+    if (!update.changes) throw new Error('Worktree 运行记录已改变。');
   },
 
   /** Roz worker fences every asynchronous preparation against this exact unsubmitted claim. */
