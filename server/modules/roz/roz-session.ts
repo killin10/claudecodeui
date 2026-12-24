@@ -13,7 +13,7 @@ import { rozStrings } from './roz-i18n.js';
 import { mainTaskContext } from './roz-events.js';
 import { extractRunUsage, type RozRunUsage } from './roz-run-usage.js';
 import { wakeRozWorker } from './roz-wake.js';
-import { rozService, runCommittedTransaction, serializeRozRunInput } from './roz.service.js';
+import { isTaskRunInput, parseRozRunInput, rozService, runCommittedTransaction, serializeRozRunInput } from './roz.service.js';
 import { ensureRozRuntimeDefaults } from './roz-runtime-interceptor.js';
 
 function initialSessionTitle(owner: number, rozSessionId: string): string | undefined {
@@ -132,15 +132,42 @@ async function openSession(owner: number) {
 }
 
 /** Session restart recovery calls this inside the transaction that consumes the native session marker. */
-export function resumeRozRun(session: string, instruction: string) {
+export function resumeRozRun(session: string, instruction: string, hasNativeHistory = true) {
   const run = rozDb.findResumableRun(session);
-  // Review interruptions are reconciled by settle, never replayed as approvals.
-  if (!run || run.role === 'reviewer') return;
+  if (!run || (!hasNativeHistory && run.role !== 'reviewer')) return;
 
   const { owner } = run;
-  // User instructions already waiting on this task take over on the worker's next tick.
-  const queued = rozDb.hasRunInState({ owner, task: run.task, state: 'queued' });
-  if (queued || (!run.task && sessionControlDb.hasReadyFollowup(session))) {
+  const input = parseRozRunInput(run.input);
+  if (run.role === 'reviewer') {
+    if (!sessionsDb.getSessionById(session)?.resume_after_restart || !isTaskRunInput(input)) return;
+    const current = rozService.task(owner, run.task);
+    if (run.error === 'superseded' || rozService.reviewConflict(run, current)) {
+      rozDb.markRunInterrupted(run.id);
+      if (run.error !== 'superseded') rozService.continueReview(owner, run.task);
+      return;
+    }
+    // Leave the old submission attached for normal fail-closed settlement at the limit.
+    const count = input.restartRecoveryCount ?? 0;
+    if (!Number.isInteger(count) || count < 0 || count >= 2) return;
+    const snapshot = input.task.worktree;
+    if (current.worktree || snapshot) {
+      if (current.worktree?.state !== 'ready' || snapshot?.state !== 'ready' ||
+          current.worktree.generation !== snapshot.generation) return;
+    }
+    input.restartRecoveryCount = count + 1;
+    if (!hasNativeHistory) {
+      // A native id with no history may be unusable. Return the same active run to
+      // worker submit(), which rechecks worktree ownership and stale reviews.
+      delete input.restartInstruction;
+      rozDb.updateRunForRestart(run.id, null, randomBytes(32).toString('hex'), serializeRozRunInput(input));
+      rozService.replaceRozSession(run);
+      wakeRozWorker();
+      return;
+    }
+    instruction = '上一轮只读评审因 CloudCLI 服务重启中断。请根据已有进度继续评审，避免重复已完成的检查，只提交一次裁决。';
+  } else if (rozDb.hasRunInState({ owner, task: run.task, state: 'queued' }) ||
+      (!run.task && sessionControlDb.hasReadyFollowup(session))) {
+    // User instructions already waiting on this task take over on the next worker tick.
     rozDb.markRunInterrupted(run.id);
     return;
   }
@@ -154,7 +181,9 @@ export function resumeRozRun(session: string, instruction: string) {
     ...(run.task ? { unattended: true } : {}),
   });
   // Interactive main sessions supply input as native context, so include the instruction there too.
-  rozDb.updateRunForRestart(run.id, next.submissionId, randomBytes(32).toString('hex'), instruction);
+  if (!isTaskRunInput(input)) delete input.workingMemory;
+  input.restartInstruction = instruction;
+  rozDb.updateRunForRestart(run.id, next.submissionId, randomBytes(32).toString('hex'), serializeRozRunInput(input));
   wakeRozWorker();
 }
 
@@ -242,7 +271,9 @@ export async function runRozChat(
   // The outer dispatcher already tracks queued and scheduled turns.
   if (existing) return run(writer, selection);
   const live = chatRunRegistry.getRun(sessionId);
-  const tracker = createSubmissionResult(row, () => Boolean(live?.userCancelling));
+  const tracker = createSubmissionResult(row, () => Boolean(live?.userCancelling), {
+    isRestartAborting: () => chatRunRegistry.isRestartAborting(live),
+  });
   let observedUsage: RozRunUsage | undefined;
   let runError: string | null = null;
   try {

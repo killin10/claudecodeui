@@ -14,6 +14,7 @@ import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { createCompleteMessage, createNormalizedMessage, dispatchIdentity } from '@/shared/index.js';
 
 import { sessionControlService } from '../session-control.service.js';
+import { stopSessionsForRestart } from '../session-restart.service.js';
 import { createSubmissionDispatcher } from '../session-submissions.service.js';
 import { createSessionControlRouter } from '../session-control.routes.js';
 import { subscribeSubmissionTerminal, transitionSubmission } from '../submission-result.js';
@@ -247,6 +248,34 @@ test('background work blocks queued sends and active cancellation does not abort
   await eventually(() => !chatRunRegistry.isProcessing(session.sessionId));
   await dispatcher.cancel(userId, session.sessionId, a.submissionId);
   assert.equal(aborts, 1);
+});
+
+test('shutdown wins over provider completion and preserves buffered submission output', async t => {
+  const { create, userId } = await fixture(t);
+  t.after(() => chatRunRegistry.clearAll());
+  const { sessionId } = await create();
+  const { submissionId } = sessionControlService.enqueue(userId, sessionId, 'work');
+  let stop!: () => void;
+  const stopped = new Promise<void>(resolve => { stop = resolve; });
+  const runtime = fakeRuntime({
+    run: async (provider, _content, _options, writer) => {
+      writer.send(createNormalizedMessage({ provider, sessionId, kind: 'text', role: 'assistant', content: 'partial' }));
+      writer.send({ kind: 'permission_request', requestId: 'p' });
+      await stopped;
+      writer.send(createCompleteMessage({ provider, sessionId, exitCode: 1, aborted: true }));
+    },
+    abort: async () => { stop(); return true; },
+  });
+  const dispatcher = createSubmissionDispatcher(runtime);
+  t.after(() => dispatcher.close());
+  await dispatcher.poll();
+  await eventually(() => sessionControlDb.get(submissionId, userId)?.state === 'waiting-for-input');
+  await stopSessionsForRestart(runtime);
+  await eventually(() => !chatRunRegistry.isProcessing(sessionId));
+  const row = sessionControlDb.get(submissionId, userId)!;
+  assert.equal(row.state, 'interrupted');
+  assert.match(row.error!, /restart/i);
+  assert.equal(row.result[0].content, 'partial');
 });
 
 test('silent runtime exit is failed, and a provider error followed by exit 0 stays failed', async (t) => {

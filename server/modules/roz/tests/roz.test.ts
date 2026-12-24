@@ -1514,6 +1514,8 @@ test('restart continues an unfinished task once with its original session, execu
   const followup = activeTask();
   rozService.reply(1, followup.task.id, { body: 'Continue using the revised instructions', revision: 1 });
   const skipped = [activeTask('paused'), activeTask('waiting', true), activeTask('completed', true), activeTask('stopping')];
+  const noHistory = activeTask();
+  db.prepare('UPDATE sessions SET provider_session_id=NULL WHERE session_id=?').run(noHistory.session);
   const unrelated = activeTask();
   sessionsDb.setResumeAfterRestart(unrelated.session, false);
   await resumeSessionsAfterRestart();
@@ -1535,7 +1537,9 @@ test('restart continues an unfinished task once with its original session, execu
   assert.ok(rozCtx?.capability);
   assert.equal(sessionControlDb.get(active.prior.submissionId, 1)?.state, 'failed');
   assert.deepEqual(rozService.detail(1, followup.task.id).runs.map(run => run.state).sort(), ['interrupted', 'queued']);
-  for (const item of [followup, unrelated, ...skipped]) {
+  assert.equal(sessionsDb.getSessionById(noHistory.session)?.resume_after_restart, 0);
+  assert.equal(rozService.detail(1, noHistory.task.id).runs[0].submission, noHistory.prior.submissionId);
+  for (const item of [followup, unrelated, noHistory, ...skipped]) {
     assert.equal(sessionControlDb.queued().some(row => row.sessionId === item.session), false);
   }
 });

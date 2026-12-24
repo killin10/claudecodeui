@@ -644,7 +644,9 @@ export const rozRunsDb = {
          JOIN users u ON u.id = r.owner
          LEFT JOIN roz_tasks t ON t.id = r.task_id AND t.owner = r.owner
          WHERE r.session_id = ? AND r.state = 'active' AND r.reported = 0
-           AND s.state IN ('running', 'interrupted', 'failed', 'cancelled')
+           AND (s.state IN ('running', 'interrupted', 'failed', 'cancelled')
+             OR (b.role = 'reviewer' AND s.state = 'waiting-for-input'))
+           AND (b.role <> 'reviewer' OR b.is_current = 1)
            AND (r.task_id IS NULL OR (t.status IN ('running', 'queued') AND t.deletion = 0))
            AND r.seq = (SELECT MAX(seq) FROM roz_runs WHERE session_id = r.session_id AND submission_id IS NOT NULL)`,
       )
@@ -658,12 +660,10 @@ export const rozRunsDb = {
       .run(new Date().toISOString(), runId);
   },
 
-  updateRunForRestart(runId: string, submissionId: string, capability: string, instruction: string) {
+  updateRunForRestart(runId: string, submissionId: string | null, capability: string, input: string) {
     getConnection()
-      .prepare(
-        "UPDATE roz_runs SET submission_id = ?, capability = ?, input = json_set(json_remove(input, '$.workingMemory'), '$.restartInstruction', ?) WHERE id = ?",
-      )
-      .run(toNullableId(submissionId), toNullableId(capability), instruction, runId);
+      .prepare('UPDATE roz_runs SET submission_id = ?, capability = ?, input = ? WHERE id = ?')
+      .run(submissionId, capability, input, runId);
   },
 
   /** Runtime interceptor checks the actual dispatch, not a newer run in a reused session. */

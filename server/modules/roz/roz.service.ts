@@ -54,6 +54,8 @@ export type RozTaskRunInput = RozRunInputBase & {
     artifacts: Array<{ title: string; body: string }>;
   };
   reviewGit?: Record<string, string>;
+  /** Restarts of this reviewer only; a fresh handoff gets its own budget. */
+  restartRecoveryCount?: number;
   /** Codex fixes the tool set at thread creation, even across live policy changes. */
   nativeReviewTools?: boolean;
   humanReviewReply?: boolean;

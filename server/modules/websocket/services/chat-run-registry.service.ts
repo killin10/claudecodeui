@@ -328,6 +328,10 @@ export const chatRunRegistry = {
     restartAborts.add(run);
     return true;
   },
+  /** Websocket and submission tracking distinguish a shutdown abort from a user cancellation. */
+  isRestartAborting(run: ChatRun | null | undefined): boolean {
+    return Boolean(run && restartAborts.has(run));
+  },
   /** Session-control holds this reservation while archiving or removing native data. */
   reserveMutation(sessionId: string): boolean {
     if (blockedSessions.has(sessionId)) return false;

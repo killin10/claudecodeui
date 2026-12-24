@@ -58,7 +58,11 @@ export function transitionSubmission(
  * submission dispatcher. With `recordResult: false` only state and error are
  * tracked and the stored result stays empty.
  */
-export function createSubmissionResult(row: SessionSubmission, isCancelling: () => boolean, { recordResult = true }: { recordResult?: boolean } = {}) {
+export function createSubmissionResult(
+  row: SessionSubmission,
+  isCancelling: () => boolean,
+  { recordResult = true, isRestartAborting }: { recordResult?: boolean; isRestartAborting?: () => boolean } = {},
+) {
   const messages: NormalizedMessage[] = [];
   let terminal = false;
   let failure: string | null = null;
@@ -87,16 +91,23 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
       content: 'Submission result exceeded 1000 messages or 4 MB; read session history for the full transcript.',
     });
   }
+  // Shutdown may produce a provider complete, a rejection, or no frame at all.
+  function settleProvider(state: 'succeeded' | 'failed' | 'cancelled', error: string | null) {
+    if (terminal) return;
+    terminal = true;
+    if (isRestartAborting?.()) {
+      transitionSubmission(row, ACTIVE, 'interrupted', messages, 'CloudCLI service restarted during execution.');
+    } else {
+      transitionSubmission(row, ACTIVE, state, messages, error);
+    }
+  }
   function complete(
     event: NormalizedMessage & { exitCode?: number; aborted?: boolean },
     fallbackError?: string | null,
   ) {
-    if (terminal || event.kind !== 'complete') {
-      return;
-    }
-    terminal = true;
+    if (event.kind !== 'complete') return;
     const state = event.aborted ? 'cancelled' : event.exitCode === 0 && !failure ? 'succeeded' : 'failed';
-    transitionSubmission(row, ACTIVE, state, messages, failure ?? (state === 'failed' ? (fallbackError ?? 'Provider did not complete successfully.') : null));
+    settleProvider(state, failure ?? (state === 'failed' ? (fallbackError ?? 'Provider did not complete successfully.') : null));
   }
   function observe(raw: unknown) {
     const event = raw as NormalizedMessage & {
@@ -134,8 +145,7 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
       transitionSubmission(row, ACTIVE, 'cancelled', messages);
     },
     fail(error: string) {
-      terminal = true;
-      transitionSubmission(row, ACTIVE, 'failed', messages, error);
+      settleProvider('failed', error);
     },
     finish(result: {
       started: boolean;
@@ -149,7 +159,7 @@ export function createSubmissionResult(row: SessionSubmission, isCancelling: () 
         transitionSubmission(row, ACTIVE, 'queued');
       }
       else if (!terminal) {
-        transitionSubmission(row, ACTIVE, 'failed', messages, result.error ?? 'Provider ended without a completion event.');
+        settleProvider('failed', result.error ?? 'Provider ended without a completion event.');
       }
     },
   };

@@ -120,6 +120,35 @@ test('normal restart persists only active main turns and enqueues one continuati
   assert.equal(sessionsDb.listRestartSessions().length, 0);
 });
 
+test('silent ACP-style shutdown interrupts the submission and settles detached delivery exactly once', async t => {
+  const { create, userId } = await fixture(t);
+  const session = 'silent-restart';
+  create(session, false);
+  const frames: Array<{ kind: string; success?: boolean }> = [];
+  const client = { readyState: 1, userId, send: (frame: string) => frames.push(JSON.parse(frame)) };
+  connectedClients.add(client as never);
+  t.after(() => { connectedClients.delete(client as never); });
+  const { submissionId } = sessionControlService.enqueue(userId, session, 'Review');
+  let stop!: () => void;
+  const gateway = runtime({
+    run: async () => new Promise<void>(resolve => { stop = resolve; }),
+    abort: async () => { stop(); return true; },
+  });
+  const dispatcher = createSubmissionDispatcher(gateway);
+  t.after(() => dispatcher.close());
+  await dispatcher.poll();
+  const run = chatRunRegistry.getRun(session)!;
+  assert.equal(run.status, 'running');
+  await stopSessionsForRestart(gateway);
+  await t.waitFor(() => assert.equal(sessionControlDb.get(submissionId, userId)?.state, 'interrupted'));
+  const row = sessionControlDb.get(submissionId, userId)!;
+  assert.match(row.error!, /restart/i);
+  assert.doesNotMatch(row.error!, /Provider exited/);
+  assert.equal(chatRunRegistry.findCompleteEvent(run)?.aborted, true);
+  assert.equal(sessionsDb.getSessionById(session)?.resume_after_restart, 1);
+  assert.deepEqual(frames.filter(f => f.kind === 'chat_detached_settled').map(f => f.success), [false]);
+});
+
 test('natural completion after snapshot clears recovery, resolved approvals are eligible', async t => {
   const { run } = await fixture(t);
   const active = run('active');

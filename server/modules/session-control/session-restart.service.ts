@@ -17,7 +17,7 @@ function resumeMessageForUser(userId: number | null): string {
   return RESUME_MESSAGE_ZH;
 }
 
-type RozRestartResumer = (sessionId: string, instruction: string) => void;
+type RozRestartResumer = (sessionId: string, instruction: string, hasNativeHistory: boolean) => void;
 let rozRestartResumer: RozRestartResumer | null = null;
 
 /**
@@ -32,27 +32,18 @@ export function registerRozRestartResumer(handler: RozRestartResumer | null): vo
 export async function resumeSessionsAfterRestart(): Promise<void> {
   for (const session of sessionsDb.listRestartSessions()) {
     try {
-      if (session.isArchived || !session.provider_session_id) {
-        console.info('[SessionRestart] Skipping archived or uninitialized session', session.session_id);
-        sessionsDb.setResumeAfterRestart(session.session_id, false);
-        continue;
-      }
-      const history = await sessionsService.fetchHistory(session.session_id, { limit: 1 });
-      if (!history.messages.length) {
-        console.warn('[SessionRestart] No native history; refusing to start a replacement session', session.session_id);
-        sessionsDb.setResumeAfterRestart(session.session_id, false);
-        continue;
-      }
-      const isRoz = rozSession(session.session_id);
+      const hasNativeHistory = Boolean(!session.isArchived && session.provider_session_id &&
+        (await sessionsService.fetchHistory(session.session_id, { limit: 1 })).messages.length);
       getConnection().transaction(() => {
         const current = sessionsDb.getSessionById(session.session_id);
         if (!current?.resume_after_restart) return;
-        if (!current.isArchived && isRoz) {
+        if (!current.isArchived && rozSession(current.session_id)) {
           if (!rozRestartResumer) {
             throw new Error('Roz restart resumer is not registered');
           }
-          rozRestartResumer(current.session_id, resumeMessageForUser(current.user_id));
-        } else if (!current.isArchived && !sessionControlDb.hasReadyFollowup(current.session_id)) {
+          // Only Roz can identify a read-only review safe to retry before history was written.
+          rozRestartResumer(current.session_id, resumeMessageForUser(current.user_id), hasNativeHistory);
+        } else if (!current.isArchived && hasNativeHistory && !sessionControlDb.hasReadyFollowup(current.session_id)) {
           if (current.user_id === null || !userDb.getUserById(current.user_id)) {
             throw new Error('Session has no active owner');
           }

@@ -481,7 +481,7 @@ test('every supported provider allocates its session inside the checkout, includ
   assert.ok(!projectsDb.getProjectPaths().some(row => row.project_path.startsWith(managed)));
 });
 
-test('a real reviewer run sees executor commits and cannot recreate a missing checkout on resume', async () => {
+test('a real reviewer keeps its checkout and executor diff across an early restart and cannot recreate a missing checkout', async t => {
   const item = await create({ review: { enabled: true } });
   rozWorker.start();
   await waitFor(() => submitted(item.id));
@@ -500,6 +500,23 @@ test('a real reviewer run sees executor commits and cannot recreate a missing ch
   assert.equal(sessionsDb.getSessionById(reviewer.session)?.project_path, cwd);
   assert.equal(JSON.parse(reviewer.input).task.cwd, cwd);
   assert.match(JSON.parse(reviewer.input).reviewGit.committed, /review-this/);
+  await rozWorker.close();
+  const { resumeRozRun } = await import('../roz-session.js');
+  const { registerRozRestartResumer, resumeSessionsAfterRestart } = await import('@/modules/session-control/index.js');
+  registerRozRestartResumer(resumeRozRun);
+  t.after(() => registerRozRestartResumer(null));
+  assert.ok(sessionControlDb.transition(reviewer.submission, ['queued'], 'interrupted'));
+  sessionsDb.setResumeAfterRestart(reviewer.session, true);
+  await resumeSessionsAfterRestart();
+  rozWorker.start();
+  await waitFor(() => Boolean(queued(item.id)?.submission));
+  const retry = queued(item.id);
+  assert.equal(retry.id, reviewer.id);
+  assert.notEqual(retry.submission, reviewer.submission);
+  assert.equal(sessionsDb.getSessionById(retry.session)?.project_path, cwd);
+  assert.equal(JSON.parse(retry.input).task.worktree.generation, w.generation);
+  assert.match(JSON.parse(retry.input).reviewGit.committed, /review-this/);
+  assert.equal(task(item.id).reviewPolicy?.round, 1);
   db.prepare("UPDATE roz_runs SET state='succeeded',reported=1 WHERE id=?").run(reviewer.id);
   rmSync(w.worktreePath, { recursive: true });
   rozService.reply(1, item.id, { revision: task(item.id).revision, body: 'continue' });

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, beforeEach, afterEach, test } from 'node:test';
 
 import { closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, sessionControlDb, sessionMessagesDb, sessionExtensionsDb } from '@/modules/database/index.js';
-import { createCompleteMessage, createNormalizedMessage, type RozRun } from '@/shared/index.js';
+import { createCompleteMessage, createNormalizedMessage, dispatchIdentity, type RozRun } from '@/shared/index.js';
 
 const root = await mkdtemp(path.join(tmpdir(), 'roz-review-'));
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
@@ -19,8 +19,9 @@ const { reviewResult, settle } = await import('../roz-results.js');
 const { rozWorker } = await import('../roz-worker.js');
 const { handleRozMcpJsonRpc: rpc, requiredRozTools } = await import('../roz-mcp.js');
 const { rozInstructions } = await import('../roz-report.js');
-const { createSubmissionResult, sessionControlService, submissionDispatcher } = await import('@/modules/session-control/index.js');
-const { providerModelsService, providerRuntimeService, providerTokenUsageService, sessionsService } = await import('@/modules/providers/index.js');
+const { resumeRozRun } = await import('../roz-session.js');
+const { createSubmissionResult, sessionControlService, submissionDispatcher, registerRozRestartResumer, resumeSessionsAfterRestart } = await import('@/modules/session-control/index.js');
+const { providerModelsService, providerRuntimeService, providerTokenUsageService, sessionsService, resolveActiveRozContext } = await import('@/modules/providers/index.js');
 const { rozStrings } = await import('../roz-i18n.js');
 await initializeDatabase();
 const db = getConnection();
@@ -1085,6 +1086,145 @@ test('human questions, escalations and exhausted budgets never auto-approve', as
     assert.equal(task(id).reviewPolicy?.round, 1);
   }
 });
+function restartFixture(t: import('node:test').TestContext, history = true) {
+  registerRozRestartResumer(resumeRozRun);
+  t.after(() => registerRozRestartResumer(null));
+  t.mock.method(sessionsService, 'fetchHistory', async () => ({ messages: history ? [{ kind: 'text' }] : [] }));
+  t.mock.method(sessionsService, 'listRunningSessions', async () => []);
+  t.mock.method(providerTokenUsageService, 'getSessionTokenUsage', async () => null);
+}
+
+async function restartReview(run: RozRun) {
+  assert.ok(sessionControlDb.transition(run.submission, ['running'], 'interrupted'));
+  sessionsDb.setResumeAfterRestart(run.session, true);
+  await resumeSessionsAfterRestart();
+  await resumeSessionsAfterRestart();
+  assert.equal(sessionsDb.getSessionById(run.session)?.resume_after_restart, 0);
+}
+
+test('an interruption without a restart marker still escalates an unreported review', async t => {
+  restartFixture(t);
+  const id = create();
+  await queuedReview(id);
+  const run = start(id);
+  assert.ok(sessionControlDb.transition(run.submission, ['running'], 'interrupted'));
+  resumeRozRun(run.session, 'Do not resume');
+  assert.deepEqual(sessionControlDb.queued(), []);
+  rozWorker.start();
+  try {
+    await t.waitFor(() => assert.equal(task(id).status, 'waiting'));
+    assert.equal(task(id).reviewPolicy?.round, 1);
+  } finally { await rozWorker.close(); }
+});
+
+test('review restart continues native progress twice on the same round, then escalates', async t => {
+  restartFixture(t);
+  const id = create();
+  await queuedReview(id);
+  const first = start(id);
+  sessionsDb.assignProviderSessionId(first.session, 'native-review');
+  let current: RozRun = first;
+  for (const count of [1, 2]) {
+    await restartReview(current);
+    const [next] = sessionControlDb.queued();
+    assert.ok(next);
+    assert.equal(next.sessionId, first.session);
+    assert.equal(next.options.unattended, true);
+    assert.match(next.content, /CloudCLI/);
+    assert.match(next.content, /裁决|verdict/i);
+    assert.ok(sessionControlDb.transition(next.submissionId, ['queued'], 'running'));
+    const resumed = rozDb.findResumableRun(first.session)!;
+    assert.equal(resumed.id, first.id);
+    assert.equal(resumed.submission, next.submissionId);
+    const input = JSON.parse(resumed.input);
+    assert.equal(input.restartInstruction, next.content);
+    assert.equal(input.restartRecoveryCount, count);
+    assert.deepEqual(input.review, JSON.parse(first.input).review);
+    assert.equal(task(id).reviewPolicy?.round, 1);
+    assert.equal(rozDb.findLiveRunByCapability(first.token), undefined);
+    current = resumed;
+  }
+  await restartReview(current);
+  assert.deepEqual(sessionControlDb.queued(), []);
+  rozWorker.start();
+  try {
+    await t.waitFor(() => assert.equal(task(id).status, 'waiting'));
+    assert.ok(task(id).questionId);
+    assert.equal(task(id).reviewPolicy?.round, 1);
+    assert.equal(runs(id).length, 2);
+  } finally { await rozWorker.close(); }
+});
+
+for (const native of [false, true]) {
+  test('review restart replays original input without ' + (native ? 'history messages' : 'a native id'), async t => {
+    restartFixture(t, false);
+    const id = create();
+    await queuedReview(id);
+    const first = start(id);
+    if (native) sessionsDb.assignProviderSessionId(first.session, 'empty-history');
+    // A previous continuation must not replace the original request in a clean session.
+    db.prepare("UPDATE roz_runs SET input=json_set(input,'$.restartInstruction','stale','$.restartRecoveryCount',1) WHERE id=?").run(first.id);
+    t.mock.method(sessionControlService, 'create', async (owner: number, options: { projectPath: string }, attach: (session: string) => void) => {
+      const sessionId = 'clean-review';
+      sessionsDb.createAppSession(sessionId, 'pi', options.projectPath);
+      sessionsDb.assignOwner(sessionId, owner);
+      attach(sessionId);
+      return { sessionId };
+    });
+    await restartReview(first);
+    rozWorker.start();
+    try {
+      await t.waitFor(() => assert.equal(sessionControlDb.queued().length, 1));
+      const [next] = sessionControlDb.queued();
+      const input = JSON.parse(next.content);
+      assert.equal(input.restartRecoveryCount, 2);
+      assert.equal(input.restartInstruction, undefined);
+      assert.equal(input.request, JSON.parse(first.input).request);
+      assert.deepEqual(input.review, JSON.parse(first.input).review);
+      assert.equal(next.options.unattended, true);
+      assert.equal(task(id).reviewPolicy?.round, 1);
+      assert.ok(sessionControlDb.transition(next.submissionId, ['queued'], 'running'));
+      const resumed = rozDb.findResumableRun(next.sessionId)!;
+      assert.equal(resumed.role, 'reviewer');
+      assert.equal(resumed.id, first.id);
+      assert.equal(resumed.submission, next.submissionId);
+      assert.equal(resumed.input, next.content);
+      const context = dispatchIdentity.run(next.submissionId, () => resolveActiveRozContext(root, next.sessionId, true))!;
+      assert.equal(context.role, 'reviewer');
+      assert.notEqual(context.capability, first.token);
+      assert.equal(JSON.parse(context.context!).request, input.request);
+      await call({ ...resumed, token: context.capability }, 'approve_review');
+      assert.equal(rozDb.getRunReportedFlag(first.id), 1);
+    } finally { await rozWorker.close(); }
+  });
+}
+
+test('review restart refuses reported, superseded, conflicting, stopped or deleting work with or without history', async t => {
+  restartFixture(t);
+  for (const native of [true, false]) {
+    for (const reason of ['approve_review', 'request_changes', 'superseded', 'revision', 'queued', 'stopping', 'deletion']) {
+      const id = create();
+      await queuedReview(id);
+      const run = start(id);
+      if (native) sessionsDb.assignProviderSessionId(run.session, 'native-' + id);
+      if (reason === 'approve_review' || reason === 'request_changes') await call(run, reason, { comments: [{ body: 'Fix' }] });
+      if (reason === 'superseded') rozDb.supersedeReviewer(id, false);
+      if (reason === 'revision') rozDb.bumpTaskRevision(id, Date.now());
+      if (reason === 'queued') legacyReview(id);
+      if (reason === 'stopping') rozDb.updateTaskStatus(id, 'stopping', Date.now());
+      if (reason === 'deletion') db.prepare('UPDATE roz_tasks SET deletion=1 WHERE id=?').run(id);
+      await restartReview(run);
+      assert.equal(runs(id).find(r => r.id === run.id)?.submission, run.submission, reason);
+      assert.deepEqual(sessionControlDb.queued(), [], reason);
+      if (reason === 'approve_review' || reason === 'request_changes') {
+        settle(run, 'interrupted', '');
+        assert.equal(task(id).status, 'waiting');
+        assert.ok(!runs(id).some(r => r.state === 'queued'));
+      }
+    }
+  }
+});
+
 test('review exceptions including a crash after approval and silent success fail closed', async () => {
   for (const state of ['succeeded','failed','cancelled','interrupted'] as const) {
     const id = create();

@@ -436,7 +436,12 @@ async function dispatchRun(
     // "processing" forever on every connected client. Scoped to THIS run —
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
-    if (!chatRunRegistry.isUserCancelling(run)) chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    if (chatRunRegistry.isRestartAborting(run)) {
+      // ACP can unwind silently on shutdown. Still settle detached delivery exactly once.
+      chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
+    } else if (!chatRunRegistry.isUserCancelling(run)) {
+      chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    }
     if (!hasExternalTranscriptWatcher(provider)) {
       void broadcastSessionUpserted(sessionId).catch((error) => {
         console.error('[Chat] Failed to broadcast watcher-less session activity', { sessionId, error });
@@ -444,7 +449,7 @@ async function dispatchRun(
     }
   }
 
-  if (!ws && failure === null) {
+  if (!ws && failure === null && !chatRunRegistry.isRestartAborting(run)) {
     // A provider may resolve with an error event (or no complete at all).
     // Include the safety-net complete above, always from THIS run.
     const complete = chatRunRegistry.findCompleteEvent(run);
