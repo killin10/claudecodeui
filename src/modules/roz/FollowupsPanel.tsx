@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Bookmark, Check, Clock3, CornerDownLeft, Link2, X } from 'lucide-react';
+import { Bookmark, Check, Clock3, CornerDownLeft, Link2, Pencil, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -88,6 +88,15 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
   const busy = state.busy(item);
   const kind = item.anchor.kind;
   const delivery = kind === 'task_delivery';
+  // Freeze the version and initial values while incoming snapshots update the card.
+  const [editing, setEditing] = useState<Followup>();
+  if (editing) {
+    return (
+      <article data-followup={item.id} className="rounded-xl border border-border bg-card p-3 [overflow-wrap:anywhere]">
+        <FollowupForm state={state} initial={editing} item={item} cancel={() => setEditing(undefined)} />
+      </article>
+    );
+  }
   return (
     <article
       data-followup={item.id}
@@ -100,6 +109,9 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
         <h3 dir="auto" className="min-w-0 flex-1 text-sm font-semibold leading-5">
           {item.title}
         </h3>
+        {item.refining && (
+          <span role="status" className="pt-0.5 text-[11px] text-muted-foreground">{t('followupRefining')}</span>
+        )}
         {days >= 14 && (
           <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
             {t('followupDays', { days })}
@@ -159,6 +171,16 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
           type="button"
           className={action}
           disabled={busy}
+          aria-label={t('common:buttons.edit')}
+          title={t('common:buttons.edit')}
+          onClick={() => setEditing(item)}
+        >
+          <Pencil size={14} />
+        </button>
+        <button
+          type="button"
+          className={action}
+          disabled={busy}
           onClick={() => state.change(item, later ? 'resume' : 'snooze')}
         >
           {t(later ? 'resume' : 'followupSnooze')}
@@ -171,34 +193,70 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
   );
 }
 
-function CaptureForm({ state }: { state: State }) {
+function FollowupForm({ state, initial, item, cancel }: {
+  state: State;
+  initial: NonNullable<State['editor']> & { version?: number };
+  item?: Followup;
+  cancel?: () => void;
+}) {
   const { t } = useTranslation('roz');
-  const initial = state.editor!;
   // Human edits remain local until the explicit save succeeds.
   const [value, setValue] = useState(initial);
+  const title = value.title.trim();
+  const point = value.point.trim();
+  const requiredPoint = initial.anchor.kind === 'main_message' || initial.anchor.kind === 'task_delivery';
+  const busy = !!item && state.busy(item);
+  const stale = item && item.version !== initial.version;
+  const unchanged = item && title === initial.title && point === initial.point;
+  const disabled = busy || !title || (requiredPoint && !point) || unchanged;
   return (
     <form
       className="space-y-3 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
-        state.save(value);
+        if (disabled) return;
+        if (!item) state.save({ anchor: initial.anchor, title, point });
+        else if (!stale || window.confirm(t('followupOverwrite'))) {
+          void state.edit(item, title, point).then((saved) => { if (saved) cancel?.(); });
+        }
       }}
     >
-      {(['title', 'point'] as const).map((k) => (
-        <label key={k} className="block">
-          {t(k === 'title' ? 'followupTitle' : 'followupPoint')}
-          <input
-            required
-            dir="auto"
-            className="mt-1 block w-full rounded-lg border bg-background px-3 py-2"
-            value={value[k]}
-            onChange={(e) => setValue({ ...value, [k]: Array.from(e.target.value).slice(0, limits[k]).join('') })}
-          />
-        </label>
-      ))}
-      <button type="submit" className={primary}>
-        {t('followupSave')}
-      </button>
+      {stale && (
+        <div role="alert" className="space-y-1 rounded-lg bg-muted p-2 text-xs">
+          <p>{t('followupOverwrite')}</p>
+          <p dir="auto" className="font-medium">{item.title}</p>
+          <p dir="auto">{item.point}</p>
+        </div>
+      )}
+      {(['title', 'point'] as const).map((k) => {
+        const Field = k === 'title' ? 'input' : 'textarea';
+        return (
+          <label key={k} className="block">
+            {t(k === 'title' ? 'followupTitle' : 'followupPoint')}
+            <Field
+              required={k === 'title' || requiredPoint}
+              disabled={busy}
+              dir="auto"
+              className="mt-1 block w-full min-w-0 resize-y rounded-lg border border-border bg-background px-3 py-2 text-foreground"
+              value={value[k]}
+              onChange={(e) => {
+                const line = e.target.value.replace(/[\r\n]+/g, ' ');
+                setValue({ ...value, [k]: Array.from(line).slice(0, limits[k]).join('') });
+              }}
+            />
+          </label>
+        );
+      })}
+      <div className="flex flex-wrap justify-end gap-1">
+        {cancel && (
+          <button type="button" disabled={busy} className={action} onClick={cancel}>
+            {t('common:buttons.cancel')}
+          </button>
+        )}
+        <button type="submit" disabled={disabled} className={primary}>
+          {item ? t('common:buttons.save') : t('followupSave')}
+        </button>
+      </div>
     </form>
   );
 }
@@ -207,7 +265,7 @@ function Contents({ state, onContinue }: { state: State; onContinue?: () => void
   const { t } = useTranslation('roz');
   if (state.editor) {
     const { kind, ref } = state.editor.anchor;
-    return <CaptureForm key={kind + ':' + ref} state={state} />;
+    return <FollowupForm key={kind + ':' + ref} state={state} initial={state.editor} />;
   }
   const picker = state.picker;
   if (picker)
@@ -323,7 +381,7 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
         setPanel(false);
       }
       if (e.key === 'Tab' && dialog.current) {
-        const targets = dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), input, a[href]');
+        const targets = dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:enabled, textarea:enabled, a[href]');
         const first = targets[0],
           last = targets[targets.length - 1];
         if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) {

@@ -325,6 +325,8 @@
   "followupReplace": "Nahradit současný odkaz?",
   "followupReopen": "Znovu otevřít?",
   "followupDuplicate": "Stejný název. Uložit zvlášť?",
+  "followupRefining": "Upřesňuji…",
+  "followupOverwrite": "Položka se změnila. Nahradit nejnovější text vašimi úpravami?",
   "followupConflict": "Změněno nebo nedostupné. Zkontrolujte zdroj a zkuste to znovu.",
   "followupInvalid": "Krátký text bez přihlašovacích údajů, cest a URL.",
   "followupTitle": "Název",

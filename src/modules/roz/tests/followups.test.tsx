@@ -108,7 +108,7 @@ test('delivery uses its own id, body and title even when a main message shares t
   expect(bookmark.classList.contains('sm:ms-auto')).toBe(false);
   fireEvent.click(bookmark);
   expect(create).toHaveBeenCalledWith(expect.objectContaining({
-    anchor: { kind: 'task_delivery', ref: '7' }, title: 'Plan', point: 'Which plan?',
+    anchor: { kind: 'task_delivery', ref: '7' }, title: 'Plan', point: 'Which plan?', refine: true,
   }));
   expect(await screen.findByRole('button', { name: 'In Follow-ups' })).toBe(bookmark);
   expect(bookmark.classList.contains('text-teal-700')).toBe(true);
@@ -148,6 +148,82 @@ test('keep slash commands and single-segment routes, but request edits for local
   for (const path of ['/private/path', '~/secret', './file', '../secret', 'C:\\keys', 'D:/secret', '\\\\host\\share']) {
     expect(extractFollowup('Check ' + path)).toEqual({ title: '', point: '', review: true });
   }
+});
+
+async function openCard(row: Followup) {
+  const load = vi.spyOn(api.roz, 'followups').mockImplementation(async () => response([row]));
+  const view = render(
+    <MemoryRouter>
+      <FollowupsProvider session="one"><FollowupsPanel /></FollowupsProvider>
+    </MemoryRouter>,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Follow-ups 1' }));
+  return { view, load };
+}
+
+test('a refinement push updates the card, and editing can be cancelled or saved without another draft', async () => {
+  const { view, load } = await openCard({ ...item, refining: true });
+  const edit = () => fireEvent.click(screen.getByRole('button', { name: i18n.t('common:buttons.edit') }));
+  const save = () => screen.getByRole('button', { name: i18n.t('common:buttons.save') }) as HTMLButtonElement;
+  const ready = { ...item, title: 'Refined topic', point: 'Refined question', version: 2 };
+  const edited = { ...ready, title: 'My topic', point: 'My question', version: 3 };
+  const patch = vi.spyOn(api.roz, 'changeFollowup').mockImplementation(async () => {
+    load.mockImplementation(async () => response([edited]));
+    return Response.json({ id: item.id, version: 3, effect: 'changed' });
+  });
+  expect(screen.getByText(i18n.t('roz:followupRefining'))).toBeTruthy();
+  load.mockImplementation(async () => response([ready]));
+  emit({ kind: 'roz_followups_changed' });
+  await screen.findByText(ready.title);
+  expect(screen.queryByText(i18n.t('roz:followupRefining'))).toBeNull();
+  edit();
+  expect(save().disabled).toBe(true);
+  fireEvent.change(screen.getByDisplayValue(ready.title), { target: { value: 'Discard' } });
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('common:buttons.cancel') }));
+  expect(patch).not.toHaveBeenCalled();
+  edit();
+  fireEvent.change(screen.getByDisplayValue(ready.title), { target: { value: edited.title } });
+  fireEvent.change(screen.getByDisplayValue(ready.point), { target: { value: edited.point } });
+  fireEvent.click(save());
+  expect(patch).toHaveBeenCalledWith(item.id, expect.objectContaining({
+    action: 'edit', title: edited.title, point: edited.point, version: 2, requestId: expect.any(String),
+  }));
+  await screen.findByText(edited.title);
+  expect(screen.getByText(edited.point)).toBeTruthy();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  view.unmount();
+});
+
+test('long safe points still use one click, while reviewed text never opts into rewriting', async () => {
+  vi.spyOn(api.roz, 'followups').mockImplementation(async () => response([]));
+  const create = vi.spyOn(api.roz, 'createFollowup').mockImplementation(async () =>
+    Response.json({ id: 9, version: 1, effect: 'created' }));
+  const view = renderHook(() => useFollowups('one'));
+  await waitFor(() => expect(view.result.current.active).toBe(true));
+  await act(async () => view.result.current.capture(item.anchor, '文'.repeat(220)));
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ refine: true, point: '文'.repeat(160) }));
+  await act(async () => view.result.current.save({ anchor: item.anchor, title: 'Reviewed', point: 'Reviewed point' }));
+  expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ refine: false }));
+  view.unmount();
+});
+
+test('a 409 reloads the latest card but keeps unsaved edits for comparison', async () => {
+  const { view, load } = await openCard(item);
+  const patch = vi.spyOn(api.roz, 'changeFollowup').mockImplementation(async () => {
+    load.mockImplementation(async () => response([{ ...item, version: 2, title: 'Other tab' }]));
+    return Response.json({ error: { code: 'stale_version' } }, { status: 409 });
+  });
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('common:buttons.edit') }));
+  fireEvent.change(screen.getByDisplayValue(item.title), { target: { value: 'My draft' } });
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('common:buttons.save') }));
+  await screen.findByText('Other tab');
+  expect(screen.getByDisplayValue('My draft')).toBeTruthy();
+  expect(screen.getByText(i18n.t('roz:followupConflict'))).toBeTruthy();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('common:buttons.save') }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(patch).toHaveBeenCalledTimes(1);
+  view.unmount();
 });
 
 test('switching anchors while confirming an excerpt resets both editor fields', async () => {

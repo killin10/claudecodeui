@@ -325,6 +325,8 @@
   "followupReplace": "Geçerli alıntı değiştirilsin mi?",
   "followupReopen": "Tekrar açılsın mı?",
   "followupDuplicate": "Aynı başlık var. Ayrı kaydedilsin mi?",
+  "followupRefining": "Düzenleniyor…",
+  "followupOverwrite": "Bu öğe değişti. Son metin düzenlemelerinizle değiştirilsin mi?",
   "followupConflict": "Değişti veya kullanılamıyor. Kaynağı kontrol edip tekrar deneyin.",
   "followupInvalid": "Kimlik bilgisi, yol veya URL içermeyen kısa metin kullanın.",
   "followupTitle": "Başlık",

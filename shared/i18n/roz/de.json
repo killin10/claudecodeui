@@ -325,6 +325,8 @@
   "followupReplace": "Aktuellen Verweis ersetzen?",
   "followupReopen": "Eintrag wieder öffnen?",
   "followupDuplicate": "Gleicher Titel. Separat speichern?",
+  "followupRefining": "Wird präzisiert…",
+  "followupOverwrite": "Der Eintrag wurde geändert. Den aktuellen Text durch deine Änderungen ersetzen?",
   "followupConflict": "Geändert oder nicht verfügbar. Quelle prüfen und erneut versuchen.",
   "followupInvalid": "Kurztext ohne Zugangsdaten, Pfade oder URLs.",
   "followupTitle": "Titel",

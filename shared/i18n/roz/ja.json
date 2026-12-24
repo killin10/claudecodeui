@@ -325,6 +325,8 @@
   "followupReplace": "現在の引用を置き換えますか？",
   "followupReopen": "再度開きますか？",
   "followupDuplicate": "同じタイトルがあります。別に保存しますか？",
+  "followupRefining": "要約中…",
+  "followupOverwrite": "内容が更新されました。最新の内容を編集したテキストで上書きしますか？",
   "followupConflict": "変更されたか利用できません。引用元を確認してください。",
   "followupInvalid": "認証情報、パス、URL を含まない短い文章にしてください。",
   "followupTitle": "タイトル",

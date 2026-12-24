@@ -23,7 +23,10 @@ type Undo = { target: Target; action: FollowupAction; until?: number };
 type Note = { label: string; undo?: Undo };
 type Capture = Pick<Followup, 'anchor' | 'title' | 'point'>;
 type Picker = FollowupResolution & { role: string };
-type Pending = { key: string; id?: number; action?: FollowupAction; until?: number; capture?: Capture };
+type Pending = {
+  key: string; id?: number; action?: FollowupAction; until?: number;
+  capture?: Capture; refine?: boolean; edit?: Pick<Followup, 'title' | 'point'>;
+};
 
 const snapshot = async () => readApiJson<FollowupSnapshot>(await api.roz.followups());
 const anchorKey = ({ kind, ref }: FollowupAnchor) => kind + ':' + ref;
@@ -45,7 +48,7 @@ export function extractFollowup(body: string, title?: string) {
   return {
     title: safeTitle,
     point: safePoint,
-    review: !safeTitle || !safePoint || Array.from(point).length > limits.point,
+    review: !safeTitle || !safePoint,
   };
 }
 
@@ -151,6 +154,15 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     connectedPollMs: 60000,
     disconnectedPollMs: 15000,
     onEvent(event, reload) {
+      // Only an automatic rewrite can carry a creation undo forward, never a human edit.
+      if (event.kind === 'roz_followups_changed' && event.refined === true && event.version === 2) {
+        setNote((current) => {
+          const undo = current?.undo;
+          if (!current || !undo || undo.action !== 'close' || undo.target.id !== event.id || undo.target.version !== 1)
+            return current;
+          return { ...current, undo: { ...undo, target: { ...undo.target, version: 2 } } };
+        });
+      }
       if (
         event.kind === 'roz_followups_changed' &&
         event.auto === true &&
@@ -218,10 +230,11 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
           ? api.roz.changeFollowup(target.id, {
               requestId,
               version: target.version,
-              action: patch.action,
+              action: patch.edit ? 'edit' : patch.action,
               until: patch.until,
+              ...patch.edit,
             })
-          : api.roz.createFollowup({ requestId, ...patch.capture })),
+          : api.roz.createFollowup({ requestId, ...patch.capture, refine: patch.refine })),
       );
     try {
       let ack: FollowupReceipt;
@@ -236,6 +249,10 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
       // refresh is slow. Pending overlays still disable ordinary repeat clicks.
       locks.current.delete(patch.key);
       const title = target?.title ?? patch.capture?.title;
+      if (patch.edit) {
+        setNote(undefined);
+        return true;
+      }
       if (ack.effect === 'existing') show(ack.id);
       else {
         const label =
@@ -260,6 +277,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
         void change(apiError.details as Target, 'reopen');
         setEditor(undefined);
       } else if (apiError?.code === 'capacity') setNote({ label: t('followupFull') });
+      else if (apiError?.status === 400 && patch.edit) setNote({ label: t('followupInvalid') });
       else if (apiError?.status === 400 && patch.capture) {
         setEditor(patch.capture);
         setPanel(true);
@@ -280,7 +298,10 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     if (undo) setNote(undefined);
     void submit({ key: String(target.id), id: target.id, action, until }, target, undo ? undefined : reverse);
   }
-  function save(capture: Capture) {
+  function edit(target: Followup, title: string, point: string) {
+    return submit({ key: String(target.id), id: target.id, edit: { title, point } }, target);
+  }
+  function save(capture: Capture, refine = false) {
     const key = anchorKey(capture.anchor);
     const existing = items.find((i) => anchorKey(i.anchor) === key);
     if (existing) {
@@ -289,7 +310,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     }
     if (items.some((i) => normalize(i.title) === normalize(capture.title)) && !window.confirm(t('followupDuplicate')))
       return;
-    void submit({ key, capture }, undefined, 'close');
+    void submit({ key, capture, refine }, undefined, 'close');
   }
   function capture(anchor: FollowupAnchor, body: string, title?: string, confirm = false) {
     const existing = items.find((i) => anchorKey(i.anchor) === anchorKey(anchor));
@@ -301,7 +322,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     if (review || confirm) {
       show();
       setEditor({ anchor, ...values });
-    } else save({ anchor, ...values });
+    } else save({ anchor, ...values }, true);
   }
   async function resolve(role: string, body?: string, nativeId?: string, before?: number) {
     const gen = generation.current;
@@ -408,6 +429,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     selected,
     capture,
     editor,
+    edit,
     save,
     picker,
     resolve,

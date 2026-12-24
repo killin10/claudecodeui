@@ -27,6 +27,7 @@ const { reportResult } = await import('../roz-results.js');
 const { mainTaskContext } = await import('../roz-events.js');
 const { handleRozMcpJsonRpc: rpc, requiredRozTools } = await import('../roz-mcp.js');
 const { followups } = await import('../roz-followups.service.js');
+const { resetDigestRuntimeState } = await import('../roz-digest.service.js');
 await initializeDatabase();
 const db = getConnection();
 assert.equal(db.name, process.env.DATABASE_PATH);
@@ -34,6 +35,7 @@ db.exec("INSERT INTO users(username,password_hash) VALUES ('one','unused'), ('tw
 rozService.settings(1);
 beforeEach(() => {
   delete process.env.ROZ_FOLLOWUPS_MODE;
+  resetDigestRuntimeState();
   db.exec('SAVEPOINT fixture');
 });
 afterEach(() => {
@@ -79,6 +81,208 @@ function deliver(run = start(), candidate: unknown = decision) {
     }),
   );
 }
+
+const refined = { title: '多工作区并行开发与合入顺序', point: '任务同时完成时，确认两个分支应该按什么顺序合入。' };
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+function deferredDraft() {
+  let resolve!: (output: string) => void;
+  const promise = new Promise<string>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function configureDigest(enabled = true, model = 'light') {
+  rozDb.saveSettingsJson(1, JSON.stringify({ digest: { enabled, model, provider: 'pi' } }));
+}
+
+test('one-click capture returns before the draft and only refines a new committed item once', async (t) => {
+  configureDigest();
+  const frames: string[] = [];
+  const client = { userId: 1, readyState: 1, send: (frame: string) => frames.push(frame) };
+  connectedClients.add(client);
+  t.after(() => connectedClients.delete(client));
+  message('Older question');
+  message('Which branch goes first? Bearer private-value');
+  rozDb.insertMessage(2, '', 'user', 'Other owner');
+  const ref = String(rozDb.insertMessage(1, '', 'assistant', 'Actual answer\npassword=hidden\n' + '文'.repeat(12000) + 'tail'));
+  message('Newer question');
+  const input = { ...decision, requestId: randomUUID(), anchor: { kind: 'main_message', ref }, refine: true };
+  const pending = deferredDraft();
+  const draft = t.mock.fn(async (_settings: { model: string }, _prompt: string) => pending.promise);
+  const io = { draft, timeoutMs: 2000 };
+  assert.throws(() => runCommittedTransaction(() => {
+    followups.create(1, input, io);
+    throw Error('rollback');
+  }), /rollback/);
+  const ack = followups.create(1, input, io);
+  assert.deepEqual(followups.create(1, input, io), ack);
+  assert.equal(followups.create(1, { ...input, requestId: randomUUID() }, io).effect, 'existing');
+  assert.equal(followups.list(1).items[0].refining, true);
+  assert.equal(draft.mock.callCount(), 0);
+  assert.equal(frames.length, 1);
+  await tick();
+  assert.equal(draft.mock.callCount(), 1);
+  const [settings, prompt] = draft.mock.calls[0].arguments;
+  assert.equal(settings.model, 'light');
+  assert.match(prompt, /Which branch goes first/);
+  assert.match(prompt, /Actual answer/);
+  assert.doesNotMatch(prompt, /private-value|hidden|tail|Other owner|Older question|Newer question/);
+  assert.ok(prompt.length < 10000);
+  pending.resolve(JSON.stringify(refined));
+  await tick();
+  const row = followups.list(1).items[0];
+  assert.equal(row.title, refined.title);
+  assert.equal(row.point, refined.point);
+  assert.equal(row.version, 2);
+  assert.ok(!row.refining);
+  assert.equal(frames.length, 2);
+  assert.equal(JSON.parse(frames[1]).version, 2);
+  assert.ok(!frames[1].includes(refined.title));
+});
+
+test('ordinary Basic terminology is safe in web, edit and MCP text, unlike credentials', () => {
+  const { id } = followups.create(1, { ...message(), title: 'Basic auth setup', point: 'Check basic config' });
+  followups.change(1, id, {
+    requestId: randomUUID(), version: 1, action: 'edit', title: 'Basic layout', point: 'Review basic config',
+  });
+  assert.equal(followups.list(1).items[0].title, 'Basic layout');
+  assert.equal(followups.createTool(1, { title: 'Basic auth setup' }).status, 'created');
+  for (const point of ['cookie=private', 'Authorization: Basic abc', 'Basic dTpw', 'Basic dXNlcjpwYXNzd29yZA==']) {
+    assert.throws(() => followups.create(1, { ...message(), point }), { code: 'invalid_followup' });
+  }
+});
+
+test('a single JSON fence is accepted without stripping surrounding commentary or hiding unsafe content', async () => {
+  configureDigest();
+  const json = JSON.stringify(refined);
+  for (const [output, valid] of [
+    ['```json\n' + json + '\n```', true],
+    ['  ```\r\n' + json + '\r\n```  ', true],
+    ['Here you go:\n```json\n' + json + '\n```', false],
+    ['```json\n' + JSON.stringify({ ...refined, point: 'cookie=private' }) + '\n```', false],
+  ] as const) {
+    const { id } = followups.create(1, { ...message(), refine: true }, { draft: async () => output, timeoutMs: 2000 });
+    await tick();
+    const row = followups.list(1).items.find(i => i.id === id)!;
+    assert.equal(row.title, valid ? refined.title : decision.title);
+    assert.equal(row.version, valid ? 2 : 1);
+    assert.ok(!row.refining);
+  }
+});
+
+test('the prompt targets 10–24 characters but concise Chinese and longer English topics are valid', async () => {
+  configureDigest();
+  for (const title of ['工作区清理策略', 'Parallel worktree merge order', 'Basic auth setup']) {
+    const { id } = followups.create(1, { ...message(), refine: true }, {
+      draft: async () => JSON.stringify({ title, point: refined.point }), timeoutMs: 2000,
+    });
+    await tick();
+    assert.equal(followups.list(1).items.find(i => i.id === id)?.title, title);
+  }
+});
+
+test('delivery uses its task question, never an unrelated main turn or explicit creation', async (t) => {
+  const run = start();
+  configureDigest();
+  rozDb.insertMessage(1, run.task, 'user', 'Latest task question');
+  message('Main question');
+  const ref = String(rozDb.insertTaskEventMessage(run, 'delivery', 'Task answer', Date.now()));
+  const draft = t.mock.fn(async (_settings: unknown, _prompt: string) => JSON.stringify(refined));
+  const io = { draft, timeoutMs: 2000 };
+  followups.createTool(1, { title: 'Explicit MCP', question: 'Explicit point' });
+  followups.create(1, message('Manually reviewed'), io);
+  followups.create(1, { ...decision, requestId: randomUUID(), anchor: { kind: 'task_delivery', ref }, refine: true }, io);
+  await tick();
+  assert.equal(draft.mock.callCount(), 1);
+  const prompt = draft.mock.calls[0].arguments[1];
+  assert.match(prompt, /Latest task question/);
+  assert.match(prompt, /Task answer/);
+  assert.doesNotMatch(prompt, /Main question|Manually reviewed/);
+  assert.deepEqual(followups.list(1).items.map(i => i.title).sort(), ['Explicit MCP', decision.title, refined.title].sort());
+});
+
+test('a manual edit, snooze or close wins over a late draft, including after reopening', async () => {
+  configureDigest();
+  for (const action of ['edit', 'snooze', 'close']) {
+    const pending = deferredDraft();
+    const input = { ...message(), refine: true };
+    const { id } = followups.create(1, input, { draft: () => pending.promise, timeoutMs: 2000 });
+    await tick();
+    followups.change(1, id, {
+      action, requestId: randomUUID(), version: 1,
+      ...(action === 'edit' && { title: 'Human', point: 'Keep this' }),
+    });
+    if (action === 'close') change(id, 2, 'reopen');
+    pending.resolve(JSON.stringify(refined));
+    await tick();
+    const row = followups.list(1).items.find(i => i.id === id)!;
+    assert.equal(row.version, action === 'close' ? 3 : 2);
+    assert.equal(row.title, action === 'edit' ? 'Human' : decision.title);
+    assert.equal(row.point, action === 'edit' ? 'Keep this' : decision.point);
+    assert.ok(!row.refining);
+    assert.equal(followups.create(1, { ...input, requestId: randomUUID() }).effect, 'existing');
+    assert.ok(!followups.list(1).items.find(i => i.id === id)?.refining);
+  }
+});
+
+test('disabled, unconfigured, failed, invalid, unsafe and timed-out drafts leave no pending state or data change', async () => {
+  let calls = 0;
+  for (const [enabled, model] of [[false, 'light'], [true, '']] as const) {
+    configureDigest(enabled, model);
+    followups.create(1, { ...message(), refine: true }, { draft: async () => { calls++; return ''; }, timeoutMs: 100 });
+    await tick();
+    assert.equal(calls, 0);
+  }
+  configureDigest();
+  for (const output of [null, 'not json', { ...refined, other: 1 }, { ...refined, point: 'cookie=private' }, { ...refined, title: '文'.repeat(49) },
+    { ...refined, point: 'token=abc' }, { ...refined, point: 'sk-private' }, { ...refined, point: 'x '.repeat(100) }]) {
+    followups.create(1, { ...message(), refine: true }, {
+      draft: async () => {
+        calls++;
+        if (!output) throw Error('offline');
+        return typeof output === 'string' ? output : JSON.stringify(output);
+      },
+      timeoutMs: 2000,
+    });
+    await tick();
+  }
+  assert.equal(calls, 8);
+  const late = deferredDraft();
+  let signal: AbortSignal | undefined;
+  followups.create(1, { ...message(), refine: true }, {
+    draft: (_settings, _prompt, abort) => { signal = abort; return late.promise; }, timeoutMs: 1,
+  });
+  await tick();
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.ok(signal?.aborted);
+  assert.ok(followups.list(1).items.every(i => !i.refining && i.version === 1));
+  late.resolve(JSON.stringify(refined));
+  await tick();
+  assert.ok(followups.list(1).items.every(i => i.title === decision.title && i.point === decision.point));
+});
+
+test('REST edit is owner-scoped, validated, idempotent and preserves snooze', async () => {
+  const { id } = followups.create(1, message());
+  change(id, 1, 'snooze');
+  const before = followups.list(1).items[0];
+  const input = { ...refined, version: 2, requestId: randomUUID(), action: 'edit' };
+  for (const bad of [{ title: ' ' }, { point: '' }, { title: '📘'.repeat(49) }, { point: '中'.repeat(161) },
+    { point: 'Bearer private' }, { title: '/private/file' }, { until: Date.now() }, { requestId: '' }])
+    await assert.rejects(followups.write(1, { ...input, ...bad }, id), { statusCode: 400 });
+  await assert.rejects(followups.write(2, input, id), { statusCode: 404 });
+  const ack = await followups.write(1, input, id);
+  assert.equal(ack.version, 3);
+  assert.deepEqual(await followups.write(1, input, id), ack);
+  await assert.rejects(followups.write(1, { ...input, title: 'Different' }, id), { code: 'replayMismatch' });
+  await assert.rejects(followups.write(1, { ...input, requestId: randomUUID() }, id), { code: 'stale_version' });
+  const row = followups.list(1).items[0];
+  assert.equal(row.title, refined.title);
+  assert.equal(row.point, refined.point);
+  assert.equal(row.snoozedUntil, before.snoozedUntil);
+  assert.ok(row.updatedAt >= before.updatedAt);
+  change(id, 3, 'close');
+  await assert.rejects(followups.write(1, { ...input, requestId: randomUUID(), version: 4 }, id), { statusCode: 409 });
+});
 
 test('manual input checks owner and canonical links before deduplication; deletion leaves only safe context', () => {
   const { task } = start();
@@ -415,7 +619,11 @@ test('duplicate and absent native text require selection; live main tools read o
   }
   rozDb.settleActiveRun(first.id, 'succeeded', '');
   sessionControlDb.transition(first.submissionId, ['running'], 'succeeded');
-  native('Repeated');
+  message('Unbound turn');
+  const second = native('Repeated');
+  assert.equal(rozDb.followupQuestion(1, Number(first.input.anchor.ref), null), undefined);
+  assert.equal(rozDb.followupQuestion(1, first.answer, null), 'Repeated');
+  assert.equal(rozDb.followupQuestion(1, Number(second.input.anchor.ref), null), 'Repeated');
   assert.equal(followups.source(1, id).native?.unique, false);
   const common = '文'.repeat(605);
   db.prepare('UPDATE roz_timeline_entries SET body=? WHERE owner=1 AND role=\'user\' AND body=?').run(common + 'A', 'Repeated');
@@ -527,7 +735,9 @@ test('REST rejects invalid owners, unsupported anchors and concurrent stale edit
   assert.equal((await call('/' + id + '/source')).status, 200);
   assert.equal((await call('/' + id + '/source', 'GET', undefined, '2')).status, 404);
   const results = await Promise.all(
-    ['snooze', 'close'].map((action) => call('/' + id, 'PATCH', { requestId: randomUUID(), version: 1, action })),
+    ['edit', 'close'].map((action) => call('/' + id, 'PATCH', {
+      requestId: randomUUID(), version: 1, action, ...(action === 'edit' && refined),
+    })),
   );
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
 });

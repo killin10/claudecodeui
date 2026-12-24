@@ -325,6 +325,8 @@
   "followupReplace": "Replace the current reference?",
   "followupReopen": "Reopen this item?",
   "followupDuplicate": "A similar title exists. Save separately?",
+  "followupRefining": "Refining…",
+  "followupOverwrite": "This item has changed. Replace the latest text with your edits?",
   "followupConflict": "Updated or unavailable. Check the source and try again.",
   "followupInvalid": "Use short text without credentials, paths or URLs.",
   "followupTitle": "Title",

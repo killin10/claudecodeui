@@ -44,7 +44,8 @@ function hourlyWindow(owner: number, now = Date.now()) {
   return recent;
 }
 
-function reserveModelCall(owner: number, limit: number) {
+/** Digest sweeps and one-click Follow-ups share the owner's hourly model budget. */
+export function reserveModelCall(owner: number, limit: number) {
   const now = Date.now();
   const window = hourlyWindow(owner, now);
   if (window.length >= limit) return false;

@@ -325,6 +325,8 @@
   "followupReplace": "Ganti kutipan saat ini?",
   "followupReopen": "Buka kembali?",
   "followupDuplicate": "Judul sama. Simpan terpisah?",
+  "followupRefining": "Menyempurnakan…",
+  "followupOverwrite": "Item ini berubah. Ganti teks terbaru dengan suntingan Anda?",
   "followupConflict": "Berubah atau tidak tersedia. Periksa sumber lalu coba lagi.",
   "followupInvalid": "Gunakan teks singkat tanpa kredensial, jalur, atau URL.",
   "followupTitle": "Judul",

@@ -325,6 +325,8 @@
   "followupReplace": "현재 인용을 바꿀까요?",
   "followupReopen": "다시 열까요?",
   "followupDuplicate": "같은 제목이 있습니다. 별도로 저장할까요?",
+  "followupRefining": "다듬는 중…",
+  "followupOverwrite": "항목이 변경되었습니다. 최신 내용을 편집한 내용으로 바꿀까요?",
   "followupConflict": "변경되었거나 사용할 수 없습니다. 출처를 확인하세요.",
   "followupInvalid": "인증 정보, 경로, URL 없이 짧게 입력하세요.",
   "followupTitle": "제목",

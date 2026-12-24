@@ -17,6 +17,8 @@ export type FollowupAnchor = { kind: 'main_message' | 'task_delivery' | 'manual'
 export type Followup = {
   id: number; version: number; anchor: FollowupAnchor; title: string; point: string;
   state: 'open' | 'snoozed'; updatedAt: number; snoozedUntil: number | null;
+  /** Transient, only while the original bookmark is awaiting a model response. */
+  refining?: boolean;
   source: { available: boolean; href: string | null; excerpt?: string };
 };
 /** On-demand, redacted source. Only a unique match within the mounted binding may locate a native turn. */

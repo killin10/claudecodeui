@@ -325,6 +325,8 @@
   "followupReplace": "¿Reemplazar la referencia actual?",
   "followupReopen": "¿Volver a abrir?",
   "followupDuplicate": "Ya existe el título. ¿Guardar por separado?",
+  "followupRefining": "Afinando…",
+  "followupOverwrite": "Este elemento ha cambiado. ¿Reemplazar el texto más reciente con tus cambios?",
   "followupConflict": "Cambió o no está disponible. Comprueba el origen e inténtalo de nuevo.",
   "followupInvalid": "Texto breve sin credenciales, rutas ni URL.",
   "followupTitle": "Título",

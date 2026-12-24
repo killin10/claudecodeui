@@ -325,6 +325,8 @@
   "followupReplace": "להחליף את הציטוט הנוכחי?",
   "followupReopen": "לפתוח מחדש?",
   "followupDuplicate": "כותרת זהה קיימת. לשמור בנפרד?",
+  "followupRefining": "מעבד…",
+  "followupOverwrite": "הפריט השתנה. להחליף את הטקסט העדכני בעריכות שלך?",
   "followupConflict": "השתנה או לא זמין. יש לבדוק את המקור ולנסות שוב.",
   "followupInvalid": "טקסט קצר ללא פרטי גישה, נתיבים או כתובות URL.",
   "followupTitle": "כותרת",

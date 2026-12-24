@@ -325,6 +325,8 @@
   "followupReplace": "替换当前引用？",
   "followupReopen": "重新加入 Follow-ups 吗？",
   "followupDuplicate": "有同名项，仍要单独加入 Follow-ups 吗？",
+  "followupRefining": "提炼中…",
+  "followupOverwrite": "内容已更新。要用你的修改替换下面的最新内容吗？",
   "followupConflict": "内容已变化或不可用，请核对来源后重试。",
   "followupInvalid": "请用简短文字，不要包含凭证、路径或网址。",
   "followupTitle": "题目",

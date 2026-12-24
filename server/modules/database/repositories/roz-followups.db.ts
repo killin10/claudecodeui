@@ -64,10 +64,42 @@ export const rozFollowupsDb = {
       .get({ owner, ...anchor }) as { body: string; taskId: string | null } | undefined;
   },
 
+  // The caller already resolved the owner-scoped source. Deliveries belong to the
+  // task's conversation, not to whichever main turn happened to precede them.
+  followupQuestion(owner: number, id: number, task: string | null) {
+    const db = getConnection();
+    if (task) {
+      return db.prepare(`SELECT body FROM roz_timeline_entries WHERE owner=? AND stream_task_id=? AND id<?
+        AND entry_kind='message' AND role='user' ORDER BY id DESC LIMIT 1`).pluck().get(owner, task, id) as string | undefined;
+    }
+    // An assistant's run pins its exact question, even if another turn arrived
+    // before the answer. For a user bookmark, stay within that session generation.
+    const turn = db.prepare(`SELECT e.role,e.run_id,r.revision,r.roz_session_id AS binding
+      FROM roz_timeline_entries e LEFT JOIN roz_runs r ON r.owner=e.owner AND r.kind='main' AND r.task_id IS NULL
+        AND ((e.role='assistant' AND r.id=e.run_id) OR (e.role='user' AND r.revision=e.id))
+      WHERE e.owner=? AND e.id=?`).get(owner, id) as {
+        role: string; run_id: string | null; revision: number | null; binding: string | null;
+      };
+    const question = `SELECT body,id FROM roz_timeline_entries WHERE owner=? AND stream_task_id IS NULL
+      AND subject_task_id IS NULL AND entry_kind='message' AND role='user' AND id<?`;
+    if (turn.role === 'assistant' && turn.run_id) {
+      return db.prepare(question + ' AND id=?').pluck().get(owner, id, turn.revision) as string | undefined;
+    }
+    if (turn.binding) {
+      return db.prepare(question + ` AND id=(SELECT MAX(revision) FROM roz_runs
+        WHERE owner=? AND roz_session_id=? AND kind='main' AND task_id IS NULL AND revision<?)`)
+        .pluck().get(owner, id, owner, turn.binding, id) as string | undefined;
+    }
+    // Legacy messages have no binding. Do not borrow a question from a native run.
+    return db.prepare(`SELECT body FROM (${question} ORDER BY id DESC LIMIT 1) AS legacy
+      WHERE NOT EXISTS (SELECT 1 FROM roz_runs WHERE owner=? AND kind='main' AND revision=legacy.id)`)
+      .pluck().get(owner, id, owner) as string | undefined;
+  },
+
   followupState(owner: number, id: number) {
     return getConnection()
-      .prepare('SELECT version,closed_at,snoozed_until FROM roz_followups WHERE owner=? AND id=?')
-      .get(owner, id) as Pick<Row, 'version' | 'closed_at' | 'snoozed_until'> | undefined;
+      .prepare('SELECT version,closed_at,snoozed_until,anchor_kind FROM roz_followups WHERE owner=? AND id=?')
+      .get(owner, id) as Pick<Row, 'version' | 'closed_at' | 'snoozed_until' | 'anchor_kind'> | undefined;
   },
 
   insertFollowup(owner: number, anchor: FollowupAnchor, title: string, point: string, now: number, excerpt: string | null = null) {
@@ -88,6 +120,12 @@ export const rozFollowupsDb = {
       WHERE owner=? AND id=? AND version=?`,
       )
       .run(now, until, closed ? now : null, owner, id, version).changes;
+  },
+
+  editFollowup(owner: number, id: number, version: number, now: number, title: string, point: string) {
+    return getConnection().prepare(`UPDATE roz_followups SET title=?,point=?,updated_at=?,version=version+1
+      WHERE owner=? AND id=? AND version=? AND closed_at IS NULL`)
+      .run(title, point, now, owner, id, version).changes;
   },
 
   deleteClosedFollowup(owner: number, id: number) {
