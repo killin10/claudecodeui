@@ -5,10 +5,11 @@ import { afterEach, expect, test, vi } from 'vitest';
 import '@/modules/i18n';
 import { api } from '@/shared/api';
 import type { ServerEvent } from '@/shared/types';
-import { FollowupsPanel, FollowupsProvider } from '@/modules/roz/FollowupsPanel';
+import { DeliveryFollowup, FollowupsPanel, FollowupsProvider, MessageFollowup } from '@/modules/roz/FollowupsPanel';
 import { FollowupsContext } from '@/modules/roz/context/FollowupsContext';
 import { useFollowupDraft } from '@/modules/roz/hooks/useFollowupDraft';
 import { useFollowups, followupText, extractFollowup } from '@/modules/roz/hooks/useFollowups';
+import { rozLocales } from '@shared/i18n/roz';
 import type { Followup } from '@shared/roz';
 
 const listeners = vi.hoisted(() => new Set<(e: ServerEvent) => void>());
@@ -44,6 +45,39 @@ const emit = (event: ServerEvent) =>
   act(() => {
     for (const cb of [...listeners]) cb(event);
   });
+test('all Roz locales use the same Follow-ups action and membership labels', () => {
+  for (const [locale, labels] of Object.entries(rozLocales)) {
+    expect(labels.followupSave, locale).toBe('Follow-up');
+    expect(labels.followupSaved, locale).toBe('In Follow-ups');
+  }
+});
+
+test('delivery and message actions show membership only for their own anchor', async () => {
+  const rows: Followup[] = [];
+  vi.spyOn(api.roz, 'followups').mockImplementation(async () => response(rows));
+  const view = render(
+    <FollowupsProvider session="one">
+      <DeliveryFollowup
+        event={{ id: 7, task: 't', title: 'Plan', run: 'r', kind: 'delivery', body: 'Which plan?', time: 1, artifacts: [] }}
+      />
+      <MessageFollowup
+        message={{ type: 'user', content: 'Next?', timestamp: 2, hostEvent: { id: '8', anchorId: 'm', data: null } }}
+      />
+    </FollowupsProvider>,
+  );
+  const [delivery, message] = await screen.findAllByRole('button', { name: 'Follow-up' });
+  expect([delivery.textContent, message.textContent]).toEqual(['Follow-up', 'Follow-up']);
+  rows.push(item);
+  emit({ kind: 'roz_followups_changed' });
+  expect(await screen.findByRole('button', { name: 'In Follow-ups' })).toBe(delivery);
+  expect(message.textContent).toBe('Follow-up');
+  rows.push({ ...item, id: 4, anchor: { kind: 'main_message', ref: '8' } });
+  emit({ kind: 'roz_followups_changed' });
+  await waitFor(() => expect(message.textContent).toBe('In Follow-ups'));
+  expect(delivery.textContent).toBe('In Follow-ups');
+  view.unmount();
+});
+
 test('keep slash commands and single-segment routes, but request edits for local paths', () => {
   const title = 'Sensor v1 与 /schedules 收敛';
   for (const point of ['要不要收敛并下线 /schedules？', '在 /roz 里直接处理吗？', 'Use /btw?']) {

@@ -47,8 +47,8 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
         else if (message) void state.resolve(message.type, body, nativeId);
       }}
     >
-      <Icon size={14} />
-      <span className={event ? '' : 'hidden md:inline'}>{label}</span>
+      <Icon size={14} className={event ? undefined : 'hidden md:block'} />
+      <span className="whitespace-nowrap">{label}</span>
     </button>
   );
 }
