@@ -873,13 +873,16 @@ test('initializeDatabase migrates embedded agent_tasks tracking and question col
 
     // Populated pre-review databases retain each executor and gain no tables or triggers.
     const schemaObjects = () => db.prepare("SELECT type,name FROM sqlite_master WHERE type IN ('table','trigger') ORDER BY name").all();
+    db.prepare("INSERT INTO roz_sessions(id, owner, model, directory) VALUES ('legacy-main', ?, 'm1', '/legacy-main')").run(owner);
     const beforeReview = schemaObjects();
     db.exec(`DROP INDEX idx_roz_sessions_current_task; DROP INDEX idx_roz_sessions_owner_task_gen;
       ALTER TABLE roz_tasks DROP COLUMN review_policy; ALTER TABLE roz_sessions DROP COLUMN role;
+      ALTER TABLE roz_sessions DROP COLUMN last_task_event_id;
       CREATE UNIQUE INDEX idx_roz_sessions_current_task ON roz_sessions(owner,task_id) WHERE task_id IS NOT NULL AND is_current=1`);
     await initializeDatabase();
     await initializeDatabase();
     assert.deepEqual(schemaObjects(), beforeReview);
+    assert.deepEqual(db.prepare('SELECT DISTINCT last_task_event_id FROM roz_sessions').all(), [{ last_task_event_id: 0 }]);
     assert.deepEqual(db.prepare("SELECT DISTINCT review_policy FROM roz_tasks").all(), [{ review_policy: '' }]);
     assert.equal(db.prepare("SELECT COUNT(*) FROM roz_sessions WHERE role <> 'executor'").pluck().get(), 0);
     assert.ok(db.prepare("SELECT 1 FROM pragma_index_info('idx_roz_sessions_current_task') WHERE name='role'").get());

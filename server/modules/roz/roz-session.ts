@@ -221,7 +221,7 @@ export async function runRozChat(
       memory,
       ...(memoryTopics?.length && { memoryTopics }),
       history,
-      ...mainTaskContext(owner, content),
+      ...mainTaskContext(owner, content, rozSession.id),
       request: content,
     });
     rozDb.insertActiveMainRun({

@@ -55,7 +55,7 @@ test('background reports stay quiet and scannable without changing the reporting
   assert.match(task, /64-character SHA.*cleanup.*deployment IDs.*artifact/);
   assert.match(task, /read-only.*1,500–2,000.*main table.*summary/i);
   assert.match(task, /multi-section designs.*oversized tables/);
-  assert.match(rozInstructions(''), /taskUpdates.recent.*read_artifact/);
+  assert.match(rozInstructions(''), /taskUpdates.recent.*without body.*get_task.*read_artifact/);
   assert.match(rozInstructions(''), /same workflow.*reply_to_task.*title.*criteria.*review/);
   assert.match(task, /task.title.*task.criteria.*task.reviewPolicy.*supersede/);
   assert.match(task, /never call native question tools \(question, AskUserQuestion, requestUserInput\)/i);
@@ -97,12 +97,12 @@ test('reviewers must request a specific rewrite when readability impairs underst
 });
 
 test('background readability rules leave the main prompt byte-for-byte unchanged', () => {
-  // Only the opt-in Worktree guidance is new; preserve the rest of the pinned prompt.
+  // Pin the main prompt including thin-index guidance, independent of opt-in Worktree instructions.
   const main = rozInstructions('');
   assert.match(main, /worktree:true.*worktreeBranchMode:create/);
   const previous = main.replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
   assert.equal(createHash('sha256').update(previous).digest('hex'),
-    'f73ec323b1c6359ac3c01f4620845a8b7786cd423e6aae6980b69e84ef6cf7df');
+    '821e30bbb0181d1794fbba8b910edcb70047bfdd7fc26026b1298b136c8d27ae');
 });
 
 test('memory summaries use top-level single-line frontmatter or the first body line', async () => {

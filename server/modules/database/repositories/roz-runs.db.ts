@@ -800,6 +800,13 @@ export const rozRunsDb = {
       .run(tokensUsed, costUsd, runId);
   },
 
+  /** Main settlement acknowledges only the snapshot attached to this run, never events that arrived later. */
+  advanceMainTaskCursor(owner: number, rozSessionId: string, maxInjectedEventId: number) {
+    getConnection().prepare(`UPDATE roz_sessions SET last_task_event_id = ?
+      WHERE owner = ? AND id = ? AND task_id IS NULL AND COALESCE(last_task_event_id, 0) < ?`)
+      .run(maxInjectedEventId, owner, rozSessionId, maxInjectedEventId);
+  },
+
   settleActiveRun(
     runId: string,
     state: string,

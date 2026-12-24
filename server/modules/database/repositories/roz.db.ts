@@ -80,6 +80,7 @@ const ROZ_SESSIONS_TABLE_COLUMNS_SQL = `
   session_id TEXT REFERENCES sessions(session_id) ON DELETE SET NULL,
   report_token TEXT,
   legacy_tools INTEGER NOT NULL DEFAULT 0,
+  last_task_event_id INTEGER DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 `;
 
@@ -781,7 +782,11 @@ export function initializeRoz(db: Database) {
       }
 
       const addReview = !getColumnNames(db, 'roz_tasks').includes('review_policy');
-      const addRole = !getColumnNames(db, 'roz_sessions').includes('role');
+      const sessionColumns = getColumnNames(db, 'roz_sessions');
+      if (!sessionColumns.includes('last_task_event_id')) {
+        db.exec('ALTER TABLE roz_sessions ADD COLUMN last_task_event_id INTEGER DEFAULT 0');
+      }
+      const addRole = !sessionColumns.includes('role');
       if (addReview) db.exec("ALTER TABLE roz_tasks ADD COLUMN review_policy TEXT NOT NULL DEFAULT ''");
       if (addRole) db.exec("ALTER TABLE roz_sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'executor' CHECK(role IN ('executor','reviewer'))");
       if (addReview || addRole) {

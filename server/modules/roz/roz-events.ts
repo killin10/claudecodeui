@@ -131,8 +131,8 @@ export function archivedMainTurns(owner: number, session: string, before: number
 }
 
 /** Recent task messages and outstanding questions for the main task snapshot and Roz service input type. */
-export function taskContext(owner: number) {
-  const { recent, questions } = rozDb.getTaskContext(owner);
+export function taskContext(owner: number, rozSessionId = '') {
+  const { cursor, recent, questions } = rozDb.getTaskContext(owner, rozSessionId);
   // A run may report several times. Batch by the exact timeline entries, never by run or task.
   const byEntry = new Map<number, Pick<RozArtifact, 'id' | 'title' | 'version'>[]>();
   for (const { timelineEntryId, id, title, version } of rozDb.listEventArtifactsForEntries(recent.map(row => row.id))) {
@@ -143,9 +143,11 @@ export function taskContext(owner: number) {
   }
   return {
     questions,
-    recent: recent.map(({ id, ...event }) => {
+    maxInjectedEventId: recent.at(-1)?.id ?? 0,
+    recent: recent.map(({ id, body, ...event }, index) => {
       const artifacts = byEntry.get(id);
-      return { ...event, ...(artifacts && { artifacts }) };
+      const includeBody = cursor ? id > cursor : index >= recent.length - 6;
+      return { ...event, ...(includeBody && body !== null && { body }), ...(artifacts && { artifacts }) };
     }),
   };
 }
@@ -249,13 +251,13 @@ export function referencedEvent(owner: number, request: string) {
 }
 
 /** Interactive roz-session and queued roz-worker turns use the same owner-scoped task snapshot. */
-export function mainTaskContext(owner: number, request: string) {
+export function mainTaskContext(owner: number, request: string, rozSessionId = '') {
   const quoted = new Set<string>();
   const quotes = referencedEvents(owner, request, quoted);
   const workingMemory = followups.memory(owner, request, quoted);
   return {
     ...(workingMemory && {workingMemory}),
-    taskUpdates: taskContext(owner),
+    taskUpdates: taskContext(owner, rozSessionId),
     quotedEvent: quotes[0],
     quotedEvents: quotes.length > 1 ? quotes : undefined,
   };

@@ -17,6 +17,15 @@ import type {
 /** Raw task event row before service-layer attachment of artifact paths and output files. */
 type RozTaskEventRow = Omit<RozTaskEvent, 'artifacts' | 'files'>;
 
+type TaskContextEvent = {
+  id: number;
+  taskId: string;
+  title: string;
+  run: string;
+  role: string;
+  body: string | null;
+};
+
 /** Raw artifact row returned for batch attachment onto task timeline events. */
 type RozEventArtifactRow = {
   id: string;
@@ -1059,22 +1068,23 @@ export const rozTasksDb = {
       .all(...entryIds) as RozEventFileRow[];
   },
 
-  getTaskContext(owner: number): {
-    recent: Array<{ id: number; taskId: string; run: string; role: string; body: string }>;
-    questions: Array<{ taskId: string; title: string; questionId: string; question: string; revision: number }>;
-  } {
+  getTaskContext(owner: number, rozSessionId = '') {
     const db = getConnection();
+    const cursor = (db.prepare('SELECT last_task_event_id FROM roz_sessions WHERE owner=? AND id=? AND task_id IS NULL')
+      .pluck().get(owner, rozSessionId) as number | null | undefined) ?? 0;
+    const limit = 16;
+    const events = `SELECT m.id, m.subject_task_id AS taskId, COALESCE(t.title, '') AS title,
+      ${TIMELINE_RUN_REF_SQL} AS run, m.role, CASE WHEN m.id > @cursor THEN m.body END AS body
+      FROM roz_timeline_entries m LEFT JOIN roz_tasks t ON t.id=m.subject_task_id AND t.owner=m.owner
+      WHERE m.owner=@owner AND m.entry_kind='task_event' AND m.role <> 'system'`;
+    // Drain a burst oldest-first: taking the newest 16 would acknowledge unseen deliveries.
+    const unread = cursor ? db.prepare(`${events} AND m.id > @cursor ORDER BY m.id LIMIT @limit`)
+      .all({ owner, cursor, limit }) as TaskContextEvent[] : [];
+    const older = db.prepare(`${events} AND m.id <= @through ORDER BY m.id DESC LIMIT @limit`)
+      .all({ owner, cursor, through: cursor || Number.MAX_SAFE_INTEGER, limit: limit - unread.length }) as TaskContextEvent[];
     return {
-      recent: (
-        db
-          .prepare(
-            `SELECT m.id, m.subject_task_id AS taskId, ${TIMELINE_RUN_REF_SQL} AS run, m.role, m.body
-             FROM roz_timeline_entries m
-             WHERE m.owner = ? AND m.entry_kind = 'task_event' AND m.role <> 'system'
-             ORDER BY m.id DESC LIMIT 16`,
-          )
-          .all(owner) as Array<{ id: number; taskId: string; run: string; role: string; body: string }>
-      ).reverse(),
+      cursor,
+      recent: older.reverse().concat(unread),
       questions: db
         .prepare(
           `SELECT i.task_id AS taskId, t.title, i.id AS questionId, i.prompt AS question, t.revision

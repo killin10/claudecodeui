@@ -110,13 +110,13 @@ function refreshTaskInput(run: RozRun, context: RozTaskRunInput, current: RozTas
 
 function claim(run: RozRun): boolean {
   if (run.state === 'active') return true;
+  // Main snapshots are refreshed in submit, including for recovered unsubmitted claims.
+  if (!run.task) return rozDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'));
   const context = parseRozRunInput(run.input);
   if (skipStaleReview(run, context, 'queued')) return false;
   let reportingMode: string | null = null;
-  const task = run.task ? rozService.task(run.owner, run.task) : undefined;
-  // Never reuse a queued snapshot, even when the refreshed main list is empty.
-  if ('workingMemory' in context) delete context.workingMemory;
-  if (task && isTaskRunInput(context)) {
+  const task = rozService.task(run.owner, run.task);
+  if (isTaskRunInput(context)) {
     reportingMode = 'tools';
     if (!task.worktree) {
       context.memory = '';
@@ -132,21 +132,13 @@ function claim(run: RozRun): boolean {
       }
       refreshTaskInput(run, context, task);
     }
-  } else if (!isTaskRunInput(context)) {
-    Object.assign(context, mainTaskContext(run.owner, context.request));
-    context.history = rozDb
-      .listMessages(run.owner, '', Number.MAX_SAFE_INTEGER, 200)
-      .filter((item) => item.role !== 'user' || item.id < run.revision)
-      .slice(-16);
   }
   // An isolated claim retains the original input until the enqueue ACK transaction.
-  if (!task?.worktree) run.input = serializeRozRunInput(context);
+  if (!task.worktree) run.input = serializeRozRunInput(context);
   if (!rozDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'), reportingMode)) return false;
   if (reportingMode && run.role !== 'reviewer') rozDb.ensureRozSessionReportToken(run.rozSessionId, randomBytes(32).toString('hex'));
-  if (run.task) {
-    rozDb.markTaskRunningIfQueued(run.task);
-    afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
-  }
+  rozDb.markTaskRunningIfQueued(run.task);
+  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
   return true;
 }
 
@@ -186,6 +178,17 @@ async function submit(run: RozRun) {
     }
     context.memory = '';
     run.input = serializeRozRunInput(context);
+  } else {
+    // A recovered, unsubmitted claim may have been rebound to a fresh main session.
+    const main = parseRozRunInput(run.input);
+    if (isTaskRunInput(main)) throw new RozError('invalidResult');
+    delete main.workingMemory;
+    Object.assign(main, mainTaskContext(run.owner, main.request, run.rozSessionId));
+    main.history = rozDb
+      .listMessages(run.owner, '', Number.MAX_SAFE_INTEGER, 200)
+      .filter((item) => item.role !== 'user' || item.id < run.revision)
+      .slice(-16);
+    run.input = serializeRozRunInput(main);
   }
   if (run.input.length > 1000000) throw new RozError('inputLimit');
   const rozSession = rozDb.getRozSessionRuntimeAndLegacy(run.rozSessionId);

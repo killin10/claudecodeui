@@ -292,9 +292,14 @@ export function settle(
     if (!rozDb.settleActiveRun(run.id, state, ok ? '' : output, usage)) return;
     if (!run.task) {
       const eventId = rozDb.insertMessage(run.owner, '', ok ? 'assistant' : 'error', output, '', run.id);
-      if (ok) afterCommit(() => broadcastToConnectedClients(JSON.stringify({
-        kind: 'roz_main_turn_settled', sessionId: run.session, eventId,
-      }), run.owner));
+      if (ok) {
+        const input = parseRozRunInput(run.input);
+        const maxId = !input.task && input.taskUpdates?.maxInjectedEventId;
+        if (maxId && Number.isSafeInteger(maxId)) rozDb.advanceMainTaskCursor(run.owner, run.rozSessionId, maxId);
+        afterCommit(() => broadcastToConnectedClients(JSON.stringify({
+          kind: 'roz_main_turn_settled', sessionId: run.session, eventId,
+        }), run.owner));
+      }
       return;
     }
     const current = rozService.task(run.owner, run.task);
