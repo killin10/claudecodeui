@@ -91,8 +91,8 @@ export function ExecutionSelect({
   );
   const selectableModels = catalog?.OPTIONS.filter((item) => {
     if (item.presetFor) return false;
-    // Avoid duplicating CLI-default options already represented by `<option value="">`.
-    if (isCliDefaultOption(item)) return false;
+    // Only interactive execution treats an empty selection as the CLI default.
+    if (!draftProviders && isCliDefaultOption(item)) return false;
     return true;
   }) ?? [];
   const formattedDefault = catalog?.DEFAULT
@@ -105,9 +105,9 @@ export function ExecutionSelect({
         : t('executorDefault', { model: catalog.DEFAULT }))
       : t('modelDefault'))
     : (error ? t('noModels') : t('loadingModels'));
-  const model = catalog?.OPTIONS.find((item) => item.value === (value.model || catalog.DEFAULT));
+  const model = catalog?.OPTIONS.find((item) => item.value === (value.model || (draftProviders ? '' : catalog.DEFAULT)));
   const selectedModelOption = catalog?.OPTIONS.find((item) => item.value === value.model);
-  const selectedModelValue = isCliDefaultOption(selectedModelOption) || isCliDefaultSentinel(value.model)
+  const selectedModelValue = !draftProviders && (isCliDefaultOption(selectedModelOption) || isCliDefaultSentinel(value.model))
     ? ''
     : value.model;
   const efforts = model && !model.presetFor
@@ -166,7 +166,7 @@ export function ExecutionSelect({
           value={selectedModelValue}
           onChange={(event) => change({ ...selection, model: event.target.value, effort: '' })}
         >
-          <option value="">{defaultLabel}</option>
+          <option value="">{draftProviders && catalog ? t('auxiliaryEmpty') : defaultLabel}</option>
           {selectedModelValue && !selectableModels.some((item) => item.value === selectedModelValue) && (
             <option value={selectedModelValue}>{model?.label || selectedModelValue}</option>
           )}

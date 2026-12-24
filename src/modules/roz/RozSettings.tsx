@@ -2,6 +2,7 @@ import { FolderOpen, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
+import { hasAuxiliaryModel } from '@shared/roz';
 import { ExecutionSettings } from '@/modules/roz/ExecutionSettings';
 import { IdentitySettings } from '@/modules/roz/IdentitySettings';
 import { useRozSettingsDraft } from '@/modules/roz/hooks/useRozSettingsDraft';
@@ -69,7 +70,7 @@ export function RozSettings() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
       <SettingsNavigation active={section} select={next => setParams(next === 'identity' ? {} : { section: next }, { replace: true })}
-        changed={{ identity: changed.name || changed.context || changed.consolidation, execution: changed.execution, digest: changed.digest, workspace: false }} />
+        changed={{ identity: changed.name || changed.context || changed.consolidation, execution: changed.execution || changed.auxiliary, digest: changed.digest, workspace: false }} />
       <div key={section} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         {section === 'workspace' ? (
           <div className="mx-auto max-w-3xl p-4 md:p-6">
@@ -84,7 +85,9 @@ export function RozSettings() {
             <fieldset disabled={saving} className="mx-auto w-full min-w-0 max-w-3xl flex-1 space-y-7 p-4 md:p-6">
               {section === 'identity' && <IdentitySettings draft={draft} edit={edit} updateTopics={updateTopics} blocked={dirty || saving || conflict} reload={reload} />}
               {section === 'execution' && <ExecutionSettings draft={draft} edit={edit} toggleSeparate={toggleSeparateTaskExecutor} />}
-              {section === 'digest' && <SessionDigestSettings value={draft.digest} saved={saved.digest} dirty={changed.digest} change={digest => edit({ digest })} />}
+              {section === 'digest' && <SessionDigestSettings value={draft.digest} saved={saved.digest}
+                configured={hasAuxiliaryModel(draft.auxiliary)} dirty={changed.digest || changed.auxiliary}
+                change={digest => edit({ digest })} />}
             </fieldset>
             {(dirty || saving || justSaved || error || conflict) && (
               <div className="sticky bottom-0 z-10 border-t border-border bg-background/95 backdrop-blur">

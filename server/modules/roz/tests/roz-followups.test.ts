@@ -225,10 +225,27 @@ test('a manual edit, snooze or close wins over a late draft, including after reo
   }
 });
 
-test('disabled, unconfigured, failed, invalid, unsafe and timed-out drafts leave no pending state or data change', async () => {
+test('refinement uses the auxiliary model even when summaries are off and ignores their changes', async () => {
+  const auxiliary = { provider:'pi', model:'new/light', effort:'medium' };
+  const configure = (enabled: boolean) => rozDb.saveSettingsJson(1, JSON.stringify({
+    digest:{ enabled, model:'legacy' }, auxiliary,
+  }));
+  configure(false);
+  followups.create(1, { ...message(), refine:true }, {
+    draft: async selection => {
+      assert.deepEqual(selection, auxiliary);
+      configure(true);
+      return JSON.stringify(refined);
+    }, timeoutMs:2000,
+  });
+  await tick();
+  assert.equal(followups.list(1).items[0].title, refined.title);
+});
+
+test('unconfigured, failed, invalid, unsafe and timed-out drafts leave no pending state or data change', async () => {
   let calls = 0;
-  for (const [enabled, model] of [[false, 'light'], [true, '']] as const) {
-    configureDigest(enabled, model);
+  for (const auxiliary of [{provider:'pi', model:''}, {provider:'codex', model:'light'}]) {
+    rozDb.saveSettingsJson(1, JSON.stringify({ digest:{ enabled:true, model:'old' }, auxiliary }));
     followups.create(1, { ...message(), refine: true }, { draft: async () => { calls++; return ''; }, timeoutMs: 100 });
     await tick();
     assert.equal(calls, 0);

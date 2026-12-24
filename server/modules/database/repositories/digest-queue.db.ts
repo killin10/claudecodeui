@@ -1,7 +1,8 @@
 import type { RozDigestExclusion } from '../../../../shared/roz.js';
+import { getConnection } from '../connection.js';
+
 import { digestReason, digestRuleJoins } from './digest-exclusion.js';
 import { sessionExtensionsDb } from './session-extensions.db.js';
-import { getConnection } from '../connection.js';
 
 const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 // This projection must never include task events, task streams or native provider history.
@@ -73,7 +74,8 @@ export const digestQueueDb = {
   owners() {
     return getConnection()
       .prepare(
-        `SELECT owner FROM roz_profiles JOIN users ON id=owner WHERE is_active AND json_valid(settings) AND json_extract(settings,'$.digest.enabled')=1`,
+        `SELECT owner FROM roz_profiles JOIN users ON id=owner WHERE is_active AND json_valid(settings)
+          AND (json_extract(settings,'$.digest.enabled')=1 OR json_extract(settings,'$.consolidation.enabled')=1)`,
       )
       .all() as { owner: number }[];
   },

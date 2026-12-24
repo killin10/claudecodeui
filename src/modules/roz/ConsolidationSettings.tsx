@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { DEFAULT_ROZ_CONSOLIDATION } from '@shared/roz';
+import { DEFAULT_ROZ_CONSOLIDATION, hasAuxiliaryModel } from '@shared/roz';
 import type { RozConsolidationStatus, RozContextSnapshot, RozSettings } from '@shared/roz';
 import { MemoryDiff } from '@/modules/roz/MemoryDiff';
 import { api, readApiJson } from '@/shared/api';
@@ -18,7 +18,7 @@ export function ConsolidationSettings({ draft, edit, blocked, reload }: {
   const { t } = useTranslation('roz');
   const id = useId();
   const value = draft.consolidation ?? DEFAULT_ROZ_CONSOLIDATION;
-  const enabled = !!draft.digest?.enabled;
+  const configured = hasAuxiliaryModel(draft.auxiliary);
   // Keep the last completed result visible while a manual run is queued.
   const [status, setStatus] = useState<RozConsolidationStatus>();
   // Snapshots can change independently of the daily schedule, e.g. after a topic save.
@@ -78,12 +78,12 @@ export function ConsolidationSettings({ draft, edit, blocked, reload }: {
   const disabled = blocked || busy || !status || status.running;
   return (
     <SettingsCard divided className="mt-4">
-      <SettingsRow label={t('consolidationTitle')} description={enabled ? 'profile.md · memory.md · memory/*.md' : t('consolidationRequires')}>
-        <SettingsToggle ariaLabel={t('consolidationTitle')} checked={value.enabled} disabled={!enabled}
+      <SettingsRow label={t('consolidationTitle')} description={configured ? 'profile.md · memory.md · memory/*.md' : t('auxiliaryRequired')}>
+        <SettingsToggle ariaLabel={t('consolidationTitle')} checked={value.enabled} disabled={!value.enabled && !configured}
           onChange={on => edit({consolidation:{...value,enabled:on}})} />
       </SettingsRow>
       <SettingsRow label={t('consolidationHour')} htmlFor={id}>
-        <select id={id} value={value.hour} disabled={!enabled} dir="ltr"
+        <select id={id} value={value.hour} disabled={!configured} dir="ltr"
           className="rounded-md border border-input bg-background px-3 py-2 text-sm tabular-nums text-foreground disabled:opacity-60"
           onChange={e => edit({consolidation:{...value,hour:Number(e.target.value)}})}>
           {Array.from({length:24}, (_, h) => <option key={h} value={h}>{String(h).padStart(2,'0')}:00</option>)}
@@ -91,7 +91,7 @@ export function ConsolidationSettings({ draft, edit, blocked, reload }: {
       </SettingsRow>
       <div className="space-y-3 p-4 text-sm [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={disabled || !enabled}
+          <Button type="button" size="sm" variant="outline" disabled={disabled || !configured}
             onClick={() => void act(api.roz.consolidate)}>{t(status?.running ? 'consolidationRunning' : 'consolidationRun')}</Button>
           {status?.canUndo && <Button type="button" size="sm" variant="outline" disabled={disabled}
             onClick={() => void act(api.roz.undoConsolidation)}>{t('consolidationUndo')}</Button>}

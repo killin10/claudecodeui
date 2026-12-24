@@ -120,7 +120,7 @@ export function rozRouter() {
     const id=owner(req), body=plainBody(req);
     const days=body.days === undefined ? undefined : positive(body.days,7,365);
     if (days===0 || (body.retryFailed!==undefined && typeof body.retryFailed!=='boolean')) throw new RozError('badRange',400);
-    if (!rozService.preferences(id).digest?.enabled) throw new RozError('invalidField',400,{name:'digest.enabled',max:1});
+    rozDigestService.requireEnabled(id);
     rozDigestWorker.backfill(id,days,body.retryFailed===true);
     res.status(202).json({accepted:true});
   });

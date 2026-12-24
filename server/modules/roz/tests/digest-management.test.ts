@@ -17,7 +17,7 @@ async function setup() {
   process.env.DATABASE_PATH = ':memory:';
   await initializeDatabase();
   getConnection().exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x'),(2,'two','x');
-    INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,'a','{"digest":{"enabled":true}}');
+    INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,'a','{"digest":{"enabled":true},"auxiliary":{"model":"fixture"}}');
     INSERT INTO sessions(session_id,provider,user_id,custom_name,updated_at) VALUES
       ('chat','antigravity',1,'work sk-secret',datetime('now','-2 hours')),('foreign','pi',2,'private',CURRENT_TIMESTAMP),
       ('managed','pi',1,'Roz',CURRENT_TIMESTAMP),('shell','codex',1,'empty',CURRENT_TIMESTAMP);
@@ -72,7 +72,10 @@ test('ordinary digest control routes require owner, hide managed/foreign rows an
   const patch = async (excluded: boolean | null) => (await call('sessions/chat','PATCH',{excluded})).json();
   assert.deepEqual(await get(),{excluded:false,override:false,reason:null});
   const db = getConnection();
-  db.exec(`UPDATE roz_profiles SET settings='{"digest":{"enabled":true,"excludedProjects":["/a/b"],"excludeScheduledSessions":true}}';
+  db.exec("UPDATE roz_profiles SET settings=json_remove(settings,'$.auxiliary')");
+  assert.equal((await call('sessions/chat/rerun','POST')).status,400);
+  assert.equal((await call('backfill','POST',{})).status,400);
+  db.exec(`UPDATE roz_profiles SET settings='{"auxiliary":{"model":"fixture"},"digest":{"enabled":true,"excludedProjects":["/a/b"],"excludeScheduledSessions":true}}';
     INSERT INTO projects(project_id,project_path) VALUES('child','/a/foo/../b/child'),('boundary','/a/bc');
     UPDATE sessions SET project_path='/a/foo/../b/child' WHERE session_id='chat';
     INSERT INTO schedules(id,user_id,session_id,name,message,timezone,misfire_policy,enabled,revision,created_at,updated_at)

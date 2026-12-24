@@ -1,10 +1,9 @@
 import { digestQueueDb } from '@/modules/database/index.js';
 
 import { rozConsolidation } from './roz-consolidation.service.js';
-import { validateDigestSettings } from './roz-digest-settings.js';
+import { validateAuxiliary } from './roz-digest-settings.js';
 import { setDigestDeadline, rozDigestService, sweepDigests } from './roz-digest.service.js';
 import { RozError } from './roz-i18n.js';
-import { rozService } from './roz.service.js';
 
 const PERIOD = 15 * 60_000;
 const waiting = new Map<number, { days?: number; retryFailed?: boolean }>();
@@ -100,7 +99,7 @@ export const rozDigestWorker = {
   },
   async runNow(owner: number) {
     const model = rozConsolidation.requireModel(owner);
-    await validateDigestSettings(undefined, model);
+    await validateAuxiliary(undefined, model);
     if (JSON.stringify(model) !== JSON.stringify(rozConsolidation.requireModel(owner)))
       throw new RozError('contextConflict',409);
     if (!timer) throw new RozError('toolsOffline',503);
@@ -111,7 +110,7 @@ export const rozDigestWorker = {
   rerun(owner: number, id: string) {
     if (rozDigestService.exclusion(owner,id).excluded) throw new RozError('digestRestoreFirst',400);
     if (!timer) throw new RozError('toolsOffline',503);
-    if (!rozService.preferences(owner).digest?.enabled) throw new RozError('actionUnavailable',400);
+    rozDigestService.requireEnabled(owner);
     rozDigestService.control(owner,id,'rerun');
     if (!targets.has(owner)) targets.set(owner,new Set());
     targets.get(owner)!.add(id);

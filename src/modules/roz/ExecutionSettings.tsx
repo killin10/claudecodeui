@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { rozProviders } from '@shared/roz';
+import { DEFAULT_ROZ_AUXILIARY, DIGEST_PROVIDERS, rozProviders } from '@shared/roz';
 import type { RozSettings } from '@shared/roz';
 import { ExecutionSelect } from '@/modules/roz/ExecutionSelect';
 import { Input, SettingsCard, SettingsRow, SettingsSection, SettingsToggle } from '@/shared/ui';
@@ -15,6 +15,9 @@ export function ExecutionSettings({ draft, edit, toggleSeparate }: {
 }) {
   const { t } = useTranslation('roz');
   const id = useId();
+  // A legacy disabled digest could store an unsupported executor. Let the owner replace it.
+  const auxiliary = draft.auxiliary && DIGEST_PROVIDERS.includes(draft.auxiliary.provider)
+    ? draft.auxiliary : DEFAULT_ROZ_AUXILIARY;
   const mainModel = draft.model && !isCliDefaultSentinel(draft.model) ? draft.model : t('defaultModel');
   return (
     <>
@@ -54,6 +57,13 @@ export function ExecutionSettings({ draft, edit, toggleSeparate }: {
               {t('reviewInherit', { executor: rozProviders[draft.provider], model: mainModel })}
             </p>
           )}
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={t('auxiliaryTitle')} description={t('auxiliaryHint')}>
+        <SettingsCard>
+          <ExecutionSelect compact={false} draftProviders={DIGEST_PROVIDERS}
+            value={{ ...auxiliary, permissionMode: 'default' }}
+            change={({ provider, model, effort }) => edit({ auxiliary: { provider, model, effort } })} />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t('schedulerControl')} description={t('schedulerControlHint')}>

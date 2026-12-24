@@ -478,10 +478,55 @@ test('a later manual change blocks the entire undo, not just the edited file', a
   assert.equal(rozContext.settings(1).memory,'manual');
 });
 
+test('legacy draft selection survives migration, but an explicit empty auxiliary never falls back', async t => {
+  const auxiliary = { provider:'pi', model:'zai-coding-cn/glm-5.3-flash', effort:'medium' };
+  const db = getConnection();
+  const seed = db.prepare('UPDATE roz_profiles SET settings=?');
+  const digest = { ...auxiliary, enabled:false, idleMinutes:45 };
+  seed.run(JSON.stringify({ digest }));
+  const before = rozService.preferences(1);
+  assert.deepEqual(before.auxiliary, auxiliary);
+  assert.equal(before.digest?.idleMinutes, 45);
+  assert.ok(!Object.hasOwn(before.digest!, 'model'));
+  const probe = t.mock.method(sessionControlService, 'validateModel', async (_p: string, _cwd: unknown, model: string) => model);
+  const saved = await saveValidatedSettings(1, { requestId:'daily', consolidation:{ enabled:true } });
+  assert.equal(saved.digest?.enabled, false);
+  assert.deepEqual(probe.mock.calls[0].arguments.slice(2), [auxiliary.model, auxiliary.effort]);
+  const row = db.prepare('SELECT settings FROM roz_profiles').get() as { settings:string };
+  const stored = JSON.parse(row.settings);
+  assert.deepEqual(stored.auxiliary, auxiliary);
+  assert.equal(stored.digest.model, undefined);
+  assert.equal(stored.digest.idleMinutes, 45);
+  await assert.rejects(saveValidatedSettings(1, { requestId:'clear', auxiliary:{ model:'' } }), {statusCode:400});
+  await saveValidatedSettings(1, { requestId:'disable', consolidation:{ enabled:false }, auxiliary:{ model:'' } });
+  assert.equal(rozService.preferences(1).auxiliary?.model, '');
+  seed.run(JSON.stringify({ digest, auxiliary:{ ...auxiliary, model:'' } }));
+  for (const patch of [{digest:{enabled:true}}, {consolidation:{enabled:true}}]) {
+    await assert.rejects(saveValidatedSettings(1, { requestId:'empty', ...patch }), {statusCode:400});
+  }
+  assert.equal(probe.mock.callCount(), 1);
+});
+
+test('disabling summaries leaves the daily schedule and its in-flight auxiliary draft intact', async t => {
+  const auxiliary = { provider:'pi', model:'helper/light', effort:'high' };
+  t.mock.method(sessionControlService,'validateModel',async (_p: string, _cwd: unknown, model: string) => model);
+  await saveValidatedSettings(1,{ requestId:'both', auxiliary, consolidation:{enabled:true,hour:0} });
+  await rozConsolidation.run(1, async config => {
+    assert.deepEqual(config, auxiliary);
+    await saveValidatedSettings(1, { requestId:'digest-off', digest:{enabled:false} });
+    return '{"noChanges":true}';
+  }, undefined, true);
+  assert.equal(state().lastOutcome, 'unchanged');
+  assert.equal(rozService.preferences(1).consolidation?.enabled, true);
+  assert.equal(rozService.preferences(1).digest?.enabled, false);
+  assert.ok(state().nextRunAt);
+});
+
 test('manual runs validate the model, deduplicate and share the periodic worker lane', async t => {
   const now = new Date();
   now.setHours(6,0,0,0);
   t.mock.timers.enable({apis:['Date','setInterval'],now:now.getTime()});
+  getConnection().exec("UPDATE roz_profiles SET settings=json_set(settings,'$.digest.enabled',json('false'))");
   rozService.saveSettings(1,{consolidation:{enabled:true,hour:6}});
   const validate = t.mock.method(sessionControlService,'validateModel',async () => { throw Error('model missing'); });
   const real = rozConsolidation.run;
@@ -505,7 +550,7 @@ test('manual runs validate the model, deduplicate and share the periodic worker 
   }
 });
 
-test('switching off needs no working provider and concurrent digest disable cannot be undone by a stale save', async t => {
+test('switching off needs no working provider and concurrent auxiliary removal cannot be undone by a stale save', async t => {
   rozService.saveSettings(1,{consolidation:{enabled:true,hour:3}});
   const probe = t.mock.method(sessionControlService,'validateModel',async () => { throw Error('offline'); });
   const disabled = await saveValidatedSettings(1,{requestId:'off',consolidation:{enabled:false}});
@@ -517,6 +562,18 @@ test('switching off needs no working provider and concurrent digest disable cann
   });
   await assert.rejects(saveValidatedSettings(1,{requestId:'on',consolidation:{enabled:true}}), { statusCode:409 });
   assert.equal(rozService.preferences(1).digest?.enabled,false);
+});
+
+test('an in-flight schedule edit cannot undo a concurrent opt-out with the same auxiliary model', async t => {
+  rozService.saveSettings(1,{consolidation:{enabled:true}});
+  t.mock.method(sessionControlService,'validateModel',async () => {
+    rozService.saveSettings(1,{consolidation:{enabled:false}});
+    return 'fixture';
+  });
+  await assert.rejects(saveValidatedSettings(1,{
+    requestId:'edit-hour', consolidation:{enabled:true,hour:6},
+  }), {statusCode:409});
+  assert.equal(rozService.preferences(1).consolidation?.enabled, false);
 });
 
 test('validates opt-in, hour and local daily scheduling', async () => {

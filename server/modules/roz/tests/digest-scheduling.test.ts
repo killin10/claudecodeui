@@ -18,7 +18,7 @@ test('cold start seeds each owner once and releases a full window at the hour bo
     t.mock.timers.enable({ apis: ['Date'], now });
     db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x'),(2,'two','x');
       INSERT INTO roz_profiles(owner,identity,settings)
-        VALUES(1,'one','{"digest":{"enabled":true,"maxPerHour":1}}');
+        VALUES(1,'one','{"digest":{"enabled":true,"maxPerHour":1,"model":"test"}}');
       INSERT INTO sessions(session_id,provider,user_id,updated_at)
         VALUES('old','pi',1,datetime('now','-1 hour')),('recent','pi',1,datetime('now','-1 hour')),
         ('foreign','pi',2,datetime('now','-1 hour'));`);

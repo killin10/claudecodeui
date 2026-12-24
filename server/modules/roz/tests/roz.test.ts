@@ -401,16 +401,17 @@ test('a late foreground result honors end, while unverified cancellation stays i
   }
 });
 
-test('settings save persists preselected digest execution while ordinary summaries are disabled', async (t) => {
+test('settings save validates and persists preselected auxiliary execution while ordinary summaries are disabled', async (t) => {
   const { saveValidatedSettings } = await import('../roz-actions.js');
   const { sessionControlService } = await import('@/modules/session-control/index.js');
   const owner = Number(getConnection().prepare("INSERT INTO users(username,password_hash) VALUES ('digest-preset','unused')").run().lastInsertRowid);
-  t.mock.method(sessionControlService, 'validateModel', async () => 'main/model');
-  const digest = { enabled: false, provider: 'pi', model: 'fixture/light', effort: 'medium' };
-  await saveValidatedSettings(owner, { ...execution('main/model'), digest, requestId: 'preselect' });
-  const persisted = rozService.settings(owner).digest;
-  assert.ok(persisted);
-  assert.deepEqual({ enabled: persisted.enabled, provider: persisted.provider, model: persisted.model, effort: persisted.effort }, digest);
+  const validate = t.mock.method(sessionControlService, 'validateModel', async (_p: string, _cwd: unknown, model: string) => model);
+  const auxiliary = { provider: 'pi', model: 'fixture/light', effort: 'medium' };
+  await saveValidatedSettings(owner, { ...execution('main/model'), auxiliary, requestId: 'preselect' });
+  const persisted = rozService.settings(owner);
+  assert.equal(validate.mock.callCount(), 2);
+  assert.equal(persisted.digest?.enabled, false);
+  assert.deepEqual(persisted.auxiliary, auxiliary);
 });
 
 test('Roz name is owner-scoped, bounded after trim and reused for creation, retries and notifications', async (t) => {

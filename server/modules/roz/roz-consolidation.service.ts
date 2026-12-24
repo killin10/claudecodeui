@@ -1,5 +1,5 @@
 import { digestQueueDb, sessionDigestsDb } from '@/modules/database/index.js';
-import { generateDigestDraft, supportsDigestDraft } from '@/modules/providers/index.js';
+import { generateDigestDraft } from '@/modules/providers/index.js';
 import { AppError, redactSessionText } from '@/shared/index.js';
 
 import { summarizeMemoryTopic, type RozConsolidationStatus } from '../../../shared/roz.js';
@@ -7,6 +7,7 @@ import { summarizeMemoryTopic, type RozConsolidationStatus } from '../../../shar
 import { rozContext } from './roz-context-store.js';
 import { recordContextNotice } from './roz-events.js';
 import { RozError } from './roz-i18n.js';
+import { availableAuxiliary } from './roz-digest-settings.js';
 import { mainDigests } from './roz-main-digests.js';
 import { rozService } from './roz.service.js';
 
@@ -61,7 +62,7 @@ function canUndo(owner: number, state: State) {
 function nextRun(owner: number, state: State, now: Date) {
   const settings = rozService.preferences(owner);
   const config = settings.consolidation;
-  if (!config?.enabled || !settings.digest?.enabled) return null;
+  if (!config?.enabled || !availableAuxiliary(settings.auxiliary)) return null;
   const next = new Date(now);
   next.setHours(config.hour, 0, 0, 0);
   if (state.lastRunAt && new Date(state.lastRunAt).toDateString() === now.toDateString() &&
@@ -70,10 +71,8 @@ function nextRun(owner: number, state: State, now: Date) {
 }
 
 function requireModel(owner: number, settings = rozService.preferences(owner)) {
-  const digest = settings.digest;
-  if (!digest?.enabled || !digest.model || !supportsDigestDraft(digest.provider))
-    throw new RozError('consolidationRequires',400);
-  return digest;
+  if (!availableAuxiliary(settings.auxiliary)) throw new RozError('auxiliaryRequired', 400);
+  return settings.auxiliary;
 }
 
 const prompt = `Consolidate profile.md (stable preferences), memory.md (concise long-term index and core facts), and memory/<topic>.md (focused notes for enduring multi-week areas).
@@ -218,7 +217,8 @@ async function run(owner: number, draft = generateDigestDraft, signal?: AbortSig
   running.add(owner);
   try {
     const settings = rozService.preferences(owner);
-    const digest = requireModel(owner, settings);
+    if (automatic && !settings.consolidation?.enabled) return;
+    const auxiliary = requireModel(owner, settings);
     const rows = increments();
     count = rows.chats.length + rows.tasks.length + rows.main.length;
     const reviewDue = state.lastNonSkippedAt == null || start - state.lastNonSkippedAt >= WEEK_MS;
@@ -242,7 +242,7 @@ async function run(owner: number, draft = generateDigestDraft, signal?: AbortSig
           summary:redactSessionText(summary), topics:topics.map(redactSessionText), decisions:decisions.map(redactSessionText),
         })),
       };
-      const response = await draft(digest, prompt + JSON.stringify(data), signal);
+      const response = await draft(auxiliary, prompt + JSON.stringify(data), signal);
       signal?.throwIfAborted();
       // An unreadable replacement is a conflict too, even for noChanges or an unrelated topic.
       const latest = rozService.preferences(owner);
@@ -250,7 +250,7 @@ async function run(owner: number, draft = generateDigestDraft, signal?: AbortSig
       try {
         current = (!automatic || !!latest.consolidation?.enabled) &&
           latest.consolidation?.enabled === settings.consolidation?.enabled &&
-          JSON.stringify(latest.digest) === JSON.stringify(digest) &&
+          JSON.stringify(latest.auxiliary) === JSON.stringify(auxiliary) &&
           JSON.stringify(increments()) === JSON.stringify(rows) && rozContext.consolidation(owner) === raw &&
           JSON.stringify(rozContext.consolidationInput(owner)) === JSON.stringify(input);
       } catch { /* Fail closed if a source became invalid during generation. */ }

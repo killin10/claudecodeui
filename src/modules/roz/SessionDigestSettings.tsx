@@ -1,12 +1,11 @@
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { DEFAULT_ROZ_DIGEST, DIGEST_PROVIDERS } from '@shared/roz';
+import { DEFAULT_ROZ_DIGEST } from '@shared/roz';
 import type { RozDigestEvent, RozDigestItem, RozDigestJob, RozDigestSettings } from '@shared/roz';
 import { DigestDetails } from '@/modules/roz/DigestDetails';
 import { DigestDisclosure } from '@/modules/roz/DigestDisclosure';
 import { DigestProjectRules } from '@/modules/roz/DigestProjectRules';
-import { ExecutionSelect } from '@/modules/roz/ExecutionSelect';
 import { api, readApiJson } from '@/shared/api';
 import { ROZ_DIGEST_BUDGET_FIELDS, ROZ_DIGEST_CONTROL } from '@/shared/constants';
 import { Badge, Button, Input, SettingsCard, SettingsRow, SettingsSection, SettingsToggle } from '@/shared/ui';
@@ -32,11 +31,13 @@ type Status = {
 /** RozSettings owns the unsaved draft; scans always run against the saved configuration. */
 export function SessionDigestSettings({
   value = DEFAULT_ROZ_DIGEST,
+  configured,
   saved,
   dirty,
   change,
 }: {
   value?: RozDigestSettings;
+  configured: boolean;
   saved?: RozDigestSettings;
   dirty: boolean;
   change: (next: RozDigestSettings) => void;
@@ -48,11 +49,13 @@ export function SessionDigestSettings({
 
   return (
     <>
-      <SettingsSection title={t('autoIndex')}>
+      <SettingsSection title={t('autoIndex')} description={configured
+        ? `${t('executionTab')} → ${t('auxiliaryTitle')}` : t('auxiliaryRequired')}>
         <SettingsCard divided>
           {([['enabled', 'digestEnable'], ['includeTaskSessions', 'digestTasks']] as const).map(([key, label]) => (
             <SettingsRow key={key} label={t(label)} description={t(`${label}Hint`)}>
-              <SettingsToggle ariaLabel={t(label)} checked={value[key]} onChange={enabled => change({ ...value, [key]: enabled })} />
+              <SettingsToggle ariaLabel={t(label)} checked={value[key]} disabled={key === 'enabled' && !value.enabled && !configured}
+                onChange={enabled => change({ ...value, [key]: enabled })} />
             </SettingsRow>
           ))}
         </SettingsCard>
@@ -68,9 +71,6 @@ export function SessionDigestSettings({
       </SettingsSection>
       <SettingsSection title={t('digestExecution')}>
         <SettingsCard divided className="overflow-hidden">
-          <ExecutionSelect compact={false} draftProviders={DIGEST_PROVIDERS}
-            value={{ ...value, permissionMode: 'default' }}
-            change={({ provider, model, effort }) => change({ ...value, provider, model, effort })} />
           <DigestDisclosure title={t('digestAdvanced')} expanded={expanded} toggle={() => setExpanded(!expanded)}>
             <div className="divide-y divide-border">
               {ROZ_DIGEST_BUDGET_FIELDS.map(([key, unit, min, max]) => (
@@ -89,7 +89,7 @@ export function SessionDigestSettings({
           </DigestDisclosure>
         </SettingsCard>
       </SettingsSection>
-      <DigestMonitor saved={saved} dirty={dirty} />
+      <DigestMonitor saved={configured ? saved : undefined} dirty={dirty} />
     </>
   );
 }

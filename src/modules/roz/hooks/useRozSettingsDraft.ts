@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST } from '@shared/roz';
+import { DEFAULT_ROZ_AUXILIARY, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST, hasAuxiliaryModel } from '@shared/roz';
 import type { RozExecution, RozSettings } from '@shared/roz';
 import { applySavedRozName } from '@/modules/roz/hooks/useRozOverview';
 import { api, readApiJson } from '@/shared/api';
@@ -33,6 +33,7 @@ function findInvalidField(draft?: RozSettings) {
   const limit = draft?.maxConcurrentRuns ?? 0;
   if (!Number.isSafeInteger(limit) || limit < 0) return 'parallelTaskLimit';
   const digest = draft?.digest ?? DEFAULT_ROZ_DIGEST;
+  if ((digest.enabled || draft?.consolidation?.enabled) && !hasAuxiliaryModel(draft?.auxiliary)) return 'auxiliaryRequired';
   for (const [key, , min, max] of ROZ_DIGEST_BUDGET_FIELDS) {
     const n = digest[key];
     if (!Number.isInteger(n) || n < min || n > max) return `digest_${key}`;
@@ -41,7 +42,7 @@ function findInvalidField(draft?: RozSettings) {
 }
 
 function changedSections(saved?: RozSettings, draft?: RozSettings) {
-  if (!saved || !draft) return { name: false, context: false, execution: false, digest: false, consolidation: false };
+  if (!saved || !draft) return { name: false, context: false, execution: false, auxiliary: false, digest: false, consolidation: false };
   return {
     name: (saved.name ?? '') !== (draft.name ?? ''),
     context: saved.instructions !== draft.instructions || saved.profile !== draft.profile || saved.memory !== draft.memory,
@@ -49,6 +50,7 @@ function changedSections(saved?: RozSettings, draft?: RozSettings) {
       || !executionsEqual(saved.reviewExecution, draft.reviewExecution)
       || Boolean(saved.paused) !== Boolean(draft.paused) || saved.dailyRunLimit !== draft.dailyRunLimit
       || (saved.maxConcurrentRuns ?? 0) !== (draft.maxConcurrentRuns ?? 0),
+    auxiliary: JSON.stringify(saved.auxiliary ?? DEFAULT_ROZ_AUXILIARY) !== JSON.stringify(draft.auxiliary ?? DEFAULT_ROZ_AUXILIARY),
     consolidation: JSON.stringify(saved.consolidation ?? DEFAULT_ROZ_CONSOLIDATION) !== JSON.stringify(draft.consolidation ?? DEFAULT_ROZ_CONSOLIDATION),
     digest: JSON.stringify(saved.digest ?? DEFAULT_ROZ_DIGEST) !== JSON.stringify(draft.digest ?? DEFAULT_ROZ_DIGEST),
   };
@@ -99,7 +101,7 @@ export function useRozSettingsDraft() {
   }, [justSaved]);
 
   const changed = changedSections(saved, draft);
-  const otherSettingsChanged = changed.context || changed.execution || changed.digest || changed.consolidation;
+  const otherSettingsChanged = changed.context || changed.execution || changed.auxiliary || changed.digest || changed.consolidation;
   const dirty = changed.name || otherSettingsChanged;
   const invalidField = findInvalidField(draft);
   const subscribe = useOptionalWebSocket()?.subscribe;
@@ -144,13 +146,7 @@ export function useRozSettingsDraft() {
 
   function edit(patch: Partial<RozSettings>) {
     saveTokenRef.current = null;
-    setDraft(previous => {
-      if (!previous) return previous;
-      const next = { ...previous, ...patch };
-      if (patch.digest?.enabled === false && next.consolidation?.enabled)
-        next.consolidation = { ...next.consolidation, enabled: false };
-      return next;
-    });
+    setDraft(previous => previous && { ...previous, ...patch });
     setError('');
     setJustSaved(false);
   }
@@ -180,8 +176,12 @@ export function useRozSettingsDraft() {
     setError('');
     saveTokenRef.current ??= createClientToken();
     try {
-      const payload: Record<string, unknown> = changed.execution || changed.digest ? { ...draft } : {};
-      if (changed.consolidation) payload.consolidation = draft.consolidation;
+      // Never resend a stale schedule or model when editing another section.
+      const { auxiliary, digest, consolidation, ...rest } = draft;
+      const payload: Record<string, unknown> = changed.execution ? rest : {};
+      if (changed.auxiliary) payload.auxiliary = auxiliary;
+      if (changed.digest) payload.digest = digest;
+      if (changed.consolidation) payload.consolidation = consolidation;
       delete payload.workspacePath;
       delete payload.memoryTopics;
       for (const key of ['instructions', 'profile', 'memory'] as const) {
@@ -194,7 +194,7 @@ export function useRozSettingsDraft() {
       if (changed.name) payload.name = draft.name;
       else delete payload.name;
       if (draft.maxConcurrentRuns === saved?.maxConcurrentRuns) delete payload.maxConcurrentRuns;
-      if ((changed.execution || changed.digest) && (draft.taskExecution !== undefined || saved?.taskExecution !== undefined)) {
+      if (changed.execution && (draft.taskExecution !== undefined || saved?.taskExecution !== undefined)) {
         payload.taskExecution = draft.taskExecution ?? null;
       }
       if (changed.execution && (draft.reviewExecution !== undefined || saved?.reviewExecution !== undefined)) {

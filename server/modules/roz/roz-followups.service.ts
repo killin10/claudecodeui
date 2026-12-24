@@ -18,6 +18,7 @@ import {
   type FollowupSource,
 } from '../../../shared/roz.js';
 
+import { availableAuxiliary } from './roz-digest-settings.js';
 import { reserveModelCall } from './roz-digest.service.js';
 import { afterCommit, command, rozService, runCommittedTransaction } from './roz.service.js';
 
@@ -279,8 +280,8 @@ async function refine(owner: number, anchor: FollowupAnchor, { id, version }: Fo
   let timer: NodeJS.Timeout | undefined;
   let updated = false;
   try {
-    const settings = rozService.preferences(owner).digest;
-    if (settings?.enabled !== true || !settings.model.trim() || mode() === 'off') return;
+    const { auxiliary } = rozService.preferences(owner);
+    if (!availableAuxiliary(auxiliary) || mode() === 'off') return;
     refining.add(id);
     // Return the receipt before reading context, reserving budget or starting the provider.
     await nextTurn();
@@ -293,7 +294,9 @@ async function refine(owner: number, anchor: FollowupAnchor, { id, version }: Fo
       previousUserQuestion: question ? clip(sourceText(question), 2000) : null,
       message: clip(sourceText(origin.body), 6000),
     });
-    if (!reserveModelCall(owner, settings.maxPerHour)) return;
+    const current = rozService.preferences(owner);
+    if (mode() === 'off' || JSON.stringify(current.auxiliary) !== JSON.stringify(auxiliary) ||
+      !reserveModelCall(owner, current.digest!.maxPerHour)) return;
     // Bound the UI state even when a provider does not honour cancellation.
     const timeout = new Promise<undefined>((resolve) => {
       timer = setTimeout(() => {
@@ -301,7 +304,7 @@ async function refine(owner: number, anchor: FollowupAnchor, { id, version }: Fo
         controller.abort();
       }, io.timeoutMs);
     });
-    const output = await Promise.race([io.draft(settings, prompt, controller.signal), timeout]);
+    const output = await Promise.race([io.draft(auxiliary, prompt, controller.signal), timeout]);
     if (!output || output.length > 4096) return;
     // Accept just one optional wrapper, not JSON embedded in prose or multiple blocks.
     const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(output.trim());
@@ -309,7 +312,7 @@ async function refine(owner: number, anchor: FollowupAnchor, { id, version }: Fo
     fields(result, ['title', 'point']);
     const title = text(result.title, limits.title);
     const point = text(result.point, limits.point);
-    if (mode() === 'off' || JSON.stringify(rozService.preferences(owner).digest) !== JSON.stringify(settings)) return;
+    if (mode() === 'off' || JSON.stringify(rozService.preferences(owner).auxiliary) !== JSON.stringify(auxiliary)) return;
     updated = !!rozDb.editFollowup(owner, id, version, Date.now(), title, point);
   } catch {
     // A draft is optional: never fail the saved bookmark or expose model output.

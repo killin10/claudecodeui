@@ -4,7 +4,7 @@ import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozExecution } from '@/shared/index.js';
 
-import { validateConsolidationSettings, validateDigestSettings } from './roz-digest-settings.js';
+import { validateAuxiliary } from './roz-digest-settings.js';
 import { cleanWorktree } from './roz-cleanup.js';
 import { replacementBase } from './roz-worktree.js';
 import { effectiveCwd } from './roz-paths.js';
@@ -83,46 +83,55 @@ export async function saveValidatedSettings(
 ) {
   // Initialize outside the command transaction: rolling back validation must not orphan a new file identity.
   const previous = rozService.settings(owner);
-  // Identity and Markdown edits do not require a working executor or a new session.
-  const personal = ['name', 'requestId', 'contextVersion', 'instructions', 'profile', 'memory', 'consolidation'];
-  if (Object.keys(body).every(key => personal.includes(key))) {
-    // Revoking consent must work offline. Never write back a stale digest after async validation.
-    if (body.consolidation !== undefined &&
-      validateConsolidationSettings(body.consolidation, previous.consolidation, previous.digest).enabled) {
-      await validateDigestSettings(undefined, previous.digest, resolveRozModelWorkspace(owner));
-      if (JSON.stringify(previous.digest) !== JSON.stringify(rozService.preferences(owner).digest))
-        throw new RozError('contextConflict',409);
-    }
-    const saved = runWebCommand(owner, 'settings.save', body, () => rozService.saveSettings(owner, body));
-    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed', executionChanged: false }), owner);
-    return saved;
-  }
-  const selection = parseExecution(body, previous);
+  // Auxiliary edits and consent changes don't require a working interactive executor.
+  const personal = ['name', 'requestId', 'contextVersion', 'instructions', 'profile', 'memory',
+    'consolidation', 'digest', 'auxiliary'];
+  const executionChanged = Object.keys(body).some(key => !personal.includes(key));
   const workspacePath = resolveRozModelWorkspace(owner);
-  await sessionControlService.validateModel(
-    selection.provider,
-    workspacePath,
-    selection.model || undefined,
-    selection.effort,
-  );
-  const taskExecution = parseOptionalTaskExecution(body.taskExecution, previous.taskExecution ?? null, selection);
-  if (body.taskExecution !== undefined && taskExecution !== null) {
+  let selection: RozExecution | undefined;
+  let taskExecution: RozExecution | null | undefined;
+  if (executionChanged) {
+    selection = parseExecution(body, previous);
     await sessionControlService.validateModel(
-      taskExecution.provider,
+      selection.provider,
       workspacePath,
-      taskExecution.model || undefined,
-      taskExecution.effort,
+      selection.model || undefined,
+      selection.effort,
     );
+    taskExecution = parseOptionalTaskExecution(body.taskExecution, previous.taskExecution ?? null, selection);
+    if (body.taskExecution !== undefined && taskExecution !== null) {
+      await sessionControlService.validateModel(
+        taskExecution.provider,
+        workspacePath,
+        taskExecution.model || undefined,
+        taskExecution.effort,
+      );
+    }
+    if (body.reviewExecution != null) {
+      const review = parseReviewExecution(body.reviewExecution, previous.reviewExecution ?? selection);
+      await sessionControlService.validateModel(review.provider, workspacePath, review.model || undefined, review.effort);
+    }
   }
-  if (body.reviewExecution != null) {
-    const review = parseReviewExecution(body.reviewExecution, previous.reviewExecution ?? selection);
-    await sessionControlService.validateModel(review.provider, workspacePath, review.model || undefined, review.effort);
-  }
-  const digest = await validateDigestSettings(body.digest, previous.digest, workspacePath);
-  const saved = runWebCommand(owner, 'settings.save', body, () =>
-    rozService.saveSettings(owner, body, selection, taskExecution, digest),
-  );
-  broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed' }), owner);
+  // Disabling either schedule must still work offline. The service checks both merged flags at commit.
+  const schedules = ['digest', 'consolidation'] as const;
+  const enabling = schedules.some(key => {
+    const patch = body[key];
+    return patch && typeof patch === 'object' && ('enabled' in patch ? patch.enabled === true : previous[key]?.enabled);
+  });
+  const auxiliary = body.auxiliary !== undefined || enabling
+    ? await validateAuxiliary(body.auxiliary, previous.auxiliary, workspacePath)
+    : undefined;
+  const saved = runWebCommand(owner, 'settings.save', body, () => {
+    if (auxiliary) {
+      const current = rozService.preferences(owner);
+      // A concurrent opt-out wins. Unrelated schedules never invalidate one another.
+      if (JSON.stringify(previous.auxiliary) !== JSON.stringify(current.auxiliary) ||
+        schedules.some(key => body[key] !== undefined && previous[key]?.enabled !== current[key]?.enabled))
+        throw new RozError('contextConflict', 409);
+    }
+    return rozService.saveSettings(owner, body, selection, taskExecution, auxiliary);
+  });
+  broadcastToConnectedClients(JSON.stringify({ kind: 'roz_settings_changed', executionChanged }), owner);
   return saved;
 }
 

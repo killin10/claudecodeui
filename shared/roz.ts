@@ -63,8 +63,13 @@ export type RozTriggerSummary = {
   lastError: string | null;
 };
 
+/** Stateless drafts never inherit permissions or a model from interactive execution. */
+export type RozAuxiliary = Pick<RozExecution, 'provider' | 'model' | 'effort'>;
+/** An empty model means no drafts, not the provider's default model. */
+export const DEFAULT_ROZ_AUXILIARY: RozAuxiliary = { provider: 'pi', model: '', effort: 'low' };
+
 /** Per-owner opt-in configuration for background, tool-free session summaries. */
-export type RozDigestSettings = Pick<RozExecution, 'provider'|'model'|'effort'> & {
+export type RozDigestSettings = {
   excludedProjects: string[]; excludeScheduledSessions: boolean;
   enabled: boolean; idleMinutes: number; backfillDays: number; maxPerHour: number; includeTaskSessions: boolean;
 };
@@ -106,11 +111,16 @@ export type RozDigestItem = {sessionId:string;title:string;provider:string;proje
   retryCount:number;nextRetryAt:string|null;lastError:string|null;lastActivityAt:string;updatedAt:string|null;link:string};
 
 export const DEFAULT_ROZ_DIGEST: RozDigestSettings = {
-  enabled: false, provider: 'pi', model: '', effort: 'low', idleMinutes: 30, backfillDays: 7,
+  enabled: false, idleMinutes: 30, backfillDays: 7,
   maxPerHour: 20, includeTaskSessions: true, excludedProjects: [], excludeScheduledSessions: false,
 };
 /** Only Pi currently guarantees no native session, no MCP and no tools on its draft path. */
 export const DIGEST_PROVIDERS: readonly RozExecution['provider'][] = ['pi'];
+
+/** Settings controls can check the selection locally; the server also validates the adapter and catalog. */
+export function hasAuxiliaryModel(value?: RozAuxiliary): value is RozAuxiliary {
+  return !!value && DIGEST_PROVIDERS.includes(value.provider) && typeof value.model === 'string' && !!value.model.trim();
+}
 
 /** Maximum number of Unicode code points in a trimmed Roz name. */
 export const ROZ_NAME_LIMIT = 40;
@@ -148,6 +158,7 @@ export function summarizeMemoryTopic(content: string): string {
 export type RozSettings = RozExecution & {
   /** Empty or absent uses the localized Roz title. */
   name?: string;
+  auxiliary?: RozAuxiliary;
   digest?: RozDigestSettings;
   consolidation?: RozConsolidationSettings;
   /** Optional dedicated execution defaults for newly created tasks. `null` inherits the main conversation executor. */

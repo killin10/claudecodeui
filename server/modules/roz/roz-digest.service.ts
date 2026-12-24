@@ -3,8 +3,9 @@ import { generateDigestDraft } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { redactSessionText } from '@/shared/index.js';
 
-import type { RozDigestItem, RozDigestEvent, RozDigestJob, RozDigestSettings } from '../../../shared/roz.js';
+import type { RozDigestItem, RozDigestEvent, RozDigestJob, RozDigestSettings, RozAuxiliary } from '../../../shared/roz.js';
 
+import { availableAuxiliary } from './roz-digest-settings.js';
 import { INSTRUCTION, parseSummary } from './roz-digest-format.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { mainDigests } from './roz-main-digests.js';
@@ -114,11 +115,20 @@ function buildIncrement(page: Awaited<ReturnType<typeof deps.read>>, start: numb
 
 type Result = Pick<RozDigestEvent,'outcome'|'reason'|'mode'|'model'>;
 
+type DigestConfig = RozDigestSettings & { auxiliary: RozAuxiliary };
+
+// Both chat and main digests discard in-flight results after a policy or model change.
+function digestConfig(owner: number): DigestConfig | undefined {
+  const { digest, auxiliary } = rozService.preferences(owner);
+  if (!digest?.enabled || !availableAuxiliary(auxiliary)) return;
+  return { ...digest, auxiliary };
+}
+
 async function processSlice(
   owner: number,
   c: Candidate,
   io: typeof deps,
-  settings: RozDigestSettings,
+  settings: DigestConfig,
   valid: () => boolean,
   job: RozDigestJob,
   result: Result,
@@ -161,9 +171,9 @@ async function processSlice(
     if (!reserveModelCall(owner, settings.maxPerHour)) {
       result.outcome = 'rate_limited'; result.reason = 'hourly_quota'; return;
     }
-    result.mode = 'model'; result.model = redactSessionText(settings.model);
-    out = parseSummary(redactSessionText(await io.draft(settings, increment.prompt, signal)));
-    model = settings.model;
+    result.mode = 'model'; result.model = redactSessionText(settings.auxiliary.model);
+    out = parseSummary(redactSessionText(await io.draft(settings.auxiliary, increment.prompt, signal)));
+    model = settings.auxiliary.model;
   }
   if (await idle()) {
     result.mode = trivial || increment.empty ? 'rule' : 'model';
@@ -179,11 +189,11 @@ async function processSlice(
 async function processChat(
   owner: number,
   initial: Candidate,
+  settings: DigestConfig,
   io: typeof deps,
   active: () => boolean,
   signal?: AbortSignal,
 ) {
-  const settings = rozService.preferences(owner).digest!;
   const start = Date.now();
   const job: RozDigestJob = {sessionId:redactSessionText(initial.id), title:redactSessionText(initial.title),
     provider:redactSessionText(initial.provider),cursor:initial.cursor,total:initial.cursor,slice:1,
@@ -191,8 +201,8 @@ async function processChat(
   jobs.set(owner, job);
   const result: Result = {mode:null,model:null,outcome:'skipped',reason:'not_idle_or_changed'};
   let checkpoint = initial;
-  const valid = () => active() && !signal?.aborted && settings.enabled &&
-    JSON.stringify(rozService.preferences(owner).digest) === JSON.stringify(settings) &&
+  const valid = () => active() && !signal?.aborted &&
+    JSON.stringify(digestConfig(owner)) === JSON.stringify(settings) &&
     digestQueueDb.current(owner, checkpoint);
   try {
     for (let slice = 0; slice < MAX_SLICES_PER_CHAT; slice++) {
@@ -218,7 +228,7 @@ async function processChat(
   return result;
 }
 
-async function processMain(owner: number, config: RozDigestSettings, draft: typeof deps.draft,
+async function processMain(owner: number, config: DigestConfig, draft: typeof deps.draft,
   active: () => boolean, signal?: AbortSignal) {
   const slice = mainDigests.prepare(owner, config.idleMinutes);
   if (!slice) return false;
@@ -230,11 +240,11 @@ async function processMain(owner: number, config: RozDigestSettings, draft: type
     provider:'Roz', cursor:0, total:1, slice:1, maxSlices:1, startedAt:new Date(started).toISOString(),
   };
   jobs.set(owner,job);
-  const result: Result = {mode:'model', model:redactSessionText(config.model), outcome:'skipped', reason:'not_idle_or_changed'};
+  const result: Result = {mode:'model', model:redactSessionText(config.auxiliary.model), outcome:'skipped', reason:'not_idle_or_changed'};
   try {
-    const out = parseSummary(redactSessionText(await draft(config,slice.prompt,signal)));
-    if (!active() || signal?.aborted || JSON.stringify(rozService.preferences(owner).digest)!==JSON.stringify(config) ||
-        !slice.publish(out,config.model)) return false;
+    const out = parseSummary(redactSessionText(await draft(config.auxiliary,slice.prompt,signal)));
+    if (!active() || signal?.aborted || JSON.stringify(digestConfig(owner))!==JSON.stringify(config) ||
+        !slice.publish(out,config.auxiliary.model)) return false;
     job.cursor = 1;
     result.outcome = slice.status === 'ready' ? 'ready' : 'partial';
     result.reason = null;
@@ -260,8 +270,8 @@ export async function sweepDigests(
   signal?: AbortSignal,
   target?: string,
 ) {
-  const config = rozService.preferences(owner).digest!;
-  if (!config.enabled || !active() || running.has(owner)) return 0;
+  const config = digestConfig(owner);
+  if (!config || !active() || running.has(owner)) return 0;
   const start = Date.now();
   let lastError: string | null = null;
   let processed = 0, visited = 0;
@@ -278,7 +288,7 @@ export async function sweepDigests(
       if (!active() || signal?.aborted) break;
       lastVisited.set(owner, c.id);
       visited++;
-      const result = await processChat(owner, c, io, active, signal);
+      const result = await processChat(owner, c, config, io, active, signal);
       if (result.outcome==='failed') lastError = result.reason;
       if (result.outcome==='rate_limited') break;
       if (result.outcome!=='skipped') processed++;
@@ -300,6 +310,11 @@ function labels(json: string): string[] {
 
 /** Used by settings status and the main conversation activity MCP tool. */
 export const rozDigestService = {
+  requireEnabled(owner: number) {
+    const { digest, auxiliary } = rozService.preferences(owner);
+    if (!digest?.enabled) throw new RozError('actionUnavailable', 400);
+    if (!availableAuxiliary(auxiliary)) throw new RozError('auxiliaryRequired', 400);
+  },
   status(owner: number) {
     const config = rozService.preferences(owner).digest!;
     const counts = digestQueueDb.counts(owner, config.backfillDays, config.idleMinutes);
@@ -318,8 +333,8 @@ export const rozDigestService = {
     };
   },
   canContinue(owner: number, days?: number) {
-    const config = rozService.preferences(owner).digest!;
-    return config.enabled && hourlyWindow(owner).length < config.maxPerHour &&
+    const config = digestConfig(owner);
+    return !!config && hourlyWindow(owner).length < config.maxPerHour &&
       (digestQueueDb.candidates(owner, days ?? config.backfillDays, config.idleMinutes, '', 1).length > 0 ||
         mainDigests.pending(owner,config.idleMinutes));
   },

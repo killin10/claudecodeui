@@ -18,7 +18,8 @@ test('worker advances only consumed messages, rolls up open items and charges ac
       INSERT INTO sessions(session_id,provider_session_id,provider,updated_at) VALUES('chat','native-chat','pi',datetime('now','-1 hour'))`);
     db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,?,?)').run(
       'a',
-      JSON.stringify({ digest: { ...DEFAULT_ROZ_DIGEST, enabled: true, model: 'test', maxPerHour: 2 } }),
+      JSON.stringify({ digest: { ...DEFAULT_ROZ_DIGEST, enabled: true, model: 'old', maxPerHour: 2 },
+        auxiliary: { provider: 'pi', model: 'test', effort: 'medium' } }),
     );
     let running = true,
       modelCalls = 0;
@@ -34,6 +35,7 @@ test('worker advances only consumed messages, rolls up open items and charges ac
           .map((content) => ({ kind: 'text' as const, role: 'user' as const, timestamp: 'now', content })),
       }),
       draft: async (_config: unknown, prompt: string) => {
+        assert.deepEqual(_config, { provider: 'pi', model: 'test', effort: 'medium' });
         modelCalls++;
         if (modelCalls === 2) {
           assert.ok(prompt.includes('write report'));

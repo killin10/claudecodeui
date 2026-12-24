@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { sessionControlService } from '@/modules/session-control/index.js';
+
 import { DEFAULT_ROZ_DIGEST } from '../../../../shared/roz.js';
-import { validateDigestSettings } from '../roz-digest-settings.js';
+import { validateAuxiliary, validateDigestSettings } from '../roz-digest-settings.js';
 
 test('legacy settings stay off and opt-in requires a stateless adapter, valid model and bounded schedule', async (t) => {
   const probe = t.mock.method(
@@ -14,8 +15,8 @@ test('legacy settings stay off and opt-in requires a stateless adapter, valid mo
       return model;
     },
   );
-  assert.deepEqual(await validateDigestSettings(undefined), DEFAULT_ROZ_DIGEST);
-  assert.deepEqual((await validateDigestSettings({excludedProjects:['/a/b/','/a/c/../b']})).excludedProjects,['/a/b']);
+  assert.deepEqual(validateDigestSettings(undefined), DEFAULT_ROZ_DIGEST);
+  assert.deepEqual(validateDigestSettings({excludedProjects:['/a/b/','/a/c/../b']}).excludedProjects,['/a/b']);
   for (const edit of [
     { excludedProjects: ['relative'] }, { excludedProjects: ['/a\0'] }, { excludedProjects: Array(257).fill('/a') },
     { excludeScheduledSessions: 1 }, { idleMinutes: 4 },
@@ -24,10 +25,17 @@ test('legacy settings stay off and opt-in requires a stateless adapter, valid mo
     { includeTaskSessions: 1 },
     { enabled: true, provider: 'opencode' },
   ]) {
-    await assert.rejects(validateDigestSettings(edit));
+    assert.throws(() => validateDigestSettings(edit));
+  }
+  for (const edit of [null, [], {provider:'opencode'}, {model:42}, {effort:true}, {permissionMode:'plan'}]) {
+    await assert.rejects(validateAuxiliary(edit));
+  }
+  for (const model of ['', '  ']) {
+    assert.equal((await validateAuxiliary({model})).model, '');
   }
   assert.equal(probe.mock.callCount(), 0);
-  await assert.rejects(validateDigestSettings({ enabled: true, model: 'bad' }), /Unknown model/);
-  const enabled = await validateDigestSettings({ enabled: true, model: 'fixture/model', idleMinutes: 5 });
-  assert.deepEqual(await validateDigestSettings({ enabled: false }, enabled), { ...enabled, enabled: false });
+  await assert.rejects(validateAuxiliary({ model: 'bad' }), /Unknown model/);
+  assert.equal((await validateAuxiliary({ model: 'fixture/model' })).model, 'fixture/model');
+  const enabled = validateDigestSettings({ enabled: true, idleMinutes: 5 });
+  assert.deepEqual(validateDigestSettings({ enabled: false }, enabled), { ...enabled, enabled: false });
 });

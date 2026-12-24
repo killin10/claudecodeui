@@ -662,8 +662,8 @@ describe('roz UI', () => {
         ),
       );
 
-    const { findByLabelText, getByRole, findByText } = renderSettings('?section=execution');
-    const executorSelect = await findByLabelText('executor');
+    const { findByRole, getByRole, findByText } = renderSettings('?section=execution');
+    const executorSelect = await findByRole('combobox',{name:'executor'});
     fireEvent.change(executorSelect, { target: { value: 'opencode' } });
 
     const submitButton = getByRole('button', { name: 'saveSettings' });
@@ -698,11 +698,11 @@ describe('roz UI', () => {
     }));
     rozApi.saveSettings.mockResolvedValue(Response.json(saved));
     const view = renderSettings('?section=execution');
-    const executor = await view.findByLabelText('executor');
+    const executor = await view.findByRole('combobox',{name:'executor'});
     assert.equal((executor as HTMLSelectElement).value, 'opencode');
     fireEvent.change(executor, { target: { value: 'antigravity' } });
     await view.findByRole('option', { name: 'AGY test' });
-    fireEvent.change(view.getByLabelText('model'), { target: { value: 'agy-test' } });
+    fireEvent.change(view.getAllByLabelText('model')[0], { target: { value: 'agy-test' } });
     fireEvent.change(view.getByLabelText('chat:codex.permissionMode'), { target: { value: 'plan' } });
     assert.equal(rozApi.saveSettings.mock.calls.length, 0);
     fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
@@ -721,11 +721,11 @@ describe('roz UI', () => {
     }));
     rozApi.saveSettings.mockResolvedValue(Response.json({ ...initial, provider: 'pi', model: 'example/test' }));
     const view = renderSettings('?section=execution');
-    const executor = await view.findByLabelText('executor');
+    const executor = await view.findByRole('combobox',{name:'executor'});
     assert.equal((executor as HTMLSelectElement).value, 'codex');
     fireEvent.change(executor, { target: { value: 'pi' } });
-    await view.findByRole('option', { name: 'example/test' });
-    fireEvent.change(view.getByLabelText('model'), { target: { value: 'example/test' } });
+    await view.findAllByRole('option', { name: 'example/test' });
+    fireEvent.change(view.getAllByLabelText('model')[0], { target: { value: 'example/test' } });
     assert.equal(rozApi.saveSettings.mock.calls.length, 0);
     fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
     await waitFor(() => expect(rozApi.saveSettings).toHaveBeenCalledWith(
@@ -2130,15 +2130,15 @@ describe('roz UI', () => {
     }));
 
     const view = renderSettings('?section=execution');
-    await view.findByRole('option', { name: 'Neon' });
+    await view.findAllByRole('option', { name: 'Neon' });
     const saveButton = () => view.queryByRole('button', { name: 'saveSettings' });
     assert.equal(saveButton(), null);
 
     // Changing to a concrete model marks dirty; returning to default (`""`) clears dirty even though saved.model is `acp-default`.
-    fireEvent.change(view.getByLabelText('model'), { target: { value: 'neon' } });
+    fireEvent.change(view.getAllByLabelText('model')[0], { target: { value: 'neon' } });
     assert.ok(saveButton());
 
-    fireEvent.change(view.getByLabelText('model'), { target: { value: '' } });
+    fireEvent.change(view.getAllByLabelText('model')[0], { target: { value: '' } });
     assert.equal(saveButton(), null);
   });
 
@@ -2291,7 +2291,7 @@ describe('roz UI', () => {
 
   it('refreshes editors, topic summaries and diff after consolidation and undoes them together', async () => {
     const topics = [{topic:'build',filename:'build.md',summary:'Build · Local conventions'}];
-    let settings = { provider:'pi', model:'fixture', digest:{enabled:true, idleMinutes:30, backfillDays:7, maxPerHour:20},
+    let settings = { provider:'pi', model:'fixture', auxiliary:{provider:'pi',model:'light',effort:''}, digest:{enabled:false, idleMinutes:30, backfillDays:7, maxPerHour:20},
       profile:'original', memory:'before', instructions:'', memoryTopics:[] as typeof topics };
     let updated = false;
     rozApi.settings.mockImplementation(async () => Response.json(settings));
@@ -2357,7 +2357,66 @@ describe('roz UI', () => {
     }
   });
 
-  it('preselects digest execution without enabling ordinary session summaries', async () => {
+  it('keeps the auxiliary picker and its dirty badge in execution and never toggles daily cleanup with digests', async () => {
+    const initial = { provider:'pi', model:'main', effort:'', permissionMode:'default',
+      digest:{enabled:true,idleMinutes:30,backfillDays:7,maxPerHour:20},
+      auxiliary:{provider:'pi',model:'first',effort:''}, consolidation:{enabled:true,hour:3} };
+    rozApi.settings.mockResolvedValue(Response.json(initial));
+    rozApi.models.mockImplementation(async () => Response.json({DEFAULT:'first', OPTIONS:[{value:'first'},{value:'second'}]}));
+    rozApi.saveSettings.mockImplementation(async patch => Response.json({...initial,...patch}));
+    const view = renderSettings('?section=execution');
+    const tab = (name:string) => view.getAllByRole('button',{name})[0];
+    const dirty = (name:string) => !!tab(name).querySelector('[role="img"]');
+    await view.findByText('auxiliaryHint');
+    const picker = () => view.getAllByLabelText('model').at(-1) as HTMLSelectElement;
+    await waitFor(() => expect(picker().disabled).toBe(false));
+    fireEvent.change(picker(),{target:{value:'second'}});
+    expect(dirty('executionTab')).toBe(true);
+    expect(dirty('digestTitle')).toBe(false);
+    fireEvent.click(tab('digestTitle'));
+    expect((view.getByRole('button',{name:'digestScan'}) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(view.getByRole('switch',{name:'digestEnable'}));
+    expect(dirty('digestTitle')).toBe(true);
+    expect(dirty('identityTab')).toBe(false);
+    fireEvent.click(tab('identityTab'));
+    expect(view.getByRole('switch',{name:'consolidationTitle'}).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(tab('executionTab'));
+    fireEvent.change(picker(),{target:{value:''}});
+    expect((view.getByRole('button',{name:'saveSettings'}) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(picker(),{target:{value:'second'}});
+    fireEvent.click(view.getByRole('button',{name:'saveSettings'}));
+    await view.findByText('common:messages.savedSuccessfully');
+    expect(rozApi.saveSettings.mock.calls[0][0]).toMatchObject({
+      auxiliary:{provider:'pi',model:'second',effort:''},digest:{enabled:false},
+    });
+    expect(dirty('executionTab')).toBe(false);
+    expect(dirty('digestTitle')).toBe(false);
+  });
+
+  it('distinguishes a migrated Pi CLI default from an unconfigured auxiliary model', async () => {
+    const initial = { provider:'pi', model:'', effort:'', permissionMode:'default',
+      auxiliary:{provider:'pi',model:'pi-default',effort:'low'} };
+    rozApi.settings.mockResolvedValue(Response.json(initial));
+    rozApi.models.mockImplementation(async () => Response.json({
+      DEFAULT:'pi-default', OPTIONS:[{value:'pi-default',label:'Pi CLI default',isCliDefault:true}],
+    }));
+    rozApi.saveSettings.mockImplementation(async patch => Response.json({...initial,...patch}));
+    const view = renderSettings('?section=execution');
+    await view.findByRole('option',{name:'auxiliaryEmpty'});
+    const picker = view.getAllByLabelText('model')[1] as HTMLSelectElement;
+    expect(picker.value).toBe('pi-default');
+    fireEvent.change(picker,{target:{value:''}});
+    fireEvent.click(view.getByRole('button',{name:'discardChanges'}));
+    expect(picker.value).toBe('pi-default');
+    fireEvent.change(picker,{target:{value:''}});
+    fireEvent.click(view.getByRole('button',{name:'saveSettings'}));
+    await view.findByText('common:messages.savedSuccessfully');
+    expect(rozApi.saveSettings.mock.calls[0][0]).toEqual({
+      requestId:expect.any(String), auxiliary:{provider:'pi',model:'',effort:''},
+    });
+  });
+
+  it('preselects auxiliary execution without enabling ordinary session summaries', async () => {
     rozApi.settings.mockResolvedValue(Response.json({ provider: 'pi', model: '', effort: '', permissionMode: 'default' }));
     rozApi.models.mockImplementation(async () => Response.json({
       DEFAULT: 'fixture/light',
@@ -2370,15 +2429,25 @@ describe('roz UI', () => {
     fireEvent.click(view.getByRole('switch',{name:'digestSkipScheduled'}));
     fireEvent.click(await view.findByRole('checkbox',{name:'/fixture/project'}));
     expect(view.queryByRole('combobox', { name: 'executor' })).toBeNull();
-    expect(view.getByLabelText('executor').textContent).toBe('Pi');
+    expect(view.queryByLabelText('model')).toBeNull();
     expect(view.getByText('digestDisabledHint')).toBeTruthy();
-    await view.findByRole('option', { name: 'Light model' });
-    fireEvent.change(view.getByLabelText('model'), { target: { value: 'fixture/light' } });
-    fireEvent.change(view.getByLabelText('effort'), { target: { value: 'medium' } });
+    expect(view.getByText('auxiliaryRequired')).toBeTruthy();
+    expect(toggle.matches(':disabled')).toBe(true);
+    fireEvent.click(view.getAllByRole('button',{name:'identityTab'})[0]);
+    expect(view.getByRole('switch',{name:'consolidationTitle'}).matches(':disabled')).toBe(true);
+    expect(view.getByText('auxiliaryRequired')).toBeTruthy();
+    fireEvent.click(view.getAllByRole('button',{name:'executionTab'})[0]);
+    expect(view.getByRole('heading',{name:'auxiliaryTitle'})).toBeTruthy();
+    expect(view.getAllByLabelText('executor').at(-1)?.textContent).toBe('Pi');
+    await view.findAllByRole('option', { name: 'Light model' });
+    fireEvent.change(view.getAllByLabelText('model')[1], { target: { value: 'fixture/light' } });
+    fireEvent.change(view.getAllByLabelText('effort')[1], { target: { value: 'medium' } });
+    fireEvent.click(view.getAllByRole('button',{name:'digestTitle'})[0]);
     fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
     await view.findByText('common:messages.savedSuccessfully');
     expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
-      digest: expect.objectContaining({ excludeScheduledSessions:true, excludedProjects:['/fixture/project'], enabled: false, provider: 'pi', model: 'fixture/light', effort: 'medium' }),
+      digest: expect.objectContaining({ excludeScheduledSessions:true, excludedProjects:['/fixture/project'], enabled: false }),
+      auxiliary: { provider: 'pi', model: 'fixture/light', effort: 'medium' },
     }));
     expect((view.getByRole('button', { name: 'digestScan' }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -2404,7 +2473,7 @@ describe('roz UI', () => {
   });
 
   it('keeps missing project rules removable and separates scan errors from progress', async () => {
-    rozApi.settings.mockResolvedValue(Response.json({ provider: 'pi', digest: { enabled: true, excludedProjects: ['/gone/repo'] } }));
+    rozApi.settings.mockResolvedValue(Response.json({ provider: 'pi', auxiliary:{provider:'pi',model:'fixture'}, digest: { enabled: true, excludedProjects: ['/gone/repo'] } }));
     rozApi.models.mockImplementation(async () => Response.json({ DEFAULT: '', OPTIONS: [] }));
     rozApi.digestBackfill.mockRejectedValueOnce(new Error('Scan unavailable'));
     const view = renderSettings('?section=digest');
@@ -2466,7 +2535,7 @@ describe('roz UI', () => {
   });
 
   it('refreshes expanded summary rows, controls and recent events', async () => {
-    const initial = { provider:'pi',model:'fixture',effort:'low',permissionMode:'default',digest:{enabled:true} };
+    const initial = { provider:'pi',model:'fixture',effort:'low',permissionMode:'default',auxiliary:{provider:'pi',model:'light'},digest:{enabled:true} };
     rozApi.settings.mockResolvedValue(Response.json(initial));
     rozApi.workspace.mockResolvedValue(Response.json({directory:'',target:'',error:''}));
     rozApi.models.mockImplementation(async () => Response.json({DEFAULT:'fixture',OPTIONS:[{value:'fixture'}]}));
@@ -2495,12 +2564,12 @@ describe('roz UI', () => {
   });
 
   it('does not scan an unsaved digest configuration and retries against the saved settings', async () => {
-    const initial = { provider: 'pi', model: 'fixture', effort: 'low', permissionMode: 'default',
+    const initial = { auxiliary: {provider:'pi', model:'light', effort:''}, provider: 'pi', model: 'fixture', effort: 'low', permissionMode: 'default',
       instructions: '', memory: '', profile: '' };
     rozApi.settings.mockResolvedValue(Response.json(initial));
     rozApi.workspace.mockResolvedValue(Response.json({ directory: '', target: '', error: '' }));
     rozApi.models.mockImplementation(async () => Response.json({ DEFAULT: 'fixture', OPTIONS: [{ value: 'fixture' }] }));
-    rozApi.saveSettings.mockImplementation(async payload => Response.json(payload));
+    rozApi.saveSettings.mockImplementation(async payload => Response.json({...initial,...payload}));
     rozApi.digestBackfill.mockImplementation(async () => Response.json({accepted:true}));
     const view = renderSettings('?section=digest');
     fireEvent.click(await view.findByRole('switch', {name:'digestEnable'}));
@@ -2605,12 +2674,12 @@ describe('roz UI', () => {
     const toggle = await view.findByRole('switch', { name: 'taskExecutorSeparate' });
     assert.equal(toggle.getAttribute('aria-checked'), 'false');
     assert.ok(view.getByText('taskExecutorInheritHint'));
-    assert.equal(view.getAllByLabelText('executor').length, 1);
+    assert.equal(view.getAllByRole('combobox', {name:'executor'}).length, 1);
 
     // Enable separate task executor and switch it to Codex / gpt-5.6-sol without changing main executor.
     fireEvent.click(toggle);
     assert.equal(toggle.getAttribute('aria-checked'), 'true');
-    const executorSelects = view.getAllByLabelText('executor');
+    const executorSelects = view.getAllByRole('combobox', {name:'executor'});
     assert.equal(executorSelects.length, 2);
     fireEvent.change(executorSelects[1], { target: { value: 'codex' } });
 

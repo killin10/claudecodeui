@@ -18,10 +18,10 @@ import {
   type RozTask,
 } from '@/shared/index.js';
 
-import { ROZ_NAME_LIMIT, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST, inheritedPermissionMode } from '../../../shared/roz.js';
+import { ROZ_NAME_LIMIT, DEFAULT_ROZ_AUXILIARY, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST, inheritedPermissionMode } from '../../../shared/roz.js';
 import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
-import { validateConsolidationSettings } from './roz-digest-settings.js';
+import { availableAuxiliary, validateConsolidationSettings, validateDigestSettings } from './roz-digest-settings.js';
 import { rozContext } from './roz-context-store.js';
 import { recordTaskEvent, type referencedEvents, type taskContext } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
@@ -317,6 +317,11 @@ const PRIORITY_CRON = 50;
 function preferences(owner: number): RozSettings {
   const raw = rozDb.getSettingsJson(owner);
   const parsed = raw ? (JSON.parse(raw) as Partial<RozSettings>) : undefined;
+  // Extract the legacy selection only on read. An explicit empty selection must not revive it.
+  const { provider, model, effort, ...digest } = { ...DEFAULT_ROZ_AUXILIARY, ...parsed?.digest };
+  const auxiliary = parsed?.auxiliary === undefined
+    ? { provider, model, effort }
+    : { ...DEFAULT_ROZ_AUXILIARY, ...parsed.auxiliary };
   const governance = rozDb.getGovernance(owner);
   const taskExecution =
     parsed?.taskExecution && typeof parsed.taskExecution === 'object' && !Array.isArray(parsed.taskExecution)
@@ -325,7 +330,8 @@ function preferences(owner: number): RozSettings {
   const name = typeof parsed?.name === 'string' ? parsed.name.trim() : '';
   return {
     ...defaults, ...parsed, instructions: '', profile: '', memory: '', name,
-    digest: { ...DEFAULT_ROZ_DIGEST, ...parsed?.digest },
+    auxiliary,
+    digest: { ...DEFAULT_ROZ_DIGEST, ...digest },
     consolidation: { ...DEFAULT_ROZ_CONSOLIDATION, ...parsed?.consolidation },
     taskExecution, ...governance,
   };
@@ -898,7 +904,7 @@ export const rozService = {
     input: Record<string, unknown>,
     parsedExecution?: RozExecution,
     parsedTaskExecution?: RozExecution | null,
-    digest?: RozSettings['digest'],
+    validatedAuxiliary?: RozSettings['auxiliary'],
   ) {
     const previous = settings(owner);
     const governance = parseGovernance(input, previous);
@@ -914,9 +920,12 @@ export const rozService = {
       reviewExecution: input.reviewExecution === undefined ? previous.reviewExecution ?? null
         : input.reviewExecution === null ? null
         : parseReviewExecution(input.reviewExecution, previous.reviewExecution ?? mainExecution),
-      digest: digest ?? previous.digest,
-      consolidation: validateConsolidationSettings(input.consolidation, previous.consolidation, digest ?? previous.digest),
+      auxiliary: validatedAuxiliary ?? previous.auxiliary,
+      digest: validateDigestSettings(input.digest, previous.digest),
+      consolidation: validateConsolidationSettings(input.consolidation, previous.consolidation),
     };
+    if ((persisted.digest.enabled || persisted.consolidation.enabled) && !availableAuxiliary(persisted.auxiliary))
+      throw new RozError('auxiliaryRequired', 400);
     runCommittedTransaction(() => {
       // Preserve the pre-migration JSON for rollback, never mirror edits into it.
       const legacy = JSON.parse(rozDb.getSettingsJson(owner) || '{}');
