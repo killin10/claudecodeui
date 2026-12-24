@@ -35,7 +35,9 @@ import {
 } from '@/modules/providers/list/antigravity/antigravity-cli.js';
 import { CodexRunPermissions } from '@/modules/providers/list/codex/codex-permissions.provider.js';
 import { OpenCodePermissionGateway } from '@/modules/providers/list/opencode/opencode-permissions.provider.js';
-import { registerRozProviderHooks } from '@/modules/providers/services/roz-mcp-bridge.service.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { callRozMcp, registerRozProviderHooks } from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import { createSubmissionResult } from '@/modules/session-control/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
 import type { NormalizedMessage, SessionSubmission } from '@/shared/types.js';
@@ -85,12 +87,146 @@ function fixture(
   };
   const run = (selection = {}) => runtime.run('Test edit', { ...options, ...selection }, writer, context);
   t.after(async () => {
-    await runtime.abort(sessionId);
+    await runtime.closeAll();
     rmSync(cwd, { recursive: true, force: true });
   });
-  return { cwd, frames, run, usage, transcript, visibleHistory, runtime, sessionId, permission,
+  return { cwd, frames, run, usage, transcript, visibleHistory, runtime, sessionId, permission, writer, context,
+    clearNative: () => { nativeId = null; },
+    pids: () => readFileSync(path.join(cwd, 'pids'), 'utf8').trim().split('\n').map(Number),
     requests: () => readFileSync(path.join(cwd, 'requests'), 'utf8').trim().split('\n') };
 }
+
+function exited(pid: number) {
+  try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+}
+
+async function waitFor(check: () => boolean) {
+  for (let n = 0; n < 200 && !check(); n++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(check());
+}
+
+test('warm ACP routes only live prompts to fresh writers and rejects stray idle permissions', async t => {
+  const f = fixture(t, 'warm-idle');
+  const done = dispatchIdentity.run('first-turn', () => f.run());
+  const id = await f.permission;
+  f.runtime.permissions.resolve(id, { sessionId: f.sessionId, userId: 1, allow: false });
+  await done;
+  const first = f.frames.length;
+  const stray = path.join(f.cwd, 'stray');
+  await waitFor(() => existsSync(stray));
+  assert.equal(readFileSync(stray, 'utf8'), 'cancelled');
+  assert.deepEqual(f.runtime.permissions.listPending(f.sessionId), []);
+  const second: NormalizedMessage[] = [];
+  const identities = new Set<string | undefined>();
+  await dispatchIdentity.run('second-turn', () => f.runtime.run('next', { sessionId: f.sessionId, projectPath: f.cwd }, {
+    ...f.writer, send(frame) {
+      const row = frame as NormalizedMessage;
+      identities.add(dispatchIdentity.getStore());
+      second.push(row);
+      if (row.kind === 'permission_request') {
+        assert.notEqual(row.requestId, id);
+        f.runtime.permissions.resolve(row.requestId!, { sessionId: f.sessionId, userId: 1, allow: true });
+      }
+    },
+  }, f.context));
+  assert.deepEqual([...identities], ['second-turn']);
+  assert.equal(f.frames.length, first);
+  assert.equal(second.at(-1)?.success, true);
+  assert.ok(existsSync(path.join(f.cwd, 'note')));
+  assert.doesNotMatch(JSON.stringify([...f.transcript.values()]), /late text/);
+  assert.deepEqual(f.requests(), ['initialize', 'session/new', 'session/prompt', 'session/prompt']);
+  assert.equal(f.pids().length, 1);
+});
+
+const bypass = { permissionMode: 'bypassPermissions' };
+
+test('ACP changes to native id, permission, cwd, launch or MCP discard the warm child; unattended never parks', async t => {
+  let url = 'http://127.0.0.1';
+  let extra = 'first';
+  const script = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
+  const f = fixture(t, 'assistant-load', null, {
+    launch: () => ({ executable: process.execPath, args: [script, 'assistant-load', '--sandbox', '--dangerously-skip-permissions', extra] }),
+    bindTurn: () => ({
+      mcpServers: [{ type: 'http', name: 'cloudcli_roz', url, headers: [{ name: 'Authorization', value: 'Bearer fixture-turn' }] }],
+      promptPrefix: [{ type: 'text', text: 'role instructions fresh context' }], request: 'test',
+    }),
+  });
+  await f.run();
+  await f.run();
+  assert.equal(f.pids().length, 1);
+  url += '/changed';
+  await f.run();
+  extra = 'changed';
+  await f.run();
+  await f.run(bypass);
+  f.clearNative();
+  await f.run(bypass);
+  const sub = path.join(f.cwd, 'sub');
+  mkdirSync(sub);
+  await f.run({ ...bypass, projectPath: sub });
+  assert.equal(f.pids().length, 5);
+  assert.ok(f.pids().every(exited));
+  await f.run(bypass);
+  await f.run({ ...bypass, unattended: true });
+  await f.run({ ...bypass, unattended: true });
+  assert.equal(f.pids().length, 8);
+  assert.ok(f.pids().every(exited));
+});
+
+test('warm ACP is exclusive by session and expires by LRU, TTL and shutdown', async t => {
+  const f = fixture(t, 'warm', null, { maxIdle: 2 });
+  for (const sessionId of ['a', 'b', 'a', 'c']) await f.run({ ...bypass, sessionId });
+  const pids = f.pids();
+  assert.equal(pids.length, 3);
+  await waitFor(() => exited(pids[1]));
+  assert.deepEqual(pids.map(exited), [false, true, false]);
+  await f.runtime.closeAll();
+  assert.ok(pids.every(exited));
+  const ttl = fixture(t, 'warm', null, { idleMs: 30 });
+  await ttl.run(bypass);
+  const [pid] = ttl.pids();
+  assert.equal(exited(pid), false);
+  await waitFor(() => exited(pid));
+});
+
+test('shutdown also drains a nested MCP process that ignores termination', { skip: process.platform === 'win32' }, async t => {
+  const f = fixture(t, 'warm-tree');
+  await f.run(bypass);
+  const file = path.join(f.cwd, 'descendant');
+  await waitFor(() => existsSync(file));
+  const pid = Number(readFileSync(file, 'utf8'));
+  assert.ok(pid > 0 && !exited(pid));
+  await f.runtime.closeAll();
+  await waitFor(() => exited(pid));
+});
+
+test('idle exit and disconnect during configure reload once; prompt errors are not replayed', async t => {
+  const f = fixture(t, 'warm-exit');
+  const first = f.run();
+  f.runtime.permissions.resolve(await f.permission, { sessionId: f.sessionId, userId: 1, allow: false });
+  await first;
+  await waitFor(() => exited(f.pids()[0]));
+  const second = f.run();
+  await waitFor(() => f.runtime.permissions.listPending(f.sessionId).length > 0);
+  await f.runtime.abort(f.sessionId);
+  await second;
+  assert.ok(f.pids().every(exited));
+  assert.ok(f.requests().includes('session/load'));
+
+  const g = fixture(t, 'warm-disconnect');
+  await g.run(bypass);
+  await g.run(bypass);
+  assert.deepEqual(g.requests(), ['initialize', 'session/new', 'session/set_mode', 'session/prompt',
+    'session/set_mode', 'initialize', 'session/load', 'session/set_mode', 'session/prompt']);
+  assert.equal([...g.transcript.values()].filter(row => row.role === 'user').length, 2);
+  const h = fixture(t, 'warm-error');
+  await h.run(bypass);
+  await assert.rejects(h.run(bypass));
+  assert.equal(h.pids().length, 1);
+  assert.ok(h.pids().every(exited));
+  await h.run(bypass);
+  assert.equal(h.pids().length, 2);
+});
 
 test('a bound turn fails before opening a session if the peer cannot install HTTP MCP servers', async t => {
   const f = fixture(t, 'assistant-no-http');
@@ -366,6 +502,107 @@ test('unattended ACP and Codex permissions auto-decline immediately without emit
   assert.equal(codexFrames.length, 0);
 });
 
+test('Antigravity main MCP bearer follows only the current live owner/submission, not a task report', async t => {
+  const f = fixture(t, 'warm');
+  const previous = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = ':memory:';
+  await initializeDatabase();
+  t.after(() => {
+    registerRozProviderHooks(null);
+    closeConnection();
+    if (previous === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previous;
+  });
+  registerRozRuntime();
+  const owner = Number(userDb.createUser('main-owner', 'hash').id);
+  const other = Number(userDb.createUser('another-owner', 'hash').id);
+  const db = getConnection();
+  const selection = { owner, model: 'acp-default', provider: 'antigravity', effort: '', permissionMode: 'default' };
+  const start = async (session: string, n: number) => {
+    const submission = 'turn-' + n;
+    const capability = String(n).repeat(64);
+    const now = new Date().toISOString();
+    sessionControlDb.insert({ submissionId: submission, sessionId: session, userId: owner, content: submission,
+      options: {}, state: 'running', result: [], error: null, createdAt: now, updatedAt: now });
+    rozDb.insertActiveMainRun({ ...selection, id: submission, revision: n, session, rozSessionId: session, submission,
+      input: JSON.stringify({ interactive: true, request: submission }), capability });
+    const binding = await dispatchIdentity.run(submission, () => bindAntigravityRozTurn(f.cwd, session));
+    assert.equal(binding?.request, submission);
+    assert.equal(binding.unattended, false);
+    const token = /Bearer ([a-f0-9]{64})/.exec(JSON.stringify(binding.mcpServers))?.[1];
+    assert.ok(token);
+    assert.notEqual(token, capability);
+    assert.ok(!JSON.stringify(binding.promptPrefix).includes(token));
+    assert.equal(rozDb.findReportingRunByToken(token), undefined);
+    const result = await callRozMcp(token, 'tools/call', { name: 'list_followups', arguments: {} });
+    assert.ok(!result.isError);
+    return token;
+  };
+  const attach = (id: string) => {
+    sessionsDb.createAppSession(id, 'antigravity', f.cwd);
+    sessionsDb.assignOwner(id, owner);
+    rozDb.insertRozSession({ ...selection, task: '', id, directory: path.join(f.cwd, id), cwd: f.cwd, reportToken: '' });
+    rozDb.attachRuntimeSession(id, id);
+  };
+  attach(f.sessionId);
+  const token = await start(f.sessionId, 1);
+  const denied = () => assert.rejects(callRozMcp(token, 'tools/list'), /connect/i);
+  db.prepare("UPDATE roz_runs SET state='succeeded', capability=NULL WHERE id='turn-1'").run();
+  await denied();
+  sessionControlDb.transition('turn-1', ['running'], 'succeeded');
+  assert.equal(await start(f.sessionId, 2), token);
+  const changeOwner = db.prepare('UPDATE sessions SET user_id=? WHERE session_id=?');
+  changeOwner.run(other, f.sessionId);
+  await denied();
+  changeOwner.run(owner, f.sessionId);
+  db.prepare("UPDATE session_submissions SET user_id=? WHERE id='turn-2'").run(other);
+  await denied();
+  db.prepare("UPDATE session_submissions SET user_id=? WHERE id='turn-2'").run(owner);
+  await callRozMcp(token, 'tools/list');
+  attach('replacement');
+  await denied();
+  const replacement = await start('replacement', 3);
+  assert.notEqual(replacement, token);
+  await denied();
+
+  providerRegistry.resolveProvider('antigravity').sessions.onContextCleared?.('replacement');
+  await assert.rejects(callRozMcp(replacement, 'tools/list'), /connect/i);
+});
+
+test('archive, permanent deletion and warm cancellation terminate the actual process', async t => {
+  const f = fixture(t, 'warm');
+  const previous = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = ':memory:';
+  await initializeDatabase();
+  t.after(() => {
+    closeConnection();
+    if (previous === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previous;
+  });
+  sessionsDb.createAppSession(f.sessionId, 'antigravity', f.cwd);
+  const active = f.run();
+  f.runtime.permissions.resolve(await f.permission, { sessionId: f.sessionId, userId: 1, allow: false });
+  await active;
+  const next = f.run();
+  await waitFor(() => f.runtime.permissions.listPending(f.sessionId).length === 1);
+  await f.runtime.abort(f.sessionId);
+  await next;
+  assert.equal(f.pids().length, 1);
+  assert.ok(f.pids().every(exited));
+  const runtime = providerRegistry.resolveProvider('antigravity').runtime;
+  assert.ok(runtime instanceof AcpRuntime);
+  t.mock.method(runtime, 'closeSession', (id: string) => f.runtime.closeSession(id));
+  await f.run(bypass);
+  await sessionsService.deleteOrArchiveSessionById(f.sessionId);
+  assert.ok(f.pids().every(exited));
+  sessionsService.restoreSessionById(f.sessionId);
+  await f.run(bypass);
+  await sessionsService.deleteOrArchiveSessionById(f.sessionId, { force: true });
+  assert.ok(f.pids().every(exited));
+});
+
 test('bindAntigravityRozTurn verifies required MCP tools and injects background report helper with persistent reportToken', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'agy-assistant-preflight-'));
   const prevDb = process.env.DATABASE_PATH;
@@ -454,6 +691,8 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   assert.ok(binding);
   assert.deepEqual(reportCalls, [{ session: appSessionId, token: reportToken }]);
   assert.equal(binding.request, 'Run check');
+  assert.equal(binding.unattended, true);
+  assert.match(JSON.stringify(binding.mcpServers), new RegExp('Bearer ' + turnCapability));
   assert.ok(binding.trustedTools?.includes('read_memory'));
   assert.ok(binding.trustedTools?.includes('read_session'));
   assert.ok(!binding.trustedTools?.includes('reply_to_task'));

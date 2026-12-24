@@ -402,6 +402,10 @@ function ensureRozSession(owner: number, id: string, selection: RozExecution, re
     cwd,
     reportToken: id && role !== 'reviewer' ? randomBytes(32).toString('hex') : '',
   });
+  if (!id && previous?.provider === 'antigravity') {
+    const oldSession = rozDb.getRozSessionRuntimeId(previous.id);
+    if (oldSession) afterCommit(() => { void providerRuntimeService.closeSession('antigravity', oldSession); });
+  }
   return key;
 }
 

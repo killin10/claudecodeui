@@ -6,6 +6,7 @@ import {
   schedulesDb,
   sessionsDb,
 } from '@/modules/database/index.js';
+import { providerRuntimeService } from '@/modules/providers/index.js';
 import { peekReceipt, runWithReceipt, sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
 import { broadcastSchedulesChanged, broadcastSessionRemoved, broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import {
@@ -315,6 +316,7 @@ export const schedulesService = {
       announce(userId, before);
       announce(userId, result.schedule);
       if (archivePrevious) {
+        await providerRuntimeService.closeSession(previous.provider, previousSessionId);
         broadcastSessionRemoved(previousSessionId, previous.project_path,
           isOwnerScopedProvider(previous.provider) ? userId : undefined);
       }

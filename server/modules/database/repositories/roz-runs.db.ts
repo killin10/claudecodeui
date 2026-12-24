@@ -72,6 +72,18 @@ const QUEUED_AND_READY = `r.state = 'queued'
       AND earlier.seq < r.seq AND earlier.state IN ('active', 'queued')
   )`;
 
+// The indexed token slot is disjoint from task reporting (which requires a non-null task).
+// Require the same live submission as turn-scoped MCP, plus the private AGY session owner.
+const liveMainBinding = `
+  FROM roz_sessions b
+  JOIN roz_runs r ON r.roz_session_id=b.id AND r.owner=b.owner AND r.session_id=b.session_id
+  JOIN sessions a ON a.session_id=b.session_id AND a.user_id=b.owner AND a.provider=b.provider
+  JOIN session_submissions s ON s.id=r.submission_id AND s.session_id=r.session_id AND s.user_id=r.owner
+  WHERE b.task_id IS NULL AND b.role='executor' AND b.is_current=1 AND b.provider='antigravity'
+    AND a.isArchived=0 AND r.provider=b.provider AND r.kind='main' AND r.task_id IS NULL
+    AND r.scheduled_for IS NULL AND r.trigger_id IS NULL AND r.state='active' AND r.capability IS NOT NULL
+    AND s.state IN ('running', 'waiting-for-input')`;
+
 function decodeRun(row: RozRunRow): RozRun {
   return {
     id: row.id,
@@ -141,7 +153,9 @@ export const rozRunsDb = {
       const next = db
         .prepare('SELECT COALESCE(MAX(generation), 0) + 1 AS generation FROM roz_sessions WHERE owner = ? AND task_id IS ? AND role = ?')
         .get(input.owner, taskId, role) as { generation: number };
-      db.prepare('UPDATE roz_sessions SET is_current = 0 WHERE owner = ? AND task_id IS ? AND role = ? AND is_current = 1')
+      db.prepare(`UPDATE roz_sessions SET is_current = 0,
+          report_token = CASE WHEN task_id IS NULL THEN NULL ELSE report_token END
+        WHERE owner = ? AND task_id IS ? AND role = ? AND is_current = 1`)
         .run(input.owner, taskId, role);
       db.prepare(
         `INSERT INTO roz_sessions (
@@ -180,8 +194,10 @@ export const rozRunsDb = {
 
   attachRuntimeSession(rozSessionId: string, sessionId: string) {
     getConnection()
-      .prepare('UPDATE roz_sessions SET session_id = ? WHERE id = ?')
-      .run(toNullableId(sessionId), rozSessionId);
+      .prepare(`UPDATE roz_sessions SET session_id = @session,
+          report_token = CASE WHEN task_id IS NULL AND session_id IS NOT @session THEN NULL ELSE report_token END
+        WHERE id = @id`)
+      .run({ session: toNullableId(sessionId), id: rozSessionId });
   },
 
   getRozSessionRuntimeId(rozSessionId: string): string | undefined {
@@ -262,6 +278,34 @@ export const rozRunsDb = {
       .prepare('SELECT directory FROM roz_sessions WHERE owner = ? AND task_id IS NULL ORDER BY is_current DESC, generation DESC LIMIT 1')
       .get(owner) as { directory: string } | undefined;
     return row?.directory;
+  },
+
+  /** Providers exchange only a verified Antigravity main turn for its session's MCP credential. */
+  ensureMainMcpToken(session: string, owner: number, capability: string, fresh: string): string | undefined {
+    const db = getConnection();
+    const binding = db.prepare(`SELECT b.id, b.report_token ${liveMainBinding}
+      AND b.session_id=? AND b.owner=? AND r.capability=?`).get(session, owner, capability) as
+      { id: string; report_token: string | null } | undefined;
+    if (!binding) return undefined;
+    if (binding.report_token) return binding.report_token;
+    return db.prepare(`UPDATE roz_sessions SET report_token=?
+      WHERE id=? AND is_current=1 AND report_token IS NULL RETURNING report_token`)
+      .pluck().get(fresh, binding.id) as string | undefined;
+  },
+
+  /** Providers revoke the previous native conversation's bearer on a context reset. */
+  revokeMainMcpToken(session: string) {
+    getConnection().prepare("UPDATE roz_sessions SET report_token=NULL WHERE session_id=? AND task_id IS NULL AND provider='antigravity'")
+      .run(session);
+  },
+
+  /** Roz MCP pins subsequent checks to the actual turn capability, never the reusable bearer. */
+  findLiveMainRunByToken(token: string) {
+    const rows = getConnection().prepare(`SELECT r.*, b.role ${liveMainBinding} AND b.report_token=? LIMIT 2`)
+      .all(token) as RozRunRow[];
+    const [row] = rows;
+    if (rows.length !== 1 || !row.capability) return undefined;
+    return { ...decodeRun(row), capability: row.capability };
   },
 
   ensureRozSessionReportToken(rozSessionId: string, reportToken: string) {

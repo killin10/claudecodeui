@@ -111,7 +111,8 @@ export async function recoverAntigravityTerminal(sessionId: string, launch: () =
 export const antigravityTerminalOpen = (sessionId: string) => terminals.has(sessionId);
 
 /** Reserve an owner-bound session until its PTY exits and its native history is durable. */
-export async function prepareAntigravityTerminal(sessionId: string, cwd: string, owner: unknown, executable: string) {
+export async function prepareAntigravityTerminal(sessionId: string, cwd: string, owner: unknown, executable: string,
+  releaseIdle?: () => Promise<void>) {
   const row = sessionsDb.getSessionById(sessionId);
   if (!row?.user_id || row.user_id !== Number(owner) || row.provider !== 'antigravity' || !row.project_path ||
       path.resolve(row.project_path) !== path.resolve(cwd) || rozSession(sessionId)) {
@@ -121,6 +122,8 @@ export async function prepareAntigravityTerminal(sessionId: string, cwd: string,
   terminals.add(sessionId);
   let createdNativeId: string | null = null;
   try {
+    // Reserve first so a concurrent chat cannot reopen the native session during teardown.
+    await releaseIdle?.();
     await importTerminal(sessionId, executable);
     const { id: nativeId, events } = await readNativeHistory(executable, cwd, row.provider_session_id);
     if (!row.provider_session_id) createdNativeId = nativeId;

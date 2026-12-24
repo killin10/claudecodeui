@@ -142,6 +142,11 @@ export function createProviderRuntimeService(
       return (command, options, writer) => run(provider, command, options, writer);
     },
 
+    /** Schedules and Roz also retire sessions outside the ordinary sidebar deletion flow. */
+    async closeSession(providerName: string, sessionId: string) {
+      await dependencies.resolveProvider(providerName).runtime.closeSession?.(sessionId);
+    },
+
     async abort(providerName: LLMProvider, sessionId: string): Promise<boolean> {
       return Boolean(await dependencies.resolveProvider(providerName).runtime.abort(sessionId));
     },

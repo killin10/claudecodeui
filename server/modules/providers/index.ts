@@ -49,7 +49,7 @@ export {
 } from './services/roz-directory.service.js';
 
 // openAntigravityTerminal: used by the WebSocket Shell tab for native Antigravity PTY handoff.
-export { openAntigravityTerminal } from './list/antigravity/antigravity.provider.js';
+export { openAntigravityTerminal, shutdownAntigravity } from './list/antigravity/antigravity.provider.js';
 
 // Roz MCP bridge exports: thin provider-side hook/context registry consumed by Roz and tests.
 export {

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { sessionExtensionsDb, sessionMessagesDb } from '@/modules/database/index.js';
+import { rozDb, sessionExtensionsDb, sessionMessagesDb } from '@/modules/database/index.js';
 import { AcpRuntime, clearAcpSessionCostUsd, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { ProviderAuthStatus, ProviderInvocation, ProviderModelOption, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
@@ -275,11 +275,16 @@ const runtime = new AcpRuntime({
   mapPermissionMode: mapAntigravityPermissionMode,
 });
 
+/** The server shutdown hook drains active, starting and parked Antigravity turns. */
+export function shutdownAntigravity() {
+  return runtime.closeAll();
+}
+
 /** The shell gateway supplies authenticated identity and launches only the returned native conversation. */
 export async function openAntigravityTerminal(sessionId: string, cwd: string, owner: unknown) {
   if (runtime.isBusy(sessionId)) throw new Error('Wait for the Antigravity chat to finish before opening the terminal.');
   const { executable } = launch();
-  const handoff = await prepareAntigravityTerminal(sessionId, cwd, owner, executable);
+  const handoff = await prepareAntigravityTerminal(sessionId, cwd, owner, executable, () => runtime.closeSession(sessionId));
   return { ...handoff, executable };
 }
 
@@ -336,7 +341,11 @@ export const antigravityProvider: IProvider = {
     searchUsesTranscriptFile: false,
     prepareSessionAccess: finishAntigravityTerminalHistory,
     isTerminalAttached: antigravityTerminalOpen,
-    onContextCleared: clearAcpSessionCostUsd,
+    onContextCleared(sessionId) {
+      void runtime.closeSession(sessionId);
+      rozDb.revokeMainMcpToken(sessionId);
+      clearAcpSessionCostUsd(sessionId);
+    },
     onSessionDeleted: clearAcpSessionCostUsd,
     searchMessages(session, { userId, isAborted }) {
       if (userId == null) return Promise.resolve([]);

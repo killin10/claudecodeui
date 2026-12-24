@@ -412,7 +412,7 @@ export async function handleRozMcpJsonRpc(
   body: { id?: unknown; method?: unknown; params?: Record<string, unknown> } = {},
 ): Promise<{ status: number; payload?: { jsonrpc: '2.0'; id: unknown; result?: Record<string, unknown>; error?: { code: number; message: string } } }> {
   const run = /^[a-f0-9]{64}$/.test(bearerToken)
-    ? (liveRun(bearerToken) ?? reportingRun(bearerToken))
+    ? (liveRun(bearerToken) ?? rozDb.findLiveMainRunByToken(bearerToken) ?? reportingRun(bearerToken))
     : undefined;
   if (!run) {
     return { status: 401 };

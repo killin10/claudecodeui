@@ -23,6 +23,8 @@ import type {
  * Used by the Providers ACP runtime and Roz turn dispatchers.
  */
 export type AcpTurnBinding = {
+  /** A verified Roz task or review stays unattended even if transport options omit the flag. */
+  unattended?: boolean;
   mcpServers: McpServer[];
   promptPrefix: ContentBlock[];
   request: string;

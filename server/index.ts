@@ -15,6 +15,7 @@ import {
     initializeSessionsWatcher,
     providerRuntimeService,
     reapOrphanedOpenCodeServers,
+    shutdownAntigravity,
     shutdownOpenCodeServers,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
@@ -451,7 +452,7 @@ async function startServer() {
             keepAwakeService.shutdown();
             closeScheduledMessageDispatcher();
             await shutdownForkServices(providerRuntimeService);
-            await shutdownOpenCodeServers();
+            await Promise.all([shutdownAntigravity(), shutdownOpenCodeServers()]);
             try {
                 await closeSessionsWatcher();
             } catch (error) {

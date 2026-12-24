@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -5,6 +6,16 @@ import { createInterface } from 'node:readline';
 const mode = process.argv[2];
 const sessionId = 'native-fixture-id';
 let promptId;
+let prompts = 0;
+if (mode === 'warm-tree') {
+  // Stand in for a nested MCP server that does not close on SIGTERM.
+  spawn(process.execPath, ['-e', `
+    process.on('SIGTERM', () => {});
+    require('node:fs').writeFileSync('descendant', String(process.pid));
+    setTimeout(() => process.exit(), 15000);
+  `], { stdio: 'ignore' });
+}
+appendFileSync('pids', process.pid + '\n');
 const send = frame => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...frame })}\n`);
 const update = value => send({ method: 'session/update', params: { sessionId, update: value } });
 const chunk = text => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
@@ -23,7 +34,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'initialize':
       send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true },
         mcpCapabilities: { http: mode !== 'assistant-no-http' }, sessionCapabilities: mode === 'assistant-resume' ? { resume: {} } : {},
-        loadSession: mode === 'load' || mode === 'assistant-load' || mode.startsWith('load-effort') } } });
+        loadSession: mode.startsWith('warm') || mode === 'load' || mode === 'assistant-load' || mode.startsWith('load-effort') } } });
       break;
     case 'session/new':
       send({ id, result: { sessionId, configOptions: [{ id: 'model', name: 'Model', type: 'select',
@@ -103,6 +114,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: {} });
       break;
     case 'session/set_mode':
+      if (mode === 'warm-disconnect' && prompts) process.exit(9);
       if (!['accept-edits', 'default'].includes(params.modeId)) throw new Error('Incorrect mode');
       send({ id, result: {} });
       break;
@@ -119,6 +131,13 @@ for await (const line of createInterface({ input: process.stdin })) {
           || Buffer.from(image.data, 'base64').toString() !== 'image fixture') throw new Error('Invalid attachment blocks');
       }
       promptId = id;
+      prompts++;
+      if (mode === 'warm-error' && prompts > 1) {
+        chunk('not replayable');
+        process.exitCode = 9;
+        process.stdout.end(() => process.exit(9));
+        break;
+      }
       update({
         sessionUpdate: 'usage_update',
         used: 321,
@@ -147,6 +166,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       finish('cancelled');
       break;
     default:
+      if (id === 'stray') writeFileSync('stray', result.outcome.outcome);
       if (id !== 'permission' || result?.outcome.outcome !== 'selected') break;
       const allowed = result.outcome.optionId === 'yes';
       if (allowed) writeFileSync('note', 'hello');
@@ -159,5 +179,11 @@ for await (const line of createInterface({ input: process.stdin })) {
         chunk('Recovered');
       }
       finish('end_turn');
+      if (mode === 'warm-idle') setTimeout(() => {
+        chunk('late text');
+        send({ id: 'stray', method: 'session/request_permission', params: { sessionId,
+          toolCall: { toolCallId: 'late', title: 'late approval' }, options: [] } });
+      }, 20);
+      if (mode === 'warm-exit') setTimeout(() => process.exit(8), 10);
   }
 }

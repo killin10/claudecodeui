@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 import { rozDb } from '@/modules/database/index.js';
 import { getRozMcpEndpointUrl } from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import { preflightTurnScopedRozRun } from '@/modules/providers/services/roz-turn-preflight.js';
@@ -8,12 +10,18 @@ export async function bindAntigravityRozTurn(cwd: string, sessionId: string): Pr
   const preflight = await preflightTurnScopedRozRun(cwd, sessionId, { timeoutMs: 5_000 });
   if (!preflight) return undefined;
 
+  // Only the HTTP transport persists. Context, approvals and task receipts stay turn-scoped.
+  const bearer = preflight.run.task ? preflight.capability
+    : rozDb.ensureMainMcpToken(sessionId, preflight.run.owner, preflight.capability, randomBytes(32).toString('hex'));
+  if (!bearer) throw new Error('Roz main turn is no longer active.');
+
   return {
+    unattended: Boolean(preflight.run.task),
     mcpServers: [{
       type: 'http',
       name: 'cloudcli_roz',
       url: getRozMcpEndpointUrl(),
-      headers: [{ name: 'Authorization', value: `Bearer ${preflight.capability}` }],
+      headers: [{ name: 'Authorization', value: `Bearer ${bearer}` }],
     }],
     promptPrefix: [
       { type: 'text', text: preflight.roleInstructions },

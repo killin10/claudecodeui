@@ -46,6 +46,8 @@ export interface IProviderRuntime {
     context: ProviderRuntimeContext,
   ): Promise<unknown>;
   abort(sessionId: string): boolean | Promise<boolean>;
+  /** Releases exclusive native processes on archive, deletion or replacement, even between turns. */
+  closeSession?(sessionId: string): Promise<void>;
   permissions?: ProviderRuntimePermissionGateway;
   /**
    * Sessions with background tasks still outstanding, whether or not their

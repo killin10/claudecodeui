@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -70,7 +71,12 @@ function resolveDefaultEffortValue(effortOption: SelectConfigOption, explicitDef
   return undefined;
 }
 
-/** The provider runtime owns one stdio connection per turn; no command is read from chat options. */
+type Handlers = {
+  update(notification: SessionNotification): void;
+  permission(request: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse>;
+};
+
+/** Providers own each stdio connection exclusively; a parked connection has no turn handlers. */
 export class AcpClient {
   private readonly connection: ClientConnection;
   private readonly child;
@@ -91,31 +97,48 @@ export class AcpClient {
     return match;
   }
 
-  constructor(executable: string, args: string[], private readonly cwd: string, callbacks: {
-    update(notification: SessionNotification): void;
-    permission(request: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse>;
-  }) {
+  constructor(executable: string, args: string[], private readonly cwd: string, private handlers?: Handlers) {
     if (!isAbsolute(cwd) || !isAbsolute(executable)) throw new Error('ACP requires absolute project and executable paths.');
-    this.child = spawn(executable, args, { cwd, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    // Keep the session's MCP descendants in a private process group on POSIX.
+    this.child = spawn(executable, args, { cwd, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: process.platform !== 'win32' });
     const app = client({ name: 'CloudCLI' })
       .onNotification('session/update', ({ params }) => {
         try {
-          callbacks.update(params);
+          this.handlers?.update(params);
         } catch (error) {
           this.connection.close(error);
         }
       })
-      .onRequest('session/request_permission', ({ params, signal }) => callbacks.permission(params, signal));
+      .onRequest('session/request_permission', ({ params, signal }) =>
+        this.handlers?.permission(params, signal) ?? { outcome: { outcome: 'cancelled' } });
     this.connection = app.connect(ndJsonStream(
       Writable.toWeb(this.child.stdin) as WritableStream<Uint8Array>,
       Readable.toWeb(this.child.stdout) as ReadableStream<Uint8Array>,
     ));
+    this.child.once('exit', () => this.connection.close(new Error('ACP process exited.')));
     this.child.on('error', error => this.connection.close(error));
     this.child.stdin.on('error', error => this.connection.close(error));
     this.exited = new Promise(resolve => this.child.once('close', (code, signal) => {
       this.connection.close(new Error(`ACP process exited (${signal ?? code}).`));
       resolve();
     }));
+  }
+
+  setHandlers(handlers?: Handlers) {
+    // The SDK's read loop inherits the dispatch identity that spawned the child.
+    // Capture this turn's context instead, including for permission callbacks.
+    this.handlers = handlers && {
+      update: AsyncLocalStorage.bind(handlers.update),
+      permission: AsyncLocalStorage.bind(handlers.permission),
+    };
+  }
+
+  get signal() { return this.connection.signal; }
+
+  get alive() {
+    return !this.disposed && !this.signal.aborted && !this.child.killed
+      && this.child.exitCode === null && this.child.signalCode === null
+      && this.child.stdin.writable && this.child.stdout.readable;
   }
 
   async initialize() {
@@ -202,6 +225,7 @@ export class AcpClient {
       const modeId = options.mapMode ? options.mapMode(options.mode) : options.mode;
       await this.connection.agent.request('session/set_mode', { sessionId, modeId }, this.deadline(30_000));
     }
+    this.openedModel = appliedModel;
     return appliedModel;
   }
 
@@ -213,16 +237,28 @@ export class AcpClient {
     return this.connection.agent.notify('session/cancel', { sessionId });
   }
 
-  close() {
+  private kill(signal: NodeJS.Signals) {
+    try {
+      if (process.platform !== 'win32' && this.child.pid) process.kill(-this.child.pid, signal);
+      else this.child.kill(signal);
+    } catch { /* Already exited. */ }
+  }
+
+  close(force = false) {
+    if (force) this.kill('SIGKILL');
     if (this.disposed) return this.exited;
     this.disposed = true;
+    this.setHandlers();
     this.connection.close();
     this.child.stdin.end();
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return this.exited;
-    this.child.kill();
-    const timer = setTimeout(() => this.child.kill('SIGKILL'), 2_000);
+    if (!force) this.kill('SIGTERM');
+    const timer = setTimeout(() => this.kill('SIGKILL'), 2_000);
     timer.unref();
-    this.child.once('close', () => clearTimeout(timer));
+    void this.exited.then(() => {
+      clearTimeout(timer);
+      // The group leader can exit before its MCP children.
+      if (process.platform !== 'win32') this.kill('SIGKILL');
+    });
     return this.exited;
   }
 

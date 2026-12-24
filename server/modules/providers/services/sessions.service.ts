@@ -991,12 +991,14 @@ export const sessionsService = {
     }
 
     const removedOwnerId = isOwnerScopedProvider(session.provider) ? session.user_id : undefined;
+    const providerAdapter = providerRegistry.resolveProvider(session.provider as LLMProvider);
 
     if (!options.force) {
       const affectedSchedules = session.isArchived
         ? []
         : schedulesDb.listForSession(sessionId, { enabledOnly: true });
       sessionsDb.updateSessionIsArchived(sessionId, true);
+      await providerAdapter.runtime.closeSession?.(sessionId);
       broadcastSessionRemoved(sessionId, session.project_path, removedOwnerId);
       for (const schedule of affectedSchedules) {
         broadcastSchedulesChanged(schedule.userId, schedule);
@@ -1010,7 +1012,6 @@ export const sessionsService = {
 
     // Reject permanent deletion only while a live terminal PTY holds this session;
     // do not block force-deletion on replaying a checkpoint that is about to be cascade-deleted.
-    const providerAdapter = providerRegistry.resolveProvider(session.provider as LLMProvider);
     if (providerAdapter.sessions.isTerminalAttached?.(sessionId)) {
       throw new AppError('Disconnect the active terminal before permanently deleting this session.', {
         code: 'SESSION_BUSY',
@@ -1024,6 +1025,7 @@ export const sessionsService = {
       });
     }
 
+    if (providerAdapter.runtime.closeSession) await providerAdapter.runtime.closeSession(sessionId);
     const removedFromDisk = options.deletedFromDisk
       ? await deleteSessionArtifacts(session)
       : false;
