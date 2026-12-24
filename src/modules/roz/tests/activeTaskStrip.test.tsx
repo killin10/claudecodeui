@@ -4,9 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createTaskObservation, RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { ActiveTaskStrip } from '@/modules/roz/ActiveTaskStrip';
+import { deriveRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import type { RozTask } from '@shared/roz';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', async (original) => ({
+  ...await original<Record<string, unknown>>(),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 const tasks = [{ id: 'task', title: 'Build', latestSessionId: 'native', status: 'running', provider: 'pi', model: 'model' }] as RozTask[];
 
 function strip(rows: RozTask[], observe?: () => void, selected: string | null = null, close = vi.fn()) {
@@ -23,6 +27,25 @@ describe('active task strip', () => {
     ui.rerender(strip([]));
     expect(ui.queryByRole('region')).toBeNull();
   });
+
+  it('opens the first observable running task before newer tasks and falls back to waiting', () => {
+    const observe = vi.fn();
+    const newer: RozTask[] = [
+      { ...tasks[0], id: 'failed', status: 'failed', latestSessionId: 'failure', updated: 5 },
+      { ...tasks[0], id: 'queued', status: 'queued', latestSessionId: 'queue', updated: 4 },
+      { ...tasks[0], id: 'waiting', status: 'waiting', latestSessionId: 'reply', updated: 3 },
+    ];
+    const running = { ...tasks[0], updated: 1 };
+    const rows = [...newer, { ...running, id: 'starting', latestSessionId: null, updated: 2 }, running];
+    const ui = render(strip(deriveRozOverview(rows).stripTasks, observe));
+    fireEvent.click(ui.getByRole('button', { name: 'splitOff' }));
+    expect(observe).toHaveBeenCalledWith('native', running);
+
+    ui.rerender(strip(deriveRozOverview(newer).stripTasks, observe));
+    fireEvent.click(ui.getByRole('button', { name: 'splitOff' }));
+    expect(observe).toHaveBeenLastCalledWith('reply', newer[2]);
+  });
+
   it('targets the active review from both the pill and split button', () => {
     const observe = vi.fn();
     const task = { ...tasks[0], activeSessionRole: 'reviewer', latestReviewSessionId: 'review' } as const;

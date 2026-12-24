@@ -1504,6 +1504,28 @@ describe('roz UI', () => {
     expect(ui.container.querySelector('a a')).toBeNull();
   });
 
+  it('deriveRozOverview orders only the strip by display priority, then by latest update with stable ties', () => {
+    const base = { ...detailTask, status: 'running', question: '', questionId: '' } as const;
+    const { stripTasks, groups, latestAttentionTitle } = deriveRozOverview([
+      { ...base, id: 'stopping', status: 'stopping', updated: 9 },
+      { ...base, id: 'failed', status: 'failed', updated: 7 },
+      { ...base, id: 'queued', displayStatus: 'queued', updated: 5 },
+      { ...base, id: 'old', updated: 1 },
+      { ...base, id: 'waiting', question: 'Proceed?', updated: 4 },
+      { ...base, id: 'interrupted', status: 'interrupted', title: 'Interrupted job', updated: 8 },
+      { ...base, id: 'tie-b', updated: 2 },
+      { ...base, id: 'async', displayStatus: 'awaitingResult', updated: 6 },
+      { ...base, id: 'tie-a', updated: 2 },
+    ]);
+
+    assert.deepEqual(stripTasks.map(task => task.id), [
+      'tie-b', 'tie-a', 'old', 'waiting', 'async', 'queued', 'interrupted', 'failed', 'stopping',
+    ]);
+    assert.deepEqual(groups.active.map(task => task.id), ['stopping', 'queued', 'old', 'tie-b', 'async', 'tie-a']);
+    assert.deepEqual(groups.attention.map(task => task.id), ['interrupted', 'failed', 'waiting']);
+    assert.equal(latestAttentionTitle, 'Interrupted job');
+  });
+
   it('deriveRozOverview prioritizes paused, attention, active, and upcoming schedule states', () => {
     const baseTask: RozTask = {
       id: 't1',
@@ -1545,7 +1567,7 @@ describe('roz UI', () => {
     assert.equal(oneSlot.activeCount, 2);
     assert.equal(oneSlot.scheduledCount, 1);
     assert.deepEqual(oneSlot.groups.active.map(task => task.id), ['queued', 'active']);
-    assert.deepEqual(oneSlot.stripTasks, oneSlot.groups.active);
+    assert.deepEqual(oneSlot.stripTasks.map(task => task.id), ['active', 'queued']);
 
     const pending = deriveRozOverview([
       { ...baseTask, id: 'async', displayStatus: 'awaitingResult' },
