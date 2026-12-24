@@ -21,6 +21,7 @@ vi.mock('@/modules/shell', () => ({}));
 vi.mock('@/modules/task-master', () => ({ useTasksSettings: () => ({ tasksEnabled: false }) }));
 vi.mock('@/modules/command-palette', () => ({ usePaletteOps: () => ({}), usePaletteOpsRegister: () => {} }));
 vi.mock('@/modules/roz/RozTasksView', () => ({ RozTasksView: () => null }));
+vi.mock('@/modules/roz/RozSettings', () => ({ RozSettings: () => null }));
 
 const start = Date.UTC(2026, 0, 1);
 const session = () => Response.json({
@@ -92,6 +93,16 @@ afterEach(() => {
 });
 
 const click = (text: string) => fireEvent.click(screen.getByText(text));
+function renderWorkspace(path: string, mobile = false) {
+  return render(
+    <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <UiPreferencesProvider>
+        <SessionProtectionProvider><Workspace mobile={mobile} /></SessionProtectionProvider>
+      </UiPreferencesProvider>
+    </MemoryRouter>,
+  );
+}
+
 async function mount(mobile = false, path = '/roz', transcript = messages) {
   let resume!: (response: Response) => void;
   const delayed = new Promise<Response>(resolve => { resume = resolve; });
@@ -100,13 +111,7 @@ async function mount(mobile = false, path = '/roz', transcript = messages) {
     const limit = options?.limit ?? transcript.length;
     return Response.json({ messages: transcript.slice(-limit), total: transcript.length, hasMore: limit < transcript.length });
   });
-  const { container } = render(
-    <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-      <UiPreferencesProvider>
-        <SessionProtectionProvider><Workspace mobile={mobile} /></SessionProtectionProvider>
-      </UiPreferencesProvider>
-    </MemoryRouter>,
-  );
+  const { container } = renderWorkspace(path, mobile);
   if (path === '/roz/tasks') await openSource();
   await screen.findByText('Question 30');
   if (transcript.length) await waitFor(() => expect(container.querySelector('[data-message-key]')).not.toBeNull());
@@ -201,6 +206,59 @@ function seed(item: Followup, excerpt: string, binding?: FollowupSource['native'
   return vi.spyOn(api.roz, 'followupSource').mockImplementation(async () =>
     Response.json({ anchor: item.anchor, href: item.source.href, excerpt, native: binding }));
 }
+
+it('keeps Follow-ups at the end of the header as the workspace toolbar comes and goes', async () => {
+  seed(followup, 'turn 30', native);
+  const { ready } = await mount();
+  const nav = screen.getByRole('navigation');
+  const trigger = await screen.findByRole('button', { name: 'Follow-ups 1' });
+  const checkHeader = (path: string) => {
+    expect(nav.querySelector('[aria-current="page"]')?.getAttribute('href')).toBe(path);
+    expect(nav.nextElementSibling).toBe(trigger);
+    expect(nav.closest('header')?.lastElementChild).toBe(trigger);
+    const anchor = path === '/roz' ? nav.previousElementSibling : nav;
+    expect(anchor?.classList.contains('ms-auto')).toBe(true);
+  };
+  checkHeader('/roz');
+  for (const path of ['/roz/tasks', '/roz/settings', '/roz']) {
+    fireEvent.click(nav.querySelector(`a[href="${path}"]`)!);
+    checkHeader(path);
+  }
+  await ready();
+  checkHeader('/roz');
+});
+
+it('leaves no trailing separator or placeholder when there are no Follow-ups', async () => {
+  await mount();
+  const nav = screen.getByRole('navigation');
+  expect(nav.closest('header')?.lastElementChild).toBe(nav);
+  fireEvent.click(nav.querySelector('a[href="/roz/tasks"]')!);
+  expect(nav.closest('header')?.lastElementChild).toBe(nav);
+});
+
+it('keeps the retry action from shrinking and removes it after an empty retry', async () => {
+  vi.mocked(api.roz.followups).mockRejectedValueOnce(new Error('offline'));
+  await mount();
+  const nav = screen.getByRole('navigation');
+  const retry = await screen.findByRole('button', { name: /Follow-ups.*↻/ });
+  expect(nav.nextElementSibling).toBe(retry);
+  expect(retry.classList.contains('shrink-0')).toBe(true);
+  fireEvent.click(retry);
+  await waitFor(() => expect(nav.closest('header')?.lastElementChild).toBe(nav));
+});
+
+it('can continue a Follow-up from a cold Settings visit without losing the reference', async () => {
+  seed(followup, 'turn 30', native);
+  vi.spyOn(api.roz, 'openSession').mockResolvedValueOnce(session());
+  vi.spyOn(api.providers, 'sessionMessages').mockResolvedValueOnce(Response.json({ messages: [], total: 0, hasMore: false }));
+  renderWorkspace('/roz/settings');
+  click('Show files');
+  fireEvent.click(await screen.findByRole('button', { name: 'Follow-ups 1' }));
+  click('Continue chat');
+  await screen.findByText('Question 30');
+  expect(screen.getByTestId('route').textContent).toBe('chat');
+  expect(document.querySelector('[data-followup-reference]')?.textContent).toContain('Saved item');
+});
 
 async function openSource(item = followup) {
   fireEvent.click(await screen.findByRole('button', { name: 'Follow-ups 1' }));

@@ -10,9 +10,9 @@ import { cn } from '@/shared/utils';
 import { useFollowups } from '@/modules/roz/hooks/useFollowups';
 import { FOLLOWUP_DAY, FOLLOWUP_LIMITS as limits, type Followup, type RozTaskEvent } from '@shared/roz';
 
-/** RozPage shares owner-scoped captures between the task list and the main chat. */
-export function FollowupsProvider({ session, tasks, children }: { session: string; tasks?: boolean; children: ReactNode }) {
-  const value = useFollowups(session, Boolean(session || tasks));
+/** RozPage shares owner-scoped captures across all tabs, even before chat has a session. */
+export function FollowupsProvider({ session, children }: { session: string; children: ReactNode }) {
+  const value = useFollowups(session, true);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
@@ -394,13 +394,13 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
           }
         >
           <Bookmark size={14} />
-          <span className="hidden lg:inline">{count ? 'Follow-ups' : t('followupLater')}</span>
+          <span className="hidden lg:[@container(min-width:44rem)]:inline">{count ? 'Follow-ups' : t('followupLater')}</span>
           <span className="rounded-md bg-muted px-1.5 py-0.5 tabular-nums">{count || items.length}</span>
         </button>
       )}
       {!items.length && state.failed && (
-        <button type="button" className={action} onClick={() => void state.refresh()} title={t('common:buttons.retry')}>
-          Follow-ups ↻
+        <button type="button" className={action + ' shrink-0'} onClick={() => void state.refresh()} title={t('common:buttons.retry')}>
+          <span className="sr-only lg:[@container(min-width:44rem)]:not-sr-only">Follow-ups</span> ↻
         </button>
       )}
       {createPortal(

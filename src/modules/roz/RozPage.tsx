@@ -258,8 +258,7 @@ export function RozPage({
   const overview = useRozOverview();
   const main = Boolean(useMatch(ROZ_CONVERSATION_PATH));
   const settings = Boolean(useMatch('/roz/settings'));
-  const tasks = !main && !settings;
-  // A cold Tasks visit has no binding yet. Keep its draft on the first open, but
+  // A cold Tasks or Settings visit has no binding yet. Keep its draft on the first open, but
   // still remount all session-scoped state when a real binding rotates.
   const [firstSession, setFirstSession] = useState(sessionState?.sessionId);
   if (!firstSession && sessionState?.sessionId) setFirstSession(sessionState.sessionId);
@@ -416,23 +415,28 @@ export function RozPage({
       });
     }
   }
-  // Keep concurrent status groups clear of the workspace tabs on phones.
-  const stackChips = statusChips.length > 1 || (statusChips.length > 0 && overview.mainSessionRunning && connection === 'disconnected');
+  // On narrow phones even one status chip can push the rightmost action off the first row.
+  const stackChips = statusChips.length > 1 || (statusChips.length > 0 && (overview.mainSessionRunning || connection === 'disconnected'));
   const showReadyHint =
     statusChips.length === 0 && !overview.mainSessionRunning && overview.activeCount === 0 && !overview.paused;
 
+  const statusLayout = showReadyHint && connection !== 'disconnected'
+    ? 'max-sm:hidden'
+    : stackChips ? 'max-sm:order-last max-sm:basis-full' : 'max-[479px]:order-last max-[479px]:basis-full';
+
   return (
     <RozWorkspaceContext.Provider value={host}>
-    <FollowupsProvider key={owner + ':' + followupKey} session={sessionState?.sessionId || ''} tasks={tasks}>
+    <FollowupsProvider key={owner + ':' + followupKey} session={sessionState?.sessionId || ''}>
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className={`pwa-header-safe flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b border-border/60 bg-background/95 px-2 py-2 backdrop-blur-sm sm:px-4 ${stackChips ? 'max-sm:flex-wrap' : ''}`}>
-        <div className={`flex min-w-0 max-w-[44%] shrink-0 items-center gap-1.5 sm:max-w-none sm:shrink sm:gap-2.5 ${stackChips ? 'max-sm:contents' : ''}`}>
+      {/* The resizable sidebar can leave a desktop viewport with only a phone-sized header. */}
+      <header className="pwa-header-safe flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b border-border/60 bg-background/95 px-2 py-2 backdrop-blur-sm [container-type:inline-size] max-sm:flex-wrap sm:px-4">
+        <div className="contents sm:flex sm:min-w-24 sm:items-center sm:gap-2.5 md:min-w-12">
           {mobileMenu}
           <RozAvatar state={overview.visualState} size="sm" />
-          <div className={`flex min-w-0 items-center gap-1 sm:gap-2 ${stackChips ? 'max-sm:contents' : ''}`}>
-            <h1 title={overview.displayName} className={`max-w-[25vw] truncate text-sm font-semibold tracking-tight text-foreground sm:max-w-none ${overview.mainSessionRunning ? 'sr-only sm:not-sr-only' : ''}`}>
-              {overview.displayName}
-            </h1>
+          <h1 title={overview.displayName} className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground max-sm:max-w-max max-sm:flex-1">
+            {overview.displayName}
+          </h1>
+          <div className={`scrollbar-hide flex min-w-0 items-center gap-1 overflow-x-auto sm:gap-2 ${statusLayout}`}>
             {connection === 'disconnected' && (
               <span
                 role="status"
@@ -451,7 +455,7 @@ export function RozPage({
               </span>
             )}
             {statusChips.length > 0 ? (
-              <div className={`scrollbar-hide flex min-w-0 items-center gap-1 overflow-x-auto max-sm:shrink-0 ${stackChips ? 'max-sm:order-last max-sm:basis-full' : ''}`}>
+              <div className="flex shrink-0 items-center gap-1">
                 {statusChips.map(chip => chip.key === 'paused' ? (
                   <NavLink key={chip.key} to="/roz/settings?section=execution" className={`rounded-full border px-2 py-0.5 text-[11px] ${chip.tone}`}>{chip.label}</NavLink>
                 ) : (
@@ -464,11 +468,7 @@ export function RozPage({
             )}
           </div>
         </div>
-        {main && <div ref={setToolbar} className={`scrollbar-hide ms-auto min-w-8 overflow-x-auto ${stackChips ? 'max-sm:flex-1' : ''}`} />}
-        {((main && ready) || tasks) && <FollowupsPanel onContinue={() => {
-          if (tasks) navigate(ROZ_CONVERSATION_PATH);
-          onSelectChat?.();
-        }} />}
+        {main && <div ref={setToolbar} className="scrollbar-hide ms-auto min-w-8 overflow-x-auto max-sm:flex-1" />}
         <nav
           aria-label={overview.displayName}
           className={`flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/45 p-0.5 ${main ? '' : 'ms-auto'}`}
@@ -493,14 +493,14 @@ export function RozPage({
                 title={label}
                 onClick={url === '/roz' ? onSelectChat : undefined}
                 className={({ isActive }) =>
-                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-xs transition-all focus-visible:outline-offset-[-2px] sm:px-3 sm:text-sm ' +
+                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-xs transition-all focus-visible:outline-offset-[-2px] [@container(min-width:40rem)]:px-3 [@container(min-width:40rem)]:text-sm ' +
                   (isActive
                     ? 'bg-background font-semibold text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground')
                 }
               >
                 <Icon aria-hidden="true" size={14} />
-                <span className="sr-only sm:not-sr-only">{label}</span>
+                <span className="sr-only [@container(min-width:40rem)]:not-sr-only">{label}</span>
                 {url === '/roz' && !main && overview.mainSessionRunning && (
                   <span
                     role="img"
@@ -525,6 +525,10 @@ export function RozPage({
             );
           })}
         </nav>
+        <FollowupsPanel onContinue={() => {
+          if (!main) navigate(ROZ_CONVERSATION_PATH);
+          onSelectChat?.();
+        }} />
       </header>
       {overview.paused && !settings && (
         <div
