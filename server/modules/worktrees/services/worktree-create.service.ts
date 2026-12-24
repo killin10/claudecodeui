@@ -5,7 +5,9 @@ import type {
   CreateWorktreeResult,
   GitCommandRunner,
   WorktreeFileSystem,
+  WorktreePorcelainEntry,
 } from '@/shared/types.js';
+import { isRozWorktree } from '@/modules/database/index.js';
 import { AppError, normalizeProjectPath } from '@/shared/utils.js';
 import {
   listWorktreePorcelainEntries,
@@ -32,6 +34,16 @@ function sanitizeBranchForDirectoryName(branch: string): string {
   return sanitized;
 }
 
+/** Both ordinary and Roz-managed checkouts must respect all registrations, including the main tree. */
+export function assertBranchAvailable(entries: WorktreePorcelainEntry[], branch: string) {
+  const occupied = entries.find(entry => entry.branch === branch);
+  if (occupied) {
+    throw new AppError(`Branch "${branch}" is already checked out in another worktree`, {
+      code: 'BRANCH_ALREADY_CHECKED_OUT', statusCode: 409, details: occupied.path,
+    });
+  }
+}
+
 /**
  * Creates a new worktree in a sibling folder of the repository:
  * `<repoParent>/<repoName>-worktrees/<branch>`. Existing local branches are
@@ -51,14 +63,7 @@ export async function createWorktree(
   const entries = await listWorktreePorcelainEntries(input.projectPath, runGit);
   const repositoryRoot = entries[0].path;
 
-  const checkedOutElsewhere = entries.find((entry) => entry.branch === branch);
-  if (checkedOutElsewhere) {
-    throw new AppError(`Branch "${branch}" is already checked out in another worktree`, {
-      code: 'BRANCH_ALREADY_CHECKED_OUT',
-      statusCode: 409,
-      details: checkedOutElsewhere.path,
-    });
-  }
+  assertBranchAvailable(entries, branch);
 
   const worktreesContainer = path.join(
     path.dirname(repositoryRoot),
@@ -68,6 +73,7 @@ export async function createWorktree(
     path.join(worktreesContainer, sanitizeBranchForDirectoryName(branch)),
   );
 
+  if (isRozWorktree(worktreePath)) throw new AppError('Roz Worktree 目录已保留。', { statusCode: 403 });
   if (await fileSystem.pathExists(worktreePath)) {
     throw new AppError(`Folder already exists: ${worktreePath}`, {
       code: 'WORKTREE_FOLDER_EXISTS',

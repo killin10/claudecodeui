@@ -10,8 +10,11 @@ import {
 } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher, subscribeSubmissionTerminal } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
+import { managedWorktrees } from '@/modules/worktrees/index.js';
 import { rozProviders, type RozRun } from '@/shared/index.js';
 
+import { blockWorktree, prepareWorktree, requireReadyWorktree } from './roz-worktree.js';
+import { effectiveCwd } from './roz-paths.js';
 import { readReviewGit } from './review-git.js';
 import { rozDigestWorker } from './roz-digest-worker.js';
 import { drainTaskDeletions, processTaskDeletions } from './roz-deletion.js';
@@ -31,6 +34,7 @@ import {
   runCommittedTransaction,
   serializeRozRunInput,
   type RozRunInput,
+  type RozTaskRunInput,
 } from './roz.service.js';
 import { rozOutputText, settle } from './roz-results.js';
 import { extractRunUsage } from './roz-run-usage.js';
@@ -65,6 +69,7 @@ function eligible() {
 function skipStaleReview(run: RozRun, context: RozRunInput, state: 'queued' | 'active') {
   if (!isTaskRunInput(context) || (run.role !== 'reviewer' && !context.review && !context.refreshReview)) return false;
   const current = rozService.task(run.owner, run.task);
+  if (current.worktree?.state === 'invalid') return false;
   // A new stage can supersede remediation even while its native session is being allocated.
   const changes = context.review?.action === 'request_changes';
   if (changes && current.reviewPolicy?.round && current.criteria === context.task.criteria) return false;
@@ -76,40 +81,45 @@ function skipStaleReview(run: RozRun, context: RozRunInput, state: 'queued' | 'a
   return true;
 }
 
+function refreshTaskInput(run: RozRun, context: RozTaskRunInput, current: RozTaskRunInput['task']) {
+  context.reporting = 'tools';
+  // A later reply may have changed the stage, or a retired reviewer refunded a round.
+  // Preserve the queued request and its revision for stale-handoff checks.
+  context.task.title = current.title;
+  context.task.criteria = current.criteria;
+  context.task.reviewPolicy = current.reviewPolicy;
+  context.task.approval = current.approval;
+  if (current.revision !== run.revision) context.approvalQuestion = '';
+  context.task.question = current.question;
+  context.task.questionId = current.questionId;
+  // A handoff already contains its own artifacts; avoid duplicating large diffs.
+  if (!context.review) context.latestArtifacts = rozDb.listLatestRunArtifacts(run.task);
+}
+
 function claim(run: RozRun): boolean {
   if (run.state === 'active') return true;
   const context = parseRozRunInput(run.input);
   if (skipStaleReview(run, context, 'queued')) return false;
   let reportingMode: string | null = null;
+  const task = run.task ? rozService.task(run.owner, run.task) : undefined;
   // Never reuse a queued snapshot, even when the refreshed main list is empty.
   if ('workingMemory' in context) delete context.workingMemory;
-  if (run.task && isTaskRunInput(context)) {
-    // Rebuild the allowed fields even for queued work from older releases.
-    context.memory = '';
-    context.memoryTopics = undefined;
-    try {
-      Object.assign(context, rozContext.task(run.owner));
-    } catch {
-      // A missing/unsafe workspace must not abort the scheduler or dispatch stale rules.
-      if (rozDb.claimQueuedRun(run.id, serializeRozRunInput(context), '')) {
-        settle(run, 'failed', rozStrings(run.owner).workspacePath);
-      }
-      return false;
-    }
-    context.reporting = 'tools';
+  if (task && isTaskRunInput(context)) {
     reportingMode = 'tools';
-    const current = rozService.task(run.owner, run.task);
-    // A later reply may have changed the stage, or a retired reviewer refunded a round.
-    // Preserve the queued request and its revision for stale-handoff checks.
-    context.task.title = current.title;
-    context.task.criteria = current.criteria;
-    context.task.reviewPolicy = current.reviewPolicy;
-    context.task.approval = current.approval;
-    if (current.revision !== run.revision) context.approvalQuestion = '';
-    context.task.question = current.question;
-    context.task.questionId = current.questionId;
-    // A handoff already contains its own artifacts; avoid duplicating large diffs.
-    if (!context.review) context.latestArtifacts = rozDb.listLatestRunArtifacts(run.task);
+    if (!task.worktree) {
+      context.memory = '';
+      context.memoryTopics = undefined;
+      try {
+        Object.assign(context, rozContext.task(run.owner));
+      } catch {
+        // A missing/unsafe workspace must not abort the scheduler or dispatch stale rules.
+        if (rozDb.claimQueuedRun(run.id, serializeRozRunInput(context), '')) {
+          settle(run, 'failed', rozStrings(run.owner).workspacePath);
+        }
+        return false;
+      }
+      refreshTaskInput(run, context, task);
+    }
   } else if (!isTaskRunInput(context)) {
     Object.assign(context, mainTaskContext(run.owner, context.request));
     context.history = rozDb
@@ -117,7 +127,8 @@ function claim(run: RozRun): boolean {
       .filter((item) => item.role !== 'user' || item.id < run.revision)
       .slice(-16);
   }
-  run.input = serializeRozRunInput(context);
+  // An isolated claim retains the original input until the enqueue ACK transaction.
+  if (!task?.worktree) run.input = serializeRozRunInput(context);
   if (!rozDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'), reportingMode)) return false;
   if (reportingMode && run.role !== 'reviewer') rozDb.ensureRozSessionReportToken(run.rozSessionId, randomBytes(32).toString('hex'));
   if (run.task) {
@@ -129,13 +140,37 @@ function claim(run: RozRun): boolean {
 
 async function submit(run: RozRun) {
   const context = run.task ? parseRozRunInput(run.input) : undefined;
+  const task = run.task ? rozService.task(run.owner, run.task) : undefined;
+  let baseSha: string | undefined;
+  if (task?.worktree) {
+    try {
+      if (!context || !isTaskRunInput(context)) throw new Error('Worktree 缺少任务输入。');
+      const ready = await prepareWorktree(run, task);
+      const current = rozService.task(run.owner, run.task);
+      if (!running || current.deletion || current.status === 'stopping') return;
+      if (JSON.stringify(current.worktree) !== JSON.stringify(ready)) throw new Error('Worktree 记录已改变。');
+      if (runCommittedTransaction(() => skipStaleReview(run, context, 'active'))) return;
+      context.memoryTopics = undefined;
+      refreshTaskInput(run, context, current);
+      context.task.cwd = effectiveCwd(current);
+      context.task.worktree = ready;
+      baseSha = ready.baseSha;
+    } catch (error) {
+      blockWorktree(run, error);
+      return;
+    }
+  }
   if (context) {
     // An active run recovered before enqueue may predate the queue filter.
     Object.assign(context, rozContext.task(run.owner));
     if (run.role === 'reviewer' && isTaskRunInput(context)) {
       const cwd = rozDb.getRozSessionForEnsure(run.owner, run.rozSessionId)?.directory;
+      if (task?.worktree && cwd !== context.task.cwd) {
+        blockWorktree(run, new Error('Worktree 评审目录已改变。'));
+        return;
+      }
       if (!cwd) throw new RozError('denied');
-      context.reviewGit = await readReviewGit(cwd);
+      context.reviewGit = await readReviewGit(cwd, baseSha);
     }
     context.memory = '';
     run.input = serializeRozRunInput(context);
@@ -156,7 +191,31 @@ async function submit(run: RozRun) {
       return;
     }
   }
-  run.session = await ensureRuntimeSession(run.owner, run.rozSessionId);
+  try {
+    run.session = await ensureRuntimeSession(run.owner, run.rozSessionId);
+  } catch (error) {
+    // A missing checkout must preserve the run. Ordinary model/provider errors still use settle.
+    if (task?.worktree) {
+      try {
+        const cwd = rozDb.getRozSessionForEnsure(run.owner, run.rozSessionId)?.directory ?? '';
+        requireReadyWorktree(rozService.task(run.owner, run.task), cwd);
+      } catch (invalid) {
+        blockWorktree(run, invalid);
+        return;
+      }
+    }
+    throw error;
+  }
+  if (task?.worktree) {
+    try {
+      const current = rozService.task(run.owner, run.task);
+      const cwd = sessionsDb.getSessionById(run.session)?.project_path ?? '';
+      await managedWorktrees.verify(requireReadyWorktree(current, cwd));
+    } catch (error) {
+      blockWorktree(run, error);
+      return;
+    }
+  }
   if (!running) return;
   rozDb.setRunSession(run.id, run.session);
   // Claim notification can arrive before native session allocation. Enable the
@@ -165,7 +224,16 @@ async function submit(run: RozRun) {
   // Enqueue and save the acknowledgement together. A stop received during create wins before enqueue.
   let submittedId: string | undefined;
   runCommittedTransaction(() => {
-    if (run.task && rozService.task(run.owner, run.task).status === 'stopping') return;
+    if (run.task) {
+      const current = rozService.task(run.owner, run.task);
+      if (current.deletion || current.status === 'stopping') return;
+      if (task?.worktree && (!rozDb.ownsWorktreeClaim(run)
+        || JSON.stringify(current.worktree) !== JSON.stringify(context?.task?.worktree)
+        || rozDb.getRozSessionForEnsure(run.owner, run.rozSessionId)?.directory !== effectiveCwd(current))) {
+        blockWorktree(run, new Error('Worktree 投递前记录已改变。'));
+        return;
+      }
+    }
     if (context && skipStaleReview(run, context, 'active')) return;
     sessionsDb.setSessionPermissionMode(run.session, run.permissionMode);
     const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
@@ -199,7 +267,8 @@ async function quiescent({ session, provider }: RozRun, stop: boolean) {
 }
 
 async function processRun(run: RozRun) {
-  const stop = Boolean(run.task && rozService.task(run.owner, run.task).status === 'stopping');
+  const task = run.task && rozService.task(run.owner, run.task);
+  const stop = Boolean(task && (task.deletion || task.status === 'stopping'));
   if (!run.submission) {
     if (stop) settle(run, 'cancelled', rozStrings(run.owner).stopped);
     else await submit(run);

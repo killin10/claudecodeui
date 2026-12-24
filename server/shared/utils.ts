@@ -468,6 +468,34 @@ export function resolveReadOnlyRootPath(targetPath: string): Promise<string | nu
   return resolvePathUnderRoots(targetPath, READ_ONLY_ROOTS);
 }
 
+//----------------- MANAGED GIT WORKSPACES ------------
+/** Worktrees and Roz review must inspect the repository selected by cwd, not an
+ * inherited checkout or index from the process that launched CloudCLI. Background
+ * Git cannot wait for terminal authentication or lazily fetch during local verification. */
+export function managedGitEnvironment(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE']) delete env[key];
+  return { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_NO_LAZY_FETCH: '1' };
+}
+
+/** Database, Worktrees and Roz compare canonical paths even before checkout. Resolve the
+ * nearest existing ancestor and never interpret a dangling link as a missing directory. */
+export function canonicalFuturePath(input: string): string {
+  let current = path.resolve(input);
+  const tail: string[] = [];
+  while (true) {
+    if (fs.lstatSync(current, { throwIfNoEntry: false })) {
+      return path.join(fs.realpathSync.native(current), ...tail.reverse());
+    }
+    const parent = path.dirname(current);
+    if (parent === current) throw new Error('Cannot resolve path.');
+    tail.push(path.basename(current));
+    current = parent;
+  }
+}
+
+// ---------------------------
 function stripWindowsLongPathPrefix(inputPath: string): string {
   if (inputPath.startsWith('\\\\?\\UNC\\')) {
     return `\\\\${inputPath.slice('\\\\?\\UNC\\'.length)}`;

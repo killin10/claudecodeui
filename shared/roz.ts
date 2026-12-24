@@ -182,7 +182,29 @@ export type RozReviewPolicy = Partial<Omit<RozExecution, 'permissionMode'>> & {
 };
 /** Independent native session streams sharing a single task queue. */
 export type RozSessionRole = 'executor' | 'reviewer';
+/** Persisted by Database, shared by Roz execution and review. Ownership is granted only after checkout verification. */
+export type RozWorktree = {
+  repoRoot: string;
+  commonDir: string;
+  worktreePath: string;
+  relativeDir: string;
+  branch: string;
+  branchMode: 'auto' | 'existing' | 'create';
+  branchOwned: boolean;
+  generation: number;
+  state: 'pending' | 'creating' | 'ready' | 'removing' | 'removed';
+  baseSha?: string;
+  baseline?: string;
+  expectedSha?: string;
+  operationId?: string;
+  terminalAt?: number;
+  tip?: string;
+  blockedRunId?: string;
+  reason?: string;
+};
 export type RozTask = RozExecution & {
+  /** A damaged non-NULL record stays isolated, even when its paths are unreadable. */
+  worktree?: RozWorktree | { state: 'invalid'; reason: string; blockedRunId?: string } | null;
   reviewPolicy?: RozReviewPolicy | null;
   latestReviewSessionId?: string | null;
   activeSessionRole?: RozSessionRole | null;

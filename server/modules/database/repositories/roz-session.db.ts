@@ -1,9 +1,26 @@
 import path from 'node:path';
 
+import { canonicalFuturePath } from '@/shared/index.js';
 import type { ActiveRozRunContext } from '@/shared/index.js';
 
 import { getConnection, getDatabasePath } from '../connection.js';
 import { isRetainedRozWorkspace } from '../roz-storage-directories.js';
+
+/** Roz and ordinary Worktrees share the same reserved root, independent of DB aliases. */
+export function rozWorktreeRoot(): string {
+  return path.join(path.dirname(canonicalFuturePath(getDatabasePath())), 'roz-worktrees');
+}
+
+/** Database and Worktrees protect both the reserved spelling and symlink aliases of managed entries. */
+export function isRozWorktree(directory: string, root = rozWorktreeRoot()): boolean {
+  const inside = (candidate: string) => {
+    const relative = path.relative(root, candidate);
+    return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+  };
+  if (inside(path.resolve(directory))) return true;
+  try { return inside(canonicalFuturePath(directory)); }
+  catch { return false; } // A stale ordinary project may no longer be traversable.
+}
 
 // Cache only positive existence per SQLite connection so migrations/tests that
 // create `roz_sessions` later on the same connection observe it immediately.
@@ -35,7 +52,7 @@ export function rozWorkspace(directory: string | null | undefined): boolean {
   if (!directory) return false;
   const dbRoot = path.dirname(getDatabasePath());
   const resolved = path.resolve(directory);
-  return path.dirname(resolved) === path.resolve(dbRoot, 'roz-workspaces') || isRetainedRozWorkspace(dbRoot, resolved);
+  return isRozWorktree(resolved) || path.dirname(resolved) === path.resolve(dbRoot, 'roz-workspaces') || isRetainedRozWorkspace(dbRoot, resolved);
 }
 
 /**
@@ -65,7 +82,7 @@ export function findActiveRozContext(
   turnScoped = false,
 ): ActiveRozRunContext | null {
   if (!hasRozSessionsTable()) return null;
-  const resolvedDirectory = path.resolve(directory);
+  const resolvedDirectory = isRozWorktree(directory) ? canonicalFuturePath(directory) : path.resolve(directory);
   const row = getConnection()
     .prepare(
       `SELECT r.owner, b.role,

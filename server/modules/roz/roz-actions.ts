@@ -5,6 +5,7 @@ import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozExecution } from '@/shared/index.js';
 
 import { validateConsolidationSettings, validateDigestSettings } from './roz-digest-settings.js';
+import { effectiveCwd } from './roz-paths.js';
 import { rozWorkspace } from './roz-workspace.js';
 import { RozError } from './roz-i18n.js';
 import { openRozSession } from './roz-session.js';
@@ -136,7 +137,10 @@ export async function executeTaskCommand(
   let validatedExecution: RozExecution | undefined;
   if (['model', 'execution'].includes(String(body.action))) {
     const task = rozService.task(owner, taskId);
-    validatedExecution = await resolveTaskExecution(body, task, resolveRozModelWorkspace(owner, task.cwd));
+    // Only catalog discovery may use the source before checkout. Invalid records never fall back.
+    const state = task.worktree?.state;
+    const catalogPath = state === 'ready' || state === 'invalid' ? effectiveCwd(task) : task.cwd;
+    validatedExecution = await resolveTaskExecution(body, task, resolveRozModelWorkspace(owner, catalogPath));
   }
   return runWebCommand(owner, `task.command:${taskId}`, body, () =>
     rozService.change(owner, taskId, input, validatedExecution),

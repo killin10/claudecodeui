@@ -3,9 +3,9 @@ import * as fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { getConnection, getDatabasePath, rozDb } from '@/modules/database/index.js';
+import { getConnection, getDatabasePath, rozDb, rozWorktreeRoot } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import { AppError, redactSessionText, type RozWorkspaceRow } from '@/shared/index.js';
+import { AppError, canonicalFuturePath, redactSessionText, type RozWorkspaceRow } from '@/shared/index.js';
 
 import { summarizeMemoryTopic, type RozContextSnapshot } from '../../../shared/roz.js';
 
@@ -116,6 +116,11 @@ const limitFor = (field: string) => field === 'memory' ? 16384 : 8192;
 
 function initialize(row: RozWorkspaceRow, root = row.directory || defaultRoot(row), scope: 'all' | 'consolidation' = 'all') {
   checkPath(root);
+  const canonical = canonicalFuturePath(root);
+  const managed = rozWorktreeRoot();
+  if (canonical === managed || canonical.startsWith(managed + path.sep) || managed.startsWith(canonical + path.sep)) {
+    reject('Roz 工作区不能与 Worktree 托管目录重叠。');
+  }
   if (!stat(root) && !row.directory) fs.mkdirSync(root, { mode: 0o700 });
   if (!row.directory && root === defaultRoot(row) && (fs.statSync(root).mode & 0o777) !== 0o700) {
     fs.chmodSync(root, 0o700);

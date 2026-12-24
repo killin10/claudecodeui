@@ -1,4 +1,6 @@
 import {
+  rozDb,
+  isRozWorktree,
   rozSession,
   rozWorkspace,
   findActiveRozContext,
@@ -9,6 +11,7 @@ import {
   registerRuntimeRunInterceptor,
 } from '@/modules/providers/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
+import { managedWorktrees } from '@/modules/worktrees/index.js';
 import { AppError, dispatchIdentity } from '@/shared/index.js';
 import type {
   ActiveRozRunContext,
@@ -17,6 +20,7 @@ import type {
   RuntimeRunInterceptor,
 } from '@/shared/index.js';
 
+import { requireReadyWorktree } from './roz-worktree.js';
 import { rozContext } from './roz-context-store.js';
 
 type RozChatRunner = (
@@ -98,8 +102,29 @@ export function createRozRuntimeInterceptor(runChat: RozChatRunner): RuntimeRunI
     if (!session || !rozSession(session.session_id) || session.provider !== provider.id) {
       return Promise.reject(new Error('Roz session not found.'));
     }
-    return runChat(session.session_id, Number(writer.userId), command, writer, (output, selection) => {
+    return runChat(session.session_id, Number(writer.userId), command, writer, async (output, selection) => {
       if (provider.id !== selection.provider) throw new Error('Roz executor changed.');
+      const owner = Number(writer.userId);
+      const bindingForTurn = () => rozDb.dispatchedTaskBinding(session.session_id, dispatchIdentity.getStore() ?? '', owner);
+      const binding = bindingForTurn();
+      const task = binding && rozDb.getTask(owner, binding.task);
+      if (binding && task?.worktree) {
+        const { cwd } = binding;
+        if (cwd !== session.project_path || cwd !== options.cwd || cwd !== options.projectPath || cwd !== binding.inputCwd) {
+          throw new Error('Worktree 会话目录不匹配。');
+        }
+        const ready = requireReadyWorktree(task, cwd);
+        if (ready.generation !== binding.generation) throw new Error('Worktree 代次已改变。');
+        await managedWorktrees.verify(ready);
+        const current = rozDb.getTask(owner, task.id);
+        if (!current || JSON.stringify(requireReadyWorktree(current, cwd)) !== JSON.stringify(ready)
+          || sessionsDb.getSessionById(session.session_id)?.project_path !== cwd
+          || JSON.stringify(bindingForTurn()) !== JSON.stringify(binding)) {
+          throw new Error('Worktree 任务已改变。');
+        }
+      } else if (isRozWorktree(session.project_path) || (binding && (!task || binding.generation != null))) {
+        throw new Error('无法确认 Worktree 会话归属。');
+      }
       const model = selection.model || session.model;
       // The interactive run has committed its user message by this point. Echo
       // only the opaque receipt, not the text, and never forward it to a provider.

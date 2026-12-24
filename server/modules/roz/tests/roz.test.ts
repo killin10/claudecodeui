@@ -91,8 +91,11 @@ test('reviewers must request a specific rewrite when readability impairs underst
 });
 
 test('background readability rules leave the main prompt byte-for-byte unchanged', () => {
-  // Pin the main prompt from 5ace982b without duplicating its full text.
-  assert.equal(createHash('sha256').update(rozInstructions('')).digest('hex'),
+  // Only the opt-in Worktree guidance is new; preserve the rest of the pinned prompt.
+  const main = rozInstructions('');
+  assert.match(main, /worktree:true.*worktreeBranchMode:create/);
+  const previous = main.replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
+  assert.equal(createHash('sha256').update(previous).digest('hex'),
     'f73ec323b1c6359ac3c01f4620845a8b7786cd423e6aae6980b69e84ef6cf7df');
 });
 

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { nextScheduleTime, scheduleTiming } from '@/modules/schedules/index.js';
 import { providerCapabilitiesService, providerRuntimeService } from '@/modules/providers/index.js';
 import { submissionDispatcher } from '@/modules/session-control/index.js';
-import { getConnection, rozDb } from '@/modules/database/index.js';
+import { getConnection, isRozWorktree, rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import {
   rozProviders,
@@ -24,7 +24,7 @@ import { validateConsolidationSettings } from './roz-digest-settings.js';
 import { rozContext } from './roz-context-store.js';
 import { recordTaskEvent, type referencedEvents, type taskContext } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
-import { rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
+import { effectiveCwd, type planTaskWorktree, rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
 import { wakeRozWorker } from './roz-wake.js';
 
 type RozRunInputBase = {
@@ -374,7 +374,8 @@ function task(owner: number, id: string): RozTask {
 
 function ensureRozSession(owner: number, id: string, selection: RozExecution, replace = false, directoryOverride?: string,
   role: RozRun['role'] = 'executor') {
-  const cwd = directoryOverride ?? ((id && task(owner, id).cwd) || rozDb.getWorkspacePath(owner));
+  const item = id ? task(owner, id) : undefined;
+  const cwd = item?.worktree ? effectiveCwd(item) : directoryOverride ?? (item?.cwd || rozDb.getWorkspacePath(owner));
   const previous = rozDb.findLatestRozSession(owner, id, role);
   if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
     return previous.id;
@@ -455,7 +456,7 @@ function askBeforeRun(owner: number, current: RozTask, prompt: string, now: numb
 
 // Called only for a task without runs, including an explicitly cleared dependency list.
 function reconcileFirstRun(owner: number, current: RozTask) {
-  if (current.status !== 'queued' || current.questionId || current.deletion) return;
+  if (current.status !== 'queued' || current.questionId || current.deletion || current.worktree?.state === 'invalid') return;
   if (current.dependsOn?.length) {
     const states = rozDb.dependencyStates(owner, current.dependsOn);
     if (states.some(unavailableDependency)) {
@@ -520,7 +521,7 @@ function schedule(
     history,
   };
   const payload: RozRunInput = current
-    ? { ...baseInput, task: current, upstreamTasks, review, humanReviewReply, refreshReview }
+    ? { ...baseInput, task: { ...current, cwd: effectiveCwd(current) }, upstreamTasks, review, humanReviewReply, refreshReview }
     : { ...baseInput, rozName: displayName(owner) };
   const input = serializeRozRunInput(payload);
   rozDb.insertRun({
@@ -878,9 +879,14 @@ export const rozService = {
     });
     return { ...persisted, ...governance, ...rozContext.settings(owner) };
   },
-  create(owner: number, selection: RozExecution, args: Record<string, unknown>, createdByRunId?: string | null) {
+  create(owner: number, selection: RozExecution, args: Record<string, unknown>, createdByRunId?: string | null,
+    plan?: Awaited<ReturnType<typeof planTaskWorktree>>) {
     return runCommittedTransaction(() => {
-      const id = randomUUID();
+      const id = plan?.id ?? randomUUID();
+      if ((args.worktree ?? false) !== Boolean(plan) || (!plan && (args.worktreeBranch !== undefined || args.worktreeBranchMode !== undefined))
+        || (plan && (args.cron !== undefined || args.runAt !== undefined))) invalid('actionUnavailable');
+      const cwd = bounded(args.cwd, 'cwd', 4096, true);
+      if (cwd && isRozWorktree(cwd)) invalid('workspacePath');
       const title = bounded(args.title, 'title', 200);
       const requirement = bounded(args.requirement, 'requirement');
       const criteria = bounded(args.criteria, 'criteria', 8000);
@@ -902,7 +908,7 @@ export const rozService = {
         provider: selection.provider,
         effort: selection.effort,
         permissionMode: selection.permissionMode,
-        cwd: bounded(args.cwd, 'cwd', 4096, true),
+        cwd, worktree: plan?.record,
         reviewPolicy: reviewPolicy(args.review),
         createdByRunId: createdByRunId ?? null,
         dependsOn,
@@ -1036,6 +1042,10 @@ export const rozService = {
   change(owner: number, id: string, input: Record<string, unknown>, parsedExecution?: RozExecution) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
+      if (item.worktree && (input.action === 'directory' || input.cron !== undefined || input.runAt !== undefined))
+        invalid('actionUnavailable', 409);
+      if (input.worktree !== undefined || input.worktreeBranch !== undefined || input.worktreeBranchMode !== undefined)
+        invalid('actionUnavailable', 409);
       // All accepted changes below advance revision. Rejected changes roll back the refund too.
       const retired = item.reviewPolicy && rozDb.cancelPendingReviews(id);
       const finishChange = () => {
@@ -1085,7 +1095,9 @@ export const rozService = {
         return finishChange();
       }
       if (action === 'directory') {
-        rozDb.updateTaskCwd(id, bounded(input.cwd, 'cwd', 4096, true), Date.now());
+        const cwd = bounded(input.cwd, 'cwd', 4096, true);
+        if (cwd && isRozWorktree(cwd)) invalid('workspacePath');
+        rozDb.updateTaskCwd(id, cwd, Date.now());
         return finishChange();
       }
       if (action === 'model' || action === 'execution') {
@@ -1108,6 +1120,13 @@ export const rozService = {
         }
       } else if ((action === 'stop' || action === 'end') && item.status !== 'completed') {
         rozDb.cancelQueuedTaskRuns(id);
+        // A stop can also retire a blocked reviewer above. Only release that exact cancelled run;
+        // a partial checkout or damaged record still requires inspection before reuse.
+        const w = item.worktree;
+        if ((w?.state === 'pending' || w?.state === 'ready') && w.blockedRunId
+          && rozDb.hasRunInState({ id: w.blockedRunId, owner, task: id, state: 'cancelled' })) {
+          rozDb.saveWorktree(owner, id, { ...w, blockedRunId: undefined, reason: undefined });
+        }
         rozDb.clearTaskQuestion(id);
         status = active ? 'stopping' : action === 'end' ? 'completed' : 'stopped';
         if (active && action === 'end')

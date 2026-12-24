@@ -1,3 +1,4 @@
+import { isRozWorktree } from '@/modules/database/index.js';
 import type {
   GitCommandRunner,
   ListWorktreesInput,
@@ -109,12 +110,12 @@ export async function listWorktrees(
     process.platform === 'win32' ? value.toLowerCase() : value;
 
   const worktrees = await mapWithConcurrency(
-    entries,
+    entries.filter(entry => !isRozWorktree(entry.path)),
     WORKTREE_LIST_CONCURRENCY,
-    async (entry: WorktreePorcelainEntry, index: number): Promise<WorktreeDescriptor> => {
+    async (entry: WorktreePorcelainEntry): Promise<WorktreeDescriptor> => {
       const [changedFileCount, aheadBehind, lastCommit] = await Promise.all([
         countChangedFiles(entry.path, runGit),
-        countAheadBehind(repositoryRoot, baseBranch, index === 0 ? null : entry.branch, runGit),
+        countAheadBehind(repositoryRoot, baseBranch, entry === mainEntry ? null : entry.branch, runGit),
         readLastCommit(entry.path, runGit),
       ]);
 
@@ -124,7 +125,7 @@ export async function listWorktrees(
         path: entry.path,
         branch: entry.branch,
         headSha: entry.headSha,
-        isMain: index === 0,
+        isMain: entry === mainEntry,
         isCurrent: comparable(entry.path) === comparable(requestedPath),
         isLocked: entry.isLocked,
         isDetached: entry.isDetached,

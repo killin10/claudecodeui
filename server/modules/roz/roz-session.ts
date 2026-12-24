@@ -1,13 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 
-import { rozDb, projectsDb, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
+import { isRozWorktree, rozDb, projectsDb, sessionControlDb, sessionsDb } from '@/modules/database/index.js';
 import { isProviderNativeHistoryAvailable, providerModelsService } from '@/modules/providers/index.js';
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients, chatRunRegistry } from '@/modules/websocket/index.js';
 import { dispatchIdentity, isOwnerScopedProvider } from '@/shared/index.js';
 import type { RozExecution, ProviderRuntimeWriter, SessionSubmission } from '@/shared/index.js';
 
+import { requireReadyWorktree } from './roz-worktree.js';
 import { rozStrings } from './roz-i18n.js';
 import { mainTaskContext } from './roz-events.js';
 import { extractRunUsage, type RozRunUsage } from './roz-run-usage.js';
@@ -34,8 +35,11 @@ export function rozNotificationTitle(owner: number, sessionId: string, provider:
 export async function ensureRuntimeSession(owner: number, id: string) {
   const rozSession = rozDb.getRozSessionForEnsure(owner, id);
   if (!rozSession) throw new Error(rozStrings(owner).denied);
+  const task = rozSession.task && rozService.task(owner, rozSession.task);
+  if (task && task.worktree) requireReadyWorktree(task, rozSession.directory);
+  else if (isRozWorktree(rozSession.directory)) throw new Error('Worktree 缺少任务记录。');
+  else if (!rozSession.session) await mkdir(rozSession.directory, { recursive: true, mode: 0o700 });
   if (rozSession.session) return rozSession.session;
-  await mkdir(rozSession.directory, { recursive: true, mode: 0o700 });
   // Owner-scoped providers accept only registered projects. This path came from the binding.
   if (isOwnerScopedProvider(rozSession.provider) && !projectsDb.getProjectPath(rozSession.directory)) {
     projectsDb.createProjectPath(rozSession.directory);

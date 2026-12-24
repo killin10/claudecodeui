@@ -204,6 +204,7 @@ export type {
   RozSettings,
   RozStatus,
   RozTask,
+  RozWorktree,
   RozTaskEvent,
   RozTaskSessionContext,
   RozArchivedMainTurn,

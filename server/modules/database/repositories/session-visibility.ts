@@ -1,5 +1,7 @@
+import path from 'node:path';
+
 import { getConnection } from '@/modules/database/connection.js';
-import { hasRozSessionsTable } from '@/modules/database/repositories/roz-session.db.js';
+import { hasRozSessionsTable, rozWorktreeRoot } from '@/modules/database/repositories/roz-session.db.js';
 import { isOwnerScopedProvider, OWNER_SCOPED_PROVIDERS } from '@/shared/index.js';
 
 /**
@@ -73,8 +75,11 @@ export function canAccessIndexedSession(session: string, owner: unknown): boolea
  * SQL clause hiding Roz workspaces from ordinary project listings.
  * Consumed by `projects.db.ts`.
  */
-export function projectRozExclusionClause(tableAlias = 'projects'): string {
-  return hasRozSessionsTable()
-    ? ` AND NOT EXISTS (SELECT 1 FROM roz_sessions b WHERE b.directory=${tableAlias}.project_path)`
+export function projectRozExclusionClause(tableAlias = 'projects') {
+  const root = rozWorktreeRoot();
+  const column = tableAlias + '.project_path';
+  const sessions = hasRozSessionsTable()
+    ? ` AND NOT EXISTS (SELECT 1 FROM roz_sessions b WHERE b.directory=${column})`
     : '';
+  return { clause: `${sessions} AND ${column} <> ? AND instr(${column}, ?) <> 1`, params: [root, root + path.sep], root };
 }

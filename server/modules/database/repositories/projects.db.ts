@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { getConnection } from '@/modules/database/connection.js';
+import { isRozWorktree } from '@/modules/database/repositories/roz-session.db.js';
 import { projectRozExclusionClause } from '@/modules/database/repositories/session-visibility.js';
 import type { CreateProjectPathResult, ProjectRepositoryRow } from '@/shared/types.js';
 import { normalizeProjectPath } from '@/shared/utils.js';
@@ -14,6 +15,16 @@ function normalizeProjectDisplayName(projectPath: string, customProjectName: str
 
     const directoryName = path.basename(projectPath);
     return directoryName || projectPath;
+}
+
+function visibleProjects(archived: number) {
+    const { clause, params, root } = projectRozExclusionClause();
+    const rows = getConnection().prepare(`
+        SELECT project_id, project_path, custom_project_name, isStarred, isArchived
+        FROM projects WHERE isArchived = ?${clause}
+    `).all(archived, ...params) as ProjectRepositoryRow[];
+    // Old project rows may use a symlink or a macOS /var alias instead of the canonical prefix.
+    return rows.filter(row => !isRozWorktree(row.project_path, root));
 }
 
 export const projectsDb = {
@@ -88,12 +99,7 @@ export const projectsDb = {
     },
 
     getProjectPaths(): ProjectRepositoryRow[] {
-        const db = getConnection();
-        return db.prepare(`
-            SELECT project_id, project_path, custom_project_name, isStarred, isArchived
-            FROM projects
-            WHERE isArchived = 0${projectRozExclusionClause()}
-        `).all() as ProjectRepositoryRow[];
+        return visibleProjects(0);
     },
 
     /**
@@ -101,12 +107,7 @@ export const projectsDb = {
      * hidden workspaces without reintroducing them into the active sidebar list.
      */
     getArchivedProjectPaths(): ProjectRepositoryRow[] {
-        const db = getConnection();
-        return db.prepare(`
-            SELECT project_id, project_path, custom_project_name, isStarred, isArchived
-            FROM projects
-            WHERE isArchived = 1${projectRozExclusionClause()}
-        `).all() as ProjectRepositoryRow[];
+        return visibleProjects(1);
     },
 
     getCustomProjectName(projectPath: string): string | null {

@@ -694,7 +694,7 @@ test('session-visibility helpers preserve owner-scoped and assistant-hidden filt
     assert.equal(canAccessIndexedSession('vis-alice-assistant', 'not-a-number'), false);
 
     // Project queries hide both active and archived Roz workspace directories.
-    assert.match(projectRozExclusionClause(), /NOT EXISTS \(SELECT 1 FROM roz_sessions/);
+    assert.match(projectRozExclusionClause().clause, /NOT EXISTS \(SELECT 1 FROM roz_sessions/);
     assert.deepEqual(
       projectsDb.getProjectPaths().map((p) => p.project_path),
       [sharedProject],

@@ -39,6 +39,9 @@ function toNullableId(value: string | null | undefined): string | null {
 const RUN_WITH_GOVERNANCE = `FROM roz_runs r
 LEFT JOIN roz_tasks t ON t.id = r.task_id AND t.owner = r.owner
 LEFT JOIN roz_profiles a ON a.owner = r.owner`;
+// CASE keeps malformed JSON local to one task. Its first claim records a durable, non-runnable reason.
+const NOT_BLOCKED = `CASE WHEN json_valid(t.worktree)
+  THEN json_extract(t.worktree, '$.blockedRunId') IS NOT r.id ELSE 1 END`;
 const QUEUED_AND_READY = `r.state = 'queued'
   AND COALESCE(a.target, '') = ''
   AND (
@@ -46,6 +49,7 @@ const QUEUED_AND_READY = `r.state = 'queued'
     OR (
       t.status IN ('queued', 'running')
       AND t.deletion = 0
+      AND ${NOT_BLOCKED}
       AND COALESCE(a.paused, 0) = 0
       AND (COALESCE(a.max_concurrent_runs, 0) = 0 OR (
         SELECT COUNT(*) FROM roz_runs act
@@ -474,9 +478,13 @@ export const rozRunsDb = {
       .run(new Date().toISOString(), taskId);
   },
 
-  hasRunInState(filter: { owner?: number; task?: string; state: 'active' | 'queued' }): boolean {
+  hasRunInState(filter: { id?: string; owner?: number; task?: string; state: 'active' | 'queued' | 'cancelled' }): boolean {
     const clauses = ['state = ?'];
     const params: Array<string | number | null> = [filter.state];
+    if (filter.id !== undefined) {
+      clauses.push('id = ?');
+      params.push(filter.id);
+    }
     if (filter.owner !== undefined) {
       clauses.push('owner = ?');
       params.push(filter.owner);
@@ -588,6 +596,17 @@ export const rozRunsDb = {
       .run(toNullableId(submissionId), toNullableId(capability), instruction, runId);
   },
 
+  /** Runtime interceptor checks the actual dispatch, not a newer run in a reused session. */
+  dispatchedTaskBinding(session: string, submission: string, owner: number) {
+    return getConnection().prepare(`SELECT b.task_id AS task, b.cwd,
+      json_extract(r.input, '$.task.cwd') AS inputCwd,
+      json_extract(r.input, '$.task.worktree.generation') AS generation
+      FROM roz_sessions b LEFT JOIN roz_runs r ON r.roz_session_id=b.id AND r.owner=b.owner
+        AND r.task_id=b.task_id AND r.session_id=b.session_id AND r.submission_id=? AND r.state='active'
+      WHERE b.owner=? AND b.session_id=? AND b.task_id IS NOT NULL`)
+      .get(submission, owner, session) as { task: string; cwd: string; inputCwd: string | null; generation: number | null } | undefined;
+  },
+
   getActiveRunExecutionSnapshot(sessionId: string, submissionId: string, owner: number): RozExecution | undefined {
     return getConnection()
       .prepare(
@@ -628,6 +647,21 @@ export const rozRunsDb = {
     );
   },
 
+  /** Roz worker fences every asynchronous preparation against this exact unsubmitted claim. */
+  ownsWorktreeClaim(run: RozRun) {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_runs
+      WHERE id=? AND owner=? AND task_id=? AND roz_session_id=? AND state='active'
+        AND submission_id IS NULL AND reported=0`)
+      .get(run.id, run.owner, run.task, run.rozSessionId));
+  },
+
+  /** Called inside the worker's task update transaction; do not rewrite input, seq, role or revision. */
+  unclaimWorktreeRun(id: string) {
+    const result = getConnection().prepare(`UPDATE roz_runs SET state='queued', started_at=NULL, capability=NULL
+      WHERE id=? AND state='active' AND submission_id IS NULL`).run(id);
+    if (!result.changes) throw new Error('Worktree 任务已投递。');
+  },
+
   setRunSession(runId: string, sessionId: string) {
     getConnection()
       .prepare('UPDATE roz_runs SET session_id = ? WHERE id = ?')
@@ -648,23 +682,7 @@ export const rozRunsDb = {
           `SELECT 1 WHERE
             EXISTS (SELECT 1 FROM roz_runs WHERE state = 'active')
             OR EXISTS (
-              SELECT 1 FROM roz_runs r
-              LEFT JOIN roz_profiles a ON a.owner = r.owner
-              WHERE r.state = 'queued'
-                AND (
-                  r.task_id IS NULL
-                  OR (
-                    COALESCE(a.paused, 0) = 0
-                    AND (
-                      COALESCE(a.daily_run_limit, 0) = 0
-                      OR (
-                        SELECT COUNT(*) FROM roz_runs daily
-                        WHERE daily.owner = r.owner AND daily.task_id IS NOT NULL
-                          AND daily.state <> 'cancelled' AND daily.started_at >= ?
-                      ) < a.daily_run_limit
-                    )
-                  )
-                )
+              SELECT 1 ${RUN_WITH_GOVERNANCE} WHERE ${QUEUED_AND_READY}
             )
             OR EXISTS (SELECT 1 FROM roz_tasks WHERE deletion = 1)
             OR EXISTS (SELECT 1 FROM roz_profiles WHERE error = '' AND target <> '')`,

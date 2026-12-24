@@ -49,7 +49,7 @@ const TASK_RUN_IN_BUDGET_WINDOW = `task_id IS NOT NULL AND state <> 'cancelled' 
 
 /** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
 const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model,
-  t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.provider, t.depends_on, t.review_policy,
+  t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.worktree, t.provider, t.depends_on, t.review_policy,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
   (SELECT r.session_id FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
     WHERE r.task_id=t.id AND r.owner=t.owner AND b.role='executor'
@@ -104,10 +104,28 @@ const TASK_DISPLAY_PROJECTION_SQL = `${ROZ_TASK_PROJECTION_SQL},
     WHERE r.task_id = t.id AND r.state IN ('active', 'queued') AND r.reported = 0
   ) END AS startedOpenRun`;
 
-type TaskRow = RozTask & { depends_on: string; review_policy: string };
+type TaskRow = Omit<RozTask, 'worktree'> & { depends_on: string; review_policy: string; worktree: string | null };
 
-function decodeTask({ depends_on, review_policy, ...row }: TaskRow): RozTask {
-  return { ...row, dependsOn: JSON.parse(depends_on), reviewPolicy: review_policy ? JSON.parse(review_policy) : null };
+function decodeWorktree(raw: string | null): RozTask['worktree'] {
+  if (raw === null) return null;
+  const invalid = { state: 'invalid' as const, reason: 'Worktree 记录损坏，已阻止运行。' };
+  try {
+    const w = JSON.parse(raw);
+    if (w?.state === 'invalid') return { ...invalid, blockedRunId: w.blockedRunId };
+    if (!w || !['pending', 'creating', 'ready', 'removing', 'removed'].includes(w.state)
+      || !['auto', 'existing', 'create'].includes(w.branchMode)
+      || ![w.repoRoot, w.commonDir, w.worktreePath, w.branch].every(s => typeof s === 'string' && s)
+      || typeof w.relativeDir !== 'string' || typeof w.branchOwned !== 'boolean'
+      || !Number.isSafeInteger(w.generation) || w.generation < 1
+      || (w.state === 'pending' && w.branchOwned)
+      || (w.state === 'ready' && (w.branchOwned !== (w.branchMode !== 'existing')
+        || typeof w.baseSha !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(w.baseSha)))) return invalid;
+    return w;
+  } catch { return invalid; }
+}
+
+function decodeTask({ depends_on, review_policy, worktree, ...row }: TaskRow): RozTask {
+  return { ...row, worktree: decodeWorktree(worktree), dependsOn: JSON.parse(depends_on), reviewPolicy: review_policy ? JSON.parse(review_policy) : null };
 }
 
 // Resolve the entire page in one owner-scoped read, including parents outside the page.
@@ -155,6 +173,15 @@ export const rozTasksDb = {
       .prepare(`SELECT ${ROZ_TASK_PROJECTION_SQL} FROM roz_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
       .get(id, owner) as TaskRow | undefined;
     return row && decodeTask(row);
+  },
+
+  /** Roz worker has checked the generation, operation and run inside this same transaction. */
+  saveWorktree(owner: number, id: string, record: NonNullable<RozTask['worktree']>) {
+    const updated = getConnection().prepare(`UPDATE roz_tasks SET worktree=?,
+      status=CASE WHEN ? AND status='running' THEN 'queued' ELSE status END
+      WHERE owner=? AND id=? AND worktree IS NOT NULL`)
+      .run(JSON.stringify(record), Number(Boolean(record.blockedRunId)), owner, id);
+    if (!updated.changes) throw new Error('Worktree 任务已改变。');
   },
 
   getTaskForDisplay(owner: number, id: string): RozTask | undefined {
@@ -205,10 +232,11 @@ export const rozTasksDb = {
     createdByRunId?: string | null;
     dependsOn?: string[];
     reviewPolicy?: RozTask['reviewPolicy'];
+    worktree?: RozTask['worktree'];
   }) {
     getConnection()
       .prepare(
-        `INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id,depends_on,review_policy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id,depends_on,review_policy,worktree) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.id,
@@ -227,6 +255,7 @@ export const rozTasksDb = {
         input.createdByRunId ?? null,
         JSON.stringify(input.dependsOn ?? []),
         input.reviewPolicy ? JSON.stringify(input.reviewPolicy) : '',
+        input.worktree ? JSON.stringify(input.worktree) : null,
       );
   },
 

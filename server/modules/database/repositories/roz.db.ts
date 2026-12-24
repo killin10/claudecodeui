@@ -775,6 +775,11 @@ export function initializeRoz(db: Database) {
         rozRunsDb.markLegacyMainTools(null, db);
       }
 
+      if (!getColumnNames(db, 'roz_tasks').includes('worktree')) {
+        db.exec('ALTER TABLE roz_tasks ADD COLUMN worktree TEXT');
+        rozRunsDb.markLegacyMainTools(null, db);
+      }
+
       const addReview = !getColumnNames(db, 'roz_tasks').includes('review_policy');
       const addRole = !getColumnNames(db, 'roz_sessions').includes('role');
       if (addReview) db.exec("ALTER TABLE roz_tasks ADD COLUMN review_policy TEXT NOT NULL DEFAULT ''");

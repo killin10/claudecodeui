@@ -14,6 +14,7 @@ import { rozSessionReader } from './roz-session-reader.service.js';
 import { reportResult, reviewResult } from './roz-results.js';
 import { recordTaskEvent, referencedEvents } from './roz-events.js';
 import { rozContext } from './roz-context-store.js';
+import { effectiveCwd, planTaskWorktree } from './roz-paths.js';
 import { rozWorkspace } from './roz-workspace.js';
 import { rozService, bounded, command, parseRozRunInput, parseExecution, type RozRunInput } from './roz.service.js';
 
@@ -121,7 +122,10 @@ const tools = [
       deadline: { type: 'string', description: 'Optional ISO-8601 deadline with explicit timezone offset; escalates automatically if unfinished.' },
       timezone: { type: 'string', description: 'IANA timezone for cron, runAt, or deadline (defaults to UTC).' },
       requirement: text,
-      cwd: { type: 'string', description: 'Optional server directory explicitly requested for this task.' },
+      cwd: { type: 'string', description: 'Existing server directory. Required for worktree.' },
+      worktree: { type: 'boolean', description: 'Isolate this task in a Git worktree. No cron or runAt.' },
+      worktreeBranch: { type: 'string', description: 'Short branch name. Omit to create roz/<taskUUID>. Requires worktree.' },
+      worktreeBranchMode: { type: 'string', enum: ['existing', 'create'], description: 'Only with worktreeBranch. Default existing; create requires an unused name locally and on origin.' },
       provider: {
         type: 'string',
         enum: Object.keys(rozProviders),
@@ -243,7 +247,7 @@ async function report(run: RozRun & { capability: string }, input: RozRunInput, 
         && !rozService.reviewConflict(run, current)) {
       const defaults = rozService.preferences(run.owner);
       reviewer = await resolveTaskExecution(policy, defaults.reviewExecution ?? defaults,
-        current.cwd || rozDb.getWorkspacePath(run.owner) || undefined, 'reviewer');
+        effectiveCwd(current) || rozDb.getWorkspacePath(run.owner) || undefined, 'reviewer');
     }
   }
   return command(run.owner, 'report:' + id, args, () => {
@@ -337,6 +341,8 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
   if (name === 'create_task') {
     const cwd = args.cwd ? await rozWorkspace.resolveDirectory(args.cwd, false) : '';
     if (!liveRun(run.capability)) throw new Error('Roz turn has ended.');
+    const plan = await planTaskWorktree(args, cwd);
+    // Read the existing project's catalog before checkout. Runtime allocation validates again in the tree.
     const defaults = rozService.preferences(owner);
     const configuredTaskDefault = defaults.taskExecution ?? null;
     const baseExecution = configuredTaskDefault ?? run;
@@ -353,7 +359,7 @@ async function invoke(run: RozRun & { capability: string }, name: string, args: 
           ...args,
           cwd,
         },
-        run.id,
+        run.id, plan,
       ),
     );
   }

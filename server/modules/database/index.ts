@@ -46,6 +46,8 @@ export {
   rozHistoryRequest,
   rozSession,
   rozWorkspace,
+  rozWorktreeRoot,
+  isRozWorktree,
   findActiveRozContext,
 } from './repositories/roz-session.db.js';
 // Used by the roz module for all agent_* persistence and cross-table run lookups.

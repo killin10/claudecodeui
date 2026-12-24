@@ -109,10 +109,11 @@ export const rozWorkspaceDb = {
     );
   },
 
-  listOtherOwnerWorkspaces(owner: number): Array<{ directory: string; target: string }> {
+  /** Workspace moves exclude the caller; the shared Worktree root must exclude every owner. */
+  listWorkspacePaths(excludeOwner?: number): Array<{ directory: string; target: string }> {
     return getConnection()
-      .prepare('SELECT directory, target FROM roz_profiles WHERE owner <> ?')
-      .all(owner) as Array<{ directory: string; target: string }>;
+      .prepare('SELECT directory, target FROM roz_profiles WHERE owner IS NOT ?')
+      .all(excludeOwner ?? null) as Array<{ directory: string; target: string }>;
   },
 
   requestWorkspaceMove(owner: number, target: string, renamesJson: string, expectedDirectory: string): boolean {

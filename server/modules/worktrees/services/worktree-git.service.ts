@@ -1,17 +1,21 @@
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution (same choice as routes/git.js).
 import spawn from 'cross-spawn';
 
+import { isRozWorktree } from '@/modules/database/index.js';
 import type { GitCommandResult, GitCommandRunner, WorktreePorcelainEntry } from '@/shared/types.js';
-import { AppError, normalizeProjectPath } from '@/shared/utils.js';
+import { AppError, canonicalFuturePath, normalizeProjectPath } from '@/shared/utils.js';
 
 /**
  * Default `GitCommandRunner`: spawns `git <args>` in `cwd` and captures output.
  * Rejects with an `AppError` carrying git's stderr when the command fails, so
  * callers (and ultimately the API client) see the real git diagnostic.
  */
-export function runGitCommand(args: string[], cwd: string): Promise<GitCommandResult> {
+export function runGitCommand(args: string[], cwd: string, options?: { timeout: number; env: NodeJS.ProcessEnv }): Promise<GitCommandResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd, shell: false });
+    const child = spawn('git', args, { cwd, shell: false, ...options });
+    child.stdin?.end();
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
 
     let stdout = '';
     let stderr = '';
@@ -96,8 +100,10 @@ export function parseWorktreeListPorcelain(output: string): WorktreePorcelainEnt
     }
   };
 
-  for (const rawLine of output.split('\n')) {
-    const line = rawLine.trimEnd();
+  // NUL porcelain keeps spaces, non-ASCII names and newlines literal.
+  const nul = output.includes('\0');
+  for (const rawLine of output.split(nul ? '\0' : '\n')) {
+    const line = nul ? rawLine : rawLine.trimEnd();
     if (!line) {
       flush();
       continue;
@@ -149,7 +155,7 @@ export async function listWorktreePorcelainEntries(
 ): Promise<WorktreePorcelainEntry[]> {
   let output: string;
   try {
-    const result = await runGit(['worktree', 'list', '--porcelain'], projectPath);
+    const result = await runGit(['worktree', 'list', '--porcelain', '-z'], projectPath);
     output = result.stdout;
   } catch (error) {
     throw new AppError('Not a git repository', {
@@ -183,7 +189,9 @@ export function findWorktreeEntryByPath(
   const comparable = (value: string) =>
     process.platform === 'win32' ? value.toLowerCase() : value;
 
-  const match = entries.find((entry) => comparable(entry.path) === comparable(normalized));
+  const target = comparable(canonicalFuturePath(normalized));
+  const match = entries.find((entry) => comparable(entry.path) === comparable(normalized))
+    ?? entries.find(entry => comparable(canonicalFuturePath(entry.path)) === target);
   if (!match) {
     throw new AppError('Path is not a worktree of this repository', {
       code: 'WORKTREE_NOT_FOUND',
@@ -191,6 +199,10 @@ export function findWorktreeEntryByPath(
     });
   }
 
+  // Always act on the registration, never on an alternate spelling supplied by the caller.
+  if (isRozWorktree(match.path) || isRozWorktree(normalized)) {
+    throw new AppError('托管目录只能在 Roz 任务中使用「清理 Worktree」。', { code: 'ROZ_WORKTREE_MANAGED', statusCode: 403 });
+  }
   return match;
 }
 

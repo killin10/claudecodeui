@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import {
   getDatabasePath,
+  rozWorktreeRoot,
   rozDb,
   projectsDb,
   sessionsDb,
@@ -102,7 +103,7 @@ function sources(row: Workspace) {
 }
 
 function checkOtherOwners(owner: number, target: string) {
-  const rows = rozDb.listOtherOwnerWorkspaces(owner);
+  const rows = rozDb.listWorkspacePaths(owner);
   if (
     rows.some((row) =>
       [row.directory, row.target].some((dir) => dir && (contains(dir, target) || contains(target, dir))),
@@ -118,7 +119,7 @@ async function plan(row: Workspace, input: unknown, renames: Record<string, unkn
   const roots = sources(row);
   const contextRoot = rozContext.initialize(row);
   if (!row.directory) roots.push({ source: contextRoot, prefix: '' });
-  const reserved = [...roots.map((item) => item.source), rozWorkspacesRoot(dbRoot)];
+  const reserved = [...roots.map((item) => item.source), rozWorkspacesRoot(dbRoot), rozWorktreeRoot()];
   if (
     contains(target, dbRoot) ||
     /^roz-data(?:-[a-f0-9]{24})?(?:[\\/]|$)/i.test(path.relative(dbRoot, target)) ||
