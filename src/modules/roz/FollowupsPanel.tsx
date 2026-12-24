@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 
 import { FollowupsContext as Context } from '@/modules/roz/context/FollowupsContext';
 import type { ChatMessage } from '@/shared/types';
+import { cn } from '@/shared/utils';
 import { useFollowups } from '@/modules/roz/hooks/useFollowups';
 import { FOLLOWUP_DAY, FOLLOWUP_LIMITS as limits, type Followup, type RozTaskEvent } from '@shared/roz';
 
@@ -39,7 +40,7 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
       data-quote-ignore="true"
       title={label}
       aria-label={label}
-      className={existing ? primary : action + ' text-muted-foreground'}
+      className={cn(existing ? primary : action + ' text-muted-foreground', event && 'sm:ms-auto')}
       disabled={!!existing && state.busy(existing)}
       onClick={() => {
         if (existing) state.show(existing.id);
@@ -53,6 +54,7 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
   );
 }
 
+/** Used by RozTaskEventCard as the trailing action for available deliveries. */
 export function DeliveryFollowup({ event }: { event: RozTaskEvent }) {
   return event.kind === 'delivery' && !event.deleted ? <SaveButton event={event} /> : null;
 }

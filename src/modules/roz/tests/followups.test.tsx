@@ -2,7 +2,9 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, test, vi } from 'vitest';
 
-import '@/modules/i18n';
+import { i18n } from '@/modules/i18n';
+import { RozTaskEventCard } from '@/modules/roz/RozTaskEventCard';
+import { createTaskObservation, RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { api } from '@/shared/api';
 import type { ServerEvent } from '@/shared/types';
 import { DeliveryFollowup, FollowupsPanel, FollowupsProvider, MessageFollowup } from '@/modules/roz/FollowupsPanel';
@@ -52,6 +54,36 @@ test('all Roz locales use the same Follow-ups action and membership labels', () 
   }
 });
 
+test('delivery keeps task controls together and aligns only the trailing bookmark on wider screens', async () => {
+  vi.spyOn(api.roz, 'followups').mockImplementation(async () => response([]));
+  const observation = createTaskObservation(new Map(), null, vi.fn());
+  const workspace = { observation, toolbar: null, unread: false, selected: null, panelKey: '', explicitOpen: false, close: vi.fn() };
+  const card = (body: string) => (
+    <MemoryRouter>
+      <RozWorkspaceContext.Provider value={workspace}>
+        <FollowupsProvider session="one">
+          <RozTaskEventCard
+            event={{ id: 7, task: 't', title: 'Plan', run: 'r', kind: 'delivery', body, time: 1, artifacts: [], sessionId: 'exec' }}
+            onReply={vi.fn()}
+          />
+        </FollowupsProvider>
+      </RozWorkspaceContext.Provider>
+    </MemoryRouter>
+  );
+  const view = render(card('Which plan?'));
+  const bookmark = await view.findByRole('button', { name: 'Follow-up' });
+  const reply = view.getByRole('button', { name: i18n.t('roz:reply') });
+  const actions = () => Array.from(reply.parentElement!.children, el => el.textContent);
+  const controls = [i18n.t('roz:reply'), i18n.t('roz:observe'), i18n.t('roz:fullPage')];
+  expect(actions()).toEqual([...controls, 'Follow-up']);
+  expect(reply.parentElement!.classList.contains('flex-wrap')).toBe(true);
+  expect(bookmark.classList.contains('sm:ms-auto')).toBe(true);
+  expect(bookmark.classList.contains('ms-auto')).toBe(false);
+  view.rerender(card(''));
+  expect(actions()).toEqual(controls);
+  view.unmount();
+});
+
 test('delivery and message actions show membership only for their own anchor', async () => {
   const rows: Followup[] = [];
   vi.spyOn(api.roz, 'followups').mockImplementation(async () => response(rows));
@@ -70,6 +102,9 @@ test('delivery and message actions show membership only for their own anchor', a
   rows.push(item);
   emit({ kind: 'roz_followups_changed' });
   expect(await screen.findByRole('button', { name: 'In Follow-ups' })).toBe(delivery);
+  expect(delivery.classList.contains('sm:ms-auto')).toBe(true);
+  expect(delivery.classList.contains('text-teal-700')).toBe(true);
+  expect(message.classList.contains('sm:ms-auto')).toBe(false);
   expect(message.textContent).toBe('Follow-up');
   rows.push({ ...item, id: 4, anchor: { kind: 'main_message', ref: '8' } });
   emit({ kind: 'roz_followups_changed' });
