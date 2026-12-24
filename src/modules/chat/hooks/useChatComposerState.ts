@@ -47,6 +47,7 @@ type UseChatComposerStateArgs = {
   selectedProject: Project | null;
   selectedSession: ProjectSession | null;
   currentSessionId: string | null;
+  isActive?: boolean;
   /** Bumped on every New Session click; a new chat's session records the value its send started under. */
   newSessionTrigger?: number;
   provider: LLMProvider;
@@ -254,11 +255,38 @@ function isSoftKeyboardEnvironment(): boolean {
   return window.matchMedia('(pointer: coarse)').matches;
 }
 
+function observeTextareaWidth(target: HTMLTextAreaElement, resize: () => boolean) {
+  if (typeof ResizeObserver === 'undefined') return () => {};
+
+  let width = 0;
+  let frame: number | undefined;
+  const observer = new ResizeObserver(([entry]) => {
+    // Remember zero too: returning from display:none at the old width must
+    // reflow the draft. Ignore height changes caused by autosizing itself.
+    const nextWidth = entry.contentRect.width;
+    if (nextWidth === width) return;
+    width = nextWidth;
+    if (!width || frame !== undefined) return;
+    // Write outside ResizeObserver delivery, coalescing rapid sidebar changes.
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      // Layout may still be unavailable even with a nonzero reported width.
+      if (!resize()) width = 0;
+    });
+  });
+  observer.observe(target);
+  return () => {
+    observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+  };
+}
+
 /** The composer's input state machine — text, drafts, sending, queueing and the keyboard handling around them; used by ChatInterface. */
 export function useChatComposerState({
   selectedProject,
   selectedSession,
   currentSessionId,
+  isActive = true,
   newSessionTrigger,
   provider,
   permissionMode,
@@ -332,7 +360,7 @@ export function useChatComposerState({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const inputHighlightRef = useRef<HTMLDivElement>(null);
-  const textareaLineHeightRef = useRef<number | null>(null);
+  const observedTextareaRef = useRef<{ target: HTMLTextAreaElement; disconnect: () => void } | null>(null);
   const lastAutosizedInputRef = useRef<string | null>(null);
   const handleSubmitRef = useRef<
     ((
@@ -756,20 +784,24 @@ export function useChatComposerState({
   }, []);
 
   const resizeTextarea = useCallback((target: HTMLTextAreaElement) => {
+    // A hidden workspace has no line wrapping to measure. Keep the last good
+    // height until the observer sees the textarea become visible again.
+    if (!target.clientWidth || !target.scrollHeight) return false;
+
+    lastAutosizedInputRef.current = null;
     target.style.height = 'auto';
-    const nextHeight = Math.max(22, target.scrollHeight);
-    target.style.height = `${nextHeight}px`;
-
-    let lineHeight = textareaLineHeightRef.current;
-    if (!lineHeight) {
-      lineHeight = parseInt(window.getComputedStyle(target).lineHeight);
-      textareaLineHeightRef.current = Number.isFinite(lineHeight) ? lineHeight : 24;
+    if (target.value.trim()) {
+      const nextHeight = Math.max(22, target.scrollHeight);
+      target.style.height = `${nextHeight}px`;
+      const lineHeight = parseFloat(window.getComputedStyle(target).lineHeight) || 24;
+      setIsTextareaExpanded(nextHeight > lineHeight * 2);
+      lastAutosizedInputRef.current = target.value;
+    } else {
+      setIsTextareaExpanded(false);
     }
-
-    const expanded = nextHeight > (textareaLineHeightRef.current || 24) * 2;
-    setIsTextareaExpanded((previous) => previous === expanded ? previous : expanded);
-    lastAutosizedInputRef.current = target.value;
-  }, []);
+    syncInputOverlayScroll(target);
+    return true;
+  }, [syncInputOverlayScroll]);
 
   // Picker, drag-and-drop and paste all come through here, so the size and count
   // limits are checked in one place and every refused file is reported. Each
@@ -935,10 +967,6 @@ export function useChatComposerState({
     inputValueRef.current = '';
     setEditingAnchorId(null);
     resetCommandMenuState();
-    setIsTextareaExpanded(false);
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-    }
   }, [resetCommandMenuState, setInput]);
 
   // Shared by the `/btw` command, Option/Alt+Enter, the background-send
@@ -1022,10 +1050,6 @@ export function useChatComposerState({
         inputValueRef.current = '';
         setAttachmentRejections([]);
         resetCommandMenuState();
-        setIsTextareaExpanded(false);
-        if (textareaRef.current) {
-          textareaRef.current.style.height = 'auto';
-        }
         if (draftScopeRef.current) {
           writeDraftText(draftScopeRef.current, '');
         }
@@ -1169,10 +1193,6 @@ export function useChatComposerState({
         inputValueRef.current = '';
         setAttachmentRejections([]);
         resetCommandMenuState();
-        setIsTextareaExpanded(false);
-        if (textareaRef.current) {
-          textareaRef.current.style.height = 'auto';
-        }
         if (draftScopeRef.current) {
           writeDraftText(draftScopeRef.current, '');
         }
@@ -1421,10 +1441,6 @@ export function useChatComposerState({
           setAttachedFiles([]);
           setAttachmentRejections([]);
           resetCommandMenuState();
-          setIsTextareaExpanded(false);
-          if (textareaRef.current) {
-            textareaRef.current.style.height = 'auto';
-          }
           return;
         }
       }
@@ -1632,11 +1648,6 @@ export function useChatComposerState({
       inputValueRef.current = '';
       resetCommandMenuState();
       setAttachmentRejections([]);
-      setIsTextareaExpanded(false);
-
-      if (textareaRef.current) {
-        textareaRef.current.style.height = 'auto';
-      }
     },
     [
       selectedSession,
@@ -1857,25 +1868,45 @@ export function useChatComposerState({
     setQueuedDraft(restoreQueuedDraft(sessionKey));
   }, [sessionKey]);
 
-  useEffect(() => {
-    if (!textareaRef.current) {
-      return;
-    }
-    if (lastAutosizedInputRef.current === input) {
-      return;
-    }
-    // Re-run for restored drafts and programmatic input changes. User typing is
-    // already resized in onInput, so this avoids doing the same forced layout twice.
-    resizeTextarea(textareaRef.current);
-  }, [input, resizeTextarea]);
+  // The same text can belong to another session or reappear on tab activation.
+  useLayoutEffect(() => {
+    lastAutosizedInputRef.current = null;
+  }, [draftScope, sessionKey, isActive]);
 
-  useEffect(() => {
-    if (!textareaRef.current || input.trim()) {
-      return;
+  // A replacement composer can remove the node without unmounting this hook.
+  // Check identity after each commit, but reconnect only on an actual swap.
+  useLayoutEffect(() => {
+    const target = isActive ? textareaRef.current : null;
+    const previous = observedTextareaRef.current;
+    if ((previous?.target ?? null) === target) return;
+    previous?.disconnect();
+    observedTextareaRef.current = null;
+    lastAutosizedInputRef.current = null;
+    if (!target) return;
+
+    resizeTextarea(target);
+    observedTextareaRef.current = {
+      target,
+      disconnect: observeTextareaWidth(target, () => resizeTextarea(target)),
+    };
+  });
+
+  useLayoutEffect(() => () => {
+    observedTextareaRef.current?.disconnect();
+    observedTextareaRef.current = null;
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!input.trim()) {
+      lastAutosizedInputRef.current = null;
+      setIsTextareaExpanded(false);
     }
-    textareaRef.current.style.height = 'auto';
-    setIsTextareaExpanded(false);
-  }, [input]);
+    const target = textareaRef.current;
+    if (target && isActive && lastAutosizedInputRef.current !== input && inputState.scope === draftScope) {
+      // onInput already measured user edits. Measure restored drafts before paint.
+      resizeTextarea(target);
+    }
+  }, [input, inputState.scope, draftScope, sessionKey, isActive, resizeTextarea]);
 
   const handleInputChange = useCallback(
     (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -1887,15 +1918,13 @@ export function useChatComposerState({
       setCursorPosition(cursorPos);
 
       if (!newValue.trim()) {
-        event.target.style.height = 'auto';
-        setIsTextareaExpanded(false);
         resetCommandMenuState();
         return;
       }
 
       handleCommandInputChange(newValue, cursorPos);
     },
-    [handleCommandInputChange, resetCommandMenuState, setCursorPosition],
+    [handleCommandInputChange, resetCommandMenuState, setCursorPosition, setInput],
   );
 
   const handleKeyDown = useCallback(
@@ -1984,21 +2013,16 @@ export function useChatComposerState({
       const target = event.currentTarget;
       resizeTextarea(target);
       setCursorPosition(target.selectionStart);
-      syncInputOverlayScroll(target);
     },
-    [resizeTextarea, setCursorPosition, syncInputOverlayScroll],
+    [resizeTextarea, setCursorPosition],
   );
 
   const handleClearInput = useCallback(() => {
     setInput('');
     inputValueRef.current = '';
     resetCommandMenuState();
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      textareaRef.current.focus();
-    }
-    setIsTextareaExpanded(false);
-  }, [resetCommandMenuState]);
+    textareaRef.current?.focus();
+  }, [resetCommandMenuState, setInput]);
 
   const handleAbortSession = useCallback(() => {
     if (!canAbortSession) {
