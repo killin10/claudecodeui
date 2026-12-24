@@ -44,7 +44,11 @@ test('background reports stay quiet and scannable without changing the reporting
   assert.match(rozInstructions(''), /taskUpdates.recent.*read_artifact/);
   assert.match(rozInstructions(''), /same workflow.*reply_to_task.*title.*criteria.*review/);
   assert.match(task, /task.title.*task.criteria.*task.reviewPolicy.*supersede/);
-  assert.match(task, /ask_user\(summary, question, eventKey, artifacts\?\)/);
+  assert.match(task, /never call native question tools \(question, AskUserQuestion, requestUserInput\)/i);
+  assert.match(task, /always use ask_user\(summary, question, eventKey, artifacts\?\) for user input/i);
+  for (const prompt of [rozInstructions(''), rozInstructions('task', true)]) {
+    assert.doesNotMatch(prompt, /native question tools|AskUserQuestion|requestUserInput|\bask_user\b/);
+  }
   assert.match(rozInstructions(''), /reply_to_task.*requiresApproval.*stage/);
   assert.match(task, /task\.approval.*approvalQuestion.*approvalDecision/);
   assert.doesNotMatch(task, /External delivery is draft only/i);
