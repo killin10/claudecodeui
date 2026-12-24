@@ -68,6 +68,33 @@ test('reads policy only on open and overrides an excluded project on restore', a
   assert.ok(screen.getByRole('menuitem',{name:'roz:digestExcludeSession'}));
 });
 
+test('rename keeps the whole panel interactive, including the space between controls', async () => {
+  const rename = {
+    onStartEditingSession: vi.fn(), onRenameDraftChange: vi.fn(),
+    onSaveEditingSession: vi.fn(), onCancelEditingSession: vi.fn(),
+  };
+  const props = optionsProps(rename);
+  const { rerender } = render(<SessionOptions {...props} />);
+  await openMenu();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Rename session' }));
+  assert.deepEqual(rename.onStartEditingSession.mock.calls, [['project-1', 'session-1', 'Session one']]);
+
+  rerender(<SessionOptions {...props} isEditing renameDraft="Session one" />);
+  const input = screen.getByRole('textbox');
+  const panel = input.parentElement!;
+  assert.ok(panel.classList.contains('pointer-events-auto'));
+  assert.ok(!panel.classList.contains('pointer-events-none'));
+  fireEvent.mouseDown(panel);
+  fireEvent.change(input, { target: { value: 'Renamed' } });
+  assert.deepEqual(rename.onRenameDraftChange.mock.calls, [['Renamed']]);
+  rerender(<SessionOptions {...props} isEditing renameDraft="Renamed" />);
+  fireEvent.click(screen.getByTitle('tooltips.save'));
+  assert.deepEqual(rename.onSaveEditingSession.mock.calls, [['project-1', 'session-1', 'Renamed', 'claude']]);
+  assert.equal(rename.onCancelEditingSession.mock.calls.length, 0);
+  fireEvent.click(screen.getByTitle('tooltips.cancel'));
+  assert.equal(rename.onCancelEditingSession.mock.calls.length, 1);
+});
+
 test('the desktop menu offers archive and delete as separate items', async () => {
   render(<SessionOptions {...optionsProps()} />);
   await openMenu();

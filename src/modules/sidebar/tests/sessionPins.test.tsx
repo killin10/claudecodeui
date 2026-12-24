@@ -106,6 +106,40 @@ test('Projects places pins inside their own project; Conversations collects pins
   assert.equal(Boolean(screen.queryByText('Pinned sessions')), false);
 });
 
+test('only the pin and menu buttons intercept clicks over project, pinned and recent links', async () => {
+  const view = (mode: 'projects' | 'conversations') => (
+    <SessionPinsProvider projects={PROJECTS}><SidebarContent {...contentProps(mode)} /></SessionPinsProvider>
+  );
+  const { rerender } = render(view('conversations'));
+  await screen.findByTestId('pinned-sessions-section');
+
+  // jsdom has no hit testing. Check the overlay and its actual button targets in each layout.
+  const checkRow = (id: string) => {
+    const link = screen.getByText(`Title ${id}`).closest('a');
+    assert.equal(link?.getAttribute('href'), `/session/${id}`);
+    const row = link?.closest<HTMLElement>('[data-sidebar-session-id]');
+    assert.ok(row);
+    const pin = within(row).getByRole('button', { name: /pin session:/i });
+    const menu = within(row).getByRole('button', { name: /Session options for/ });
+    const overlay = pin.parentElement!;
+    assert.ok(!overlay.contains(link) && overlay.contains(menu));
+    assert.ok(overlay.classList.contains('pointer-events-none'));
+    assert.ok(overlay.classList.contains('[&_button]:pointer-events-auto'));
+  };
+  checkRow('a');
+  checkRow('b');
+  rerender(view('projects'));
+  checkRow('b');
+});
+
+test('deleting a project keeps even explicitly clickable session controls blocked', async () => {
+  const props = contentProps('projects');
+  props.projectListProps = { ...listProps, deletingProjects: new Set(['project-1']) };
+  render(<SessionPinsProvider projects={PROJECTS}><SidebarContent {...props} /></SessionPinsProvider>);
+  const pin = await screen.findByRole('button', { name: 'Unpin session: Title a' });
+  assert.ok(pin.closest('[class~="[&_*]:!pointer-events-none"]'));
+});
+
 test('Conversations opens both off-page pins and recents with the title shown on the row', async () => {
   const pin = { ...conversation('old'), provider: 'opencode' as const };
   const recent = conversation('recent');

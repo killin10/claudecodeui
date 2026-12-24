@@ -108,7 +108,15 @@ function SessionOptionsContent({
   };
 
   return (
-    <div ref={containerRef} className={cn('flex items-center gap-1', className)}>
+    <div
+      ref={containerRef}
+      className={cn(
+        'flex items-center gap-1',
+        // Let gaps hit the session link underneath, except inside the rename panel.
+        showRename ? 'pointer-events-auto' : 'pointer-events-none [&_button]:pointer-events-auto',
+        className,
+      )}
+    >
       {showRename ? (
         <>
           <input
