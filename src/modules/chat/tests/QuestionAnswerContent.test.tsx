@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { fireEvent, render } from '@testing-library/react';
 import { test } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -66,6 +67,28 @@ test('renders without throwing when an answer is a non-string value', () => {
       }),
     );
   });
+});
+
+test('history preserves multiline prompts as phrasing content and toggles the answers', () => {
+  const question = 'Pick one?\n**Details**\n' + 'x'.repeat(1024);
+  const { getByRole, getByText, queryByText } = render(
+    <QuestionAnswerContent questions={[{ question, header: 'Choice', options: [{ label: 'A' }, { label: 'B' }] }]}
+      answers={{ [question]: 'A' }} />,
+  );
+  const toggle = getByRole('button');
+  const prompt = getByText((_, element) => element?.textContent === question);
+  assert.ok(toggle.contains(prompt));
+  assert.equal(toggle.querySelectorAll(':not(span, svg, path)').length, 0);
+  assert.ok(prompt.classList.contains('whitespace-pre-wrap'));
+  assert.ok(prompt.classList.contains('leading-relaxed'));
+  assert.ok(prompt.classList.contains('[overflow-wrap:anywhere]'));
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.ok(getByText('A') && !queryByText('B'));
+  fireEvent.click(prompt);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.ok(getByText('B'));
+  fireEvent.click(toggle);
+  assert.ok(!queryByText('B'));
 });
 
 test('still renders a well-formed question + answer', () => {

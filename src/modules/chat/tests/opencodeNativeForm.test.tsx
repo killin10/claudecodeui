@@ -63,6 +63,18 @@ test.each([
   expect(isOpenCodeFormPermissionRequest({ input: { form: { ...choices, fields } } })).toBe(true);
 });
 
+test('mixed form field descriptions preserve line breaks and wrap long tokens', () => {
+  const description = 'Check this:\n' + 'x'.repeat(512);
+  const input = { ...form, fields: [{ ...form.fields[0], description }] };
+  const view = render(<PermissionRequestsBanner pendingPermissionRequests={[{ requestId: 'frm', toolName: 'AskUserQuestion',
+    input: { form: input } }]} providerLabel="OpenCode" handlePermissionDecision={vi.fn()}
+    handleGrantToolPermission={() => ({ success: false })} />);
+  const prompt = view.getByText((_, element) => element?.textContent === description);
+  expect(prompt.className).toContain('whitespace-pre-wrap');
+  expect(prompt.className).toContain('[overflow-wrap:anywhere]');
+  expect(prompt.className).toContain('leading-relaxed');
+});
+
 test('mixed forms expose full radio cards and a separate custom answer without filtering', () => {
   const onDecision = vi.fn();
   const input = { ...form, title: 'Questions', fields: [...form.fields, {

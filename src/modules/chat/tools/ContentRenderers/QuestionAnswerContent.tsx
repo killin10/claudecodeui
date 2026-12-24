@@ -63,10 +63,11 @@ export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({
           >
             <button
               type="button"
+              aria-expanded={isExpanded}
               onClick={() => setExpandedIdx(isExpanded ? null : idx)}
               className="flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
             >
-              <div className={`mt-0.5 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full ${
+              <span className={`mt-0.5 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full ${
                 answerLabels.length > 0
                   ? 'bg-blue-100 dark:bg-blue-900/40'
                   : 'bg-gray-100 dark:bg-gray-800'
@@ -76,12 +77,12 @@ export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({
                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                   </svg>
                 ) : (
-                  <div className="h-1.5 w-1.5 rounded-full bg-gray-300 dark:bg-gray-600" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-gray-300 dark:bg-gray-600" />
                 )}
-              </div>
+              </span>
 
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-2">
                   {q.header && (
                     <span className="inline-flex items-center rounded border border-blue-100/80 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-blue-600 dark:border-blue-800/40 dark:bg-blue-900/30 dark:text-blue-400">
                       {q.header}
@@ -92,13 +93,13 @@ export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({
                       {idx + 1}/{total}
                     </span>
                   )}
-                </div>
-                <div className="mt-0.5 text-xs leading-snug text-gray-600 dark:text-gray-400">
+                </span>
+                <span className="mt-0.5 block whitespace-pre-wrap text-[13px] leading-relaxed text-gray-700 [overflow-wrap:anywhere] dark:text-gray-300">
                   {q.question}
-                </div>
+                </span>
 
                 {!isExpanded && answerLabels.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1">
+                  <span className="mt-1.5 flex flex-wrap gap-1">
                     {answerLabels.map((lbl) => {
                       const isCustom = !options.some(o => o.label === lbl);
                       return (
@@ -113,7 +114,7 @@ export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({
                         </span>
                       );
                     })}
-                  </div>
+                  </span>
                 )}
 
                 {!isExpanded && skipped && hasAnyAnswer && (
@@ -121,7 +122,7 @@ export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({
                     Skipped
                   </span>
                 )}
-              </div>
+              </span>
 
               <svg
                 className={`mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-gray-400 transition-transform duration-200 dark:text-gray-500 ${

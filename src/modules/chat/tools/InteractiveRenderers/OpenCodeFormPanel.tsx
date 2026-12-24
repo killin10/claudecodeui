@@ -70,7 +70,7 @@ function MultiselectControl({ field, value, onChange }: ControlProps<Extract<Fie
       {field.options.map((option) => (
         <label key={option.value} className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={selected.includes(option.value)} onChange={(event) => toggleOption(option.value, event.target.checked)} />
-          <span>
+          <span className="min-w-0 whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">
             {option.label}
             {option.description && <span className="ml-2 text-muted-foreground">{option.description}</span>}
           </span>
@@ -199,13 +199,13 @@ export function OpenCodeFormPanel({ request, onDecision, agentLabel }: Permissio
       }}>
       <header>
         <p className="text-sm font-semibold">{t('agentPrompts.needsInput', { agent: agentLabel || 'OpenCode' })}</p>
-        {form.title && form.title !== 'Questions' && <p className="text-sm text-muted-foreground">{form.title}</p>}
+        {form.title && form.title !== 'Questions' && <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{form.title}</p>}
       </header>
       <fieldset disabled={pending} className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-60">
         {form.fields.filter((field) => isActive(field, answer) && !('hidden' in field && field.hidden)).map((field) => (
           <div key={field.key} role="group" aria-label={'options' in field && field.options?.length ? field.title || field.key : undefined} className="space-y-1.5">
-            <p className="text-sm font-medium">{field.title || field.key}{'required' in field && field.required ? ' *' : ''}</p>
-            {field.description && <p className="text-xs text-muted-foreground">{field.description}</p>}
+            <p className="whitespace-pre-wrap text-sm font-medium leading-relaxed [overflow-wrap:anywhere]">{field.title || field.key}{'required' in field && field.required ? ' *' : ''}</p>
+            {field.description && <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{field.description}</p>}
             <FormControl field={field} value={values[field.key]} onChange={(value) => setValues((previous) => ({ ...previous, [field.key]: value }))} />
           </div>
         ))}

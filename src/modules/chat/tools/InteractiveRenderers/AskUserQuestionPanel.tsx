@@ -1,10 +1,36 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkBreaks from 'remark-breaks';
 import { useTranslation } from 'react-i18next';
 import type { FormAnswer, FormInfo } from '@opencode/client';
 
 import { usePermissionPanelDecision } from '@/modules/chat/hooks/usePermissionPanelDecision';
 import type { PermissionPanelProps, Question } from '@/shared/types';
 import { safeHttpUrl } from '@/shared/utils';
+
+// Keep the prompt lightweight: no transcript widgets, remote images or raw HTML execution.
+const QuestionBody = React.memo(function QuestionBody({ question }: { question: string }) {
+  return (
+    <div className="scrollbar-thin mx-4 max-h-[min(12rem,16dvh)] min-h-[1lh] space-y-1.5 overflow-y-auto text-[14px] leading-relaxed text-gray-900 [overflow-wrap:anywhere] dark:text-gray-100 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:text-[0.9em] [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5">
+      <ReactMarkdown
+        remarkPlugins={[remarkBreaks]}
+        disallowedElements={['img']}
+        components={{
+          a: ({ href, children }) => {
+            const url = safeHttpUrl(href);
+            return url ? (
+              <a href={url} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline dark:text-blue-400">
+                {children}
+              </a>
+            ) : <>{children}</>;
+          },
+        }}
+      >
+        {question}
+      </ReactMarkdown>
+    </div>
+  );
+});
 
 type PanelQuestion = Omit<Question, 'options'> & {
   options: (Question['options'][number] & { nativeValue?: string })[];
@@ -184,6 +210,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
 
     // Enter to advance / submit
     if (e.key === 'Enter') {
+      if (e.target instanceof HTMLAnchorElement) return;
       e.preventDefault();
       if (!canAdvance) return;
       const isLast = currentStep === questions.length - 1;
@@ -216,16 +243,17 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
       tabIndex={-1}
       aria-busy={pending}
       onKeyDown={handleKeyDown}
-      className={`w-full outline-none transition-all duration-500 ease-out ${
+      className={`max-h-[inherit] w-full outline-none transition-all duration-500 ease-out ${
         mounted ? 'translate-y-0 opacity-100' : 'translate-y-3 opacity-0'
       }`}
     >
-      <div className="relative overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-lg dark:border-gray-700/50 dark:bg-gray-800/90 dark:shadow-2xl">
+      {/* Share the banner's height budget between scrollable prompt and options, reserving the footer. */}
+      <div className="relative flex max-h-[inherit] flex-col overflow-y-auto rounded-2xl border border-gray-200/80 bg-white shadow-lg dark:border-gray-700/50 dark:bg-gray-800/90 dark:shadow-2xl">
         {/* Accent line */}
         <div className="absolute left-0 right-0 top-0 h-[2px] bg-gradient-to-r from-blue-500 via-cyan-400 to-teal-400" />
 
         {/* Header + Question — compact */}
-        <div className="px-4 pb-2 pt-3.5">
+        <div className="px-4 pt-3.5">
           <div className="mb-1.5 flex items-center gap-2.5">
             {/* Question icon */}
             <div className="relative flex-shrink-0">
@@ -279,11 +307,10 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
               ))}
             </div>
           )}
+        </div>
 
-          {/* Question text */}
-          <p className="text-[14px] font-medium leading-snug text-gray-900 dark:text-gray-100">
-            {q.question}
-          </p>
+        <QuestionBody key={currentStep} question={q.question} />
+        <div className="px-4 pb-2">
           {validationError && <p role="alert" className="mt-2 text-sm text-destructive">{validationError}</p>}
           {externalUrl && (
             <a href={externalUrl} target="_blank" rel="noopener noreferrer" className="block break-all text-sm text-blue-600 underline dark:text-blue-400">
@@ -296,7 +323,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
         </div>
 
         {/* Options — tight spacing */}
-        <div className="scrollbar-thin max-h-48 overflow-y-auto px-4 pb-2" role={multi ? 'group' : 'radiogroup'} aria-label={q.question}>
+        <div className="scrollbar-thin max-h-48 min-h-12 overflow-y-auto px-4 pb-2" role={multi ? 'group' : 'radiogroup'} aria-label={q.question}>
           <div className="space-y-1">
             {q.options.map((opt, optIdx) => {
               const value = opt.nativeValue ?? opt.label;
@@ -323,24 +350,24 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                     {optIdx + 1}
                   </kbd>
 
-                  <div className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    <div className={`text-[13px] leading-tight transition-colors duration-150 ${
+                  <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    <span className={`block text-[13px] leading-tight transition-colors duration-150 ${
                       isSelected
                         ? 'font-medium text-gray-900 dark:text-gray-100'
                         : 'text-gray-700 dark:text-gray-300'
                     }`}>
                       {opt.label}
-                    </div>
+                    </span>
                     {opt.description && (
-                      <div className={`text-[11px] leading-snug transition-colors duration-150 ${
+                      <span className={`block text-[11px] leading-snug transition-colors duration-150 ${
                         isSelected
                           ? 'text-blue-800 dark:text-blue-200'
                           : 'text-gray-600 dark:text-gray-300'
                       }`}>
                         {opt.description}
-                      </div>
+                      </span>
                     )}
-                  </div>
+                  </span>
 
                   {/* Selection check */}
                   {isSelected && (

@@ -64,6 +64,68 @@ const opencodeQuestion: PendingPermissionRequest = {
   context: { answerFormat: 'label-lists' },
 };
 
+const renderQuestion = (question: string) => renderBanner([{
+  ...opencodeQuestion,
+  input: { questions: [{ question, options: [{ label: 'Yes' }, { label: 'No' }] }] },
+}], 'OpenCode');
+
+test('question prose keeps soft breaks, paragraphs, lists and inline formatting', () => {
+  const question = 'First line\nSecond line\n\n**Choose**\n\n- `fast`\n- safe\n\n1. Check\n2. Confirm';
+  const { container, getByRole } = renderQuestion(question);
+  const first = container.querySelector('p');
+  assert.ok(first && first.querySelector('br'));
+  assert.equal(first.nextElementSibling?.querySelector('strong')?.textContent, 'Choose');
+  assert.equal(container.querySelector('ul li code')?.textContent, 'fast');
+  assert.equal(container.querySelectorAll('ol li').length, 2);
+  assert.equal(getByRole('radiogroup').getAttribute('aria-label'), question);
+});
+
+test('question links only open HTTP(S) externally and Enter on a link never submits', () => {
+  const { container, getByRole, decisions } = renderQuestion(
+    '[Docs](https://example.org/doc) [bad](javascript:alert(1)) [local](/reload) [data](data:text/html,bad)\n'
+    + '![pixel](https://example.org/pixel) <img src=x onerror=alert(1)>',
+  );
+  assert.equal(container.querySelectorAll('img, script, [onerror]').length, 0);
+  const link = getByRole('link');
+  assert.equal(link.getAttribute('href'), 'https://example.org/doc');
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+  link.focus();
+  assert.ok(fireEvent.keyDown(link, { key: 'Enter' }));
+  assert.equal(decisions.length, 0);
+  fireEvent.keyDown(link, { key: 'Escape' });
+  assert.deepEqual(decisions[0].decision, { allow: false });
+});
+
+test('long questions scroll separately from options and actions, keeping keyboard selection', () => {
+  const token = 'x'.repeat(1024);
+  const { container, getByRole, decisions } = renderQuestion('Details\n'.repeat(70) + token);
+  const body = container.querySelector('p')?.parentElement;
+  assert.ok(body && body.textContent?.includes(token));
+  assert.ok(body.classList.contains('[overflow-wrap:anywhere]'));
+  assert.ok(body.classList.contains('overflow-y-auto') && body.classList.contains('scrollbar-thin'));
+  assert.match(body.className, /max-h-/);
+  const group = getByRole('radiogroup');
+  assert.ok(!body.contains(group) && !body.contains(getByRole('button', { name: /submit/i })));
+  assert.ok(group.classList.contains('overflow-y-auto') && group.classList.contains('min-h-12'));
+  const card = body.parentElement;
+  assert.ok(card && card.classList.contains('max-h-[inherit]') && card.classList.contains('flex-col'));
+  const panel = container.querySelector('[aria-busy]');
+  assert.ok(panel && panel.classList.contains('max-h-[inherit]') && document.activeElement === panel);
+  fireEvent.keyDown(panel, { key: '2' });
+  fireEvent.keyDown(panel, { key: 'Enter' });
+  assert.deepEqual(decisions[0].decision.updatedInput, { answers: [['No']] });
+});
+
+test('short questions occupy one paragraph with no extra controls or line breaks', () => {
+  const { getByText } = renderQuestion('Continue?');
+  const prompt = getByText('Continue?');
+  assert.equal(prompt.tagName, 'P');
+  assert.equal(prompt.childElementCount, 0);
+  assert.equal(prompt.parentElement?.childElementCount, 1);
+  assert.ok(prompt.parentElement?.classList.contains('leading-relaxed'));
+});
+
 test('an external MCP form exposes its link and requires an explicit acknowledgement', () => {
   const { getByRole, getByText, decisions } = renderBanner([{
     ...opencodeQuestion,
