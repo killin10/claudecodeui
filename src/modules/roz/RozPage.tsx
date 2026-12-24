@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff } from 'lucide-react';
@@ -59,6 +59,7 @@ type RozSessionShellState = {
 };
 
 function RozChatHostBridge({
+  chatVisible,
   displayName,
   sessionId,
   execution,
@@ -66,6 +67,7 @@ function RozChatHostBridge({
   clearQuote,
   children,
 }: {
+  chatVisible: boolean;
   displayName: string;
   sessionId: string;
   execution?: ChatExecutionOverride;
@@ -156,6 +158,7 @@ function RozChatHostBridge({
       );
       return (
         <RozTaskEventCard
+          chatVisible={chatVisible}
           event={event}
           collapsedByDefault={event.kind === 'progress' && event.id < (latestByTask.get(event.task) ?? 0)}
           onFileOpen={onFileOpen ? (filePath) => onFileOpen(filePath) : undefined}
@@ -165,7 +168,7 @@ function RozChatHostBridge({
         />
       );
     },
-    [latestByTask, t],
+    [chatVisible, latestByTask, t],
   );
   const effectiveExecution = useMemo<ChatExecutionOverride | undefined>(
     () => (execution ? { ...execution, displayTitle: displayName } : undefined),
@@ -195,14 +198,16 @@ function RozChatHostBridge({
         </div>
       ),
       timelineEvents,
-      activeTimelineAnchorId,
+      // A hidden chat cannot load older history, but the host would still mark the anchor handled.
+      activeTimelineAnchorId: chatVisible ? activeTimelineAnchorId : null,
       renderTimelineEvent,
       applyQuotePrefix: applyRozReplyPrefix,
-      pendingComposerTransform: quote ?? pendingComposerTransform,
+      pendingComposerTransform: chatVisible ? quote ?? pendingComposerTransform : null,
       onComposerTransformApplied: quote ? clearQuote : onComposerTransformApplied,
     }),
     [
       activeTimelineAnchorId,
+      chatVisible,
       archive.before,
       owner,
       loaded,
@@ -266,6 +271,18 @@ export function RozPage({
   const outputPath = readRozOutputPath(location.state);
   const outputLine = location.state?.rozOutputLine;
   const requestedSession = typeof location.state?.rozObserveSessionId === 'string' ? location.state.rozObserveSessionId : '';
+  const chatVisible = main && ready && activeTab === 'chat';
+  // Select Chat on arrival, not on every tab change while the hash stays in the URL.
+  const lastNavigation = useRef<string>();
+  useEffect(() => {
+    if (lastNavigation.current === location.key) return;
+    lastNavigation.current = location.key;
+    if (!main || activeTab === 'chat') return;
+    if (/^#roz-event-\d+$/.test(normalizeRozEventHash(location.hash)) || parseRozReplyEventId(location.hash) !== null) {
+      onSelectChat?.();
+    }
+  }, [activeTab, location.hash, location.key, main, onSelectChat]);
+
   const enabled = main && ready && wide && !isMobile;
   const visible = enabled && activeTab === 'chat';
   const followedTask = !selection?.pinned ? selection?.taskId : undefined;
@@ -521,7 +538,15 @@ export function RozPage({
               </div>
             )}
             {sessionState.hasSession && (
-              <RozChatHostBridge displayName={overview.displayName} quote={quote} clearQuote={clearQuote} key={sessionState.sessionId} sessionId={sessionState.sessionId} execution={sessionState.execution}>
+              <RozChatHostBridge
+                key={sessionState.sessionId}
+                chatVisible={chatVisible}
+                displayName={overview.displayName}
+                quote={quote}
+                clearQuote={clearQuote}
+                sessionId={sessionState.sessionId}
+                execution={sessionState.execution}
+              >
                 <div className={ready ? 'h-full' : 'hidden'}>{children}</div>
               </RozChatHostBridge>
             )}

@@ -219,6 +219,7 @@ function EventBody({ event, targeted }: { event: RozTaskEvent; targeted: boolean
 }
 
 type RozTaskEventCardProps = {
+  chatVisible?: boolean;
   collapsedByDefault?: boolean;
   event: RozTaskEvent;
   onFileOpen?: (filePath: string) => void;
@@ -231,6 +232,7 @@ type RozTaskEventCardProps = {
  * `ChatHostExtensionContext`.
  */
 export function RozTaskEventCard({
+  chatVisible = true,
   event,
   collapsedByDefault = false,
   onFileOpen,
@@ -254,18 +256,29 @@ export function RozTaskEventCard({
   const anchored = targeted && disclosure?.key !== location.key;
   const collapsed = collapsible && !anchored && !disclosure?.open;
 
+  // A tab switch can interrupt the quote highlight, but must not replay a completed jump.
+  const visit = useRef<{ key: string; highlighted: boolean }>();
   useEffect(() => {
-    if (!targeted || collapsed) return;
+    if (!targeted) {
+      visit.current = undefined;
+      return;
+    }
     const card = cardRef.current;
-    if (!card) return;
-    // Cross the lazy rows first: their height corrections interrupt a long
-    // smooth scroll. Center the passage once the new viewport has mounted.
-    card.scrollIntoView?.({ block: 'center' });
+    if (!chatVisible || collapsed || !card) return;
+    if (visit.current?.key !== location.key) {
+      visit.current = { key: location.key, highlighted: false };
+      // Cross the lazy rows before centering a quoted passage in the new viewport.
+      card.scrollIntoView?.({ block: 'center' });
+    }
+    const current = visit.current;
     const quote = location.state?.rozQuote;
-    if (typeof quote !== 'string') return;
-    const timer = setTimeout(() => highlightTranscriptTarget(card, quote), 150);
+    if (current.highlighted || typeof quote !== 'string') return;
+    const timer = setTimeout(() => {
+      current.highlighted = true;
+      highlightTranscriptTarget(card, quote);
+    }, 150);
     return () => clearTimeout(timer);
-  }, [targeted, collapsed, location.key, location.state]);
+  }, [chatVisible, targeted, collapsed, location.key, location.state]);
 
   const cardClass = `min-w-0 max-w-full rounded-xl border border-s-[3px] border-border/70 bg-card text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`;
   const badge = (
