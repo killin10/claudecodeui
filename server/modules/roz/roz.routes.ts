@@ -158,7 +158,12 @@ export function rozRouter() {
       ),
     );
   });
-  router.get('/tasks/:id', (req, res) => res.json(rozService.detail(owner(req), String(req.params.id))));
+  router.get('/tasks/:id', (req, res) => {
+    const { beforeRun } = req.query;
+    if (beforeRun === undefined) return res.json(rozService.detail(owner(req), req.params.id));
+    if (typeof beforeRun !== 'string' || !beforeRun.trim() || beforeRun.length > 128) throw new RozError('badRange', 400);
+    return res.json(rozService.olderRuns(owner(req), req.params.id, beforeRun));
+  });
   router.get('/tasks/:id/worktree/cleanup', asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'no-store').json(await previewCleanup(owner(req), String(req.params.id)));
   }));

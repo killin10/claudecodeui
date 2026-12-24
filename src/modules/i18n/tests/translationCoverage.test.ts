@@ -71,6 +71,8 @@ describe('roz inspector locale coverage', () => {
     }
     for (const key of ['schedulerControl', 'schedulerControlHint', 'pauseScheduling', 'pausedBanner', 'pausedSubtitle',
       'backToTasks', 'executionRequirement', 'acceptanceCriteria', 'taskManagement', 'requirements', 'executorAndModel', 'pathCopyFailed',
+      'editSchedule', 'editRequirement', 'futureRequirement', 'runNow', 'confirmRunNow', 'runQueued',
+      'recurringBusy', 'recurringPaused', 'triggerConflict', 'dailyLimitReached', 'olderRuns', 'lastCronSuccess', 'lastCronError',
       'allTasks', 'scheduledTasks', 'filterTasks', 'searchTasks', 'clearTaskSearch', 'noMatchingTasks', 'resetTaskFilters', 'nextRun']) {
       const text = roz.get(key)?.trim();
       expect(text, key).toBeTruthy();

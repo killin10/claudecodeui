@@ -9,6 +9,7 @@ import { TaskDependencies } from '@/modules/roz/TaskDependencies';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { TaskPathCopy } from '@/modules/roz/TaskPathCopy';
 import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
+import { api, readApiJson } from '@/shared/api';
 import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { formatDateTime24 } from '@/shared/utils';
 import type { RozDetail, RozExecution, RozRunState, RozTask } from '@shared/roz';
@@ -22,23 +23,46 @@ const RUN_BADGES: Record<RozRunState, [string, string]> = {
   cancelled: ['cancelled', 'bg-muted text-muted-foreground'],
 };
 
-function RunHistory({ runs }: { runs: RozDetail['runs'] }) {
+function RunHistory({ detail }: { detail: RozDetail }) {
   const { t, i18n } = useTranslation('roz');
+  type Page = Pick<RozDetail, 'runs' | 'beforeRun'>;
+  // Polling owns the head. Keep only explicitly requested older pages for this cursor.
+  const [older, setOlder] = useState<Page>({ runs: [], beforeRun: detail.beforeRun });
+  // Prevent duplicate page requests and let a failed page retry without losing the visible history.
+  const [loading, setLoading] = useState(false);
+  // A page failure must not replace the task's own error or hide a successful command.
+  const [error, setError] = useState('');
+  const runs = [...detail.runs, ...older.runs];
+  const total = detail.runCount ?? runs.length;
+  async function loadEarlier() {
+    if (!older.beforeRun || loading) return;
+    setLoading(true);
+    setError('');
+    try {
+      const page = await readApiJson<Page>(await api.roz.taskDetail(detail.task.id, {}, older.beforeRun));
+      setOlder({ beforeRun: page.beforeRun, runs: [...older.runs, ...page.runs] });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
   return (
     <section className="rounded-xl border bg-card">
       <h3 className="flex items-center gap-2 border-b px-4 py-3 text-sm font-semibold">
         <History aria-hidden size={15} />{t('runHistory')}
-        <span className="rounded-full bg-muted px-1.5 text-xs font-normal text-muted-foreground">{runs.length}</span>
+        <span className="rounded-full bg-muted px-1.5 text-xs font-normal text-muted-foreground">{total}</span>
+        {detail.task.trackingZone && <bdi className="ms-auto text-xs font-normal text-muted-foreground">{detail.task.trackingZone}</bdi>}
       </h3>
       {!runs.length && <p className="px-4 py-3 text-xs text-muted-foreground">{t('digestEmpty')}</p>}
       <ol className="divide-y max-lg:max-h-96 max-lg:overflow-y-auto">
         {runs.map((run, index) => {
-          const time = run.createdAt ?? run.scheduledFor;
+          const times = [['plannedTime', run.scheduledFor], ['queuedAt', run.createdAt], ['startedAt', run.startedAt]] as const;
           const [label, color] = RUN_BADGES[run.state];
           return (
             <li key={run.id} className="space-y-1.5 px-4 py-3 text-xs">
               <div className="flex flex-wrap items-center gap-1.5">
-                <strong className="font-mono">#{runs.length - index}</strong>
+                <strong className="font-mono">#{total - index}</strong>
                 <span className="rounded border bg-muted/40 px-1.5 py-0.5">{t(run.role === 'reviewer' ? 'reviewerRole' : 'executorRole')}</span>
                 <span className={`inline-flex items-center gap-1.5 rounded-full px-1.5 py-0.5 font-medium ${color}`}>
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />{t(label)}
@@ -49,10 +73,13 @@ function RunHistory({ runs }: { runs: RozDetail['runs'] }) {
               </div>
               <div className="flex items-center justify-between gap-2 text-muted-foreground">
                 <TaskExecutionLabel provider={run.provider} model={run.model} fallbackModel={t('defaultModel')} />
-                {time && <time dateTime={time} className="shrink-0 tabular-nums" title={formatDateTime24(new Date(time), i18n.language)}>
-                  {formatDateTime24(new Date(time), i18n.language, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
-                </time>}
               </div>
+              {times.map(([key, value]) => value && (
+                <div key={key} className="flex flex-wrap justify-between gap-x-2 text-muted-foreground">
+                  <span>{t(key)}</span>
+                  <time dateTime={value} className="tabular-nums">{formatDateTime24(new Date(value), i18n.language, { timeZone: detail.task.trackingZone || undefined })}</time>
+                </div>
+              ))}
               {run.error && <p className="whitespace-pre-wrap rounded-md border border-red-500/30 bg-red-500/10 p-2 text-red-700 dark:text-red-300">
                 {run.error === 'end_requested' ? t('stopping') : run.error}
               </p>}
@@ -60,6 +87,9 @@ function RunHistory({ runs }: { runs: RozDetail['runs'] }) {
           );
         })}
       </ol>
+      {error && <p className="px-4 py-2 text-xs text-destructive" role="alert">{error}</p>}
+      {older.beforeRun && <button className="w-full border-t p-3 text-xs font-medium text-primary hover:bg-muted disabled:opacity-50"
+        disabled={loading} onClick={() => void loadEarlier()}>{t('olderRuns')}</button>}
     </section>
   );
 }
@@ -88,13 +118,12 @@ function Properties({ task }: { task: RozTask }) {
           {task.cwd && <TaskPathCopy path={task.cwd} compact />}
         </div>
       </div>}
-      {(Boolean(task.nextCheck) || task.trackingCron) && <div className="space-y-1.5">
+      {Boolean(task.nextCheck) && !task.trackingCron && <div className="space-y-1.5">
         <h4 className="flex items-center gap-1.5"><Clock aria-hidden size={13} />{t('nextCheck')}</h4>
         {task.nextCheck ? <time className="block">
           {formatDateTime24(new Date(task.nextCheck), i18n.language, { timeZone: task.trackingZone })}
           {task.trackingZone ? ` · ${task.trackingZone}` : ''}
         </time> : null}
-        {task.trackingCron && <code className="block w-fit rounded-md border bg-muted/40 px-2 py-1 text-foreground">{task.trackingCron}</code>}
       </div>}
       <TaskDependencies task={task} className="[&>span:first-child]:basis-full" />
     </div>
@@ -104,10 +133,10 @@ function Properties({ task }: { task: RozTask }) {
 type Edits = { execution?: RozExecution; cwd?: string };
 
 /** TaskDetailView keeps configuration and run history alongside the task's reading column. */
-export function TaskDashboard({ task, runs, busy, change, clearError, children }: {
+export function TaskDashboard({ task, detail, busy, change, clearError, children }: {
   children?: ReactNode;
   task: RozTask;
-  runs: RozDetail['runs'];
+  detail: RozDetail;
   busy: boolean;
   change: (action: 'end' | 'delete' | (Edits & { directorySaved: () => void })) => Promise<boolean>;
   clearError: () => void;
@@ -185,7 +214,7 @@ export function TaskDashboard({ task, runs, busy, change, clearError, children }
           </fieldset>
         )}
       </section>
-      <RunHistory runs={runs} />
+      <RunHistory key={detail.beforeRun} detail={detail} />
     </aside>
   );
 }

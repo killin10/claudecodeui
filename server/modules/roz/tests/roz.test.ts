@@ -65,6 +65,12 @@ test('background reports stay quiet and scannable without changing the reporting
   }
   assert.match(rozInstructions(''), /reply_to_task.*requiresApproval.*stage/);
   assert.match(task, /task\.approval.*approvalQuestion.*approvalDecision/);
+  assert.match(task, /recurring automation.*task\.trackingCron.*task\.requirement.*standing authorization.*scope.*gates.*receipt/i);
+  assert.match(task, /outside.*scope.*draft.*recipient.*exact content/i);
+  assert.match(task, /manual.*notify_user.*nothing.*changed/i);
+  for (const prompt of [rozInstructions(''), rozInstructions('task', true)]) {
+    assert.doesNotMatch(prompt, /standing authorization/);
+  }
   assert.doesNotMatch(task, /External delivery is draft only/i);
   assert.match(task, /external delivery.*draft.*explicit.*recipient.*exact content.*scope.*receipt/i);
   assert.match(rozInstructions('task', true), /summary.*conclusion.*- \*\*keyword\*\*.*path:line.*1\).*2\)/i);
@@ -1152,6 +1158,161 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
   assert.equal((await list(second.capability)).status, 200);
   sessionControlDb.transition(replacement.submissionId, ['running'], 'succeeded');
   assert.equal((await list(resumed.capability)).status, 401);
+});
+
+test('recurring edits and manual runs use guarded, replayable commands without moving the trigger', async () => {
+  const { executeTaskCommand } = await import('../roz-actions.js');
+  const { rozDb } = await import('@/modules/database/index.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('manual','unused')").run().lastInsertRowid);
+  const { id } = rozService.create(owner, execution('manual'), {
+    title: 'Inspect', requirement: 'Original', criteria: 'Report', requiresApproval: true,
+    cron: '0 8 * * *', timezone: 'Asia/Shanghai', review: { enabled: true },
+  });
+  const current = () => rozService.task(owner, id);
+  const edit = { action: 'update_requirement', revision: current().revision, requirement: 'Updated', requestId: 'edit' };
+  const run = { action: 'run_now', revision: edit.revision, requestId: 'manual' };
+  const send = (payload: Record<string, unknown>) => executeTaskCommand(owner, id, payload);
+  const conflict = { statusCode: 409 };
+  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(id);
+  for (const state of ['queued', 'active']) {
+    db.prepare('UPDATE roz_runs SET state=? WHERE task_id=?').run(state, id);
+    await assert.rejects(send(edit), conflict);
+    await assert.rejects(send(run), conflict);
+  }
+  db.prepare("UPDATE roz_runs SET state='succeeded' WHERE task_id=?").run(id);
+  const before = db.prepare('SELECT * FROM roz_runs WHERE task_id=?').get(id);
+  const triggers = () => rozDb.listTaskTriggers(id);
+  const original = triggers();
+  await assert.rejects(executeTaskCommand(1, id, edit), { statusCode: 404 });
+  for (const requirement of ['  ', 'x'.repeat(50001)]) {
+    await assert.rejects(send({ ...edit, requirement }), { statusCode: 400 });
+  }
+  const saved = await send(edit);
+  assert.equal(saved.revision, edit.revision + 1);
+  assert.equal(saved.requirement, 'Updated');
+  assert.deepEqual(await send(edit), saved);
+  await assert.rejects(send({ ...edit, requestId: 'stale' }), conflict);
+  await assert.rejects(send({ ...edit, requirement: 'mismatch' }), conflict);
+  assert.deepEqual(db.prepare('SELECT * FROM roz_runs WHERE task_id=?').all(id), [before]);
+  assert.deepEqual(triggers(), original);
+  const timing = { action: 'reschedule', revision: saved.revision, requestId: 'time', cron: '0 9 * * *' };
+  await assert.rejects(send(timing), { statusCode: 400 });
+  const changed = await send({ ...timing, timezone: 'Asia/Shanghai' });
+  assert.notEqual(changed.nextCheck, saved.nextCheck);
+  assert.equal(changed.trackingZone, 'Asia/Shanghai');
+  assert.equal(rozService.detail(owner, id).runs.length, 1);
+  const paused = await send({ action: 'pause', revision: changed.revision, requestId: 'pause' });
+  await assert.rejects(send({ ...run, revision: paused.revision }), conflict);
+  const updated = await send({ ...edit, requestId: 'paused-edit', revision: paused.revision, requirement: 'Future' });
+  assert.equal(updated.status, 'paused');
+  const enabled = await send({ action: 'resume', revision: updated.revision, requestId: 'resume' });
+  run.revision = enabled.revision;
+  const policy = (paused: boolean, dailyRunLimit = 0) => rozDb.saveGovernance(owner, { paused, dailyRunLimit, maxConcurrentRuns: 0 });
+  policy(true);
+  await assert.rejects(send(run), conflict);
+  policy(false, 1);
+  await assert.rejects(send(run), conflict);
+  policy(false);
+  const setDue = db.prepare('UPDATE roz_triggers SET next_fire_at=? WHERE task_id=?');
+  for (const delta of [-1, 5000]) {
+    setDue.run(Date.now() + delta, id);
+    await assert.rejects(send(run), conflict);
+  }
+  setDue.run(Date.now() + 600000, id);
+  db.prepare('UPDATE roz_triggers SET last_fired_at=? WHERE task_id=?').run(Date.now(), id);
+  await assert.rejects(send(run), conflict);
+  db.prepare('UPDATE roz_triggers SET last_fired_at=NULL WHERE task_id=?').run(id);
+  const plan = triggers();
+  const [receipt, retry] = await Promise.all([send(run), send(run)]);
+  assert.deepEqual(retry, receipt);
+  assert.equal(receipt.revision, run.revision + 1);
+  await assert.rejects(send({ ...run, requestId: 'race' }), conflict);
+  await assert.rejects(send({ ...run, requestId: 'busy', revision: receipt.revision }), conflict);
+  const pending = db.prepare("SELECT *, task_id AS task FROM roz_runs WHERE task_id=? AND state='queued'").all(id) as
+    Array<RozRun & { trigger_id: string | null; scheduled_for: string | null }>;
+  assert.equal(pending.length, 1);
+  assert.ok('queuedRunId' in receipt && receipt.queuedRunId === pending[0].id);
+  assert.equal(pending[0].trigger_id, null);
+  assert.equal(pending[0].scheduled_for, null);
+  const context = JSON.parse(pending[0].input);
+  assert.match(context.request, /manual.*notify_user/i);
+  assert.equal(context.task.requirement, 'Future');
+  assert.equal(context.task.approval, 1);
+  assert.equal(context.task.reviewPolicy.enabled, true);
+  db.prepare("UPDATE roz_runs SET state='active', reporting_mode='tools' WHERE id=?").run(pending[0].id);
+  assert.ok(rozDb.needsExecutorReport(pending[0].id));
+  settle(pending[0], 'succeeded', '');
+  assert.equal(rozService.detail(owner, id).runs[0].state, 'failed');
+  assert.deepEqual(triggers(), plan);
+  assert.deepEqual(await send(run), receipt);
+});
+
+test('recurring commands leave pending review handoffs and unanswered questions intact', async () => {
+  const { rozDb } = await import('@/modules/database/index.js');
+  const item = rozService.create(1, execution('guards'), {
+    title: 'Review', requirement: 'Old', criteria: 'Report', requiresApproval: false,
+    cron: '0 8 * * *', timezone: 'UTC', review: { enabled: true },
+  });
+  const { id, revision } = item;
+  const db = getConnection();
+  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(id);
+  db.prepare("UPDATE roz_runs SET state='succeeded' WHERE task_id=?").run(id);
+  const guard = () => {
+    for (const action of ['update_requirement', 'run_now']) {
+      assert.throws(() => rozService.change(1, id, { revision, action, requirement: 'New' }), { statusCode: 409 });
+    }
+  };
+  rozService.queueReviewTurn(1, id, 'Review', { action: 'request_review', sourceRun: 'source', summary: '', artifacts: [] }, execution('review'));
+  guard();
+  assert.equal(rozService.detail(1, id).runs[0].state, 'queued');
+  rozDb.cancelQueuedTaskRuns(id);
+  rozDb.createInteraction({ id: 'manual-question', owner: 1, taskId: id, kind: 'question', prompt: 'Proceed?' });
+  guard();
+  assert.equal(rozService.task(1, id).questionId, 'manual-question');
+  db.prepare("UPDATE roz_triggers SET enabled=0 WHERE task_id=?").run(id);
+  rozDb.cancelPendingInteractions(id);
+  guard();
+  rozService.change(1, id, { revision, action: 'stop' });
+});
+
+test('detail pages thousands of runs without losing older session lookups or shifting on insert', async t => {
+  const { rozDb } = await import('@/modules/database/index.js');
+  const { id } = rozService.create(1, execution('pages'), {
+    title: 'History', requirement: 'Inspect', criteria: 'Report', requiresApproval: false,
+  });
+  const db = getConnection();
+  sessionsDb.createAppSession('archived-turn', 'opencode', root);
+  db.prepare("UPDATE roz_runs SET state='succeeded', session_id='archived-turn' WHERE task_id=?").run(id);
+  const insert = db.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < ?)
+    INSERT INTO roz_runs(id,seq,owner,task_id,revision,roz_session_id,state,model,input)
+    SELECT 'page-' || (r.seq+x),r.seq+x,r.owner,r.task_id,r.revision,r.roz_session_id,'succeeded',r.model,'{}'
+    FROM n CROSS JOIN (SELECT * FROM roz_runs WHERE task_id=? ORDER BY seq DESC LIMIT 1) r`);
+  insert.run(2000, id);
+  const first = rozService.detail(1, id);
+  assert.equal(first.runCount, 2001);
+  assert.equal(first.runs.length, 30);
+  assert.ok(first.beforeRun);
+  insert.run(1, id);
+  const second = rozService.olderRuns(1, id, first.beforeRun);
+  assert.equal(second.runs.length, 30);
+  assert.deepEqual([...first.runs, ...second.runs], rozDb.listTaskRuns(1, id).slice(1, 61));
+  assert.throws(() => rozService.olderRuns(999, id, first.beforeRun!), { statusCode: 404 });
+  const { default: express } = await import('express');
+  const { rozRouter } = await import('../roz.routes.js');
+  const app = express();
+  app.use((req, _res, next) => { Object.assign(req, { user: { id: 1 } }); next(); });
+  app.use(rozRouter());
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const url = `http://127.0.0.1:${address.port}/tasks/${id}?beforeRun=`;
+  assert.deepEqual(await (await fetch(url + first.beforeRun)).json(), second);
+  assert.equal((await fetch(url)).status, 400);
+  assert.equal(rozService.taskSession(1, 'archived-turn').taskId, id);
+  assert.equal(rozDb.getLatestTaskRunStateAndProtocol(id)?.state, 'succeeded');
 });
 
 test('an empty tool-reporting run fails once, preserving the next cron after a refusal', async () => {

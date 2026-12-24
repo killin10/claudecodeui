@@ -68,7 +68,9 @@
         "type": "backend-shared-utils",
         "pattern": [
           "server/shared/utils.{js,ts}",
+          "server/shared/fork-utils.ts",
           "server/shared/frontmatter.ts",
+          "server/shared/schedule-timing.ts",
           "server/shared/claude-cli-path.ts",
           "server/shared/image-attachments.ts",
           "server/shared/message-unification.ts"

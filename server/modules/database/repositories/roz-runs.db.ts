@@ -386,17 +386,28 @@ export const rozRunsDb = {
       );
   },
 
-  listTaskRuns(owner: number, taskId: string): RozDetail['runs'] {
+  // The inspector uses the task-local count for stable numbering, not the global queue sequence.
+  taskRunStats(owner: number, taskId: string) {
+    return getConnection().prepare(`SELECT COUNT(*) AS runCount,
+      COUNT(*) FILTER (WHERE state IN ('queued', 'active')) AS openRuns
+      FROM roz_runs WHERE owner=? AND task_id=?`).get(owner, taskId) as { runCount: number; openRuns: number };
+  },
+
+  // Only the inspector supplies a page. Resolve its anchor within this task and break legacy sequence ties by id.
+  listTaskRuns(owner: number, taskId: string, page?: { limit: number; beforeRun?: string }): RozDetail['runs'] {
+    const anchor = page?.beforeRun
+      ? 'AND (seq, created_at, id) < (SELECT seq, created_at, id FROM roz_runs WHERE owner=? AND task_id=? AND id=?)'
+      : '';
     const rows = getConnection()
       .prepare(
         `SELECT id, (SELECT role FROM roz_sessions WHERE id = roz_runs.roz_session_id) AS role, state, provider, model, effort, permission_mode AS permissionMode, revision,
                 COALESCE(session_id, '') AS session, COALESCE(submission_id, '') AS submission, error,
-                created_at AS createdAt, scheduled_for AS scheduledFor, end_requested AS endRequested
+                created_at AS createdAt, started_at AS startedAt, scheduled_for AS scheduledFor, end_requested AS endRequested
          FROM roz_runs
-         WHERE owner = ? AND task_id = ?
-         ORDER BY seq DESC, created_at DESC`,
+         WHERE owner = ? AND task_id = ? ${anchor}
+         ORDER BY seq DESC, created_at DESC, id DESC LIMIT ?`,
       )
-      .all(owner, taskId) as Array<RozDetail['runs'][number] & { endRequested?: number }>;
+      .all(owner, taskId, ...(page?.beforeRun ? [owner, taskId, page.beforeRun] : []), page?.limit ?? -1) as Array<RozDetail['runs'][number] & { endRequested?: number }>;
     return rows.map(({ endRequested, ...rest }) => (endRequested ? { ...rest, endRequested: true } : rest));
   },
 

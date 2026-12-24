@@ -277,6 +277,12 @@ export type RozRun = RozExecution & {
 };
 export type RozOutputFile = { path: string; change: 'created' | 'modified'; unavailable?: 'Worktree 已清理' };
 export type RozDetail = {
+  /** The next history page starts strictly before this run id. Omitted on the last page. */
+  beforeRun?: string;
+  /** Includes runs outside the visible history page. */
+  runCount?: number;
+  hasOpenRun?: boolean;
+  schedulingPaused?: boolean;
   files?: RozOutputFile[];
   triggers?: RozTriggerSummary[];
   conversationEvent?: number;
@@ -290,6 +296,7 @@ export type RozDetail = {
     'id' | 'role' | 'state' | 'model' | 'provider' | 'effort' | 'permissionMode' | 'revision' | 'session' | 'submission' | 'error' | 'scheduledFor'
   > & {
     createdAt?: string;
+    startedAt?: string | null;
     endRequested?: boolean;
   })[];
 };

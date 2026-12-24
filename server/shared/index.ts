@@ -14,6 +14,7 @@ export { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATT
 export type { BackgroundTaskSummary, ClearedContextSegment, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage, WorkflowAgentActivity } from './types.js';
 // Providers resolves Codex variants and streams decompressed history through these helpers.
 export { codexRolloutPaths, isCodexRollout, readJsonlLines, resolveCodexRollout } from './utils.js';
+export { scheduleTiming, nextScheduleTime } from './schedule-timing.js';
 export { sliceTailPage } from './utils.js';
 
 // Session persistence uses canonical path normalization and fork/history metadata; Projects and WebSocket share project display-name resolution.

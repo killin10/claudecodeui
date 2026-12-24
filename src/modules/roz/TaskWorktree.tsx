@@ -6,7 +6,7 @@ import { TaskPathCopy } from '@/modules/roz/TaskPathCopy';
 import { api, readApiJson } from '@/shared/api';
 import { Dialog, DialogContent } from '@/shared/ui/Dialog';
 import { createClientToken } from '@/shared/utils';
-import type { RozDetail, RozTask } from '@shared/roz';
+import type { RozTask } from '@shared/roz';
 
 type CleanupPreview = {
   revision: number;
@@ -25,9 +25,9 @@ const NOTICE = 'rounded-md bg-amber-500/10 px-2 py-1.5 text-amber-800 dark:text-
 const STATE = { pending: 'queued', creating: 'worktreeCreating', ready: 'worktreeReady', removing: 'worktreeRemoving', removed: 'worktreeRemoved' };
 
 /** TaskDetailView places this card in TaskDashboard only for isolated tasks. */
-export function TaskWorktree({ task, runs, run, busy }: {
+export function TaskWorktree({ task, hasOpenRun, run, busy }: {
   task: RozTask;
-  runs: RozDetail['runs'];
+  hasOpenRun: boolean;
   run: (operation: () => Promise<void>) => Promise<void>;
   busy: boolean;
 }) {
@@ -43,7 +43,7 @@ export function TaskWorktree({ task, runs, run, busy }: {
   const canClean = valid?.state === 'ready' && !attention && !task.deletion && !task.activeSessionRole
     && ['completed', 'stopped', 'failed', 'interrupted'].includes(task.status)
     && task.latestSessionRunState !== 'active' && task.latestSessionRunState !== 'queued'
-    && !runs.some(({ state }) => state === 'queued' || state === 'active');
+    && !hasOpenRun;
   const canRetry = blocked && !task.deletion && task.status === 'queued' && ['pending', 'creating', 'ready'].includes(valid.state);
   const canRebuild = canRetry && valid.state === 'pending' && valid.branchMode === 'existing' && valid.baseline && valid.canRebuild;
   // A poll can observe our own transient removing state before a conflict returns a fresh preview.

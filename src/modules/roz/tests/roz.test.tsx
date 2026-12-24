@@ -959,6 +959,101 @@ describe('roz UI', () => {
     expect(view.getByText(/14:35:00 · Invalid\/Zone/, { selector: 'time' })).toBeTruthy();
   });
 
+  const recurring: RozTask = {
+    id: 'routine', revision: 1, title: 'Daily', criteria: '', requirement: 'Original', updated: 1,
+    trackingCron: '0 9 * * *', trackingZone: 'Asia/Shanghai', nextCheck: 2000000000000,
+    status: 'running', displayStatus: 'scheduled', model: 'old', provider: 'codex', effort: '', permissionMode: 'default',
+    approval: 0, cwd: '', summary: '', question: '', questionId: '',
+  };
+
+  it('edits cron with its explicit zone and refreshes, cancels or saves the future requirement', async () => {
+    const refresh = vi.fn(async () => {});
+    const view = render(<MemoryRouter><TaskDetailView detail={{ task: recurring, artifacts: [], runs: [], messages: [] }}
+      refresh={refresh} /></MemoryRouter>);
+    fireEvent.click(view.getByText('editSchedule'));
+    fireEvent.change(view.getByLabelText('cronExpression'), { target: { value: '0 7 * * *' } });
+    const zone = view.getByLabelText('timezone');
+    expect((zone as HTMLInputElement).value).toBe('Asia/Shanghai');
+    fireEvent.change(zone, { target: { value: ' ' } });
+    expect(view.getByText('common:buttons.save').hasAttribute('disabled')).toBe(true);
+    fireEvent.change(zone, { target: { value: 'UTC' } });
+    const task = { ...recurring, trackingZone: 'UTC', trackingCron: '0 7 * * *', revision: 2, nextCheck: 2000010000000 };
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json(task));
+    fireEvent.click(view.getByText('common:buttons.save'));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', expect.objectContaining({
+      action: 'reschedule', revision: 1, cron: task.trackingCron, timezone: 'UTC', requestId: expect.any(String),
+    }));
+    expect(view.getByText(/· UTC/)).toBeTruthy();
+    fireEvent.click(view.getByText('editRequirement'));
+    fireEvent.change(view.getByRole('textbox'), { target: { value: 'Draft' } });
+    expect(view.getByText('unsavedChanges')).toBeTruthy();
+    fireEvent.click(view.getByText('common:buttons.cancel'));
+    expect(rozApi.taskCommand).toHaveBeenCalledTimes(1);
+    fireEvent.click(view.getByText('editRequirement'));
+    expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Original');
+    fireEvent.change(view.getByRole('textbox'), { target: { value: 'New rule' } });
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...task, requirement: 'New rule', revision: 3 }));
+    fireEvent.click(view.getByText('common:buttons.save'));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    expect(rozApi.taskCommand).toHaveBeenLastCalledWith('routine', expect.objectContaining({
+      action: 'update_requirement', revision: 2, requirement: 'New rule',
+    }));
+    expect(view.getByText('New rule')).toBeTruthy();
+  });
+
+  it('keeps a dirty requirement tied to its original revision when polling detects a concurrent edit', () => {
+    const page = (task: RozTask) => <MemoryRouter><TaskDetailView detail={{ task, artifacts: [], runs: [], messages: [] }}
+      refresh={async () => {}} /></MemoryRouter>;
+    const view = render(page(recurring));
+    fireEvent.click(view.getByText('editRequirement'));
+    fireEvent.change(view.getByRole('textbox'), { target: { value: 'My rule' } });
+    view.rerender(page({ ...recurring, revision: 2, requirement: 'Concurrent change' }));
+    expect(view.getByText('taskChanged')).toBeTruthy();
+    expect(view.getByText('common:buttons.save').hasAttribute('disabled')).toBe(true);
+    expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('My rule');
+  });
+
+  it('requires an idle unpaused task, confirms a manual run and reports enqueue rather than completion', async () => {
+    const page = (task: RozTask, hasOpenRun = false, schedulingPaused = false) => <MemoryRouter>
+      <TaskDetailView detail={{ task, artifacts: [], runs: [], messages: [], hasOpenRun, schedulingPaused }}
+        refresh={async () => {}} /></MemoryRouter>;
+    const view = render(page({ ...recurring, status: 'paused' }));
+    for (const blocked of [page({ ...recurring, status: 'paused' }), page(recurring, false, true), page(recurring, true)]) {
+      view.rerender(blocked);
+      expect(view.getByText('runNow').closest('button')?.disabled).toBe(true);
+    }
+    view.rerender(page(recurring));
+    fireEvent.click(view.getByText('runNow'));
+    expect(rozApi.taskCommand).not.toHaveBeenCalled();
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...recurring, revision: 2, queuedRunId: 'manual-run' }));
+    fireEvent.click(view.getByText('common:buttons.confirm'));
+    expect(await view.findByText('runQueued')).toBeTruthy();
+    expect(view.getByText('runNow').closest('button')?.disabled).toBe(true);
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', expect.objectContaining({
+      action: 'run_now', revision: 1, requestId: expect.any(String),
+    }));
+  });
+
+  it('loads older runs on demand without replacing live state or changing run numbers', async () => {
+    const latest = { id: 'new', state: 'failed' as const, revision: 2, session: '', submission: '', error: 'new error',
+      model: 'model', provider: 'pi' as const, effort: '', permissionMode: 'default',
+      scheduledFor: '2026-01-02T10:00:00Z', createdAt: '2026-01-02T10:02:00Z', startedAt: '2026-01-02T10:03:00Z' };
+    const view = render(<MemoryRouter><TaskDetailView detail={{ task: recurring, artifacts: [], messages: [],
+      runs: [latest], runCount: 2, beforeRun: latest.id }} refresh={async () => {}} /></MemoryRouter>);
+    expect(view.getByText('plannedTime')).toBeTruthy();
+    expect(view.getByText('queuedAt')).toBeTruthy();
+    expect(view.getByText('startedAt')).toBeTruthy();
+    expect(view.getByText('#2')).toBeTruthy();
+    rozApi.taskDetail.mockResolvedValueOnce(Response.json({ runs: [{ ...latest, id: 'old', state: 'succeeded', error: '' }] }));
+    fireEvent.click(view.getByText('olderRuns'));
+    expect(await view.findByText('#1')).toBeTruthy();
+    expect(rozApi.taskDetail).toHaveBeenCalledWith('routine', {}, 'new');
+    expect(view.getByText('#2')).toBeTruthy();
+    expect(view.getByText('succeeded')).toBeTruthy();
+    expect(view.queryByText('olderRuns')).toBeNull();
+  });
+
   it('task management saves a Pi override to that task without changing Roz defaults', async () => {
     const task = {
       id: 'task-pi', revision: 3, title: 'Choose executor', criteria: '', requirement: '', updated: 1,

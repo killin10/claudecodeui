@@ -735,6 +735,12 @@ export const rozTasksDb = {
       .run(updated, id);
   },
 
+  updateTaskRequirement(id: string, requirement: string, updated: number) {
+    getConnection()
+      .prepare('UPDATE roz_tasks SET requirement=?,revision=revision+1,updated=? WHERE id=?')
+      .run(requirement, updated, id);
+  },
+
   updateTaskCwd(id: string, cwd: string, updated: number) {
     getConnection()
       .prepare('UPDATE roz_tasks SET cwd=?,revision=revision+1,updated=? WHERE id=?')

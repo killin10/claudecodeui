@@ -1,13 +1,14 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
-import { nextScheduleTime, scheduleTiming } from '@/modules/schedules/index.js';
 import { providerCapabilitiesService, providerRuntimeService } from '@/modules/providers/index.js';
 import { submissionDispatcher } from '@/modules/session-control/index.js';
 import { getConnection, isRozWorktree, rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import {
+  nextScheduleTime,
   rozProviders,
+  scheduleTiming,
   type RozDetail,
   type RozTaskSessionContext,
   type RozExecution,
@@ -758,6 +759,14 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
   );
 }
 
+function runPage(owner: number, id: string, beforeRun?: string) {
+  const limit = 30;
+  const runs = rozDb.listTaskRuns(owner, id, { limit: limit + 1, beforeRun });
+  if (runs.length <= limit) return { runs };
+  runs.pop();
+  return { runs, beforeRun: runs[limit - 1].id };
+}
+
 function detail(owner: number, id: string): RozDetail {
   const item = rozDb.getTaskForDisplay(owner, id) ?? invalid('taskMissing', 404);
   const artifacts = rozDb.listTaskArtifacts(id);
@@ -767,7 +776,7 @@ function detail(owner: number, id: string): RozDetail {
   if (directory) {
     for (const artifact of artifacts) artifact.path = rozArtifactPath(directory, id, artifact.version);
   }
-  const runs = rozDb.listTaskRuns(owner, id);
+  const { runCount, openRuns } = rozDb.taskRunStats(owner, id);
   const conversationEvent = rozDb.getLatestTaskConversationEventId(owner, id, item.questionId);
   // Progress and delivery already have task-local summaries. Questions are posted to the main conversation.
   const questions = rozDb.listTaskQuestions(owner, id);
@@ -782,8 +791,41 @@ function detail(owner: number, id: string): RozDetail {
     messages: rozDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200),
     questions,
     artifacts,
-    runs,
+    runCount,
+    hasOpenRun: openRuns > 0,
+    schedulingPaused: rozDb.getGovernance(owner).paused,
+    ...runPage(owner, id),
   };
+}
+
+// Called inside the command transaction, before ordinary edits can retire a queued review handoff.
+function requireIdleRecurring(item: RozTask) {
+  if (!item.trackingCron || item.deletion || item.worktree) invalid('actionUnavailable', 409);
+  if (!['running', 'paused'].includes(item.status) || item.questionId ||
+      rozDb.hasRunInState({ task: item.id, state: 'queued' }) ||
+      rozDb.hasRunInState({ task: item.id, state: 'active' })) invalid('recurringBusy', 409);
+}
+
+function runNow(owner: number, item: RozTask) {
+  const { id } = item;
+  const { paused, dailyRunLimit } = rozDb.getGovernance(owner);
+  if (paused || item.status === 'paused') invalid('recurringPaused', 409);
+  const now = Date.now();
+  // Leave a buffer on either side of a cron firing and defer to an imminent deadline.
+  const buffer = 15_000;
+  const cron = rozDb.listTaskTriggers(id).find(trigger => trigger.enabled && trigger.kind === 'cron');
+  if (!cron || cron.nextFireAt <= now + buffer || (cron.lastFiredAt && cron.lastFiredAt >= now - buffer) ||
+      (item.deadline && item.deadline <= now + buffer)) invalid('triggerConflict', 409);
+  const dayStart = new Date(now).toISOString().slice(0, 10) + 'T00:00:00.000Z';
+  if (dailyRunLimit && rozDb.countTaskRunsSince(owner, dayStart) >= dailyRunLimit) invalid('dailyLimitReached', 409);
+
+  rozDb.bumpTaskRevision(id, now);
+  const current = task(owner, id);
+  // No trigger id or scheduledFor: a manual turn requires a receipt and cannot change cron statistics.
+  const { run } = schedule(owner, id, current, current.revision,
+    'Manual run requested by the user. Follow the current task.requirement and all approval gates. Briefly report the result with notify_user even if nothing changed. Do not close the recurring task.');
+  afterCommit(() => wakeRozWorker());
+  return { ...current, queuedRunId: run };
 }
 
 function checkRevision(owner: number, id: string, revision: unknown) {
@@ -816,6 +858,10 @@ export const rozService = {
   ensureRozSession,
   list,
   detail,
+  olderRuns(owner: number, id: string, beforeRun: string) {
+    task(owner, id);
+    return runPage(owner, id, beforeRun);
+  },
   taskSession,
   task,
   /** Results and worker claims must agree on when to discard the reviewed snapshot. */
@@ -1067,6 +1113,21 @@ export const rozService = {
         notifyTasksChanged(owner);
         afterCommit(() => wakeRozWorker());
         return task(owner, id);
+      }
+      if (input.action === 'update_requirement' || input.action === 'run_now') {
+        requireIdleRecurring(item);
+        if (input.action === 'update_requirement') {
+          rozDb.updateTaskRequirement(id, bounded(input.requirement, 'requirement'), Date.now());
+          notifyTasksChanged(owner);
+          return task(owner, id);
+        }
+        const receipt = runNow(owner, item);
+        notifyTasksChanged(owner);
+        return receipt;
+      }
+      if (input.action === 'reschedule' && input.cron != null) {
+        if (item.trackingCron) requireIdleRecurring(item);
+        bounded(input.timezone, 'timezone', 100);
       }
       // All accepted changes below advance revision. Rejected changes roll back the refund too.
       const retired = item.reviewPolicy && rozDb.cancelPendingReviews(id);
