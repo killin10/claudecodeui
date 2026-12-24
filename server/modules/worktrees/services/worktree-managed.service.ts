@@ -93,8 +93,14 @@ async function preflight(w: RozWorktree) {
     if (create && found) throw new Error(`origin 已有同名分支 ${w.branch}。`);
     if (track) {
       if (!found) {
-        const canRebuild = resume && confirmedMissing && Boolean(w.baseline);
-        throw Object.assign(new Error(`未找到可检出的分支 ${w.branch}，请核对分支名。`), { canRebuild });
+        if (resume && confirmedMissing) {
+          // Offer replacement only for a resolvable base. Recheck it at confirmation, never pin this probe.
+          await rebuildBase(w, true).catch(() => {
+            throw new Error(`原分支 ${w.branch} 已删除，无法确认可恢复的基线，请核对后重试。`);
+          });
+          throw Object.assign(new Error(`未找到原分支 ${w.branch}。`), { canRebuild: true });
+        }
+        throw new Error(`未找到可检出的分支 ${w.branch}，请核对分支名。`);
       }
       try {
         await git(w.repoRoot, 'fetch', '--no-tags', '--no-prune', '--no-recurse-submodules', '--no-write-fetch-head', '--refmap=',

@@ -770,6 +770,8 @@ export const api = {
       get('/api/roz/tasks' + query({ offset }), options),
     taskDetail: (taskId: string, options: ApiRequestOptions = {}) =>
       get(`/api/roz/tasks/${encodeURIComponent(taskId)}`, options),
+    previewWorktreeCleanup: (taskId: string) =>
+      get(`/api/roz/tasks/${encodeURIComponent(taskId)}/worktree/cleanup`, { cache: 'no-store' }),
     taskSession: (sessionId: string, options: ApiRequestOptions = {}) =>
       get(`/api/roz/sessions/${encodeURIComponent(sessionId)}/task?optional=1`, options),
     taskCommand: (taskId: string, payload: Record<string, unknown>, options: ApiRequestOptions = {}) =>

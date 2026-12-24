@@ -9,6 +9,7 @@ import {
 import { api, readApiJson } from '@/shared/api';
 import { createClientToken, formatDateTime24 } from '@/shared/utils';
 import { TaskDashboard } from '@/modules/roz/TaskDashboard';
+import { TaskWorktree } from '@/modules/roz/TaskWorktree';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import { TaskPathCopy } from '@/modules/roz/TaskPathCopy';
 import { TaskReviewStatus, TaskStatus } from '@/modules/roz/TaskStatus';
@@ -71,7 +72,12 @@ function Outputs({ files = [], artifacts }: Pick<RozDetail, 'files' | 'artifacts
       {files.map((file, index) => (
         <div key={file.path + index} className="flex items-center gap-2 rounded-xl border bg-card px-4 py-3 text-xs">
           <span className="rounded-full bg-muted px-2 py-1 text-muted-foreground">{t(file.change)}</span>
-          <OutputPath path={file.path} />
+          {file.unavailable ? (
+            <div className="min-w-0 flex-1 space-y-1 text-muted-foreground">
+              <code className="block break-all">{file.path}</code>
+              <span className="inline-block rounded bg-muted px-2 py-1">{t('worktreeRemoved')}</span>
+            </div>
+          ) : <OutputPath path={file.path} />}
         </div>
       ))}
       {artifacts.map(artifact => (
@@ -118,6 +124,19 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  // Worktree commands share the task lock, but do not advance its revision. Reload files and runs too.
+  async function runWorktree(operation: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await operation();
+    } finally {
+      if (mounted.current) await refresh();
+      setBusy(false);
+    }
+  }
 
   type DashboardAction = Parameters<ComponentProps<typeof TaskDashboard>['change']>[0];
   async function change(action: 'pause' | 'resume' | 'stop' | DashboardAction) {
@@ -262,7 +281,11 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
             </ol>
           </details>}
         </div>
-        <TaskDashboard task={task} runs={detail.runs} busy={busy} change={change} clearError={() => setError('')} />
+        <TaskDashboard task={task} runs={detail.runs} busy={busy || task.worktree?.state === 'removing'} change={change} clearError={() => setError('')}>
+          {task.worktree && <TaskWorktree
+            key={[task.id, task.revision, task.status, task.worktree.state === 'invalid' ? 'invalid' : task.worktree.generation].join(':')}
+            task={task} runs={detail.runs} busy={busy} run={runWorktree} />}
+        </TaskDashboard>
       </div>
     </>
   );

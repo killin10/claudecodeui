@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { copyTextToClipboard } from '@/shared/utils';
 
-/** TaskDetailView and TaskDashboard give independent feedback for each output or working directory. */
+/** TaskDetailView, TaskDashboard and TaskWorktree give independent feedback for each output or working directory. */
 export function TaskPathCopy({ path, compact = false }: { path: string; compact?: boolean }) {
   const { t } = useTranslation('roz');
   // Restart the feedback interval even if the same path is copied twice in quick succession.

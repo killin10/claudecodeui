@@ -57,6 +57,13 @@ describe('delivered files disclosure', () => {
     labels.forEach((name, i) => expect(view.getByRole('button', { name }).title).toBe(paths[i]));
   });
 
+  it('marks retired files without linking to a replacement checkout', async () => {
+    const view = await renderFiles([{ path: '/old', change: 'modified', unavailable: 'Worktree 已清理' }]);
+    fireEvent.click(view.getByRole('button', { expanded: false }));
+    expect(view.getByText('Worktree 已清理')).toBeTruthy();
+    expect(view.getByTitle('/old').closest('button')).toBeNull();
+  });
+
   it('omits the summary for an empty file list', async () => {
     const view = await renderFiles([]);
     expect(view.queryByRole('button', { expanded: false })).toBeNull();

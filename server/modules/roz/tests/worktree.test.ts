@@ -867,6 +867,23 @@ test('removed external task: confirmed missing branch can be replaced, never bor
   assert.deepEqual(rozDb.getRozSessionRuntimeAndLegacy(first.rozSessionId), { session: first.session, legacyTools: 0 });
 });
 
+test('missing external branch does not offer replacement from a missing baseline', async () => {
+  git(repo, 'branch', 'external');
+  const { id } = await completed({ worktreeBranch: 'external' });
+  await sweep(ended + day);
+  git(repo, 'branch', '-D', 'external');
+  git(repo, 'branch', '-m', 'develop', 'renamed');
+  rozService.reply(1, id, { revision: task(id).revision, body: 'continue' });
+  const run = queued(id);
+  rozWorker.start();
+  await waitFor(() => task(id).worktree?.blockedRunId === run.id);
+  await rozWorker.close();
+  const blocked = task(id).worktree;
+  assert.equal(blocked?.state, 'pending');
+  assert.ok(!blocked.canRebuild);
+  assert.match(blocked.reason ?? '', /基线/);
+});
+
 test('local-only replacement checks the baseline and refuses unknown or unreachable remotes', async () => {
   const { executeTaskCommand } = await import('../roz-actions.js');
   git(repo, 'branch', 'external');

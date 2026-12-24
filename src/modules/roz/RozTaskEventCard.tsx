@@ -118,10 +118,13 @@ function DeliveredFiles({ files, onFileOpen }: {
               <span className="shrink-0 rounded bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
                 {t('roz:' + file.change)}
               </span>
-              <button type="button" title={file.path} onClick={() => onFileOpen?.(file.path)}
+              {file.unavailable ? <span className="min-w-0 flex-1 text-muted-foreground">
+                <span title={file.path} className="block truncate">{labels[i]}</span>
+                {t('roz:worktreeRemoved')}
+              </span> : <button type="button" title={file.path} onClick={() => onFileOpen?.(file.path)}
                 className="min-w-0 flex-1 truncate text-start text-primary underline">
                 {labels[i]}
-              </button>
+              </button>}
               <button type="button" onClick={() => void copyTextToClipboard(file.path)}
                 className="shrink-0 text-muted-foreground hover:text-foreground">
                 {t('common:fileOperations.copyPath')}

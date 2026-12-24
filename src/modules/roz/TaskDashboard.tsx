@@ -1,5 +1,6 @@
 import { ArrowUpRight, Clock, History, Settings2 } from 'lucide-react';
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
@@ -80,13 +81,13 @@ function Properties({ task }: { task: RozTask }) {
           {t('chat:codex.permissionMode')}: {task.permissionMode}
         </span>
       </div>
-      <div className="space-y-1.5">
+      {!task.worktree && <div className="space-y-1.5">
         <h4>{t('workDirectory')}</h4>
         <div className="flex items-center gap-2 rounded-lg border bg-muted/40 px-2 py-1">
           <code dir="auto" title={task.cwd} className="flex-1 truncate">{task.cwd || t('inheritDirectory')}</code>
           {task.cwd && <TaskPathCopy path={task.cwd} compact />}
         </div>
-      </div>
+      </div>}
       {(Boolean(task.nextCheck) || task.trackingCron) && <div className="space-y-1.5">
         <h4 className="flex items-center gap-1.5"><Clock aria-hidden size={13} />{t('nextCheck')}</h4>
         {task.nextCheck ? <time className="block">
@@ -103,7 +104,8 @@ function Properties({ task }: { task: RozTask }) {
 type Edits = { execution?: RozExecution; cwd?: string };
 
 /** TaskDetailView keeps configuration and run history alongside the task's reading column. */
-export function TaskDashboard({ task, runs, busy, change, clearError }: {
+export function TaskDashboard({ task, runs, busy, change, clearError, children }: {
+  children?: ReactNode;
   task: RozTask;
   runs: RozDetail['runs'];
   busy: boolean;
@@ -118,7 +120,8 @@ export function TaskDashboard({ task, runs, busy, change, clearError }: {
   const confirming = deleting !== undefined && deleting === task.revision;
   const execution = draft?.execution;
   const executionChanged = execution && (['provider', 'model', 'effort', 'permissionMode'] as const).some(key => execution[key] !== task[key]);
-  const cwd = draft?.cwd !== undefined && draft.cwd !== task.cwd ? draft.cwd : undefined;
+  const workspace = task.worktree?.state === 'ready' ? task.worktree.effectiveCwd : task.cwd;
+  const cwd = !task.worktree && draft?.cwd !== undefined && draft.cwd !== task.cwd ? draft.cwd : undefined;
 
   function close() {
     setDraft(undefined);
@@ -128,6 +131,7 @@ export function TaskDashboard({ task, runs, busy, change, clearError }: {
 
   return (
     <aside className="min-w-0 space-y-4 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto">
+      {children}
       <section className="rounded-xl border bg-card text-xs">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
           <h3 className="flex items-center gap-2 text-sm font-semibold"><Settings2 aria-hidden size={15} />{t('taskManagement')}</h3>
@@ -136,8 +140,8 @@ export function TaskDashboard({ task, runs, busy, change, clearError }: {
         </div>
         {!draft ? <Properties task={task} /> : (
           <fieldset disabled={busy} className="min-w-0 space-y-3 p-4 disabled:opacity-60">
-            <ExecutionSelect value={execution ?? task} change={value => setDraft({ ...draft, execution: value })} workspacePath={draft.catalogPath ?? task.cwd} />
-            <label className="grid grid-cols-1 gap-1 text-sm">
+            <ExecutionSelect value={execution ?? task} change={value => setDraft({ ...draft, execution: value })} workspacePath={draft.catalogPath ?? workspace} />
+            {!task.worktree && <label className="grid grid-cols-1 gap-1 text-sm">
               {t('workDirectory')}
               <input className="min-w-0 rounded-lg border bg-background p-2" value={draft.cwd ?? task.cwd}
                 placeholder={t('inheritDirectory')} onChange={event => setDraft({ ...draft, cwd: event.target.value })}
@@ -145,7 +149,7 @@ export function TaskDashboard({ task, runs, busy, change, clearError }: {
                   // Query workspace-specific models once the path is entered, not on every keystroke.
                   if (draft.cwd !== undefined) setDraft({ ...draft, catalogPath: draft.cwd });
                 }} />
-            </label>
+            </label>}
             <div className="flex flex-wrap justify-between gap-2 border-t pt-3">
               <button className="rounded-lg border px-3 py-2 hover:bg-muted" onClick={close}>{t('common:buttons.cancel')}</button>
               <button className="rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
