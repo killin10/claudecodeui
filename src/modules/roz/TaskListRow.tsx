@@ -1,53 +1,18 @@
-import { Clock, FileText, MessageCircle } from 'lucide-react';
+import { memo } from 'react';
+import type { CSSProperties, Dispatch, SetStateAction } from 'react';
+import { CircleAlert, CircleCheck, CirclePause, Clock, Reply } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
+import type { useTaskListCommand } from '@/modules/roz/hooks/useTaskListCommand';
 import { TaskDependencies } from '@/modules/roz/TaskDependencies';
-import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
-import { TaskReviewStatus, TaskStatus } from '@/modules/roz/TaskStatus';
-import {
-  ROZ_CONVERSATION_PATH,
-  createRozOutputLocationState,
-  rozReplyLink,
-  rozSessionLink,
-  rozTaskLink,
-} from '@/modules/roz/utils/rozNavigation';
-import { ROZ_TASK_STATES } from '@/shared/constants';
-import { formatDateTime24 } from '@/shared/utils';
+import { TaskRowMenu } from '@/modules/roz/TaskRowMenu';
+import { TaskReviewStatus } from '@/modules/roz/TaskStatus';
+import { ROZ_CONVERSATION_PATH, rozReplyLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
+import { ROZ_TASK_STATES, ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
+import { formatDateTime24, isCliDefaultSentinel } from '@/shared/utils';
 import { taskDisplayStatus } from '@shared/roz';
 import type { RozTask } from '@shared/roz';
-
-const ACTION = 'relative inline-flex min-h-[27px] items-center gap-1.5 rounded-[7px] border px-2.5 text-xs font-medium focus-visible:ring-2 focus-visible:ring-primary';
-const SECONDARY = `${ACTION} bg-card hover:bg-muted`;
-
-function TaskActions({ task }: { task: RozTask }) {
-  const { t } = useTranslation('roz');
-  const status = taskDisplayStatus(task);
-  const reply = status === 'waiting' && task.questionEvent ? task.questionEvent : null;
-  const output = task.status === 'completed' && (task.latestArtifact || task.latestFile);
-  if (!reply && !output && !task.latestSessionId && !task.latestReviewSessionId) return null;
-  const live = task.latestReviewSessionId ? task.activeSessionRole === 'executor'
-    : task.latestSessionRunState === 'active' && status === 'running';
-  const dot = <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-emerald-500" />;
-  return (
-    <div className="ms-auto flex max-w-full flex-wrap items-center gap-1.5">
-      {reply != null && <Link className={`${ACTION} border-transparent bg-amber-700 text-white hover:bg-amber-800`} to={rozReplyLink(reply)}>
-        <MessageCircle aria-hidden size={12} />{t('replyInChat')}
-      </Link>}
-      {output && <Link className={SECONDARY}
-        to={task.latestArtifact ? rozTaskLink(task.id, task.latestArtifact) : ROZ_CONVERSATION_PATH}
-        state={task.latestArtifact || !task.latestFile ? undefined : createRozOutputLocationState(task.latestFile)}>
-        <FileText aria-hidden size={12} />{t('outputs')}
-      </Link>}
-      {task.latestSessionId && <Link className={SECONDARY} to={rozSessionLink(task.latestSessionId)}>
-        {live && dot}{t(live ? 'liveSession' : 'viewSession')}
-      </Link>}
-      {task.latestReviewSessionId && <Link className={SECONDARY} to={rozSessionLink(task.latestReviewSessionId)}>
-        {task.activeSessionRole === 'reviewer' && dot}{t('reviewSession')}
-      </Link>}
-    </div>
-  );
-}
 
 function UpdatedTime({ updated, now }: { updated: number; now: number }) {
   const { i18n } = useTranslation('roz');
@@ -65,54 +30,144 @@ function UpdatedTime({ updated, now }: { updated: number; now: number }) {
   );
 }
 
-/** RozTasksView uses a stretched detail link with independent dependency and action links. */
-export function TaskListRow({ task, now, preview, accent }: { task: RozTask; now: number; preview: string; accent: string }) {
+type RowProps = {
+  task: RozTask;
+  now: number;
+  preview: string;
+  group: 'active' | 'scheduled' | 'attention' | 'closed';
+  depth: number;
+  branch: boolean;
+  rails: number[];
+  levels: number;
+  related: boolean;
+  hover: Dispatch<SetStateAction<string | undefined>>;
+  focus: Dispatch<SetStateAction<string | undefined>>;
+  command: ReturnType<typeof useTaskListCommand>;
+};
+
+function NextRun({ task, now }: Pick<RowProps, 'task' | 'now'>) {
   const { t, i18n } = useTranslation('roz');
+  const timeZone = task.trackingZone || undefined;
+  const next = task.nextCheck ? new Date(task.nextCheck) : null;
+  const title = [next && formatDateTime24(next, i18n.language, { timeZone }), timeZone, task.trackingCron].filter(Boolean).join(' · ');
+  let label = '—';
+  if (next) {
+    // Compare calendar dates, not elapsed hours across a daylight-saving change.
+    const day = (date: Date) => Date.parse(formatDateTime24(date, 'sv-SE', { timeZone, dateStyle: 'short' }));
+    const days = (day(next) - day(new Date(now))) / 86400000;
+    const date = days === 0 || days === 1
+      ? new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto' }).format(days, 'day')
+      : formatDateTime24(next, i18n.language, { timeZone, day: 'numeric', month: 'numeric' });
+    label = date + ' ' + formatDateTime24(next, i18n.language, { timeZone, hour: '2-digit', minute: '2-digit' });
+  }
+  return <Link tabIndex={-1} to={rozTaskLink(task.id)} className="roz-next" title={title}>
+    {taskDisplayStatus(task) === 'paused' ? t('paused') : label}
+  </Link>;
+}
+
+function ScheduleRow({ task, now, preview }: Pick<RowProps, 'task' | 'now' | 'preview'>) {
+  const { t } = useTranslation('roz');
   const status = taskDisplayStatus(task);
-  const group = ROZ_TASK_STATES[status].group;
-  const next = task.nextCheck && group !== 'closed' && group !== 'paused' ? new Date(task.nextCheck) : null;
-  const zone = task.trackingZone || undefined;
-  const tone = status === 'failed' || status === 'interrupted' ? 'bg-destructive/10'
-    : status === 'waiting' ? 'bg-amber-500/15' : status === 'completed' ? 'bg-emerald-500/10'
-      : group === 'active' || group === 'scheduled' ? 'bg-blue-500/10' : 'bg-muted';
-  return (
-    <article className="relative isolate flex flex-wrap items-center gap-2 py-[13px] pe-3.5 ps-4 transition-colors [overflow-wrap:anywhere] hover:bg-muted/30 sm:pe-[18px] sm:ps-5">
-      <span aria-hidden className={`absolute inset-y-0 start-0 w-[3px] ${accent}`} />
-      {/* The pseudo-element covers gaps; positioned content keeps its own hover titles and hit targets. */}
-      <Link to={rozTaskLink(task.id)} aria-label={task.title}
-        className="flex w-full min-w-0 flex-col gap-2 before:absolute before:inset-0 focus-visible:outline-none focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-primary">
-        <div className="relative flex w-full min-w-0 flex-col items-start justify-between gap-1.5 sm:flex-row sm:gap-3">
-          <strong dir="auto" className="min-w-0 text-[14.5px] font-semibold leading-snug hover:text-primary">{task.title}</strong>
-          <div className="flex max-w-full flex-wrap items-center gap-2 sm:max-w-[60%] sm:shrink-0 sm:justify-end">
-            {task.reviewPolicy?.enabled && <span className="inline-flex rounded-full bg-muted px-2 py-0.5">
-              <TaskReviewStatus policy={task.reviewPolicy} />
-            </span>}
-            <span className={`inline-flex rounded-full px-2 py-0.5 ${tone}`}><TaskStatus status={status} /></span>
-            <UpdatedTime updated={task.updated} now={now} />
-          </div>
-        </div>
-        {preview && <p className={`relative line-clamp-2 w-full text-[13px] leading-normal ${group === 'attention' ? 'text-foreground/90' : 'text-muted-foreground'}`}>
-          {preview}
-        </p>}
-      </Link>
-      {/* Same destination, one tab stop. Keep metadata tooltips above the stretched surface. */}
-      <Link to={rozTaskLink(task.id)} tabIndex={-1} className="relative flex min-w-0 max-w-full flex-wrap items-center gap-2">
-        <span className="max-w-full rounded-md border bg-muted/30 px-1.5 py-0.5 empty:hidden">
-          <TaskExecutionLabel provider={task.provider} model={task.model} />
+  const paused = status === 'paused';
+  const Icon = paused ? CirclePause : Clock;
+  const state = task.latestSessionRunState;
+  const failed = state === 'failed' || state === 'interrupted';
+  const idle = paused || status === 'scheduled';
+  const result = failed ? t(ROZ_TASK_STATUS_KEYS[state]) : preview || (state === 'succeeded' ? t('common:status.completed') : '—');
+  return <>
+    <div className="roz-schedule-name">
+      <Icon aria-hidden size={17} className="shrink-0 text-muted-foreground" />
+      <Link className="roz-hit" aria-label={task.title} to={rozTaskLink(task.id)} dir="auto">{task.title}</Link>
+    </div>
+    <span className="flex min-w-0 items-center gap-2">
+      {idle && failed && <CircleAlert aria-hidden size={15} className="shrink-0 text-destructive" />}
+      {idle && state === 'succeeded' && <CircleCheck aria-hidden size={15} className={paused ? 'shrink-0' : 'shrink-0 text-emerald-700 dark:text-emerald-400'} />}
+      <span className="truncate">{idle ? result : t(ROZ_TASK_STATUS_KEYS[status])}</span>
+      {status === 'scheduled' && <span className="sr-only">{t('scheduled')}</span>}
+    </span>
+    <NextRun task={task} now={now} />
+  </>;
+}
+
+function WorkRow({ task, now, preview, group, depth }: RowProps) {
+  const { t } = useTranslation('roz');
+  const status = taskDisplayStatus(task);
+  const attention = group === 'attention';
+  const joined = !depth && !!task.dependsOn?.length;
+  const waiting = status === 'queued' && !!task.dependsOn?.length;
+  const running = status === 'running';
+  const label = t(waiting ? 'waitingForDeps' : running && task.activeSessionRole === 'reviewer' ? 'reviewing' : ROZ_TASK_STATUS_KEYS[status]);
+  const { icon: Icon, color } = ROZ_TASK_STATES[status];
+  const directory = task.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || task.cwd;
+  const parent = depth ? task.dependencies?.[0] : null;
+  return <>
+    <Icon aria-hidden size={attention ? 20 : 18} className={`mt-0.5 shrink-0 self-start ${color}`} />
+    <div className="min-w-0 flex-1">
+      <Link className="roz-hit" aria-label={attention && preview ? preview : task.title} to={rozTaskLink(task.id)}>
+        <span dir="auto" className={`line-clamp-2 font-semibold ${attention ? 'text-base leading-6' : 'text-[14.5px] leading-[21px]'}`}>
+          {attention && preview ? preview : task.title}
         </span>
-        <code dir="auto" title={task.cwd} className="max-w-[min(240px,100%)] truncate text-[11.5px] text-muted-foreground">
-          {task.cwd || t('inheritDirectory')}
-        </code>
-        {next && <span className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-md bg-blue-500/10 px-2 py-1 text-[11.5px] text-blue-700 dark:text-blue-300">
-          <Clock aria-hidden size={12} /><span>{t('nextRun')}</span>
-          <time title={formatDateTime24(next, i18n.language, { timeZone: zone })}>
-            {formatDateTime24(next, i18n.language, { timeZone: zone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
-          </time>
-          {task.trackingCron && <bdi dir="ltr">· {task.trackingCron}</bdi>}
-        </span>}
+        {!attention && preview && <span className="mt-1 line-clamp-2 text-[13px] leading-5 text-foreground/80">{preview}</span>}
+        {(!joined || !waiting) && (
+          <span className="roz-meta">
+            {attention && <span className={`font-semibold ${color}`}>{label}</span>}
+            {attention && preview && <span>{task.title}</span>}
+            {waiting && parent && <span>{t('waitForTask', { title: parent.title })}</span>}
+            {directory && <span title={task.cwd}>{directory}</span>}
+            {running && task.model && !isCliDefaultSentinel(task.model) && <span title={task.model}>{task.model.split('/').at(-1)}</span>}
+            {running && task.reviewPolicy?.enabled && <TaskReviewStatus policy={task.reviewPolicy} />}
+            {!waiting && <UpdatedTime updated={task.updated} now={now} />}
+          </span>
+        )}
       </Link>
-      <TaskDependencies task={task} className="max-w-full [&_a]:relative" />
-      <TaskActions task={task} />
+      {joined && <TaskDependencies compact task={task} className="roz-parents mt-1 leading-[18px]" />}
+    </div>
+    {status === 'waiting' && (
+      <Link className="roz-reply" to={task.questionEvent ? rozReplyLink(task.questionEvent) : ROZ_CONVERSATION_PATH}
+        state={task.questionEvent ? undefined : { replyTask: { id: task.id, title: task.title } }}>
+        <Reply aria-hidden size={14} />{t('quickReply')}
+      </Link>
+    )}
+    {!attention && !(waiting && joined) && (
+      <span className={`roz-state ${running ? 'text-blue-700 dark:text-blue-300' : 'text-muted-foreground'}`}>{label}</span>
+    )}
+  </>;
+}
+
+/** RozTasksView uses a stretched detail link with independent dependency, reply and menu targets. */
+export const TaskListRow = memo(function TaskListRow(props: RowProps) {
+  const { task, group, preview, now, depth, branch, rails, levels, related, hover, focus, command } = props;
+  const clearOwn = (current?: string) => current === task.id ? undefined : current;
+  const { t } = useTranslation('roz');
+  const status = taskDisplayStatus(task);
+  return (
+    <article className="roz-row group" data-depth={depth} data-branch={branch || undefined}
+      data-related={related || undefined} data-status={status}
+      style={{ '--depth': depth, '--levels': levels } as CSSProperties}
+      onPointerEnter={event => {
+        if (event.pointerType !== 'touch' && !window.matchMedia?.('(hover: none)').matches) hover(task.id);
+      }}
+      onPointerLeave={() => hover(clearOwn)}
+      onPointerDown={() => focus(clearOwn)}
+      onFocus={event => {
+        // Menu/dialog portals bubble through React but are not part of the row surface.
+        const inRow = event.currentTarget.contains(event.target);
+        if (!inRow || event.target.matches(':focus-visible')) hover(undefined);
+        focus(inRow && event.target.matches(':focus-visible') ? task.id : undefined);
+      }}
+      onBlur={event => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        focus(clearOwn);
+      }}>
+      {rails.map(column => <span key={column} aria-hidden className="roz-rail" style={{ '--column': column } as CSSProperties} />)}
+      {group === 'closed' ? <>
+        <span className={`size-1.5 shrink-0 rounded-full bg-current ${ROZ_TASK_STATES[status].color}`}
+          role="img" aria-label={t(ROZ_TASK_STATUS_KEYS[status])} />
+        <Link className="roz-hit me-auto truncate" aria-label={task.title} to={rozTaskLink(task.id)} dir="auto">{task.title}</Link>
+        {preview && <span className="max-w-[42%] truncate">{preview}</span>}
+        <UpdatedTime updated={task.updated} now={now} />
+      </> : group === 'scheduled' ? <ScheduleRow {...props} /> : <WorkRow {...props} />}
+      <TaskRowMenu task={task} command={command} />
     </article>
   );
-}
+});

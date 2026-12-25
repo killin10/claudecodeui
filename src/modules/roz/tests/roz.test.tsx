@@ -1706,7 +1706,7 @@ describe('roz UI', () => {
     for (const link of ui.getAllByRole('link', { name: 'Scheduler' })) {
       expect(link.getAttribute('aria-description')).toBe('Scheduler · standbySubtitle');
     }
-    expect(ui.getByText(/0 21 \* \* 0/)).toBeTruthy();
+    expect(ui.getByTitle(/0 21 \* \* 0/)).toBeTruthy();
   });
 
   it('syncs filter counts and deep links, including upcoming checks on active tasks', async () => {
@@ -1726,10 +1726,11 @@ describe('roz UI', () => {
     </MemoryRouter>);
     const filter = (name: string) => ui.getByRole('button', { name });
     await ui.findByText('Row scheduled');
-    expect(filter('scheduledTasks 2').getAttribute('aria-pressed')).toBe('true');
-    expect(ui.getAllByRole('article')).toHaveLength(2);
-    expect(ui.getAllByText('nextRun')).toHaveLength(2);
-    for (const [label, scope, count] of [['paused 1', 'paused', 1], ['closedTasks 2', 'closed', 2],
+    expect(filter('scheduledTasks 3').getAttribute('aria-pressed')).toBe('true');
+    expect(ui.getAllByRole('article')).toHaveLength(3);
+    expect(ui.getByText('nextRun')).toBeTruthy();
+    expect(ui.queryByRole('button', { name: 'paused 1' })).toBeNull();
+    for (const [label, scope, count] of [['closedTasks 2', 'closed', 2],
       ['attentionTasks 1', 'attention', 1], ['inProgress 1', 'active', 1]] as const) {
       fireEvent.click(filter(label));
       expect(ui.getByText('?keep=1&view=' + scope)).toBeTruthy();
@@ -1739,7 +1740,7 @@ describe('roz UI', () => {
     fireEvent.click(filter('allTasks 6'));
     expect(ui.getByText('?keep=1')).toBeTruthy();
     expect(ui.queryByText('Row completed')).toBeNull();
-    fireEvent.click(ui.getByRole('button', { expanded: false }));
+    fireEvent.click(ui.getByRole('button', { name: 'closedTasks 2', expanded: false }));
     expect(ui.getByText('Row completed')).toBeTruthy();
     fireEvent.click(ui.getByText('External'));
     expect(filter('inProgress 1').getAttribute('aria-pressed')).toBe('true');
@@ -1758,7 +1759,7 @@ describe('roz UI', () => {
     const input = await ui.findByRole('searchbox', { name: 'searchTasks' });
     const search = (value: string) => fireEvent.change(input, { target: { value } });
     expect(ui.getByText('Ship now?')).toBeTruthy();
-    expect(ui.getByRole('link', { name: 'replyInChat' }).getAttribute('href')).toBe('/roz#roz-reply-7');
+    expect(ui.getByRole('link', { name: 'quickReply' }).getAttribute('href')).toBe('/roz#roz-reply-7');
     for (const term of [' release ', 'Ship now', 'invisible', 'criteria', 'alpha', 'folder', 'OpenCode']) {
       search(term);
       expect(ui.getByRole('button', { name: 'allTasks 1' })).toBeTruthy();
@@ -1768,7 +1769,7 @@ describe('roz UI', () => {
     expect(ui.getByText('Done')).toBeTruthy();
     fireEvent.click(ui.getByRole('button', { name: 'clearTaskSearch' }));
     expect(ui.queryByText('Done')).toBeNull();
-    fireEvent.click(ui.getByRole('button', { name: 'paused 0' }));
+    fireEvent.click(ui.getByRole('button', { name: 'scheduledTasks 0' }));
     expect(ui.getByText('noMatchingTasks')).toBeTruthy();
     search('nothing');
     fireEvent.click(ui.getByText('resetTaskFilters'));
@@ -1788,23 +1789,222 @@ describe('roz UI', () => {
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
     await ui.findByText('Result See docs a_b *.ts #42 2 * 3 * 4 C#');
     expect(ui.getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/roz/tasks/md');
-    expect(ui.getByRole('link', { name: 'liveSession' }).getAttribute('href')).toBe('/session/worker');
-    expect(ui.getByRole('link', { name: 'reviewSession' }).getAttribute('href')).toBe('/session/review');
+    expect(ui.queryByText('viewSession')).toBeNull();
+    fireEvent.click(ui.getByRole('button', { name: /taskActions/ }));
+    expect(ui.getByRole('menuitem', { name: 'viewSession' })).toBeTruthy();
+    expect(ui.getByRole('menuitem', { name: 'viewReviewSession' })).toBeTruthy();
     expect(ui.container.querySelector('time')?.title).toContain('14:35');
     expect(ui.container.querySelector('a a, a button, button a')).toBeNull();
   });
 
   it('protects code literals, globs and arithmetic in previews, including on closed-only lists', async () => {
     const task = { id: 'out', status: 'completed', title: 'Finished', updated: 1, latestArtifact: 'result',
-      requirement: '1) **.env** **`foo_bar`**: `**not bold**` src/*.ts and *.js 2*3*4\n- [*guide*](https://example.org)' };
+      summary: '1) **.env** **`foo_bar`**: `**not bold**` src/*.ts and *.js 2*3*4\n- [*guide*](https://example.org)' };
     rozApi.tasks.mockImplementation(async () => Response.json([task]));
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
     const toggle = await ui.findByRole('button', { expanded: false });
     expect(ui.queryByText('Finished')).toBeNull();
     fireEvent.click(toggle);
     expect(ui.getByText('.env foo_bar: **not bold** src/*.ts and *.js 2*3*4 guide')).toBeTruthy();
-    expect(ui.getByRole('link', { name: 'outputs' }).getAttribute('href')).toBe('/roz/tasks/out#artifact-result');
+    fireEvent.click(ui.getByRole('button', { name: /taskActions/ }));
+    expect(ui.getByRole('menuitem', { name: 'viewOutputs' })).toBeTruthy();
     expect(ui.container.querySelector('a a')).toBeNull();
+  });
+
+  const listTask = { ...detailTask, status: 'running', question: '', questionId: '', cwd: '/tmp/example/' } as const;
+  const cronTask = { ...listTask, trackingCron: '0 * * * *', displayStatus: 'scheduled', nextCheck: Date.now() + 3600000 } as const;
+
+  function renderList(tasks: RozTask[], search = '') {
+    rozApi.tasks.mockImplementation(async () => Response.json(tasks));
+    return render(<MemoryRouter initialEntries={['/roz/tasks' + search]}><RozTasksView /></MemoryRouter>);
+  }
+
+  it('nests visible single parents, highlights ancestors and descendants, and expands fan-in links', async () => {
+    const parent = { ...listTask, id: 'p', title: 'Parent' };
+    const child: RozTask = { ...listTask, id: 'c', title: 'Child', status: 'queued', dependsOn: ['p'] };
+    const done = { ...listTask, id: 'd', title: 'Done', status: 'completed' } as const;
+    const join: RozTask = { ...listTask, id: 'j', title: 'Join', status: 'queued', dependsOn: ['c', 'd', 'missing', 'p'],
+      dependencies: [child, done, parent] };
+    const ui = renderList([child, join, parent, done]);
+    await ui.findByText('Join');
+    const row = (title: string) => ui.getByRole('link', { name: title }).closest('article')!;
+    expect(row('Child').previousElementSibling).toBe(row('Parent'));
+    expect(row('Child').dataset.depth).toBe('1');
+    expect(row('Join').dataset.depth).toBe('0');
+    expect(row('Join').textContent).toContain('1/4');
+    expect(ui.queryByText('Read the log')).toBeNull();
+    expect(within(row('Parent')).getByTitle('/tmp/example/').textContent).toBe('example');
+    expect(within(row('Child')).queryByText('test')).toBeNull();
+    fireEvent.pointerEnter(row('Parent'));
+    expect(row('Join').dataset.related).toBe('true');
+    fireEvent.pointerLeave(row('Parent'));
+    expect(row('Join').dataset.related).toBeUndefined();
+    act(() => ui.getByRole('link', { name: 'Child' }).focus());
+    expect(row('Parent').dataset.related).toBe('true');
+    expect(row('Join').dataset.related).toBe('true');
+    fireEvent.click(ui.getByText('+1'));
+    expect(within(row('Join')).getByRole('link', { name: /Parent/ }).getAttribute('href')).toBe('/roz/tasks/p');
+    fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'Child' } });
+    expect(row('Child').dataset.depth).toBe('0');
+    expect(within(row('Child')).getByRole('link', { name: /Parent/ })).toBeTruthy();
+  });
+
+  it('does not retain pointer focus or simulated touch hover after expanding dependencies or switching menus', async () => {
+    const parent = { ...listTask, id: 'p', title: 'Parent' };
+    const join = { ...listTask, id: 'j', title: 'Join', dependsOn: ['p', '2', '3', '4'] };
+    const ui = renderList([parent, join, cronTask]);
+    const expand = await ui.findByText('+1');
+    const row = expand.closest('article')!;
+    const linked = () => ui.container.querySelector('[data-related]');
+    const matches = vi.spyOn(expand, 'matches').mockReturnValue(false);
+    fireEvent.pointerEnter(row);
+    fireEvent.focus(expand);
+    fireEvent.click(expand);
+    fireEvent.pointerLeave(row);
+    expect(linked()).toBeNull();
+    matches.mockRestore();
+    const touch = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
+    fireEvent.pointerEnter(row);
+    expect(linked()).toBeNull();
+    touch.mockRestore();
+    fireEvent.click(within(ui.getByText('Test task').closest('article')!).getByRole('button'));
+    expect(ui.getByRole('menu')).toBeTruthy();
+    expect(linked()).toBeNull();
+  });
+
+  it('continues each ancestor line through siblings and their descendants', async () => {
+    const task = (id: string, parent?: string) => ({ ...listTask, id, title: id, dependsOn: parent ? [parent] : [] });
+    const ui = renderList([task('a'), task('b', 'a'), task('c', 'b'), task('d', 'b'), task('e', 'a')]);
+    await ui.findByText('a');
+    const rows = ui.getAllByRole('article');
+    expect(rows.map(row => row.dataset.depth)).toEqual(['0', '1', '2', '2', '1']);
+    expect(rows.map(row => Array.from(row.querySelectorAll<HTMLElement>('.roz-rail'), rail => rail.style.getPropertyValue('--column'))))
+      .toEqual([[], ['0'], ['0', '1'], ['0'], []]);
+  });
+
+  it('sorts paused schedules last and keeps legacy paused links accessible', async () => {
+    const tasks = [{ ...cronTask, id: 'off', title: 'Off', displayStatus: 'paused', status: 'paused' } as const, cronTask];
+    const ui = renderList(tasks);
+    await ui.findByText('Off');
+    expect(ui.getAllByRole('article')[1].textContent).toContain('Off');
+    expect(ui.queryByRole('switch')).toBeNull();
+    ui.unmount();
+    const deep = renderList(tasks, '?view=paused');
+    await deep.findByText('Off');
+    fireEvent.click(within(deep.getByText('Off').closest('article')!).getByRole('button'));
+    expect(deep.queryByText('runNow')).toBeNull();
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({}));
+    fireEvent.click(deep.getByRole('menuitem', { name: 'resume' }));
+    await waitFor(() => expect(rozApi.tasks).toHaveBeenCalledTimes(3));
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('off', expect.objectContaining({ action: 'resume', revision: 3 }));
+  });
+
+  it.each([
+    ['viewSession', '/session/session', 'running'],
+    ['viewReviewSession', '/session/review', 'running'],
+    ['viewOutputs', '/roz/tasks/detail#artifact-result', 'completed'],
+  ] as const)('routes %s from the menu without opening the row', async (name, url, status) => {
+    function Location() {
+      const location = useLocation();
+      return <output>{location.pathname + location.hash}</output>;
+    }
+    const task = { ...listTask, status, latestArtifact: 'result', latestSessionId: 'session', latestReviewSessionId: 'review' };
+    rozApi.tasks.mockImplementation(async () => Response.json([task]));
+    rozApi.taskDetail.mockImplementation(async () => Response.json({ task, runs: [], messages: [], artifacts: [] }));
+    const ui = render(<MemoryRouter initialEntries={[status === 'running' ? '/roz/tasks' : '/roz/tasks?view=closed']}>
+      <Location /><RozTasksView />
+    </MemoryRouter>);
+    const trigger = await ui.findByRole('button', { name: /taskActions/ });
+    fireEvent.click(trigger);
+    expect(ui.getByText('/roz/tasks')).toBeTruthy();
+    fireEvent.click(ui.getByRole('menuitem', { name }));
+    expect(ui.getByText(url)).toBeTruthy();
+  });
+
+  it('keeps failed tasks prominent and offers no unsafe actions during cleanup or an active cron run', async () => {
+    const ui = renderList([
+      { ...listTask, status: 'failed', title: 'Backup', summary: '**Disk full**', deletion: 1 },
+      { ...cronTask, id: 'active', title: 'Busy', displayStatus: 'running', activeSessionRole: 'executor' },
+    ]);
+    const failed = await ui.findByRole('link', { name: 'Disk full' });
+    expect(failed.closest('section')?.dataset.group).toBe('attention');
+    expect(ui.queryByText('quickReply')).toBeNull();
+    fireEvent.click(within(failed.closest('article')!).getByRole('button'));
+    expect(ui.queryByRole('menuitem', { name: 'stopTask' })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    const cron = ui.getByText('Busy');
+    expect(cron.closest('section')?.dataset.group).toBe('scheduled');
+    fireEvent.click(within(cron.closest('article')!).getByRole('button'));
+    expect(ui.queryByText('rotateSession')).toBeNull();
+    expect(ui.queryByText('runNow')).toBeNull();
+    expect(ui.getByText('pause')).toBeTruthy();
+  });
+
+  it.each(['busy', 'stale'])('does not rotate a session when the latest detail is %s', async reason => {
+    const ui = renderList([cronTask]);
+    rozApi.taskDetail.mockResolvedValueOnce(Response.json({
+      task: { ...cronTask, revision: reason === 'busy' ? 3 : 4 }, runs: [], hasOpenRun: reason === 'busy',
+    }));
+    fireEvent.click(await ui.findByRole('button', { name: /taskActions/ }));
+    fireEvent.click(ui.getByText('rotateSession'));
+    await ui.findByText(reason === 'busy' ? 'recurringBusy' : 'taskChanged');
+    fireEvent.click(ui.getByText('common:buttons.confirm'));
+    expect(rozApi.taskCommand).not.toHaveBeenCalled();
+  });
+
+  it('requires explicit deletion, supports Escape/outside close and refreshes the list', async () => {
+    const ui = renderList([{ ...listTask, status: 'completed', latestSessionId: 'session' }], '?view=closed');
+    const trigger = await ui.findByRole('button', { name: /taskActions/ });
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    fireEvent.mouseDown(document.body);
+    expect(ui.queryByRole('menu')).toBeNull();
+    fireEvent.click(trigger);
+    fireEvent.click(ui.getByRole('menuitem', { name: 'deleteTask' }));
+    fireEvent.click(ui.getByText('common:buttons.cancel'));
+    expect(document.activeElement).toBe(trigger);
+    expect(rozApi.taskCommand).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    fireEvent.click(ui.getByRole('menuitem', { name: 'deleteTask' }));
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({}));
+    rozApi.tasks.mockImplementation(async () => Response.json([]));
+    fireEvent.click(ui.getByText('confirmTopicDelete'));
+    await ui.findByText('noMatchingTasks');
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', { action: 'delete', revision: 3, requestId: expect.any(String) });
+  });
+
+  it.each([['rotateSession', 'rotate_session'], ['runNow', 'run_now'], ['stopTask', 'stop']])('confirms %s against the inspected revision', async (label, action) => {
+    const task = action === 'stop' ? listTask : cronTask;
+    const ui = renderList([task]);
+    rozApi.taskDetail.mockResolvedValueOnce(Response.json({ task, runs: [] }));
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({}));
+    fireEvent.click(await ui.findByRole('button', { name: /taskActions/ }));
+    fireEvent.click(ui.getByRole('menuitem', { name: label }));
+    expect(rozApi.taskCommand).not.toHaveBeenCalled();
+    const confirm = await ui.findByText('common:buttons.confirm');
+    await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(rozApi.tasks).toHaveBeenCalledTimes(2));
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', { action, revision: 3, requestId: expect.any(String),
+      ...(action === 'rotate_session' && { archivePrevious: true }) });
+  });
+
+  it('blocks globally paused runs and surfaces pause command failures', async () => {
+    const ui = renderList([cronTask]);
+    rozApi.taskDetail.mockResolvedValueOnce(Response.json({ task: cronTask, runs: [], schedulingPaused: true }));
+    const trigger = await ui.findByRole('button', { name: /taskActions/ });
+    fireEvent.click(trigger);
+    fireEvent.click(ui.getByText('runNow'));
+    await ui.findByText('recurringPaused');
+    expect(ui.getByText('common:buttons.confirm').hasAttribute('disabled')).toBe(true);
+    fireEvent.click(ui.getByText('common:buttons.cancel'));
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ error: 'Conflict' }, { status: 409 }));
+    fireEvent.click(trigger);
+    fireEvent.click(ui.getByText('pause'));
+    await ui.findByText('Conflict');
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', expect.objectContaining({ action: 'pause' }));
   });
 
   it('deriveRozOverview orders only the strip by display priority, then by latest update with stable ties', () => {
@@ -1930,6 +2130,7 @@ describe('roz UI', () => {
   it.each(['/roz/tasks', '/roz/tasks?view=active'])('keeps active counts and rows aligned on %s', async route => {
     const tasks = ['running', 'queued', 'awaitingResult', 'scheduled', 'paused'].map(displayStatus => ({
       id: displayStatus, title: 'Task ' + displayStatus, status: 'running', displayStatus, updated: 1,
+      trackingCron: displayStatus === 'paused' ? '0 * * * *' : '',
     }));
     rozApi.tasks.mockImplementation(async () => Response.json(tasks));
     const view = render(<MemoryRouter initialEntries={[route]}><RozSidebarCard /><RozPage>chat</RozPage></MemoryRouter>);

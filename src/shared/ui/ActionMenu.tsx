@@ -35,11 +35,15 @@ type ActionMenuProps = {
   disabled?: boolean;
   iconOnly?: boolean;
   portal?: boolean;
+  /** Fit a compact portal to the actual viewport, including wrapped translations. */
+  portalWidth?: number;
+  /** Move pointer-opened menus into keyboard navigation as well. */
+  focusOnPointerOpen?: boolean;
   header?: React.ReactNode;
   onOpenChange?: (open: boolean) => void;
 };
 
-/** Used by the mcp and sidebar modules for the "…" overflow menu on a server or session row. */
+/** Used by mcp, sidebar and Roz for the overflow menu on a server, session or task row. */
 export function ActionMenu({
   label,
   items,
@@ -54,10 +58,14 @@ export function ActionMenu({
   disabled,
   iconOnly = false,
   portal = false,
+  portalWidth,
+  focusOnPointerOpen = false,
   header,
   onOpenChange,
 }: ActionMenuProps) {
+  // The trigger and portal share a single disclosure state.
   const [isOpen, setIsOpen] = React.useState(false);
+  // Anchor the portal to the trigger even in clipped scroll containers.
   const [portalPosition, setPortalPosition] = React.useState<{ top: number; left: number } | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
@@ -114,7 +122,15 @@ export function ActionMenu({
       return;
     }
 
-    const closeOnViewportChange = () => setMenuOpen(false);
+    const anchor = triggerRef.current?.getBoundingClientRect();
+    const closeOnViewportChange = (event: Event) => {
+      // A queued scroll event from bringing the trigger into view can arrive after opening.
+      if (event.type === 'scroll') {
+        const current = triggerRef.current?.getBoundingClientRect();
+        if (anchor && current?.top === anchor.top && current.left === anchor.left) return;
+      }
+      setMenuOpen(false);
+    };
     window.addEventListener('resize', closeOnViewportChange);
     window.addEventListener('scroll', closeOnViewportChange, true);
     return () => {
@@ -122,6 +138,15 @@ export function ActionMenu({
       window.removeEventListener('scroll', closeOnViewportChange, true);
     };
   }, [isOpen, portal, setMenuOpen]);
+
+  React.useLayoutEffect(() => {
+    if (!isOpen || !portal || !portalWidth || !menuRef.current || !triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const height = menuRef.current.offsetHeight;
+    const top = rect.bottom + height + 6 <= window.innerHeight - 8
+      ? rect.bottom + 6 : Math.max(8, rect.top - height - 6);
+    setPortalPosition(position => position && { ...position, top });
+  }, [isOpen, portal, portalWidth, items.length]);
 
   // Move focus into the menu on open and back to the trigger on a keyboard or
   // selection close, so keyboard and screen-reader navigation match the menu role.
@@ -131,7 +156,7 @@ export function ActionMenu({
       if (focusMenuOnOpenRef.current) {
         const menu = menuRef.current;
         const firstItem = menu?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])');
-        (firstItem ?? menu)?.focus();
+        (firstItem ?? menu)?.focus({ preventScroll: true });
       }
       return;
     }
@@ -139,7 +164,7 @@ export function ActionMenu({
     if (wasOpenRef.current) {
       wasOpenRef.current = false;
       if (restoreFocusRef.current) {
-        triggerRef.current?.focus();
+        triggerRef.current?.focus({ preventScroll: true });
       }
       restoreFocusRef.current = false;
     }
@@ -165,7 +190,7 @@ export function ActionMenu({
 
     if (portal && triggerRef.current) {
       const rect = triggerRef.current.getBoundingClientRect();
-      const menuWidth = 260;
+      const menuWidth = portalWidth ?? 260;
       const estimatedHeight = (header ? 52 : 0)
         + items.reduce((height, item) => height + (item.description ? 58 : 40) + (item.showDividerBefore ? 9 : 0), 12);
       setPortalPosition({
@@ -183,6 +208,7 @@ export function ActionMenu({
       ref={menuRef}
       id={menuId}
       role="menu"
+      aria-label={ariaLabel || label}
       tabIndex={-1}
       data-escape-layer
       className={cn(
@@ -192,7 +218,31 @@ export function ActionMenu({
         !portal && (align === 'right' ? 'right-0' : 'left-0'),
         menuClassName,
       )}
-      style={portal && portalPosition ? portalPosition : undefined}
+      style={portal && portalPosition ? { ...portalPosition, width: portalWidth } : undefined}
+      onKeyDown={event => {
+        if (event.key === 'Tab') {
+          // Keep native Tab order through controls such as the export header checkbox.
+          const stops = event.currentTarget.querySelectorAll<HTMLElement>(
+            'a[href], button:enabled, input:enabled:not([type="hidden"]), select:enabled, textarea:enabled, [tabindex]',
+          );
+          const tabbable = Array.from(stops).filter(node => node.tabIndex >= 0 && !node.closest('[hidden], [inert]'));
+          const boundary = event.shiftKey ? tabbable[0] : tabbable.at(-1);
+          if (boundary && boundary !== document.activeElement) return;
+          triggerRef.current?.focus({ preventScroll: true });
+          setMenuOpen(false);
+          return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const enabled = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled'));
+        const index = enabled.findIndex(button => button === document.activeElement);
+        if (!enabled.length) return;
+        const last = enabled.length - 1;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
+          : event.key === 'ArrowDown' ? (index + 1) % enabled.length
+            : index <= 0 ? last : index - 1;
+        enabled[next]?.focus();
+      }}
     >
       {header}
       {items.map((item) => {
@@ -249,7 +299,7 @@ export function ActionMenu({
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
         onClick={(event) => {
-          focusMenuOnOpenRef.current = event.detail === 0;
+          focusMenuOnOpenRef.current = event.detail === 0 || focusOnPointerOpen;
           toggleMenu();
         }}
       >
