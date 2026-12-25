@@ -337,6 +337,7 @@
   "followupFull": "上限の 20 件です。先に 1 件閉じてください。",
   "followupSource": "引用元",
   "followupChoose": "元のメッセージを選択",
+  "followupLocate": "元のメッセージに移動",
   "followupPreview": "元のメッセージが見つからないため、抜粋を表示します。",
   "followupReplace": "現在の引用を置き換えますか？",
   "followupReopen": "再度開きますか？",

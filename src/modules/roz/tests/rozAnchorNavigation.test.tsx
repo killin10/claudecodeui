@@ -109,7 +109,8 @@ async function mount(mobile = false, path = '/roz', transcript = messages) {
   vi.spyOn(api.roz, 'openSession').mockResolvedValueOnce(session()).mockReturnValue(delayed);
   const pages = vi.spyOn(api.providers, 'sessionMessages').mockImplementation(async (_, options) => {
     const limit = options?.limit ?? transcript.length;
-    return Response.json({ messages: transcript.slice(-limit), total: transcript.length, hasMore: limit < transcript.length });
+    const end = transcript.length - (options?.offset ?? 0);
+    return Response.json({ messages: transcript.slice(Math.max(0, end - limit), end), total: transcript.length, hasMore: end > limit });
   });
   const { container } = renderWorkspace(path, mobile);
   if (path === '/roz/tasks') await openSource();
@@ -152,7 +153,7 @@ it('waits for mobile chat visibility, then centers once per navigation, not per 
   expect(fullLoads()).toBe(0);
 });
 
-it('does not consume the history expansion while inactive; requests all messages once and mounts the card', async () => {
+it('does not consume the history expansion while inactive; requests one older page and mounts the card', async () => {
   const { ready, fullLoads } = await mount();
   click('Leave');
   click('Older');
@@ -160,7 +161,8 @@ it('does not consume the history expansion while inactive; requests all messages
   expect(fullLoads()).toBe(0);
   await ready();
   await screen.findByText('Question 10');
-  expect(fullLoads()).toBe(1);
+  expect(fullLoads()).toBe(0);
+  expect(olderOffsets()).toEqual([20]);
   expect(centers).toEqual(['roz-event-10']);
 });
 
@@ -260,15 +262,76 @@ it('can continue a Follow-up from a cold Settings visit without losing the refer
   expect(document.querySelector('[data-followup-reference]')?.textContent).toContain('Saved item');
 });
 
-async function openSource(item = followup) {
+function olderOffsets() {
+  return vi.mocked(api.providers.sessionMessages).mock.calls.map(([, options]) => options?.offset).filter(Boolean);
+}
+
+async function previewSource(item = followup) {
   fireEvent.click(await screen.findByRole('button', { name: 'Follow-ups 1' }));
-  const link = screen.getByRole('dialog').querySelector('a')!;
-  expect(link?.getAttribute('href')).toBe(item.source.href);
-  fireEvent.click(link);
+  const historyCalls = vi.mocked(api.providers.sessionMessages).mock.calls.length;
+  const archiveCalls = vi.mocked(api.roz.archive).mock.calls.length;
+  const panel = screen.getByRole('dialog');
+  fireEvent.click(panel.querySelector('button[aria-expanded]')!);
+  const link = await screen.findByRole('link', { name: 'Go to original message' });
+  expect(link.getAttribute('href')).toBe(item.source.href);
+  expect(api.providers.sessionMessages).toHaveBeenCalledTimes(historyCalls);
+  expect(api.roz.archive).toHaveBeenCalledTimes(archiveCalls);
+  return link;
+}
+
+async function openSource(item = followup) {
+  fireEvent.click(await previewSource(item));
   expect(screen.queryByRole('dialog')).toBeNull();
 }
 
-it('jumps straight from a delivery on Tasks after Files, without fetching a preview', async () => {
+const longTranscript = [
+  ...Array.from({ length: 120 }, (_, i) => ({
+    ...messages[0], id: 'older' + i, content: 'older ' + i, timestamp: new Date(start + (i - 120) * 1000).toISOString(),
+  })),
+  ...messages,
+];
+
+it('previews in place before highlighting a first-page native message without paging', async () => {
+  seed(followup, 'turn 30', native);
+  const { fullLoads } = await mount();
+  const locate = await previewSource();
+  expect(screen.getByRole('dialog').textContent).toContain('turn 30');
+  expect(screen.getByRole('dialog').textContent).not.toMatch(/could not locate/i);
+  expect(centers).toEqual([]);
+  fireEvent.click(locate);
+  await waitFor(() => expect(centers).toEqual(['user:m30']));
+  expect(document.querySelector('[data-message-key="user:m30"]')?.classList.contains('search-highlight-flash')).toBe(true);
+  expect(fullLoads()).toBe(0);
+  expect(olderOffsets()).toEqual([]);
+});
+
+it.each([[90, 3], [40, 5]])('stops immediately when native turn %i is found on page %i', async (index, page) => {
+  seed(followup, 'older ' + index, native);
+  const { fullLoads } = await mount(false, '/roz', longTranscript);
+  await openSource();
+  await waitFor(() => expect(centers).toEqual(['user:older' + index]), { timeout: 3000 });
+  expect(olderOffsets()).toEqual([20, 40, 60, 80, 100].slice(0, page));
+  expect(fullLoads()).toBe(0);
+});
+
+it.each(['query', 'hash', 'unsaved hash'])('limits a %s deep link to five older pages and falls back to an excerpt', async kind => {
+  const card = kind !== 'query';
+  if (kind !== 'unsaved hash') seed(card ? delivery : followup, 'older 2', card ? undefined : native);
+  if (card) vi.mocked(api.roz.events).mockImplementation(async after => Response.json(after ? [] : [
+    { ...events[0], kind: 'delivery', body: 'older 2', time: start - 118000 }, events[1],
+  ]));
+  const { fullLoads } = await mount(false, card ? '/roz#roz-event-10' : '/roz?followupSource=19', longTranscript);
+  const panel = await screen.findByRole('dialog', {}, { timeout: 3000 });
+  expect(panel.textContent).toContain('older 2');
+  expect(panel.textContent).toMatch(/could not locate/i);
+  click('Show files');
+  click('Show chat');
+  expect(olderOffsets()).toEqual([20, 40, 60, 80, 100]);
+  expect(fullLoads()).toBe(0);
+  expect(centers).toEqual([]);
+});
+
+it('previews a delivery on Tasks after Files before locating its card', async () => {
   const source = seed(delivery, 'Question 10');
   vi.mocked(api.roz.events).mockImplementation(async after =>
     Response.json(after ? [] : [{ ...events[0], kind: 'delivery' }, events[1]]));
@@ -279,8 +342,10 @@ it('jumps straight from a delivery on Tasks after Files, without fetching a prev
   expect(centers).toEqual([]);
   await ready();
   await waitFor(() => expect(centers).toEqual(['roz-event-10']));
-  expect(fullLoads()).toBe(1);
-  expect(source).not.toHaveBeenCalled();
+  expect(fullLoads()).toBe(0);
+  expect(olderOffsets()).toEqual([20]);
+  expect(document.querySelector('#roz-event-10 .search-highlight-flash')).not.toBeNull();
+  expect(source).toHaveBeenCalledTimes(1);
 });
 
 it('opens a visible native source directly from a cold Tasks visit without a full load', async () => {
@@ -303,12 +368,30 @@ it('recovers an unavailable event with a delivery preview, not another link in t
   expect(centers).toEqual([]);
 });
 
+it('abandons an in-flight older page when another navigation takes over', async () => {
+  seed(followup, 'older 2', native);
+  const { fullLoads } = await mount(false, '/roz', longTranscript);
+  let release!: (response: Response) => void;
+  vi.mocked(api.providers.sessionMessages).mockImplementationOnce(() =>
+    new Promise(resolve => { release = resolve; }));
+  await openSource();
+  await waitFor(() => expect(olderOffsets()).toEqual([20]));
+  click('Recent');
+  await act(async () => release(Response.json({
+    messages: messages.slice(0, 20), total: longTranscript.length, hasMore: true,
+  })));
+  expect(olderOffsets()).toEqual([20]);
+  expect(fullLoads()).toBe(0);
+  expect(centers).toEqual(['roz-event-30']);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.getElementById('roz-event-10')).toBeNull();
+});
+
 it('discards a delayed source when a newer navigation takes over', async () => {
   const source = seed(followup, 'turn 30', native);
   let release!: (response: Response) => void;
   source.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
-  await mount();
-  await openSource();
+  await mount(false, '/roz?followupSource=19');
   await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
   click('Recent');
   await act(async () => release(Response.json({ anchor: followup.anchor, excerpt: 'turn 30', native })));
@@ -322,7 +405,7 @@ it('waits for visible Chat, expands native history once and centers again only f
   click('Show files');
   click('Leave');
   await openSource();
-  expect(source).not.toHaveBeenCalled();
+  expect(source).toHaveBeenCalledTimes(1);
   await ready();
   await waitFor(() => expect(centers).toEqual(['user:m4']));
   expect(document.querySelector('[data-message-key="user:m4"]')?.classList.contains('search-highlight-flash')).toBe(true);
@@ -332,7 +415,8 @@ it('waits for visible Chat, expands native history once and centers again only f
   expect(centers).toHaveLength(1);
   await openSource();
   await waitFor(() => expect(centers).toEqual(['user:m4', 'user:m4']));
-  expect(fullLoads()).toBe(1);
+  expect(fullLoads()).toBe(0);
+  expect(olderOffsets()).toEqual([20]);
 });
 
 it('direct links page the archive by id, never matching identical native text', async () => {
@@ -343,7 +427,8 @@ it('direct links page the archive by id, never matching identical native text', 
   const { fullLoads } = await mount(false, '/roz?followupSource=19');
   await waitFor(() => expect(centers).toEqual(['roz-message-4']));
   expect(document.getElementById('roz-message-4')?.classList.contains('search-highlight-flash')).toBe(true);
-  expect(fullLoads()).toBe(1);
+  expect(fullLoads()).toBe(0);
+  expect(olderOffsets()).toEqual([20]);
   await openSource();
   await waitFor(() => expect(centers).toEqual(['roz-message-4', 'roz-message-4']));
   expect(api.roz.archive).toHaveBeenCalledTimes(2);
@@ -373,7 +458,8 @@ it.each([
   await openSource();
   expect((await screen.findByRole('dialog')).textContent).toContain(text);
   expect(screen.getByTestId('route').textContent).toBe('chat');
-  expect(fullLoads()).toBe(binding.unique ? 1 : 0);
+  expect(fullLoads()).toBe(0);
+  expect(olderOffsets()).toEqual(binding.unique ? [20] : []);
   expect(centers).toEqual([]);
 });
 

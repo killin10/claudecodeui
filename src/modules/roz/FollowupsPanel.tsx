@@ -88,6 +88,9 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
   const busy = state.busy(item);
   const kind = item.anchor.kind;
   const delivery = kind === 'task_delivery';
+  const canPreview = (delivery || kind === 'main_message') && item.source.available && item.source.href;
+  const preview = canPreview && state.preview?.id === item.id ? state.preview : undefined;
+  const toggle = () => state.togglePreview(item.id);
   // Freeze the version and initial values while incoming snapshots update the card.
   const [editing, setEditing] = useState<Followup>();
   if (editing) {
@@ -107,7 +110,11 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
     >
       <div className="flex flex-wrap items-start gap-1.5">
         <h3 dir="auto" className="min-w-0 flex-1 text-sm font-semibold leading-5">
-          {item.title}
+          {canPreview ? (
+            <button type="button" className="w-full text-start hover:underline" aria-expanded={!!preview} onClick={toggle}>
+              {item.title}
+            </button>
+          ) : item.title}
         </h3>
         {item.refining && (
           <span role="status" className="pt-0.5 text-[11px] text-muted-foreground">{t('followupRefining')}</span>
@@ -120,15 +127,19 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
       </div>
       {item.point && <p dir="auto" className="mt-1 text-sm leading-relaxed">{item.point}</p>}
       <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
-        {kind === 'manual' ? null : item.source.available && item.source.href ? (
+        {kind === 'manual' ? null : canPreview ? (
+          <button type="button" className={action + ' -ms-2'} aria-expanded={!!preview} onClick={toggle}>
+            <Link2 size={13} />
+            {t(delivery ? 'eventDelivery' : 'conversation')}
+          </button>
+        ) : item.source.available && item.source.href ? (
           <Link
             className={action + ' -ms-2'}
             to={item.source.href}
-            state={delivery ? { rozFollowup: item.id } : undefined}
             onClick={() => state.setPanel(false)}
           >
             <Link2 size={13} />
-            {t(delivery ? 'eventDelivery' : kind === 'task' ? 'taskDetails' : 'conversation')}
+            {t(kind === 'task' ? 'taskDetails' : 'conversation')}
           </Link>
         ) : (
           <span>
@@ -146,10 +157,18 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
           })}
         </span>
       </div>
-      {item.source.available && state.preview?.id === item.id && (
-        <div className="mb-2 max-h-44 overflow-y-auto whitespace-pre-wrap rounded-lg bg-muted/60 p-2 text-xs leading-relaxed">
-          <p role="status" className="mb-1 font-medium">{t('followupPreview')}</p>
-          <p dir="auto">{state.preview.excerpt}</p>
+      {preview && (
+        <div className="mb-2 rounded-lg bg-muted/60 p-2 text-xs leading-relaxed">
+          <p role="status" className="mb-1 font-medium">
+            {t(preview.excerpt === undefined ? 'common:status.loading' : preview.missed ? 'followupPreview' : 'followupSource')}
+          </p>
+          <p dir="auto" className="max-h-44 overflow-y-auto whitespace-pre-wrap">{preview.excerpt}</p>
+          {preview.excerpt !== undefined && item.source.href && (
+            <Link className={primary + ' -ms-2'} to={item.source.href} onClick={() => state.setPanel(false)}>
+              <Link2 size={13} />
+              {t('followupLocate')}
+            </Link>
+          )}
         </div>
       )}
       <div className="-mx-1 flex flex-wrap items-center gap-0.5 border-t border-border/60 text-muted-foreground">
@@ -296,6 +315,12 @@ function Contents({ state, onContinue }: { state: State; onContinue?: () => void
         )}
       </>
     );
+  if (state.preview?.id === 0) return (
+    <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
+      <p role="status" className="font-medium">{t('followupPreview')}</p>
+      <p dir="auto" className="whitespace-pre-wrap">{state.preview.excerpt}</p>
+    </div>
+  );
   const stale = state.items.some((i) => state.now - Math.max(i.updatedAt, i.snoozedUntil ?? 0) >= limits.stale);
   return (
     <div className="space-y-2">
@@ -411,7 +436,7 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
       dialog.current
         ?.querySelector<HTMLElement>('[data-followup="' + state.selected + '"]')
         ?.scrollIntoView?.({ block: 'nearest' });
-  }, [panel, state.selected]);
+  }, [panel, state.selected, state.preview]);
   const count = items.filter((i) => i.state === 'open').length;
   const label = (count ? 'Follow-ups' : t('followupLater')) + ' ' + (count || items.length);
   const undo = note?.undo;

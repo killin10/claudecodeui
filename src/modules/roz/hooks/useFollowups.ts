@@ -16,6 +16,7 @@ import {
   type FollowupReceipt,
   type FollowupResolution,
   type FollowupSnapshot,
+  type FollowupSource,
 } from '@shared/roz';
 
 type Target = Pick<Followup, 'id' | 'version'> & Partial<Pick<Followup, 'snoozedUntil' | 'title'>>;
@@ -116,7 +117,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
   // Unmatched or ambiguous native messages require an explicit source.
   const [picker, setPicker] = useState<Picker>();
   // Only expand the source the user requested.
-  const [preview, setPreview] = useState<{ id: number; excerpt: string }>();
+  const [preview, setPreview] = useState<{ id: number; excerpt?: string; missed?: boolean }>();
   // Cache confirmed native-to-timeline associations for this session only.
   const [resolved, setResolved] = useState(new Map<string, FollowupAnchor>());
   // Invalidate outstanding callbacks on owner or session replacement.
@@ -348,10 +349,28 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
       if (gen === generation.current) error();
     }
   }
+  const togglePreview = (id: number) => {
+    setSelected(id);
+    setPreview(current => current?.id === id ? undefined : { id });
+  };
+  // A selection change, dismissal or owner switch invalidates the in-flight excerpt.
+  useEffect(() => {
+    if (!panel || !preview || preview.excerpt !== undefined) return;
+    let current = true;
+    void api.roz.followupSource(preview.id).then(readApiJson<FollowupSource>).then(source => {
+      if (current) setPreview({ id: preview.id, excerpt: source.excerpt });
+    }).catch(() => {
+      if (!current) return;
+      setPreview(undefined);
+      error();
+    });
+    return () => { current = false; };
+  }, [panel, preview, error]);
+
   const previewSource = useCallback((id: number, excerpt?: string) => {
+    if (!excerpt) return error();
     show(id);
-    if (excerpt) setPreview({ id, excerpt });
-    else error();
+    setPreview({ id, excerpt, missed: true });
   }, [error, show]);
 
   const compose = useCallback(
@@ -435,6 +454,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     resolve,
     resolved,
     preview,
+    togglePreview,
     previewSource,
     resume,
     draft,

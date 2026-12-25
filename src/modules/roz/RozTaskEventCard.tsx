@@ -271,7 +271,8 @@ export function RozTaskEventCard({
     if (visit.current?.key !== location.key) {
       visit.current = { key: location.key, highlighted: false };
       // Cross the lazy rows before centering a quoted passage in the new viewport.
-      card.scrollIntoView?.({ block: 'center' });
+      if (typeof location.state?.rozQuote === 'string') card.scrollIntoView?.({ block: 'center' });
+      else if (typeof card.scrollIntoView === 'function') highlightTranscriptTarget(card, undefined, 'instant');
     }
     const current = visit.current;
     const quote = location.state?.rozQuote;

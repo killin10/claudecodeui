@@ -3,12 +3,11 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { FollowupsContext } from '@/modules/roz/context/FollowupsContext';
 import type { useArchivedMainTurns } from '@/modules/roz/hooks/useArchivedMainTurns';
-import { followupSourceId, rozEventHash } from '@/modules/roz/utils/rozNavigation';
+import { followupSourceId, normalizeRozEventHash, rozEventHash } from '@/modules/roz/utils/rozNavigation';
 import { api, readApiJson } from '@/shared/api';
 import type { ChatHostExtension, ChatMessage } from '@/shared/types';
-import type { FollowupSource } from '@shared/roz';
-
-const MAX_OLDER_PAGES = 5;
+import { MAX_OLDER_PAGES } from '@/shared/constants';
+import type { FollowupSource, RozTaskEvent } from '@shared/roz';
 
 function nativeMatcher(source: FollowupSource) {
   const { role, truncated } = source.native!;
@@ -26,22 +25,28 @@ export function useFollowupNavigation(
   visible: boolean,
   { archive, loading, failed, loadOlder }: ReturnType<typeof useArchivedMainTurns>,
   eventsLoaded: boolean,
+  events: RozTaskEvent[],
 ): ChatHostExtension['messageJump'] {
-  const { key, search, hash, state } = useLocation();
+  const { key, search, hash: rawHash } = useLocation();
+  const hash = normalizeRozEventHash(rawHash);
   const navigate = useNavigate();
-  const { session, items, mode, failed: listFailed, previewSource } = useContext(FollowupsContext)!;
+  const { session, items, mode, failed: listFailed, previewSource, preview } = useContext(FollowupsContext)!;
   const query = followupSourceId(search);
-  const id = query ?? (typeof state?.rozFollowup === 'number' ? state.rozFollowup : 0);
-  const item = items.find(row => row.id === id);
-  const delivery = item?.anchor.kind === 'task_delivery' && hash === rozEventHash(item.anchor.ref);
+  // Shared event links have no router state. Match the event ref, not the Follow-up id.
+  const card = !query && /^#roz-event-\d+$/.test(hash);
+  const item = items.find(row => query ? row.id === query
+    : card && row.anchor.kind === 'task_delivery' && hash === rozEventHash(row.anchor.ref));
+  const id = query ?? item?.id ?? 0;
   const ref = item?.source.available ? item.anchor.ref : undefined;
   // Responses belong to a router visit, never to another click on the same item.
   const [resolved, setResolved] = useState<{ key: string; source: FollowupSource }>();
   // A delivery card centers itself. Fetch its excerpt only if Chat could not mount it.
   const [missedCard, setMissedCard] = useState<string>();
+  const eventExcerpt = card && !id && missedCard === key
+    ? events.find(row => !row.deleted && rozEventHash(row.id) === hash)?.body.slice(0, 600) : undefined;
   // Do not replay a completed delivery on a tab switch while its hash remains.
   const [completed, setCompleted] = useState<string>();
-  const pending = visible && Number.isSafeInteger(id) && id > 0 && completed !== key;
+  const pending = visible && (card || Boolean(query)) && completed !== key;
   const source = resolved?.key === key ? resolved.source : undefined;
   const native = source?.native?.session === session ? source.native : undefined;
   const archived = pending && archive.turns.some(turn => String(turn.id) === ref);
@@ -59,23 +64,27 @@ export function useFollowupNavigation(
 
   // Defer reopening the popover until the route and its focus transition have
   // committed. A newer navigation in the same frame supersedes this miss.
-  const fallback = useCallback(() => {
-    const frame = requestAnimationFrame(() => finish(false, source?.excerpt));
+  const fallback = useCallback((excerpt = source?.excerpt) => {
+    const frame = requestAnimationFrame(() => finish(false, excerpt));
     return () => cancelAnimationFrame(frame);
   }, [finish, source]);
 
   useEffect(() => {
-    if (!pending || (!mode && !listFailed)) return;
-    if (!ref || (!query && !delivery)) return fallback();
-    if (source || (delivery && missedCard !== key)) return;
+    if (!pending || (!mode && !listFailed) || source || (card && missedCard !== key)) return;
+    if (card && !id) {
+      // An unsaved event has no Follow-up endpoint. Use only the already visible-to-owner feed.
+      return fallback(eventExcerpt);
+    }
+    if (!ref || id <= 0) return fallback();
+    if (card && preview?.id === id && preview.excerpt) return fallback(preview.excerpt);
     let current = true;
     void api.roz.followupSource(id).then(readApiJson<FollowupSource>).then(row => {
       if (!current) return;
-      if (row.anchor.ref !== ref || row.anchor.kind !== 'main_message') return finish(false, row.excerpt);
+      if (card || row.anchor.ref !== ref || row.anchor.kind !== 'main_message') return finish(false, row.excerpt);
       setResolved({ key, source: row });
     }).catch(() => { if (current) finish(false); });
     return () => { current = false; };
-  }, [pending, mode, listFailed, ref, query, delivery, source, missedCard, key, id, finish, fallback]);
+  }, [pending, mode, listFailed, ref, card, eventExcerpt, preview, source, missedCard, key, id, finish, fallback]);
 
   // An exclusive cursor must move backwards on every automatic request.
   const pages = useRef({ key: '', count: 0, before: Infinity });
@@ -91,16 +100,16 @@ export function useFollowupNavigation(
   }, [archive, archived, failed, fallback, key, loadOlder, loading, native, pending, ref, source]);
 
   return useMemo(() => {
-    if (!pending || !ref || !eventsLoaded) return;
-    if (delivery && missedCard !== key) return {
+    if (!pending || !eventsLoaded) return;
+    if (card && missedCard !== key) return {
       key, anchorId: hash.slice(1), selfCentering: true,
       onResult: (found: boolean) => found ? finish(true) : setMissedCard(key),
     };
-    if (!source || loading || (!archived && !native?.unique)) return;
+    if (!ref || !source || loading || (!archived && !native?.unique)) return;
     return {
       key, anchorId: `roz-message-${ref}`,
       matches: archived ? undefined : nativeMatcher(source),
       onResult: (found: boolean) => finish(found, source.excerpt),
     };
-  }, [pending, ref, eventsLoaded, delivery, missedCard, key, hash, source, loading, archived, native, finish]);
+  }, [pending, ref, eventsLoaded, card, missedCard, key, hash, source, loading, archived, native, finish]);
 }

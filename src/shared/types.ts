@@ -496,6 +496,8 @@ export type ChatHostExtension = {
   timelineEvents?: ChatMessage[];
   /** Optional anchor id from the host route (e.g. `roz-event-42`) that requires loading older history if currently clipped. */
   activeTimelineAnchorId?: string | null;
+  /** Stable visit identity even when an event hash outlives its result callback. */
+  timelineNavigationKey?: string;
   /** One visible navigation. Host cards may center themselves; native targets must match uniquely. */
   messageJump?: {
     key: string;

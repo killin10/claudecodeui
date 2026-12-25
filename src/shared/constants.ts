@@ -137,6 +137,13 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
 
 // ---------------------------
 
+//----------------- CHAT HISTORY ------------
+
+/** Maximum older pages per automatic transcript lookup, never a limit on manual scrolling. */
+export const MAX_OLDER_PAGES = 5;
+
+// ---------------------------
+
 //----------------- CHAT REASONING EFFORT ------------
 
 /**

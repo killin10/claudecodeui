@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import type { ReactNode } from 'react';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
@@ -45,7 +45,7 @@ describe('useChatHostIntegration', () => {
     const event = makeHostEvent('roz-event-3', '2026-12-10T10:05:00Z');
     const params = {
       visibleMessages: [], chatMessages: [], hasMoreMessages: false, allMessagesLoaded: false,
-      isLoadingAllMessages: false, isLoadingSessionMessages: true, loadAllMessages: vi.fn(),
+      isLoadingAllMessages: false, isLoadingSessionMessages: true, isLoadingMoreMessages: false, loadOlderMessages: vi.fn(),
       setInput: vi.fn(), textareaRef: { current: null },
     };
     const { result, rerender } = renderWithExtension(
@@ -57,67 +57,72 @@ describe('useChatHostIntegration', () => {
     expect(result.current.timeline).toEqual([before, event]);
   });
 
-  it('merges host timeline events and triggers loadAllMessages once per hidden anchor', async () => {
+  it('waits for the previous page to settle and stops as soon as a clipped card mounts', async () => {
+    const event = makeHostEvent('roz-event-1', '2026-12-10T10:05:00Z');
     const visibleMessages = [makeMessage('m2', '2026-12-10T10:10:00Z')];
-    const chatMessages = [makeMessage('m1', '2026-12-10T10:00:00Z'), ...visibleMessages];
-    const hostEvent = makeHostEvent('roz-event-1', '2026-12-10T10:05:00Z');
-    const loadAllMessages = vi.fn();
-    const setInput = vi.fn();
-    const textareaRef = { current: null };
-
-    const { result, rerender } = renderWithExtension(
-      {
-        timelineEvents: [hostEvent],
-        activeTimelineAnchorId: 'roz-event-1',
-      },
-      {
-        visibleMessages,
-        chatMessages,
-        hasMoreMessages: true,
-        allMessagesLoaded: false,
-        isLoadingAllMessages: false,
-        isLoadingSessionMessages: false,
-        loadAllMessages,
-        setInput,
-        textareaRef,
-      },
-    );
-
-    await waitFor(() => expect(loadAllMessages).toHaveBeenCalledTimes(1));
+    let release!: (progress: boolean) => void;
+    const loadOlderMessages = vi.fn(() => new Promise<boolean>(resolve => { release = resolve; }));
+    const params = {
+      visibleMessages, chatMessages: visibleMessages, hasMoreMessages: true, allMessagesLoaded: false,
+      isLoadingAllMessages: false, isLoadingSessionMessages: false, isLoadingMoreMessages: false,
+      scrollContainerRef: { current: document.createElement('div') }, loadOlderMessages,
+      setInput: vi.fn(), textareaRef: { current: null },
+    };
+    const { result, rerender } = renderWithExtension({
+      timelineEvents: [event], activeTimelineAnchorId: 'roz-event-1',
+    }, params);
     expect(result.current.timeline).toEqual(visibleMessages);
-    expect(result.current.renderHostEvent).toBeUndefined();
+    rerender({ ...params, visibleMessages: [...visibleMessages] });
+    expect(loadOlderMessages).toHaveBeenCalledTimes(1);
+    const expanded = [makeMessage('m1', '2026-12-10T10:00:00Z'), ...visibleMessages];
+    rerender({ ...params, visibleMessages: expanded, chatMessages: expanded });
+    await act(async () => release(true));
+    expect(result.current.timeline).toEqual([expanded[0], event, expanded[1]]);
+    expect(loadOlderMessages).toHaveBeenCalledTimes(1);
+  });
 
-    // Rerendering with the same anchor must not trigger loadAllMessages a second time.
-    rerender({
-      visibleMessages,
-      chatMessages,
-      hasMoreMessages: true,
-      allMessagesLoaded: false,
-      isLoadingAllMessages: false,
-      isLoadingSessionMessages: false,
-      loadAllMessages,
-      setInput,
-      textareaRef,
+  it('brings a newly prepended row back into view if it becomes a placeholder before centering', async () => {
+    const pane = document.createElement('div');
+    const row = document.createElement('div');
+    row.dataset.messageKey = 'assistant:target';
+    row.scrollIntoView = vi.fn(() => { delete row.dataset.placeholder; });
+    pane.append(row);
+    const target = { ...makeMessage('target', '2026-12-10T10:00:00Z'), id: 'target' };
+    const onResult = vi.fn();
+    const loadOlderMessages = vi.fn();
+    renderWithExtension({
+      activeTimelineAnchorId: 'native',
+      messageJump: { key: 'visit', anchorId: 'native', matches: message => message === target, onResult },
+    }, {
+      visibleMessages: [target], chatMessages: [target], hasMoreMessages: true, allMessagesLoaded: false,
+      isLoadingAllMessages: false, isLoadingSessionMessages: false, isLoadingMoreMessages: false,
+      historySettled: true, scrollContainerRef: { current: pane },
+      loadOlderMessages, setInput: vi.fn(), textareaRef: { current: null },
     });
-    expect(loadAllMessages).toHaveBeenCalledTimes(1);
+    row.dataset.placeholder = 'true';
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith(true));
+    expect(row.classList.contains('search-highlight-flash')).toBe(true);
+    expect(loadOlderMessages).not.toHaveBeenCalled();
+  });
 
-    // Once all messages are loaded, the older host event merges into the timeline.
-    rerender({
-      visibleMessages: chatMessages,
-      chatMessages,
-      hasMoreMessages: false,
-      allMessagesLoaded: true,
-      isLoadingAllMessages: false,
-      isLoadingSessionMessages: false,
-      loadAllMessages,
-      setInput,
-      textareaRef,
+  it.each([false, true])('reports a single miss when an older page stalls (reject: %s)', async reject => {
+    const loadOlderMessages = vi.fn(async () => {
+      if (reject) throw new Error('offline');
+      return false;
     });
-    expect(result.current.timeline.map((entry) => entry.hostEvent?.anchorId ?? entry.content)).toEqual([
-      'm1',
-      'roz-event-1',
-      'm2',
-    ]);
+    const onResult = vi.fn();
+    const request = { key: 'visit', anchorId: 'native', matches: () => false, onResult };
+    const params = {
+      visibleMessages: [], chatMessages: [], hasMoreMessages: true, allMessagesLoaded: false,
+      isLoadingAllMessages: false, isLoadingSessionMessages: false, isLoadingMoreMessages: false,
+      historySettled: true, scrollContainerRef: { current: document.createElement('div') },
+      loadOlderMessages, setInput: vi.fn(), textareaRef: { current: null },
+    };
+    const { rerender } = renderWithExtension({ activeTimelineAnchorId: 'native', messageJump: request }, params);
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith(false));
+    rerender({ ...params, chatMessages: [makeMessage('tail', '2026-12-10T10:00:00Z')] });
+    expect(onResult).toHaveBeenCalledTimes(1);
+    expect(loadOlderMessages).toHaveBeenCalledTimes(1);
   });
 
   it('applies pending composer transforms, focuses the textarea, and binds renderHostEvent helpers', async () => {
@@ -151,7 +156,8 @@ describe('useChatHostIntegration', () => {
         allMessagesLoaded: true,
         isLoadingAllMessages: false,
         isLoadingSessionMessages: false,
-        loadAllMessages: vi.fn(),
+        isLoadingMoreMessages: false,
+        loadOlderMessages: vi.fn(),
         setInput,
         textareaRef,
         onFileOpen,

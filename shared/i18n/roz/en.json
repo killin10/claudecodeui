@@ -337,6 +337,7 @@
   "followupFull": "20 items. Close one before adding more.",
   "followupSource": "Source",
   "followupChoose": "Choose the original message",
+  "followupLocate": "Go to original message",
   "followupPreview": "Could not locate the original message. Showing an excerpt.",
   "followupReplace": "Replace the current reference?",
   "followupReopen": "Reopen this item?",

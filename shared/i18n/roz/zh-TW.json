@@ -337,6 +337,7 @@
   "followupFull": "已有 20 項，請先關閉一項。",
   "followupSource": "來源",
   "followupChoose": "請選擇原訊息",
+  "followupLocate": "定位到原訊息",
   "followupPreview": "無法定位原訊息，以下為原文摘錄。",
   "followupReplace": "取代目前的引用？",
   "followupReopen": "重新加入 Follow-ups 嗎？",

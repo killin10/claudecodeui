@@ -3,11 +3,11 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
 import { transcriptReadingCache } from '@/modules/chat/utils/transcriptReadingCache';
+import { MAX_OLDER_PAGES } from '@/shared/constants';
 import type { ChatHostExtension, ChatMessage, TranscriptReadingPosition } from '@/shared/types';
 import { transcriptRowKeys } from '@/shared/utils';
 
 const ROWS = '[data-message-key], [data-quote-host][id]';
-const MAX_OLDER_PAGES = 5;
 
 type Restore = {
   position: TranscriptReadingPosition;

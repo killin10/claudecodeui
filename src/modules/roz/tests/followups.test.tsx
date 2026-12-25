@@ -51,7 +51,28 @@ test('all Roz locales use the same Follow-ups action and membership labels', () 
   for (const [locale, labels] of Object.entries(rozLocales)) {
     expect(labels.followupSave, locale).toBe('Follow-up');
     expect(labels.followupSaved, locale).toBe('In Follow-ups');
+    expect(labels.followupLocate, locale).toMatch(/\S/);
   }
+});
+
+test('a late preview cannot replace another selection or reopen a dismissed panel', async () => {
+  const other: Followup = { ...item, id: 4, anchor: { kind: 'main_message', ref: '11' },
+    title: 'Another source', source: { available: true, href: '/roz?followupSource=4' } };
+  vi.spyOn(api.roz, 'followups').mockImplementation(async () => response([item, other]));
+  let release!: (response: Response) => void;
+  vi.spyOn(api.roz, 'followupSource')
+    .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+    .mockResolvedValueOnce(Response.json({ anchor: other.anchor, excerpt: 'Second excerpt' }));
+  render(<MemoryRouter><FollowupsProvider session="one"><FollowupsPanel /></FollowupsProvider></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Follow-ups 2' }));
+  fireEvent.click(screen.getByText(item.title));
+  fireEvent.click(screen.getByText(other.title));
+  await screen.findByText('Second excerpt');
+  await act(async () => release(Response.json({ anchor: item.anchor, excerpt: 'First excerpt' })));
+  expect(screen.queryByText('First excerpt')).toBeNull();
+  expect(screen.getByRole('link').getAttribute('href')).toBe(other.source.href);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 const delivery: RozTaskEvent = {

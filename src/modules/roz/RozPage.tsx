@@ -78,14 +78,14 @@ function RozChatHostBridge({
   children: ReactNode;
 }) {
   const { t } = useTranslation('roz');
-  const { hash: locationHash, state } = useLocation();
+  const { key, hash: locationHash, state } = useLocation();
   const hash = normalizeRozEventHash(locationHash || window.location.hash);
   const navigate = useNavigate();
   const { owner } = useMainPresence();
   const { events, loaded } = useTaskEvents(Boolean(execution));
   const history = useArchivedMainTurns(sessionId);
   const { archive, failed, loading, loadOlder } = history;
-  const messageJump = useFollowupNavigation(chatVisible, history, loaded);
+  const messageJump = useFollowupNavigation(chatVisible, history, loaded, events);
   // Use durable ids across the full feed, even when the archive hides some rows.
   const latestByTask = useMemo(() => {
     const latest = new Map<string, number>();
@@ -203,6 +203,7 @@ function RozChatHostBridge({
       ),
       timelineEvents,
       // A hidden chat cannot load older history, but the host would still mark the anchor handled.
+      timelineNavigationKey: key,
       activeTimelineAnchorId: chatVisible ? messageJump?.anchorId ?? activeTimelineAnchorId : null,
       messageJump,
       renderTimelineEvent,
@@ -212,6 +213,7 @@ function RozChatHostBridge({
     }),
     [
       activeTimelineAnchorId,
+      key,
       messageJump,
       chatVisible,
       archive.before,

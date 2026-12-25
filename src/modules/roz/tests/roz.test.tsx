@@ -1571,7 +1571,7 @@ describe('roz UI', () => {
         </MemoryRouter>,
       );
       await waitFor(() => assert.equal(scrollIntoView.mock.calls.length, 1));
-      assert.deepEqual(scrollIntoView.mock.calls[0], [{ block: 'center' }]);
+      assert.deepEqual(scrollIntoView.mock.calls[0], [{ block: 'center', behavior: 'instant' }]);
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView;
     }

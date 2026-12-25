@@ -549,7 +549,7 @@ export function useChatSessionState({
   }, [observer]);
 
   const loadOlderMessages = useCallback(
-    async (container: HTMLDivElement) => {
+    async (container: HTMLDivElement, anchorCurrent?: () => boolean) => {
       if (!isActive) return false;
       if (!container || isLoadingMoreRef.current || isLoadingMoreMessages || pendingScrollRestoreRef.current) return false;
       // Reveal cached rows before asking the provider for another page.
@@ -567,12 +567,16 @@ export function useChatSessionState({
       let arrivalState: ScrollRestoreState | undefined;
 
       try {
+        const offset = messagesOffsetRef.current;
         const result = await sessionStore.fetchMore(selectedSession.id, {
+          // A manual scroll can skip live-only pages; a jump budgets each network request.
+          singlePage: Boolean(anchorCurrent),
           beforePublish: () => { arrivalState = latestScrollRestoreState(container, requestScrollState); },
           limit: SESSION_MESSAGES_PAGE_SIZE,
           canRequest: () => (
             isActiveRef.current
             && activeSessionIdRef.current === selectedSession.id
+            && (!anchorCurrent || anchorCurrent())
           ),
         });
         if (!isActiveRef.current || activeSessionIdRef.current !== selectedSession.id) return false;
@@ -594,7 +598,7 @@ export function useChatSessionState({
             }
             setShowLoadAllOverlay(false);
           }
-          return false;
+          return Boolean(anchorCurrent && slot.offset > offset);
         }
 
         pendingScrollRestoreRef.current = arrivalState ?? latestScrollRestoreState(container, requestScrollState);
@@ -1363,6 +1367,7 @@ export function useChatSessionState({
     setTokenBudget,
     visibleMessageCount,
     visibleMessages,
+    loadOlderMessages,
     loadEarlierMessages,
     revealMessage,
     revealQuoteSource,

@@ -337,6 +337,7 @@
   "followupFull": "Limit 20. Nejdřív zavřete jednu položku.",
   "followupSource": "Zdroj",
   "followupChoose": "Vyberte původní zprávu",
+  "followupLocate": "Přejít na původní zprávu",
   "followupPreview": "Původní zprávu se nepodařilo najít. Zobrazuje se úryvek.",
   "followupReplace": "Nahradit současný odkaz?",
   "followupReopen": "Znovu otevřít?",

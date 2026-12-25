@@ -337,6 +337,7 @@
   "followupFull": "Limite di 20. Prima chiudi un elemento.",
   "followupSource": "Origine",
   "followupChoose": "Scegli il messaggio originale",
+  "followupLocate": "Vai al messaggio originale",
   "followupPreview": "Messaggio originale non trovato. Ecco un estratto.",
   "followupReplace": "Sostituire il riferimento attuale?",
   "followupReopen": "Riaprire questo elemento?",
