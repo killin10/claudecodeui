@@ -601,47 +601,8 @@ const mergeSessionRuntimeSettings = (db: Database): void => {
   })();
 };
 
-// Remove the trigger on sessions before any table rebuilds. SQLite drops the
-// indexes and triggers owned by each retired table along with that table.
-const dropLegacySchedules = (db: Database): void => {
-  db.transaction(() => {
-    db.exec('DROP TRIGGER IF EXISTS schedules_archive');
-    // The tables, not the already-retired trigger, are the one-time marker.
-    // Reset overrides in the DROP transaction so subsequent boots keep new choices.
-    const retiring = tableExists(db, 'schedules') || tableExists(db, 'schedule_runs');
-    if (getTableInfo(db, 'activity_digest_exclusions').some(column => column.name === 'scope')) {
-      db.exec("DELETE FROM activity_digest_exclusions WHERE scope = 'schedule'");
-      if (retiring) db.exec("DELETE FROM activity_digest_exclusions WHERE scope = 'session'");
-    }
-    if (retiring) {
-      if (getTableInfo(db, 'session_extensions').some(column => column.name === 'digest_excluded')) {
-        db.exec('UPDATE session_extensions SET digest_excluded = NULL WHERE digest_excluded IS NOT NULL');
-      }
-      // Older digests would otherwise restore exclusions later in initializeSessionDigests.
-      if (getTableInfo(db, 'session_digests').some(column => column.name === 'excluded')) {
-        db.exec('UPDATE session_digests SET excluded = 0 WHERE excluded = 1');
-      }
-    }
-    // Do not dispatch old jobs on restart. A session can also have unrelated CLI or Roz work.
-    if (getTableInfo(db, 'schedule_runs').some(column => column.name === 'submission_id')
-        && tableExists(db, 'session_submissions')) {
-      const keepRoz = getTableInfo(db, 'roz_runs').some(column => column.name === 'submission_id')
-        ? 'AND NOT EXISTS (SELECT 1 FROM roz_runs WHERE submission_id = session_submissions.id)'
-        : '';
-      db.exec(`DELETE FROM session_submissions
-        WHERE id IN (SELECT submission_id FROM schedule_runs WHERE submission_id IS NOT NULL)
-        ${keepRoz}`);
-    }
-    db.exec(`
-      DROP TABLE IF EXISTS schedule_runs;
-      DROP TABLE IF EXISTS schedules;
-    `);
-  })();
-};
-
 export const runMigrations = (db: Database) => {
   try {
-    dropLegacySchedules(db);
     const usersTableInfo = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
     const userColumnNames = usersTableInfo.map((column) => column.name);
 

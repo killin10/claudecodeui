@@ -91,8 +91,6 @@ export function initializeIdempotencyReceiptsSchema(db: Database): void {
       `);
     }
 
-    // Older session_control_receipts also carried these operations.
-    db.exec("DELETE FROM idempotency_receipts WHERE scope = 'schedule' OR scope GLOB 'schedule.*'");
     ensureTrigger(db, 'idempotency_receipts_delete_session', IDEMPOTENCY_RECEIPTS_DELETE_SESSION_TRIGGER_SQL);
   })();
 }

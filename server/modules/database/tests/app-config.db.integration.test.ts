@@ -91,7 +91,6 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     assert.ok(names.has('idx_idempotency_receipts_session'));
     assert.ok(names.has('idx_idempotency_receipts_created'));
     assert.ok(names.has('idempotency_receipts_delete_session'));
-    for (const retired of ['schedules', 'schedule_runs', 'schedules_archive']) assert.ok(!names.has(retired));
     assert.ok(names.has('roz_profiles'));
     assert.ok(names.has('roz_sessions'));
     assert.ok(names.has('roz_triggers'));
@@ -322,7 +321,7 @@ test('session_extensions follows session lifecycle across fork, dedup replacemen
   });
 });
 
-test('initializeDatabase drops retired schedules and resets session digest choices only on that upgrade', async () => {
+test('initializeDatabase preserves session choices, pending messages and submissions across restarts', async () => {
   await withIsolatedDatabase(async () => {
     const db = getConnection();
     const owner = Number(userDb.createUser('migration-user', 'hash').id);
@@ -336,39 +335,17 @@ test('initializeDatabase drops retired schedules and resets session digest choic
       userId: owner, sessionId: 'included', content: 'later', options: {}, scheduledFor: new Date('2030-01-01T00:00:00Z'),
     });
     const settings = { digest: { enabled: true, excludedProjects: ['/other'] }, name: 'fixture' };
-    db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES (?, ?, ?)').run(owner, 'fixture',
-      JSON.stringify({ ...settings, digest: { ...settings.digest, excludeScheduledSessions: true } }));
+    db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES (?, ?, ?)').run(owner, 'fixture', JSON.stringify(settings));
     db.exec(`
-      CREATE TABLE schedules (
-        id TEXT PRIMARY KEY, user_id INTEGER, session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,
-        enabled INTEGER DEFAULT 1, deleted INTEGER DEFAULT 0
-      );
-      CREATE INDEX schedules_session ON schedules(session_id);
-      CREATE TABLE schedule_runs (
-        id TEXT PRIMARY KEY, schedule_id TEXT REFERENCES schedules(id) ON DELETE CASCADE,
-        session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,
-        submission_id TEXT REFERENCES session_submissions(id) ON DELETE SET NULL
-      );
-      CREATE INDEX schedule_runs_submission ON schedule_runs(submission_id);
-      CREATE TRIGGER schedules_archive AFTER UPDATE OF isArchived ON sessions
-      WHEN NEW.isArchived=1 BEGIN
-        UPDATE schedules SET enabled=0 WHERE session_id=NEW.session_id;
-      END;
-      INSERT INTO schedules(id,user_id,session_id) SELECT session_id,user_id,session_id FROM sessions WHERE session_id='inherited';
       INSERT INTO session_submissions(id,session_id,user_id,content,options,state,created_at,updated_at)
-        VALUES ('old-job','inherited',1,'run','{"recordResult":false}','queued','now','now'),
-               ('ordinary','inherited',1,'chat','{}','queued','now','now'),
+        VALUES ('ordinary','inherited',1,'chat','{}','queued','now','now'),
                ('shared','inherited',1,'other','{}','succeeded','now','now');
-      INSERT INTO schedule_runs VALUES ('run','inherited','inherited','old-job'),('other','inherited','inherited','shared');
       INSERT INTO roz_sessions(id,owner,model,directory) VALUES ('binding',1,'model','/workspace/ddl');
       INSERT INTO roz_runs(id,owner,kind,revision,roz_session_id,submission_id,model,input)
         VALUES ('kept',1,'main',1,'binding','shared','model','{}');
-      CREATE TABLE activity_digest_exclusions(scope TEXT, target TEXT);
-      INSERT INTO activity_digest_exclusions VALUES ('schedule','inherited'),('session','excluded'),('project','/other');
     `);
-    for (const scope of ['schedule', 'schedule.create', 'schedule.rotate-session', 'schedule.run', 'send']) {
-      idempotencyReceiptsDb.save(owner, scope, 'token', 'fp', { sessionId: 'inherited' });
-    }
+    idempotencyReceiptsDb.save(owner, 'send', 'token', 'fp', { sessionId: 'inherited' });
+    sessionsDb.updateSessionIsArchived('inherited', true);
 
     for (let boot = 0; boot < 2; boot++) {
       closeConnection();
@@ -376,43 +353,32 @@ test('initializeDatabase drops retired schedules and resets session digest choic
       const reopened = getConnection();
       assert.equal(reopened.pragma('foreign_keys', { simple: true }), 1);
       assert.deepEqual(reopened.pragma('foreign_key_check'), []);
-      assert.deepEqual(reopened.prepare(`SELECT name FROM sqlite_master
-        WHERE tbl_name IN ('schedules','schedule_runs') OR name='schedules_archive'`).all(), []);
       assert.deepEqual(reopened.prepare('SELECT scope FROM idempotency_receipts').pluck().all(), ['send']);
       assert.deepEqual(reopened.prepare('SELECT id FROM session_submissions ORDER BY id').pluck().all(), ['ordinary', 'shared']);
       assert.equal(reopened.prepare("SELECT submission_id FROM roz_runs WHERE id='kept'").pluck().get(), 'shared');
       assert.deepEqual(scheduledMessagesDb.listForSession(owner, 'included').map(row => row.id), [pending.id]);
-      assert.deepEqual(reopened.prepare('SELECT scope FROM activity_digest_exclusions ORDER BY scope').pluck().all(),
-        boot === 0 ? ['project'] : ['project', 'session']);
       assert.deepEqual(JSON.parse(rozDb.getSettingsJson(owner)!), settings);
       assert.equal(sessionExtensionsDb.getDigestExcluded('inherited'), null);
-      assert.equal(sessionExtensionsDb.getDigestExcluded('included'), boot === 0 ? null : false);
-      assert.equal(sessionExtensionsDb.getDigestExcluded('excluded'), boot === 0 ? null : true);
+      assert.equal(sessionExtensionsDb.getDigestExcluded('included'), false);
+      assert.equal(sessionExtensionsDb.getDigestExcluded('excluded'), true);
       assert.equal(reopened.prepare("SELECT context_window FROM session_extensions WHERE session_id='excluded'").pluck().get(), 12345);
-      if (boot === 0) {
-        sessionsDb.updateSessionIsArchived('inherited', true);
-        sessionExtensionsDb.setDigestExcluded('included', false);
-        sessionExtensionsDb.setDigestExcluded('excluded', true);
-        reopened.exec("INSERT INTO activity_digest_exclusions VALUES ('session','excluded')");
-      }
       assert.equal(sessionsDb.getSessionById('inherited')?.isArchived, 1);
     }
   });
 });
 
-test('schedule cleanup does not reimport exclusions from older digest rows when the archive trigger is gone', async () => {
+test('initializeDatabase migrates digest exclusions without losing summaries', async () => {
   await withIsolatedDatabase(async () => {
     const db = getConnection();
     const owner = Number(userDb.createUser('old-digest', 'hash').id);
     sessionsDb.createAppSession('old-choice', 'claude', '/workspace/ddl');
     db.exec(`
-      CREATE TABLE schedules(id TEXT PRIMARY KEY);
       ALTER TABLE session_extensions DROP COLUMN digest_excluded;
       ALTER TABLE session_digests ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0;
     `);
     db.prepare("INSERT INTO session_digests(session_id,owner,excluded,summary) VALUES ('old-choice',?,1,'kept')").run(owner);
     await initializeDatabase();
-    assert.equal(sessionExtensionsDb.getDigestExcluded('old-choice'), null);
+    assert.equal(sessionExtensionsDb.getDigestExcluded('old-choice'), true);
     assert.equal(db.prepare("SELECT summary FROM session_digests WHERE session_id='old-choice'").pluck().get(), 'kept');
     assert.deepEqual(db.pragma('foreign_key_check'), []);
   });
@@ -441,11 +407,9 @@ test('initializeDatabase migrates legacy receipts and preserves Roz bindings', a
     `);
     db.prepare(`INSERT INTO session_control_receipts VALUES (?, 'create', 'legacy-tok', 'fp', ?)`)
       .run(owner, JSON.stringify({ sessionId: 'sched-mig', title: 'Legacy' }));
-    db.prepare(`INSERT INTO session_control_receipts VALUES (?, 'schedule.create', 'obsolete', 'fp', '{}')`).run(owner);
     db.prepare(`INSERT INTO agent_commands VALUES (?, 'report:abc', 'fp-cmd', ?)`)
       .run(owner, JSON.stringify({ eventId: 42 }));
     await initializeDatabase();
-    assert.equal(idempotencyReceiptsDb.get(owner, 'schedule.create', 'obsolete'), undefined);
 
     // Both legacy receipt tables migrated into idempotency_receipts and dropped.
     const receiptRow = db
