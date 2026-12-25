@@ -1673,7 +1673,7 @@ describe('roz UI', () => {
     expect(detail.container.querySelector('.max-w-6xl')).toBeTruthy();
   });
 
-  it.each(['/roz/tasks', '/roz/tasks/child'])('links prerequisites on %s without nesting links', async route => {
+  it.each(['/roz/tasks', '/roz/tasks/child'])('limits prerequisite links to detail without nesting links on %s', async route => {
     const task = {
       id: 'child', title: 'Child', status: 'queued', updated: Date.now(),
       dependsOn: ['parent', 'gone'],
@@ -1682,6 +1682,12 @@ describe('roz UI', () => {
     rozApi.tasks.mockImplementation(async () => Response.json([task]));
     rozApi.taskDetail.mockImplementation(async () => Response.json({ task, runs: [], messages: [], artifacts: [] }));
     const view = render(<MemoryRouter initialEntries={[route]}><RozTasksView /></MemoryRouter>);
+    if (route === '/roz/tasks') {
+      await view.findByText('waitingForDeps');
+      expect(view.queryByRole('link', { name: /Parent/ })).toBeNull();
+      expect(view.queryByText('deletedTask')).toBeNull();
+      return;
+    }
     const link = await view.findByRole('link', { name: /Parent/ });
     assert.equal(link.getAttribute('href'), '/roz/tasks/parent');
     assert.match(link.title, /completed/);
@@ -1819,159 +1825,98 @@ describe('roz UI', () => {
     return render(<MemoryRouter initialEntries={['/roz/tasks' + search]}><RozTasksView /></MemoryRouter>);
   }
 
-  it('nests visible single parents, highlights direct dependencies and expands fan-in links', async () => {
-    const parent = { ...listTask, id: 'p', title: 'Parent' };
-    const child: RozTask = { ...listTask, id: 'c', title: 'Child', status: 'queued', dependsOn: ['p'] };
-    const done = { ...listTask, id: 'd', title: 'Done', status: 'completed' } as const;
-    const join: RozTask = { ...listTask, id: 'j', title: 'Join', status: 'queued', dependsOn: ['c', 'd', 'missing', 'p'],
-      dependencies: [child, done, parent] };
-    const ui = renderList([child, join, parent, done]);
-    await ui.findByText('Join');
-    const row = (title: string) => ui.getByRole('link', { name: title }).closest('article')!;
-    expect(row('Child').previousElementSibling).toBe(row('Parent'));
-    expect(row('Child').dataset.depth).toBe('1');
-    expect(row('Join').dataset.depth).toBe('0');
-    expect(row('Join').textContent).toContain('1/4');
-    expect(ui.queryByText('Read the log')).toBeNull();
-    expect(within(row('Parent')).getByTitle('/tmp/example/').textContent).toBe('example');
-    expect(within(row('Child')).getByText('Pi · test')).toBeTruthy();
-    fireEvent.pointerEnter(row('Parent'));
-    expect(row('Join').dataset.related).toBe('true');
-    fireEvent.pointerLeave(row('Parent'));
-    expect(row('Join').dataset.related).toBeUndefined();
-    act(() => ui.getByRole('link', { name: 'Child' }).focus());
-    expect(row('Parent').dataset.related).toBe('true');
-    expect(row('Join').dataset.related).toBe('true');
-    fireEvent.click(ui.getByText('+1'));
-    expect(within(row('Join')).getByRole('link', { name: /Parent/ }).getAttribute('href')).toBe('/roz/tasks/p');
-    fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'Child' } });
-    expect(row('Child').dataset.depth).toBe('0');
-    expect(within(row('Child')).getByRole('link', { name: /Parent/ })).toBeTruthy();
-  });
-
-  function highlightedTitles(container: HTMLElement) {
-    return Array.from(container.querySelectorAll('[data-related] .roz-hit'), link => link.getAttribute('aria-label'));
-  }
-
-  it('highlights only the immediate parent and child across active and attention rows', async () => {
-    const ui = renderList([
-      { ...listTask, id: 'a', title: 'A' },
-      { ...listTask, id: 'b', title: 'B', dependsOn: ['a'] },
-      { ...listTask, id: 'c', title: 'C', status: 'failed', dependsOn: ['b'] },
-      { ...listTask, id: 'd', title: 'D', dependsOn: ['c'] },
-      { ...listTask, id: 'e', title: 'E', dependsOn: ['d'] },
-    ]);
-    const source = await ui.findByRole('link', { name: 'C' });
-    const linked = () => highlightedTitles(ui.container);
-    fireEvent.pointerEnter(source);
-    expect(linked()).toEqual(['B', 'D']);
-    fireEvent.pointerLeave(source);
-    expect(linked()).toEqual([]);
-    act(() => source.focus());
-    expect(linked()).toEqual(['B', 'D']);
-    act(() => source.blur());
-    expect(linked()).toEqual([]);
-  });
-
-  it.each(['closed', 'scheduled'])('excludes %s rows from both sides of hover and keyboard highlighting', async group => {
-    const excluded = group === 'closed' ? { ...listTask, status: 'completed' as const } : cronTask;
-    const ui = renderList([
-      { ...excluded, id: 'before', title: 'Before' },
-      { ...listTask, id: 'work', title: 'Work', dependsOn: ['before'] },
-      { ...listTask, id: 'next', title: 'Next', dependsOn: ['work'] },
-      { ...excluded, id: 'after', title: 'After', dependsOn: ['work', 'before'] },
-    ]);
-    const work = await ui.findByRole('link', { name: 'Work' });
-    if (group === 'closed') fireEvent.click(ui.getByRole('button', { name: /closedTasks/, expanded: false }));
-    const before = ui.getByRole('link', { name: 'Before' });
-    const linked = () => highlightedTitles(ui.container);
-    fireEvent.pointerEnter(work);
-    expect(linked()).toEqual(['Next']);
-    fireEvent.pointerLeave(work);
-    fireEvent.pointerEnter(before);
-    expect(linked()).toEqual([]);
-    fireEvent.pointerLeave(before);
-    act(() => work.focus());
-    expect(linked()).toEqual(['Next']);
-    fireEvent.pointerEnter(before);
-    expect(linked()).toEqual([]);
-    fireEvent.pointerLeave(before);
-    expect(linked()).toEqual(['Next']);
-    fireEvent.pointerEnter(work);
-    act(() => before.focus());
-    expect(linked()).toEqual([]);
-  });
-
-  async function refreshList(tasks: RozTask[]) {
-    rozApi.tasks.mockResolvedValueOnce(Response.json(tasks));
-    await act(async () => {
-      for (const listener of wsListeners) listener({ kind: 'roz_task_event' });
+  describe('active task topology', () => {
+    const chain: RozTask[] = [
+      { ...listTask, id: 'a', title: 'First', activeSessionRole: 'reviewer' },
+      { ...listTask, id: 'b', title: 'Second', dependsOn: ['a'], summary: '**In progress**',
+        latestSessionId: 'worker', latestReviewSessionId: 'review' },
+      { ...listTask, id: 'c', title: 'Third', dependsOn: ['b'], status: 'queued' },
+      { ...listTask, id: 'd', title: 'Fourth', dependsOn: ['c'], status: 'queued' },
+      { ...listTask, id: 'e', title: 'Independent' },
+    ];
+    beforeEach(() => {
+      const media = window.matchMedia('');
+      vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ ...media, matches: query === '(min-width: 900px)' }));
     });
-  }
+    afterEach(() => vi.mocked(window.matchMedia).mockRestore());
 
-  it.each(['closed', 'scheduled'])('forgets a %s hover when focus leaves before the pointer', async group => {
-    const before = group === 'closed' ? { ...listTask, status: 'completed' as const } : cronTask;
-    const work = { ...listTask, id: 'work', title: 'Work', dependsOn: [before.id] };
-    const next = { ...listTask, id: 'next', title: 'Next', dependsOn: ['work'] };
-    const ui = renderList([before, work, next]);
-    const link = await ui.findByRole('link', { name: 'Work' });
-    if (group === 'closed') fireEvent.click(ui.getByRole('button', { name: /closedTasks/, expanded: false }));
-    const excluded = ui.getByRole('link', { name: before.title });
-    act(() => link.focus());
-    expect(highlightedTitles(ui.container)).toEqual(['Next']);
-    fireEvent.pointerEnter(excluded);
-    act(() => ui.getByRole('searchbox').focus());
-    fireEvent.pointerLeave(excluded);
-    await refreshList([{ ...before, status: 'failed', displayStatus: 'failed' }, work, next]);
-    expect(ui.getByRole('link', { name: before.title }).closest('section')?.dataset.group).toBe('attention');
-    expect(highlightedTitles(ui.container)).toEqual([]);
-  });
+    it('draws only active edges, leaves independent work below and traces one hop on focus', async () => {
+      const ui = renderList(chain, '?view=active');
+      await ui.findByRole('button', { name: 'topology', pressed: true });
+      expect(ui.container.querySelectorAll('.roz-node')).toHaveLength(4);
+      expect(ui.container.querySelectorAll('.roz-edge')).toHaveLength(3);
+      expect(ui.container.querySelector('.roz-board h3, .roz-board text')).toBeNull();
+      expect(ui.getByText('Independent').closest('.roz-row')).toBeTruthy();
+      const second = ui.getByRole('link', { name: 'Second' });
+      act(() => second.focus());
+      expect(ui.getByText('In progress')).toBeTruthy();
+      expect(ui.getByText('viewSession').getAttribute('href')).toBe('/session/worker');
+      expect(ui.getByText('viewReviewSession').getAttribute('href')).toBe('/session/review');
+      expect(ui.getByText('taskDetails').getAttribute('href')).toBe('/roz/tasks/b');
+      expect(ui.container.querySelectorAll('.roz-edge[data-hot]')).toHaveLength(2);
+      expect(Array.from(ui.container.querySelectorAll('.roz-node[data-related] .roz-hit'), el => el.getAttribute('aria-label')))
+        .toEqual(['First', 'Third']);
+      fireEvent.keyDown(second, { key: 'Escape' });
+      expect(ui.queryByText('In progress')).toBeNull();
+    });
 
-  it('does not restore stale keyboard focus when a closed task returns to active work', async () => {
-    const work = { ...listTask, id: 'work', title: 'Work' };
-    const next = { ...listTask, id: 'next', title: 'Next', dependsOn: ['work'] };
-    const ui = renderList([work, next]);
-    const link = await ui.findByRole('link', { name: 'Work' });
-    act(() => link.focus());
-    expect(highlightedTitles(ui.container)).toEqual(['Next']);
-    await refreshList([{ ...work, status: 'completed' }, next]);
-    expect(ui.queryByRole('link', { name: 'Work' })).toBeNull();
-    await refreshList([work, next]);
-    expect(ui.getByRole('link', { name: 'Work' })).not.toBe(document.activeElement);
-    expect(highlightedTitles(ui.container)).toEqual([]);
-  });
+    it('routes a fan-in across the open lane and deduplicates visible edges', async () => {
+      const ui = renderList([
+        { ...chain[3], dependsOn: ['c', 'b', 'b', 'missing'] },
+        { ...chain[2], dependsOn: ['a'] },
+        { ...chain[1], dependsOn: [] },
+        chain[0],
+      ]);
+      await ui.findByText('topology');
+      const card = (name: string) => ui.getByRole('link', { name }).closest<HTMLElement>('.roz-node')!;
+      expect(card('First').style.top).toBe(card('Third').style.top);
+      expect(parseInt(card('Fourth').style.left)).toBeGreaterThan(parseInt(card('Third').style.left));
+      expect(ui.container.querySelectorAll('.roz-edge')).toHaveLength(3);
+      fireEvent.pointerEnter(card('Fourth'));
+      expect(ui.container.querySelectorAll('.roz-edge[data-hot]')).toHaveLength(2);
+      expect(ui.container.querySelector('.roz-preview')?.textContent).toContain('deletedTask');
+    });
 
-  it('does not retain pointer focus or simulated touch hover after expanding dependencies or switching menus', async () => {
-    const parent = { ...listTask, id: 'p', title: 'Parent' };
-    const join = { ...listTask, id: 'j', title: 'Join', dependsOn: ['p', '2', '3', '4'] };
-    const ui = renderList([parent, join, cronTask]);
-    const expand = await ui.findByText('+1');
-    const row = expand.closest('article')!;
-    const linked = () => ui.container.querySelector('[data-related]');
-    const matches = vi.spyOn(expand, 'matches').mockReturnValue(false);
-    fireEvent.pointerEnter(row);
-    fireEvent.focus(expand);
-    fireEvent.click(expand);
-    fireEvent.pointerLeave(row);
-    expect(linked()).toBeNull();
-    matches.mockRestore();
-    const touch = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
-    fireEvent.pointerEnter(row);
-    expect(linked()).toBeNull();
-    touch.mockRestore();
-    fireEvent.click(within(ui.getByText('Test task').closest('article')!).getByRole('button'));
-    expect(ui.getByRole('menu')).toBeTruthy();
-    expect(linked()).toBeNull();
-  });
+    it('keeps the flat view independent of hover, focus and prerequisite counts', async () => {
+      const ui = renderList(chain);
+      fireEvent.click(await ui.findByRole('button', { name: 'taskList' }));
+      const third = ui.getByRole('link', { name: 'Third' });
+      fireEvent.pointerEnter(third);
+      act(() => third.focus());
+      expect(ui.container.querySelector('[data-related], [data-depth], .roz-rail, .roz-parents, .roz-board')).toBeNull();
+      expect(ui.getAllByRole('article')).toHaveLength(5);
+      expect(ui.getAllByText('waitingForDeps')).toHaveLength(2);
+      expect(ui.getByText('reviewing')).toBeTruthy();
+      expect(ui.queryByText('enlargeTopology')).toBeNull();
+      fireEvent.click(ui.getByText('topology'));
+      fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'Second' } });
+      expect(ui.queryByText('topology')).toBeNull();
+      expect(ui.getAllByRole('article')).toHaveLength(1);
+    });
 
-  it('continues each ancestor line through siblings and their descendants', async () => {
-    const task = (id: string, parent?: string) => ({ ...listTask, id, title: id, dependsOn: parent ? [parent] : [] });
-    const ui = renderList([task('a'), task('b', 'a'), task('c', 'b'), task('d', 'b'), task('e', 'a')]);
-    await ui.findByText('a');
-    const rows = ui.getAllByRole('article');
-    expect(rows.map(row => row.dataset.depth)).toEqual(['0', '1', '2', '2', '1']);
-    expect(rows.map(row => Array.from(row.querySelectorAll<HTMLElement>('.roz-rail'), rail => rail.style.getPropertyValue('--column'))))
-      .toEqual([[], ['0'], ['0', '1'], ['0'], []]);
+    it('falls back to flat rows for a cycle or an off-group prerequisite', async () => {
+      const ui = renderList([{ ...chain[0], dependsOn: ['b'] }, chain[1], chain[4]]);
+      await ui.findByText('First');
+      expect(ui.queryByText('topology')).toBeNull();
+      expect(ui.getAllByRole('article')).toHaveLength(3);
+      ui.unmount();
+      const other = renderList([{ ...chain[0], status: 'completed' }, chain[1]]);
+      await other.findByText('Second');
+      expect(other.queryByText('topology')).toBeNull();
+    });
+
+    it('opens a zoomable dialog and restores the inline graph on Escape', async () => {
+      const ui = renderList(chain);
+      fireEvent.click(await ui.findByText('enlargeTopology'));
+      const dialog = within(ui.getByRole('dialog'));
+      fireEvent.click(dialog.getByLabelText('zoomIn'));
+      expect(dialog.getByLabelText('resetZoom').textContent).not.toBe('100%');
+      fireEvent.click(dialog.getByLabelText('resetZoom'));
+      expect(dialog.getByLabelText('resetZoom').textContent).toBe('100%');
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(ui.queryByRole('dialog')).toBeNull();
+      expect(ui.getByText('topology')).toBeTruthy();
+    });
   });
 
   it('shows compact execution details under the schedule title without changing its link name', async () => {
@@ -1984,7 +1929,7 @@ describe('roz UI', () => {
     expect(ui.getByText('All clear')).toBeTruthy();
   });
 
-  it('shows the configured executor and model for active, nested, joined and attention rows', async () => {
+  it('shows the configured executor and model for flat active and attention rows on narrow screens', async () => {
     const ui = renderList([
       { ...listTask, id: 'run', title: 'Run', model: 'openai/gpt-6.3-astra' },
       { ...listTask, id: 'child', title: 'Merge Train', status: 'queued', dependsOn: ['run'],
@@ -1995,7 +1940,8 @@ describe('roz UI', () => {
     await ui.findByText('Proceed?');
     const row = (name: string) => ui.getByRole('link', { name }).closest('article')!;
     expect(within(row('Run')).getByText('Pi · gpt-6.3-astra')).toBeTruthy();
-    expect(row('Merge Train').dataset.depth).toBe('1');
+    expect(row('Merge Train').dataset.depth).toBeUndefined();
+    expect(ui.queryByText('topology')).toBeNull();
     expect(within(row('Merge Train')).getByText('Codex · mini')).toBeTruthy();
     expect(within(row('Merge Train')).getByTitle('/work/train').textContent).toBe('train');
     expect(within(row('Join')).getByText('Pi · defaultModel')).toBeTruthy();
@@ -2003,10 +1949,13 @@ describe('roz UI', () => {
     expect(within(row('Proceed?')).getByText('Pi · gpt-6.3-astra')).toBeTruthy();
   });
 
-  it('keeps execution and directory details out of closed rows', async () => {
-    const ui = renderList([{ ...listTask, status: 'completed', model: 'openai/gpt-6.3-astra' }], '?view=closed');
-    const row = await ui.findByRole('article');
-    expect(row.textContent).not.toMatch(/Pi|gpt-6.3-astra|example/);
+  it('includes result and execution metadata in historical rows via legacy links', async () => {
+    const ui = renderList([{ ...listTask, status: 'completed', summary: '**Done**', model: 'openai/gpt-6.3-astra' }], '?view=history');
+    const row = within(await ui.findByRole('article'));
+    expect(row.getByTitle('openai/gpt-6.3-astra').textContent).toBe('Pi · gpt-6.3-astra');
+    expect(row.getByTitle('/tmp/example/').textContent).toBe('example');
+    expect(row.getByText('Done')).toBeTruthy();
+    expect(row.getByRole('img', { name: 'common:status.completed' })).toBeTruthy();
   });
 
   it('sorts paused schedules last and keeps legacy paused links accessible', async () => {

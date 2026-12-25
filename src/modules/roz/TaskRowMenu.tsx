@@ -82,7 +82,7 @@ function ConfirmAction({ task, command, action, revision, close }: MenuProps & {
   );
 }
 
-/** TaskListRow keeps secondary navigation and state-changing commands off the row surface. */
+/** TaskListRow and topology nodes keep secondary navigation and state-changing commands off the row surface. */
 export function TaskRowMenu({ task, command }: MenuProps) {
   const { t } = useTranslation('roz');
   const navigate = useNavigate();

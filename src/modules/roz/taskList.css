@@ -12,15 +12,12 @@
 }
 
 .roz-row {
-  --inset: 20px;
-  --step: min(32px, calc(30cqi / var(--levels)));
-  --indent: calc(var(--inset) + var(--depth) * var(--step));
   position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 12px 0;
-  padding-inline: var(--indent) 58px;
+  padding-inline: 20px 58px;
   font-size: 13px;
   overflow-wrap: anywhere;
   transition: background-color .16s, box-shadow .16s;
@@ -28,12 +25,8 @@
 
 .roz-row:first-child { border-radius: 13px 13px 0 0; }
 .roz-row:last-child { border-end-start-radius: 13px; border-end-end-radius: 13px; }
-.roz-row + .roz-row[data-depth="0"] { border-top: 1px solid var(--line); }
+.roz-row + .roz-row { border-top: 1px solid var(--line); }
 .roz-row:is(:hover, :focus-within) { background: hsl(var(--muted) / .38); }
-.roz-list .roz-row[data-related] {
-  background: hsl(var(--primary) / .055);
-  box-shadow: inset 0 0 0 1px hsl(var(--primary) / .42);
-}
 
 /* Stretch the link, not the other controls. Positioned metadata retains native tooltips. */
 .roz-hit { display: block; min-width: 0; }
@@ -44,7 +37,7 @@
 .roz-more { position: absolute; inset-inline-end: 10px; top: 50%; transform: translateY(-50%); display: flex; }
 .roz-more button { width: 34px; height: 34px; opacity: .46; }
 .roz-row:is(:hover, :focus-within) .roz-more button, .roz-more button[aria-expanded=true] { opacity: 1; }
-.roz-state { flex: none; max-width: 30%; font-size: 12.5px; font-weight: 500; text-align: end; }
+.roz-state { display: grid; gap: 3px; flex: none; max-width: 30%; font-size: 12.5px; font-weight: 500; text-align: end; }
 .roz-meta {
   --separator: 19px;
   position: relative;
@@ -77,7 +70,6 @@
   background-color: hsl(var(--card));
 }
 .roz-list[data-group=attention] .roz-row[data-status=waiting] { border-color: rgb(245 158 11 / .44); }
-.roz-list[data-group=attention] .roz-row[data-related] { background: color-mix(in srgb, hsl(var(--primary)) 6%, hsl(var(--card))); }
 .roz-list[data-group=attention] .roz-row:is(:hover, :focus-within) { background: color-mix(in srgb, hsl(var(--muted)) 38%, hsl(var(--card))); }
 .roz-list[data-group=attention] .roz-meta { margin-top: 6px; }
 .roz-reply {
@@ -95,29 +87,6 @@
 .dark .roz-reply { background: #fbbf24; color: #271801; }
 .roz-reply:hover { filter: brightness(.92); }
 
-/* Join the parent's marker to its child without measuring variable-height summaries. */
-.roz-rail, .roz-row[data-branch]::after, .roz-row:not([data-depth="0"])::before {
-  content: '';
-  position: absolute;
-  pointer-events: none;
-  border-inline-start: 1px solid hsl(var(--muted-foreground) / .5);
-}
-.roz-rail {
-  inset-block: 0;
-  inset-inline-start: calc(var(--inset) + var(--column) * var(--step) + 8px);
-}
-.roz-row[data-branch]::after { inset-inline-start: calc(var(--indent) + 8px); top: 37px; bottom: 0; }
-.roz-row:not([data-depth="0"]) { padding-top: 10px; }
-.roz-row:not([data-depth="0"])::before {
-  inset-inline-start: calc(var(--indent) - var(--step) + 8px);
-  top: 0;
-  height: 21px;
-  width: calc(var(--step) / 2);
-  border-bottom: 1px solid hsl(var(--muted-foreground) / .5);
-  border-end-start-radius: 8px;
-}
-.roz-row:not([data-depth="0"])[data-status=queued] .roz-hit:not(:hover) { color: var(--sub); }
-
 .roz-clockbar, .roz-list[data-group=scheduled] .roz-row {
   display: grid;
   grid-template-columns: var(--schedule);
@@ -134,8 +103,7 @@
 .roz-next { position: relative; justify-self: end; text-align: end; font-weight: 500; font-variant-numeric: tabular-nums; }
 .roz-row[data-status=paused] { color: var(--sub); }
 .roz-row[data-status=paused] .roz-next { font-weight: 400; }
-.roz-list[data-group=closed] .roz-row { gap: 12px; min-height: 46px; color: var(--sub); }
-.roz-list[data-group=closed] .roz-hit:not(:hover) { color: hsl(var(--foreground)); font-weight: 500; font-size: 13.5px; }
+.roz-list[data-group=closed] .roz-row { gap: 12px; }
 .roz-list[data-group=closed] time { flex: none; }
 
 @media (hover: none), (max-width: 760px) {
@@ -147,16 +115,13 @@
   .roz-filters button { flex-grow: 1; justify-content: center; padding-inline: 5px; gap: 4px; font-size: 12px; }
 }
 @container (max-width: 700px) {
-  .roz-row { --inset: 14px; --step: min(22px, calc(30cqi / var(--levels))); padding-inline-end: 48px; gap: 10px; }
+  .roz-row { padding-inline: 14px 48px; gap: 10px; }
   .roz-meta { --separator: 13px; }
   .roz-state { align-self: start; margin-top: 2px; font-size: 12px; }
   .roz-list:not([data-group=closed]) .roz-more { top: 3px; transform: none; }
   .roz-list[data-group=attention] .roz-row { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 6px; }
   .roz-list[data-group=attention] .roz-more { top: 9px; }
   .roz-reply { grid-column: 2; justify-self: start; }
-  .roz-parents > span:first-child { width: 100%; }
-  .roz-parents :is(a, button) { min-height: 28px; }
-  .roz-parents :is(a, span)::before { display: none; }
   .roz-clockbar { display: block; padding: 0; }
   .roz-clockbar h2 { margin-inline-start: 0; }
   .roz-clockbar > span { display: none; }
@@ -164,7 +129,6 @@
   .roz-schedule-name { grid-column: 1 / -1; gap: 10px; }
   .roz-schedule-name + span { padding-inline-start: 27px; }
   .roz-list[data-group=closed] .roz-row { gap: 8px; }
-  .roz-list[data-group=closed] .roz-hit + span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .roz-row { transition: none; }

@@ -6,6 +6,7 @@ import { ChevronRight, Search, X } from 'lucide-react';
 import '@/modules/roz/taskList.css';
 import { useTaskListCommand } from '@/modules/roz/hooks/useTaskListCommand';
 import { useRozTasks } from '@/modules/roz/hooks/useRozTasks';
+import { ActiveTaskGroup } from '@/modules/roz/ActiveTaskGroup';
 import { TaskDetailView } from '@/modules/roz/TaskDetailView';
 import { TaskListRow } from '@/modules/roz/TaskListRow';
 import { ROZ_TASK_STATES } from '@/shared/constants';
@@ -46,56 +47,6 @@ function listItem(task: RozTask) {
   return { task, preview, group, status };
 }
 
-type Item = ReturnType<typeof listItem>;
-
-function orderRows(rows: Item[]) {
-  const active = new Set(rows.filter(row => row.group === 'active').map(row => row.task.id));
-  const children = new Map<string, Item[]>();
-  const roots: Item[] = [];
-  for (const row of rows) {
-    const ids = row.task.dependsOn;
-    if (row.group === 'active' && ids?.length === 1 && active.has(ids[0])) {
-      const siblings = children.get(ids[0]) ?? [];
-      siblings.push(row);
-      children.set(ids[0], siblings);
-    } else roots.push(row);
-  }
-  const ordered: { row: Item; depth: number; branch: boolean; rails: number[] }[] = [];
-  const seen = new Set<string>();
-  function append(row: Item, depth: number, rails: number[] = []) {
-    if (seen.has(row.task.id)) return;
-    seen.add(row.task.id);
-    const nested = children.get(row.task.id);
-    ordered.push({ row, depth, branch: !!nested, rails });
-    // Continue the parent's vertical line through every subtree except the last.
-    nested?.forEach((child, index) => append(child, depth + 1,
-      index < nested.length - 1 ? [...rails, depth] : rails));
-  }
-  roots.forEach(row => append(row, 0));
-  // Don't lose rows if an old snapshot contains a cycle.
-  rows.forEach(row => append(row, 0));
-  return { ordered, levels: Math.max(1, ...ordered.map(row => row.depth)) };
-}
-
-function supportsHighlight(group: Item['group']) {
-  return group === 'attention' || group === 'active';
-}
-
-function relatedTasks(tasks: Map<string, RozTask>, source?: string) {
-  const related = new Set<string>();
-  if (!source) return related;
-  const current = tasks.get(source);
-  if (!current) return related;
-
-  const parents = new Set(current.dependsOn);
-  for (const task of tasks.values()) {
-    if (task.id !== source && (parents.has(task.id) || task.dependsOn?.includes(source))) {
-      related.add(task.id);
-    }
-  }
-  return related;
-}
-
 function matchesSearch({ task, preview }: ReturnType<typeof listItem>, query: string) {
   return !query || [task.title, preview, task.summary, task.question, task.requirement, task.cwd,
     rozProviders[task.provider], task.model, task.trackingCron].some(value => value?.toLowerCase().includes(query));
@@ -119,19 +70,15 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
     const byId = new Map(tasks.map(task => [task.id, task]));
     return tasks.map(task => {
       if (!task.dependsOn?.length) return listItem(task);
-      const dependencies = task.dependsOn.flatMap(id => {
+      const dependsOn = [...new Set(task.dependsOn)];
+      const dependencies = dependsOn.flatMap(id => {
         const parent = byId.get(id) ?? task.dependencies?.find(row => row.id === id);
         return parent ? [{ id, title: parent.title, status: parent.status }] : [];
       });
-      return listItem({ ...task, dependencies });
+      return listItem({ ...task, dependsOn, dependencies });
     });
   }, [tasks]);
   const search = query.trim().toLowerCase();
-  // Preserve keyboard highlighting when a pointer leaves the list.
-  const [focused, setFocused] = useState<string>();
-  // Hover temporarily takes precedence over a previously focused row.
-  const [hovered, setHovered] = useState<string>();
-
   const matches = useMemo(() => items.filter(item => matchesSearch(item, search)), [items, search]);
   const view = params.get('view');
   const scope = view === 'history' ? 'closed' : view === 'paused' ? 'paused'
@@ -146,21 +93,10 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
     const groups = GROUPS.map(group => {
       const rows = visible.filter(row => row.group === group.key)
         .sort((a, b) => Number(a.status === 'paused') - Number(b.status === 'paused'));
-      return { ...group, rows, ...orderRows(rows) };
+      return { ...group, rows };
     });
     return { filters, visible, groups };
   }, [matches, scope, now]);
-  const highlightable = useMemo(() => new Map(visible.filter(row => supportsHighlight(row.group))
-    .map(({ task }) => [task.id, task])), [visible]);
-  const activeFocus = focused && highlightable.has(focused) ? focused : undefined;
-  // Regrouping can unmount a row without blur or pointerleave. An excluded hover
-  // only masks a live keyboard focus, so discard it as soon as that focus leaves.
-  if (focused && !activeFocus) setFocused(undefined);
-  if (hovered && !highlightable.has(hovered)) {
-    if (!activeFocus || !visible.some(row => row.task.id === hovered)) setHovered(undefined);
-  }
-  const related = relatedTasks(highlightable, hovered ?? activeFocus);
-
   const activeFilter = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // A deep link or browser Back can select a filter beyond the phone's visible strip.
@@ -226,16 +162,16 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
             </button>
           )}
         </div>
-      ) : groups.map(({ key, rows, label, ordered, levels }) => {
+      ) : groups.map(({ key, rows, label }) => {
         if (!rows.length) return null;
-        const highlight = supportsHighlight(key);
-        // Hovering an excluded row temporarily masks a keyboard highlight until the pointer leaves.
-        const hover = highlight || activeFocus ? setHovered : undefined;
         const collapsible = key === 'closed' && scope === 'all' && !search;
         const heading = <>
           <span>{t(label)}</span>
           <span className="text-xs font-medium tabular-nums text-muted-foreground">{rows.length}</span>
         </>;
+        if (key === 'active') {
+          return <ActiveTaskGroup key={key} rows={rows} heading={heading} command={command} now={now} />;
+        }
         return (
           <section key={key} className="roz-list space-y-2" data-group={key}>
             <div className={key === 'scheduled' ? 'roz-clockbar' : ''}>
@@ -254,11 +190,9 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
               </>}
             </div>
             {(!collapsible || showClosed) && (
-              <div className="roz-cards" onFocus={highlight ? undefined : () => setHovered(undefined)}>
-                {ordered.map(({ row: { task, preview }, depth, branch, rails }) => (
-                  <TaskListRow key={task.id} task={task} now={now} group={key} preview={preview} depth={depth}
-                    branch={branch} rails={rails} levels={levels} related={related.has(task.id)} command={command}
-                    hover={hover} focus={highlight ? setFocused : undefined} />
+              <div className="roz-cards">
+                {rows.map(({ task, preview }) => (
+                  <TaskListRow key={task.id} task={task} now={now} group={key} preview={preview} command={command} />
                 ))}
               </div>
             )}
