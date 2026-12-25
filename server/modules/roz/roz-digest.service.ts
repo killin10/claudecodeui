@@ -308,6 +308,32 @@ function labels(json: string): string[] {
   return (JSON.parse(json) as string[]).map(redactSessionText);
 }
 
+function activitySummary(row: ReturnType<typeof sessionDigestsDb.search>[number]) {
+  const text = redactSessionText(row.summary);
+  if (!row.summary_fallback || text.length <= 280) return text;
+  const chars = Array.from(text);
+  return chars.length <= 280 ? text : chars.slice(0,279).join('').trimEnd() + '…';
+}
+
+// Only full task IDs or explicit Roz references qualify. A mixed item stays
+// open until every reference resolves; never edit the stored daily digest.
+function mainActivity(owner: number) {
+  const days = mainDigests.project(owner);
+  const refs = new Map<string, string[]>();
+  const reference = /(?:(?:\/(?:roz|assistant)\/tasks\/|\btask:)([\w-]+)|(?<![\w/-])[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})(?![\w/%-]|\.\w)/gi;
+  for (const day of days) {
+    for (const item of day.openItems) {
+      const ids = Array.from(item.matchAll(reference), match => match[1] ?? match[0]);
+      if (ids.length) refs.set(item, ids);
+    }
+  }
+  if (!refs.size) return days;
+  const completed = new Set(sessionDigestsDb.completedTaskIds(owner, [...refs.values()].flat()));
+  return days.map(day => ({
+    ...day, openItems: day.openItems.filter(item => !refs.get(item)?.every(id => completed.has(id))),
+  }));
+}
+
 /** Used by settings status and the main conversation activity MCP tool. */
 export const rozDigestService = {
   requireEnabled(owner: number) {
@@ -348,7 +374,7 @@ export const rozDigestService = {
       nextRetryAt:r.nextRetryAt,lastError:r.lastError && redactSessionText(r.lastError),lastActivityAt:new Date(r.time).toISOString(),
       updatedAt:r.updatedAt,link:'/session/'+encodeURIComponent(r.id),
     }));
-    for (const day of mainDigests.project(owner)) {
+    for (const day of mainActivity(owner)) {
       if (filter !== 'all' && filter !== day.status) continue;
       items.push(day.status === 'ready' ? day : {...day,summary:'',topics:[],decisions:[],artifacts:[],openItems:[]});
     }
@@ -392,7 +418,7 @@ export const rozDigestService = {
       projectPath: r.project_path,
       title: redactSessionText(r.title),
       status: r.status,
-      summary: redactSessionText(r.summary),
+      summary: activitySummary(r),
       ...(r.kind === 'chat' ? { topics: labels(r.topics_json), decisions: labels(r.decisions_json) } : {}),
       artifacts: labels(r.artifacts_json),
       openItems: labels(r.open_items_json),
@@ -410,7 +436,7 @@ export const rozDigestService = {
               link: '/session/' + encodeURIComponent(r.sessionId),
             }));
     const terms = params.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-    const main = params.kind === 'task' || params.projectPath ? [] : mainDigests.project(owner).filter(day=>{
+    const main = params.kind === 'task' || params.projectPath ? [] : mainActivity(owner).filter(day=>{
       if (day.status !== 'ready' || (params.onlyOpenItems && !day.openItems.length)) return false;
       const time = Date.parse(day.lastActivityAt);
       if ((params.since && !(time >= Date.parse(params.since))) || (params.until && !(time <= Date.parse(params.until)))) return false;

@@ -85,6 +85,55 @@ test('main timeline excludes task streams/events, other roles and owners; same-d
   assert.equal(prompts.length,2);
 });
 
+test('main open items follow exact task references across pages, without changing the source', async () => {
+  const db = getConnection();
+  const id = 'a77c1120-1e05-4ed4-8adb-c3b031ce43ed';
+  db.exec(`INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,deletion)
+      VALUES('${id}',1,'归档','','',0,'m','completed',1,0),('other',2,'归档','','',0,'m','completed',1,0),
+      ('deleted',1,'归档','','',0,'m','completed',1,1);
+    UPDATE roz_tasks SET status='stopped' WHERE id='work'`);
+  message('Review the deployment and archive the old order after confirmation.');
+  const openItems = [
+    '旧单归档 [收尾](/roz/tasks/'+id+')', '部署 '+id,
+    '继续 /roz/tasks/'+id+' 和 /roz/tasks/work', '核对 /roz/tasks/other、/roz/tasks/deleted',
+    '归档 a77c1120；新单等外部审批，见 /roz/tasks/'+id+'.log',
+  ];
+  await sweep(()=>JSON.stringify({...output,openItems}));
+  const before = fs.readFileSync(file(),'utf8');
+  const open = () => list({kind:'chat',onlyOpenItems:true,limit:1});
+  assert.deepEqual(open()[0].openItems,openItems.slice(2));
+  assert.equal(open()[0].link,'/roz');
+  assert.deepEqual(list({query:'旧单',onlyOpenItems:true}),[]);
+  assert.deepEqual(rozDigestService.items(1,'ready',1)[0].openItems,openItems.slice(2));
+  db.exec("UPDATE roz_tasks SET status='running' WHERE owner=1 AND status='completed'");
+  assert.deepEqual(open()[0].openItems,openItems);
+  db.exec(`UPDATE roz_tasks SET status='completed';
+    UPDATE roz_profiles SET settings=json_set(settings,'$.digest.includeTaskSessions',json('false'))`);
+  assert.deepEqual(open()[0].openItems,openItems);
+  assert.equal(fs.readFileSync(file(),'utf8'),before);
+  db.exec("UPDATE roz_profiles SET settings=json_set(settings,'$.digest.includeTaskSessions',json('true'))");
+  message('Only the deployment task remains to be followed up.');
+  await sweep(()=>JSON.stringify({...output,openItems:['收尾 task:work']}));
+  assert.deepEqual(open(),[]);
+  assert.deepEqual(list({kind:'chat'})[0].openItems,[]);
+});
+
+test('task fallback previews redact before clipping and do not truncate search, questions or dedicated digests', () => {
+  const db = getConnection();
+  const summary = '检查正常。sk-secret\n\n' + '🔎'.repeat(1300) + 'tail-match';
+  db.prepare("UPDATE roz_tasks SET summary=?,status='running'").run(summary);
+  db.exec("INSERT INTO roz_interactions(id,owner,task_id,prompt) VALUES('q',1,'work','确认 sk-token？')");
+  const [task] = list({query:'tail-match',onlyOpenItems:true,kind:'task'});
+  assert.deepEqual(task.openItems,['确认 [REDACTED]？']);
+  assert.match(task.summary,/^检查正常。\[REDACTED\]/);
+  assert.ok(Array.from(task.summary).length <= 280 && task.summary.endsWith('…'));
+  assert.doesNotMatch(task.summary,/\p{Surrogate}/u);
+  assert.equal(db.prepare('SELECT summary FROM roz_tasks').pluck().get(),summary);
+  const digest = '结论'.repeat(190);
+  db.prepare('UPDATE roz_tasks SET digest=?').run(digest);
+  assert.equal(list({kind:'task'})[0].summary,digest);
+});
+
 test('disabled, busy and hot defer; small talk advances for free; failed drafts and new activity do not advance', async () => {
   const db = getConnection();
   const last = message('hi');

@@ -46,7 +46,20 @@ test('live task search matches literal terms across fields and follows transacti
     for (let n = 0; n < 15; n++) db.prepare("INSERT INTO roz_output_files(task_id,path,change) VALUES('t',?,'created')").run('/tmp/0-' + n + '.log');
     assert.deepEqual(JSON.parse(sessionDigestsDb.search(1, {kind:'task'})[0].artifacts_json).slice(0,2), ['report','RozTaskEventCard.tsx']);
     assert.deepEqual(hits('missing 周'), []);
-    assert.deepEqual(sessionDigestsDb.search(1, { kind: 'task', onlyOpenItems: true }), []);
+    const open = () => sessionDigestsDb.search(1, { kind: 'task', onlyOpenItems: true });
+    db.exec(`UPDATE roz_tasks SET status='running',summary='新单待外部审批' WHERE id='t';
+      INSERT INTO roz_interactions(id,owner,task_id,prompt,status) VALUES
+        ('old',1,'t','上次问题','answered'),('blank',1,'t','  ','pending'),('other',2,'t','不可见','pending')`);
+    assert.deepEqual(open(), []);
+    db.exec("INSERT INTO roz_interactions(id,owner,task_id,prompt) VALUES('q',1,'t','是否继续？')");
+    assert.deepEqual(open().map(row => JSON.parse(row.open_items_json)), [['是否继续？']]);
+    assert.deepEqual(sessionDigestsDb.search(1, { query:'继续', onlyOpenItems:true }).map(r=>r.ref_id), ['t']);
+    assert.deepEqual(hits('不可见'), []);
+    db.exec("UPDATE roz_tasks SET status='waiting'");
+    assert.deepEqual(open().map(row => row.ref_id), ['t']);
+    db.exec("UPDATE roz_interactions SET status='answered' WHERE id='q'");
+    assert.deepEqual(open(), []);
+    assert.deepEqual(hits('继续'), []);
     db.prepare("UPDATE roz_tasks SET title=? WHERE id='t'").run(String.raw`Pi 25%_x\foo`);
     assert.deepEqual(hits(String.raw`%_x\foo`), ['t']);
     assert.deepEqual(hits('%_z'), []);
@@ -68,6 +81,62 @@ test('live task search matches literal terms across fields and follows transacti
     });
     db.exec("DELETE FROM sessions WHERE session_id='app'");
     assert.deepEqual(hits('canonicalization'), []);
+  } finally {
+    closeConnection();
+    delete process.env.DATABASE_PATH;
+  }
+});
+
+test('empty cancellations do not spend activity slots; files, artifacts and text count as results', async () => {
+  process.env.DATABASE_PATH = ':memory:';
+  try {
+    await initializeDatabase();
+    const db = getConnection();
+    db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
+      INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated)
+        SELECT key,1,'task','','',0,'m',value,id FROM json_each(
+          '{"text":"stopped","digest":"stopped","file":"stopped","artifact":"stopped","empty":"stopped","us":"canceled","uk":"cancelled"}');
+      UPDATE roz_tasks SET summary='result' WHERE id='text';
+      UPDATE roz_tasks SET digest='result' WHERE id='digest';
+      UPDATE roz_tasks SET summary=char(10)||' ' WHERE id='empty';
+      INSERT INTO roz_output_files(task_id,path,change) VALUES('file','/a.md','created');
+      INSERT INTO roz_artifacts(id,task_id,version,title,body) VALUES('a','artifact',1,'report','body')`);
+    assert.deepEqual(sessionDigestsDb.search(1, {limit:4}).map(row => row.ref_id), ['artifact','file','digest','text']);
+    assert.equal(sessionDigestsDb.search(1, {}).length, 4);
+  } finally {
+    closeConnection();
+    delete process.env.DATABASE_PATH;
+  }
+});
+
+test('recurring activity uses material events before filtering and pagination, even for old checks', async () => {
+  process.env.DATABASE_PATH = ':memory:';
+  try {
+    await initializeDatabase();
+    const db = getConnection();
+    db.exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
+      INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated)
+        VALUES('cron',1,'check','','',0,'m','running',9000),('regular',1,'work','','',0,'m','running',3000);
+      INSERT INTO roz_triggers(id,owner,task_id,kind,created_at) VALUES('tr',1,'cron','cron','1970-01-01T00:00:01.000Z')`);
+    const latest = () => sessionDigestsDb.search(1,{kind:'task',limit:1})[0];
+    assert.equal(latest().ref_id,'regular');
+    const add = db.prepare(`INSERT INTO roz_timeline_entries(owner,subject_task_id,entry_kind,role,body,event_time)
+      VALUES(1,'cron','task_event',?,'result',?)`);
+    add.run('progress',2000);
+    add.run('system',8000);
+    assert.equal(latest().ref_id,'regular');
+    const at = new Date(2000).toISOString();
+    assert.deepEqual(sessionDigestsDb.search(1,{since:at,until:at}).map(r=>r.ref_id),['cron']);
+    for (const [index,role] of ['issue','question','delivery','progress'].entries()) {
+      const time = 4000 + index;
+      add.run(role,time);
+      assert.equal(latest().last_activity_at,new Date(time).toISOString());
+    }
+    // A review handoff is progress on the task stream only, not a public event.
+    db.exec(`INSERT INTO roz_timeline_entries(owner,stream_task_id,role,body,created_at) VALUES
+      (1,'cron','system','review','1970-01-01T00:00:05.000Z'),
+      (1,'cron','user','run again','1970-01-01T00:00:06.000Z')`);
+    assert.equal(latest().last_activity_at,new Date(5000).toISOString());
   } finally {
     closeConnection();
     delete process.env.DATABASE_PATH;

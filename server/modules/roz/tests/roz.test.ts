@@ -323,7 +323,7 @@ test('execution links use the last run with a session and isolate owner and even
   assert.throws(() => rozService.taskSession(1, 'ordinary'), /not found/);
 });
 
-test('stopping a queued task cancels its turns and prohibits later replies', () => {
+test('stopping a queued task cancels its turns and prohibits later replies', async () => {
   const task = rozService.create(1, execution('a'), {
     title: 'Stop',
     requirement: 'Text',
@@ -334,6 +334,9 @@ test('stopping a queued task cancels its turns and prohibits later replies', () 
   const result = rozService.detail(1, task.id);
   assert.equal(result.task.status, 'stopped');
   assert.equal(result.runs[0].state, 'cancelled');
+  const { rozDigestService } = await import('../roz-digest.service.js');
+  assert.ok(rozService.list(1, { status:'stopped' }).some(t=>t.id===task.id));
+  assert.ok(!rozDigestService.list(1, { kind:'task', query:'Stop' }).items.some(t=>t.refId===task.id));
   assert.throws(() => rozService.reply(1, task.id, { revision: 2, body: 'again' }), /closed/);
 });
 
@@ -1618,6 +1621,18 @@ test('a manual first check can finish quietly without moving the schedule or hid
   recordTaskEvent(progress, 'progress', failure);
   settle(progress, 'succeeded', '');
   assert.equal(detail().task.summary, failure);
+  const { rozDigestService } = await import('../roz-digest.service.js');
+  const activity = () => rozDigestService.list(owner, { kind:'task' }).items[0];
+  const lastResult = activity().lastActivityAt;
+  const nextCheck = detail().task.nextCheck!;
+  for (let i = 0; i < 2; i++) {
+    const quiet = check();
+    assert.equal(activity().lastActivityAt, lastResult);
+    settle(quiet, 'succeeded', '');
+    assert.equal(activity().lastActivityAt, lastResult);
+    assert.equal(activity().summary, failure);
+  }
+  assert.ok(detail().task.nextCheck! > nextCheck);
   const failedAfterProgress = check();
   rozService.reply(owner, item.id, { revision: detail().task.revision, body: 'Retry' });
   settle(failedAfterProgress, 'failed', failure);

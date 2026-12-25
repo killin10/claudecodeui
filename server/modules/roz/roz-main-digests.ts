@@ -64,7 +64,10 @@ function prepare(owner: number, idle: number) {
   if (!rows.length || (state.fragment && rows[0].id !== state.fragment.id)) return;
   const date = dateOf(rows[0].time);
   const prior = state.days.find(d=>d.date===date);
-  const prefix = INSTRUCTION + '\nPrevious: ' + JSON.stringify(prior ? summaryOf(prior) : null) + '\nNew messages:\n';
+  const prefix = INSTRUCTION +
+    ' For open items tracking a Roz task itself, keep its exact /roz/tasks/<id> link if provided. ' +
+    'Keep external waits and follow-up actions separate, without attaching the originating task link.' +
+    '\nPrevious: ' + JSON.stringify(prior ? summaryOf(prior) : null) + '\nNew messages:\n';
   let body = '', text = '', count = 0;
   for (const row of rows.slice(0,100)) {
     if (dateOf(row.time) !== date) break;

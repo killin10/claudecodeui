@@ -93,6 +93,7 @@ type Activity = {
   session_id: string | null;
   title: string;
   summary: string;
+  summary_fallback: number;
   topics_json: string;
   decisions_json: string;
   artifacts_json: string;
@@ -127,7 +128,7 @@ function chatBranch(owner: number, searching: boolean, onlyOpenItems?: boolean) 
   const visible = ownerVisibilityFilter(owner, { alias: 's', excludeRozSessions: true });
   return {
     sql: `SELECT 'chat:'||d.session_id AS id, 'chat' AS kind, d.session_id AS ref_id, d.provider, d.project_path,
-      d.title, d.status, d.summary, d.topics_json, d.decisions_json, d.artifacts_json, d.open_items_json, d.last_activity_at,
+      d.title, d.status, d.summary, 0 AS summary_fallback, d.topics_json, d.decisions_json, d.artifacts_json, d.open_items_json, d.last_activity_at,
       ${searching ? chatText : 'NULL'} AS search_text
       FROM session_digests d JOIN sessions s ON s.session_id=d.session_id
       ${digestRuleJoins('d.owner')}
@@ -138,7 +139,7 @@ function chatBranch(owner: number, searching: boolean, onlyOpenItems?: boolean) 
 }
 
 const taskSummary = "COALESCE(NULLIF(t.digest,''),t.summary)";
-const taskSource = `FROM roz_tasks t WHERE t.owner=? AND NOT t.deletion
+const taskWhere = `WHERE t.owner=? AND NOT t.deletion
     AND NOT EXISTS(SELECT 1 FROM roz_profiles cfg WHERE cfg.owner=t.owner AND json_extract(cfg.settings,'$.digest.includeTaskSessions')=0)
     AND (
       NOT EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once')
@@ -146,17 +147,44 @@ const taskSource = `FROM roz_tasks t WHERE t.owner=? AND NOT t.deletion
       OR EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once' AND json_extract(tr.spec_json,'$.reminderOnly')=0)
       OR EXISTS(SELECT 1 FROM roz_artifacts a WHERE a.task_id=t.id)
       OR EXISTS(SELECT 1 FROM roz_output_files f WHERE f.task_id=t.id))`;
-const taskText = `digest_search_text(t.title,${taskSummary},t.summary,t.cwd,t.provider,t.status,
+const taskText = `digest_search_text(t.title,${taskSummary},t.summary,i.prompt,t.cwd,t.provider,t.status,
       (SELECT group_concat(label,' ') FROM (${taskLabels('t.id')})),
       (SELECT e.body FROM roz_timeline_entries e WHERE e.subject_task_id=t.id AND e.owner=t.owner
         AND e.entry_kind='task_event' AND e.role='delivery' ORDER BY e.id DESC LIMIT 1))`;
 
-function taskBranch(searching: boolean) {
+// A cron tick advances t.updated even on quiet success. The indexed event stream
+// also covers old tasks. Include task-local progress (notably review handoffs)
+// and use schedule creation before the first report, never a later check.
+const taskActivityAt = `COALESCE((
+  SELECT COALESCE((
+    SELECT stamp FROM (
+      SELECT id, CASE WHEN event_time>0 THEN strftime('%Y-%m-%dT%H:%M:%fZ',event_time/1000.0,'unixepoch')
+        ELSE created_at END AS stamp
+      FROM roz_timeline_entries WHERE owner=t.owner AND subject_task_id=t.id
+        AND entry_kind='task_event' AND role IN ('progress','question','delivery','issue')
+      UNION ALL
+      SELECT id,created_at FROM roz_timeline_entries WHERE owner=t.owner AND stream_task_id=t.id
+        AND entry_kind='message' AND role='system'
+      ORDER BY id DESC LIMIT 1
+    )
+  ),tr.created_at) FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.owner=t.owner AND tr.kind='cron' AND tr.enabled=1
+  ORDER BY tr.rowid DESC LIMIT 1
+),strftime('%Y-%m-%dT%H:%M:%fZ',t.updated/1000.0,'unixepoch'))`;
+
+function taskBranch(searching: boolean, onlyOpenItems?: boolean) {
   return `SELECT 'task:'||t.id AS id, 'task' AS kind, t.id AS ref_id, t.provider, t.cwd AS project_path,
-    t.title, t.status, ${taskSummary} AS summary, NULL AS topics_json, NULL AS decisions_json,
-    NULL AS artifacts_json, '[]' AS open_items_json, strftime('%Y-%m-%dT%H:%M:%fZ',t.updated/1000.0,'unixepoch') AS last_activity_at,
-    ${searching ? taskText : 'NULL'} AS search_text
-    ${taskSource}`;
+    t.title, t.status, ${taskSummary} AS summary, t.digest='' AS summary_fallback, NULL AS topics_json, NULL AS decisions_json,
+    NULL AS artifacts_json, CASE WHEN i.id IS NULL THEN '[]' ELSE json_array(i.prompt) END AS open_items_json,
+    ${taskActivityAt} AS last_activity_at, ${searching ? taskText : 'NULL'} AS search_text
+    FROM roz_tasks t LEFT JOIN roz_interactions i ON i.rowid=(
+      SELECT q.rowid FROM roz_interactions q WHERE q.task_id=t.id AND q.owner=t.owner AND q.status='pending'
+        AND t.status NOT IN ('completed','stopping','stopped','canceled','cancelled')
+        AND trim(q.prompt,char(9,10,13,32))<>''
+      ORDER BY q.rowid DESC LIMIT 1)
+    ${taskWhere} ${onlyOpenItems ? 'AND i.id IS NOT NULL' : ''}
+    AND (t.status NOT IN ('stopped','canceled','cancelled') OR trim(t.summary||t.digest,char(9,10,13,32))<>''
+      OR EXISTS(SELECT 1 FROM roz_artifacts a WHERE a.task_id=t.id)
+      OR EXISTS(SELECT 1 FROM roz_output_files f WHERE f.task_id=t.id))`;
 }
 
 function searchFilters(input: Search, terms: string[]) {
@@ -182,10 +210,16 @@ function searchFilters(input: Search, terms: string[]) {
 
 /** Unified owner-scoped activity search for Roz. Recheck mutable session visibility at read time. */
 export const sessionDigestsDb = {
+  // Resolve main digest references independently of the search page, under the same visibility rules.
+  completedTaskIds(owner: number, ids: string[]) {
+    return getConnection().prepare(`SELECT t.id FROM roz_tasks t ${taskWhere}
+      AND t.status='completed' AND t.id IN (SELECT value FROM json_each(?))`)
+      .pluck().all(owner, JSON.stringify(ids)) as string[];
+  },
   // Delivery projection only: never read task transcripts or re-summarize task events.
   taskIncrements(owner: number, since: number, afterId: string) {
     return getConnection().prepare(`
-      SELECT t.id,t.updated,${taskSummary} AS summary ${taskSource}
+      SELECT t.id,t.updated,${taskSummary} AS summary FROM roz_tasks t ${taskWhere}
       AND t.status='completed' AND trim(${taskSummary})<>''
       AND (t.updated,t.id)>(?,?) ORDER BY t.updated,t.id LIMIT 50
     `).all(owner,since,afterId) as { id:string; updated:number; summary:string }[];
@@ -196,8 +230,8 @@ export const sessionDigestsDb = {
     const kind = input.kind || 'all';
     const branches = [];
     if (kind === 'all' || kind === 'chat') branches.push(chatBranch(owner, searching, input.onlyOpenItems));
-    const withTasks = !input.onlyOpenItems && (kind === 'all' || kind === 'task');
-    if (withTasks) branches.push({ sql: taskBranch(searching), args: [owner] });
+    const withTasks = kind === 'all' || kind === 'task';
+    if (withTasks) branches.push({ sql: taskBranch(searching, input.onlyOpenItems), args: [owner] });
     if (!branches.length) return [] as Activity[];
 
     const filters = searchFilters(input, terms);
@@ -208,9 +242,9 @@ export const sessionDigestsDb = {
       FROM (${taskLabels('p.ref_id')} ORDER BY priority,label LIMIT 12)) ELSE artifacts_json END` : 'artifacts_json';
     return getConnection().prepare(`
       WITH activity AS (${branches.map(branch => branch.sql).join(' UNION ALL ')}),
-      page AS MATERIALIZED (SELECT id,kind,ref_id,provider,project_path,title,status,summary,topics_json,decisions_json,
+      page AS MATERIALIZED (SELECT id,kind,ref_id,provider,project_path,title,status,summary,summary_fallback,topics_json,decisions_json,
         artifacts_json,open_items_json,last_activity_at FROM activity ${filters.sql} ORDER BY last_activity_at DESC,id LIMIT ?)
-      SELECT id,kind,ref_id,${session} AS session_id,provider,project_path,title,status,summary,open_items_json,last_activity_at,
+      SELECT id,kind,ref_id,${session} AS session_id,provider,project_path,title,status,summary,summary_fallback,open_items_json,last_activity_at,
         topics_json,decisions_json,${artifacts} AS artifacts_json FROM page p ORDER BY last_activity_at DESC,id
     `).all(...branches.flatMap(branch => branch.args), ...filters.args,
       Math.min(100, Math.max(1, input.limit ?? 30)), ...(withTasks ? [owner] : [])) as Activity[];
