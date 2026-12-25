@@ -55,13 +55,12 @@ export function transitionSubmission(
 
 /**
  * Accumulates bounded final responses and translates provider events for the
- * submission dispatcher. With `recordResult: false` only state and error are
- * tracked and the stored result stays empty.
+ * submission dispatcher.
  */
 export function createSubmissionResult(
   row: SessionSubmission,
   isCancelling: () => boolean,
-  { recordResult = true, isRestartAborting }: { recordResult?: boolean; isRestartAborting?: () => boolean } = {},
+  { isRestartAborting }: { isRestartAborting?: () => boolean } = {},
 ) {
   const messages: NormalizedMessage[] = [];
   let terminal = false;
@@ -117,7 +116,7 @@ export function createSubmissionResult(
     if (!event || typeof event.kind !== 'string' || terminal) {
       return;
     }
-    if (recordResult && isAssistantReply(event)) {
+    if (isAssistantReply(event)) {
       recordText(event);
     }
     if (event.kind === 'error') {

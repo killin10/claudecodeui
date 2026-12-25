@@ -178,24 +178,17 @@ export const sessionControlDb = {
   },
   /**
    * Keep active work, linked Roz runs and the newest `keep` settled submissions.
-   * On upgraded databases, pruning must not null historical foreign keys.
    */
   pruneSettledSubmissions(keep = 2000): number {
     const db = getConnection();
     const limit = Math.max(0, Math.floor(keep));
-    const hasLegacyLinks = db.prepare(
-      "SELECT 1 FROM pragma_table_info('schedule_runs') WHERE name='submission_id'",
-    ).get();
     const hasAgentRuns = Boolean(
       db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roz_runs'").get(),
     );
-    const legacyGuard = hasLegacyLinks
-      ? ' AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.submission_id = session_submissions.id)'
-      : '';
     const agentGuard = hasAgentRuns
       ? ' AND NOT EXISTS (SELECT 1 FROM roz_runs a WHERE a.submission_id = session_submissions.id)'
       : '';
-    const eligible = `state NOT IN ('queued','running','waiting-for-input')${legacyGuard}${agentGuard}`;
+    const eligible = `state NOT IN ('queued','running','waiting-for-input')${agentGuard}`;
     return db
       .prepare(
         `DELETE FROM session_submissions

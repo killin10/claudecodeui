@@ -75,7 +75,7 @@ test('ordinary digest control routes require owner, hide managed/foreign rows an
   db.exec("UPDATE roz_profiles SET settings=json_remove(settings,'$.auxiliary')");
   assert.equal((await call('sessions/chat/rerun','POST')).status,400);
   assert.equal((await call('backfill','POST',{})).status,400);
-  db.exec(`UPDATE roz_profiles SET settings='{"auxiliary":{"model":"fixture"},"digest":{"enabled":true,"excludedProjects":["/a/b"],"excludeScheduledSessions":true}}';
+  db.exec(`UPDATE roz_profiles SET settings='{"auxiliary":{"model":"fixture"},"digest":{"enabled":true,"excludedProjects":["/a/b"]}}';
     INSERT INTO projects(project_id,project_path) VALUES('child','/a/foo/../b/child'),('boundary','/a/bc');
     UPDATE sessions SET project_path='/a/foo/../b/child' WHERE session_id='chat'`);
   assert.deepEqual(await patch(null),{excluded:true,override:null,reason:'project'});

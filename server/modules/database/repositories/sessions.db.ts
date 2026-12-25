@@ -48,7 +48,7 @@ function tableExists(db: Database, tableName: string): boolean {
 }
 
 // Reassigns session-owned records before deleting a duplicate watcher row so
-// PRAGMA foreign_keys = ON never cascade-deletes history or legacy task records,
+// PRAGMA foreign_keys = ON never cascade-deletes history,
 // nulls agent bindings/runs, or trips idempotency_receipts_delete_session.
 function reparentSessionDependents(db: Database, sourceId: string, targetId: string): void {
   if (tableExists(db, 'session_digests')) {
@@ -65,8 +65,6 @@ function reparentSessionDependents(db: Database, sourceId: string, targetId: str
   }
   for (const table of [
     'session_submissions',
-    'schedules',
-    'schedule_runs',
     'scheduled_messages',
     'roz_sessions',
     'roz_runs',

@@ -478,15 +478,6 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
       createdAt: nowIso,
       updatedAt: nowIso,
     });
-    // A pre-upgrade database still owns these cascading child rows.
-    db.exec(`
-      CREATE TABLE schedules(id TEXT PRIMARY KEY, session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE);
-      CREATE TABLE schedule_runs(id TEXT PRIMARY KEY, schedule_id TEXT REFERENCES schedules(id) ON DELETE CASCADE,
-        session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,
-        submission_id TEXT REFERENCES session_submissions(id) ON DELETE SET NULL);
-    `);
-    db.prepare("INSERT INTO schedules VALUES ('sched-dup-1', ?)").run(watcherId);
-    db.prepare("INSERT INTO schedule_runs VALUES ('srun-dup-1', 'sched-dup-1', ?, 'sub-dup-1')").run(watcherId);
     const scheduledMsg = scheduledMessagesDb.create({
       userId: owner,
       sessionId: watcherId,
@@ -513,16 +504,13 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
     assert.equal(sessionsDb.getSessionById(watcherId), null);
     assert.equal(sessionsDb.getSessionById(appId)?.provider_session_id, watcherId);
 
-    // Messages, submissions, schedules, schedule_runs, scheduled_messages, roz_sessions, roz_runs, extensions, pins, receipts all survived and moved to appId.
+    // Messages, submissions, scheduled_messages, roz_sessions, roz_runs, extensions, pins, receipts all survived and moved to appId.
     const movedHistory = await sessionMessagesDb.fetchHistory(appId);
     assert.equal(movedHistory.total, 1);
     assert.equal(movedHistory.messages[0]?.sessionId, appId);
     assert.equal(movedHistory.messages[0]?.content, 'hello from watcher row');
 
     assert.equal(sessionControlDb.get('sub-dup-1', owner)?.sessionId, appId);
-    assert.equal(db.prepare("SELECT session_id FROM schedules WHERE id='sched-dup-1'").pluck().get(), appId);
-    assert.deepEqual(db.prepare("SELECT session_id, submission_id FROM schedule_runs WHERE id='srun-dup-1'").get(),
-      { session_id: appId, submission_id: 'sub-dup-1' });
     assert.deepEqual(
       scheduledMessagesDb.listForSession(owner, appId).map((row) => row.id),
       [scheduledMsg.id],

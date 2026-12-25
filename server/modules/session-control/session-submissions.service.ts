@@ -39,10 +39,7 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
     }
   }
   async function execute(row: SessionSubmission): Promise<void> {
-    // `recordResult` is a submission setting, not a provider option.
-    const { recordResult, ...providerOptions } = row.options;
     const resultTracker = createSubmissionResult(row, () => cancellations.has(row.submissionId), {
-      recordResult: recordResult !== false,
       isRestartAborting: () => chatRunRegistry.isRestartAborting(owned.get(row.submissionId)),
     });
     trackers.set(row.submissionId, resultTracker);
@@ -63,7 +60,7 @@ export function createSubmissionDispatcher(runtime: ProviderRuntimeGateway) {
       },
     };
     try {
-      const result = await runDetachedChatTurn({ sessionId: row.sessionId, userId: row.userId, content: row.content, options: providerOptions }, { runtime: observedRuntime });
+      const result = await runDetachedChatTurn({ sessionId: row.sessionId, userId: row.userId, content: row.content, options: row.options }, { runtime: observedRuntime });
       const pending = cancellations.get(row.submissionId);
       const cancelled = pending ? await pending.catch(() => false) : false;
       const run = owned.get(row.submissionId);

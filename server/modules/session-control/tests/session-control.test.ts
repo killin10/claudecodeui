@@ -755,22 +755,18 @@ test('queued() uses session_submissions_queue without temp sort and history prun
   assert.ok(sessionControlDb.receipt(userId, 'send', 'tok-2'));
   assert.ok(sessionControlDb.receipt(userId, 'send', 'tok-3'));
 
-  // Submissions: keep active, schedule-linked, agent-linked, and newest `keep` settled rows.
+  // Submissions: keep active, agent-linked, and newest `keep` settled rows.
   const activeSub = sessionControlService.enqueue(userId, session.sessionId, 'still queued');
-  const scheduleSub = sessionControlService.enqueue(userId, session.sessionId, 'schedule linked');
   const agentSub = sessionControlService.enqueue(userId, session.sessionId, 'agent linked');
   const oldSettled = sessionControlService.enqueue(userId, session.sessionId, 'old settled');
   const newSettled = sessionControlService.enqueue(userId, session.sessionId, 'new settled');
 
-  for (const sub of [scheduleSub, agentSub, oldSettled, newSettled]) {
+  for (const sub of [agentSub, oldSettled, newSettled]) {
     sessionControlDb.transition(sub.submissionId, ['queued'], 'succeeded');
   }
   db.prepare("UPDATE session_submissions SET updated_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(oldSettled.submissionId);
   db.prepare("UPDATE session_submissions SET updated_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(newSettled.submissionId);
 
-  // Old databases can still have a foreign key to an otherwise prunable submission.
-  db.exec('CREATE TABLE schedule_runs(submission_id TEXT REFERENCES session_submissions(id) ON DELETE SET NULL)');
-  db.prepare('INSERT INTO schedule_runs VALUES (?)').run(scheduleSub.submissionId);
   db.prepare(
     `INSERT INTO roz_sessions(id, owner, task_id, model, directory, session_id) VALUES ('bind-1', ?, NULL, 'm', '/tmp/bind-1', ?)`,
   ).run(userId, session.sessionId);
@@ -781,7 +777,6 @@ test('queued() uses session_submissions_queue without temp sort and history prun
 
   assert.equal(sessionControlDb.pruneSettledSubmissions(1), 1);
   assert.ok(sessionControlDb.get(activeSub.submissionId, userId));
-  assert.ok(sessionControlDb.get(scheduleSub.submissionId, userId));
   assert.ok(sessionControlDb.get(agentSub.submissionId, userId));
   assert.equal(sessionControlDb.get(oldSettled.submissionId, userId), null);
   assert.ok(sessionControlDb.get(newSettled.submissionId, userId));

@@ -143,6 +143,7 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
 
     await initializeDatabase();
     assert.deepEqual(snapshot(), before);
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
   });
 });
 
@@ -321,102 +322,130 @@ test('session_extensions follows session lifecycle across fork, dedup replacemen
   });
 });
 
-test('initializeDatabase preserves legacy task history while migrating receipts and retiring the archive trigger', async () => {
+test('initializeDatabase drops retired schedules and resets session digest choices only on that upgrade', async () => {
+  await withIsolatedDatabase(async () => {
+    const db = getConnection();
+    const owner = Number(userDb.createUser('migration-user', 'hash').id);
+    for (const id of ['inherited', 'included', 'excluded']) {
+      sessionsDb.createAppSession(id, 'claude', '/workspace/ddl');
+    }
+    sessionExtensionsDb.setDigestExcluded('included', false);
+    sessionExtensionsDb.setDigestExcluded('excluded', true);
+    db.exec("UPDATE session_extensions SET context_window=12345 WHERE session_id='excluded'");
+    const pending = scheduledMessagesDb.create({
+      userId: owner, sessionId: 'included', content: 'later', options: {}, scheduledFor: new Date('2030-01-01T00:00:00Z'),
+    });
+    const settings = { digest: { enabled: true, excludedProjects: ['/other'] }, name: 'fixture' };
+    db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES (?, ?, ?)').run(owner, 'fixture',
+      JSON.stringify({ ...settings, digest: { ...settings.digest, excludeScheduledSessions: true } }));
+    db.exec(`
+      CREATE TABLE schedules (
+        id TEXT PRIMARY KEY, user_id INTEGER, session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,
+        enabled INTEGER DEFAULT 1, deleted INTEGER DEFAULT 0
+      );
+      CREATE INDEX schedules_session ON schedules(session_id);
+      CREATE TABLE schedule_runs (
+        id TEXT PRIMARY KEY, schedule_id TEXT REFERENCES schedules(id) ON DELETE CASCADE,
+        session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,
+        submission_id TEXT REFERENCES session_submissions(id) ON DELETE SET NULL
+      );
+      CREATE INDEX schedule_runs_submission ON schedule_runs(submission_id);
+      CREATE TRIGGER schedules_archive AFTER UPDATE OF isArchived ON sessions
+      WHEN NEW.isArchived=1 BEGIN
+        UPDATE schedules SET enabled=0 WHERE session_id=NEW.session_id;
+      END;
+      INSERT INTO schedules(id,user_id,session_id) SELECT session_id,user_id,session_id FROM sessions WHERE session_id='inherited';
+      INSERT INTO session_submissions(id,session_id,user_id,content,options,state,created_at,updated_at)
+        VALUES ('old-job','inherited',1,'run','{"recordResult":false}','queued','now','now'),
+               ('ordinary','inherited',1,'chat','{}','queued','now','now'),
+               ('shared','inherited',1,'other','{}','succeeded','now','now');
+      INSERT INTO schedule_runs VALUES ('run','inherited','inherited','old-job'),('other','inherited','inherited','shared');
+      INSERT INTO roz_sessions(id,owner,model,directory) VALUES ('binding',1,'model','/workspace/ddl');
+      INSERT INTO roz_runs(id,owner,kind,revision,roz_session_id,submission_id,model,input)
+        VALUES ('kept',1,'main',1,'binding','shared','model','{}');
+      CREATE TABLE activity_digest_exclusions(scope TEXT, target TEXT);
+      INSERT INTO activity_digest_exclusions VALUES ('schedule','inherited'),('session','excluded'),('project','/other');
+    `);
+    for (const scope of ['schedule', 'schedule.create', 'schedule.rotate-session', 'schedule.run', 'send']) {
+      idempotencyReceiptsDb.save(owner, scope, 'token', 'fp', { sessionId: 'inherited' });
+    }
+
+    for (let boot = 0; boot < 2; boot++) {
+      closeConnection();
+      await initializeDatabase();
+      const reopened = getConnection();
+      assert.equal(reopened.pragma('foreign_keys', { simple: true }), 1);
+      assert.deepEqual(reopened.pragma('foreign_key_check'), []);
+      assert.deepEqual(reopened.prepare(`SELECT name FROM sqlite_master
+        WHERE tbl_name IN ('schedules','schedule_runs') OR name='schedules_archive'`).all(), []);
+      assert.deepEqual(reopened.prepare('SELECT scope FROM idempotency_receipts').pluck().all(), ['send']);
+      assert.deepEqual(reopened.prepare('SELECT id FROM session_submissions ORDER BY id').pluck().all(), ['ordinary', 'shared']);
+      assert.equal(reopened.prepare("SELECT submission_id FROM roz_runs WHERE id='kept'").pluck().get(), 'shared');
+      assert.deepEqual(scheduledMessagesDb.listForSession(owner, 'included').map(row => row.id), [pending.id]);
+      assert.deepEqual(reopened.prepare('SELECT scope FROM activity_digest_exclusions ORDER BY scope').pluck().all(),
+        boot === 0 ? ['project'] : ['project', 'session']);
+      assert.deepEqual(JSON.parse(rozDb.getSettingsJson(owner)!), settings);
+      assert.equal(sessionExtensionsDb.getDigestExcluded('inherited'), null);
+      assert.equal(sessionExtensionsDb.getDigestExcluded('included'), boot === 0 ? null : false);
+      assert.equal(sessionExtensionsDb.getDigestExcluded('excluded'), boot === 0 ? null : true);
+      assert.equal(reopened.prepare("SELECT context_window FROM session_extensions WHERE session_id='excluded'").pluck().get(), 12345);
+      if (boot === 0) {
+        sessionsDb.updateSessionIsArchived('inherited', true);
+        sessionExtensionsDb.setDigestExcluded('included', false);
+        sessionExtensionsDb.setDigestExcluded('excluded', true);
+        reopened.exec("INSERT INTO activity_digest_exclusions VALUES ('session','excluded')");
+      }
+      assert.equal(sessionsDb.getSessionById('inherited')?.isArchived, 1);
+    }
+  });
+});
+
+test('schedule cleanup does not reimport exclusions from older digest rows when the archive trigger is gone', async () => {
+  await withIsolatedDatabase(async () => {
+    const db = getConnection();
+    const owner = Number(userDb.createUser('old-digest', 'hash').id);
+    sessionsDb.createAppSession('old-choice', 'claude', '/workspace/ddl');
+    db.exec(`
+      CREATE TABLE schedules(id TEXT PRIMARY KEY);
+      ALTER TABLE session_extensions DROP COLUMN digest_excluded;
+      ALTER TABLE session_digests ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0;
+    `);
+    db.prepare("INSERT INTO session_digests(session_id,owner,excluded,summary) VALUES ('old-choice',?,1,'kept')").run(owner);
+    await initializeDatabase();
+    assert.equal(sessionExtensionsDb.getDigestExcluded('old-choice'), null);
+    assert.equal(db.prepare("SELECT summary FROM session_digests WHERE session_id='old-choice'").pluck().get(), 'kept');
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
+  });
+});
+
+test('initializeDatabase migrates legacy receipts and preserves Roz bindings', async () => {
   await withIsolatedDatabase(async () => {
     const db = getConnection();
     const owner = Number(userDb.createUser('ddl-user', 'hash').id);
     sessionsDb.createAppSession('sched-mig', 'claude', '/workspace/ddl');
     sessionsDb.assignOwner('sched-mig', owner);
-
-    // Simulate pre-migration schedules (with definition JSON), linked schedule_runs, and both legacy receipt tables.
-    db.exec('PRAGMA foreign_keys = OFF');
-    try {
-      db.exec(`
-        DROP TABLE idempotency_receipts;
-        DROP TRIGGER IF EXISTS idempotency_receipts_delete_session;
-        CREATE TABLE schedules (
-          id TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
-          session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-          definition TEXT NOT NULL, enabled INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
-          revision INTEGER NOT NULL, next_run_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-        );
-        CREATE TABLE schedule_runs (
-          id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
-          session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-          occurrence_key TEXT NOT NULL, scheduled_for TEXT NOT NULL, source TEXT NOT NULL,
-          state TEXT NOT NULL, reason TEXT, submission_id TEXT REFERENCES session_submissions(id) ON DELETE SET NULL,
-          snapshot TEXT NOT NULL, created_at TEXT NOT NULL,
-          UNIQUE(schedule_id, occurrence_key)
-        );
-        CREATE TRIGGER schedules_archive AFTER UPDATE OF isArchived ON sessions
-        WHEN NEW.isArchived=1 BEGIN
-          UPDATE schedules SET enabled=0 WHERE session_id=NEW.session_id;
-        END;
-        CREATE TABLE session_control_receipts (
-          user_id INTEGER NOT NULL, operation TEXT NOT NULL, token TEXT NOT NULL,
-          fingerprint TEXT NOT NULL, response TEXT NOT NULL,
-          PRIMARY KEY(user_id, operation, token)
-        );
-        CREATE TABLE agent_commands (
-          owner INTEGER NOT NULL, id TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL,
-          PRIMARY KEY(owner, id)
-        );
-        CREATE INDEX sessions_control_listing ON sessions(isArchived, updated_at DESC, session_id DESC);
-        CREATE INDEX session_control_receipt_session ON session_control_receipts(json_extract(response, '$.sessionId'));
-      `);
-      db.prepare(
-        `INSERT INTO schedules VALUES (?, ?, ?, ?, 1, 0, 2, '2026-07-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z')`,
-      ).run(
-        'sch-legacy',
-        owner,
-        'sched-mig',
-        JSON.stringify({
-          name: 'Morning Check',
-          message: 'Check status',
-          cron: '0 9 * * *',
-          runAt: null,
-          timezone: 'Asia/Shanghai',
-          misfirePolicy: 'latest',
-          model: 'claude-sonnet-4',
-          permissionMode: 'plan',
-        }),
+    db.exec(`
+      DROP TRIGGER idempotency_receipts_delete_session;
+      DROP TABLE idempotency_receipts;
+      CREATE TABLE session_control_receipts (
+        user_id INTEGER NOT NULL, operation TEXT NOT NULL, token TEXT NOT NULL,
+        fingerprint TEXT NOT NULL, response TEXT NOT NULL,
+        PRIMARY KEY(user_id, operation, token)
       );
-      db.prepare(
-        `INSERT INTO schedule_runs VALUES ('srun-1', 'sch-legacy', 'sched-mig', 'k1', '2026-06-01T09:00:00.000Z', 'scheduled', 'succeeded', NULL, NULL, '{}', '2026-06-01T09:00:00.000Z')`,
-      ).run();
-      db.prepare(
-        `INSERT INTO session_control_receipts VALUES (?, 'create', 'legacy-tok', 'fp', ?)`,
-      ).run(owner, JSON.stringify({ sessionId: 'sched-mig', title: 'Legacy' }));
-      db.prepare(
-        `INSERT INTO agent_commands VALUES (?, 'report:abc', 'fp-cmd', ?)`,
-      ).run(owner, JSON.stringify({ eventId: 42 }));
-    } finally {
-      db.exec('PRAGMA foreign_keys = ON');
-    }
-
-    const profile = JSON.stringify({ digest: { excludeScheduledSessions: true } });
-    db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES (?, ?, ?)').run(owner, 'fixture', profile);
-    sessionsDb.createAppSession('included', 'claude', '/workspace/ddl');
-    sessionExtensionsDb.setDigestExcluded('included', false);
-    db.prepare(`INSERT INTO schedules SELECT 'explicit', user_id, 'included', definition, enabled, deleted,
-      revision, next_run_at, created_at, updated_at FROM schedules WHERE id='sch-legacy'`).run();
-    const history = () => ({
-      tasks: db.prepare('SELECT * FROM schedules').all(),
-      runs: db.prepare('SELECT * FROM schedule_runs').all(),
-    });
-    const original = history();
+      CREATE TABLE agent_commands (
+        owner INTEGER NOT NULL, id TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL,
+        PRIMARY KEY(owner, id)
+      );
+      CREATE INDEX sessions_control_listing ON sessions(isArchived, updated_at DESC, session_id DESC);
+      CREATE INDEX session_control_receipt_session ON session_control_receipts(json_extract(response, '$.sessionId'));
+    `);
+    db.prepare(`INSERT INTO session_control_receipts VALUES (?, 'create', 'legacy-tok', 'fp', ?)`)
+      .run(owner, JSON.stringify({ sessionId: 'sched-mig', title: 'Legacy' }));
+    db.prepare(`INSERT INTO session_control_receipts VALUES (?, 'schedule.create', 'obsolete', 'fp', '{}')`).run(owner);
+    db.prepare(`INSERT INTO agent_commands VALUES (?, 'report:abc', 'fp-cmd', ?)`)
+      .run(owner, JSON.stringify({ eventId: 42 }));
     await initializeDatabase();
-    assert.equal(sessionExtensionsDb.getDigestExcluded('sched-mig'), true);
-    assert.equal(sessionExtensionsDb.getDigestExcluded('included'), false);
-    sessionExtensionsDb.setDigestExcluded('sched-mig', null);
-    await initializeDatabase();
-    assert.equal(sessionExtensionsDb.getDigestExcluded('sched-mig'), null);
-    assert.equal(rozDb.getSettingsJson(owner), profile);
-    assert.deepEqual(history(), original);
-    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='schedules_archive'").get(), undefined);
-    sessionsDb.updateSessionIsArchived('sched-mig', true);
-    assert.deepEqual(history(), original);
-    assert.deepEqual(db.pragma('foreign_key_check'), []);
+    assert.equal(idempotencyReceiptsDb.get(owner, 'schedule.create', 'obsolete'), undefined);
 
     // Both legacy receipt tables migrated into idempotency_receipts and dropped.
     const receiptRow = db
