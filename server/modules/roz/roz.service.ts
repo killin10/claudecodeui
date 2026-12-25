@@ -1132,7 +1132,10 @@ export const rozService = {
       if (input.action === 'update_requirement' || input.action === 'run_now') {
         requireIdleRecurring(item);
         if (input.action === 'update_requirement') {
-          rozDb.updateTaskRequirement(id, bounded(input.requirement, 'requirement'), Date.now());
+          if (input.requirement === undefined && input.criteria === undefined) invalid('badSubmission');
+          const requirement = input.requirement === undefined ? item.requirement : bounded(input.requirement, 'requirement');
+          const criteria = input.criteria === undefined ? item.criteria : bounded(input.criteria, 'criteria', 8000);
+          rozDb.updateTaskRequirement(id, requirement, criteria, Date.now());
           notifyTasksChanged(owner);
           return task(owner, id);
         }

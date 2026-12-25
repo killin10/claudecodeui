@@ -810,7 +810,7 @@ test('workspace migration drains runs, preserves conflicts and task files, and s
   assert.equal(await read('copied.md'),'old notes');
 });
 
-test('reply schema upgrade retires existing native Codex main tools once without deleting history', async () => {
+test('reply and manage_task schema upgrades each refresh native Codex main tools once without deleting history', async () => {
   const db = getConnection();
   const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('codex-stage','unused')").run().lastInsertRowid);
   rozService.settings(owner);
@@ -830,6 +830,16 @@ test('reply schema upgrade retires existing native Codex main tools once without
   await initializeDatabase();
   assert.equal(rozService.ensureRozSession(owner, '', selection), fresh);
   assert.equal(sessionsDb.getSessionById('old-stage-tools')?.provider_session_id, 'old-stage-tools-thread');
+
+  // Simulate an install already current on every tool except manage_task.
+  db.prepare("DELETE FROM app_config WHERE key='roz.manage-requirement-tools'").run();
+  await initializeDatabase();
+  const updated = bind('new-manage-tools');
+  assert.notEqual(updated, fresh);
+  await initializeDatabase();
+  assert.equal(rozService.ensureRozSession(owner, '', selection), updated);
+  assert.equal(sessionsDb.getSessionById('new-stage-tools')?.provider_session_id, 'new-stage-tools-thread');
+  assert.equal(db.prepare('SELECT session_id FROM roz_sessions WHERE id=?').pluck().get(fresh), 'new-stage-tools');
 });
 
 test('first context migration rotates an existing native Codex schema once and preserves the old binding', () => {
@@ -1161,7 +1171,80 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
   assert.equal((await list(resumed.capability)).status, 401);
 });
 
-test('recurring edits and manual runs use guarded, replayable commands without moving the trigger', async () => {
+test('main manage_task edits recurring requirements and criteria without scheduling work', async () => {
+  const { rozDb } = await import('@/modules/database/index.js');
+  const { resolveActiveRozContext } = await import('@/modules/providers/index.js');
+  const { runRozChat } = await import('../roz-session.js');
+  const { handleRozMcpJsonRpc } = await import('../roz-mcp.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('edit-chat','unused')").run().lastInsertRowid);
+  const selection = execution('edit');
+  rozService.saveSettings(owner, { model: selection.model });
+  const binding = rozService.ensureRozSession(owner, '', selection);
+  const { directory } = rozDb.getRozSessionForEnsure(owner, binding)!;
+  const session = 'edit-chat';
+  sessionsDb.createAppSession(session, selection.provider, directory);
+  rozDb.attachRuntimeSession(binding, session);
+  const original = { title: 'Check', requirement: 'Inspect', criteria: 'Report', requiresApproval: false };
+  const once = rozService.create(owner, selection, original);
+  const { id } = rozService.create(owner, selection, { ...original, cron: '0 8 * * *', timezone: 'UTC' });
+  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(id);
+  const state = db.prepare('UPDATE roz_runs SET state=? WHERE task_id=?');
+  const current = () => rozService.task(owner, id);
+  const runs = () => rozDb.listTaskRuns(owner, id);
+  const triggers = rozDb.listTaskTriggers(id);
+  const writer = { userId: owner, send() {} };
+  const action = 'update_requirement';
+  async function edit(args: Record<string, unknown>, error?: string) {
+    const { capability } = resolveActiveRozContext(directory, session)!;
+    const { payload } = await handleRozMcpJsonRpc(capability, { id: 1, method: 'tools/call', params: {
+      name: 'manage_task', arguments: { action, taskId: id, ...args },
+    } });
+    const result = payload!.result!;
+    const value = (result.content as { text: string }[])[0].text;
+    assert.equal(Boolean(result.isError), Boolean(error), value);
+    if (error) return assert.equal(value, error);
+    return JSON.parse(value);
+  }
+  await runRozChat(session, owner, 'Check guards', writer, async () => {
+    const args = { revision: current().revision, criteria: 'New' };
+    await edit({ ...args, taskId: once.id, revision: once.revision }, rozStrings().actionUnavailable);
+    rozService.change(owner, once.id, { action: 'stop', revision: once.revision });
+    for (const status of ['queued', 'active']) {
+      state.run(status, id);
+      await edit(args, rozStrings().recurringBusy);
+    }
+    state.run('succeeded', id);
+    rozDb.createInteraction({ id: 'edit-question', owner, taskId: id, kind: 'question', prompt: 'Proceed?' });
+    await edit(args, rozStrings().recurringBusy);
+    rozDb.cancelPendingInteractions(id);
+    await edit({ ...args, revision: args.revision - 1 }, rozStrings().taskChanged);
+    await edit({ revision: args.revision }, rozStrings().badSubmission);
+  });
+  const history = runs();
+  assert.ok((current().nextCheck ?? 0) > 0);
+  for (const patch of [{ requirement: 'Short', criteria: 'Brief' }, { criteria: 'Detailed' }, { requirement: 'Long' }]) {
+    await runRozChat(session, owner, 'Edit', writer, async () => {
+      const before = current();
+      const args = { revision: before.revision, ...patch };
+      const started = Date.now();
+      const saved = await edit(args);
+      assert.ok(saved.updated >= started);
+      assert.deepEqual(await edit(args), saved);
+      await edit({ ...args, criteria: 'Different' }, rozStrings().replayMismatch);
+      assert.deepEqual(saved, { ...before, ...patch, revision: before.revision + 1, updated: saved.updated });
+      assert.deepEqual(current(), saved);
+      assert.deepEqual(runs(), history);
+      assert.deepEqual(rozDb.listTaskTriggers(id), triggers);
+    });
+  }
+  for (const change of ['stop', 'delete']) {
+    const { revision } = rozService.change(owner, id, { action: change, revision: current().revision });
+    assert.throws(() => rozService.change(owner, id, { action, revision, criteria: 'New' }), { statusCode: 409 });
+  }
+});
+
+test('recurring edits and manual runs use guarded, replayable commands without moving the trigger', async t => {
   const { executeTaskCommand } = await import('../roz-actions.js');
   const { rozDb } = await import('@/modules/database/index.js');
   const db = getConnection();
@@ -1189,9 +1272,32 @@ test('recurring edits and manual runs use guarded, replayable commands without m
   for (const requirement of ['  ', 'x'.repeat(50001)]) {
     await assert.rejects(send({ ...edit, requirement }), { statusCode: 400 });
   }
-  const saved = await send(edit);
+  const unchanged = current();
+  await assert.rejects(send({ action: edit.action, revision: edit.revision, requestId: 'missing' }), { statusCode: 400 });
+  for (const criteria of [null, '  ', 'x'.repeat(8001)]) {
+    await assert.rejects(send({ ...edit, criteria }), { statusCode: 400 });
+  }
+  assert.deepEqual(current(), unchanged);
+  // Replay the existing UI's requirement-only HTTP command through the shared command handler.
+  const { default: express } = await import('express');
+  const { rozRouter } = await import('../roz.routes.js');
+  const app = express();
+  app.use(express.json(), (req, _res, next) => { Object.assign(req, { user: { id: owner } }); next(); });
+  app.use(rozRouter());
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const response = await fetch(`http://127.0.0.1:${address.port}/tasks/${id}/commands`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(edit),
+  });
+  assert.equal(response.status, 200);
+  const saved = await response.json() as ReturnType<typeof current>;
   assert.equal(saved.revision, edit.revision + 1);
   assert.equal(saved.requirement, 'Updated');
+  assert.equal(saved.criteria, unchanged.criteria);
+  assert.equal(saved.nextCheck, unchanged.nextCheck);
   assert.deepEqual(await send(edit), saved);
   await assert.rejects(send({ ...edit, requestId: 'stale' }), conflict);
   await assert.rejects(send({ ...edit, requirement: 'mismatch' }), conflict);
@@ -1205,7 +1311,7 @@ test('recurring edits and manual runs use guarded, replayable commands without m
   assert.equal(rozService.detail(owner, id).runs.length, 1);
   const paused = await send({ action: 'pause', revision: changed.revision, requestId: 'pause' });
   await assert.rejects(send({ ...run, revision: paused.revision }), conflict);
-  const updated = await send({ ...edit, requestId: 'paused-edit', revision: paused.revision, requirement: 'Future' });
+  const updated = await send({ ...edit, requestId: 'paused-edit', revision: paused.revision, requirement: 'Future', criteria: ' Brief ' });
   assert.equal(updated.status, 'paused');
   const enabled = await send({ action: 'resume', revision: updated.revision, requestId: 'resume' });
   run.revision = enabled.revision;
@@ -1239,6 +1345,7 @@ test('recurring edits and manual runs use guarded, replayable commands without m
   const context = JSON.parse(pending[0].input);
   assert.match(context.request, /manual.*notify_user/i);
   assert.equal(context.task.requirement, 'Future');
+  assert.equal(context.task.criteria, 'Brief');
   assert.equal(context.task.approval, 1);
   assert.equal(context.task.reviewPolicy.enabled, true);
   db.prepare("UPDATE roz_runs SET state='active', reporting_mode='tools' WHERE id=?").run(pending[0].id);
@@ -2342,6 +2449,12 @@ test('separate task default execution persists, survives partial main updates, v
   const schemas = listed.payload!.result!.tools as { name: string; inputSchema: {
     required: string[]; properties: Record<string, unknown>;
   } }[];
+  const manageSchema = schemas.find(tool => tool.name === 'manage_task')!.inputSchema;
+  assert.deepEqual(manageSchema.required, ['taskId', 'revision', 'action']);
+  assert.ok((manageSchema.properties.action as { enum: string[] }).enum.includes('update_requirement'));
+  for (const field of ['requirement', 'criteria']) {
+    assert.equal((manageSchema.properties[field] as { type: string }).type, 'string');
+  }
   const replySchema = schemas.find(tool => tool.name === 'reply_to_task')!.inputSchema;
   const createSchema = schemas.find(tool => tool.name === 'create_task')!.inputSchema;
   const reviewSchema = createSchema.properties.review as { properties: Record<string, unknown> };

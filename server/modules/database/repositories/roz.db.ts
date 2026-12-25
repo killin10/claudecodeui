@@ -810,6 +810,11 @@ export function initializeRoz(db: Database) {
         rozRunsDb.markLegacyMainTools(null, db);
       }
 
+      // Native Codex threads also freeze manage_task's action enum and accepted fields.
+      if (db.prepare(`INSERT OR IGNORE INTO app_config(key, value) VALUES ('roz.manage-requirement-tools', '1')`).run().changes) {
+        rozRunsDb.markLegacyMainTools(null, db);
+      }
+
       // Remove legacy per-row snapshot triggers from earlier installs.
       for (const table of ['settings', 'messages', 'resources', 'tasks', 'artifacts', 'task_resources', 'runs']) {
         for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
