@@ -27,6 +27,7 @@ import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import { AcpPermissions } from '@/modules/providers/acp/acp-permissions.js';
 import { AcpRuntime, clearAcpSessionCostUsd, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
+import { getAntigravityMcpFingerprint } from '@/modules/providers/list/antigravity/antigravity-mcp.provider.js';
 import { bindAntigravityRozTurn } from '@/modules/providers/list/antigravity/antigravity-roz.provider.js';
 import {
   ANTIGRAVITY_DEFAULT_MODEL_ID,
@@ -37,6 +38,7 @@ import {
 import { CodexRunPermissions } from '@/modules/providers/list/codex/codex-permissions.provider.js';
 import { OpenCodePermissionGateway } from '@/modules/providers/list/opencode/opencode-permissions.provider.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { callRozMcp, registerRozProviderHooks } from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import { createSubmissionResult } from '@/modules/session-control/index.js';
@@ -175,6 +177,98 @@ test('ACP changes to native id, permission, cwd, launch or MCP discard the warm 
 });
 
 const pinnedTurn = { pinned: true, idleMs: 12 * 60 * 60_000, request: 'main', promptPrefix: [], mcpServers: [] };
+
+test('ACP replaces the warm process tree when the provider fingerprint changes', { skip: process.platform === 'win32' }, async t => {
+  let fingerprint = 'before';
+  const f = fixture(t, 'warm-tree', null, { configFingerprint: async () => fingerprint });
+  await f.run(bypass);
+  const file = path.join(f.cwd, 'descendant');
+  await waitFor(() => existsSync(file));
+  const descendant = Number(readFileSync(file, 'utf8'));
+  assert.ok(descendant > 0 && !exited(descendant));
+  fingerprint = 'after';
+  await f.run(bypass);
+  assert.deepEqual(f.pids().map(exited), [true, false]);
+  await waitFor(() => exited(descendant));
+  await f.run(bypass);
+  assert.deepEqual(f.requests(), ['initialize', 'session/new', 'session/set_mode', 'session/prompt',
+    'initialize', 'session/load', 'session/set_mode', 'session/prompt', 'session/prompt']);
+});
+
+for (const sessionId of ['ordinary', 'main']) {
+  test(`Antigravity ${sessionId} detects MCP file creation, same-size edits and deletion before reuse`, async t => {
+    const f = fixture(t, 'warm', null, {
+      bindTurn: (_, id) => id === 'main' ? pinnedTurn : undefined,
+      configFingerprint: getAntigravityMcpFingerprint,
+    });
+    t.mock.method(os, 'homedir', () => f.cwd);
+    const file = path.join(f.cwd, '.gemini/config/mcp_config.json');
+    const runTwice = async (starts: number) => {
+      await f.run({ ...bypass, sessionId });
+      await f.run({ ...bypass, sessionId });
+      const pids = f.pids();
+      assert.equal(pids.length, starts);
+      assert.ok(pids.slice(0, -1).every(exited));
+      assert.equal(exited(pids[starts - 1]), false);
+      assert.equal(f.requests().filter(method => method === 'session/set_mode').length, starts);
+    };
+    await runTwice(1);
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      scope: 'user', name: 'test', transport: 'http', url: 'https://one.example',
+    });
+    await runTwice(2);
+    writeFileSync(file, readFileSync(file, 'utf8').replace('one.example', 'two.example'));
+    await runTwice(3);
+    rmSync(file);
+    await runTwice(4);
+  });
+}
+
+test('an unreadable MCP file prevents reuse and parking until the path recovers', async t => {
+  const f = fixture(t, 'warm', null, { configFingerprint: getAntigravityMcpFingerprint });
+  t.mock.method(os, 'homedir', () => f.cwd);
+  const file = path.join(f.cwd, '.gemini/config/mcp_config.json');
+  await f.run(bypass);
+  // A non-directory parent causes ENOTDIR even when the tests run as root.
+  mkdirSync(path.join(f.cwd, '.gemini'));
+  writeFileSync(path.dirname(file), 'not a directory');
+  await f.run(bypass);
+  assert.deepEqual(f.pids().map(exited), [true, true]);
+  rmSync(path.dirname(file));
+  await f.run(bypass);
+  await f.run(bypass);
+  assert.deepEqual(f.pids().map(exited), [true, true, false]);
+});
+
+test('large MCP files still allow warm reuse without reading the entire file each turn', async t => {
+  const f = fixture(t, 'warm', null, { configFingerprint: getAntigravityMcpFingerprint });
+  t.mock.method(os, 'homedir', () => f.cwd);
+  const file = path.join(f.cwd, '.gemini/config/mcp_config.json');
+  mkdirSync(path.dirname(file), { recursive: true });
+  const padding = ' '.repeat(1024 * 1024);
+  writeFileSync(file, '{}' + padding);
+  await f.run(bypass);
+  await f.run(bypass);
+  assert.deepEqual(f.pids().map(exited), [false]);
+  writeFileSync(file, '{"mcpServers":{}}' + padding);
+  await f.run(bypass);
+  assert.deepEqual(f.pids().map(exited), [true, false]);
+});
+
+test('abort during fingerprint lookup closes the idle child without starting a replacement', async t => {
+  let cancel = false;
+  const f = fixture(t, 'warm', null, {
+    configFingerprint: async () => {
+      if (cancel) await f.runtime.abort(f.sessionId);
+      return 'stable';
+    },
+  });
+  await f.run(bypass);
+  cancel = true;
+  await f.run(bypass);
+  assert.deepEqual(f.pids().map(exited), [true]);
+  assert.equal(f.runtime.isBusy(f.sessionId), false);
+});
 
 test('ordinary and pinned ACP children expire after two and twelve idle hours respectively', async t => {
   const f = fixture(t, 'warm', null, {

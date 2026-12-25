@@ -20,7 +20,7 @@ import {
 } from './antigravity-cli.js';
 import { antigravityTerminalOpen, prepareAntigravityTerminal, recoverAntigravityTerminal } from './antigravity-terminal.provider.js';
 import { AntigravitySkillsProvider } from './antigravity-skills.provider.js';
-import { AntigravityMcpProvider } from './antigravity-mcp.provider.js';
+import { AntigravityMcpProvider, getAntigravityMcpFingerprint } from './antigravity-mcp.provider.js';
 import { fetchAntigravityPlanUsage } from './antigravity-plan-usage.provider.js';
 import { bindAntigravityRozTurn } from './antigravity-roz.provider.js';
 
@@ -261,6 +261,7 @@ const runtime = new AcpRuntime({
   provider: 'antigravity',
   launch,
   bindTurn: bindAntigravityRozTurn,
+  configFingerprint: getAntigravityMcpFingerprint,
   save: sessionMessagesDb.save,
   saveUsage: sessionExtensionsDb.saveUsage,
   askSideQuestion,

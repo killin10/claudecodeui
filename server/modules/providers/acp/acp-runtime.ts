@@ -36,7 +36,7 @@ type IdleSession = {
 
 type ActiveTurn = {
   launch: Launch;
-  unattended: boolean;
+  keepAlive: boolean;
   key: string;
   acceptsImages?: boolean;
   client: AcpClient;
@@ -54,6 +54,8 @@ type AcpRuntimeOptions = {
   launch: (permissionMode?: string, bound?: boolean) => Launch;
   idleMs?: number;
   maxIdle?: number;
+  /** External launch state. Return null when it cannot be verified; never reuse or park that turn. */
+  configFingerprint?: () => Promise<string | null>;
   bindTurn?: (cwd: string, sessionId: string) => AcpTurnBinding | undefined | Promise<AcpTurnBinding | undefined>;
   save: (message: NormalizedMessage) => void;
   saveUsage?: (sessionId: string, used: number, total: number) => void;
@@ -186,6 +188,7 @@ export class AcpRuntime implements IProviderRuntime {
   private active = new Map<string, ActiveTurn>();
   private readonly provider: LLMProvider;
   private readonly launch: AcpRuntimeOptions['launch'];
+  private readonly configFingerprint?: AcpRuntimeOptions['configFingerprint'];
   private readonly bindTurn?: AcpRuntimeOptions['bindTurn'];
   private readonly save: (message: NormalizedMessage) => void;
   private readonly saveUsage?: (sessionId: string, used: number, total: number) => void;
@@ -201,6 +204,7 @@ export class AcpRuntime implements IProviderRuntime {
     this.maxIdle = options.maxIdle ?? 3;
     this.provider = options.provider;
     this.launch = options.launch;
+    this.configFingerprint = options.configFingerprint;
     this.bindTurn = options.bindTurn;
     this.save = options.save;
     this.saveUsage = options.saveUsage;
@@ -352,7 +356,7 @@ export class AcpRuntime implements IProviderRuntime {
         transcript.close();
         turn?.approvals.cancel();
         if (turn && reportedOutcome && !exitCode && !turn.cancelled && !this.stopped
-          && !turn.unattended && turn.nativeId && turn.client.alive) {
+          && turn.keepAlive && turn.nativeId && turn.client.alive) {
           this.park(sessionId, turn, turn.nativeId);
         }
       } finally {
@@ -470,11 +474,15 @@ export class AcpRuntime implements IProviderRuntime {
     if (gate.cancelled) return;
     await this.beforeNativeAccess?.(sessionId);
     if (gate.cancelled) return;
+    // Sample before taking the idle slot, not on return: edits during a prompt must invalidate its next reuse.
+    const fingerprint = unattended ? undefined : await this.configFingerprint?.();
+    if (gate.cancelled) return;
+    const keepAlive = !unattended && fingerprint !== null;
     const launch = this.launch(permissionMode, Boolean(binding));
     const input = binding ?? { request: command, mcpServers: [], promptPrefix: [] };
     // Hash the complete transport configuration, including headers, without retaining credentials.
     const key = createHash('sha256').update(JSON.stringify([
-      writer.userId, cwd, launch.executable, launch.args, permissionMode, options.model, options.effort, input.mcpServers,
+      writer.userId, cwd, launch.executable, launch.args, permissionMode, options.model, options.effort, input.mcpServers, fingerprint,
     ])).digest('hex');
     const approvals = new AcpPermissions(this.provider, sessionId, writer, {
       unattended,
@@ -483,7 +491,7 @@ export class AcpRuntime implements IProviderRuntime {
     });
     const nativeId = context.resolveProviderSessionId(sessionId);
     let cached = this.take(sessionId);
-    if (cached && (unattended || cached.key !== key || cached.nativeId !== nativeId
+    if (cached && (!keepAlive || cached.key !== key || cached.nativeId !== nativeId
       || cached.expires <= Date.now() || !cached.client.alive)) {
       cached = undefined;
     }
@@ -492,7 +500,7 @@ export class AcpRuntime implements IProviderRuntime {
       if (gate.cancelled) return;
     }
     const turn: ActiveTurn = {
-      launch, key, input, approvals, unattended, cancelled: false,
+      launch, key, input, approvals, keepAlive, cancelled: false,
       client: cached?.client ?? this.spawn(sessionId, launch, cwd),
       configuration: cached?.configuration,
       nativeId: cached?.nativeId ?? null, acceptsImages: cached?.acceptsImages,

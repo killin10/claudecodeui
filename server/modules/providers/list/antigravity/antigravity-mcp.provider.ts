@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -8,6 +8,26 @@ import type { McpScope, ProviderMcpServer, UpsertProviderMcpServerInput } from '
 import { AppError, readObjectRecord, readStringArray, readStringRecord } from '@/shared/utils.js';
 
 const configPath = () => path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+
+/** Antigravity's ACP runtime checks the same file for settings-page saves and external edits. */
+export async function getAntigravityMcpFingerprint(): Promise<string | null> {
+  try {
+    // Inspect and read the same file even if the settings page replaces it atomically.
+    const file = await open(configPath(), constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat({ bigint: true });
+      if (!info.isFile()) return null;
+      // Bound per-turn work for unusually large configs; include replacements and metadata changes.
+      if (info.size > 1024n * 1024n) return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
+      return createHash('sha256').update(await file.readFile()).digest('hex');
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    // A missing config is normal before the first MCP server is added.
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : null;
+  }
+}
 
 async function readConfig(filename: string): Promise<Record<string, unknown>> {
   let content: string;
