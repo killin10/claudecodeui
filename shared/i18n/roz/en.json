@@ -297,6 +297,7 @@
   "filterTasks": "Filter tasks by status",
   "searchTasks": "Search titles, folders, models…",
   "clearTaskSearch": "Clear task search",
+  "loadMoreTasks": "Load more (showing {{shown}} of {{total}})",
   "noMatchingTasks": "No tasks match these filters.",
   "resetTaskFilters": "Reset filters",
   "nextRun": "Next run",

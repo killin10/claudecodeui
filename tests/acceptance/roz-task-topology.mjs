@@ -24,7 +24,18 @@ await withInspectorFixture('roz-task-topology', async ({ page, ctx, origin, meta
     { id: 'free', title: '整理本周工作摘要', summary: '已整理本周的进展。' },
     { id: 'done', title: '核对历史记录', status: 'completed', summary: '**已核对全部记录。**' },
   ].map(row => ({ ...base, ...row }));
-  await ctx.route(url => url.origin === origin && url.pathname === '/api/roz/tasks', route => route.fulfill({ json: rows }));
+  await ctx.route(url => url.origin === origin && url.pathname === '/api/roz/task-list', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const term = params.get('query');
+    const matches = rows.filter(row => !term || row.title.includes(term));
+    const closed = matches.filter(row => row.status === 'completed');
+    const active = matches.filter(row => row.status !== 'completed');
+    const items = params.get('scope') === 'closed' ? closed : term ? matches : active;
+    return route.fulfill({ json: {
+      items, nextOffset: null, total: items.length, closedCount: closed.length, now: Date.now(),
+      counts: { all: matches.length, active: active.length, attention: 0, scheduled: 0, closed: closed.length },
+    } });
+  });
 
   const active = page.locator('[data-group=active]');
   const dialog = page.getByRole('dialog');
@@ -140,6 +151,7 @@ await withInspectorFixture('roz-task-topology', async ({ page, ctx, origin, meta
       await checkList();
       await shot((mobile ? 'mobile-' : 'list-') + theme);
       await page.getByRole('searchbox').fill('工作摘要');
+      await page.getByRole('button', { name: /全部.*1$/ }).waitFor();
       assert.equal(await active.locator('.roz-views').count(), 0);
       assert.equal(await active.locator('.roz-row').count(), 1);
       console.log('PASS', mobile ? 'mobile' : 'desktop', theme);

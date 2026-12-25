@@ -297,6 +297,7 @@
   "filterTasks": "Filter tugas berdasarkan status",
   "searchTasks": "Cari judul, folder, model…",
   "clearTaskSearch": "Hapus pencarian",
+  "loadMoreTasks": "Muat lebih banyak ({{shown}} dari {{total}} ditampilkan)",
   "noMatchingTasks": "Tidak ada tugas yang sesuai dengan filter ini.",
   "resetTaskFilters": "Atur ulang filter",
   "nextRun": "Eksekusi berikutnya",

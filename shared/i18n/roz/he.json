@@ -297,6 +297,7 @@
   "filterTasks": "סינון משימות לפי מצב",
   "searchTasks": "חיפוש כותרות, תיקיות ומודלים…",
   "clearTaskSearch": "ניקוי החיפוש",
+  "loadMoreTasks": "טעינת משימות נוספות (מוצגות {{shown}} מתוך {{total}})",
   "noMatchingTasks": "אין משימות שתואמות למסננים אלה.",
   "resetTaskFilters": "איפוס המסננים",
   "nextRun": "ההרצה הבאה",

@@ -10,7 +10,7 @@ import { ROZ_CONVERSATION_PATH, rozReplyLink, rozTaskLink } from '@/modules/roz/
 import { ROZ_TASK_STATES, ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { formatDateTime24, isCliDefaultSentinel } from '@/shared/utils';
 import { rozProviders, taskDisplayStatus } from '@shared/roz';
-import type { RozTask } from '@shared/roz';
+import type { RozTaskListItem } from '@shared/roz';
 
 /** Roz list rows and topology previews use the same snapshot time. */
 export function UpdatedTime({ updated, now }: { updated: number; now: number }) {
@@ -30,7 +30,7 @@ export function UpdatedTime({ updated, now }: { updated: number; now: number }) 
 }
 
 type RowProps = {
-  task: RozTask;
+  task: RozTaskListItem;
   now: number;
   preview: string;
   group: 'active' | 'scheduled' | 'attention' | 'closed';
@@ -58,7 +58,7 @@ function NextRun({ task, now }: Pick<RowProps, 'task' | 'now'>) {
 }
 
 /** Roz rows use short labels, topology cards omit the path and previews show it in full. */
-export function ExecutionMeta({ task, mode = 'row' }: { task: RozTask; mode?: 'row' | 'node' | 'preview' }) {
+export function ExecutionMeta({ task, mode = 'row' }: { task: RozTaskListItem; mode?: 'row' | 'node' | 'preview' }) {
   const { t } = useTranslation('roz');
   const model = task.model && !isCliDefaultSentinel(task.model) ? task.model : undefined;
   if (mode === 'preview') {
@@ -99,7 +99,7 @@ function ScheduleRow({ task, now, preview }: Pick<RowProps, 'task' | 'now' | 'pr
 }
 
 /** Active rows and topology nodes distinguish review and blocked work from ordinary runs. */
-export function TaskStateLabel({ task }: { task: RozTask }) {
+export function TaskStateLabel({ task }: { task: RozTaskListItem }) {
   const { t } = useTranslation('roz');
   const status = taskDisplayStatus(task);
   const waiting = status === 'queued' && !!task.dependsOn?.length;

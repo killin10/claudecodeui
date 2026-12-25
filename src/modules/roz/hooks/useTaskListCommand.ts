@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, readApiJson } from '@/shared/api';
 import { createClientToken } from '@/shared/utils';
-import type { RozTask } from '@shared/roz';
+import type { RozTaskListItem } from '@shared/roz';
 
 type Action = 'run_now' | 'rotate_session' | 'pause' | 'resume' | 'stop' | 'delete';
 
@@ -19,7 +19,7 @@ export function useTaskListCommand(refresh: () => Promise<void>) {
     return () => { mounted.current = false; };
   }, []);
 
-  const send = useCallback(async (task: RozTask, action: Action, archivePrevious = true) => {
+  const send = useCallback(async (task: RozTaskListItem, action: Action, archivePrevious = true) => {
     if (busy || task.deletion || task.worktree?.state === 'removing') return;
     setBusy(true);
     setError('');

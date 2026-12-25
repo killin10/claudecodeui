@@ -297,6 +297,7 @@
   "filterTasks": "Filtra le attività per stato",
   "searchTasks": "Cerca titoli, cartelle, modelli…",
   "clearTaskSearch": "Cancella ricerca",
+  "loadMoreTasks": "Carica altre ({{shown}} di {{total}})",
   "noMatchingTasks": "Nessuna attività corrisponde ai filtri.",
   "resetTaskFilters": "Reimposta filtri",
   "nextRun": "Prossima esecuzione",

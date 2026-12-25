@@ -1,4 +1,4 @@
-import type { RozTask } from '@shared/roz';
+import type { RozTaskListItem } from '@shared/roz';
 
 const GAP = 56;
 const HEIGHT = 116;
@@ -6,7 +6,7 @@ const ROW = HEIGHT + 16;
 const INSET = 18;
 
 /** Longest prerequisite path determines each column. Only visible active rows participate. */
-export function taskTopology<T extends { task: RozTask }>(rows: T[], available: number) {
+export function taskTopology<T extends { task: RozTaskListItem }>(rows: T[], available: number) {
   const byId = new Map(rows.map(row => [row.task.id, row]));
   const children = new Map<string, string[]>();
   const incoming = new Map<string, number>();

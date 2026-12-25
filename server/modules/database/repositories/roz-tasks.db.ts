@@ -71,7 +71,8 @@ const SHOW_EXECUTOR_SESSION = `b.is_current=1 OR NOT EXISTS (
 )`;
 
 /** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
-const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model,
+const taskProjection = (slim: boolean) => `t.id, t.owner, t.title,
+  ${slim ? "'' AS requirement, '' AS criteria" : 't.requirement, t.criteria'}, t.approval, t.model,
   t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.worktree, t.provider, t.depends_on, t.review_policy,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
   (SELECT CASE WHEN ${SHOW_EXECUTOR_SESSION} THEN r.session_id END
@@ -113,9 +114,11 @@ const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criter
     ORDER BY i.rowid DESC LIMIT 1
   ), '') AS questionId`;
 
+const ROZ_TASK_PROJECTION_SQL = taskProjection(false);
+
 // Only inspect unfinished turns. A later queued follow-up must not hide an active turn,
 // and a completed report must not keep its old turn visible during executor cleanup.
-const TASK_DISPLAY_PROJECTION_SQL = `${ROZ_TASK_PROJECTION_SQL},
+const displayProjection = (slim: boolean) => `${taskProjection(slim)},
   (SELECT CASE WHEN ${SHOW_EXECUTOR_SESSION} THEN r.state END
     FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
     WHERE r.task_id = t.id AND r.owner = t.owner AND b.role='executor'
@@ -128,6 +131,12 @@ const TASK_DISPLAY_PROJECTION_SQL = `${ROZ_TASK_PROJECTION_SQL},
     FROM roz_runs r LEFT JOIN session_submissions s ON s.id = r.submission_id
     WHERE r.task_id = t.id AND r.state IN ('active', 'queued') AND r.reported = 0
   ) END AS startedOpenRun`;
+
+const TASK_DISPLAY_PROJECTION_SQL = displayProjection(false);
+const LIST_OUTPUTS = `(SELECT a.id FROM roz_artifacts a WHERE a.task_id=t.id ORDER BY a.version DESC LIMIT 1) AS latestArtifact,
+  (SELECT f.path FROM roz_output_files f WHERE f.task_id=t.id ORDER BY f.id DESC LIMIT 1) AS latestFile`;
+const SLIM_LIST = `SELECT t.rowid AS listOrder, ${displayProjection(true)}, ${LIST_OUTPUTS} FROM roz_tasks t`;
+const CLOSED = "t.status IN ('completed','stopped')";
 
 type TaskRow = Omit<RozTask, 'worktree'> & { depends_on: string; review_policy: string; worktree: string | null };
 
@@ -313,9 +322,7 @@ export const rozTasksDb = {
   listTasks(owner: number, query: string, status: string, since: number, until: number, limit: number, offset: number): RozTask[] {
     const rows = getConnection()
       .prepare(
-        `SELECT ${TASK_DISPLAY_PROJECTION_SQL},
-          (SELECT a.id FROM roz_artifacts a WHERE a.task_id=t.id ORDER BY a.version DESC LIMIT 1) AS latestArtifact,
-          (SELECT f.path FROM roz_output_files f WHERE f.task_id=t.id ORDER BY f.id DESC LIMIT 1) AS latestFile
+        `SELECT ${TASK_DISPLAY_PROJECTION_SQL}, ${LIST_OUTPUTS}
           FROM roz_tasks t WHERE t.owner=? AND t.deletion<>2 AND instr(lower(t.title),lower(?))>0 AND (?='' OR t.status=?)
         AND t.updated BETWEEN ? AND ? ORDER BY t.updated DESC, t.rowid DESC LIMIT ? OFFSET ?`,
       )
@@ -324,6 +331,29 @@ export const rozTasksDb = {
     const tasks = rows.map(row => withDisplayStatus(row, now));
     attachDependencies(owner, tasks);
     return tasks;
+  },
+
+  // Use a subquery so search sees exactly the current prompt and enabled cron shown in the UI.
+  // SQLite prunes unused projections for COUNT and evaluates output metadata only for the page.
+  taskList(owner: number, query: string, now: number) {
+    const db = getConnection();
+    const visible = 't.owner=@owner AND t.deletion<>2';
+    const source = (closed: boolean) => `FROM (
+      ${SLIM_LIST} WHERE ${visible} AND ${closed ? CLOSED : 'NOT ' + CLOSED}
+    )${query ? ' WHERE roz_contains(@query, title, summary, question, cwd, provider, model, trackingCron)' : ''}`;
+    const params = { owner, query: query.toLowerCase() };
+    const rows = (closed: boolean, limit: number, offset: number) => {
+      const result = db.prepare(`SELECT * ${source(closed)} ORDER BY updated DESC, listOrder DESC LIMIT @limit OFFSET @offset`)
+        .all({ ...params, limit, offset }) as (TaskDisplayRow & { listOrder: number })[];
+      return result.map(({ listOrder: _, ...row }) => withDisplayStatus(row, now));
+    };
+    return {
+      open: () => rows(false, -1, 0),
+      closedCount: () => db.prepare(query ? `SELECT COUNT(*) ${source(true)}`
+        : `SELECT COUNT(*) FROM roz_tasks t WHERE ${visible} AND ${CLOSED}`).pluck().get(params) as number,
+      closed: (limit: number, offset: number) => rows(true, limit, offset),
+      attach: (tasks: RozTask[]) => attachDependencies(owner, tasks),
+    };
   },
 
   // Only startup omits owner. Events never scan the task history or inspect unrelated owners.

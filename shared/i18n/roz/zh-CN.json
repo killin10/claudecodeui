@@ -297,6 +297,7 @@
   "filterTasks": "按状态筛选任务",
   "searchTasks": "搜索任务…",
   "clearTaskSearch": "清空搜索",
+  "loadMoreTasks": "加载更多（已显示 {{shown}} / {{total}}）",
   "noMatchingTasks": "没有符合当前筛选条件的任务。",
   "resetTaskFilters": "重置筛选",
   "nextRun": "下次运行",

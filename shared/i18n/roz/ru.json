@@ -297,6 +297,7 @@
   "filterTasks": "Фильтр задач по статусу",
   "searchTasks": "Поиск по названию, папке, модели…",
   "clearTaskSearch": "Очистить поиск",
+  "loadMoreTasks": "Загрузить ещё (показано {{shown}} из {{total}})",
   "noMatchingTasks": "Нет задач, соответствующих фильтрам.",
   "resetTaskFilters": "Сбросить фильтры",
   "nextRun": "Следующий запуск",

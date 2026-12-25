@@ -297,6 +297,7 @@
   "filterTasks": "Filtrar tareas por estado",
   "searchTasks": "Buscar títulos, carpetas, modelos…",
   "clearTaskSearch": "Borrar búsqueda",
+  "loadMoreTasks": "Cargar más ({{shown}} de {{total}})",
   "noMatchingTasks": "Ninguna tarea coincide con estos filtros.",
   "resetTaskFilters": "Restablecer filtros",
   "nextRun": "Próxima ejecución",

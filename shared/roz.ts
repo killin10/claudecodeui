@@ -262,8 +262,44 @@ export type RozTask = RozExecution & {
   questionId: string;
   updated: number;
 };
+/** Rows for the task browser and its header never include the two long instruction fields. */
+export type RozTaskListItem = Omit<RozTask, 'requirement' | 'criteria'>;
+/** Task browser filters, including the legacy paused deep link. */
+export type RozTaskScope = 'all' | 'attention' | 'active' | 'scheduled' | 'closed' | 'paused';
+/** Counts span the whole query, independent of the selected filter and loaded pages. */
+export type RozTaskPage = {
+  items: RozTaskListItem[];
+  counts: Record<Exclude<RozTaskScope, 'paused'>, number>;
+  closedCount: number;
+  total: number;
+  nextOffset: number | null;
+  now: number;
+};
+
+/** Shared by the task browser and server so paged matches use the same section as live rows. */
+export function taskListGroup(task: RozTaskListItem) {
+  const status = taskDisplayStatus(task);
+  if (status === 'completed' || status === 'stopped') return 'closed';
+  if (status === 'failed' || status === 'interrupted' || status === 'waiting') return 'attention';
+  if (task.trackingCron || status === 'scheduled' || (status === 'paused' && task.nextCheck)) return 'scheduled';
+  return 'active';
+}
+
+/** Legacy scheduled links also show upcoming checks even while another turn is running. */
+export function matchesTaskScope(task: RozTaskListItem, scope: RozTaskScope, now: number) {
+  if (scope === 'all') return true;
+  if (scope === 'paused') return taskDisplayStatus(task) === 'paused';
+  return taskListGroup(task) === scope || (scope === 'scheduled' && hasUpcomingRozCheck(task, now));
+}
+
+/** Shared by the overview and scheduled filter; paused schedules have no upcoming work. */
+export function hasUpcomingRozCheck(task: RozTaskListItem, now: number): boolean {
+  return Boolean(task.nextCheck && task.nextCheck > now)
+    && task.status !== 'stopped' && task.status !== 'completed' && task.status !== 'paused';
+}
+
 /** List, detail and overview share one label; older servers only return lifecycle status. */
-export function taskDisplayStatus(task: RozTask): RozTaskDisplayStatus {
+export function taskDisplayStatus(task: RozTaskListItem): RozTaskDisplayStatus {
   if (task.displayStatus) return task.displayStatus;
   return task.question && (task.status === 'queued' || task.status === 'running') ? 'waiting' : task.status;
 }

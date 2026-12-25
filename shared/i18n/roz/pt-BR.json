@@ -297,6 +297,7 @@
   "filterTasks": "Filtrar tarefas por status",
   "searchTasks": "Buscar títulos, pastas, modelos…",
   "clearTaskSearch": "Limpar busca",
+  "loadMoreTasks": "Carregar mais ({{shown}} de {{total}})",
   "noMatchingTasks": "Nenhuma tarefa corresponde a esses filtros.",
   "resetTaskFilters": "Redefinir filtros",
   "nextRun": "Próxima execução",

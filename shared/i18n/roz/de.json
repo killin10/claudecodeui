@@ -297,6 +297,7 @@
   "filterTasks": "Aufgaben nach Status filtern",
   "searchTasks": "Titel, Ordner, Modelle suchen…",
   "clearTaskSearch": "Suche löschen",
+  "loadMoreTasks": "Mehr laden ({{shown}} von {{total}} angezeigt)",
   "noMatchingTasks": "Keine Aufgaben entsprechen diesen Filtern.",
   "resetTaskFilters": "Filter zurücksetzen",
   "nextRun": "Nächste Ausführung",

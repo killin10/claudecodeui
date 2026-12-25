@@ -3,6 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
+import type { RozTaskScope } from '@shared/roz';
 import type { SubscriptionUsageProvider } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
@@ -762,6 +763,8 @@ export const api = {
       post('/api/roz/session', {}, options),
     tasks: (options: ApiRequestOptions = {}, offset?: number) =>
       get('/api/roz/tasks' + query({ offset }), options),
+    taskList: (params: { scope?: RozTaskScope; query?: string; offset?: number; limit?: number }, options: ApiRequestOptions = {}) =>
+      get('/api/roz/task-list' + query(params), options),
     taskDetail: (taskId: string, options: ApiRequestOptions = {}, beforeRun?: string) =>
       get(`/api/roz/tasks/${encodeURIComponent(taskId)}` + query({ beforeRun }), options),
     previewWorktreeCleanup: (taskId: string) =>

@@ -297,6 +297,7 @@
   "filterTasks": "Görevleri duruma göre filtrele",
   "searchTasks": "Başlık, klasör, model ara…",
   "clearTaskSearch": "Aramayı temizle",
+  "loadMoreTasks": "Daha fazla yükle ({{total}} görevden {{shown}} tanesi gösteriliyor)",
   "noMatchingTasks": "Bu filtrelere uygun görev yok.",
   "resetTaskFilters": "Filtreleri sıfırla",
   "nextRun": "Sonraki çalıştırma",

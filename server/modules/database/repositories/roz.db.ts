@@ -745,6 +745,9 @@ function renameLegacyRozStorage(db: Database) {
 
 /** Initialize Roz schema and apply idempotent upgrades for pre-existing databases. */
 export function initializeRoz(db: Database) {
+  // SQLite lower() only handles ASCII. Match each field literally, including %, _ and quotes.
+  db.function('roz_contains', { deterministic: true, varargs: true }, (needle: string, ...fields: string[]) =>
+    Number(fields.some(field => field?.toLowerCase().includes(needle))));
   const needsTableRebuild =
     Object.keys(LEGACY_ROZ_TABLES).some(table => tableExists(db, table))
     || getColumnNames(db, 'roz_runs').includes('agent_session_id')

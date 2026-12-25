@@ -12,10 +12,10 @@ import { TaskTopologyViewer } from '@/modules/roz/TaskTopologyViewer';
 import { rozTaskLink } from '@/modules/roz/utils/rozNavigation';
 import { taskTopology } from '@/modules/roz/utils/taskTopology';
 import { taskDisplayStatus } from '@shared/roz';
-import type { RozTask } from '@shared/roz';
+import type { RozTaskListItem } from '@shared/roz';
 import '@/modules/roz/taskTopology.css';
 
-type Row = { task: RozTask; preview: string };
+type Row = { task: RozTaskListItem; preview: string };
 type GroupProps = {
   rows: Row[];
   heading: ReactNode;
@@ -35,7 +35,7 @@ function subscribe(listener: () => void) {
   return () => media.removeEventListener('change', listener);
 }
 
-function NodeStatus({ task }: { task: RozTask }) {
+function NodeStatus({ task }: { task: RozTaskListItem }) {
   const status = taskDisplayStatus(task);
   const review = task.reviewPolicy;
   const total = task.dependsOn?.length;

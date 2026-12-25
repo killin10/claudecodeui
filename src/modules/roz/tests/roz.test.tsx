@@ -30,6 +30,7 @@ import {
 } from '@/shared/hooks/useProviderModelCatalog';
 import { workspacePanels } from '@/modules/roz/utils/workspacePanels';
 import type { ChatHostExtension } from '@/shared/types';
+import { matchesTaskScope, taskListGroup } from '@shared/roz';
 import type { RozDetail, RozTask, RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
 
 const rozApi = vi.hoisted(() => ({
@@ -45,6 +46,7 @@ const rozApi = vi.hoisted(() => ({
   saveSettings: vi.fn(),
   memoryTopic: vi.fn(), saveMemoryTopic: vi.fn(), deleteMemoryTopic: vi.fn(),
   tasks: vi.fn(),
+  taskList: vi.fn(),
   taskCommand: vi.fn(),
   taskDetail: vi.fn(),
   taskSession: vi.fn(),
@@ -144,6 +146,22 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: mockT, i18n: { language: 'en' } }),
 }));
 
+function mockList(rows: unknown[]) {
+  rozApi.taskList.mockImplementation(async ({ query = '', scope = 'all', offset = 0, limit = 30 } = {}) => {
+    const now = Date.now();
+    const matches = (rows as RozTask[]).filter(row => !query || row.title.toLowerCase().includes(query.toLowerCase()));
+    const filtered = (key: Parameters<typeof matchesTaskScope>[1]) => matches.filter(row => matchesTaskScope(row, key, now));
+    const keys = ['all', 'active', 'closed', 'scheduled', 'attention'] as const;
+    const counts = Object.fromEntries(keys.map(key => [key, filtered(key).length]));
+    const paged = query || scope === 'closed';
+    const all = paged ? filtered(scope) : matches.filter(task => taskListGroup(task) !== 'closed');
+    const items = paged ? all.slice(offset, offset + limit) : all;
+    const nextOffset = offset + items.length < all.length ? offset + items.length : null;
+    return Response.json({ items: items.map(item => ({ ...item, updated: item.updated ?? 1 })), counts,
+      closedCount: counts.closed, total: all.length, nextOffset, now });
+  });
+}
+
 function renderSettings(section = '') {
   return render(<MemoryRouter initialEntries={['/roz/settings' + section]}><RozSettings /></MemoryRouter>);
 }
@@ -160,6 +178,7 @@ describe('roz UI', () => {
     rozApi.digestStatus.mockImplementation(async () => Response.json({readyCount:0,pendingCount:0,failedCount:0,skippedCount:0,hourlyUsed:0,maxPerHour:20}));
     rozApi.saveSettings.mockReset();
     rozApi.tasks.mockReset();
+    rozApi.taskList.mockReset();
     rozApi.taskCommand.mockReset();
     rozApi.models.mockReset();
     rozApi.openSession.mockReset();
@@ -1662,7 +1681,7 @@ describe('roz UI', () => {
       id: 'reminder', title: 'Reminder', status: 'running', displayStatus,
       updated: Date.now(), nextCheck: 0,
     };
-    rozApi.tasks.mockImplementation(async () => Response.json([task]));
+    mockList([task]);
     rozApi.taskDetail.mockImplementation(async () => Response.json({ task, runs: [], messages: [], artifacts: [] }));
     const list = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
     await list.findByText(displayStatus, { selector: 'article span' });
@@ -1679,7 +1698,7 @@ describe('roz UI', () => {
       dependsOn: ['parent', 'gone'],
       dependencies: [{ id: 'parent', title: 'Parent', status: 'completed' }],
     };
-    rozApi.tasks.mockImplementation(async () => Response.json([task]));
+    mockList([task]);
     rozApi.taskDetail.mockImplementation(async () => Response.json({ task, runs: [], messages: [], artifacts: [] }));
     const view = render(<MemoryRouter initialEntries={[route]}><RozTasksView /></MemoryRouter>);
     if (route === '/roz/tasks') {
@@ -1699,7 +1718,7 @@ describe('roz UI', () => {
   it('keeps recurring tasks on the list without advertising them in the header or entry points', async () => {
     const task = { id: 'weekly', title: 'Weekly', status: 'running', displayStatus: 'scheduled',
       nextCheck: Date.now() + 86400000, trackingCron: '0 21 * * 0', updated: Date.now() };
-    rozApi.tasks.mockImplementation(async () => Response.json([task]));
+    mockList([task]);
     rozApi.settings.mockImplementation(async () => Response.json({ name: 'Scheduler' }));
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks?view=scheduled']}>
       <RozSidebarCard /><RozHeaderChip /><RozPage>chat</RozPage>
@@ -1726,7 +1745,7 @@ describe('roz UI', () => {
       status: status === 'scheduled' ? 'queued' : status, displayStatus: status,
     }));
     tasks[0].nextCheck = 0;
-    rozApi.tasks.mockImplementation(async () => Response.json(tasks));
+    mockList(tasks);
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks?keep=1&view=scheduled']}>
       <Location /><RozTasksView /><Link to="?view=active">External</Link>
     </MemoryRouter>);
@@ -1740,48 +1759,94 @@ describe('roz UI', () => {
       ['attentionTasks 1', 'attention', 1], ['inProgress 1', 'active', 1]] as const) {
       fireEvent.click(filter(label));
       expect(ui.getByText('?keep=1&view=' + scope)).toBeTruthy();
-      expect(ui.getAllByRole('article')).toHaveLength(count);
+      await waitFor(() => expect(ui.getAllByRole('article')).toHaveLength(count));
       if (scope !== 'active') expect(ui.queryByText('nextRun')).toBeNull();
     }
     fireEvent.click(filter('allTasks 6'));
     expect(ui.getByText('?keep=1')).toBeTruthy();
     expect(ui.queryByText('Row completed')).toBeNull();
     fireEvent.click(ui.getByRole('button', { name: 'closedTasks 2', expanded: false }));
-    expect(ui.getByText('Row completed')).toBeTruthy();
+    await ui.findByText('Row completed');
     fireEvent.click(ui.getByText('External'));
     expect(filter('inProgress 1').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(filter('allTasks 6'));
-    expect(ui.getByText('Row completed')).toBeTruthy();
+    await ui.findByText('Row completed');
   });
 
-  it('searches every local field, reveals closed matches temporarily and resets empty filters', async () => {
-    const tasks = [
-      { id: 'w', status: 'waiting', title: 'Release', question: '**Ship** now?', questionEvent: 7, summary: 'invisible',
-        requirement: 'criteria', model: 'fixture/Alpha', cwd: '/Tmp/Folder', provider: 'opencode', updated: 1 },
-      { id: 'c', status: 'completed', title: 'Done', requirement: 'archived', updated: 1 },
-    ];
-    rozApi.tasks.mockImplementation(async () => Response.json(tasks));
+  it('requests history only on demand, keeps the loaded depth on events and stops on collapse', async () => {
+    const rows = Array.from({ length: 65 }, (_, i) => ({ id: String(i), title: 'Past ' + i, status: 'completed' }));
+    mockList(rows);
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
-    const input = await ui.findByRole('searchbox', { name: 'searchTasks' });
+    const history = () => rozApi.taskList.mock.calls.filter(([args]) => args?.scope === 'closed');
+    const event = () => act(() => wsListeners.forEach(listener => listener({ kind: 'roz_task_event' })));
+    const toggle = await ui.findByRole('button', { name: 'closedTasks 65', expanded: false });
+    event();
+    await waitFor(() => expect(rozApi.taskList).toHaveBeenCalledTimes(2));
+    expect(history()).toHaveLength(0);
+    fireEvent.click(toggle);
+    await ui.findByText('Past 29');
+    expect(ui.queryByText('Past 30')).toBeNull();
+    fireEvent.click(ui.getByText('loadMoreTasks'));
+    await ui.findByText('Past 59');
+    expect(history()[1][0]).toMatchObject({ offset: 30, limit: 30 });
+    rows.unshift({ id: 'new', title: 'Newest', status: 'completed' });
+    event();
+    await ui.findByText('Newest');
+    expect(ui.getAllByRole('article')).toHaveLength(60);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(ui.getByText('loadMoreTasks'));
+    await ui.findByText('Past 64');
+    expect(ui.queryByText('loadMoreTasks')).toBeNull();
+    fireEvent.click(toggle);
+    const calls = history().length;
+    event();
+    await act(async () => {});
+    expect(history()).toHaveLength(calls);
+    expect(ui.queryByText('Newest')).toBeNull();
+  });
+
+  it('repairs a shifted history offset when an event was missed between clicks', async () => {
+    const rows = Array.from({ length: 39 }, (_, i) => ({ id: String(i), title: 'Past ' + i, status: 'stopped' }));
+    mockList(rows);
+    const ui = render(<MemoryRouter initialEntries={['/roz/tasks?view=history']}><RozTasksView /></MemoryRouter>);
+    await ui.findByText('Past 29');
+    rows.shift();
+    fireEvent.click(ui.getByText('loadMoreTasks'));
+    await ui.findByText('Past 38');
+    expect(ui.queryByText('Past 0')).toBeNull();
+    expect(ui.getByText('Past 30')).toBeTruthy();
+    expect(ui.getAllByRole('article')).toHaveLength(38);
+  });
+
+  it('debounces remote matches, ignores late results and restores the unfiltered live snapshot', async () => {
+    const rows = [{ id: 'w', status: 'waiting', title: 'Release', question: '**Ship** now?', questionEvent: 7 },
+      ...Array.from({ length: 35 }, (_, i) => ({ id: String(i), title: 'Done ' + i, status: 'completed' }))];
+    mockList(rows);
+    const ui = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
+    const input = await ui.findByRole('searchbox');
     const search = (value: string) => fireEvent.change(input, { target: { value } });
     expect(ui.getByText('Ship now?')).toBeTruthy();
     expect(ui.getByRole('link', { name: 'quickReply' }).getAttribute('href')).toBe('/roz#roz-reply-7');
-    for (const term of [' release ', 'Ship now', 'invisible', 'criteria', 'alpha', 'folder', 'OpenCode']) {
-      search(term);
-      expect(ui.getByRole('button', { name: 'allTasks 1' })).toBeTruthy();
-      expect(ui.getByText('Release')).toBeTruthy();
-    }
-    search('archived');
-    expect(ui.getByText('Done')).toBeTruthy();
+    let late!: (value: Response) => void;
+    rozApi.taskList.mockImplementationOnce(() => new Promise(resolve => { late = resolve; }));
+    search('s');
+    search(' slow ');
+    expect(rozApi.taskList).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(rozApi.taskList.mock.calls[1]?.[0].query).toBe('slow'));
+    search('done');
+    await ui.findByText('Done 29');
+    expect(ui.getByRole('button', { name: 'allTasks 35' })).toBeTruthy();
+    fireEvent.click(ui.getByText('loadMoreTasks'));
+    await ui.findByText('Done 34');
+    await act(async () => late(Response.json({ items: [], counts: {}, total: 0, nextOffset: null })));
+    expect(ui.getByText('Done 34')).toBeTruthy();
     fireEvent.click(ui.getByRole('button', { name: 'clearTaskSearch' }));
-    expect(ui.queryByText('Done')).toBeNull();
+    expect(ui.queryByText('Done 34')).toBeNull();
+    expect(ui.getByText('Release')).toBeTruthy();
     fireEvent.click(ui.getByRole('button', { name: 'scheduledTasks 0' }));
     expect(ui.getByText('noMatchingTasks')).toBeTruthy();
-    search('nothing');
     fireEvent.click(ui.getByText('resetTaskFilters'));
-    expect((input as HTMLInputElement).value).toBe('');
     expect(ui.getByText('Release')).toBeTruthy();
-    expect(rozApi.tasks).toHaveBeenCalledTimes(1);
   });
 
   it('renders plain Markdown previews without damaging identifiers, arithmetic or inline code', async () => {
@@ -1791,7 +1856,7 @@ describe('roz UI', () => {
       latestSessionId: 'worker', latestSessionRunState: 'active', latestReviewSessionId: 'review',
       activeSessionRole: 'executor', dependsOn: ['parent'], dependencies: [{ id: 'parent', title: 'Parent', status: 'completed' }],
     };
-    rozApi.tasks.mockImplementation(async () => Response.json([task]));
+    mockList([task]);
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
     await ui.findByText('Result See docs a_b *.ts #42 2 * 3 * 4 C#');
     expect(ui.getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/roz/tasks/md');
@@ -1806,12 +1871,12 @@ describe('roz UI', () => {
   it('protects code literals, globs and arithmetic in previews, including on closed-only lists', async () => {
     const task = { id: 'out', status: 'completed', title: 'Finished', updated: 1, latestArtifact: 'result',
       summary: '1) **.env** **`foo_bar`**: `**not bold**` src/*.ts and *.js 2*3*4\n- [*guide*](https://example.org)' };
-    rozApi.tasks.mockImplementation(async () => Response.json([task]));
+    mockList([task]);
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
     const toggle = await ui.findByRole('button', { expanded: false });
     expect(ui.queryByText('Finished')).toBeNull();
     fireEvent.click(toggle);
-    expect(ui.getByText('.env foo_bar: **not bold** src/*.ts and *.js 2*3*4 guide')).toBeTruthy();
+    await ui.findByText('.env foo_bar: **not bold** src/*.ts and *.js 2*3*4 guide');
     fireEvent.click(ui.getByRole('button', { name: /taskActions/ }));
     expect(ui.getByRole('menuitem', { name: 'viewOutputs' })).toBeTruthy();
     expect(ui.container.querySelector('a a')).toBeNull();
@@ -1821,7 +1886,7 @@ describe('roz UI', () => {
   const cronTask = { ...listTask, trackingCron: '0 * * * *', displayStatus: 'scheduled', nextCheck: Date.now() + 3600000 } as const;
 
   function renderList(tasks: RozTask[], search = '') {
-    rozApi.tasks.mockImplementation(async () => Response.json(tasks));
+    mockList(tasks);
     return render(<MemoryRouter initialEntries={['/roz/tasks' + search]}><RozTasksView /></MemoryRouter>);
   }
 
@@ -1891,7 +1956,7 @@ describe('roz UI', () => {
       fireEvent.click(ui.getByText('topology'));
       fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'Second' } });
       expect(ui.queryByText('topology')).toBeNull();
-      expect(ui.getAllByRole('article')).toHaveLength(1);
+      await waitFor(() => expect(ui.getAllByRole('article')).toHaveLength(1));
     });
 
     it('falls back to flat rows for a cycle or an off-group prerequisite', async () => {
@@ -1971,7 +2036,7 @@ describe('roz UI', () => {
     expect(deep.queryByText('runNow')).toBeNull();
     rozApi.taskCommand.mockResolvedValueOnce(Response.json({}));
     fireEvent.click(deep.getByRole('menuitem', { name: 'resume' }));
-    await waitFor(() => expect(rozApi.tasks).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(rozApi.taskList).toHaveBeenCalledTimes(3));
     expect(rozApi.taskCommand).toHaveBeenCalledWith('off', expect.objectContaining({ action: 'resume', revision: 3 }));
   });
 
@@ -1985,7 +2050,7 @@ describe('roz UI', () => {
       return <output>{location.pathname + location.hash}</output>;
     }
     const task = { ...listTask, status, latestArtifact: 'result', latestSessionId: 'session', latestReviewSessionId: 'review' };
-    rozApi.tasks.mockImplementation(async () => Response.json([task]));
+    mockList([task]);
     rozApi.taskDetail.mockImplementation(async () => Response.json({ task, runs: [], messages: [], artifacts: [] }));
     const ui = render(<MemoryRouter initialEntries={[status === 'running' ? '/roz/tasks' : '/roz/tasks?view=closed']}>
       <Location /><RozTasksView />
@@ -2045,7 +2110,7 @@ describe('roz UI', () => {
     fireEvent.click(trigger);
     fireEvent.click(ui.getByRole('menuitem', { name: 'deleteTask' }));
     rozApi.taskCommand.mockResolvedValueOnce(Response.json({}));
-    rozApi.tasks.mockImplementation(async () => Response.json([]));
+    mockList([]);
     fireEvent.click(ui.getByText('confirmTopicDelete'));
     await ui.findByText('noMatchingTasks');
     expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', { action: 'delete', revision: 3, requestId: expect.any(String) });
@@ -2062,7 +2127,7 @@ describe('roz UI', () => {
     const confirm = await ui.findByText('common:buttons.confirm');
     await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
     fireEvent.click(confirm);
-    await waitFor(() => expect(rozApi.tasks).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(rozApi.taskList).toHaveBeenCalledTimes(2));
     expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', { action, revision: 3, requestId: expect.any(String),
       ...(action === 'rotate_session' && { archivePrevious: true }) });
   });
@@ -2208,9 +2273,10 @@ describe('roz UI', () => {
       id: displayStatus, title: 'Task ' + displayStatus, status: 'running', displayStatus, updated: 1,
       trackingCron: displayStatus === 'paused' ? '0 * * * *' : '',
     }));
-    rozApi.tasks.mockImplementation(async () => Response.json(tasks));
+    mockList(tasks);
     const view = render(<MemoryRouter initialEntries={[route]}><RozSidebarCard /><RozPage>chat</RozPage></MemoryRouter>);
     await view.findByText('activeSubtitle:3');
+    expect(rozApi.tasks).not.toHaveBeenCalled();
     assert.ok(view.getByRole('button', { name: 'statusActive:3' }));
     assert.equal(view.container.querySelector('nav a[href="/roz/tasks"]')?.textContent, 'common:tabs.tasks3');
     const group = route === '/roz/tasks'
@@ -2836,6 +2902,8 @@ describe('roz UI', () => {
         'copyArtifact', 'openInEditor', 'artifactError', 'artifactCopied', 'artifactCopyFailed']) {
         expect(catalog[key]?.trim()).toBeTruthy();
       }
+      expect(catalog.loadMoreTasks).toContain('{{shown}}');
+      expect(catalog.loadMoreTasks).toContain('{{total}}');
       const keys = Object.keys(catalogs[0]).filter(key=>key.startsWith('consolidation'));
       expect(keys.length).toBeGreaterThanOrEqual(15);
       for (const key of keys) expect(catalog[key]?.trim()).toBeTruthy();

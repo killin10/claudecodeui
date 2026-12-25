@@ -10,15 +10,15 @@ import { ActionMenu } from '@/shared/ui/ActionMenu';
 import type { ActionMenuItem } from '@/shared/ui/ActionMenu';
 import { Dialog, DialogContent } from '@/shared/ui/Dialog';
 import { taskDisplayStatus } from '@shared/roz';
-import type { RozDetail, RozTask } from '@shared/roz';
+import type { RozDetail, RozTaskListItem } from '@shared/roz';
 
 type Confirmation = 'stop' | 'delete' | 'rotate_session' | 'run_now';
-type MenuProps = { task: RozTask; command: ReturnType<typeof useTaskListCommand> };
+type MenuProps = { task: RozTaskListItem; command: ReturnType<typeof useTaskListCommand> };
 
 const LABELS = { stop: 'stopTask', delete: 'deleteTask', run_now: 'runNow', rotate_session: 'rotateSession' };
 const PROMPTS = { stop: 'confirmStopTask', delete: 'deleteConfirm', run_now: 'confirmRunNow', rotate_session: 'confirmRotateSession' };
 
-function canManageSchedule(task: RozTask) {
+function canManageSchedule(task: RozTaskListItem) {
   return !!task.trackingCron && !task.worktree && !task.deletion && !task.questionId && !task.question &&
     ['running', 'paused'].includes(task.status) && !task.activeSessionRole &&
     !['active', 'queued'].includes(task.latestSessionRunState ?? '') &&

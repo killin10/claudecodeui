@@ -142,6 +142,14 @@ export function rozRouter() {
     res.json(await saveValidatedSettings(owner(req), plainBody(req)))));
   router.post('/session', asyncHandler(async (req, res) =>
     res.json(await openRozSessionWithDetails(owner(req)))));
+  router.get('/task-list', (req, res) => {
+    const { scope = 'all', query = '' } = req.query;
+    if (typeof query !== 'string' || (scope !== 'all' && scope !== 'active' && scope !== 'attention'
+      && scope !== 'scheduled' && scope !== 'paused' && scope !== 'closed')) throw new RozError('badRange', 400);
+    const limit = positive(req.query.limit, 30, 300);
+    if (!limit) throw new RozError('badRange', 400);
+    res.json(rozService.taskList(owner(req), query, scope, positive(req.query.offset, 0), limit));
+  });
   router.get('/tasks', (req, res) => {
     const filters = {
       query: typeof req.query.query === 'string' ? req.query.query : undefined,

@@ -297,6 +297,7 @@
   "filterTasks": "Filtrovat úkoly podle stavu",
   "searchTasks": "Hledat názvy, složky, modely…",
   "clearTaskSearch": "Vymazat hledání",
+  "loadMoreTasks": "Načíst další (zobrazeno {{shown}} z {{total}})",
   "noMatchingTasks": "Filtrům neodpovídá žádný úkol.",
   "resetTaskFilters": "Zrušit filtry",
   "nextRun": "Další spuštění",

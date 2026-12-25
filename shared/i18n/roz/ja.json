@@ -297,6 +297,7 @@
   "filterTasks": "状態でタスクを絞り込む",
   "searchTasks": "タイトル、フォルダー、モデルを検索…",
   "clearTaskSearch": "検索をクリア",
+  "loadMoreTasks": "さらに読み込む（{{total}} 件中 {{shown}} 件を表示）",
   "noMatchingTasks": "条件に一致するタスクはありません。",
   "resetTaskFilters": "絞り込みを解除",
   "nextRun": "次回の実行",

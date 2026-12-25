@@ -9,10 +9,8 @@ import { useRozTasks } from '@/modules/roz/hooks/useRozTasks';
 import { ActiveTaskGroup } from '@/modules/roz/ActiveTaskGroup';
 import { TaskDetailView } from '@/modules/roz/TaskDetailView';
 import { TaskListRow } from '@/modules/roz/TaskListRow';
-import { ROZ_TASK_STATES } from '@/shared/constants';
-import { hasUpcomingRozCheck } from '@/shared/utils';
-import { rozProviders, taskDisplayStatus } from '@shared/roz';
-import type { RozTask } from '@shared/roz';
+import { matchesTaskScope, taskDisplayStatus, taskListGroup } from '@shared/roz';
+import type { RozTaskListItem, RozTaskPage, RozTaskScope } from '@shared/roz';
 
 const GROUPS = [
   { key: 'attention', label: 'attentionTasks', accent: 'bg-amber-500' },
@@ -37,25 +35,19 @@ function plainPreview(source: string): string {
     .replace(/\s+/g, ' ').trim();
 }
 
-function listItem(task: RozTask) {
+function listItem(task: RozTaskListItem) {
   const status = taskDisplayStatus(task);
   const preview = plainPreview((status === 'waiting' && task.question) || task.summary || '');
-  const base = ROZ_TASK_STATES[status].group;
-  // Attention and terminal states outrank a trigger. A paused one-off is still actionable.
-  const group = base === 'attention' || base === 'closed' ? base
-    : task.trackingCron || base === 'scheduled' || (base === 'paused' && task.nextCheck) ? 'scheduled' : 'active';
-  return { task, preview, group, status };
+  return { task, preview, group: taskListGroup(task), status };
 }
 
-function matchesSearch({ task, preview }: ReturnType<typeof listItem>, query: string) {
-  return !query || [task.title, preview, task.summary, task.question, task.requirement, task.cwd,
-    rozProviders[task.provider], task.model, task.trackingCron].some(value => value?.toLowerCase().includes(query));
-}
-
-function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClosed }: {
-  tasks: RozTask[];
+function TaskList({ live, page, loading, loadMore, scope, refresh, query, setQuery, showClosed, setShowClosed }: {
+  live: RozTaskPage;
+  page?: RozTaskPage;
+  loading: boolean;
+  loadMore: () => void;
+  scope: RozTaskScope;
   refresh: () => Promise<void>;
-  now: number;
   query: string;
   setQuery: (value: string) => void;
   showClosed: boolean;
@@ -65,6 +57,17 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
   const [params, setParams] = useSearchParams();
   const command = useTaskListCommand(refresh);
   const input = useRef<HTMLInputElement>(null);
+  const search = query.trim();
+  const now = page?.now ?? live.now;
+  const counts = page && (search || page.now >= live.now) ? page.counts : live.counts;
+  const tasks = useMemo(() => {
+    if (search || scope === 'closed') return page?.items ?? [];
+    if (scope !== 'all') return live.items.filter(task => matchesTaskScope(task, scope, live.now));
+    if (!page) return live.items;
+    // Separate live and history requests can straddle a status transition.
+    const open = new Set(live.items.map(task => task.id));
+    return live.items.concat(page.items.filter(task => !open.has(task.id)));
+  }, [live, page, scope, search]);
   const items = useMemo(() => {
     // Some older list responses only supply ids. Keep off-page labels from the API.
     const byId = new Map(tasks.map(task => [task.id, task]));
@@ -78,25 +81,14 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
       return listItem({ ...task, dependsOn, dependencies });
     });
   }, [tasks]);
-  const search = query.trim().toLowerCase();
-  const matches = useMemo(() => items.filter(item => matchesSearch(item, search)), [items, search]);
-  const view = params.get('view');
-  const scope = view === 'history' ? 'closed' : view === 'paused' ? 'paused'
-    : GROUPS.find(group => group.key === view)?.key ?? 'all';
-  // Keep legacy scheduled links to upcoming checks, including a turn already in progress.
-  const { filters, visible, groups } = useMemo(() => {
-    const filters = [{ key: 'all', label: 'allTasks', accent: '', rows: matches }, ...GROUPS.map(group =>
-      ({ ...group, rows: matches.filter(item => item.group === group.key ||
-        (group.key === 'scheduled' && hasUpcomingRozCheck(item.task, now))) }))];
-    const visible = scope === 'paused' ? matches.filter(item => item.status === 'paused')
-      : filters.find(filter => filter.key === scope)!.rows;
-    const groups = GROUPS.map(group => {
-      const rows = visible.filter(row => row.group === group.key)
-        .sort((a, b) => Number(a.status === 'paused') - Number(b.status === 'paused'));
-      return { ...group, rows };
-    });
-    return { filters, visible, groups };
-  }, [matches, scope, now]);
+  const filters = [{ key: 'all', label: 'allTasks', accent: '' } as const, ...GROUPS];
+  const groups = useMemo(() => GROUPS.map(group => {
+    const rows = items.filter(row => row.group === group.key)
+      .sort((a, b) => Number(a.status === 'paused') - Number(b.status === 'paused'));
+    return { ...group, rows };
+  }), [items]);
+  const hasHistoryGroup = scope === 'all' && !search && counts.closed > 0;
+  const empty = !items.length && !hasHistoryGroup && !loading;
   const activeFilter = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // A deep link or browser Back can select a filter beyond the phone's visible strip.
@@ -126,20 +118,20 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label={t('filterTasks')} className="roz-filters flex max-w-full gap-1 overflow-x-auto rounded-xl border bg-card p-[3px]">
-          {filters.map(({ key, label, accent, rows }) => (
+          {filters.map(({ key, label, accent }) => (
             <button key={key} ref={key === scope ? activeFilter : null} type="button" aria-pressed={key === scope} onClick={() => select(key)}
               className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium transition-colors focus-visible:outline-primary ${key === scope
                 ? 'bg-foreground text-card' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'}`}>
-              {key !== scope && rows.length > 0 && (key === 'attention' || key === 'active') && (
+              {key !== scope && counts[key] > 0 && (key === 'attention' || key === 'active') && (
                 <span aria-hidden className={`size-1.5 rounded-full ${accent}`} />
               )}
-              <span>{t(label)}</span><span className="text-[11px] font-semibold tabular-nums opacity-80">{rows.length}</span>
+              <span>{t(label)}</span><span className="text-[11px] font-semibold tabular-nums opacity-80">{counts[key]}</span>
             </button>
           ))}
         </div>
         <div className="relative flex w-full items-center sm:w-[268px]">
           <Search aria-hidden size={14} className="pointer-events-none absolute start-3 text-muted-foreground" />
-          <input ref={input} type="search" aria-label={t('searchTasks')} placeholder={t('searchTasks')}
+          <input ref={input} type="search" maxLength={200} aria-label={t('searchTasks')} placeholder={t('searchTasks')}
             value={query} onChange={event => setQuery(event.target.value)}
             className="h-9 w-full rounded-[10px] border bg-card pe-8 ps-9 text-[13px] outline-none focus:border-primary [&::-webkit-search-cancel-button]:hidden" />
           {!query && <kbd aria-hidden className="absolute end-2 hidden rounded border bg-muted/40 px-1.5 font-sans text-xs text-muted-foreground sm:block">/</kbd>}
@@ -153,7 +145,7 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
         {command.error}
         <button type="button" className="rounded p-1 hover:bg-muted" aria-label={t('common:buttons.close')} onClick={command.clearError}><X size={16} /></button>
       </div>}
-      {!visible.length ? (
+      {empty ? (
         <div className="rounded-[14px] border border-dashed bg-card px-5 py-9 text-center text-[13px] text-muted-foreground">
           <p role="status">{t(search || scope !== 'all' ? 'noMatchingTasks' : 'empty')}</p>
           {(search || scope !== 'all') && (
@@ -163,11 +155,11 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
           )}
         </div>
       ) : groups.map(({ key, rows, label }) => {
-        if (!rows.length) return null;
-        const collapsible = key === 'closed' && scope === 'all' && !search;
+        const collapsible = key === 'closed' && hasHistoryGroup;
+        if (!rows.length && !collapsible) return null;
         const heading = <>
           <span>{t(label)}</span>
-          <span className="text-xs font-medium tabular-nums text-muted-foreground">{rows.length}</span>
+          <span className="text-xs font-medium tabular-nums text-muted-foreground">{key === 'closed' ? counts.closed : rows.length}</span>
         </>;
         if (key === 'active') {
           return <ActiveTaskGroup key={key} rows={rows} heading={heading} command={command} now={now} />;
@@ -199,6 +191,13 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
           </section>
         );
       })}
+      {loading && !page && <p role="status" className="text-center text-sm text-muted-foreground">{t('common:status.loading')}</p>}
+      {page && page.nextOffset !== null && (
+        <button type="button" disabled={loading} onClick={loadMore}
+          className="block w-full rounded-xl border bg-card px-4 py-2.5 text-sm font-medium tabular-nums hover:bg-muted disabled:opacity-60">
+          {loading ? t('common:status.loading') : t('loadMoreTasks', { shown: page.items.length, total: page.total })}
+        </button>
+      )}
     </>
   );
 }
@@ -207,23 +206,26 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
 export function RozTasksView() {
   const { t } = useTranslation('roz');
   const id = useMatch('/roz/tasks/:id')?.params.id;
-  const { tasks, receivedAt, detail, error, loaded, refresh } = useRozTasks(id);
+  const [params] = useSearchParams();
+  const view = params.get('view');
+  const scope = view === 'history' ? 'closed' : view === 'paused' ? 'paused'
+    : GROUPS.find(group => group.key === view)?.key ?? 'all';
   // Keep the reader's history group open after returning from task details.
   const [showClosed, setShowClosed] = useState(false);
   // Preserve local search across detail visits without publishing it in the URL.
   const [query, setQuery] = useState('');
+  const { live, detail, error, refresh, ...pages } = useRozTasks(id, scope, showClosed, query.trim());
 
   return (
     <div className="flex-1 overflow-y-auto bg-muted/30">
       <div className={`mx-auto px-4 py-5 sm:px-6 sm:py-7 ${id ? 'max-w-6xl space-y-4 [overflow-wrap:anywhere]' : 'max-w-5xl space-y-[22px]'}`}>
         {error && <p role="alert" className="text-destructive">{error}</p>}
-        {!loaded ? (
-          !error && <p role="status">{t('common:status.loading')}</p>
-        ) : id ? (
-          detail && <TaskDetailView key={id} detail={detail} refresh={refresh} />
-        ) : (
-          <TaskList tasks={tasks} refresh={refresh} now={receivedAt} query={query} setQuery={setQuery} showClosed={showClosed} setShowClosed={setShowClosed} />
-        )}
+        {id && detail ? (
+          <TaskDetailView key={id} detail={detail} refresh={refresh} />
+        ) : !id && live ? (
+          <TaskList live={live} {...pages} scope={scope} refresh={refresh} query={query} setQuery={setQuery}
+            showClosed={showClosed} setShowClosed={setShowClosed} />
+        ) : !error && <p role="status">{t('common:status.loading')}</p>}
       </div>
     </div>
   );

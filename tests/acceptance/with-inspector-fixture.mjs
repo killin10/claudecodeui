@@ -84,7 +84,7 @@ export async function withInspectorFixture(scenario, exercise) {
       if (r.status() >= 400 && r.url().startsWith(origin))
         console.log('HTTP', r.status(), new URL(r.url()).pathname);
     });
-    await exercise({ page, ctx, origin, out, meta, outgoing, pageErrors, child });
+    await exercise({ page, ctx, origin, out, meta, outgoing, pageErrors, child, databasePath: env.DATABASE_PATH });
   } catch (err) {
     if (page) {
       await writeFile(out + '/failure.txt', (await page.locator('body').innerText()).slice(-10000));

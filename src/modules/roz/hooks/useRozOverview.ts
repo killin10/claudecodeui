@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
 import { api, readApiJson } from '@/shared/api';
 import { ROZ_TASK_STATES } from '@/shared/constants';
-import { hasUpcomingRozCheck } from '@/shared/utils';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import type { ServerEvent } from '@/shared/types';
-import { taskDisplayStatus } from '@shared/roz';
-import type { RozSettings, RozTask } from '@shared/roz';
+import { hasUpcomingRozCheck, taskDisplayStatus } from '@shared/roz';
+import type { RozSettings, RozTask, RozTaskListItem } from '@shared/roz';
 
 /** Highest-priority status to emphasize in Roz entry points. */
 export type RozVisualState = 'paused' | 'attention' | 'replying' | 'unread' | 'active' | 'scheduled' | 'idle';
@@ -116,6 +115,31 @@ function publishOverview(next: RozOverview): void {
   }
 }
 
+// The list owns live polling while mounted. Register before sidebar/header effects can
+// request the legacy history page; the conversation still needs it for its inspector.
+let listSnapshot: RozTask[] | undefined;
+
+/** Lets useRozTasks feed the unfiltered live rows to all overview subscribers. */
+export function useTaskListOverview(items: RozTaskListItem[] | undefined, enabled: boolean) {
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    listSnapshot = [];
+    return () => {
+      listSnapshot = undefined;
+      queueMicrotask(() => {
+        if (!listSnapshot && listeners.size) void fetchRozOverview({ queueIfInFlight: true });
+      });
+    };
+  }, [enabled]);
+
+  useLayoutEffect(() => {
+    if (!enabled || !items) return;
+    // The legacy overview contract uses full tasks, but never displays instruction text.
+    listSnapshot = items.map(item => ({ ...item, requirement: '', criteria: '' }));
+    if (listeners.size) publishOverview(deriveRozOverview(listSnapshot, cachedOverview));
+  }, [enabled, items]);
+}
+
 let nameRevision = 0;
 
 /** Called by RozSettings on a successful write even if the socket is temporarily disconnected. */
@@ -143,12 +167,14 @@ async function fetchRozOverview(options: { queueIfInFlight?: boolean } = {}): Pr
   request = (async () => {
     try {
       const [tasksRes, settingsRes] = await Promise.all([
-        Promise.resolve(tasksApi()),
+        listSnapshot ? null : Promise.resolve(tasksApi()),
         typeof settingsApi === 'function' ? Promise.resolve(settingsApi()).catch(() => null) : Promise.resolve(null),
       ]);
-      if (!tasksRes || currentGeneration !== generation) return;
-      const tasks = await readApiJson<RozTask[]>(tasksRes);
+      if (currentGeneration !== generation) return;
+      const legacy = tasksRes ? await readApiJson<RozTask[]>(tasksRes) : undefined;
       const settings = settingsRes ? await readApiJson<RozSettings>(settingsRes).catch(() => null) : null;
+      const tasks = listSnapshot ?? legacy;
+      if (!tasks) return;
       if (listeners.size > 0 && currentGeneration === generation) {
         const next = deriveRozOverview(Array.isArray(tasks) ? tasks : [], settings);
         // A stale GET or transient settings failure must not undo a confirmed rename.

@@ -19,7 +19,10 @@ import {
   type RozTask,
 } from '@/shared/index.js';
 
-import { ROZ_NAME_LIMIT, DEFAULT_ROZ_AUXILIARY, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST, inheritedPermissionMode } from '../../../shared/roz.js';
+import {
+  ROZ_NAME_LIMIT, DEFAULT_ROZ_AUXILIARY, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST,
+  inheritedPermissionMode, matchesTaskScope, type RozTaskPage, type RozTaskScope,
+} from '../../../shared/roz.js';
 import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
 import { availableAuxiliary, validateConsolidationSettings, validateDigestSettings } from './roz-digest-settings.js';
@@ -772,6 +775,36 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
   );
 }
 
+// A single read snapshot keeps counts and the open/history boundary consistent. In search,
+// page the selected live rows first, then the matching history in descending update order.
+function taskList(owner: number, term: string, scope: RozTaskScope, offset: number, limit: number): RozTaskPage {
+  const query = bounded(term, 'query', 200, true);
+  return getConnection().transaction(() => {
+    const now = Date.now();
+    const source = rozDb.taskList(owner, query, now);
+    const open = source.open();
+    const closedCount = source.closedCount();
+    const counts = { all: open.length + closedCount, closed: closedCount, attention: 0, scheduled: 0, active: 0 };
+    for (const task of open) {
+      for (const filter of ['attention', 'active', 'scheduled'] as const) {
+        if (matchesTaskScope(task, filter, now)) counts[filter]++;
+      }
+    }
+    const live = scope === 'all' ? open : open.filter(task => matchesTaskScope(task, scope, now));
+    const includeHistory = scope === 'closed' || (scope === 'all' && !!query);
+    const total = live.length + (includeHistory ? closedCount : 0);
+    const paged = !!query || scope === 'closed';
+    const rows = paged ? live.slice(offset, offset + limit) : live;
+    if (includeHistory && offset + rows.length < total && rows.length < limit) {
+      rows.push(...source.closed(limit - rows.length, Math.max(0, offset - live.length)));
+    }
+    source.attach(rows);
+    const items = rows.map(({ requirement: _requirement, criteria: _criteria, ...item }) => item);
+    const nextOffset = paged && offset + items.length < total ? offset + items.length : null;
+    return { items, counts, closedCount, total, nextOffset, now };
+  })();
+}
+
 function runPage(owner: number, id: string, beforeRun?: string) {
   const limit = 30;
   const runs = rozDb.listTaskRuns(owner, id, { limit: limit + 1, beforeRun });
@@ -870,6 +903,7 @@ export const rozService = {
   displayName,
   ensureRozSession,
   list,
+  taskList,
   detail,
   olderRuns(owner: number, id: string, beforeRun: string) {
     task(owner, id);

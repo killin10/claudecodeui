@@ -9,7 +9,7 @@ import { TaskReviewStatus } from '@/modules/roz/TaskStatus';
 import { rozSessionLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
 import { ROZ_TASK_STATES } from '@/shared/constants';
 import { taskDisplayStatus } from '@shared/roz';
-import type { RozTask } from '@shared/roz';
+import type { RozTaskListItem } from '@shared/roz';
 
 const MARGIN = 12;
 const GAP = 8;
@@ -58,7 +58,7 @@ function place(panel: HTMLElement) {
 }
 
 /** ActiveTaskGroup keeps the preview in node tab order but outside the clipped, transformed canvas. */
-export function TaskNodePreview({ task, now, preview }: { task: RozTask; now: number; preview: string }) {
+export function TaskNodePreview({ task, now, preview }: { task: RozTaskListItem; now: number; preview: string }) {
   const { t } = useTranslation('roz');
   const panel = useRef<HTMLDivElement>(null);
   const { color, icon: Icon } = ROZ_TASK_STATES[taskDisplayStatus(task)];

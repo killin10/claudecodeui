@@ -5,11 +5,11 @@ import { CircleAlert, CircleCheck, CircleDashed } from 'lucide-react';
 
 import { rozTaskLink } from '@/modules/roz/utils/rozNavigation';
 import { ROZ_TASK_STATES, ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
-import type { RozTask } from '@shared/roz';
+import type { RozTaskListItem } from '@shared/roz';
 
 /** TaskListRow shows compact progress; TaskDashboard always exposes the full list of parents. */
 export function TaskDependencies({ task, className = '', compact = false }: {
-  task: RozTask; className?: string; compact?: boolean;
+  task: RozTaskListItem; className?: string; compact?: boolean;
 }) {
   const { t } = useTranslation('roz');
   // Let the reader inspect longer joins without leaving the list.

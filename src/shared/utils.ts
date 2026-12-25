@@ -7,7 +7,6 @@ import { twMerge } from 'tailwind-merge';
 
 import { CLI_DEFAULT_SENTINEL_LABELS, CLI_DEFAULT_SENTINELS, PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
 import type { ChatMessage, LLMProvider, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand, WorkspaceFilePanel } from '@/shared/types';
-import type { RozTask } from '@shared/roz';
 
 //----------------- TAB-LOCAL WORKSPACE MEMORY ------------
 
@@ -227,16 +226,6 @@ export function isGroupedChatMessage(message: ChatMessage, previous: ChatMessage
     return false;
   }
   return message.type === 'assistant' || message.type === 'user' || message.type === 'tool' || message.type === 'error';
-}
-
-// ---------------------------
-
-//----------------- ROZ SCHEDULING ------------
-
-/** The scheduled deep link and overview include upcoming checks even while a run is active. */
-export function hasUpcomingRozCheck(task: RozTask, now: number): boolean {
-  return Boolean(task.nextCheck && task.nextCheck > now)
-    && task.status !== 'stopped' && task.status !== 'completed' && task.status !== 'paused';
 }
 
 // ---------------------------
