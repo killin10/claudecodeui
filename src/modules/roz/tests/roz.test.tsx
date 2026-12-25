@@ -1834,7 +1834,7 @@ describe('roz UI', () => {
     expect(row('Join').textContent).toContain('1/4');
     expect(ui.queryByText('Read the log')).toBeNull();
     expect(within(row('Parent')).getByTitle('/tmp/example/').textContent).toBe('example');
-    expect(within(row('Child')).queryByText('test')).toBeNull();
+    expect(within(row('Child')).getByText('Pi · test')).toBeTruthy();
     fireEvent.pointerEnter(row('Parent'));
     expect(row('Join').dataset.related).toBe('true');
     fireEvent.pointerLeave(row('Parent'));
@@ -1972,6 +1972,41 @@ describe('roz UI', () => {
     expect(rows.map(row => row.dataset.depth)).toEqual(['0', '1', '2', '2', '1']);
     expect(rows.map(row => Array.from(row.querySelectorAll<HTMLElement>('.roz-rail'), rail => rail.style.getPropertyValue('--column'))))
       .toEqual([[], ['0'], ['0', '1'], ['0'], []]);
+  });
+
+  it('shows compact execution details under the schedule title without changing its link name', async () => {
+    const model = 'zhipuai-coding-plan/glm-5.4';
+    const cwd = '/work/code-review-workspace/';
+    const ui = renderList([{ ...cronTask, provider: 'opencode', model, cwd, summary: 'All clear' }]);
+    const link = await ui.findByRole('link', { name: cronTask.title });
+    expect(within(link).getByTitle(model).textContent).toBe('OpenCode · glm-5.4');
+    expect(within(link).getByTitle(cwd).textContent).toBe('code-review-workspace');
+    expect(ui.getByText('All clear')).toBeTruthy();
+  });
+
+  it('shows the configured executor and model for active, nested, joined and attention rows', async () => {
+    const ui = renderList([
+      { ...listTask, id: 'run', title: 'Run', model: 'openai/gpt-6.3-astra' },
+      { ...listTask, id: 'child', title: 'Merge Train', status: 'queued', dependsOn: ['run'],
+        provider: 'codex', model: 'mini', cwd: '/work/train' },
+      { ...listTask, id: 'join', title: 'Join', status: 'queued', dependsOn: ['other', 'missing'], model: 'pi-default', cwd: '' },
+      { ...detailTask, model: 'openai/gpt-6.3-astra' },
+    ]);
+    await ui.findByText('Proceed?');
+    const row = (name: string) => ui.getByRole('link', { name }).closest('article')!;
+    expect(within(row('Run')).getByText('Pi · gpt-6.3-astra')).toBeTruthy();
+    expect(row('Merge Train').dataset.depth).toBe('1');
+    expect(within(row('Merge Train')).getByText('Codex · mini')).toBeTruthy();
+    expect(within(row('Merge Train')).getByTitle('/work/train').textContent).toBe('train');
+    expect(within(row('Join')).getByText('Pi · defaultModel')).toBeTruthy();
+    expect(row('Join').textContent).not.toContain('pi-default');
+    expect(within(row('Proceed?')).getByText('Pi · gpt-6.3-astra')).toBeTruthy();
+  });
+
+  it('keeps execution and directory details out of closed rows', async () => {
+    const ui = renderList([{ ...listTask, status: 'completed', model: 'openai/gpt-6.3-astra' }], '?view=closed');
+    const row = await ui.findByRole('article');
+    expect(row.textContent).not.toMatch(/Pi|gpt-6.3-astra|example/);
   });
 
   it('sorts paused schedules last and keeps legacy paused links accessible', async () => {

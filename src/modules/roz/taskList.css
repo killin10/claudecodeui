@@ -46,16 +46,27 @@
 .roz-row:is(:hover, :focus-within) .roz-more button, .roz-more button[aria-expanded=true] { opacity: 1; }
 .roz-state { flex: none; max-width: 30%; font-size: 12.5px; font-weight: 500; text-align: end; }
 .roz-meta {
+  --separator: 19px;
   position: relative;
   display: flex;
   flex-wrap: wrap;
+  column-gap: var(--separator);
+  overflow: hidden;
   color: var(--sub);
   margin-top: 4px;
   font-size: 12px;
   line-height: 18px;
 }
 .roz-meta > * { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: inherit; }
-.roz-meta > * + *::before { content: '·'; margin-inline: 8px; color: var(--sub); }
+/* Place dots in the gaps so the row clips the leading dot after a wrap. */
+.roz-meta > * + *::before {
+  content: '·';
+  position: absolute;
+  margin-inline-start: calc(-1 * var(--separator));
+  width: var(--separator);
+  text-align: center;
+  color: var(--sub);
+}
 .roz-meta [title]:hover, .roz-next:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 
 .roz-list[data-group=attention] .roz-cards { display: grid; gap: 8px; border: 0; background: none; }
@@ -117,6 +128,9 @@
 .roz-clockbar > span { color: var(--sub); font-size: 12px; }
 .roz-list[data-group=scheduled] .roz-row { min-height: 48px; padding-block: 9px; }
 .roz-schedule-name { display: flex; align-items: center; gap: 14px; font-size: 14px; font-weight: 500; }
+.roz-schedule-name .roz-hit { flex: 1; }
+.roz-schedule-name .roz-meta { flex-wrap: nowrap; }
+.roz-schedule-name .roz-meta > :first-child:not(:last-child) { flex-shrink: 0; max-width: 70%; }
 .roz-next { position: relative; justify-self: end; text-align: end; font-weight: 500; font-variant-numeric: tabular-nums; }
 .roz-row[data-status=paused] { color: var(--sub); }
 .roz-row[data-status=paused] .roz-next { font-weight: 400; }
@@ -134,7 +148,7 @@
 }
 @container (max-width: 700px) {
   .roz-row { --inset: 14px; --step: min(22px, calc(30cqi / var(--levels))); padding-inline-end: 48px; gap: 10px; }
-  .roz-meta > * + *::before { margin-inline: 5px; }
+  .roz-meta { --separator: 13px; }
   .roz-state { align-self: start; margin-top: 2px; font-size: 12px; }
   .roz-list:not([data-group=closed]) .roz-more { top: 3px; transform: none; }
   .roz-list[data-group=attention] .roz-row { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 6px; }

@@ -11,7 +11,7 @@ import { TaskReviewStatus } from '@/modules/roz/TaskStatus';
 import { ROZ_CONVERSATION_PATH, rozReplyLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
 import { ROZ_TASK_STATES, ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
 import { formatDateTime24, isCliDefaultSentinel } from '@/shared/utils';
-import { taskDisplayStatus } from '@shared/roz';
+import { rozProviders, taskDisplayStatus } from '@shared/roz';
 import type { RozTask } from '@shared/roz';
 
 function UpdatedTime({ updated, now }: { updated: number; now: number }) {
@@ -65,6 +65,16 @@ function NextRun({ task, now }: Pick<RowProps, 'task' | 'now'>) {
   </Link>;
 }
 
+function ExecutionMeta({ task }: { task: RozTask }) {
+  const { t } = useTranslation('roz');
+  const model = task.model && !isCliDefaultSentinel(task.model) ? task.model : undefined;
+  const directory = task.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || task.cwd;
+  return <>
+    <span title={model}>{rozProviders[task.provider]} · {model?.split('/').at(-1) || t('defaultModel')}</span>
+    {directory && <span title={task.cwd}>{directory}</span>}
+  </>;
+}
+
 function ScheduleRow({ task, now, preview }: Pick<RowProps, 'task' | 'now' | 'preview'>) {
   const { t } = useTranslation('roz');
   const status = taskDisplayStatus(task);
@@ -77,7 +87,10 @@ function ScheduleRow({ task, now, preview }: Pick<RowProps, 'task' | 'now' | 'pr
   return <>
     <div className="roz-schedule-name">
       <Icon aria-hidden size={17} className="shrink-0 text-muted-foreground" />
-      <Link className="roz-hit" aria-label={task.title} to={rozTaskLink(task.id)} dir="auto">{task.title}</Link>
+      <Link className="roz-hit" aria-label={task.title} to={rozTaskLink(task.id)}>
+        <span dir="auto">{task.title}</span>
+        <span className="roz-meta text-xs font-normal text-muted-foreground"><ExecutionMeta task={task} /></span>
+      </Link>
     </div>
     <span className="flex min-w-0 items-center gap-2">
       {idle && failed && <CircleAlert aria-hidden size={15} className="shrink-0 text-destructive" />}
@@ -98,7 +111,6 @@ function WorkRow({ task, now, preview, group, depth }: RowProps) {
   const running = status === 'running';
   const label = t(waiting ? 'waitingForDeps' : running && task.activeSessionRole === 'reviewer' ? 'reviewing' : ROZ_TASK_STATUS_KEYS[status]);
   const { icon: Icon, color } = ROZ_TASK_STATES[status];
-  const directory = task.cwd?.split(/[\\/]/).filter(Boolean).at(-1) || task.cwd;
   const parent = depth ? task.dependencies?.[0] : null;
   return <>
     <Icon aria-hidden size={attention ? 20 : 18} className={`mt-0.5 shrink-0 self-start ${color}`} />
@@ -108,17 +120,14 @@ function WorkRow({ task, now, preview, group, depth }: RowProps) {
           {attention && preview ? preview : task.title}
         </span>
         {!attention && preview && <span className="mt-1 line-clamp-2 text-[13px] leading-5 text-foreground/80">{preview}</span>}
-        {(!joined || !waiting) && (
-          <span className="roz-meta">
-            {attention && <span className={`font-semibold ${color}`}>{label}</span>}
-            {attention && preview && <span>{task.title}</span>}
-            {waiting && parent && <span>{t('waitForTask', { title: parent.title })}</span>}
-            {directory && <span title={task.cwd}>{directory}</span>}
-            {running && task.model && !isCliDefaultSentinel(task.model) && <span title={task.model}>{task.model.split('/').at(-1)}</span>}
-            {running && task.reviewPolicy?.enabled && <TaskReviewStatus policy={task.reviewPolicy} />}
-            {!waiting && <UpdatedTime updated={task.updated} now={now} />}
-          </span>
-        )}
+        <span className="roz-meta">
+          {attention && <span className={`font-semibold ${color}`}>{label}</span>}
+          {attention && preview && <span>{task.title}</span>}
+          {waiting && parent && <span>{t('waitForTask', { title: parent.title })}</span>}
+          <ExecutionMeta task={task} />
+          {running && task.reviewPolicy?.enabled && <TaskReviewStatus policy={task.reviewPolicy} />}
+          {!waiting && <UpdatedTime updated={task.updated} now={now} />}
+        </span>
       </Link>
       {joined && <TaskDependencies compact task={task} className="roz-parents mt-1 leading-[18px]" />}
     </div>
