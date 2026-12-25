@@ -1819,7 +1819,7 @@ describe('roz UI', () => {
     return render(<MemoryRouter initialEntries={['/roz/tasks' + search]}><RozTasksView /></MemoryRouter>);
   }
 
-  it('nests visible single parents, highlights ancestors and descendants, and expands fan-in links', async () => {
+  it('nests visible single parents, highlights direct dependencies and expands fan-in links', async () => {
     const parent = { ...listTask, id: 'p', title: 'Parent' };
     const child: RozTask = { ...listTask, id: 'c', title: 'Child', status: 'queued', dependsOn: ['p'] };
     const done = { ...listTask, id: 'd', title: 'Done', status: 'completed' } as const;
@@ -1847,6 +1847,98 @@ describe('roz UI', () => {
     fireEvent.change(ui.getByRole('searchbox'), { target: { value: 'Child' } });
     expect(row('Child').dataset.depth).toBe('0');
     expect(within(row('Child')).getByRole('link', { name: /Parent/ })).toBeTruthy();
+  });
+
+  function highlightedTitles(container: HTMLElement) {
+    return Array.from(container.querySelectorAll('[data-related] .roz-hit'), link => link.getAttribute('aria-label'));
+  }
+
+  it('highlights only the immediate parent and child across active and attention rows', async () => {
+    const ui = renderList([
+      { ...listTask, id: 'a', title: 'A' },
+      { ...listTask, id: 'b', title: 'B', dependsOn: ['a'] },
+      { ...listTask, id: 'c', title: 'C', status: 'failed', dependsOn: ['b'] },
+      { ...listTask, id: 'd', title: 'D', dependsOn: ['c'] },
+      { ...listTask, id: 'e', title: 'E', dependsOn: ['d'] },
+    ]);
+    const source = await ui.findByRole('link', { name: 'C' });
+    const linked = () => highlightedTitles(ui.container);
+    fireEvent.pointerEnter(source);
+    expect(linked()).toEqual(['B', 'D']);
+    fireEvent.pointerLeave(source);
+    expect(linked()).toEqual([]);
+    act(() => source.focus());
+    expect(linked()).toEqual(['B', 'D']);
+    act(() => source.blur());
+    expect(linked()).toEqual([]);
+  });
+
+  it.each(['closed', 'scheduled'])('excludes %s rows from both sides of hover and keyboard highlighting', async group => {
+    const excluded = group === 'closed' ? { ...listTask, status: 'completed' as const } : cronTask;
+    const ui = renderList([
+      { ...excluded, id: 'before', title: 'Before' },
+      { ...listTask, id: 'work', title: 'Work', dependsOn: ['before'] },
+      { ...listTask, id: 'next', title: 'Next', dependsOn: ['work'] },
+      { ...excluded, id: 'after', title: 'After', dependsOn: ['work', 'before'] },
+    ]);
+    const work = await ui.findByRole('link', { name: 'Work' });
+    if (group === 'closed') fireEvent.click(ui.getByRole('button', { name: /closedTasks/, expanded: false }));
+    const before = ui.getByRole('link', { name: 'Before' });
+    const linked = () => highlightedTitles(ui.container);
+    fireEvent.pointerEnter(work);
+    expect(linked()).toEqual(['Next']);
+    fireEvent.pointerLeave(work);
+    fireEvent.pointerEnter(before);
+    expect(linked()).toEqual([]);
+    fireEvent.pointerLeave(before);
+    act(() => work.focus());
+    expect(linked()).toEqual(['Next']);
+    fireEvent.pointerEnter(before);
+    expect(linked()).toEqual([]);
+    fireEvent.pointerLeave(before);
+    expect(linked()).toEqual(['Next']);
+    fireEvent.pointerEnter(work);
+    act(() => before.focus());
+    expect(linked()).toEqual([]);
+  });
+
+  async function refreshList(tasks: RozTask[]) {
+    rozApi.tasks.mockResolvedValueOnce(Response.json(tasks));
+    await act(async () => {
+      for (const listener of wsListeners) listener({ kind: 'roz_task_event' });
+    });
+  }
+
+  it.each(['closed', 'scheduled'])('forgets a %s hover when focus leaves before the pointer', async group => {
+    const before = group === 'closed' ? { ...listTask, status: 'completed' as const } : cronTask;
+    const work = { ...listTask, id: 'work', title: 'Work', dependsOn: [before.id] };
+    const next = { ...listTask, id: 'next', title: 'Next', dependsOn: ['work'] };
+    const ui = renderList([before, work, next]);
+    const link = await ui.findByRole('link', { name: 'Work' });
+    if (group === 'closed') fireEvent.click(ui.getByRole('button', { name: /closedTasks/, expanded: false }));
+    const excluded = ui.getByRole('link', { name: before.title });
+    act(() => link.focus());
+    expect(highlightedTitles(ui.container)).toEqual(['Next']);
+    fireEvent.pointerEnter(excluded);
+    act(() => ui.getByRole('searchbox').focus());
+    fireEvent.pointerLeave(excluded);
+    await refreshList([{ ...before, status: 'failed', displayStatus: 'failed' }, work, next]);
+    expect(ui.getByRole('link', { name: before.title }).closest('section')?.dataset.group).toBe('attention');
+    expect(highlightedTitles(ui.container)).toEqual([]);
+  });
+
+  it('does not restore stale keyboard focus when a closed task returns to active work', async () => {
+    const work = { ...listTask, id: 'work', title: 'Work' };
+    const next = { ...listTask, id: 'next', title: 'Next', dependsOn: ['work'] };
+    const ui = renderList([work, next]);
+    const link = await ui.findByRole('link', { name: 'Work' });
+    act(() => link.focus());
+    expect(highlightedTitles(ui.container)).toEqual(['Next']);
+    await refreshList([{ ...work, status: 'completed' }, next]);
+    expect(ui.queryByRole('link', { name: 'Work' })).toBeNull();
+    await refreshList([work, next]);
+    expect(ui.getByRole('link', { name: 'Work' })).not.toBe(document.activeElement);
+    expect(highlightedTitles(ui.container)).toEqual([]);
   });
 
   it('does not retain pointer focus or simulated touch hover after expanding dependencies or switching menus', async () => {

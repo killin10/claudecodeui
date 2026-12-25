@@ -40,8 +40,8 @@ type RowProps = {
   rails: number[];
   levels: number;
   related: boolean;
-  hover: Dispatch<SetStateAction<string | undefined>>;
-  focus: Dispatch<SetStateAction<string | undefined>>;
+  hover?: Dispatch<SetStateAction<string | undefined>>;
+  focus?: Dispatch<SetStateAction<string | undefined>>;
   command: ReturnType<typeof useTaskListCommand>;
 };
 
@@ -144,21 +144,21 @@ export const TaskListRow = memo(function TaskListRow(props: RowProps) {
     <article className="roz-row group" data-depth={depth} data-branch={branch || undefined}
       data-related={related || undefined} data-status={status}
       style={{ '--depth': depth, '--levels': levels } as CSSProperties}
-      onPointerEnter={event => {
+      onPointerEnter={hover && (event => {
         if (event.pointerType !== 'touch' && !window.matchMedia?.('(hover: none)').matches) hover(task.id);
-      }}
-      onPointerLeave={() => hover(clearOwn)}
-      onPointerDown={() => focus(clearOwn)}
-      onFocus={event => {
+      })}
+      onPointerLeave={hover && (() => hover(clearOwn))}
+      onPointerDown={focus && (() => focus(clearOwn))}
+      onFocus={focus && (event => {
         // Menu/dialog portals bubble through React but are not part of the row surface.
         const inRow = event.currentTarget.contains(event.target);
-        if (!inRow || event.target.matches(':focus-visible')) hover(undefined);
+        if (!inRow || event.target.matches(':focus-visible')) hover?.(undefined);
         focus(inRow && event.target.matches(':focus-visible') ? task.id : undefined);
-      }}
-      onBlur={event => {
+      })}
+      onBlur={focus && (event => {
         if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
         focus(clearOwn);
-      }}>
+      })}>
       {rails.map(column => <span key={column} aria-hidden className="roz-rail" style={{ '--column': column } as CSSProperties} />)}
       {group === 'closed' ? <>
         <span className={`size-1.5 shrink-0 rounded-full bg-current ${ROZ_TASK_STATES[status].color}`}

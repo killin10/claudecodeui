@@ -77,29 +77,20 @@ function orderRows(rows: Item[]) {
   return { ordered, levels: Math.max(1, ...ordered.map(row => row.depth)) };
 }
 
-// Walk each direction separately so a join never highlights unrelated siblings.
-function relatedTasks(items: Item[], source?: string) {
+function supportsHighlight(group: Item['group']) {
+  return group === 'attention' || group === 'active';
+}
+
+function relatedTasks(tasks: Map<string, RozTask>, source?: string) {
   const related = new Set<string>();
   if (!source) return related;
-  const parents = new Map(items.map(({ task }) => [task.id, task.dependsOn ?? []]));
-  const children = new Map<string, string[]>();
-  for (const [id, ids] of parents) {
-    for (const parent of ids) {
-      const siblings = children.get(parent) ?? [];
-      siblings.push(id);
-      children.set(parent, siblings);
-    }
-  }
-  for (const graph of [parents, children]) {
-    const pending = [source];
-    const seen = new Set(pending);
-    while (pending.length) {
-      for (const next of graph.get(pending.pop()!) ?? []) {
-        if (seen.has(next)) continue;
-        seen.add(next);
-        related.add(next);
-        pending.push(next);
-      }
+  const current = tasks.get(source);
+  if (!current) return related;
+
+  const parents = new Set(current.dependsOn);
+  for (const task of tasks.values()) {
+    if (task.id !== source && (parents.has(task.id) || task.dependsOn?.includes(source))) {
+      related.add(task.id);
     }
   }
   return related;
@@ -159,8 +150,17 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
     });
     return { filters, visible, groups };
   }, [matches, scope, now]);
-  const source = hovered ?? focused;
-  const related = relatedTasks(items, visible.some(row => row.task.id === source) ? source : undefined);
+  const highlightable = useMemo(() => new Map(visible.filter(row => supportsHighlight(row.group))
+    .map(({ task }) => [task.id, task])), [visible]);
+  const activeFocus = focused && highlightable.has(focused) ? focused : undefined;
+  // Regrouping can unmount a row without blur or pointerleave. An excluded hover
+  // only masks a live keyboard focus, so discard it as soon as that focus leaves.
+  if (focused && !activeFocus) setFocused(undefined);
+  if (hovered && !highlightable.has(hovered)) {
+    if (!activeFocus || !visible.some(row => row.task.id === hovered)) setHovered(undefined);
+  }
+  const related = relatedTasks(highlightable, hovered ?? activeFocus);
+
   const activeFilter = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // A deep link or browser Back can select a filter beyond the phone's visible strip.
@@ -228,6 +228,9 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
         </div>
       ) : groups.map(({ key, rows, label, ordered, levels }) => {
         if (!rows.length) return null;
+        const highlight = supportsHighlight(key);
+        // Hovering an excluded row temporarily masks a keyboard highlight until the pointer leaves.
+        const hover = highlight || activeFocus ? setHovered : undefined;
         const collapsible = key === 'closed' && scope === 'all' && !search;
         const heading = <>
           <span>{t(label)}</span>
@@ -251,10 +254,11 @@ function TaskList({ tasks, refresh, now, query, setQuery, showClosed, setShowClo
               </>}
             </div>
             {(!collapsible || showClosed) && (
-              <div className="roz-cards">
+              <div className="roz-cards" onFocus={highlight ? undefined : () => setHovered(undefined)}>
                 {ordered.map(({ row: { task, preview }, depth, branch, rails }) => (
                   <TaskListRow key={task.id} task={task} now={now} group={key} preview={preview} depth={depth}
-                    branch={branch} rails={rails} levels={levels} related={related.has(task.id)} hover={setHovered} focus={setFocused} command={command} />
+                    branch={branch} rails={rails} levels={levels} related={related.has(task.id)} command={command}
+                    hover={hover} focus={highlight ? setFocused : undefined} />
                 ))}
               </div>
             )}
