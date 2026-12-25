@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { FollowupsContext as Context } from '@/modules/roz/context/FollowupsContext';
 import type { ChatMessage } from '@/shared/types';
 import { cn } from '@/shared/utils';
+import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import { useFollowups } from '@/modules/roz/hooks/useFollowups';
 import { FOLLOWUP_DAY, FOLLOWUP_LIMITS as limits, type Followup, type RozTaskEvent } from '@shared/roz';
 
@@ -79,6 +80,15 @@ export function MessageFollowup({ message }: { message: ChatMessage }) {
   )
     return null;
   return <SaveButton message={message} />;
+}
+
+function SourcePreview({ excerpt, state }: { excerpt?: string; state: State }) {
+  if (!excerpt) return null;
+  return (
+    <div dir="auto" tabIndex={0} className="max-h-[min(45dvh,24rem)] min-w-0 overflow-y-auto overscroll-contain rounded px-1 focus-visible:outline-primary">
+      <TaskMarkdown onNavigate={() => state.setPanel(false)}>{excerpt}</TaskMarkdown>
+    </div>
+  );
 }
 
 function Row({ item, state, onContinue }: { item: Followup; state: State; onContinue?: () => void }) {
@@ -162,9 +172,9 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
           <p role="status" className="mb-1 font-medium">
             {t(preview.excerpt === undefined ? 'common:status.loading' : preview.missed ? 'followupPreview' : 'followupSource')}
           </p>
-          <p dir="auto" className="max-h-44 overflow-y-auto whitespace-pre-wrap">{preview.excerpt}</p>
+          <SourcePreview excerpt={preview.excerpt} state={state} />
           {preview.excerpt !== undefined && item.source.href && (
-            <Link className={primary + ' -ms-2'} to={item.source.href} onClick={() => state.setPanel(false)}>
+            <Link className={primary + ' -ms-2'} to={item.source.href} state={{ followupLocate: true }} onClick={() => state.setPanel(false)}>
               <Link2 size={13} />
               {t('followupLocate')}
             </Link>
@@ -318,7 +328,7 @@ function Contents({ state, onContinue }: { state: State; onContinue?: () => void
   if (state.preview?.id === 0) return (
     <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
       <p role="status" className="font-medium">{t('followupPreview')}</p>
-      <p dir="auto" className="whitespace-pre-wrap">{state.preview.excerpt}</p>
+      <SourcePreview excerpt={state.preview.excerpt} state={state} />
     </div>
   );
   const stale = state.items.some((i) => state.now - Math.max(i.updatedAt, i.snoozedUntil ?? 0) >= limits.stale);

@@ -114,6 +114,7 @@ async function requestSessionHistoryPage(
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
   const body = await response.json();
+  signal?.throwIfAborted();
   const data = body?.data ?? body;
   const messages: NormalizedMessage[] = Array.isArray(data.messages) ? data.messages : [];
 
@@ -791,6 +792,7 @@ export function useSessionStore() {
       limit?: number;
       /** Automatic restoration budgets each older page separately, including live-only pages. */
       singlePage?: boolean;
+      signal?: AbortSignal;
       canRequest?: CanRequestHistory;
       beforePublish?: () => void;
     } = {},
@@ -810,8 +812,8 @@ export function useSessionStore() {
           const data = await requestSessionHistoryPage(sessionId, {
             limit: opts.limit ?? SESSION_MESSAGES_PAGE_SIZE,
             offset,
-          });
-          if (!canRequest()) break;
+          }, opts.signal);
+          if (!canRequest() || opts.signal?.aborted) break;
           const olderMerge = mergeOlderServerPage(cachedMessages, data.messages);
           // Even if the tail grows again after a refresh, a matching suffix
           // on the returned page proves its new rows join the cached prefix.
@@ -865,7 +867,7 @@ export function useSessionStore() {
         if (changed) notify(sessionId);
         return { slot, prependedCount };
       } catch (error) {
-        console.error(`[SessionStore] fetchMore failed for ${sessionId}:`, error);
+        if (!opts.signal) console.error(`[SessionStore] fetchMore failed for ${sessionId}:`, error);
         if (changed) notify(sessionId);
         return { slot, prependedCount };
       }

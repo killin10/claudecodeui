@@ -367,6 +367,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     return () => { current = false; };
   }, [panel, preview, error]);
 
+  const lookupInterrupted = useCallback(() => setNote({ label: t('followupInterrupted') }), [t]);
   const previewSource = useCallback((id: number, excerpt?: string) => {
     if (!excerpt) return error();
     show(id);
@@ -456,6 +457,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     preview,
     togglePreview,
     previewSource,
+    lookupInterrupted,
     resume,
     draft,
     compose,

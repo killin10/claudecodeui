@@ -549,7 +549,7 @@ export function useChatSessionState({
   }, [observer]);
 
   const loadOlderMessages = useCallback(
-    async (container: HTMLDivElement, anchorCurrent?: () => boolean) => {
+    async (container: HTMLDivElement, anchorCurrent?: () => boolean, signal?: AbortSignal) => {
       if (!isActive) return false;
       if (!container || isLoadingMoreRef.current || isLoadingMoreMessages || pendingScrollRestoreRef.current) return false;
       // Reveal cached rows before asking the provider for another page.
@@ -569,8 +569,9 @@ export function useChatSessionState({
       try {
         const offset = messagesOffsetRef.current;
         const result = await sessionStore.fetchMore(selectedSession.id, {
-          // A manual scroll can skip live-only pages; a jump budgets each network request.
+          // A jump checks for its target after every page, even a live-only page.
           singlePage: Boolean(anchorCurrent),
+          signal,
           beforePublish: () => { arrivalState = latestScrollRestoreState(container, requestScrollState); },
           limit: SESSION_MESSAGES_PAGE_SIZE,
           canRequest: () => (
@@ -579,7 +580,7 @@ export function useChatSessionState({
             && (!anchorCurrent || anchorCurrent())
           ),
         });
-        if (!isActiveRef.current || activeSessionIdRef.current !== selectedSession.id) return false;
+        if (!isActiveRef.current || activeSessionIdRef.current !== selectedSession.id || signal?.aborted) return false;
         const { slot, prependedCount } = result;
         setHasMoreMessages(slot.hasMore);
         setTotalMessages(slot.total);
@@ -612,7 +613,7 @@ export function useChatSessionState({
           }
           setShowLoadAllOverlay(false);
         }
-        return true;
+        return !anchorCurrent || slot.offset > offset;
       } finally {
         isLoadingMoreRef.current = false;
         setIsLoadingMoreMessages(false);
@@ -1354,6 +1355,7 @@ export function useChatSessionState({
     currentSessionId,
     setCurrentSessionId,
     isLoadingSessionMessages,
+    historyOffsetRef: messagesOffsetRef,
     historySettled: Boolean(isActive && selectedSession && (
       (historyLoad?.id === selectedSession.id && !historyLoad.loading) || retrySession === selectedSession.id
     )),

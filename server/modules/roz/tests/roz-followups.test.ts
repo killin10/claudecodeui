@@ -642,7 +642,7 @@ test('duplicate and absent native text require selection; live main tools read o
   assert.equal(rozDb.followupQuestion(1, first.answer, null), 'Repeated');
   assert.equal(rozDb.followupQuestion(1, Number(second.input.anchor.ref), null), 'Repeated');
   assert.equal(followups.source(1, id).native?.unique, false);
-  const common = '文'.repeat(605);
+  const common = '文'.repeat(4100);
   db.prepare('UPDATE roz_timeline_entries SET body=? WHERE owner=1 AND role=\'user\' AND body=?').run(common + 'A', 'Repeated');
   db.prepare('UPDATE roz_timeline_entries SET body=? WHERE id=?').run(common + 'B', first.input.anchor.ref);
   const long = followups.source(1, id);
@@ -657,11 +657,17 @@ test('duplicate and absent native text require selection; live main tools read o
   assert.equal((await rpc(first.capability, { id: 1, method: 'tools/list' })).status, 401);
 });
 
+test('source keeps Markdown table rows beyond the old preview boundary', () => {
+  const body = '文'.repeat(575) + '\n\n### Results\n\n| A | B |\n|---|---|\n| 1 | 2 |';
+  const { id } = followups.create(1, message(body));
+  assert.equal(followups.source(1, id).excerpt, body);
+});
+
 test('legacy source exposes only a clipped, redacted excerpt without a native binding', () => {
-  const { id } = followups.create(1, message('Bearer do-not-return\npassword=do-not-return\n' + '中'.repeat(700)));
+  const { id } = followups.create(1, message('Bearer do-not-return\npassword=do-not-return\n' + '中'.repeat(4200)));
   const row = followups.source(1, id);
   assert.equal(row.native, undefined);
-  assert.equal(Array.from(row.excerpt).length, 600);
+  assert.equal(Array.from(row.excerpt).length, 4096);
   assert.ok(row.excerpt.startsWith('[REDACTED]'));
   assert.doesNotMatch(JSON.stringify(row), /do-not-return/);
   assert.equal(row.href, '/roz?followupSource=' + id);

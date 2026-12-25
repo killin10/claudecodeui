@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { FollowupsContext } from '@/modules/roz/context/FollowupsContext';
@@ -6,8 +6,7 @@ import type { useArchivedMainTurns } from '@/modules/roz/hooks/useArchivedMainTu
 import { followupSourceId, normalizeRozEventHash, rozEventHash } from '@/modules/roz/utils/rozNavigation';
 import { api, readApiJson } from '@/shared/api';
 import type { ChatHostExtension, ChatMessage } from '@/shared/types';
-import { MAX_OLDER_PAGES } from '@/shared/constants';
-import type { FollowupSource, RozTaskEvent } from '@shared/roz';
+import { FOLLOWUP_LIMITS, type FollowupSource, type RozTaskEvent } from '@shared/roz';
 
 function nativeMatcher(source: FollowupSource) {
   const { role, truncated } = source.native!;
@@ -26,11 +25,11 @@ export function useFollowupNavigation(
   { archive, loading, failed, loadOlder }: ReturnType<typeof useArchivedMainTurns>,
   eventsLoaded: boolean,
   events: RozTaskEvent[],
-): ChatHostExtension['messageJump'] {
-  const { key, search, hash: rawHash } = useLocation();
+) {
+  const { key, search, state, hash: rawHash } = useLocation();
   const hash = normalizeRozEventHash(rawHash);
   const navigate = useNavigate();
-  const { session, items, mode, failed: listFailed, previewSource, preview } = useContext(FollowupsContext)!;
+  const { session, items, mode, failed: listFailed, previewSource, preview, panel, lookupInterrupted } = useContext(FollowupsContext)!;
   const query = followupSourceId(search);
   // Shared event links have no router state. Match the event ref, not the Follow-up id.
   const card = !query && /^#roz-event-\d+$/.test(hash);
@@ -43,73 +42,121 @@ export function useFollowupNavigation(
   // A delivery card centers itself. Fetch its excerpt only if Chat could not mount it.
   const [missedCard, setMissedCard] = useState<string>();
   const eventExcerpt = card && !id && missedCard === key
-    ? events.find(row => !row.deleted && rozEventHash(row.id) === hash)?.body.slice(0, 600) : undefined;
+    ? events.find(row => !row.deleted && rozEventHash(row.id) === hash)?.body.slice(0, FOLLOWUP_LIMITS.excerpt) : undefined;
   // Do not replay a completed delivery on a tab switch while its hash remains.
   const [completed, setCompleted] = useState<string>();
-  const pending = visible && (card || Boolean(query)) && completed !== key;
+  const pending = (card || Boolean(query)) && completed !== key;
+  // A located archive row can predate the native window. Keep it mounted after clearing the URL.
+  const [locatedArchive, setLocatedArchive] = useState<string>();
+  // Count requests across both stores; a new visit starts at zero even for the same source.
+  const [visit, updateVisit] = useReducer((
+    current: { key: string; controller: AbortController; page: number } | null,
+    start: { key: string; controller: AbortController } | 'page',
+  ) => start === 'page' ? current && { ...current, page: current.page + 1 } : { ...start, page: 0 }, null);
+  useLayoutEffect(() => {
+    if (!pending || !visible) return;
+    const controller = new AbortController();
+    updateVisit({ key, controller });
+    return () => controller.abort();
+  }, [key, pending, visible]);
+  const page = visit?.page ?? 0;
+  const controller = visit?.key === key ? visit.controller : undefined;
+  const active = pending && visible && controller && !controller.signal.aborted;
   const source = resolved?.key === key ? resolved.source : undefined;
   const native = source?.native?.session === session ? source.native : undefined;
-  const archived = pending && archive.turns.some(turn => String(turn.id) === ref);
+  const archived = active && archive.turns.some(turn => String(turn.id) === ref);
+  const onPage = useCallback(() => updateVisit('page'), []);
 
-  const finish = useCallback((found: boolean, excerpt?: string) => {
+  const clearRoute = useCallback(() => {
+    // A cancelled event hash could otherwise center itself later on a manual scroll.
+    const params = new URLSearchParams(search);
+    params.delete('followupSource');
+    navigate({ search: params.toString() }, { replace: true });
+  }, [navigate, search]);
+
+  const finish = useCallback((result: 'hit' | 'miss' | 'interrupted', excerpt?: string) => {
+    if (!controller || controller.signal.aborted) return;
+    controller.abort();
     setCompleted(key);
     setResolved(undefined);
-    if (!found) previewSource(id, excerpt);
-    if (query) {
-      const params = new URLSearchParams(search);
-      params.delete('followupSource');
-      navigate({ search: params.toString() }, { replace: true });
-    }
-  }, [id, key, navigate, previewSource, query, search]);
+    if (result === 'miss') previewSource(id, excerpt);
+    if (result === 'interrupted') lookupInterrupted();
+    if (query || result === 'interrupted') clearRoute();
+  }, [clearRoute, controller, id, key, lookupInterrupted, previewSource, query]);
 
-  // Defer reopening the popover until the route and its focus transition have
-  // committed. A newer navigation in the same frame supersedes this miss.
+  const cancel = useCallback(() => {
+    controller?.abort();
+    clearRoute();
+  }, [controller, clearRoute]);
+  const interrupt = useCallback(() => finish('interrupted'), [finish]);
+  useEffect(() => {
+    if (!pending || !controller) return;
+    if (!visible || panel) return cancel();
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') cancel(); };
+    const hide = () => { if (document.hidden) cancel(); };
+    document.addEventListener('keydown', escape);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, [pending, controller, visible, panel, cancel]);
+
+  // Wait for the route's focus transition before reopening the preview.
   const fallback = useCallback((excerpt = source?.excerpt) => {
-    const frame = requestAnimationFrame(() => finish(false, excerpt));
+    const frame = requestAnimationFrame(() => finish('miss', excerpt));
     return () => cancelAnimationFrame(frame);
   }, [finish, source]);
 
   useEffect(() => {
-    if (!pending || (!mode && !listFailed) || source || (card && missedCard !== key)) return;
-    if (card && !id) {
-      // An unsaved event has no Follow-up endpoint. Use only the already visible-to-owner feed.
-      return fallback(eventExcerpt);
-    }
+    if (!active || (!mode && !listFailed) || source || (card && missedCard !== key)) return;
+    if (card && !id) return fallback(eventExcerpt);
     if (!ref || id <= 0) return fallback();
     if (card && preview?.id === id && preview.excerpt) return fallback(preview.excerpt);
     let current = true;
-    void api.roz.followupSource(id).then(readApiJson<FollowupSource>).then(row => {
-      if (!current) return;
-      if (card || row.anchor.ref !== ref || row.anchor.kind !== 'main_message') return finish(false, row.excerpt);
+    void api.roz.followupSource(id, controller.signal).then(readApiJson<FollowupSource>).then(row => {
+      if (!current || controller.signal.aborted) return;
+      if (card || row.anchor.ref !== ref || row.anchor.kind !== 'main_message') return finish('miss', row.excerpt);
       setResolved({ key, source: row });
-    }).catch(() => { if (current) finish(false); });
+    }).catch(() => { if (current) interrupt(); });
     return () => { current = false; };
-  }, [pending, mode, listFailed, ref, card, eventExcerpt, preview, source, missedCard, key, id, finish, fallback]);
+  }, [active, controller, mode, listFailed, ref, card, eventExcerpt, preview, source, missedCard, key, id, finish, interrupt, fallback]);
 
-  // An exclusive cursor must move backwards on every automatic request.
-  const pages = useRef({ key: '', count: 0, before: Infinity });
+  // Never repeat an exclusive cursor, including after a concurrent archive refresh.
+  const cursor = useRef<{ key: string; before: number }>();
   useEffect(() => {
-    if (!pending || !ref || !source || archived || loading) return;
+    if (!active || !ref || !source || archived || loading) return;
     if (native) return native.unique ? undefined : fallback();
-    if (pages.current.key !== key) pages.current = { key, count: 0, before: Infinity };
     const { before } = archive;
-    if (failed || before === null || Number(ref) >= before || before >= pages.current.before
-      || pages.current.count >= MAX_OLDER_PAGES) return fallback();
-    pages.current = { key, before, count: pages.current.count + 1 };
-    loadOlder();
-  }, [archive, archived, failed, fallback, key, loadOlder, loading, native, pending, ref, source]);
+    if (cursor.current?.key === key && (failed || (before !== null && before >= cursor.current.before))) return interrupt();
+    // Only an explicit new visit may retry the failed cursor.
+    if (!failed && (before === null || Number(ref) >= before)) return fallback();
+    cursor.current = { key, before: before ?? Infinity };
+    onPage();
+    loadOlder(controller.signal);
+  }, [active, archive, archived, controller, failed, fallback, interrupt, key, loadOlder, loading, native, onPage, ref, source]);
 
-  return useMemo(() => {
-    if (!pending || !eventsLoaded) return;
+  const messageJump = useMemo<ChatHostExtension['messageJump']>(() => {
+    if (!active || !eventsLoaded) return;
+    const visitOptions = { key, signal: controller.signal, onPage, onInterrupted: interrupt };
     if (card && missedCard !== key) return {
-      key, anchorId: hash.slice(1), selfCentering: true,
-      onResult: (found: boolean) => found ? finish(true) : setMissedCard(key),
+      ...visitOptions, anchorId: hash.slice(1), selfCentering: true,
+      onResult: found => found ? finish('hit') : setMissedCard(key),
     };
     if (!ref || !source || loading || (!archived && !native?.unique)) return;
     return {
-      key, anchorId: `roz-message-${ref}`,
+      ...visitOptions, anchorId: `roz-message-${ref}`,
       matches: archived ? undefined : nativeMatcher(source),
-      onResult: (found: boolean) => finish(found, source.excerpt),
+      onResult: found => {
+        if (found && archived) setLocatedArchive(ref);
+        finish(found ? 'hit' : 'miss', source.excerpt);
+      },
     };
-  }, [pending, ref, eventsLoaded, card, missedCard, key, hash, source, loading, archived, native, finish]);
+  }, [active, controller, onPage, interrupt, ref, eventsLoaded, card, missedCard, key, hash, source, loading, archived, native, finish]);
+
+  return {
+    messageJump, cancel,
+    revealedArchive: archived ? ref : locatedArchive,
+    progress: active && (page > 0 || state?.followupLocate) ? page : null,
+  };
 }

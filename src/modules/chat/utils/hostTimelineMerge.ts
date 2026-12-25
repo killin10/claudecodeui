@@ -49,7 +49,7 @@ export function mergeHostTimelineEvents(input: {
     ? hostTimelineEvents
     : hostTimelineEvents.filter((event) => {
       const eventTime = readTimestampMs(event.timestamp);
-      if (eventTime === null || eventTime >= oldestVisibleTime) {
+      if (event.hostEvent?.revealed || eventTime === null || eventTime >= oldestVisibleTime) {
         return true;
       }
       if (targetAnchorId && event.hostEvent?.anchorId === targetAnchorId) {

@@ -105,24 +105,30 @@ describe('useChatHostIntegration', () => {
     expect(loadOlderMessages).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('reports a single miss when an older page stalls (reject: %s)', async reject => {
-    const loadOlderMessages = vi.fn(async () => {
-      if (reject) throw new Error('offline');
-      return false;
+  it.each(['empty', 'error', 'stalled', 'live-only'])('stops safely on %s history pages', async kind => {
+    const historyOffsetRef = { current: 20 };
+    const loadOlderMessages = vi.fn(async (): Promise<boolean> => {
+      if (kind === 'error') throw new Error('offline');
+      if (kind === 'live-only' && historyOffsetRef.current < 60) {
+        historyOffsetRef.current += 20;
+        return true;
+      }
+      // A buggy provider claims success without advancing either cursor.
+      return kind === 'stalled' && loadOlderMessages.mock.calls.length === 1;
     });
     const onResult = vi.fn();
     const request = { key: 'visit', anchorId: 'native', matches: () => false, onResult };
     const params = {
       visibleMessages: [], chatMessages: [], hasMoreMessages: true, allMessagesLoaded: false,
       isLoadingAllMessages: false, isLoadingSessionMessages: false, isLoadingMoreMessages: false,
-      historySettled: true, scrollContainerRef: { current: document.createElement('div') },
+      historySettled: true, historyOffsetRef, scrollContainerRef: { current: document.createElement('div') },
       loadOlderMessages, setInput: vi.fn(), textareaRef: { current: null },
     };
     const { rerender } = renderWithExtension({ activeTimelineAnchorId: 'native', messageJump: request }, params);
     await waitFor(() => expect(onResult).toHaveBeenCalledWith(false));
     rerender({ ...params, chatMessages: [makeMessage('tail', '2026-12-10T10:00:00Z')] });
     expect(onResult).toHaveBeenCalledTimes(1);
-    expect(loadOlderMessages).toHaveBeenCalledTimes(1);
+    expect(loadOlderMessages).toHaveBeenCalledTimes(kind === 'live-only' ? 3 : 1);
   });
 
   it('applies pending composer transforms, focuses the textarea, and binds renderHostEvent helpers', async () => {

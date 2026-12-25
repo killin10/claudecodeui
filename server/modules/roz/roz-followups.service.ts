@@ -135,7 +135,7 @@ function source(owner: number, id: number): FollowupSource {
   const row = found?.source.available && rozDb.followupSource(owner, found.anchor);
   if (!found || !row) fail('unavailable', 404);
   const safe = sourceText(row.body);
-  const excerpt = clip(safe, 600);
+  const excerpt = clip(safe, limits.excerpt);
   const result: FollowupSource = { anchor: found.anchor, href: found.source.href, excerpt };
   if (found.anchor.kind === 'main_message') {
     const turn = rozDb.followupNativeTurn(owner, Number(found.anchor.ref));

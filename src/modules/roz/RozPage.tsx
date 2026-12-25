@@ -1,8 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
-import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff } from 'lucide-react';
+import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff, X } from 'lucide-react';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
@@ -85,7 +86,7 @@ function RozChatHostBridge({
   const { events, loaded } = useTaskEvents(Boolean(execution));
   const history = useArchivedMainTurns(sessionId);
   const { archive, failed, loading, loadOlder } = history;
-  const messageJump = useFollowupNavigation(chatVisible, history, loaded, events);
+  const { messageJump, progress, cancel, revealedArchive } = useFollowupNavigation(chatVisible, history, loaded, events);
   // Use durable ids across the full feed, even when the archive hides some rows.
   const latestByTask = useMemo(() => {
     const latest = new Map<string, number>();
@@ -121,13 +122,13 @@ function RozChatHostBridge({
         type: turn.role,
         timestamp: turn.time,
         content: turn.body,
-        hostEvent: { id: String(turn.id), anchorId: `roz-message-${turn.id}`, data: null },
+        hostEvent: { id: String(turn.id), anchorId: `roz-message-${turn.id}`, data: null, revealed: String(turn.id) === revealedArchive },
       });
     }
     // Both feeds use the same durable entry ids (also ordered for migrated rows
     // whose original wall-clock timestamps were not retained).
     return rows.sort((a, b) => Number(a.hostEvent!.id) - Number(b.hostEvent!.id));
-  }, [archive, events, hash, displayName]);
+  }, [archive, events, hash, displayName, revealedArchive]);
   const pendingComposerTransform = useMemo(() => {
     const replyEventId = parseRozReplyEventId(hash || window.location.hash);
     if (replyEventId === null) {
@@ -196,7 +197,7 @@ function RozChatHostBridge({
       historyControl: (failed || archive.before !== null) && (
         <div className="py-2 text-center text-sm">
           {failed && <span role="alert" className="mr-2">{t('common:messages.networkError')}</span>}
-          <button type="button" className="text-primary underline" disabled={loading} onClick={loadOlder}>
+          <button type="button" className="text-primary underline" disabled={loading} onClick={() => loadOlder()}>
             {t(failed ? 'common:buttons.retry' : 'chat:session.messages.loadEarlier')}
           </button>
         </div>
@@ -234,7 +235,26 @@ function RozChatHostBridge({
       timelineEvents,
     ],
   );
-  return <ChatHostExtensionContext.Provider value={extension}>{children}</ChatHostExtensionContext.Provider>;
+  return (
+    <ChatHostExtensionContext.Provider value={extension}>
+      {children}
+      {progress !== null && createPortal(
+        <div className="fixed end-3 top-[calc(4rem+env(safe-area-inset-top))] z-[101] flex max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-xl border border-border bg-card px-3 py-1 text-sm text-foreground shadow-lg">
+          <span role="status" className="min-w-0 tabular-nums">
+            {progress ? t('followupLocating', { page: progress }) : t('common:status.loading')}
+          </span>
+          <button type="button" className="min-h-10 shrink-0 px-2 font-medium text-teal-700 dark:text-teal-300" onClick={cancel}>
+            {t('common:buttons.cancel')}
+          </button>
+          <button type="button" className="grid size-10 shrink-0 place-items-center rounded-lg hover:bg-muted"
+            aria-label={t('common:buttons.close')} onClick={cancel}>
+            <X size={16} />
+          </button>
+        </div>,
+        document.body,
+      )}
+    </ChatHostExtensionContext.Provider>
+  );
 }
 
 /** Rendered by project-workspace/ProjectMainRegion to host the Roz conversation, task list, and settings tabs. */

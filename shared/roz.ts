@@ -2,7 +2,7 @@
 /** Local time thresholds, in milliseconds. Only the server chooses write timestamps. */
 export const FOLLOWUP_DAY = 86_400_000;
 /** Auto capture stops at seven; user-initiated additions have a separate hard limit. */
-export const FOLLOWUP_LIMITS = { auto: 7, manual: 20, title: 48, point: 160, stale: 14 * FOLLOWUP_DAY } as const;
+export const FOLLOWUP_LIMITS = { auto: 7, manual: 20, title: 48, point: 160, excerpt: 4096, stale: 14 * FOLLOWUP_DAY } as const;
 /** Share the excerpt guard across extraction and admission. A bare route such as
  * /workspace is not a local path; absolute paths must have another segment. */
 export function unsafeFollowupText(value: string): boolean {

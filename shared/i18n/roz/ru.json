@@ -347,6 +347,8 @@
   "followupSource": "Источник",
   "followupChoose": "Выберите исходное сообщение",
   "followupLocate": "Перейти к исходному сообщению",
+  "followupLocating": "Поиск более ранних сообщений… Страница {{page}}",
+  "followupInterrupted": "Поиск прерван. Повторите попытку.",
   "followupPreview": "Не удалось найти исходное сообщение. Показан отрывок.",
   "followupReplace": "Заменить текущую ссылку?",
   "followupReopen": "Открыть заново?",

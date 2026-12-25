@@ -347,6 +347,8 @@
   "followupSource": "Quelle",
   "followupChoose": "Ursprüngliche Nachricht wählen",
   "followupLocate": "Zur ursprünglichen Nachricht",
+  "followupLocating": "Suche nach älteren Nachrichten… Seite {{page}}",
+  "followupInterrupted": "Suche unterbrochen. Bitte erneut versuchen.",
   "followupPreview": "Die ursprüngliche Nachricht wurde nicht gefunden. Hier ist ein Auszug.",
   "followupReplace": "Aktuellen Verweis ersetzen?",
   "followupReopen": "Eintrag wieder öffnen?",

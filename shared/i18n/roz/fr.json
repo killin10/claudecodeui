@@ -347,6 +347,8 @@
   "followupSource": "Source",
   "followupChoose": "Choisir le message original",
   "followupLocate": "Aller au message d’origine",
+  "followupLocating": "Recherche de messages précédents… Page {{page}}",
+  "followupInterrupted": "Recherche interrompue. Veuillez réessayer.",
   "followupPreview": "Message d’origine introuvable. Voici un extrait.",
   "followupReplace": "Remplacer la référence actuelle ?",
   "followupReopen": "Rouvrir cet élément ?",

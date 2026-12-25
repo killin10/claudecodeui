@@ -52,6 +52,8 @@ test('all Roz locales use the same Follow-ups action and membership labels', () 
     expect(labels.followupSave, locale).toBe('Follow-up');
     expect(labels.followupSaved, locale).toBe('In Follow-ups');
     expect(labels.followupLocate, locale).toMatch(/\S/);
+    expect(labels.followupLocating, locale).toContain('{{page}}');
+    expect(labels.followupInterrupted, locale).toMatch(/\S/);
   }
 });
 

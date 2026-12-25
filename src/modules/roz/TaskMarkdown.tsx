@@ -32,7 +32,7 @@ const blocks = {
   },
 };
 
-/** Shared by Roz task details, event bodies and the read-only artifact viewer. */
+/** Shared by Roz task details, Follow-up previews, event bodies and the read-only artifact viewer. */
 export const TaskMarkdown = memo(function TaskMarkdown({ children, openFile, onNavigate }: {
   children: string;
   openFile?: (path: string, line: number | null) => void;

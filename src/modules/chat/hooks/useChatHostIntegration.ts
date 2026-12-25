@@ -4,7 +4,6 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { mergeHostTimelineEvents } from '@/modules/chat/utils/hostTimelineMerge';
 import { findRenderedMessageElement, highlightTranscriptTarget, transcriptRowKeys } from '@/shared/utils';
-import { MAX_OLDER_PAGES } from '@/shared/constants';
 import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import type { ChatExecutionOverride, ChatMessage } from '@/shared/types';
 
@@ -16,9 +15,11 @@ type UseChatHostIntegrationParams = {
   isLoadingAllMessages: boolean;
   isLoadingSessionMessages: boolean;
   historySettled?: boolean;
+  historyFailed?: boolean;
+  historyOffsetRef?: RefObject<number>;
   scrollContainerRef?: RefObject<HTMLDivElement | null>;
   isLoadingMoreMessages: boolean;
-  loadOlderMessages: (pane: HTMLDivElement, current: () => boolean) => Promise<boolean>;
+  loadOlderMessages: (pane: HTMLDivElement, current: () => boolean, signal?: AbortSignal) => Promise<boolean>;
   setInput: Dispatch<SetStateAction<string>>;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onFileOpen?: (filePath: string) => void;
@@ -49,6 +50,8 @@ export function useChatHostIntegration({
   isLoadingAllMessages,
   isLoadingSessionMessages,
   historySettled,
+  historyFailed,
+  historyOffsetRef,
   scrollContainerRef,
   isLoadingMoreMessages,
   loadOlderMessages,
@@ -91,8 +94,9 @@ export function useChatHostIntegration({
   const waitingForHistory = isLoadingSessionMessages || (historySettled === false && !hydrated);
   const hostTimelineEvents = activeTimelineAnchorId && waitingForHistory
     ? undefined : hostExtension?.timelineEvents;
+  const visibleCount = visibleMessages?.length ?? 0;
   const hasHiddenEarlierMessages = Boolean(hasMoreMessages && !allMessagesLoaded)
-    || (chatMessages?.length ?? 0) > (visibleMessages?.length ?? 0);
+    || (chatMessages?.length ?? 0) > visibleCount;
 
   const { timeline, needsOlderHistoryForAnchor } = useMemo(
     () => mergeHostTimelineEvents({
@@ -119,33 +123,45 @@ export function useChatHostIntegration({
   }, [chatMessages, hasHiddenEarlierMessages, matches, visibleMessages]);
 
   const key = hostExtension?.timelineNavigationKey ?? request?.key ?? activeTimelineAnchorId;
-  // Keep the budget through tab changes and the transition from a request to its retained hash.
-  const lookup = useRef<{ key: string; pages: number; busy: boolean; done: boolean }>();
+  // A retained event hash must not restart a completed lookup.
+  const lookup = useRef<{
+    key: string; stalled: boolean; busy: boolean; done: boolean;
+    cursor?: { offset: number; visible: number };
+  }>();
   // Recheck the committed window even when the store returned no new rows or only advanced its cursor.
   const [pageRevision, recheck] = useReducer((value: number) => value + 1, 0);
   useEffect(() => {
     if (lookup.current?.key !== key) lookup.current = undefined;
-    if (!activeTimelineAnchorId || !key || pendingComposerTransform) return;
-    lookup.current ??= { key, pages: 0, busy: false, done: false };
+    if (!activeTimelineAnchorId || !key || pendingComposerTransform || request?.signal?.aborted) return;
+    // Wait for the route owner to supply cancellation before paging a partial feed.
+    if (hostExtension?.timelineNavigationKey && !request) return;
+    lookup.current ??= { key, stalled: false, busy: false, done: false };
     const visit = lookup.current;
     if (visit.done || visit.busy || isLoadingMoreMessages || isLoadingAllMessages || isLoadingSessionMessages
       || historySettled === false) return;
 
-    const finish = (found: boolean) => {
-      // A partial feed may expose the hash before Roz has supplied its callback.
-      if (!request) return;
+    const current = () => lookup.current === visit && !request?.signal?.aborted;
+    const finish = (found: boolean, interrupted = false) => {
+      if (!request || !current()) return;
       visit.done = true;
-      request.onResult(found);
+      if (interrupted && request.onInterrupted) request.onInterrupted();
+      else request.onResult(found);
     };
+    if (historyFailed && (matches || needsOlderHistoryForAnchor)) return finish(false, true);
     const pane = scrollContainerRef?.current;
     if (needsOlderHistoryForAnchor || outsideWindow) {
-      if (!pane || visit.pages >= MAX_OLDER_PAGES) return finish(false);
-      visit.pages++;
+      // Cached pages widen the window; live-only pages advance just the server offset.
+      const offset = historyOffsetRef?.current ?? 0;
+      const previous = visit.cursor;
+      if (!pane || visit.stalled || (previous && (offset < previous.offset
+        || (offset === previous.offset && visibleCount <= previous.visible)))) return finish(false, true);
+      visit.cursor = { offset, visible: visibleCount };
       visit.busy = true;
-      void loadOlderMessages(pane, () => lookup.current === visit).catch(() => false).then(progress => {
+      request?.onPage?.();
+      void loadOlderMessages(pane, current, request?.signal).catch(() => false).then(progress => {
         visit.busy = false;
-        if (!progress) visit.pages = MAX_OLDER_PAGES;
-        if (lookup.current === visit) recheck();
+        visit.stalled = !progress;
+        if (current()) recheck();
       });
       return;
     }
@@ -157,7 +173,8 @@ export function useChatHostIntegration({
     if (!row || !pane) {
       // The external message store can publish before React commits the new
       // paging flags. Don't report that intermediate, still-clipped render as a miss.
-      const timer = setTimeout(() => finish(false), 150);
+      const interrupted = Boolean(nativeKey || (matches && hasHiddenEarlierMessages));
+      const timer = setTimeout(() => finish(false, interrupted), 150);
       return () => clearTimeout(timer);
     }
     if (request.selfCentering) return finish(true);
@@ -166,6 +183,7 @@ export function useChatHostIntegration({
     // a placeholder of estimated height. Leaving the tab cancels the pending flash.
     let attempts = 0;
     const reveal = () => {
+      if (!current()) return;
       if (row.dataset.placeholder && ++attempts < 20) {
         // A prepend is measured with real content, then virtualized after the first paint.
         if (attempts === 1) row.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -175,13 +193,13 @@ export function useChatHostIntegration({
       const found = pane.contains(row) && !row.dataset.placeholder;
       // Smooth scrolling across pages can be interrupted by virtual row measurements.
       if (found) highlightTranscriptTarget(row, undefined, 'instant');
-      finish(found);
+      finish(found, !found);
     };
     let timer = setTimeout(reveal, 150);
     return () => clearTimeout(timer);
   }, [
-    activeTimelineAnchorId, historySettled, isLoadingAllMessages, isLoadingSessionMessages, isLoadingMoreMessages,
-    key, loadOlderMessages, pageRevision, pendingComposerTransform,
+    activeTimelineAnchorId, historyFailed, historySettled, isLoadingAllMessages, isLoadingSessionMessages, isLoadingMoreMessages,
+    hostExtension?.timelineNavigationKey, historyOffsetRef, visibleCount, hasHiddenEarlierMessages, key, loadOlderMessages, pageRevision, pendingComposerTransform,
     matches, nativeKey, needsOlderHistoryForAnchor, outsideWindow, request, scrollContainerRef,
   ]);
 

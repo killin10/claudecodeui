@@ -347,6 +347,8 @@
   "followupSource": "来源",
   "followupChoose": "请选择原消息",
   "followupLocate": "定位到原消息",
+  "followupLocating": "正在定位更早消息… 第 {{page}} 页",
+  "followupInterrupted": "定位中断，请重试。",
   "followupPreview": "未能定位原消息，以下为原文摘录。",
   "followupReplace": "替换当前引用？",
   "followupReopen": "重新加入 Follow-ups 吗？",

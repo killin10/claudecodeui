@@ -451,6 +451,8 @@ export type TranscriptReadingPosition = {
 type ChatHostTimelineEvent = {
   id: string;
   anchorId: string;
+  /** Keep a located archive row visible without fetching unrelated native history. */
+  revealed?: boolean;
   authorLabel?: string;
   data: unknown;
 };
@@ -504,6 +506,9 @@ export type ChatHostExtension = {
     anchorId: string;
     matches?: (row: ChatMessage) => boolean;
     selfCentering?: boolean;
+    signal?: AbortSignal;
+    onPage?: () => void;
+    onInterrupted?: () => void;
     onResult: (found: boolean) => void;
   };
   renderTimelineEvent?: (

@@ -347,6 +347,8 @@
   "followupSource": "Kaynak",
   "followupChoose": "Asıl mesajı seçin",
   "followupLocate": "Özgün iletiye git",
+  "followupLocating": "Önceki iletiler aranıyor… Sayfa {{page}}",
+  "followupInterrupted": "Arama kesintiye uğradı. Lütfen tekrar deneyin.",
   "followupPreview": "Özgün ileti bulunamadı. Bir alıntı gösteriliyor.",
   "followupReplace": "Geçerli alıntı değiştirilsin mi?",
   "followupReopen": "Tekrar açılsın mı?",

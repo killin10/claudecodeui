@@ -17,7 +17,7 @@ function mergePage(previous: RozArchivedMainPage, page: RozArchivedMainPage, old
 /** The bridge is keyed by native session. Archive pages never enter the chat store. */
 export function useArchivedMainTurns(session: string) {
   // A new request object retries the same exclusive cursor without skipping a failed page.
-  const [request, setRequest] = useState<{ before?: number }>({});
+  const [request, setRequest] = useState<{ before?: number; signal?: AbortSignal }>({});
   // Commit each page, its next cursor, and the completed request as a single state update.
   const [result, setResult] = useState<{
     archive: RozArchivedMainPage;
@@ -27,12 +27,26 @@ export function useArchivedMainTurns(session: string) {
 
   useEffect(() => {
     const controller = new AbortController();
+    // A cancelled jump leaves the last committed cursor available for another visit.
+    const cancel = () => {
+      controller.abort();
+      setResult(previous => ({ ...previous, completed: request }));
+    };
+    if (request.signal?.aborted) return cancel();
+    request.signal?.addEventListener('abort', cancel, { once: true });
     async function load() {
       try {
         const page = await readApiJson<RozArchivedMainPage>(
           await api.roz.archive(session, request.before, { signal: controller.signal }),
         );
         if (!controller.signal.aborted) {
+          // A non-terminal page must contain rows and name its oldest id as
+          // the next exclusive cursor. Do not poison manual retry with a bad page.
+          if ((page.before !== null && (!Number.isSafeInteger(page.before) || page.before <= 0
+              || page.turns[0]?.id !== page.before))
+            || (request.before !== undefined && page.turns.some(turn => turn.id >= request.before!))) {
+            throw new Error('Invalid archive page');
+          }
           setResult(previous => ({
             archive: mergePage(previous.archive, page, request.before !== undefined),
             completed: request,
@@ -41,13 +55,17 @@ export function useArchivedMainTurns(session: string) {
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          console.error('Could not load Roz conversation history', error);
+          if (!request.signal) console.error('Could not load Roz conversation history', error);
           setResult(previous => ({ ...previous, completed: request, failed: true }));
         }
       }
     }
-    void load();
-    return () => controller.abort();
+    const cleanup = () => request.signal?.removeEventListener('abort', cancel);
+    void load().finally(cleanup);
+    return () => {
+      cleanup();
+      controller.abort();
+    };
   }, [request, session]);
 
   useRealtimePolling({
@@ -61,9 +79,9 @@ export function useArchivedMainTurns(session: string) {
 
   const loading = result.completed !== request;
   const { archive, failed } = result;
-  const loadOlder = useCallback(() => {
+  const loadOlder = useCallback((signal?: AbortSignal) => {
     if (!loading && (failed || archive.before !== null)) {
-      setRequest({ before: failed ? request.before : archive.before ?? undefined });
+      setRequest({ before: failed ? request.before : archive.before ?? undefined, signal });
     }
   }, [archive.before, failed, loading, request.before]);
   return { archive, failed, loading, loadOlder };

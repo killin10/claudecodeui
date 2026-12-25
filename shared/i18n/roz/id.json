@@ -347,6 +347,8 @@
   "followupSource": "Sumber",
   "followupChoose": "Pilih pesan asli",
   "followupLocate": "Buka pesan asli",
+  "followupLocating": "Mencari pesan sebelumnya… Halaman {{page}}",
+  "followupInterrupted": "Pencarian terhenti. Silakan coba lagi.",
   "followupPreview": "Pesan asli tidak ditemukan. Berikut cuplikannya.",
   "followupReplace": "Ganti kutipan saat ini?",
   "followupReopen": "Buka kembali?",

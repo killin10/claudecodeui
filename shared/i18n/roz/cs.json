@@ -347,6 +347,8 @@
   "followupSource": "Zdroj",
   "followupChoose": "Vyberte původní zprávu",
   "followupLocate": "Přejít na původní zprávu",
+  "followupLocating": "Hledám starší zprávy… Strana {{page}}",
+  "followupInterrupted": "Hledání bylo přerušeno. Zkuste to znovu.",
   "followupPreview": "Původní zprávu se nepodařilo najít. Zobrazuje se úryvek.",
   "followupReplace": "Nahradit současný odkaz?",
   "followupReopen": "Znovu otevřít?",
