@@ -11,9 +11,13 @@ import { AppError } from '@/shared/utils.js';
 
 const patchHomeDir = (nextHomeDir: string) => {
   const original = os.homedir;
+  const originalPiDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = path.join(nextHomeDir, '.pi', 'agent');
   (os as any).homedir = () => nextHomeDir;
   return () => {
     (os as any).homedir = original;
+    if (originalPiDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = originalPiDir;
   };
 };
 
@@ -21,6 +25,53 @@ const readJson = async (filePath: string): Promise<Record<string, unknown>> => {
   const content = await fs.readFile(filePath, 'utf8');
   return JSON.parse(content) as Record<string, unknown>;
 };
+
+test('Pi can disable its last MCP copy without losing native settings or changing another scope', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-mcp-toggle-'));
+  const restore = patchHomeDir(root);
+  t.after(async () => {
+    restore();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const agent = path.join(root, '.pi', 'agent');
+  const workspacePath = path.join(root, 'project');
+  await fs.mkdir(agent, { recursive: true });
+  const filename = path.join(agent, 'mcp.json');
+  const remote = { url: 'https://pi.example/mcp', headers: { Authorization: 'secret' }, exposure: 'direct' };
+  const initial = { autoEnableCodemode: false, mcpServers: { search: remote, other: { command: 'node' } } };
+  await fs.writeFile(filename, JSON.stringify(initial));
+  const project = { scope: 'project', workspacePath, name: 'search' } as const;
+  await providerMcpService.upsertProviderMcpServer('pi', { ...project, transport: 'stdio', command: 'node', cwd: root });
+
+  const user = { scope: 'user', name: 'search' } as const;
+  const list = () => providerMcpService.listAggregatedMcpServers({ workspacePath });
+  assert.equal((await list()).user.find(row => row.name === 'search')?.providers.pi.enabled, true);
+  await providerMcpService.setProviderMcpServerEnabled('pi', { ...user, enabled: false });
+  assert.deepEqual(await readJson(filename), {
+    ...initial, mcpServers: { ...initial.mcpServers, search: { ...remote, enabled: false } },
+  });
+  const grouped = await list();
+  const row = grouped.user.find(entry => entry.name === 'search')!;
+  assert.deepEqual(row.providers.pi, { presence: 'present', differs: false, enabled: false });
+  assert.equal('enabled' in row.definition, false);
+  assert.equal(grouped.project[0].providers.pi.enabled, true);
+  await providerMcpService.setProviderMcpServerEnabled('pi', { ...project, enabled: false });
+  assert.equal((await list()).project[0].providers.pi.enabled, false);
+  await providerMcpService.setProviderMcpServerEnabled('pi', { ...user, enabled: true });
+  assert.deepEqual(await readJson(filename), initial);
+
+  const edit = { ...user, transport: 'http', url: 'https://shared.example' } as const;
+  await providerMcpService.saveMcpServerToProviders({ ...edit, providers: ['claude', 'pi'], piEnabled: false });
+  const shared = (await list()).user.find(entry => entry.name === 'search')!;
+  assert.equal(shared.providers.pi.enabled, false);
+  assert.deepEqual(shared.providers.claude, { presence: 'present', differs: false });
+  assert.equal(shared.hasDrift, false);
+  await providerMcpService.saveMcpServerToProviders({ ...edit, providers: ['claude', 'pi'], piEnabled: true });
+  assert.equal((await list()).user.find(entry => entry.name === 'search')?.providers.pi.enabled, true);
+  await providerMcpService.removeMcpServerFromAllProviders(user);
+  assert.equal((await list()).user.some(entry => entry.name === 'search'), false);
+  await assert.rejects(providerMcpService.setProviderMcpServerEnabled('pi', { ...user, enabled: true }), /not found/i);
+});
 
 test('editing OpenCode MCP preserves native options and keeps disabled servers disabled', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opencode-mcp-preserve-'));

@@ -419,7 +419,7 @@
     "providers": {
       "label": "Agents",
       "addHint": "Each ticked agent gets its own copy, written in that agent’s own config format.",
-      "editHint": "Ticked agents are updated to this definition; unticked agents lose their copy.",
+      "editHint": "Unticking Pi disables its existing copy. Other unticked agents lose their copies. Editing the definition updates all retained copies.",
       "rejectedScope": "{{provider}} has no {{scope}}-scoped MCP config",
       "rejectedTransport": "{{provider}} does not support {{transport}} MCP servers",
       "rejectedUnknown": "{{provider}} capabilities are not available"
@@ -759,6 +759,9 @@
     "providerChip": {
       "add": "Add to {{provider}}",
       "remove": "Remove from {{provider}}",
+      "disabled": "Off",
+      "disable": "Disable in {{provider}} without deleting the configuration",
+      "enable": "Enable the saved configuration in {{provider}}",
       "differs": "{{provider}} holds a different copy of this server",
       "lastCopy": "This is the last copy. Use Delete to remove the server."
     }

@@ -8,6 +8,7 @@ import type {
   McpServerDefinition,
   ProviderMcpServer,
   SaveMcpServerToProvidersInput,
+  SetMcpServerEnabledInput,
   UpsertProviderMcpServerInput,
 } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
@@ -24,7 +25,7 @@ const listMcpProviders = () => providerRegistry.listProviders().filter(
 );
 
 const toDefinition = (server: ProviderMcpServer): McpServerDefinition => {
-  const { provider: _provider, name: _name, scope: _scope, sourcePath: _sourcePath, ...definition } = server;
+  const { provider: _provider, name: _name, scope: _scope, sourcePath: _sourcePath, enabled: _enabled, ...definition } = server;
   return definition;
 };
 
@@ -75,6 +76,7 @@ const aggregateScope = (
       providers[provider] = {
         presence: server ? 'present' : supported ? 'absent' : 'unsupported',
         differs,
+        ...(server?.enabled !== undefined ? { enabled: server.enabled } : {}),
       };
     });
 
@@ -128,7 +130,7 @@ export const providerMcpService = {
    * rejects the definition (an unsupported transport, say) does not stop the rest.
    */
   async saveMcpServerToProviders(input: SaveMcpServerToProvidersInput): Promise<McpProviderWriteResult[]> {
-    const { providers: targetProviders, previousName, ...entry } = input;
+    const { providers: targetProviders, previousName, piEnabled, ...entry } = input;
     const { name, scope, workspacePath, ...definition } = entry;
     const results: McpProviderWriteResult[] = [];
 
@@ -141,7 +143,10 @@ export const providerMcpService = {
       try {
         let action: McpProviderWriteResult['action'] = 'unchanged';
         if (wanted) {
-          await provider.mcp.upsertServer({ ...definition, name, scope, workspacePath });
+          await provider.mcp.upsertServer({
+            ...definition, name, scope, workspacePath,
+            ...(provider.id === 'pi' && piEnabled !== undefined ? { enabled: piEnabled } : {}),
+          });
           action = 'saved';
         } else if (provider.mcp.supportsScope(scope)) {
           const { removed } = await provider.mcp.removeServer({ name, scope, workspacePath });
@@ -191,6 +196,15 @@ export const providerMcpService = {
   ): Promise<ProviderMcpServer> {
     const provider = providerRegistry.resolveProvider(providerName);
     return provider.mcp.upsertServer(input);
+  },
+
+  /** Change one native switch without rebuilding a definition from the aggregate row. */
+  async setProviderMcpServerEnabled(providerName: string, input: SetMcpServerEnabledInput): Promise<void> {
+    const { mcp } = providerRegistry.resolveProvider(providerName);
+    if (!mcp.setServerEnabled) {
+      throw new AppError('Provider does not support MCP switches.', { code: 'NOT_SUPPORTED', statusCode: 400 });
+    }
+    await mcp.setServerEnabled(input);
   },
 
   /**

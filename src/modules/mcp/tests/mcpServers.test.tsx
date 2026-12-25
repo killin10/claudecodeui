@@ -63,6 +63,7 @@ vi.mock('@/shared/api', async (importOriginal) => {
           }
           return json({ results: [] });
         },
+        setMcpServerEnabled: record('setMcpServerEnabled'),
         deleteMcpServer: record('deleteMcpServer'),
         saveMcpServerToProviders: record('saveToProviders'),
         deleteMcpServerFromAllProviders: async (...args: unknown[]) => {
@@ -176,6 +177,40 @@ test('a chip writes or removes that one agent\'s copy, and the last copy is guar
   fireEvent.click(within(claudeOnly).getByRole('button', { name: 'Delete server' }));
   await waitFor(() => assert.ok(calls.some((call) => call.name === 'deleteEverywhere')));
   assert.deepEqual(calls.find((call) => call.name === 'deleteEverywhere')?.args, ['claude-only', { scope: 'local', workspacePath: '/work/alpha' }]);
+});
+
+test('the sole Pi chip disables and restores the stored copy after refresh, without deleting it', async () => {
+  const server = row({ name: 'zai-search', hasDrift: false });
+  for (const copy of Object.values(server.providers)) {
+    copy.presence = 'absent';
+    copy.differs = false;
+  }
+  server.providers.pi = { presence: 'present', differs: false, enabled: true };
+  scopes.user = [server];
+  renderPage();
+  const pi = await screen.findByRole('switch', { name: 'Pi' }) as HTMLButtonElement;
+  assert.equal(pi.disabled, false);
+  for (const enabled of [false, true]) {
+    server.providers.pi.enabled = enabled;
+    fireEvent.click(pi);
+    await waitFor(() => assert.equal(pi.getAttribute('aria-checked'), String(enabled)));
+    assert.deepEqual(calls.filter(call => call.name !== 'aggregated').at(-1), {
+      name: 'setMcpServerEnabled', args: ['pi', 'zai-search', { scope: 'user', workspacePath: undefined, enabled }],
+    });
+  }
+});
+
+test('unchecking only Pi in a shared server form does not rewrite other agents or copy their credentials', async () => {
+  const shared = row({});
+  shared.providers.pi = { presence: 'present', differs: true, enabled: true };
+  scopes.user = [shared];
+  renderPage();
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit server' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Pi' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Update Server' }));
+  await waitFor(() => assert.deepEqual(calls.filter(call => call.name !== 'aggregated'), [{
+    name: 'setMcpServerEnabled', args: ['pi', 'shared', { scope: 'user', workspacePath: undefined, enabled: false }],
+  }]));
 });
 
 test('the project view loads the selected workspace and shows its project and Claude-local rows', async () => {

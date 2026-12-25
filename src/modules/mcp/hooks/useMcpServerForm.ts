@@ -32,7 +32,7 @@ type UseMcpServerFormArgs = {
   /** The project the form writes into when the scope is not `user`; empty in the user view. */
   workspacePath: string;
   capabilities: McpCapabilitiesByProvider;
-  onSubmit: (payload: SaveMcpServerPayload) => Promise<void>;
+  onSubmit: (payload: SaveMcpServerPayload, piSwitchOnly?: boolean) => Promise<void>;
 };
 
 type MultilineFieldText = {
@@ -130,7 +130,9 @@ const createFormStateFromServer = (server: AggregatedMcpServer): McpFormState =>
   name: server.name,
   scope: server.scope,
   workspacePath: server.workspacePath || '',
-  providers: MCP_PROVIDERS.filter((provider) => server.providers[provider]?.presence === 'present'),
+  providers: MCP_PROVIDERS.filter((provider) => (
+    server.providers[provider]?.presence === 'present' && server.providers[provider].enabled !== false
+  )),
   transport: server.definition.transport,
   command: server.definition.command || '',
   args: server.definition.args || [],
@@ -148,6 +150,11 @@ const createMultilineTextFromForm = (formData: McpFormState): MultilineFieldText
   env: formatKeyValueLines(formData.env),
   headers: formatKeyValueLines(formData.headers),
   envVars: formData.envVars.join('\n'),
+});
+
+// Compare the raw fields, before submission trims values or filters provider-specific fields.
+const exceptPiSwitch = (form: McpFormState, text: MultilineFieldText) => JSON.stringify({
+  ...form, providers: form.providers.filter(id => id !== 'pi'), text,
 });
 
 export function useMcpServerForm({
@@ -229,9 +236,18 @@ export function useMcpServerForm({
     }))
   ), [capabilities, effectiveTransport, formData.providers, formData.scope]);
 
+  // An unchecked existing Pi copy still stores the definition, including Pi-only fields.
+  const piEnabled = editingServer?.providers.pi?.enabled !== undefined
+    && !getProviderRejection('pi', formData.scope, effectiveTransport, capabilities)
+    ? formData.providers.includes('pi')
+    : undefined;
+  const storedProviders = useMemo<McpProvider[]>(
+    () => piEnabled === false ? [...formData.providers, 'pi'] : formData.providers,
+    [formData.providers, piEnabled],
+  );
   const supportedFields = useMemo(
-    () => getSupportedFields(formData.providers, capabilities),
-    [capabilities, formData.providers],
+    () => getSupportedFields(storedProviders, capabilities),
+    [capabilities, storedProviders],
   );
 
   const describeRejection = (rejection: McpProviderRejection): string =>
@@ -319,6 +335,7 @@ export function useMcpServerForm({
 
   const createSubmitFormData = (): McpFormState => ({
     ...formData,
+    providers: storedProviders,
     args: parseListLines(multilineText.args),
     env: parseKeyValueLines(multilineText.env),
     headers: parseKeyValueLines(multilineText.headers),
@@ -326,7 +343,7 @@ export function useMcpServerForm({
   });
 
   const canSubmit = useMemo(() => {
-    if (!formData.name.trim() || formData.providers.length === 0) {
+    if (!formData.name.trim() || storedProviders.length === 0) {
       return false;
     }
 
@@ -347,7 +364,7 @@ export function useMcpServerForm({
     }
 
     return Boolean(formData.url.trim());
-  }, [capabilities, effectiveTransport, formData, jsonValidationError]);
+  }, [capabilities, effectiveTransport, formData, jsonValidationError, storedProviders]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -358,10 +375,15 @@ export function useMcpServerForm({
       const payload = createMcpPayloadFromForm(createSubmitFormData(), capabilities, {
         rejectionMessage: describeRejection,
       });
+      // A switch alone must not synchronize drifted definitions or rewrite credentials.
+      const initial = initialForm();
+      const piSwitchOnly = piEnabled !== undefined && piEnabled !== editingServer?.providers.pi.enabled
+        && exceptPiSwitch(formData, multilineText) === exceptPiSwitch(initial, createMultilineTextFromForm(initial));
       await onSubmit({
         ...payload,
+        piEnabled,
         previousName: editingServer && editingServer.name !== payload.name ? editingServer.name : undefined,
-      });
+      }, piSwitchOnly);
     } catch (error) {
       setSubmitError(getErrorMessage(error));
     } finally {

@@ -3,7 +3,7 @@ import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promis
 import path from 'node:path';
 
 import { McpProvider } from '@/modules/providers/shared/mcp/mcp.provider.js';
-import type { McpScope, ProviderMcpServer, UpsertProviderMcpServerInput } from '@/shared/types.js';
+import type { McpScope, ProviderMcpServer, SetMcpServerEnabledInput, UpsertProviderMcpServerInput } from '@/shared/types.js';
 import { AppError, readObjectRecord, readStringArray, readStringRecord } from '@/shared/utils.js';
 
 import { getPiAgentSourceDir } from './pi-environment.js';
@@ -27,6 +27,12 @@ async function readConfig(filename: string): Promise<Record<string, unknown>> {
   const config = readObjectRecord(JSON.parse(content));
   if (!config) throw new Error('Invalid Pi MCP configuration: expected an object.');
   return config;
+}
+
+// CloudCLI loads builtin:mcp. Like Pi's own /mcp, omit the default on full definitions.
+function setEnabled(config: Record<string, unknown>, enabled: boolean) {
+  if (enabled) delete config.enabled;
+  else config.enabled = false;
 }
 
 /**
@@ -67,8 +73,26 @@ export class PiMcpProvider extends McpProvider {
     }
   }
 
+  async setServerEnabled({ name, scope, workspacePath = '', enabled }: SetMcpServerEnabledInput) {
+    this.assertScope(scope);
+    if (scope === 'project' && !workspacePath.trim()) {
+      throw new AppError('Project MCP switches require a workspace.', { code: 'MCP_WORKSPACE_REQUIRED', statusCode: 400 });
+    }
+    await this.serializeWrite(async () => {
+      const servers = await this.readScopedServers(scope, workspacePath);
+      const config = Object.hasOwn(servers, name) ? readObjectRecord(servers[name]) : null;
+      if (!config || !this.normalizeServerConfig(scope, name, config)) {
+        throw new AppError('Pi MCP server not found.', { code: 'MCP_SERVER_NOT_FOUND', statusCode: 404 });
+      }
+      // Never copy the aggregate row's (possibly different) URL or secrets over Pi's own.
+      setEnabled(config, enabled);
+      await this.writeScopedServers(scope, workspacePath, servers);
+    });
+  }
+
   protected buildServerConfig(input: UpsertProviderMcpServerInput, existing?: unknown) {
     const { type, command, args, env, cwd, url, headers, ...preserved } = readObjectRecord(existing) ?? {};
+    if (input.enabled !== undefined) setEnabled(preserved, input.enabled);
     if (input.transport === 'stdio') {
       if (!input.command?.trim()) {
         throw new AppError('command is required for stdio MCP servers.', {
@@ -99,7 +123,7 @@ export class PiMcpProvider extends McpProvider {
 
   protected normalizeServerConfig(scope: McpScope, name: string, raw: unknown): ProviderMcpServer | null {
     const config = readObjectRecord(raw);
-    const base = { provider: this.provider, name, scope };
+    const base = { provider: this.provider, name, scope, enabled: config?.enabled !== false };
     if (typeof config?.command === 'string') {
       return {
         ...base,

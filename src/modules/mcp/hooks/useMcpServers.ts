@@ -254,15 +254,23 @@ export function useMcpServers({ currentProjects }: UseMcpServersArgs) {
       .join('; ')
   ), [t]);
 
-  const submitForm = useCallback(async (payload: SaveMcpServerPayload) => {
+  const submitForm = useCallback(async (payload: SaveMcpServerPayload, piSwitchOnly = false) => {
     const startedView: McpViewTarget = { viewScope, workspacePath };
-    const response = await api.providers.saveMcpServerToProviders(payload.name, payload);
-    const body = await readApiJson<FanOutResponse>(response);
+    let failures: FanOutResponse['data']['results'] = [];
+    if (piSwitchOnly && payload.piEnabled !== undefined) {
+      const response = await api.providers.setMcpServerEnabled('pi', payload.name, {
+        scope: payload.scope, workspacePath: payload.workspacePath, enabled: payload.piEnabled,
+      });
+      await readApiJson<unknown>(response);
+    } else {
+      const response = await api.providers.saveMcpServerToProviders(payload.name, payload);
+      const body = await readApiJson<FanOutResponse>(response);
+      failures = body.data.results.filter((result) => result.error);
+    }
     if (isSameView(currentViewRef.current, startedView)) {
       await loadServers(currentViewRef.current);
     }
 
-    const failures = body.data.results.filter((result) => result.error);
     if (failures.length > 0) {
       throw new Error(t('mcpServersErrors.saveFailedForProviders', { details: describeFailures(failures) }));
     }
@@ -309,11 +317,11 @@ export function useMcpServers({ currentProjects }: UseMcpServersArgs) {
   }, [describeFailures, loadServers, t, viewScope, workspacePath]);
 
   /**
-   * Gives one provider its own copy of a row, or takes it away, without touching
-   * the other providers' copies. The row's shown definition is what gets written.
+   * Toggle a stored native switch in place. For other copies, keep the add/remove
+   * behavior; only adding a new copy should use the row's shown definition.
    */
   const toggleProvider = useCallback(async (server: AggregatedMcpServer, provider: McpProvider) => {
-    const presence = server.providers[provider]?.presence;
+    const { presence, enabled } = server.providers[provider] ?? {};
     if (!capabilities || presence === 'unsupported' || server.managed) {
       return;
     }
@@ -323,7 +331,12 @@ export function useMcpServers({ currentProjects }: UseMcpServersArgs) {
     setActionError(null);
     setPendingServerKey(serverKey);
     try {
-      if (presence === 'present') {
+      if (enabled !== undefined) {
+        const response = await api.providers.setMcpServerEnabled(provider, server.name, {
+          scope: server.scope, workspacePath: server.workspacePath, enabled: !enabled,
+        });
+        await readApiJson<unknown>(response);
+      } else if (presence === 'present') {
         const response = await api.providers.deleteMcpServer(provider, server.name, {
           scope: server.scope,
           workspacePath: server.workspacePath,

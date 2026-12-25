@@ -1499,7 +1499,7 @@ export type AggregatedMcpServer = {
   scope: McpScope;
   workspacePath?: string;
   definition: McpServerDefinition;
-  providers: Record<McpProvider, { presence: McpProviderPresence; differs: boolean }>;
+  providers: Record<McpProvider, { presence: McpProviderPresence; differs: boolean; enabled?: boolean }>;
   hasDrift: boolean;
   managed: boolean;
 };
@@ -1510,6 +1510,8 @@ export type SaveMcpServerPayload = McpServerDefinition & {
   scope: McpScope;
   workspacePath?: string;
   providers: McpProvider[];
+  /** Pi can keep its copy even when unchecked. Omitted for other agents and new copies. */
+  piEnabled?: boolean;
   previousName?: string;
 };
 

@@ -124,7 +124,7 @@ export abstract class McpProvider implements IProviderMcp {
   }
 
   // Registration, removal and edits can arrive together and update the same config file.
-  private serializeWrite<T>(write: () => Promise<T>): Promise<T> {
+  protected serializeWrite<T>(write: () => Promise<T>): Promise<T> {
     const result = this.pendingWrite.then(write);
     this.pendingWrite = result.then(() => {}, () => {});
     return result;

@@ -420,7 +420,7 @@
     "providers": {
       "label": "智能体",
       "addHint": "每个勾选的智能体都会获得一份副本，以其自身的配置格式写入。",
-      "editHint": "勾选的智能体将更新为此定义；取消勾选的智能体将失去其副本。",
+      "editHint": "取消勾选 Pi 会停用并保留已有配置，其他智能体则会移除副本。编辑定义会更新所有保留的副本。",
       "rejectedScope": "{{provider}} 没有 {{scope}} 范围的 MCP 配置",
       "rejectedTransport": "{{provider}} 不支持 {{transport}} 类型的 MCP 服务器",
       "rejectedUnknown": "{{provider}} 的能力信息不可用"
@@ -765,6 +765,9 @@
     "providerChip": {
       "add": "添加到 {{provider}}",
       "remove": "从 {{provider}} 移除",
+      "disabled": "已停用",
+      "disable": "在 {{provider}} 中停用并保留配置",
+      "enable": "在 {{provider}} 中重新启用已保存的配置",
       "differs": "{{provider}} 保存的副本与此处不同",
       "lastCopy": "这是最后一个副本，请使用删除按钮移除该服务器。"
     },

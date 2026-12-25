@@ -271,10 +271,15 @@ const parseMcpSavePayload = (payload: unknown): SaveMcpServerToProvidersInput =>
     });
   }
 
+  if (body.piEnabled !== undefined && typeof body.piEnabled !== 'boolean') {
+    throw new AppError('piEnabled must be a boolean.', { code: 'INVALID_MCP_TOGGLE', statusCode: 400 });
+  }
+
   return {
     ...upsert,
     scope: upsert.scope,
     providers: [...new Set(body.providers.map((entry) => parseProvider(entry)))],
+    piEnabled: body.piEnabled,
     previousName: readOptionalQueryString(body.previousName),
   };
 };
@@ -961,6 +966,24 @@ router.post(
     const payload = parseMcpUpsertPayload(req.body);
     const server = await providerMcpService.upsertProviderMcpServer(provider, payload);
     res.status(201).json(createApiSuccessResponse({ server }));
+  }),
+);
+
+router.patch(
+  '/:provider/mcp/servers/:name',
+  asyncHandler(async (req: Request, res: Response) => {
+    const provider = parseProvider(req.params.provider);
+    const name = readPathParam(req.params.name, 'name');
+    const scope = parseMcpScope(req.body?.scope);
+    const workspacePath = readOptionalQueryString(req.body?.workspacePath);
+    const enabled = req.body?.enabled;
+    if (!scope || (scope !== 'user' && !workspacePath) || typeof enabled !== 'boolean') {
+      throw new AppError('Expected a scope, a workspace for non-user scopes and a boolean enabled flag.', {
+        code: 'INVALID_MCP_TOGGLE', statusCode: 400,
+      });
+    }
+    await providerMcpService.setProviderMcpServerEnabled(provider, { name, scope, workspacePath, enabled });
+    res.json(createApiSuccessResponse({ provider, name, scope, enabled }));
   }),
 );
 

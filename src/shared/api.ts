@@ -534,6 +534,11 @@ export const api = {
     // One provider's own MCP config; the settings page uses these to toggle a single provider's copy.
     saveMcpServer: (provider: string, payload: unknown) =>
       post(`/api/providers/${encodeURIComponent(provider)}/mcp/servers`, payload),
+    setMcpServerEnabled: (
+      provider: string,
+      serverName: string,
+      payload: { scope: string; workspacePath?: string; enabled: boolean },
+    ) => patch(`/api/providers/${encodeURIComponent(provider)}/mcp/servers/${encodeURIComponent(serverName)}`, payload),
     deleteMcpServer: (
       provider: string,
       serverName: string,

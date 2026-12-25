@@ -1184,6 +1184,8 @@ export type McpTransport = 'stdio' | 'http' | 'sse';
  * returning results.
  */
 export type ProviderMcpServer = {
+  /** Present only when a stored copy can be switched off without deleting its definition. */
+  enabled?: boolean;
   /** File that supplies this effective server definition, when the provider exposes it. */
   sourcePath?: string;
   provider: LLMProvider;
@@ -1201,6 +1203,14 @@ export type ProviderMcpServer = {
   envHttpHeaders?: Record<string, string>;
 };
 
+/** Change only an existing copy's native switch. Project writes require an explicit workspace. */
+export type SetMcpServerEnabledInput = {
+  name: string;
+  scope: McpScope;
+  workspacePath?: string;
+  enabled: boolean;
+};
+
 /**
  * Payload for create/update MCP server operations.
  *
@@ -1208,6 +1218,8 @@ export type ProviderMcpServer = {
  * through provider-specific MCP repositories.
  */
 export type UpsertProviderMcpServerInput = {
+  /** Optional native switch for a definition edit. Omit to preserve an existing copy's state. */
+  enabled?: boolean;
   name: string;
   scope?: McpScope;
   transport: McpTransport;

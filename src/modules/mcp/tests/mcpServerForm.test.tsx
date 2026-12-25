@@ -8,6 +8,7 @@ import McpServerFormModal from '@/modules/mcp/McpServerFormModal';
 import type { McpCapabilitiesByProvider, McpScope, SaveMcpServerPayload } from '@/shared/types';
 
 const capabilities: McpCapabilitiesByProvider = {
+  pi: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd'] },
   claude: { scopes: ['user', 'local', 'project'], transports: ['stdio', 'http', 'sse'], fields: [] },
   cursor: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd'] },
   codex: { scopes: ['user', 'project'], transports: ['stdio', 'http'], fields: ['cwd', 'envVars', 'bearerTokenEnvVar', 'envHttpHeaders'] },
@@ -35,6 +36,38 @@ const renderModal = (options?: {
   const dialog = screen.getByText('Add MCP Server', { selector: 'h3' }).closest('div.max-h-\\[90vh\\]') as HTMLElement;
   return { dialog, onSubmit };
 };
+
+test('the edit form keeps the sole Pi definition when unchecked and reads disabled copies as unchecked', async () => {
+  const absent = { presence: 'absent', differs: false } as const;
+  for (const enabled of [true, false]) {
+    const submitted: SaveMcpServerPayload[] = [];
+    const { unmount } = render(
+      <McpServerFormModal
+        editingServer={{
+          name: 'pi-only', scope: 'user', managed: false, hasDrift: false,
+          definition: { transport: 'stdio', command: 'node', cwd: '/work' },
+          providers: {
+            claude: absent, cursor: absent, codex: absent, antigravity: absent, opencode: absent,
+            pi: { presence: 'present', differs: false, enabled },
+          },
+        }}
+        scopeOptions={['user']} workspacePath="" capabilities={capabilities} onClose={vi.fn()}
+        onSubmit={async (payload) => { submitted.push(payload); }}
+      />,
+    );
+    const checkbox = screen.getByRole('checkbox', { name: 'Pi' });
+    assert.equal(checkbox.getAttribute('aria-checked'), String(enabled));
+    fireEvent.click(checkbox);
+    const submit = screen.getByRole('button', { name: 'Update Server' }) as HTMLButtonElement;
+    assert.equal(submit.disabled, false);
+    fireEvent.click(submit);
+    await waitFor(() => assert.equal(submitted.length, 1));
+    assert.deepEqual(submitted[0].providers, ['pi']);
+    assert.equal(submitted[0].piEnabled, !enabled);
+    assert.equal(submitted[0].cwd, '/work');
+    unmount();
+  }
+});
 
 test('JSON mode validates providers against the parsed sse transport and filters unsupported providers', async () => {
   const submitted: SaveMcpServerPayload[] = [];

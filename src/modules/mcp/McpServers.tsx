@@ -83,17 +83,19 @@ type ProviderChipProps = {
   onToggle: () => void;
 };
 
-// One provider's copy of a row: solid when present, dashed when absent, muted
-// when the provider cannot hold it. Clicking writes or removes that copy only.
+// A native switch can be off while the provider still holds its copy.
 function ProviderChip({ provider, server, disabledReason, pending, onToggle }: ProviderChipProps) {
   const { t } = useTranslation('settings');
-  const { presence, differs } = server.providers[provider] ?? { presence: 'absent', differs: false };
-  const present = presence === 'present';
+  const { presence, differs, enabled } = server.providers[provider] ?? { presence: 'absent', differs: false };
+  const present = presence === 'present' && enabled !== false;
   const blocked = Boolean(disabledReason) || server.managed;
-  const title = disabledReason
-    ?? (differs
-      ? t('mcpServers.providerChip.differs', { provider: MCP_PROVIDER_NAMES[provider] })
-      : t(present ? 'mcpServers.providerChip.remove' : 'mcpServers.providerChip.add', { provider: MCP_PROVIDER_NAMES[provider] }));
+  const action = enabled === undefined
+    ? (present ? 'mcpServers.providerChip.remove' : 'mcpServers.providerChip.add')
+    : (enabled ? 'mcpServers.providerChip.disable' : 'mcpServers.providerChip.enable');
+  const label = { provider: MCP_PROVIDER_NAMES[provider] };
+  const title = disabledReason ?? (differs
+    ? `${t('mcpServers.providerChip.differs', label)}. ${t(action, label)}`
+    : t(action, label));
 
   return (
     <button
@@ -116,6 +118,7 @@ function ProviderChip({ provider, server, disabledReason, pending, onToggle }: P
     >
       <LLMProviderLogo provider={provider} className="h-3.5 w-3.5" />
       {MCP_PROVIDER_NAMES[provider]}
+      {enabled === false && <span>{t('mcpServers.providerChip.disabled')}</span>}
       {differs && <AlertTriangle className="h-3 w-3 text-amber-600" />}
     </button>
   );
@@ -167,7 +170,7 @@ export default function McpServers({ currentProjects }: McpServersProps) {
     }
     // The last copy goes through Delete, which asks first, rather than a chip click.
     const presentCount = MCP_PROVIDERS.filter((entry) => server.providers[entry]?.presence === 'present').length;
-    if (presence === 'present' && presentCount === 1) {
+    if (presence === 'present' && presentCount === 1 && server.providers[provider].enabled === undefined) {
       return t('mcpServers.providerChip.lastCopy');
     }
     return null;

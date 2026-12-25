@@ -84,7 +84,7 @@ export type ProviderMcpCapabilities = {
  *
  * Used by the Providers MCP aggregation service and routes.
  */
-export type McpServerDefinition = Omit<ProviderMcpServer, 'provider' | 'name' | 'scope' | 'sourcePath'>;
+export type McpServerDefinition = Omit<ProviderMcpServer, 'provider' | 'name' | 'scope' | 'sourcePath' | 'enabled'>;
 
 /**
  * Whether one provider has its own copy of an aggregated MCP server.
@@ -112,7 +112,7 @@ export type AggregatedMcpServer = {
   scope: McpScope;
   workspacePath?: string;
   definition: McpServerDefinition;
-  providers: Record<LLMProvider, { presence: McpProviderPresence; differs: boolean }>;
+  providers: Record<LLMProvider, { presence: McpProviderPresence; differs: boolean; enabled?: boolean }>;
   hasDrift: boolean;
   managed: boolean;
 };
@@ -130,6 +130,8 @@ export type SaveMcpServerToProvidersInput = McpServerDefinition & {
   scope: McpScope;
   workspacePath?: string;
   providers: LLMProvider[];
+  /** When Pi is listed, retain its definition even if this switch is off. */
+  piEnabled?: boolean;
   previousName?: string;
 };
 

@@ -67,6 +67,35 @@ async function withProviderServer(
   }
 }
 
+test('MCP toggle validates enabled and scope and only patches the named Pi project copy', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const file = path.join(workspacePath, '.pi', 'mcp.json');
+    await mkdir(path.dirname(file), { recursive: true });
+    const server = { command: 'node', args: ['a.js'], env: { X: 'y' } };
+    await writeFile(file, JSON.stringify({ mcpServers: { tool: server } }));
+    const patch = (body: unknown, provider = 'pi') => fetch(`${baseUrl}/api/providers/${provider}/mcp/servers/tool`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const valid = { scope: 'project', workspacePath, enabled: false };
+    assert.equal((await patch({ ...valid, enabled: 'false' })).status, 400);
+    assert.equal((await patch({ scope: 'project', enabled: false })).status, 400);
+    assert.equal((await patch({ ...valid, scope: 'local' })).status, 400);
+    assert.equal((await patch(valid, 'claude')).status, 400);
+    assert.equal((await patch(valid)).status, 200);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { mcpServers: { tool: { ...server, enabled: false } } });
+
+    const edit = (piEnabled: unknown) => fetch(`${baseUrl}/api/providers/mcp/servers/tool`, {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scope: 'project', workspacePath, transport: 'stdio', command: 'edited', providers: ['pi'], piEnabled }),
+    });
+    assert.equal((await edit('false')).status, 400);
+    assert.equal((await edit(false)).status, 200);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).mcpServers.tool, { command: 'edited', enabled: false });
+    assert.equal((await edit(true)).status, 200);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).mcpServers.tool, { command: 'edited' });
+  });
+});
+
 test('OpenCode agent route reads native state and rejects another provider session', async () => {
   const previousData = process.env.XDG_DATA_HOME;
   await withProviderServer(async (baseUrl, workspacePath) => {

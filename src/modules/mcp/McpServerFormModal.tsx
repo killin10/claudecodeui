@@ -22,7 +22,7 @@ type McpServerFormModalProps = {
   projectLabel?: string;
   capabilities: McpCapabilitiesByProvider;
   onClose: () => void;
-  onSubmit: (payload: SaveMcpServerPayload) => Promise<void>;
+  onSubmit: (payload: SaveMcpServerPayload, piSwitchOnly?: boolean) => Promise<void>;
 };
 
 const providersSupportingField = (
