@@ -1031,6 +1031,22 @@ describe('roz UI', () => {
       refresh={refresh} /></MemoryRouter>;
   }
 
+  it('shows an empty run history and enabled controls before the first cron check', () => {
+    const view = render(recurringPage(recurring, { runCount: 0, hasOpenRun: false, triggers: [{
+      id: 'cron', kind: 'cron', enabled: true, cron: recurring.trackingCron!, timezone: recurring.trackingZone!,
+      nextFireAt: recurring.nextCheck!, lastFiredAt: null, lastSucceededAt: null, lastError: null,
+    }] }));
+    expect(view.getByText('scheduled')).toBeTruthy();
+    const history = within(view.getByText('runHistory').closest('section')!);
+    expect(history.getByText('0')).toBeTruthy();
+    expect(history.getByText('digestEmpty')).toBeTruthy();
+    expect(view.queryByText('lastCronSuccess')).toBeNull();
+    expect(view.queryByText('viewSession')).toBeNull();
+    for (const name of ['runNow', 'editRequirement', 'editSchedule']) {
+      expect(view.getByRole('button', { name })).toHaveProperty('disabled', false);
+    }
+  });
+
   it('puts the schedule before management in the sidebar and edits cron and timezone in place', async () => {
     const refresh = vi.fn(async () => {});
     const view = render(recurringPage(recurring, { triggers: [{

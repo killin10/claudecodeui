@@ -857,15 +857,22 @@ export const rozRunsDb = {
     return { reported: Boolean(row?.reported), progress: row?.progress ?? 0 };
   },
 
-  // A progress receipt acknowledges a baseline or detached handoff without closing the
-  // run to later reports. Only a real cron firing may finish quietly (not setup or a deadline).
+  // A progress receipt keeps the run open to later reports. For triggerless turns use the
+  // run snapshot: adding a cron later must not exempt a one-off, nor may a policy edit
+  // waive a review already required by the executor. Explicit once/deadline triggers win.
   needsExecutorReport(runId: string): boolean {
     return Boolean(getConnection().prepare(`SELECT 1 FROM roz_runs r
       JOIN roz_tasks t ON t.id = r.task_id
       JOIN roz_sessions b ON b.id = r.roz_session_id
       LEFT JOIN roz_triggers tr ON tr.id = r.trigger_id
       WHERE r.id = ? AND r.state = 'active' AND r.reporting_mode = 'tools' AND b.role = 'executor'
-        AND r.reported = 0 AND t.deletion = 0 AND t.status <> 'stopping' AND tr.kind IS NOT 'cron'
+        AND r.reported = 0 AND t.deletion = 0 AND t.status <> 'stopping'
+        AND NOT (
+          t.review_policy = '' AND json_extract(r.input, '$.task.reviewPolicy.enabled') IS NOT 1
+          AND (tr.kind IS 'cron' OR (
+            r.trigger_id IS NULL AND COALESCE(json_extract(r.input, '$.task.trackingCron'), '') <> ''
+          ))
+        )
         AND NOT EXISTS (SELECT 1 FROM roz_timeline_entries e
           WHERE e.run_id = r.id AND e.entry_kind = 'task_event' AND e.role = 'progress')`).get(runId));
   },

@@ -224,6 +224,33 @@ test('review Git evidence includes staged, unstaged and untracked changes withou
   assert.deepEqual(await readReviewGit(cwd), evidence);
 });
 
+test('scheduled checks with mandatory review cannot skip the executor handoff', async () => {
+  const { queueDueChecks } = await import('../roz.service.js');
+  const item = rozService.create(1, selection, {
+    title: 'Review checks', requirement: 'Inspect', criteria: 'Reviewed', requiresApproval: false,
+    cron: '0 8 * * *', review: { enabled: true },
+  });
+  queueDueChecks(new Date(item.nextCheck!));
+  const first = start(item.id);
+  assert.equal(rozDb.needsExecutorReport(first.id), true);
+  finish(first);
+  assert.match(runs(item.id)[0].error, /\[ROZ_MISSING_REPORT\]/);
+
+  queueDueChecks(new Date(task(item.id).nextCheck!));
+  const next = start(item.id);
+  await call(next, 'request_review');
+  assert.equal(rozDb.needsExecutorReport(next.id), false);
+  finish(next);
+  const reviewer = start(item.id);
+  assert.equal(reviewer.role, 'reviewer');
+  await call(reviewer, 'approve_review');
+  finish(reviewer);
+  const release = start(item.id);
+  assert.equal(rozDb.needsExecutorReport(release.id), true);
+  finish(release);
+  assert.match(runs(item.id)[0].error, /\[ROZ_MISSING_REPORT\]/);
+});
+
 test('review handoffs publish task-only activity and artifacts without advancing the main cursor', async t => {
   const id = create();
   const frames: unknown[] = [];

@@ -67,7 +67,9 @@ test('background reports stay quiet and scannable without changing the reporting
   assert.match(task, /task\.approval.*approvalQuestion.*approvalDecision/);
   assert.match(task, /recurring automation.*task\.trackingCron.*task\.requirement.*standing authorization.*scope.*gates.*receipt/i);
   assert.match(task, /outside.*scope.*draft.*recipient.*exact content/i);
-  assert.match(task, /manual.*notify_user.*nothing.*changed/i);
+  assert.match(rozInstructions(''), /cron.*first scheduled time/i);
+  assert.match(task, /automatic and manual checks.*first.*quietly/i);
+  assert.doesNotMatch(task, /report it with notify_user|even if nothing changed/i);
   for (const prompt of [rozInstructions(''), rozInstructions('task', true)]) {
     assert.doesNotMatch(prompt, /standing authorization/);
   }
@@ -102,7 +104,7 @@ test('background readability rules leave the main prompt byte-for-byte unchanged
   assert.match(main, /worktree:true.*worktreeBranchMode:create/);
   const previous = main.replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
   assert.equal(createHash('sha256').update(previous).digest('hex'),
-    '821e30bbb0181d1794fbba8b910edcb70047bfdd7fc26026b1298b136c8d27ae');
+    '990574b438d0817d2eb338a16a7bdf467514e27191f35bc515f0a49e4594b878');
 });
 
 test('memory summaries use top-level single-line frontmatter or the first body line', async () => {
@@ -1188,7 +1190,7 @@ test('main manage_task edits recurring requirements and criteria without schedul
   const original = { title: 'Check', requirement: 'Inspect', criteria: 'Report', requiresApproval: false };
   const once = rozService.create(owner, selection, original);
   const { id } = rozService.create(owner, selection, { ...original, cron: '0 8 * * *', timezone: 'UTC' });
-  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(id);
+  rozService.reply(owner, id, { revision: rozService.task(owner, id).revision, body: 'Check now' });
   const state = db.prepare('UPDATE roz_runs SET state=? WHERE task_id=?');
   const current = () => rozService.task(owner, id);
   const runs = () => rozDb.listTaskRuns(owner, id);
@@ -1254,11 +1256,11 @@ test('recurring edits and manual runs use guarded, replayable commands without m
     cron: '0 8 * * *', timezone: 'Asia/Shanghai', review: { enabled: true },
   });
   const current = () => rozService.task(owner, id);
+  rozService.reply(owner, id, { revision: current().revision, body: 'Check now' });
   const edit = { action: 'update_requirement', revision: current().revision, requirement: 'Updated', requestId: 'edit' };
   const run = { action: 'run_now', revision: edit.revision, requestId: 'manual' };
   const send = (payload: Record<string, unknown>) => executeTaskCommand(owner, id, payload);
   const conflict = { statusCode: 409 };
-  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(id);
   for (const state of ['queued', 'active']) {
     db.prepare('UPDATE roz_runs SET state=? WHERE task_id=?').run(state, id);
     await assert.rejects(send(edit), conflict);
@@ -1343,7 +1345,8 @@ test('recurring edits and manual runs use guarded, replayable commands without m
   assert.equal(pending[0].trigger_id, null);
   assert.equal(pending[0].scheduled_for, null);
   const context = JSON.parse(pending[0].input);
-  assert.match(context.request, /manual.*notify_user/i);
+  assert.match(context.request, /manual.*approval.*review/i);
+  assert.doesNotMatch(context.request, /even if nothing changed/i);
   assert.equal(context.task.requirement, 'Future');
   assert.equal(context.task.criteria, 'Brief');
   assert.equal(context.task.approval, 1);
@@ -1364,8 +1367,6 @@ test('recurring commands leave pending review handoffs and unanswered questions 
   });
   const { id, revision } = item;
   const db = getConnection();
-  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(id);
-  db.prepare("UPDATE roz_runs SET state='succeeded' WHERE task_id=?").run(id);
   const guard = () => {
     for (const action of ['update_requirement', 'run_now']) {
       assert.throws(() => rozService.change(1, id, { revision, action, requirement: 'New' }), { statusCode: 409 });
@@ -1423,40 +1424,76 @@ test('detail pages thousands of runs without losing older session lookups or shi
   assert.equal(rozDb.getLatestTaskRunStateAndProtocol(id)?.state, 'succeeded');
 });
 
-test('an empty tool-reporting run fails once, preserving the next cron after a refusal', async () => {
+test('one-off, deferred and recurring deadline runs still fail once without a report', async () => {
   const { queueDueChecks } = await import('../roz.service.js');
   const { taskEvents } = await import('../roz-events.js');
   const db = getConnection();
   const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('empty-owner','unused')").run().lastInsertRowid);
-  for (const recurring of [false, true]) {
+  const due = new Date(Date.now() + 60_000).toISOString();
+  const cron = `0 ${(new Date().getUTCHours() + 2) % 24} * * *`;
+  for (const timing of [{}, { runAt: due }, { cron, deadline: due }]) {
     const item = rozService.create(owner, execution('baseline'), {
-      title: 'Inspect', requirement: 'Checks', criteria: 'Report', requiresApproval: false,
-      ...(recurring ? { cron: '0 21 * * 0', timezone: 'Asia/Shanghai' } : {}),
+      title: 'Inspect', requirement: 'Checks', criteria: 'Report', requiresApproval: false, ...timing,
     });
-    const activate = () => {
-      db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(item.id);
-      return db.prepare(`UPDATE roz_runs SET state='active', reporting_mode='tools' WHERE task_id=? AND state='queued'
-        RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
-    };
-    const first = activate();
-    settle(first, 'succeeded', 'not a receipt');
-    settle(first, 'succeeded', '');
+    if (timing.runAt || timing.deadline) queueDueChecks(new Date(due));
+    else assert.equal(item.status, 'queued');
+    const run = db.prepare(`UPDATE roz_runs SET state='active', reporting_mode='tools' WHERE task_id=? AND state='queued'
+      RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
+    assert.ok(run);
+    if (timing.deadline) assert.match(JSON.parse(run.input).request, /deadline reached/i);
+    settle(run, 'succeeded', 'not a receipt');
+    settle(run, 'succeeded', '');
     const { task, runs } = rozService.detail(owner, item.id);
     assert.equal(runs[0].state, 'failed');
-    assert.ok(runs[0].error);
-    assert.equal(task.status, recurring ? 'running' : 'failed');
+    assert.match(runs[0].error, /\[ROZ_MISSING_REPORT\]/);
+    assert.equal(task.status, timing.cron ? 'running' : 'failed');
     assert.deepEqual(taskEvents(owner, 0).filter(event => event.task === item.id).map(event => event.kind), ['issue']);
-    if (!recurring) continue;
-    assert.equal(task.nextCheck, item.nextCheck);
-    queueDueChecks(new Date(item.nextCheck! + 1));
-    const check = activate();
-    settle(check, 'failed', 'permission denied');
-    assert.equal(rozService.task(owner, item.id).status, 'running');
-    assert.equal(rozService.detail(owner, item.id).runs[0].state, 'failed');
-    queueDueChecks(new Date(rozService.task(owner, item.id).nextCheck! + 1));
-    settle(activate(), 'succeeded', '');
-    assert.equal(rozService.detail(owner, item.id).runs[0].state, 'succeeded');
   }
+});
+
+test('a manual first check can finish quietly without moving the schedule or hiding real failures', async () => {
+  const { queueDueChecks } = await import('../roz.service.js');
+  const { taskEvents } = await import('../roz-events.js');
+  const { rozDb } = await import('@/modules/database/index.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('quiet-owner','unused')").run().lastInsertRowid);
+  const item = rozService.create(owner, execution('quiet'), {
+    title: 'Inspect', requirement: 'Checks', criteria: 'Report changes', requiresApproval: false,
+    cron: `0 ${(new Date().getUTCHours() + 2) % 24} * * *`, timezone: 'UTC',
+  });
+  const detail = () => rozService.detail(owner, item.id);
+  const activate = () => {
+    const run = rozDb.listEligibleRuns().find(row => row.task === item.id);
+    assert.ok(run && rozDb.claimQueuedRun(run.id, run.input, 'quiet-token', 'tools'));
+    return run;
+  };
+  const plan = detail().triggers;
+  const edited = rozService.change(owner, item.id, {
+    action: 'update_requirement', revision: item.revision, requirement: 'Updated checks',
+  });
+  assert.equal(detail().runCount, 0);
+  rozService.change(owner, item.id, { action: 'run_now', revision: edited.revision });
+  const manual = activate();
+  assert.equal(JSON.parse(manual.input).task.requirement, edited.requirement);
+  assert.equal(rozDb.needsExecutorReport(manual.id), false);
+  settle(manual, 'succeeded', '');
+  assert.deepEqual(detail().runs.map(run => run.state), ['succeeded']);
+  assert.equal(detail().task.displayStatus, 'scheduled');
+  assert.deepEqual(detail().triggers, plan);
+  assert.deepEqual(taskEvents(owner, 0), []);
+
+  rozService.reply(owner, item.id, { revision: detail().task.revision, body: 'Check again' });
+  settle(activate(), 'succeeded', '');
+  assert.equal(detail().runs[0].state, 'succeeded');
+  assert.deepEqual(detail().triggers, plan);
+
+  queueDueChecks(new Date(item.nextCheck!));
+  settle(activate(), 'failed', 'permission denied');
+  assert.equal(detail().task.status, 'running');
+  assert.equal(detail().runs[0].state, 'failed');
+  queueDueChecks(new Date(detail().task.nextCheck!));
+  settle(activate(), 'succeeded', '');
+  assert.equal(detail().runs[0].state, 'succeeded');
 });
 
 test('a bound task can report after its submission ends and retry a delivered occurrence', async () => {
@@ -1715,24 +1752,45 @@ test('a revision reuses the delivered task and binding; cancellation requires ex
   assert.equal(rozService.task(1,item.id).status,'queued');
 });
 
-test('recurring checks coalesce downtime, reuse the task, respect pause and stop at cancellation', async () => {
-  const {queueDueChecks} = await import('../roz.service.js');
-  const item = rozService.create(1, execution('tracking'), {
-    title:'Monitor support', requirement:'Check changes', criteria:'Report new support', requiresApproval:false,
-    cron:'0 9 * * *', timezone:'Asia/Shanghai',
+test('recurring checks coalesce downtime, reuse the task, respect pause and stop at cancellation', async t => {
+  const { queueDueChecks, runCommittedTransaction } = await import('../roz.service.js');
+  const { registerRozWorkerWaker } = await import('../roz-wake.js');
+  let wakes = 0;
+  registerRozWorkerWaker(() => wakes++);
+  t.after(() => registerRozWorkerWaker(null));
+  const item = runCommittedTransaction(() => {
+    const created = rozService.create(1, execution('tracking'), {
+      title: 'Monitor support', requirement: 'Check changes', criteria: 'Report new support', requiresApproval: false,
+      cron: '0 9 * * *', timezone: 'Asia/Shanghai',
+    });
+    assert.equal(wakes, 0);
+    return created;
   });
+  assert.equal(wakes, 1);
   const db = getConnection();
   const label = () => rozService.detail(1, item.id).task.displayStatus;
-  assert.equal(label(), 'queued'); // The initial check is immediate, despite the future cron.
-  const finish = () => db.prepare("UPDATE roz_runs SET state='succeeded' WHERE task_id=?").run(item.id);
-  finish();
-  db.prepare("UPDATE roz_tasks SET status='running' WHERE id=?").run(item.id);
+  assert.equal(item.status, 'running');
+  assert.equal(rozService.list(1).find(task => task.id === item.id)?.displayStatus, 'scheduled');
+  const initial = rozService.detail(1, item.id);
+  assert.equal(initial.task.displayStatus, 'scheduled');
+  assert.equal(initial.runCount, 0);
+  assert.equal(initial.hasOpenRun, false);
+  assert.deepEqual(initial.runs, []);
+  assert.equal(initial.task.latestSessionId, null);
+  assert.equal(initial.triggers?.[0].enabled, true);
+  assert.equal(initial.triggers?.[0].lastFiredAt, null);
+  assert.equal(initial.triggers?.[0].nextFireAt, item.nextCheck);
+  const hold = rozService.change(1, item.id, { action: 'pause', revision: item.revision });
+  const resumed = rozService.change(1, item.id, { action: 'resume', revision: hold.revision });
+  assert.equal(resumed.nextCheck, item.nextCheck);
+  queueDueChecks(new Date(item.nextCheck! - 1));
+  assert.equal(rozService.detail(1, item.id).runCount, 0);
   assert.equal(label(), 'scheduled');
   const after = new Date(item.nextCheck! + 7 * 86400000);
   queueDueChecks(after);
   queueDueChecks(after);
   const runs = rozService.detail(1,item.id).runs;
-  assert.equal(runs.length,2);
+  assert.equal(runs.length, 1);
   assert.equal(runs[0].scheduledFor,new Date(item.nextCheck!).toISOString());
   const triggerLink = db
     .prepare('SELECT r.trigger_id, tr.id AS expected_id FROM roz_runs r JOIN roz_triggers tr ON tr.task_id = r.task_id WHERE r.id = ?')
@@ -1760,14 +1818,13 @@ test('recurring checks coalesce downtime, reuse the task, respect pause and stop
   assert.equal(revised.trackingCron,'0 9 * * 1');
   const paused = rozService.change(1,item.id,{action:'pause',revision:revised.revision});
   assert.equal(label(), 'paused');
-  finish();
   queueDueChecks(new Date(revised.nextCheck! + 1000));
-  assert.equal(rozService.detail(1,item.id).runs.length,2);
+  assert.equal(rozService.detail(1, item.id).runs.length, 1);
   const stopped = rozService.change(1,item.id,{action:'stop',revision:paused.revision});
   assert.equal(stopped.nextCheck,0);
   assert.equal(label(), 'stopped');
   queueDueChecks(after);
-  assert.equal(rozService.detail(1,item.id).runs.length,2);
+  assert.equal(rozService.detail(1, item.id).runs.length, 1);
 });
 
 test('background reporting uses one static helper script with separate private token files and cleans up on deletion', async () => {

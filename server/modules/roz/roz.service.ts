@@ -833,9 +833,9 @@ function runNow(owner: number, item: RozTask) {
 
   rozDb.bumpTaskRevision(id, now);
   const current = task(owner, id);
-  // No trigger id or scheduledFor: a manual turn requires a receipt and cannot change cron statistics.
+  // Keep manual checks separate from cron timing and trigger statistics.
   const { run } = schedule(owner, id, current, current.revision,
-    'Manual run requested by the user. Follow the current task.requirement and all approval gates. Briefly report the result with notify_user even if nothing changed. Do not close the recurring task.');
+    'Manual run requested by the user. Follow the current task.requirement and all approval and review gates. Report material changes or problems with notify_user. Do not close the recurring task.');
   afterCommit(() => wakeRozWorker());
   return { ...current, queuedRunId: run };
 }
@@ -957,7 +957,6 @@ export const rozService = {
       const hasSchedule = args.cron !== undefined || args.runAt !== undefined;
       const dependsOn = args.dependsOn === undefined ? [] : parseDependencies(owner, id, args.dependsOn);
       if (hasSchedule && dependsOn.length) invalid('dependencySchedule');
-      const isOneShotReminder = args.runAt !== undefined && args.cron === undefined;
       rozDb.insertTask({
         id,
         owner,
@@ -966,7 +965,7 @@ export const rozService = {
         criteria,
         approval: Number(args.requiresApproval),
         model: selection.model,
-        status: isOneShotReminder ? 'running' : 'queued',
+        status: hasSchedule ? 'running' : 'queued',
         updated: Date.now(),
         provider: selection.provider,
         effort: selection.effort,
@@ -985,8 +984,8 @@ export const rozService = {
       rozDb.insertMessage(owner, '', 'assistant', '', id);
       rozDb.insertMessage(owner, id, 'user', requirement);
       const current = task(owner, id);
-      if (!isOneShotReminder) reconcileFirstRun(owner, current);
-      if (isOneShotReminder || (current.deadline && dependsOn.length)) afterCommit(() => wakeRozWorker());
+      if (!hasSchedule) reconcileFirstRun(owner, current);
+      if (hasSchedule || (current.deadline && dependsOn.length)) afterCommit(() => wakeRozWorker());
       notifyTasksChanged(owner);
       return current;
     });
