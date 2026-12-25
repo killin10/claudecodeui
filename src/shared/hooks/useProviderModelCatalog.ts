@@ -46,7 +46,7 @@ type RozModelsPayload = ProviderModelsDefinition & {
 };
 
 // Shared module-level cache keyed by `${scope}:${provider}:${scopedWorkspace}` so
-// Chat, ScheduleForm, and ExecutionSelect share loaded catalogs and stay in sync on mutations.
+// Chat and ExecutionSelect share loaded catalogs and stay in sync on mutations.
 const catalogCache = new Map<string, ProviderModelsDefinition>();
 // Deduplicates concurrent identical fetches across mounted modules until the request settles.
 const inFlightRequests = new Map<string, Promise<ProviderModelsDefinition | null>>();
@@ -163,7 +163,7 @@ const extractErrorMessage = (body: unknown, response: Response): string => {
 
 /**
  * Fetches a provider's model catalog through the shared cache with in-flight request deduplication.
- * Used by Chat (`useChatProviderState`), `ScheduleForm`, and `ExecutionSelect`.
+ * Used by Chat (`useChatProviderState`) and `ExecutionSelect`.
  */
 export function fetchSharedProviderModels(
   scope: ProviderModelCatalogScope,
@@ -293,7 +293,7 @@ export function subscribeToProviderModelCatalogInvalidation(
 /**
  * Subscribes a component to a single provider's cached model catalog entry and refreshes
  * automatically when that provider's catalog is invalidated or the signed-in account changes.
- * Used by `ExecutionSelect` and `ScheduleForm`.
+ * Used by `ExecutionSelect` and `useProviderModelLibrary`.
  */
 export function useProviderModelCatalogEntry(
   scope: ProviderModelCatalogScope,

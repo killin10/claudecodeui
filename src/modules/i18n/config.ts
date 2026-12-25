@@ -24,8 +24,6 @@ import enCodeEditor from '@/modules/i18n/locales/en/codeEditor.json';
 import enTasks from '@/modules/i18n/locales/en/tasks.json';
 // oxlint-disable-next-line importx/order
 import enGit from '@/modules/i18n/locales/en/git.json';
-// oxlint-disable-next-line importx/order
-import enSchedules from '@/modules/i18n/locales/en/schedules.json';
 
 import frCommon from '@/modules/i18n/locales/fr/common.json';
 import frSettings from '@/modules/i18n/locales/fr/settings.json';
@@ -66,8 +64,6 @@ import zhCodeEditor from '@/modules/i18n/locales/zh-CN/codeEditor.json';
 import zhTasks from '@/modules/i18n/locales/zh-CN/tasks.json';
 // oxlint-disable-next-line importx/order
 import zhGit from '@/modules/i18n/locales/zh-CN/git.json';
-// oxlint-disable-next-line importx/order
-import zhSchedules from '@/modules/i18n/locales/zh-CN/schedules.json';
 
 import jaCommon from '@/modules/i18n/locales/ja/common.json';
 import jaSettings from '@/modules/i18n/locales/ja/settings.json';
@@ -205,7 +201,6 @@ i18n
         codeEditor: enCodeEditor,
         tasks: enTasks,
         git: enGit,
-        schedules: enSchedules,
       },
       fr: {
         common: frCommon,
@@ -245,7 +240,6 @@ i18n
         codeEditor: zhCodeEditor,
         tasks: zhTasks,
         git: zhGit,
-        schedules: zhSchedules,
       },
       ja: {
         common: jaCommon,
@@ -356,7 +350,7 @@ i18n
     debug: false,
 
     // Namespaces - load only what's needed
-    ns: ['roz', 'schedules', 'common', 'settings', 'auth', 'sidebar', 'chat', 'codeEditor', 'tasks', 'git'],
+    ns: ['roz', 'common', 'settings', 'auth', 'sidebar', 'chat', 'codeEditor', 'tasks', 'git'],
     defaultNS: 'common',
 
     // Key separator for nested keys (default: '.')

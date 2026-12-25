@@ -359,7 +359,6 @@ export type GatewayEventKind =
   | 'protocol_error'
   | 'side_question'
   | 'scheduled_messages_changed'
-  | 'schedules_changed'
   | 'session_submission_changed'
   | 'roz_task_event'
   | 'roz_followups_changed'

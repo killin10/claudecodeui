@@ -275,11 +275,7 @@ export const sessionControlService = {
       return this.enqueue(userId, id, content, { model, effort });
     });
   },
-  /** Scheduler calls this inside its SQLite transaction; options are validated before storing a task. */
-  /**
-   * `recordResult: false` (schedules) keeps only the submission's state and
-   * error; the reply stays in the session transcript instead of a second copy.
-   */
+  /** Queue a CLI or Roz submission after validating its session and execution options. */
   enqueue(
     userId: number,
     id: string,
@@ -288,7 +284,6 @@ export const sessionControlService = {
       model?: string | null;
       effort?: string;
       permissionMode?: string | null;
-      recordResult?: boolean;
       allowRoz?: boolean;
       unattended?: boolean;
     } = {},
@@ -307,7 +302,6 @@ export const sessionControlService = {
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
         permissionMode: mode,
-        ...(overrides.recordResult === false ? { recordResult: false } : {}),
         ...(overrides.unattended ? { unattended: true } : {}),
       },
       state: 'queued', result: [], error: null, createdAt: now, updatedAt: now,
@@ -315,50 +309,7 @@ export const sessionControlService = {
     sessionControlDb.insert(submission);
     return { submissionId: submission.submissionId, sessionId: id, state: submission.state, createdAt: now };
   },
-  /** Schedule configuration validates overrides without changing the target session's own settings. */
-  async validateOverrides(userId: number, id: string, model: string | null, permissionMode: string | null) {
-    const row = visibleSession(id, userId);
-    if (row.isArchived) invalid('Restore the archived session first.', 'SESSION_ARCHIVED', 409);
-    const provider = row.provider as LLMProvider;
-    const nativeMode = permissionMode ? resolveNativeMode(permissionMode) : undefined;
-    if (permissionMode && (!nativeMode || !providerCapabilitiesService.getProviderCapabilities(provider).permissionModes.includes(nativeMode))) {
-      invalid('Permission mode is not supported by the provider.');
-    }
-    if (model) {
-      await validatedModel(provider, row.project_path ?? undefined, model);
-    }
-  },
-  /** Schedules resolves native selections before its transaction; the returned writer never broadcasts. */
-  async prepareEmptySessionCopy(userId: number, id: string) {
-    const source = visibleSession(id, userId);
-    const provider = source.provider as LLMProvider;
-    const projectPath = source.project_path;
-    if (!projectPath || !(await fs.stat(projectPath).catch(() => null))?.isDirectory())
-      invalid('The previous session project is unavailable.', 'PROJECT_UNAVAILABLE', 409);
-    // A native session (notably OpenCode) may have recorded its variant only in provider storage.
-    const selection = source.provider_session_id && (!source.model || !source.effort)
-      ? await providerModelsService.resolveSessionModel(provider, { sessionId: id })
-      : null;
-    return () => {
-      const current = visibleSession(id, userId);
-      if (current.isArchived || current.provider !== provider || current.project_path !== projectPath ||
-          current.provider_session_id !== source.provider_session_id || current.model !== source.model ||
-          current.effort !== source.effort)
-        invalid('Session changed during rotation. Retry.', 'SESSION_CHANGED', 409);
-
-      // Use the app-session insert, not a fork or the announcing create/rename path.
-      const sessionId = randomUUID();
-      sessionsDb.createAppSession(sessionId, provider, projectPath, current.custom_name ?? undefined);
-      if (isOwnerScopedProvider(provider)) sessionsDb.assignOwner(sessionId, userId);
-      const model = current.model ?? selection?.model;
-      const effort = current.effort ?? selection?.effort;
-      if (model) sessionsDb.setSessionModel(sessionId, model);
-      if (effort) sessionsDb.setSessionEffort(sessionId, effort);
-      sessionsDb.setSessionPermissionMode(sessionId, permission(userId, provider, id));
-      return sessionId;
-    };
-  },
-  /** Session changes and schedule rotation hold the same run reservation through the archive write. */
+  /** Keep the run reservation through the archive or delete operation. */
   async withIdleSession<T>(id: string, perform: () => T | Promise<T>): Promise<T> {
     if (!chatRunRegistry.reserveMutation(id)) {
       invalid('Session is being modified.', 'SESSION_BUSY', 409);

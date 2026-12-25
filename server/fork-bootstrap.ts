@@ -8,11 +8,6 @@ import {
   registerRozRuntime,
 } from '@/modules/roz/index.js';
 import {
-  closeScheduleDispatcher,
-  createSchedulesRouter,
-  startScheduleDispatcher,
-} from '@/modules/schedules/index.js';
-import {
   createSessionControlRouter,
   resumeSessionsAfterRestart,
   stopSessionsForRestart,
@@ -28,10 +23,9 @@ const DEFAULT_AGENT_WORKER_CLOSE_TIMEOUT_MS = 5000;
  * Consumed by `server/index.ts`.
  */
 export function mountForkPublicRoutes(app: Express, parsePublicBody: RequestHandler[]): void {
-  // Session automation authenticates a per-user UI API key, independently of the legacy API_KEY gate.
-  app.use('/api/session-control/v1/schedules', createSchedulesRouter());
   registerRozRuntime();
   app.use(ROZ_MCP_ENDPOINT_PATH, parsePublicBody, rozMcpRouter());
+  // Session automation uses a per-user API key, independently of the legacy API_KEY gate.
   app.use('/api/session-control/v1', createSessionControlRouter(submissionDispatcher));
 }
 
@@ -44,7 +38,6 @@ export function mountForkAuthenticatedRoutes(
   authenticateToken: RequestHandler,
   parseAuthenticatedBody: RequestHandler[],
 ): void {
-  app.use('/api/schedules', authenticateToken, parseAuthenticatedBody, createSchedulesRouter(true));
   app.use('/api/roz', authenticateToken, parseAuthenticatedBody, rozRouter());
 }
 
@@ -71,7 +64,6 @@ export async function startForkServices(isShuttingDown: () => boolean): Promise<
   if (isShuttingDown()) return false;
   chatRunRegistry.setAcceptingRuns(true);
   submissionDispatcher.start();
-  startScheduleDispatcher();
   rozWorker.start();
   return true;
 }
@@ -79,7 +71,6 @@ export async function startForkServices(isShuttingDown: () => boolean): Promise<
 type ForkShutdownHooks = {
   setAcceptingRuns: (accepting: boolean) => void;
   closeSubmissionDispatcher: () => void;
-  closeScheduleDispatcher: () => void;
   stopAgentWorkerScheduling: () => void;
   stopSessionsForRestart: (runtime: ProviderRuntimeGateway) => Promise<void>;
   closeAgentWorker: () => Promise<void>;
@@ -99,7 +90,6 @@ export async function shutdownForkServices(
   const hooks: ForkShutdownHooks = {
     setAcceptingRuns: (accepting) => chatRunRegistry.setAcceptingRuns(accepting),
     closeSubmissionDispatcher: () => submissionDispatcher.close(),
-    closeScheduleDispatcher,
     stopAgentWorkerScheduling: () => rozWorker.stopScheduling(),
     stopSessionsForRestart,
     closeAgentWorker: () => rozWorker.close(),
@@ -109,7 +99,6 @@ export async function shutdownForkServices(
 
   hooks.setAcceptingRuns(false);
   hooks.closeSubmissionDispatcher();
-  hooks.closeScheduleDispatcher();
   hooks.stopAgentWorkerScheduling();
 
   // Snapshot restart candidates and abort active provider turns BEFORE waiting

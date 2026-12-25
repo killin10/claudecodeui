@@ -2609,7 +2609,6 @@ describe('roz UI', () => {
     const view = renderSettings('?section=digest');
     const toggle = await view.findByRole('switch', { name: 'digestEnable' });
     expect(toggle.getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(view.getByRole('switch',{name:'digestSkipScheduled'}));
     fireEvent.click(await view.findByRole('checkbox',{name:'/fixture/project'}));
     expect(view.queryByRole('combobox', { name: 'executor' })).toBeNull();
     expect(view.queryByLabelText('model')).toBeNull();
@@ -2629,7 +2628,7 @@ describe('roz UI', () => {
     fireEvent.click(view.getByRole('button', { name: 'saveSettings' }));
     await view.findByText('common:messages.savedSuccessfully');
     expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
-      digest: expect.objectContaining({ excludeScheduledSessions:true, excludedProjects:['/fixture/project'], enabled: false }),
+      digest: expect.objectContaining({ excludedProjects:['/fixture/project'], enabled: false }),
       auxiliary: { provider: 'pi', model: 'fixture/light', effort: 'medium' },
     }));
     expect((view.getByRole('button', { name: 'digestScan' }) as HTMLButtonElement).disabled).toBe(true);

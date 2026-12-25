@@ -120,7 +120,6 @@ function WorkspaceRouter() {
   useLayoutEffect(() => {
     const instance = createBrowserRouter(createRoutesFromElements(
       <>
-        <Route path="/schedules" element={<ProjectWorkspaceRoute />} />
         <Route path="/assistant/*" element={<LegacyRozRedirect />} />
         <Route path="/roz/*" element={<ProjectWorkspaceRoute />} />
         <Route path="/" element={<Navigate replace to="/roz" />} />

@@ -65,12 +65,12 @@ export function hasExternalTranscriptWatcher(provider: string | null | undefined
 
 // ---------------------------
 //----------------- AUTOMATION INPUT VALIDATION ------------
-/** Validation helpers shared by Session Control and Schedules; failures retain HTTP status and code. */
+/** Validation helpers for Session Control; failures retain HTTP status and code. */
 export function invalid(message: string, code = 'INVALID_ARGUMENT', statusCode = 400): never {
   throw new AppError(message, { code, statusCode });
 }
 
-/** Reads a nonempty named string; omitted optional values stay absent. Used by Session Control and Schedules. */
+/** Reads a nonempty named string; omitted optional values stay absent. Used by Session Control. */
 export function stringField(value: unknown, name: string, required = false): string | undefined {
   if (value === undefined && !required) {
     return undefined;
@@ -81,7 +81,7 @@ export function stringField(value: unknown, name: string, required = false): str
   return value;
 }
 
-/** Checks enum values without silently falling back for invalid input. Used by Session Control and Schedules. */
+/** Checks enum values without silently falling back for invalid input. Used by Session Control. */
 export function enumField<T extends string>(value: unknown, name: string, values: readonly T[], fallback?: T): T {
   if (value === undefined && fallback !== undefined) {
     return fallback;
@@ -92,7 +92,7 @@ export function enumField<T extends string>(value: unknown, name: string, values
   return value as T;
 }
 
-/** Rejects accidental or misspelled options at the HTTP boundary too. Used by Session Control and Schedules. */
+/** Rejects accidental or misspelled options at the HTTP boundary too. Used by Session Control. */
 export function fields(value: unknown, allowed: string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     invalid('Expected an object.');
@@ -106,12 +106,12 @@ export function fields(value: unknown, allowed: string[]): Record<string, unknow
   return input;
 }
 
-/** Stable digest used to bind idempotency receipts and cursors to normalized input. Used by Session Control and Schedules. */
+/** Stable digest used to bind idempotency receipts and cursors to normalized input. Used by Session Control. */
 export function fingerprint(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-/** Opaque cursor bound to the exact listing filters. Used by Session Control and Schedules. */
+/** Opaque cursor bound to the exact listing filters. Used by Session Control. */
 export function readCursor(value: unknown, scope: string): unknown[] | null {
   if (value === undefined) {
     return null;
@@ -130,12 +130,12 @@ export function readCursor(value: unknown, scope: string): unknown[] | null {
   }
 }
 
-/** Encodes a continuation for the CLI's next request. Used by Session Control and Schedules. */
+/** Encodes a continuation for the CLI's next request. Used by Session Control. */
 export function cursor(scope: string, position: unknown[]): string {
   return Buffer.from(JSON.stringify({ scope, position })).toString('base64url');
 }
 
-/** Bounded page size, also accepting URL query strings. Used by Session Control and Schedules. */
+/** Bounded page size, also accepting URL query strings. Used by Session Control. */
 export function pageSize(value: unknown): number {
   if (value === undefined) {
     return 100;
@@ -151,7 +151,7 @@ export function pageSize(value: unknown): number {
 //----------------- AUTOMATION HTTP MIDDLEWARES ------------
 /**
  * Parses JSON bodies for CLI-mounted automation routers that sit outside the browser body parser.
- * Used by `schedules` and `session-control` routers.
+ * Used by the `session-control` router.
  */
 export function createAutomationJsonParser(limit = '6mb') {
   const parseJson = express.json({ limit });
@@ -169,7 +169,7 @@ export function createAutomationJsonParser(limit = '6mb') {
 
 /**
  * Formats structured `{ error: { code, message } }` responses for automation routers.
- * Used by `schedules` and `session-control` routers.
+ * Used by the `session-control` router.
  */
 export function createAutomationErrorHandler(logPrefix: string) {
   return (error: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -193,7 +193,7 @@ export { rozProviders } from '../../shared/roz.js';
 //----------------- AUTOMATION PERMISSION MODES ------------
 /**
  * Canonical mapping from CLI/automation kebab-case permission modes to native
- * provider mode identifiers. Shared by Session Control routes/service and Schedules timing validation.
+ * provider mode identifiers. Used by Session Control routes and service.
  */
 export const AUTOMATION_PERMISSION_MODE_MAP: Readonly<Record<string, string>> = {
   default: 'default',
@@ -202,8 +202,3 @@ export const AUTOMATION_PERMISSION_MODE_MAP: Readonly<Record<string, string>> = 
   'accept-edits': 'acceptEdits',
   'bypass-permissions': 'bypassPermissions',
 };
-
-/**
- * Valid CLI/automation permission mode names accepted by Session Control and Schedules APIs.
- */
-export const AUTOMATION_PERMISSION_MODES = Object.keys(AUTOMATION_PERMISSION_MODE_MAP) as readonly string[];

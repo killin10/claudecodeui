@@ -4,7 +4,7 @@ export const FOLLOWUP_DAY = 86_400_000;
 /** Auto capture stops at seven; user-initiated additions have a separate hard limit. */
 export const FOLLOWUP_LIMITS = { auto: 7, manual: 20, title: 48, point: 160, stale: 14 * FOLLOWUP_DAY } as const;
 /** Share the excerpt guard across extraction and admission. A bare route such as
- * /schedules is not a local path; absolute paths must have another segment. */
+ * /workspace is not a local path; absolute paths must have another segment. */
 export function unsafeFollowupText(value: string): boolean {
   const path = /(?:^|\s)(?:(?:~|\.\.?|[a-z]:)[/\\]\S|\\\S|\/[^/\s]+\/[^/\s]+)/i;
   const sensitive = /(?:\w+:\/\/|www\.|\bbearer\s|[\w+/=-]{40,}|(?:password|secret|token|api[_-]?key)\s*[:=]|\[REDACTED\])/i;
@@ -70,7 +70,7 @@ export const DEFAULT_ROZ_AUXILIARY: RozAuxiliary = { provider: 'pi', model: '', 
 
 /** Per-owner opt-in configuration for background, tool-free session summaries. */
 export type RozDigestSettings = {
-  excludedProjects: string[]; excludeScheduledSessions: boolean;
+  excludedProjects: string[];
   enabled: boolean; idleMinutes: number; backfillDays: number; maxPerHour: number; includeTaskSessions: boolean;
 };
 /** Daily local server hour; opt-in is independent of manual runs. */
@@ -103,7 +103,7 @@ export type RozDigestEvent = Pick<RozDigestJob,'sessionId'|'title'|'provider'|'c
   model:string|null; durationMs:number; reason:string|null;
 };
 /** Effective per-session policy. Null override follows the owner’s rules. */
-export type RozDigestExclusion = { excluded: boolean; override: boolean | null; reason: 'manual' | 'project' | 'scheduled' | null };
+export type RozDigestExclusion = { excluded: boolean; override: boolean | null; reason: 'manual' | 'project' | null };
 /** Settings detail for an ordinary session or a read-only Roz discussion day (link /roz). */
 export type RozDigestItem = {sessionId:string;title:string;provider:string;projectPath:string|null;status:string;excluded:boolean;
   excludeReason: RozDigestExclusion['reason']; excludeOverride: boolean | null;
@@ -112,7 +112,7 @@ export type RozDigestItem = {sessionId:string;title:string;provider:string;proje
 
 export const DEFAULT_ROZ_DIGEST: RozDigestSettings = {
   enabled: false, idleMinutes: 30, backfillDays: 7,
-  maxPerHour: 20, includeTaskSessions: true, excludedProjects: [], excludeScheduledSessions: false,
+  maxPerHour: 20, includeTaskSessions: true, excludedProjects: [],
 };
 /** Only Pi currently guarantees no native session, no MCP and no tools on its draft path. */
 export const DIGEST_PROVIDERS: readonly RozExecution['provider'][] = ['pi'];

@@ -10,9 +10,8 @@ export { broadcastSessionUpserted, broadcastSessionUpsertedBatch } from './servi
 export { runDetachedChatTurn } from './services/chat-websocket.service.js';
 export type { ProviderRuntimeGateway } from './services/chat-websocket.service.js';
 
-// Used by Providers, Projects, and Schedules to remove sessions, invalidate sidebars, or announce schedule updates.
+// Providers and Projects remove sessions and invalidate sidebars.
 export {
-  broadcastSchedulesChanged,
   broadcastSessionRemoved,
   broadcastSidebarInvalidated,
 } from './services/session-upsert-broadcast.service.js';

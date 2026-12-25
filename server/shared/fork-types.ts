@@ -153,7 +153,7 @@ export type McpProviderWriteResult = {
  * A durable CLI/API submission. Its ID is stable across queueing and execution;
  * terminal states are never replayed automatically.
  *
- * Used by Database, Session Control, Schedules, and Roz modules.
+ * Used by Database, Session Control, and Roz modules.
  */
 export type SessionSubmission = {
   submissionId: string;
@@ -167,20 +167,6 @@ export type SessionSubmission = {
   createdAt: string;
   updatedAt: string;
 };
-
-// ---------------------------
-//----------------- SCHEDULES HTTP CONTRACT ------------
-/**
- * Schedules UI/API and persistence share this transport contract.
- * Used by Database and Schedules modules.
- */
-export type {
-  Schedule,
-  ScheduleDefinition,
-  SchedulePermissionMode,
-  ScheduleRun,
-  ScheduleRunState,
-} from '../../shared/schedules.js';
 
 // ---------------------------
 //----------------- SUBSCRIPTION USAGE HTTP CONTRACT ------------

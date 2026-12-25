@@ -13,10 +13,9 @@ function CurrentPath() {
 }
 
 function verifyRozNavigation() {
-  const rozLinks = screen
-    .getAllByRole('link')
-    .filter((link) => link.getAttribute('href') === '/roz');
+  const rozLinks = screen.getAllByRole('link').filter(link => link.getAttribute('href')?.startsWith('/'));
   expect(rozLinks.length).toBeGreaterThan(0);
+  for (const link of rozLinks) expect(link.getAttribute('href')).toBe('/roz');
   expect(screen.getByRole('status').textContent).toBe('/');
   expect(fireEvent.click(rozLinks[0])).toBe(false);
   expect(screen.getByRole('status').textContent).toBe('/roz');
@@ -25,7 +24,7 @@ function verifyRozNavigation() {
 }
 
 const t = ((key: string) => key) as TFunction;
-test('expanded sidebar elevates assistant to header, footer retains settings and schedules, and collapsed sidebar keeps top assistant icon', () => {
+test('expanded sidebar elevates assistant to header, footer retains settings, and collapsed sidebar keeps top assistant icon', () => {
   const actions = {
     onShowSettings: vi.fn(),
     onShowVersionModal: vi.fn(),
@@ -61,7 +60,6 @@ test('expanded sidebar elevates assistant to header, footer retains settings and
   expect(screen.queryByText('actions.reportIssue')).toBeNull();
   expect(screen.queryByText('actions.joinCommunity')).toBeNull();
   expect(screen.getAllByText('actions.settings')).toHaveLength(2);
-  expect(screen.getByRole('link', { name: 'schedules:title' })).toBeTruthy();
   verifyRozNavigation();
   cleanup();
 
@@ -79,5 +77,4 @@ test('expanded sidebar elevates assistant to header, footer retains settings and
   expect(screen.queryByRole('link', { name: 'actions.reportIssue' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'actions.joinCommunity' })).toBeNull();
   expect(screen.getByRole('button', { name: 'actions.settings' })).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'schedules:title' })).toBeTruthy();
 });

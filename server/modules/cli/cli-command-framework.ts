@@ -6,10 +6,7 @@ export type SessionCliOptions = Record<string, string | boolean | undefined>;
 const GLOBAL_OPTIONS = ['output', 'query', 'endpoint', 'config-file', 'debug', 'only-show-errors', 'help'] as const;
 const GLOBAL_BOOLEANS = ['debug', 'only-show-errors', 'help'] as const;
 
-// Consumed by cli.service.ts, session-command.ts, and session-cli.ts to type automation command families.
-export type CliCommandFamilyName = 'session' | 'schedule';
-
-// Consumed by session-command.ts and schedule-command.ts to declare named-option subcommand contracts.
+// Consumed by session-command.ts to declare named-option subcommand contracts.
 export type CliCommandDefinition = {
   options: string[];
   required?: string[];
@@ -21,11 +18,10 @@ type CliExecutionContext = {
   list: (resource: string, options: SessionCliOptions) => Promise<{ items: unknown[]; nextToken: string | null }>;
   message: (options: SessionCliOptions) => Promise<string>;
   wait: (resource: string, options: SessionCliOptions) => Promise<Record<string, unknown>>;
-  numberOption: (options: SessionCliOptions, name: string, fallback: number) => number;
   fail: (code: string, message: string, exitCode?: number) => never;
 };
 
-// Consumed by session-command.ts, schedule-command.ts, and session-cli.ts to register and dispatch command families.
+// Consumed by session-command.ts and session-cli.ts to describe and dispatch session commands.
 export type CliCommandFamily = {
   commands: Record<string, CliCommandDefinition>;
   booleans: readonly string[];
@@ -43,10 +39,10 @@ export type CliCommandFamily = {
   ) => Promise<unknown>;
 };
 
-// Consumed by session-command.ts and schedule-command.ts to share mutually exclusive message-input options.
+// Consumed by session-command.ts to validate mutually exclusive message inputs.
 export const MESSAGE_SOURCE_OPTIONS = ['message', 'message-file', 'stdin'] as const;
 
-// Consumed by session-cli.ts, session-command.ts, and schedule-command.ts to convert CLI flag names to camelCase API keys.
+// Consumed by session-cli.ts and session-command.ts to convert CLI flag names to camelCase API keys.
 export function kebabToCamelCase(key: string): string {
   return key.replace(/-([a-z])/g, (_, char: string) => char.toUpperCase());
 }
@@ -62,10 +58,9 @@ const throwCliError = (code: string, message: string, exitCode = 2): never => {
   throw new SessionCliError(code, message, exitCode);
 };
 
-// Consumed by session-cli.ts to strictly parse named options for any registered CLI command family.
+// Consumed by session-cli.ts to strictly parse named session options.
 export function parseFamilyCommand(
   args: string[],
-  family: CliCommandFamilyName,
   familyConfig: CliCommandFamily,
 ): { command: string; options: SessionCliOptions } {
   const booleans = new Set<string>([...GLOBAL_BOOLEANS, ...familyConfig.booleans]);
@@ -89,7 +84,7 @@ export function parseFamilyCommand(
   const definition = familyConfig.commands[command];
   const options = parsed.values as SessionCliOptions;
   if (!definition && !(options.help && !command)) {
-    throw new SessionCliError('INVALID_COMMAND', `Unknown command or positional argument: ${command}. Use cloudcli ${family} --help.`);
+    throw new SessionCliError('INVALID_COMMAND', `Unknown command or positional argument: ${command}. Use cloudcli session --help.`);
   }
   const seen = new Set<string>();
   for (const token of parsed.tokens ?? []) {
@@ -121,16 +116,15 @@ export function parseFamilyCommand(
   return { command, options };
 }
 
-// Consumed by session-cli.ts to render CLI help text for any registered command family.
+// Consumed by session-cli.ts to render session command help.
 export function formatFamilyHelp(
   command: string,
-  family: CliCommandFamilyName,
   familyConfig: CliCommandFamily,
 ): string {
   const booleans = new Set<string>([...GLOBAL_BOOLEANS, ...familyConfig.booleans]);
   const commands = command ? [[command, familyConfig.commands[command]] as const] : Object.entries(familyConfig.commands);
   return [
-    `Usage: cloudcli ${family} <command> [named options]`,
+    `Usage: cloudcli session <command> [named options]`,
     '',
     ...commands.flatMap(([name, definition]) => [
       `${name}: ${definition.description}`,

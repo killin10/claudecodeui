@@ -177,25 +177,25 @@ export const sessionControlDb = {
     return idempotencyReceiptsDb.pruneSessionControl(keep, maxAgeDays, nowMs);
   },
   /**
-   * Retains the newest `keep` settled submissions that are no longer referenced by
-   * `schedule_runs` or `roz_runs`, keeping active work and linked run records intact.
+   * Keep active work, linked Roz runs and the newest `keep` settled submissions.
+   * On upgraded databases, pruning must not null historical foreign keys.
    */
   pruneSettledSubmissions(keep = 2000): number {
     const db = getConnection();
     const limit = Math.max(0, Math.floor(keep));
-    const hasScheduleRuns = Boolean(
-      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schedule_runs'").get(),
-    );
+    const hasLegacyLinks = db.prepare(
+      "SELECT 1 FROM pragma_table_info('schedule_runs') WHERE name='submission_id'",
+    ).get();
     const hasAgentRuns = Boolean(
       db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roz_runs'").get(),
     );
-    const scheduleGuard = hasScheduleRuns
+    const legacyGuard = hasLegacyLinks
       ? ' AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.submission_id = session_submissions.id)'
       : '';
     const agentGuard = hasAgentRuns
       ? ' AND NOT EXISTS (SELECT 1 FROM roz_runs a WHERE a.submission_id = session_submissions.id)'
       : '';
-    const eligible = `state NOT IN ('queued','running','waiting-for-input')${scheduleGuard}${agentGuard}`;
+    const eligible = `state NOT IN ('queued','running','waiting-for-input')${legacyGuard}${agentGuard}`;
     return db
       .prepare(
         `DELETE FROM session_submissions

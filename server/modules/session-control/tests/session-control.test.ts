@@ -768,14 +768,9 @@ test('queued() uses session_submissions_queue without temp sort and history prun
   db.prepare("UPDATE session_submissions SET updated_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(oldSettled.submissionId);
   db.prepare("UPDATE session_submissions SET updated_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(newSettled.submissionId);
 
-  db.prepare(
-    `INSERT INTO schedules(id, user_id, session_id, name, message, cron, run_at, timezone, misfire_policy, model, permission_mode, enabled, deleted, revision, next_run_at, created_at, updated_at)
-     VALUES ('sched-1', ?, ?, 'Test', 'hello', '0 * * * *', NULL, 'UTC', 'skip', NULL, NULL, 1, 0, 1, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-  ).run(userId, session.sessionId);
-  db.prepare(
-    `INSERT INTO schedule_runs(id, schedule_id, session_id, occurrence_key, scheduled_for, source, state, reason, submission_id, snapshot, created_at)
-     VALUES ('run-1', 'sched-1', ?, 'k1', '2026-01-01T00:00:00.000Z', 'manual', 'queued', NULL, ?, '{}', '2026-01-01T00:00:00.000Z')`,
-  ).run(session.sessionId, scheduleSub.submissionId);
+  // Old databases can still have a foreign key to an otherwise prunable submission.
+  db.exec('CREATE TABLE schedule_runs(submission_id TEXT REFERENCES session_submissions(id) ON DELETE SET NULL)');
+  db.prepare('INSERT INTO schedule_runs VALUES (?)').run(scheduleSub.submissionId);
   db.prepare(
     `INSERT INTO roz_sessions(id, owner, task_id, model, directory, session_id) VALUES ('bind-1', ?, NULL, 'm', '/tmp/bind-1', ?)`,
   ).run(userId, session.sessionId);

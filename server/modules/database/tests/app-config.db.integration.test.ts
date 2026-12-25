@@ -14,7 +14,6 @@ import {
   rozDb,
   projectsDb,
   scheduledMessagesDb,
-  schedulesDb,
   sessionControlDb,
   sessionExtensionsDb,
   sessionMessagesDb,
@@ -92,7 +91,7 @@ test('connection enables foreign_keys and initializeDatabase is idempotent on sq
     assert.ok(names.has('idx_idempotency_receipts_session'));
     assert.ok(names.has('idx_idempotency_receipts_created'));
     assert.ok(names.has('idempotency_receipts_delete_session'));
-    assert.ok(names.has('idx_schedule_runs_session'));
+    for (const retired of ['schedules', 'schedule_runs', 'schedules_archive']) assert.ok(!names.has(retired));
     assert.ok(names.has('roz_profiles'));
     assert.ok(names.has('roz_sessions'));
     assert.ok(names.has('roz_triggers'));
@@ -322,7 +321,7 @@ test('session_extensions follows session lifecycle across fork, dedup replacemen
   });
 });
 
-test('initializeDatabase migrates legacy schedules.definition, session_control_receipts, and agent_commands into unified schema', async () => {
+test('initializeDatabase preserves legacy task history while migrating receipts and retiring the archive trigger', async () => {
   await withIsolatedDatabase(async () => {
     const db = getConnection();
     const owner = Number(userDb.createUser('ddl-user', 'hash').id);
@@ -333,8 +332,6 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
     db.exec('PRAGMA foreign_keys = OFF');
     try {
       db.exec(`
-        DROP TABLE schedule_runs;
-        DROP TABLE schedules;
         DROP TABLE idempotency_receipts;
         DROP TRIGGER IF EXISTS idempotency_receipts_delete_session;
         CREATE TABLE schedules (
@@ -351,6 +348,10 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
           snapshot TEXT NOT NULL, created_at TEXT NOT NULL,
           UNIQUE(schedule_id, occurrence_key)
         );
+        CREATE TRIGGER schedules_archive AFTER UPDATE OF isArchived ON sessions
+        WHEN NEW.isArchived=1 BEGIN
+          UPDATE schedules SET enabled=0 WHERE session_id=NEW.session_id;
+        END;
         CREATE TABLE session_control_receipts (
           user_id INTEGER NOT NULL, operation TEXT NOT NULL, token TEXT NOT NULL,
           fingerprint TEXT NOT NULL, response TEXT NOT NULL,
@@ -393,24 +394,29 @@ test('initializeDatabase migrates legacy schedules.definition, session_control_r
       db.exec('PRAGMA foreign_keys = ON');
     }
 
+    const profile = JSON.stringify({ digest: { excludeScheduledSessions: true } });
+    db.prepare('INSERT INTO roz_profiles(owner,identity,settings) VALUES (?, ?, ?)').run(owner, 'fixture', profile);
+    sessionsDb.createAppSession('included', 'claude', '/workspace/ddl');
+    sessionExtensionsDb.setDigestExcluded('included', false);
+    db.prepare(`INSERT INTO schedules SELECT 'explicit', user_id, 'included', definition, enabled, deleted,
+      revision, next_run_at, created_at, updated_at FROM schedules WHERE id='sch-legacy'`).run();
+    const history = () => ({
+      tasks: db.prepare('SELECT * FROM schedules').all(),
+      runs: db.prepare('SELECT * FROM schedule_runs').all(),
+    });
+    const original = history();
     await initializeDatabase();
-
-    // Flattened schedules preserved all fields and kept schedule_runs intact.
-    const schedule = schedulesDb.get('sch-legacy');
-    assert.ok(schedule);
-    assert.equal(schedule.name, 'Morning Check');
-    assert.equal(schedule.message, 'Check status');
-    assert.equal(schedule.cron, '0 9 * * *');
-    assert.equal(schedule.runAt, null);
-    assert.equal(schedule.timezone, 'Asia/Shanghai');
-    assert.equal(schedule.misfirePolicy, 'latest');
-    assert.equal(schedule.model, 'claude-sonnet-4');
-    assert.equal(schedule.permissionMode, 'plan');
-    assert.ok(schedulesDb.run('srun-1'));
-    assert.equal(
-      (db.pragma('table_info(schedules)') as Array<{ name: string }>).some((c) => c.name === 'definition'),
-      false,
-    );
+    assert.equal(sessionExtensionsDb.getDigestExcluded('sched-mig'), true);
+    assert.equal(sessionExtensionsDb.getDigestExcluded('included'), false);
+    sessionExtensionsDb.setDigestExcluded('sched-mig', null);
+    await initializeDatabase();
+    assert.equal(sessionExtensionsDb.getDigestExcluded('sched-mig'), null);
+    assert.equal(rozDb.getSettingsJson(owner), profile);
+    assert.deepEqual(history(), original);
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='schedules_archive'").get(), undefined);
+    sessionsDb.updateSessionIsArchived('sched-mig', true);
+    assert.deepEqual(history(), original);
+    assert.deepEqual(db.pragma('foreign_key_check'), []);
 
     // Both legacy receipt tables migrated into idempotency_receipts and dropped.
     const receiptRow = db

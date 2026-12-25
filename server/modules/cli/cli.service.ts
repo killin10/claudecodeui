@@ -10,8 +10,6 @@ import type {
 } from '@/shared/types.js';
 import { readUploadMaxFileSizeMegabytes, terminalTextStyles } from '@/shared/utils.js';
 
-import type { CliCommandFamilyName } from './cli-command-framework.js';
-
 type CliServiceDependencies = {
   applicationRoot: string;
   defaultDatabasePath: string;
@@ -21,14 +19,14 @@ type CliServiceDependencies = {
   fileSystem: CliFileSystem;
   output: CliOutput;
   sandboxService: SandboxCommandService;
-  runSessionCommand(argumentsList: string[], family: CliCommandFamilyName): Promise<number>;
+  runSessionCommand(argumentsList: string[]): Promise<number>;
   getLatestPackageVersion(): Promise<string>;
   updateGlobalPackage(): void;
   startServer(): Promise<void>;
   startBrowserUseMcp(): Promise<void>;
 };
 
-const SUBCOMMANDS_WITH_OWN_ARGS = new Set(['sandbox', 'session', 'schedule']);
+const SUBCOMMANDS_WITH_OWN_ARGS = new Set(['sandbox', 'session']);
 
 type ParsedCliArguments = {
   command: string;
@@ -41,7 +39,7 @@ type ParsedCliArguments = {
 
 function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
   const parsedArguments: ParsedCliArguments = {
-    command: 'start',
+    command: '',
     options: {},
     remainingArguments: [],
   };
@@ -62,7 +60,9 @@ function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
     } else if (argument === '--version' || argument === '-v') {
       parsedArguments.command = 'version';
       break;
-    } else if (!argument.startsWith('-')) {
+    } else if (!argument.startsWith('-') && !parsedArguments.command) {
+      // Only the first positional can select a command. Never reinterpret a
+      // retired command's subcommand as a top-level action such as "update".
       parsedArguments.command = argument;
       if (SUBCOMMANDS_WITH_OWN_ARGS.has(argument)) {
         parsedArguments.remainingArguments = argumentsList.slice(argumentIndex + 1);
@@ -71,6 +71,7 @@ function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
     }
   }
 
+  parsedArguments.command ||= 'start';
   return parsedArguments;
 }
 
@@ -153,7 +154,6 @@ Usage:
 
 Commands:
   session <command>        Manage sessions via the running server (session --help)
-  schedule <command>       Manage server-scheduled prompts (schedule --help)
   start            Start the CloudCLI server (default)
   sandbox          Manage Docker sandbox environments
   browser-use-mcp  Run Browser MCP stdio server
@@ -257,8 +257,7 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
         case 'sandbox':
           return dependencies.sandboxService.execute(parsedArguments.remainingArguments);
         case 'session':
-        case 'schedule':
-          return dependencies.runSessionCommand(parsedArguments.remainingArguments, parsedArguments.command);
+          return dependencies.runSessionCommand(parsedArguments.remainingArguments);
         case 'browser-use-mcp':
           await dependencies.startBrowserUseMcp();
           return 0;

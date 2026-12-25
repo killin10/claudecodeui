@@ -56,7 +56,7 @@ vi.mock('@/modules/project-workspace/context/ProjectsStateContext', () => ({
 }));
 
 vi.mock('@/modules/project-workspace/hooks/useWorkspaceRouteMode', () => ({
-  useWorkspaceRouteMode: () => ({ isSchedules: false, isRozConversation: true }),
+  useWorkspaceRouteMode: () => ({ isRozConversation: true }),
 }));
 
 vi.mock('@/modules/project-workspace/WorkspaceMain', () => ({
@@ -70,10 +70,6 @@ vi.mock('@/modules/roz', () => ({
   RozPage: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="assistant-page">{children}</div>
   ),
-}));
-
-vi.mock('@/modules/schedules', () => ({
-  SchedulesPage: () => <div data-testid="schedules-page" />,
 }));
 
 vi.mock('@/modules/command-palette', () => ({

@@ -8,13 +8,11 @@ import { PROJECT_DRAFT_PATH } from '@/shared/constants';
  */
 export function useWorkspaceRouteMode() {
   const isProjectDraft = Boolean(useMatch(PROJECT_DRAFT_PATH));
-  const isSchedules = Boolean(useMatch('/schedules'));
   const isRoz = Boolean(useMatch('/roz/*'));
   const isRozConversation = Boolean(useMatch('/roz'));
 
   return {
     isProjectDraft,
-    isSchedules,
     isRoz,
     isRozConversation,
   };

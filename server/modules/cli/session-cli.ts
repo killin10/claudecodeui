@@ -3,30 +3,19 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import jmespath from 'jmespath';
 
-import type { CliCommandFamily, CliCommandFamilyName, SessionCliOptions } from './cli-command-framework.js';
+import type { SessionCliOptions } from './cli-command-framework.js';
 import { formatFamilyHelp, kebabToCamelCase, parseFamilyCommand, SessionCliError } from './cli-command-framework.js';
-import { SCHEDULE_COMMAND_FAMILY } from './schedule-command.js';
 import { createSessionClient } from './session-client.js';
 import { SESSION_COMMAND_FAMILY } from './session-command.js';
 
-const FAMILIES: Record<CliCommandFamilyName, CliCommandFamily> = {
-  session: SESSION_COMMAND_FAMILY,
-  schedule: SCHEDULE_COMMAND_FAMILY,
-};
-
-// Consumed by session-cli.ts and CLI command tests to resolve the active session or schedule command family descriptor.
-export function resolveCliFamily(family: CliCommandFamilyName): CliCommandFamily {
-  return FAMILIES[family];
+// Used by the CLI and its tests to parse session subcommand arguments.
+export function parseSessionCommand(args: string[]) {
+  return parseFamilyCommand(args, SESSION_COMMAND_FAMILY);
 }
 
-// Consumed by session-cli.ts and CLI command tests to parse session or schedule subcommand arguments.
-export function parseSessionCommand(args: string[], family: CliCommandFamilyName = 'session') {
-  return parseFamilyCommand(args, family, FAMILIES[family]);
-}
-
-// Consumed by session-cli.ts and CLI command tests to render session or schedule help text.
-export function sessionHelp(command: string, family: CliCommandFamilyName = 'session'): string {
-  return formatFamilyHelp(command, family, FAMILIES[family]);
+// Used by the CLI and its tests to render session help text.
+export function sessionHelp(command: string): string {
+  return formatFamilyHelp(command, SESSION_COMMAND_FAMILY);
 }
 
 type Request = Awaited<ReturnType<typeof createSessionClient>>;
@@ -159,12 +148,12 @@ function render(value: unknown, format: string): string {
   return lines.map((line) => line.map((part, i) => part.length > 60 ? part.slice(0, 57) + '...' : part.padEnd(widths[i] ?? part.length)).join('  ')).join('\n');
 }
 
-// Consumed by cli.ts (fast path) and cli.module.ts (via createCliApplication) to execute session and schedule CLI subcommands without server imports or database access.
-export async function runSessionCli(args: string[], family: CliCommandFamilyName = 'session'): Promise<number> {
+// Used by cli.ts and cli.module.ts to run session subcommands without server imports or database access.
+export async function runSessionCli(args: string[]): Promise<number> {
   try {
-    const { command, options } = parseSessionCommand(args, family);
+    const { command, options } = parseSessionCommand(args);
     if (options.help) {
-      process.stdout.write(sessionHelp(command, family) + '\n');
+      process.stdout.write(sessionHelp(command) + '\n');
       return 0;
     }
     if (options.query) {
@@ -175,7 +164,7 @@ export async function runSessionCli(args: string[], family: CliCommandFamilyName
       }
     }
     const request = await createSessionClient(options);
-    const familyConfig = resolveCliFamily(family);
+    const familyConfig = SESSION_COMMAND_FAMILY;
     const allowedQueryKeys = familyConfig.listQueryKeys.filter(
       (key) => familyConfig.commands[command]?.options.includes(key) ?? false,
     );
@@ -184,7 +173,6 @@ export async function runSessionCli(args: string[], family: CliCommandFamilyName
       list: (resource, listOptions) => list(request, resource, listOptions, allowedQueryKeys),
       message,
       wait: (resource, waitOptions) => wait(request, resource, waitOptions),
-      numberOption,
       fail: (code, errorMessage, exitCode = 2) => { throw new SessionCliError(code, errorMessage, exitCode); },
     });
     const projected = options.query ? jmespath.search(result, String(options.query)) : result;

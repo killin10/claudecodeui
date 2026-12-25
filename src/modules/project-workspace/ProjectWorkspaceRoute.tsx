@@ -17,7 +17,7 @@ import ProjectWorkspaceShell from '@/modules/project-workspace/ProjectWorkspaceS
 
 const MemoizedProjectWorkspaceRouteContent = memo(ProjectWorkspaceRouteContent);
 
-/** This module's only public export: rendered by App for project drafts, sessions, schedules and Roz, sharing one persistent workspace shell. */
+/** This module's only public export: rendered by App for project drafts, sessions and Roz, sharing one persistent workspace shell. */
 export default function ProjectWorkspaceRoute() {
   const guard = useRef<(() => boolean) | null>(null);
   const editor = useMemo(() => ({
@@ -46,7 +46,7 @@ export default function ProjectWorkspaceRoute() {
 
 function ProjectWorkspaceRouteContent() {
   const navigate = useNavigate();
-  const { isProjectDraft, isSchedules, isRoz, isRozConversation } = useWorkspaceRouteMode();
+  const { isProjectDraft, isRoz, isRozConversation } = useWorkspaceRouteMode();
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const { ws, sendMessage, subscribe } = useWebSocket();
@@ -60,7 +60,7 @@ function ProjectWorkspaceRouteContent() {
       autoSelectSingleProject={isProjectDraft}
       sessionId={isRoz ? roz.id || undefined : sessionId}
       rozSelection={isRoz ? roz.selection : undefined}
-      isSessionViewVisible={isRozConversation || (!isSchedules && !isRoz)}
+      isSessionViewVisible={isRozConversation || !isRoz}
       navigate={navigate}
       subscribe={subscribe}
       isMobile={isMobile}

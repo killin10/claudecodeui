@@ -2,7 +2,7 @@ import { CronExpressionParser } from 'cron-parser';
 
 import { invalid, stringField } from './fork-utils.js';
 
-//----------------- ROZ AND SCHEDULES TIMING ------------
+//----------------- ROZ TIMING ------------
 function zone(value: unknown): string {
   const timezone = stringField(value, 'timezone', true)!;
   if (timezone.length > 100) invalid('timezone is too long.');
@@ -29,7 +29,7 @@ function timestamp(value: unknown): string {
   return new Date(text).toISOString();
 }
 
-/** Roz and Schedules use normalized UTC instants. Return the first occurrence strictly after the cursor, or null for an expired one-shot. */
+/** Roz uses normalized UTC instants. Return the first occurrence strictly after the cursor, or null for an expired one-shot. */
 export function nextScheduleTime(
   definition: { cron: string | null; runAt: string | null; timezone: string },
   after: Date,
@@ -47,7 +47,7 @@ export function nextScheduleTime(
   }
 }
 
-/** Roz and Schedules require a zone and exactly one offset timestamp or five-field numeric cron. Reject macros and parser extensions before scheduling. */
+/** Roz requires a zone and exactly one offset timestamp or five-field numeric cron. Reject macros and parser extensions before scheduling. */
 export function scheduleTiming(input: Record<string, unknown>) {
   const timezone = zone(input.timezone);
   const cron =

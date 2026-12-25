@@ -62,10 +62,6 @@ export function SessionDigestSettings({
       </SettingsSection>
       <SettingsSection title={t('digestScope')} description={!value.enabled ? t('digestDisabledHint') : undefined}>
         <SettingsCard divided>
-          <SettingsRow label={t('digestSkipScheduled')} description={t('digestSkipScheduledHint')}>
-            <SettingsToggle ariaLabel={t('digestSkipScheduled')} checked={value.excludeScheduledSessions ?? false}
-              onChange={excludeScheduledSessions => change({ ...value, excludeScheduledSessions })} />
-          </SettingsRow>
           <DigestProjectRules excluded={value.excludedProjects ?? []} change={excludedProjects => change({ ...value, excludedProjects })} />
         </SettingsCard>
       </SettingsSection>

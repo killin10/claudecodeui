@@ -20,7 +20,7 @@ type CapabilitiesApiResponse = {
 
 /**
  * Cached at module scope because the matrix is static for the life of the
- * server process and multiple modules (sidebar, chat, schedules, MCP, roz)
+ * server process and multiple modules (sidebar, chat, MCP, Roz)
  * read it. One shared request serves the whole page lifetime.
  */
 /**
@@ -78,7 +78,7 @@ function fetchCapabilitiesStrict(): Promise<ProviderCapabilitiesMap> {
   return inFlightRequest;
 }
 
-/** Shared by capability hooks, composer, schedules, and slash-command loaders; tolerates transient failures. */
+/** Shared by capability hooks, composer, and slash-command loaders; tolerates transient failures. */
 export async function loadCapabilities(): Promise<ProviderCapabilitiesMap> {
   try {
     return await fetchCapabilitiesStrict();

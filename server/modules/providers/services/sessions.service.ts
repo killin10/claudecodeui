@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { projectsDb, schedulesDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
+import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import {
-  broadcastSchedulesChanged,
   broadcastSessionRemoved,
   broadcastSessionUpserted,
   chatRunRegistry,
@@ -994,15 +993,9 @@ export const sessionsService = {
     const providerAdapter = providerRegistry.resolveProvider(session.provider as LLMProvider);
 
     if (!options.force) {
-      const affectedSchedules = session.isArchived
-        ? []
-        : schedulesDb.listForSession(sessionId, { enabledOnly: true });
       sessionsDb.updateSessionIsArchived(sessionId, true);
       await providerAdapter.runtime.closeSession?.(sessionId);
       broadcastSessionRemoved(sessionId, session.project_path, removedOwnerId);
-      for (const schedule of affectedSchedules) {
-        broadcastSchedulesChanged(schedule.userId, schedule);
-      }
       return {
         sessionId,
         action: 'archived',
@@ -1033,7 +1026,6 @@ export const sessionsService = {
     // OpenCode scans read and index rows synchronously. Any scan during the
     // native request finishes before this cleanup; later scans see no native
     // row. Keep cleanup after the awaited deletion and without an async gap.
-    const affectedSchedules = schedulesDb.listForSession(sessionId);
     sessionsDb.clearSupersededProviderSessions(sessionId);
     const deleted = sessionsDb.deleteSessionById(sessionId);
     if (!deleted) {
@@ -1046,9 +1038,6 @@ export const sessionsService = {
     providerAdapter.sessions.onSessionDeleted?.(sessionId);
     sessionHistoryCache.invalidate(sessionId);
     broadcastSessionRemoved(sessionId, session.project_path, removedOwnerId);
-    for (const schedule of affectedSchedules) {
-      broadcastSchedulesChanged(schedule.userId, schedule);
-    }
 
     return {
       sessionId,

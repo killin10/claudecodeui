@@ -20,7 +20,7 @@ export { sliceTailPage } from './utils.js';
 // Session persistence uses canonical path normalization and fork/history metadata; Projects and WebSocket share project display-name resolution.
 export { canonicalFuturePath, generateDisplayName, managedGitEnvironment, normalizeProjectPath } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
-// Session Control, Schedules, Roz, and Providers share the active submission AsyncLocalStorage and fork-only domain contracts.
+// Session Control, Roz, and Providers share the active submission AsyncLocalStorage and fork-only domain contracts.
 // eslint-disable-next-line boundaries/no-unknown
 export { rozProviders, dispatchIdentity } from './fork-utils.js';
 export type {
@@ -47,16 +47,12 @@ export type {
   RozWorkspaceRow,
   RuntimeRunInterceptor,
   SaveMcpServerToProvidersInput,
-  Schedule,
-  ScheduleDefinition,
-  ScheduleRun,
   SessionSubmission,
 // eslint-disable-next-line boundaries/no-unknown
 } from './fork-types.js';
-// Database, Providers, Session Control, Schedules, Git, Commands, and WebSocket share provider policy, validation, and HTTP middleware utilities.
+// Database, Providers, Session Control, Git, Commands, and WebSocket share provider policy, validation, and HTTP middleware utilities.
 export {
   AUTOMATION_PERMISSION_MODE_MAP,
-  AUTOMATION_PERMISSION_MODES,
   createAutomationErrorHandler,
   createAutomationJsonParser,
   cursor,

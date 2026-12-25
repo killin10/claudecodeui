@@ -668,8 +668,8 @@ test('legacy source exposes only a clipped, redacted excerpt without a native bi
 });
 
 test('single-segment routes and commands are not file paths in either capture mode', () => {
-  const title = 'Sensor v1 与 /schedules 收敛';
-  const point = '要不要收敛并下线 /schedules？';
+  const title = '从 /workspace 进入会话';
+  const point = '要不要保留 /workspace？';
   const manual = followups.create(1, { ...message(), title, point });
   assert.equal(followups.list(1).items.find((row) => row.id === manual.id)?.point, point);
   process.env.ROZ_FOLLOWUPS_MODE = 'auto';

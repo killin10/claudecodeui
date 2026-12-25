@@ -171,10 +171,9 @@ describe('history pages', () => {
   });
 });
 
-it('keeps background schedule and submission notifications out of the transcript and accepts the next reply', () => {
+it('keeps background submission notifications out of the transcript and accepts the next reply', () => {
   const { dispatch, appended } = renderHandlers();
   const sessionId = 'other-session';
-  dispatch({ kind: 'schedules_changed', sessionId, scheduleId: 'schedule-1' });
   dispatch({ kind: 'session_submission_changed', sessionId, submissionId: 'submission-1', state: 'running' });
   dispatch({ kind: 'future_control', sessionId, id: 'event-id' });
   dispatch({ kind: 'text', sessionId, content: 'missing id' });

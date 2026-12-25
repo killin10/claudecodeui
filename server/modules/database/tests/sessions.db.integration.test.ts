@@ -17,7 +17,6 @@ import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 import {
   idempotencyReceiptsDb,
   scheduledMessagesDb,
-  schedulesDb,
   sessionControlDb,
   sessionExtensionsDb,
   sessionMessagesDb,
@@ -479,47 +478,15 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
       createdAt: nowIso,
       updatedAt: nowIso,
     });
-    schedulesDb.save({
-      scheduleId: 'sched-dup-1',
-      sessionId: watcherId,
-      userId: owner,
-      name: 'Hourly check',
-      message: 'check status',
-      cron: '0 * * * *',
-      runAt: null,
-      timezone: 'UTC',
-      misfirePolicy: 'skip',
-      model: null,
-      permissionMode: null,
-      enabled: true,
-      deleted: false,
-      revision: 1,
-      nextRunAt: '2026-12-10T11:00:00.000Z',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-    schedulesDb.addRun({
-      runId: 'srun-dup-1',
-      scheduleId: 'sched-dup-1',
-      sessionId: watcherId,
-      scheduledFor: nowIso,
-      source: 'scheduled',
-      state: 'queued',
-      reason: null,
-      submissionId: 'sub-dup-1',
-      snapshot: {
-        sessionId: watcherId,
-        name: 'Hourly check',
-        message: 'check status',
-        cron: '0 * * * *',
-        runAt: null,
-        timezone: 'UTC',
-        misfirePolicy: 'skip',
-        model: null,
-        permissionMode: null,
-      },
-      createdAt: nowIso,
-    }, 'occ-1');
+    // A pre-upgrade database still owns these cascading child rows.
+    db.exec(`
+      CREATE TABLE schedules(id TEXT PRIMARY KEY, session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE);
+      CREATE TABLE schedule_runs(id TEXT PRIMARY KEY, schedule_id TEXT REFERENCES schedules(id) ON DELETE CASCADE,
+        session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,
+        submission_id TEXT REFERENCES session_submissions(id) ON DELETE SET NULL);
+    `);
+    db.prepare("INSERT INTO schedules VALUES ('sched-dup-1', ?)").run(watcherId);
+    db.prepare("INSERT INTO schedule_runs VALUES ('srun-dup-1', 'sched-dup-1', ?, 'sub-dup-1')").run(watcherId);
     const scheduledMsg = scheduledMessagesDb.create({
       userId: owner,
       sessionId: watcherId,
@@ -553,10 +520,9 @@ test('replacing a duplicate watcher session preserves dependent rows under PRAGM
     assert.equal(movedHistory.messages[0]?.content, 'hello from watcher row');
 
     assert.equal(sessionControlDb.get('sub-dup-1', owner)?.sessionId, appId);
-    assert.equal(schedulesDb.get('sched-dup-1')?.sessionId, appId);
-    const movedScheduleRun = schedulesDb.run('srun-dup-1');
-    assert.equal(movedScheduleRun?.sessionId, appId);
-    assert.equal(movedScheduleRun?.submissionId, 'sub-dup-1');
+    assert.equal(db.prepare("SELECT session_id FROM schedules WHERE id='sched-dup-1'").pluck().get(), appId);
+    assert.deepEqual(db.prepare("SELECT session_id, submission_id FROM schedule_runs WHERE id='srun-dup-1'").get(),
+      { session_id: appId, submission_id: 'sub-dup-1' });
     assert.deepEqual(
       scheduledMessagesDb.listForSession(owner, appId).map((row) => row.id),
       [scheduledMsg.id],

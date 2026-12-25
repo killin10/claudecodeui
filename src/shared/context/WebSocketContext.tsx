@@ -50,10 +50,8 @@ export const useWebSocket = () => {
 };
 
 /**
- * The socket when a provider is mounted, or null. For features that work
- * without live updates (the schedules page and the sidebar's schedule
- * indicator read their data over HTTP and only use the socket to refresh), so
- * they also render in tests and embeddings that have no provider.
+ * Roz can read data over HTTP without a socket in tests and embedded views.
+ * Returns null when no WebSocketProvider is mounted.
  */
 export const useOptionalWebSocket = () => useContext(WebSocketContext);
 

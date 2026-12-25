@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import type { CliEnvironment, CliOutput } from '@/shared/types.js';
 import { stripAnsiSequences } from '@/shared/utils.js';
 
-import type { CliCommandFamilyName } from '../cli-command-framework.js';
 import { createCliService } from '../cli.service.js';
 import { createCliApplication } from '../index.js';
 
@@ -24,7 +23,7 @@ function createHarness(modifiedAt?: Date) {
   };
   let serverStarts = 0;
   let sandboxArguments: string[] = [];
-  let sessionCall: { argumentsList: string[]; family: CliCommandFamilyName } | null = null;
+  let sessionCall: string[] | null = null;
   const service = createCliService({
     applicationRoot: '/application',
     defaultDatabasePath: '/home/user/.cloudcli/auth.db',
@@ -46,8 +45,8 @@ function createHarness(modifiedAt?: Date) {
         return 7;
       },
     },
-    runSessionCommand: async (argumentsList, family) => {
-      sessionCall = { argumentsList, family };
+    runSessionCommand: async (argumentsList) => {
+      sessionCall = argumentsList;
       return 9;
     },
     getLatestPackageVersion: async () => '1.2.3',
@@ -106,26 +105,24 @@ test('returns a failure code for an unknown command without exiting the process'
 
   assert.equal(exitCode, 1);
   assert.match(harness.errorMessages[0], /Unknown command: unknown/);
+  // A retired command's arguments must never run a top-level update or server start.
+  for (const subcommand of ['update', 'start', 'session']) {
+    assert.equal(await harness.service.run(['unknown', subcommand]), 1);
+  }
+  assert.equal(harness.getServerStarts(), 0);
+  assert.equal(harness.getSessionCall(), null);
 });
 
-test('routes session and schedule subcommands including leading global flags', async () => {
+test('routes session subcommands including leading global flags', async () => {
   const harness = createHarness();
 
   const sessionCode = await harness.service.run(['--port', '8080', 'session', 'list', '--output', 'tsv']);
   assert.equal(sessionCode, 9);
   assert.equal(harness.environment.SERVER_PORT, '8080');
-  assert.deepEqual(harness.getSessionCall(), {
-    argumentsList: ['list', '--output', 'tsv'],
-    family: 'session',
-  });
-
-  const scheduleCode = await harness.service.run(['--port=9090', 'schedule', '--help']);
-  assert.equal(scheduleCode, 9);
+  assert.deepEqual(harness.getSessionCall(), ['list', '--output', 'tsv']);
+  assert.equal(await harness.service.run(['--port=9090', 'session', '--help']), 9);
   assert.equal(harness.environment.SERVER_PORT, '9090');
-  assert.deepEqual(harness.getSessionCall(), {
-    argumentsList: ['--help'],
-    family: 'schedule',
-  });
+  assert.deepEqual(harness.getSessionCall(), ['--help']);
 });
 
 test('preserves top-level help and sandbox argument delegation ahead of session token', async () => {
@@ -142,7 +139,7 @@ test('preserves top-level help and sandbox argument delegation ahead of session 
   assert.equal(harness.getSessionCall(), null);
 });
 
-test('public barrel createCliApplication().run supports session and schedule subcommands', async () => {
+test('public barrel createCliApplication().run supports session subcommands', async () => {
   const chunks: string[] = [];
   const originalWrite = process.stdout.write.bind(process.stdout);
   process.stdout.write = ((chunk: string | Uint8Array) => {
@@ -152,16 +149,14 @@ test('public barrel createCliApplication().run supports session and schedule sub
   try {
     const app = createCliApplication();
     assert.equal(await app.run(['session', '--help']), 0);
-    assert.equal(await app.run(['schedule', '--help']), 0);
   } finally {
     process.stdout.write = originalWrite;
   }
   const output = chunks.join('');
   assert.match(output, /Usage: cloudcli session <command>/);
-  assert.match(output, /Usage: cloudcli schedule <command>/);
 });
 
-test('cli.ts fast path handles global flags before session and schedule subcommands', () => {
+test('cli.ts handles session subcommands with and without leading global flags', () => {
   const runCli = (args: string[]) => execFileSync(
     process.execPath,
     [
@@ -175,7 +170,7 @@ test('cli.ts fast path handles global flags before session and schedule subcomma
   );
 
   assert.match(runCli(['--port', '8080', 'session', '--help']), /Usage: cloudcli session <command>/);
-  assert.match(runCli(['--port=8080', 'schedule', '--help']), /Usage: cloudcli schedule <command>/);
+  assert.match(runCli(['session', '--help']), /Usage: cloudcli session <command>/);
 });
 
 test('status prints the upload size cap the server will enforce', async () => {

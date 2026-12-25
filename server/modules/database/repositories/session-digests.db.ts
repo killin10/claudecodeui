@@ -39,6 +39,22 @@ export function initializeSessionDigests(db: Database) {
     (...fields: (string | null)[]) => fields.join(' ').toLowerCase());
   db.transaction(() => {
     db.exec(schema);
+    // Retire the old archive hook once, in the same transaction as preserving
+    // digest opt-outs. Never recreate the retired tables or override a session choice.
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='schedules_archive'").get()) {
+      const columns = db.prepare("SELECT count(*) FROM pragma_table_info('schedules') WHERE name IN ('session_id','user_id','deleted')").pluck().get();
+      if (columns === 3) {
+        db.exec(`INSERT INTO session_extensions(session_id, digest_excluded)
+          SELECT DISTINCT s.session_id, 1 FROM schedules sc
+          JOIN sessions s ON s.session_id=sc.session_id
+          JOIN roz_profiles cfg ON cfg.owner=COALESCE(s.user_id, sc.user_id)
+          WHERE sc.deleted=0 AND json_valid(cfg.settings)
+            AND json_extract(cfg.settings, '$.digest.excludeScheduledSessions')=1
+          ON CONFLICT(session_id) DO UPDATE SET digest_excluded=1
+            WHERE session_extensions.digest_excluded IS NULL`);
+      }
+      db.exec('DROP TRIGGER schedules_archive');
+    }
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='digest_INSERT'").get()) {
       // The old version was a write counter, not a format version. Its unfinished slices were marked ready.
       db.exec(`UPDATE session_digests SET digest_version=1,

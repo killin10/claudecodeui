@@ -2277,37 +2277,6 @@ type TaskPriority = 'high' | 'medium' | 'low' | string;
 
 // ---------------------------
 
-//----------------- SCHEDULES HTTP CONTRACT ------------
-
-/** A session as the schedules API lists it for the target picker: id, title, provider and project path; the form uses the provider to load models and permission modes. */
-export type ScheduleTargetSession = {
-  sessionId: string;
-  title: string | null;
-  provider: string;
-  projectPath: string | null;
-};
-
-/** Schedules UI/API and persistence share this transport contract. */
-export type { Schedule, ScheduleRun } from '@shared/schedules';
-
-// ---------------------------
-
-//----------------- SCHEDULES UI STATE ------------
-
-/** Derived lifecycle status displayed for a schedule card and used to sort/filter schedules. */
-export type ScheduleTaskStatus = 'enabled' | 'paused' | 'completed';
-
-/** Structured editing state for the schedule cron builder helper. */
-export type CronHelperState = {
-  frequency: 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'hourly';
-  hour: number;
-  minute: number;
-  weekdays: number[];
-  dayOfMonth: number;
-};
-
-// ---------------------------
-
 //----------------- SUBSCRIPTION USAGE HTTP CONTRACT ------------
 
 /** Antigravity, Codex and Z.ai plan quotas (5-hour, weekly, monthly) shown by the chat Token Usage modal. */

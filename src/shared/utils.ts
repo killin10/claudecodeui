@@ -268,7 +268,7 @@ export const IS_PLATFORM = import.meta.env?.VITE_IS_PLATFORM === 'true';
 
 //----------------- REQUEST IDEMPOTENCY ------------
 
-/** Schedule create/run requests use a 128-bit token, supported on HTTP origins too.
+/** Roz uses a 128-bit request token that also works on HTTP origins.
  * Call once per operation and retain it when retrying an uncertain response.
  */
 export function createClientToken(): string {

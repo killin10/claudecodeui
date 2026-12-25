@@ -66,7 +66,7 @@ describe('roz inspector locale coverage', () => {
     expect([...roz.keys()]).toEqual([...flatten(i18n.getResourceBundle('en', 'roz')).keys()]);
     for (const key of ['observe', 'observing', 'quoteLeft', 'fullPage', 'resizeInspector', 'splitOn', 'splitOff', 'emptyProcess', 'activeTasksLabel',
       'instructionsHint', 'profileHint', 'memoryHint', 'memoryTopics', 'noTopics', 'topicName', 'topicBody',
-      'contextConflict', 'reloadContext', 'newTopic', 'confirmTopicDelete', 'characters']) {
+      'contextConflict', 'reloadContext', 'newTopic', 'confirmTopicDelete', 'characters', 'interrupted']) {
       expect(roz.get(key)?.trim()).toBeTruthy();
     }
     for (const key of ['auxiliaryTitle', 'auxiliaryHint', 'auxiliaryEmpty', 'auxiliaryRequired', 'digestDisabledHint',
@@ -244,26 +244,6 @@ describe('roz translations', () => {
     for (const [key, template] of source) {
       const value = actual.get(key)!;
       expect(value.trim(), key).not.toBe('');
-      expect(placeholdersOf(value).sort(), key).toEqual(placeholdersOf(template).sort());
-    }
-  });
-});
-
-describe('schedules translations', () => {
-  test.each(['en', 'zh-CN'] as const)('%s registers the schedules namespace with all keys and placeholders', locale => {
-    expect(i18n.hasResourceBundle(locale, 'schedules')).toBe(true);
-    const source = flatten(i18n.getResourceBundle('en', 'schedules'));
-    const actual = flatten(i18n.getResourceBundle(locale, 'schedules'));
-    for (const key of [
-      'title', 'summary', 'filters.attention', 'clearSearch', 'resetFilters', 'toggle', 'collapse',
-      'feedback.pause', 'feedback.resume', 'feedback.run', 'feedback.saved', 'advancedTiming', 'discardChanges',
-    ]) expect(actual.has(key), key).toBe(true);
-    expect([...actual.keys()].sort()).toEqual([...source.keys()].sort());
-    for (const [key, template] of source) {
-      const value = actual.get(key)!;
-      if (template.trim() !== '') {
-        expect(value.trim(), key).not.toBe('');
-      }
       expect(placeholdersOf(value).sort(), key).toEqual(placeholdersOf(template).sort());
     }
   });

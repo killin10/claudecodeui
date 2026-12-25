@@ -89,7 +89,7 @@ test('a scheduled-message announcement does not mark its session as needing atte
   assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has(BACKGROUND_SESSION_ID), true);
 });
 
-test('opening schedules preserves selection but new replies remain unread until the session is shown again', async () => {
+test('hiding the session view preserves selection but new replies remain unread until the session is shown again', async () => {
   const { useProjectsState } = await import('@/modules/project-workspace/hooks/useProjectsState');
   const subscribe = (listener: (event: ServerEvent) => void) => {
     listeners.add(listener);

@@ -22,10 +22,10 @@ export default function ProjectEffects({
   } = useProjectEffectsState();
 
   const location = useLocation();
-  const { isSchedules, isRoz } = useWorkspaceRouteMode();
+  const { isRoz } = useWorkspaceRouteMode();
   useEffect(() => {
-    if (isSchedules || isRoz) setSidebarOpen(false);
-  }, [isSchedules, isRoz, location.pathname, location.search, setSidebarOpen]);
+    if (isRoz) setSidebarOpen(false);
+  }, [isRoz, location.pathname, location.search, setSidebarOpen]);
 
   usePaletteOpsRegister({
     openSettings,

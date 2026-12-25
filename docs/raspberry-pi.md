@@ -96,7 +96,7 @@ ssh -N -L 3001:127.0.0.1:3001 pi@raspberrypi.local
 curl --fail http://127.0.0.1:3001/health
 ```
 
-`~/.local/bin/cloudcli` 会安装为指向管理目录的链接。将 `~/.local/bin` 加入终端 PATH 后，就能使用会话和定时任务 CLI；服务管理仍使用 `cloudcli-service` 的上述绝对路径。服务默认不设置 `NODE_ENV=production`，与现有 Mac 部署保持一致。
+`~/.local/bin/cloudcli` 会安装为指向管理目录的链接。将 `~/.local/bin` 加入终端 PATH 后，就能使用会话 CLI；服务管理仍使用 `cloudcli-service` 的上述绝对路径。服务默认不设置 `NODE_ENV=production`，与现有 Mac 部署保持一致。
 
 ## 更新与后台部署
 

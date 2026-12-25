@@ -96,7 +96,7 @@ export function initializeIdempotencyReceiptsSchema(db: Database): void {
 }
 
 /**
- * Unified idempotency receipt repository shared across Session Control, Schedules,
+ * Unified idempotency receipt repository shared across Session Control
  * and Roz commands with explicit `session_id` tracking and TTL + count pruning.
  * Consumed by `session-control.db.ts`, `roz-workspace.db.ts`, and tests.
  */

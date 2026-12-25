@@ -6,7 +6,6 @@ import { initializeIdempotencyReceiptsSchema } from './repositories/idempotency-
 import { migrateRozDirectories } from './roz-storage-directories.js';
 import { initializeRoz } from './repositories/roz.db.js';
 import { initializeSessionDigests } from './repositories/session-digests.db.js';
-import { initializeSchedulesSchema } from './repositories/schedules.db.js';
 import { initializeSessionControlSchema } from './repositories/session-control.db.js';
 import { initializeSessionExtensionsSchema } from './repositories/session-extensions.db.js';
 import { initializeSessionMessagesSchema } from './repositories/session-messages.db.js';
@@ -22,7 +21,6 @@ export const initializeDatabase = async () => {
         initializeSessionExtensionsSchema(db);
         initializeIdempotencyReceiptsSchema(db);
         initializeSessionControlSchema(db);
-        initializeSchedulesSchema(db);
         initializeRoz(db);
         migrateRozDirectories(db);
         initializeSessionDigests(db);

@@ -51,7 +51,7 @@ export const ROZ_TASK_STATUS_KEYS: Record<RozTaskDisplayStatus, string> = {
   stopped: 'stopped',
   completed: 'common:status.completed',
   failed: 'common:status.failed',
-  interrupted: 'schedules:states.interrupted',
+  interrupted: 'interrupted',
 };
 
 /** Visual grouping and icon metadata for every roz task status; shared by the task list, overview and status badges. */

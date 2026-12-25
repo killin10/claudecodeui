@@ -10,7 +10,7 @@ const isExternalHref = (href?: string): boolean =>
 
 // CloudCLI's own client-side routes (see src/App.tsx). These start with `/`
 // and would otherwise be mistaken for absolute filesystem paths.
-const APP_ROUTE_PATTERN = /^\/(?:(?:roz|assistant)(?:[/?#].*)?|(?:workspace|schedules)?(?:[?#].*)?|session\/[^/?#]+(?:[?#].*)?)$/;
+const APP_ROUTE_PATTERN = /^\/(?:(?:roz|assistant)(?:[/?#].*)?|(?:workspace)?(?:[?#].*)?|session\/[^/?#]+(?:[?#].*)?)$/;
 
 const LINK_CLASS = 'text-blue-600 hover:underline dark:text-blue-400';
 

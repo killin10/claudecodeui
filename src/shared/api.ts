@@ -323,19 +323,6 @@ export const api = {
   workflowAgentActivity: (sessionId: string, runId: string, agentId: string) =>
     get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/workflows/${encodeURIComponent(runId)}/agents/${encodeURIComponent(agentId)}`),
 
-  // Built-in tasks: persisted schedules enqueue through the shared session submission queue.
-  schedules: {
-    list: (startingToken?: string) => get(`/api/schedules${query({ startingToken, maxItems: 100 })}`),
-    create: (body: unknown) => post('/api/schedules', body),
-    update: (id: string, body: unknown) => patch(`/api/schedules/${encodeURIComponent(id)}`, body),
-    action: (id: string, action: 'pause' | 'resume' | 'run' | 'rotate-session', body: unknown = {}) => post(`/api/schedules/${encodeURIComponent(id)}/${action}`, body),
-    remove: (id: string) => del(`/api/schedules/${encodeURIComponent(id)}`),
-    preview: (body: unknown) => post('/api/schedules/preview', body),
-    sessions: (search: string, startingToken?: string) => get(`/api/schedules/sessions${query({ search, startingToken, maxItems: 100 })}`),
-    session: (id: string) => get(`/api/schedules/sessions/${encodeURIComponent(id)}`),
-    runs: (id: string, startingToken?: string) => get(`/api/schedules/${encodeURIComponent(id)}/runs${query({ startingToken, maxItems: 50 })}`),
-    cancel: (id: string, runId: string) => post(`/api/schedules/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/cancel`, {}),
-  },
   // Composer scheduled messages retain their existing one-time dispatch behavior.
   scheduledMessages: {
     list: (sessionId?: string) =>

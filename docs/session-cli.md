@@ -46,7 +46,7 @@ Use the stable CloudCLI session ID. Provider-native IDs are returned as metadata
 
 Creating a session does not run a model. Provider and project path are required. Model and permission mode default to the server's settings and the response reports the selected configuration. Permission values are `default`, `auto`, `accept-edits`, `bypass-permissions` and `plan`, subject to provider capabilities. Unsupported models and modes fail validation.
 
-Use `session create --no-digest` to exclude the new session from summaries. The flag takes no value. `session show` reports `digestExcluded: true` only for an explicit exclusion; it does not report project or schedule rules. Omitting the flag keeps existing create tokens replayable. Reusing a token with a different opt-out conflicts.
+Use `session create --no-digest` to exclude the new session from summaries. The flag takes no value. `session show` reports `digestExcluded: true` only for an explicit exclusion; it does not report project rules. Omitting the flag keeps existing create tokens replayable. Reusing a token with a different opt-out conflicts.
 
 Use `session create --effort high` to set the session’s reasoning level. The server validates the level against the selected model in the project catalog. `session show` reports the stored `effort`.
 

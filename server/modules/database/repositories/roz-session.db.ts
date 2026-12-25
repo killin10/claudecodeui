@@ -57,7 +57,7 @@ export function rozWorkspace(directory: string | null | undefined): boolean {
 
 /**
  * Checks whether a session ID (app or provider-native) is bound to a Roz task/workspace.
- * Consumed by Providers, Session Control, Schedules, and WebSocket via `@/modules/database/index.js`.
+ * Consumed by Providers, Session Control, and WebSocket via `@/modules/database/index.js`.
  */
 export function rozSession(session: string | null | undefined): boolean {
   if (!session || !hasRozSessionsTable()) return false;

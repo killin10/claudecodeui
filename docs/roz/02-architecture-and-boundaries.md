@@ -3,7 +3,7 @@
 ```mermaid
 flowchart TB
   U["交互：Web UI / CLI"] --> R["Roz 编排：任务、决定、交付"]
-  R --> G["通用控制：session-control / schedules / notifications"]
+  R --> G["通用控制：session-control / notifications"]
   G -->|执行与取消| P["Provider 适配：原生会话与作用域工具"]
   R -->|领域记录与资产| D["本地持久化：SQLite、工作区文件、隔离凭据"]
   P -->|会话绑定与私有客户端| D
@@ -14,7 +14,7 @@ flowchart TB
 ## 模块之间共享什么
 
 - **界面共享 Chat，不共享任务模型。** [Roz 前端](../../src/modules/roz/)作为宿主，通过 Chat 的扩展点提供任务事件、产物和引用回复。通用 Chat 负责消息与输入，不反向导入 Roz 的任务规则。首页进入协调面，普通项目的新会话草稿仍在项目工作区，两种入口不争用同一路由。
-- **领域编排复用基础能力。** [Roz 服务](../../server/modules/roz/)决定哪个修订应运行；`session-control` 接收提交和取消，`schedules` 计算时间，`notifications` 处理通知。领域状态另行保存，不为 Roz 改上游核心 `sessions` 表；会话级附加属性归 `session_extensions`。
+- **领域编排复用基础能力。** [Roz 服务](../../server/modules/roz/)决定哪个修订应运行；`session-control` 接收提交和取消，[共享时间工具](../../server/shared/schedule-timing.ts)计算触发时间，`notifications` 处理通知。领域状态另行保存，不为 Roz 改上游核心 `sessions` 表；会话级附加属性归 `session_extensions`。
 - **共享语义，不共享权限。** 前后端通过[领域类型](../../shared/roz.ts)和[多语言契约](../../shared/i18n/roz/)解释相同的状态与事件。用户态 Web API 从登录身份确定归属；工具态 MCP 按绑定授予能力，两者的凭据不能互换。事件推送用于提醒刷新，漏收后从持久记录补读。
 
 ## 同一工具协议，两种角色

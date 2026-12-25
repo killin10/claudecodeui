@@ -1,6 +1,5 @@
-import { useInRouterContext, useNavigate } from 'react-router-dom';
 import { useEffect, useRef } from 'react';
-import { Archive, BookOpen, Clock, Check, Edit2, GitBranch, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { Archive, BookOpen, Check, Edit2, GitBranch, MoreHorizontal, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu } from '@/shared/ui';
@@ -49,8 +48,7 @@ type SessionOptionsProps = {
  * genuinely theirs: where the controls sit, and whether archiving and deleting
  * are offered.
  */
-function SessionOptionsContent({
-  onSchedule,
+export default function SessionOptions({
   sessionId,
   sessionName,
   provider,
@@ -68,7 +66,7 @@ function SessionOptionsContent({
   canDelete = true,
   className,
   t,
-}: SessionOptionsProps & { onSchedule: () => void }) {
+}: SessionOptionsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const digest = useDigestExclusion(sessionId);
   const showRename = isEditing;
@@ -179,12 +177,6 @@ function SessionOptionsContent({
             </div>
           )}
           items={[
-            {
-              key: 'schedule',
-              label: t('schedules:create'),
-              icon: Clock,
-              onSelect: onSchedule,
-            },
             ...(digest.state ? [{
               key: 'digest', icon: BookOpen,
               label: t(digest.state.excluded ? 'roz:digestIncludeSession' : 'roz:digestExcludeSession'),
@@ -233,26 +225,5 @@ function SessionOptionsContent({
         </>
       )}
     </div>
-  );
-}
-
-function RoutedSessionOptions(props: SessionOptionsProps) {
-  const navigate = useNavigate();
-  return (
-    <SessionOptionsContent
-      {...props}
-      onSchedule={() => navigate('/schedules?sessionId=' + encodeURIComponent(props.sessionId))}
-    />
-  );
-}
-
-/** Project and conversation lists share these controls, including navigation to a session-bound scheduled task. */
-export default function SessionOptions(props: SessionOptionsProps) {
-  const inRouter = useInRouterContext();
-  return inRouter ? <RoutedSessionOptions {...props} /> : (
-    <SessionOptionsContent
-      {...props}
-      onSchedule={() => window.location.assign('/schedules?sessionId=' + encodeURIComponent(props.sessionId))}
-    />
   );
 }

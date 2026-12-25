@@ -321,6 +321,8 @@ function preferences(owner: number): RozSettings {
   const parsed = raw ? (JSON.parse(raw) as Partial<RozSettings>) : undefined;
   // Extract the legacy selection only on read. An explicit empty selection must not revive it.
   const { provider, model, effort, ...digest } = { ...DEFAULT_ROZ_AUXILIARY, ...parsed?.digest };
+  // Ignore the retired digest rule without rewriting stored profiles at startup.
+  Reflect.deleteProperty(digest, 'excludeScheduledSessions');
   const auxiliary = parsed?.auxiliary === undefined
     ? { provider, model, effort }
     : { ...DEFAULT_ROZ_AUXILIARY, ...parsed.auxiliary };

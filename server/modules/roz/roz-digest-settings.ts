@@ -58,7 +58,7 @@ export function validateDigestSettings(input: unknown, previous = DEFAULT_ROZ_DI
   };
   if (input !== undefined && (!input || Array.isArray(input) || typeof input !== 'object')) invalid('settings');
   const next = { ...DEFAULT_ROZ_DIGEST, ...previous, ...(input as Partial<RozDigestSettings>) };
-  for (const field of ['enabled', 'includeTaskSessions', 'excludeScheduledSessions'] as const)
+  for (const field of ['enabled', 'includeTaskSessions'] as const)
     if (typeof next[field] !== 'boolean') invalid(field);
   for (const [key, min, max] of [
     ['idleMinutes', 5, 240],

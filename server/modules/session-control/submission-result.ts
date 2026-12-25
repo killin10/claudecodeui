@@ -20,7 +20,7 @@ export function subscribeSubmissionTerminal(listener: (submissionId: string) => 
 
 /**
  * Moves a submission between states and, when the row actually changed, tells
- * open sockets which session's submission moved so schedules refresh without polling.
+ * open sockets which session's submission moved.
  * Terminal transitions also notify in-process subscribers immediately.
  * Used by the submission result tracker and the submission dispatcher.
  */

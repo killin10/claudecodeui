@@ -20,14 +20,11 @@ function ProjectWorkspaceShell({
   sendMessage,
   navigate,
 }: ProjectWorkspaceShellProps & Pick<React.ComponentProps<typeof ProjectMainRegion>, 'roz'>) {
-  const { isSchedules, isRoz, isRozConversation } = useWorkspaceRouteMode();
+  const { isRoz, isRozConversation } = useWorkspaceRouteMode();
   // The embedded roz workspace tracks its own active tab independently of the last project tab.
   const [rozTab, setRozTab] = useState<AppTab>('chat');
 
   const workspaceHost = useMemo<WorkspaceHostValue>(() => {
-    if (isSchedules) {
-      return { mode: 'schedules' };
-    }
     if (isRoz) {
       const execution = roz?.execution;
       return {
@@ -40,7 +37,7 @@ function ProjectWorkspaceShell({
       };
     }
     return { mode: 'project' };
-  }, [roz?.execution, rozTab, isRoz, isSchedules]);
+  }, [roz?.execution, rozTab, isRoz]);
 
   return (
     <RozPresenceProvider bindingId={roz?.id} chatOpen={isRozConversation && rozTab === 'chat' && Boolean(roz?.ready)}>

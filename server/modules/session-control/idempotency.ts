@@ -29,7 +29,7 @@ function validateToken(token: unknown): string | undefined {
  * Checks whether an idempotency receipt already exists for `(userId, operation, token)`
  * before running async pre-checks (filesystem, catalog, visibility). Returns the validated
  * stored response when present, or `undefined` when this request has not been executed yet.
- * Used by `session-control` and `schedules` services.
+ * Used by Session Control before validating a new request.
  */
 export function peekReceipt<T>({
   userId,
@@ -56,7 +56,7 @@ export function peekReceipt<T>({
 
 /**
  * Enforces idempotent mutation semantics keyed by `(userId, operation, clientToken)`.
- * Shared by session-control and schedules so receipt validation and conflict errors never drift.
+ * Session Control validates and stores receipts in the same transaction as the operation.
  */
 export function runWithReceipt<T>({
   userId,

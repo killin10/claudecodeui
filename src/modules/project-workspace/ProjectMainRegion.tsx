@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 
 import { getPageTitle } from '@/shared/utils';
-import { SchedulesPage } from '@/modules/schedules';
 import { RozPage } from '@/modules/roz';
 import type { useRozSession } from '@/modules/roz';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
@@ -25,7 +24,7 @@ function ProjectMainRegion({
   sendMessage,
   navigate,
 }: ProjectWorkspaceShellProps & { roz?: ReturnType<typeof useRozSession> }) {
-  const { isSchedules, isRozConversation } = useWorkspaceRouteMode();
+  const { isRozConversation } = useWorkspaceRouteMode();
   const workspaceHost = useWorkspaceHost();
   const {
     selectedProject,
@@ -92,14 +91,6 @@ function ProjectMainRegion({
   const handleProjectsRefresh = useCallback(() => {
     void refreshProjectsSilently();
   }, [refreshProjectsSilently]);
-
-  if (isSchedules) {
-    return (
-      <SchedulesPage
-        mobileMenu={isMobile ? <MobileMenuButton onMenuClick={handleOpenSidebar} /> : undefined}
-      />
-    );
-  }
 
   const workspace = (
     <WorkspaceMain

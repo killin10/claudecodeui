@@ -141,8 +141,8 @@ test('non-deliveries, deleted and invalid events never fall back to main message
 });
 
 test('keep slash commands and single-segment routes, but request edits for local paths', () => {
-  const title = 'Sensor v1 与 /schedules 收敛';
-  for (const point of ['要不要收敛并下线 /schedules？', '在 /roz 里直接处理吗？', 'Use /btw?']) {
+  const title = '从 /workspace 进入会话';
+  for (const point of ['要不要保留 /workspace？', '在 /roz 里直接处理吗？', 'Use /btw?']) {
     expect(extractFollowup(title + '。' + point)).toEqual({ title: title + '。', point, review: false });
   }
   for (const path of ['/private/path', '~/secret', './file', '../secret', 'C:\\keys', 'D:/secret', '\\\\host\\share']) {

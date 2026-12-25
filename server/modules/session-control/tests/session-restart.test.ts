@@ -325,7 +325,6 @@ test('shutdownForkServices stops worker scheduling before restart snapshot and b
   await shutdownForkServices(fakeRuntime, {
     setAcceptingRuns: (accepting) => order.push(`accepting:${accepting}`),
     closeSubmissionDispatcher: () => order.push('closeSubmissionDispatcher'),
-    closeScheduleDispatcher: () => order.push('closeScheduleDispatcher'),
     stopAgentWorkerScheduling: () => order.push('stopAgentWorkerScheduling'),
     stopSessionsForRestart: async () => { order.push('stopSessionsForRestart'); },
     closeAgentWorker: () => new Promise<void>(() => { order.push('closeAgentWorker:hang'); }),
@@ -335,7 +334,6 @@ test('shutdownForkServices stops worker scheduling before restart snapshot and b
   assert.deepEqual(order, [
     'accepting:false',
     'closeSubmissionDispatcher',
-    'closeScheduleDispatcher',
     'stopAgentWorkerScheduling',
     'stopSessionsForRestart',
     'closeAgentWorker:hang',
@@ -345,7 +343,6 @@ test('shutdownForkServices stops worker scheduling before restart snapshot and b
   await shutdownForkServices(fakeRuntime, {
     setAcceptingRuns: () => {},
     closeSubmissionDispatcher: () => {},
-    closeScheduleDispatcher: () => {},
     stopAgentWorkerScheduling: () => { errorOrder.push('stopAgentWorkerScheduling'); },
     stopSessionsForRestart: async () => { errorOrder.push('stopSessionsForRestart'); },
     closeAgentWorker: async () => {
