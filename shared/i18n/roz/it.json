@@ -287,6 +287,7 @@
   "latestUpdate": "Ultimo aggiornamento",
   "replyInChat": "Rispondi nella conversazione",
   "runHistory": "Cronologia esecuzioni",
+  "taskSchedule": "Pianificazione",
   "editSchedule": "Modifica pianificazione",
   "cronExpression": "Cron (5 campi)",
   "timezone": "Fuso orario",

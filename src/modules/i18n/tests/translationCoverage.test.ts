@@ -72,7 +72,7 @@ describe('roz inspector locale coverage', () => {
     for (const key of ['auxiliaryTitle', 'auxiliaryHint', 'auxiliaryEmpty', 'auxiliaryRequired', 'digestDisabledHint',
       'schedulerControl', 'schedulerControlHint', 'pauseScheduling', 'pausedBanner', 'pausedSubtitle',
       'backToTasks', 'executionRequirement', 'acceptanceCriteria', 'taskManagement', 'requirements', 'executorAndModel', 'pathCopyFailed',
-      'editSchedule', 'editRequirement', 'futureRequirement', 'runNow', 'confirmRunNow', 'runQueued',
+      'taskSchedule', 'editSchedule', 'editRequirement', 'futureRequirement', 'runNow', 'confirmRunNow', 'runQueued',
       'recurringBusy', 'recurringPaused', 'triggerConflict', 'dailyLimitReached', 'olderRuns', 'lastCronSuccess', 'lastCronError',
       'allTasks', 'scheduledTasks', 'filterTasks', 'searchTasks', 'clearTaskSearch', 'noMatchingTasks', 'resetTaskFilters', 'nextRun']) {
       const text = roz.get(key)?.trim();
@@ -82,7 +82,8 @@ describe('roz inspector locale coverage', () => {
     for (const key of ['changedFilesCount', 'createdFilesCount', 'modifiedFilesCount']) {
       expect(placeholdersOf(roz.get(key) ?? '')).toEqual(['{{count}}']);
     }
-    for (const key of ['tabs.chat', 'status.chatConnected', 'status.reconnecting']) {
+    for (const key of ['tabs.chat', 'status.chatConnected', 'status.reconnecting',
+      'buttons.edit', 'buttons.cancel', 'buttons.save', 'buttons.confirm']) {
       expect(i18n.getResource(locale, 'common', key)).toBeTruthy();
     }
   });

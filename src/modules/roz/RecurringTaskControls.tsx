@@ -1,104 +1,198 @@
-import { Clock } from 'lucide-react';
+import { ChevronRight, Clock, ListChecks, Play } from 'lucide-react';
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { TaskEditButton } from '@/modules/roz/TaskEditButton';
+import { Dialog, DialogContent, DialogTrigger } from '@/shared/ui/Dialog';
 import { formatDateTime24 } from '@/shared/utils';
 import type { RozDetail, RozTask } from '@shared/roz';
 
-type Command =
+type Command = { revision: number } & (
   | { action: 'reschedule'; cron: string; timezone: string }
-  | { action: 'update_requirement'; requirement: string }
-  | { action: 'run_now' };
+  | { action: 'update_requirement'; requirement: string; criteria: string }
+  | { action: 'run_now' }
+);
 
-const BUTTON = 'rounded-lg border bg-card px-3 py-2 hover:bg-muted disabled:opacity-50';
-const FIELD = 'min-w-0 rounded-lg border bg-background p-2 font-mono text-sm';
-
-/** TaskDetailView keeps recurring changes separate from replies and execution settings. */
-export function RecurringTaskControls({ task, detail, busy, hasOpenRun, queued, change, clearError }: {
+type Controls = {
   task: RozTask;
-  detail: RozDetail;
   busy: boolean;
-  hasOpenRun: boolean;
-  queued: boolean;
+  blocked: boolean;
   change: (command: Command) => Promise<boolean>;
   clearError: () => void;
+};
+
+const BUTTON = 'rounded-lg border bg-card px-3 py-2 hover:bg-muted disabled:opacity-50';
+const PRIMARY = 'rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50';
+const FIELD = 'min-w-0 w-full rounded-lg border bg-background p-2 font-mono text-sm';
+const REQUIREMENT_FIELDS = [
+  { key: 'requirement', label: 'executionRequirement', limit: 50000, rows: 10 },
+  { key: 'criteria', label: 'acceptanceCriteria', limit: 8000, rows: 5 },
+] as const;
+
+function EditActions({ stale, busy, dirty, disabled, cancel, save }: {
+  stale: boolean;
+  busy: boolean;
+  dirty: boolean;
+  disabled: boolean;
+  cancel: () => void;
+  save: () => void;
+}) {
+  const { t } = useTranslation('roz');
+  return (
+    <>
+      {/* The receipt advances the revision before refresh finishes and closes the editor. */}
+      {stale && !busy && <p role="alert" className="text-destructive">{t('taskChanged')}</p>}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {dirty && <span className="me-auto text-muted-foreground">{t('unsavedChanges')}</span>}
+        <button className={BUTTON} onClick={cancel}>{t('common:buttons.cancel')}</button>
+        <button className={PRIMARY} disabled={disabled || stale || !dirty} onClick={save}>{t('common:buttons.save')}</button>
+      </div>
+    </>
+  );
+}
+
+/** TaskDetailView keeps the same reading panel for one-off tasks and editable recurring tasks. */
+export function TaskRequirements({ task, busy, blocked, change, clearError, children }: Controls & { children: ReactNode }) {
+  const { t } = useTranslation('roz');
+  // Collapse only the reading view; entering edit mode always reveals both inputs.
+  const [expanded, setExpanded] = useState(true);
+  // Preserve both fields at the inspected revision even if polling replaces the task.
+  const [draft, setDraft] = useState<Pick<RozTask, 'revision' | 'requirement' | 'criteria'>>();
+  const invalid = REQUIREMENT_FIELDS.filter(({ key, limit }) => draft && (!draft[key].trim() || draft[key].length > limit));
+  return (
+    <section className="rounded-xl border bg-card">
+      <div className={`flex items-center gap-2 px-4 py-3 ${expanded ? 'border-b' : ''}`}>
+        <h3 className="min-w-0 flex-1 text-sm font-semibold">
+          <button className="flex w-full items-center gap-2 py-1 text-start" aria-expanded={expanded} disabled={!!draft}
+            onClick={() => setExpanded(!expanded)}>
+            <ListChecks aria-hidden size={15} className="shrink-0" />{t('requirements')}
+            {!draft && <ChevronRight aria-hidden size={15} className={`ms-auto shrink-0 text-muted-foreground ${expanded ? 'rotate-90' : 'rtl:rotate-180'}`} />}
+          </button>
+        </h3>
+        {task.trackingCron && !draft && <TaskEditButton label={t('editRequirement')} disabled={busy || blocked} onClick={() => {
+          clearError();
+          setExpanded(true);
+          setDraft({ revision: task.revision, requirement: task.requirement, criteria: task.criteria });
+        }} />}
+      </div>
+      {draft ? (
+        <fieldset disabled={busy} className="min-w-0 space-y-3 p-4 text-xs">
+          {REQUIREMENT_FIELDS.map(field => {
+            const { key, label, rows, limit } = field;
+            return (
+              <label key={key} className="grid grid-cols-1 gap-2">
+                <span className="flex flex-wrap justify-between gap-1 font-semibold">{t(label)}
+                  <span aria-hidden dir="ltr" className="font-normal tabular-nums text-muted-foreground">
+                    {draft[key].length} / {limit}
+                  </span>
+                </span>
+                <textarea className={FIELD} rows={rows} dir="auto" required aria-label={t(label)} value={draft[key]}
+                  aria-invalid={invalid.includes(field)} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+                {invalid.includes(field) && <span className="text-destructive">{t('invalidField', { field: t(label), max: limit })}</span>}
+              </label>
+            );
+          })}
+          <p className="text-muted-foreground">{t('futureRequirement')}</p>
+          <EditActions busy={busy} stale={draft.revision !== task.revision} dirty={REQUIREMENT_FIELDS.some(({ key }) => draft[key] !== task[key])}
+            disabled={blocked || invalid.length > 0}
+            cancel={() => { clearError(); setDraft(undefined); }}
+            save={async () => { if (await change({ action: 'update_requirement', ...draft })) setDraft(undefined); }} />
+        </fieldset>
+      ) : expanded && children}
+    </section>
+  );
+}
+
+/** TaskDetailView inserts this single-column schedule in TaskDashboard before management. */
+export function TaskSchedule({ task, busy, blocked, change, clearError, triggers, paused, queued }: Controls & {
+  triggers: RozDetail['triggers'];
+  paused: boolean;
+  queued: boolean;
 }) {
   const { t, i18n } = useTranslation('roz');
-  // Pin both edits and manual confirmation to the revision the user inspected, even across polling.
-  const [draft, setDraft] = useState<(Command & { revision: number })>();
-  const cron = detail.triggers?.find(trigger => trigger.enabled && trigger.kind === 'cron');
-  const blocked = hasOpenRun || !!task.questionId || !!task.deletion || !['running', 'paused'].includes(task.status);
-  const paused = task.status === 'paused' || detail.schedulingPaused;
-  const stale = draft && draft.revision !== task.revision;
-  const manual = draft?.action === 'run_now';
-  const dirty = draft?.action === 'update_requirement' ? draft.requirement !== task.requirement
-    : draft?.action === 'reschedule' && (draft.cron !== task.trackingCron || draft.timezone !== task.trackingZone);
-  const valid = draft?.action === 'update_requirement' ? draft.requirement.trim() && draft.requirement.length <= 50000
-    : draft?.action === 'reschedule' && draft.timezone.trim() && draft.cron.trim().split(/\s+/).length === 5;
+  // Pin the schedule to its opening revision instead of overwriting a concurrent reschedule.
+  const [draft, setDraft] = useState<{ revision: number; cron: string; timezone: string }>();
+  const cron = triggers?.find(trigger => trigger.enabled && trigger.kind === 'cron');
   const time = (value: number) => formatDateTime24(new Date(value), i18n.language, { timeZone: task.trackingZone });
-
-  function open(command?: Command) {
-    clearError();
-    setDraft(command && { ...command, revision: task.revision });
-  }
-
   return (
-    <section className="space-y-3 rounded-xl border bg-card p-4 text-xs sm:px-5">
-      <h3 className="flex flex-wrap items-center gap-2 font-semibold">
-        <Clock aria-hidden size={14} />{t('nextCheck')}
-        {!!task.nextCheck && <time>{time(task.nextCheck)} · {task.trackingZone}</time>}
-        <code className="break-all rounded-md bg-muted px-2 py-1 font-normal" dir="ltr">{task.trackingCron}</code>
-      </h3>
-      {!!cron?.lastSucceededAt && <p className="text-muted-foreground">{t('lastCronSuccess')}: {time(cron.lastSucceededAt)}</p>}
-      {cron?.lastError && <p className="break-words text-red-700 dark:text-red-300">{t('lastCronError')}: {cron.lastError}</p>}
-      {blocked && !queued && <p className="text-muted-foreground">{t('recurringBusy')}</p>}
-      {paused && <p className="text-muted-foreground">{t('recurringPaused')}</p>}
-      {queued && <p role="status">{t('runQueued')}</p>}
-      {!draft ? (
-        <div className="flex flex-wrap gap-2">
-          <button className={BUTTON} disabled={busy || blocked}
-            onClick={() => open({ action: 'reschedule', cron: task.trackingCron ?? '', timezone: task.trackingZone ?? '' })}>
-            {t('editSchedule')}
-          </button>
-          <button className={BUTTON} disabled={busy || blocked}
-            onClick={() => open({ action: 'update_requirement', requirement: task.requirement })}>{t('editRequirement')}</button>
-          <button className={BUTTON} disabled={busy || blocked || paused}
-            onClick={() => open({ action: 'run_now' })}>{t('runNow')}</button>
-        </div>
-      ) : (
-        <fieldset className="min-w-0 space-y-3" disabled={busy}>
-          {draft.action === 'reschedule' && <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid min-w-0 gap-1">{t('cronExpression')}
+    <section className="rounded-xl border bg-card text-xs [overflow-wrap:anywhere]">
+      <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
+        <h3 className="flex items-center gap-2 text-sm font-semibold"><Clock aria-hidden size={15} className="shrink-0" />{t('taskSchedule')}</h3>
+        {!draft && <TaskEditButton label={t('editSchedule')} disabled={busy || blocked} onClick={() => {
+          clearError();
+          setDraft({ revision: task.revision, cron: task.trackingCron ?? '', timezone: task.trackingZone ?? '' });
+        }} />}
+      </div>
+      <div className="space-y-2.5 p-4">
+        {draft ? (
+          <fieldset className="min-w-0 space-y-3" disabled={busy}>
+            <label className="grid grid-cols-1 gap-1">{t('cronExpression')}
               <input dir="ltr" className={FIELD} value={draft.cron} maxLength={256}
                 onChange={event => setDraft({ ...draft, cron: event.target.value })} />
             </label>
-            <label className="grid min-w-0 gap-1">{t('timezone')}
+            <label className="grid grid-cols-1 gap-1">{t('timezone')}
               <input dir="ltr" className={FIELD} value={draft.timezone} maxLength={100} placeholder="Asia/Shanghai"
                 onChange={event => setDraft({ ...draft, timezone: event.target.value })} />
             </label>
-          </div>}
-          {draft.action === 'update_requirement' && <label className="grid gap-2">{t('editRequirement')}
-            <textarea className={FIELD} rows={10} dir="auto" value={draft.requirement}
-              onChange={event => setDraft({ ...draft, requirement: event.target.value })} />
-            <span className={draft.requirement.length > 50000 ? 'text-destructive' : 'text-muted-foreground'}>
-              {t('futureRequirement')} {draft.requirement.length} / 50000
-            </span>
-          </label>}
-          {manual && <p>{t('confirmRunNow')}</p>}
-          {stale && <p role="alert" className="text-destructive">{t('taskChanged')}</p>}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {dirty && <span className="me-auto text-muted-foreground">{t('unsavedChanges')}</span>}
-            <button className={BUTTON} onClick={() => open()}>{t('common:buttons.cancel')}</button>
-            <button className="rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50"
-              disabled={blocked || stale || (manual ? paused : !valid || !dirty)}
-              onClick={async () => {
-                const command = draft.action === 'reschedule'
-                  ? { ...draft, cron: draft.cron.trim(), timezone: draft.timezone.trim() } : draft;
-                if (await change(command)) setDraft(undefined);
-              }}>{t(manual ? 'common:buttons.confirm' : 'common:buttons.save')}</button>
-          </div>
-        </fieldset>
-      )}
+            <EditActions busy={busy} stale={draft.revision !== task.revision}
+              dirty={draft.cron.trim() !== task.trackingCron || draft.timezone.trim() !== task.trackingZone}
+              disabled={blocked || !draft.timezone.trim() || draft.cron.trim().split(/\s+/).length !== 5}
+              cancel={() => { clearError(); setDraft(undefined); }}
+              save={async () => {
+                const saved = await change({ action: 'reschedule', revision: draft.revision, cron: draft.cron.trim(), timezone: draft.timezone.trim() });
+                if (saved) setDraft(undefined);
+              }} />
+          </fieldset>
+        ) : (
+          <>
+            <div className="space-y-1">
+              <h4 className="text-muted-foreground">{t('nextCheck')}</h4>
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                {task.nextCheck ? <time className="font-medium tabular-nums">{time(task.nextCheck)}</time> : '—'}
+                <bdi className="text-muted-foreground">{task.trackingZone}</bdi>
+              </div>
+            </div>
+            <code className="inline-block max-w-full rounded-md bg-muted px-2 py-1" dir="ltr">{task.trackingCron}</code>
+            {!!cron?.lastSucceededAt && <p className="text-muted-foreground">{t('lastCronSuccess')}: <time>{time(cron.lastSucceededAt)}</time></p>}
+            {cron?.lastError && <p className="text-red-700 dark:text-red-300">{t('lastCronError')}: {cron.lastError}</p>}
+          </>
+        )}
+        {blocked && !queued && <p className="text-muted-foreground">{t('recurringBusy')}</p>}
+        {paused && <p className="text-muted-foreground">{t('recurringPaused')}</p>}
+        {queued && <p role="status" className="font-medium text-primary">{t('runQueued')}</p>}
+      </div>
     </section>
+  );
+}
+
+/** TaskDetailView uses a portal so confirming a manual run never reflows the toolbar. */
+export function RunNowButton({ task, busy, blocked, change, clearError, paused, className }: Controls & {
+  paused: boolean;
+  className: string;
+}) {
+  const { t } = useTranslation('roz');
+  // A poll between opening and confirming must not run a different set of instructions.
+  const [revision, setRevision] = useState<number>();
+  const disabled = busy || blocked || paused;
+  const stale = revision !== task.revision;
+  return (
+    <Dialog open={revision !== undefined} onOpenChange={open => {
+      if (open) clearError();
+      setRevision(open ? task.revision : undefined);
+    }}>
+      <DialogTrigger className={className} disabled={disabled} aria-haspopup="dialog"><Play aria-hidden size={13} />{t('runNow')}</DialogTrigger>
+      <DialogContent aria-label={t('runNow')} className="w-[calc(100%-2rem)] max-w-sm space-y-4 p-4 text-sm">
+        <p>{t('confirmRunNow')}</p>
+        {stale && <p role="alert" className="text-destructive">{t('taskChanged')}</p>}
+        <div className="flex flex-wrap justify-end gap-2 text-xs">
+          <button className={BUTTON} onClick={() => setRevision(undefined)}>{t('common:buttons.cancel')}</button>
+          <button className={PRIMARY} disabled={disabled || stale} onClick={() => {
+            setRevision(undefined);
+            if (revision !== undefined) void change({ action: 'run_now', revision });
+          }}>{t('common:buttons.confirm')}</button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

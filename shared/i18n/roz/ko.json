@@ -287,6 +287,7 @@
   "latestUpdate": "최근 업데이트",
   "replyInChat": "대화에서 답장",
   "runHistory": "실행 기록",
+  "taskSchedule": "실행 일정",
   "editSchedule": "일정 수정",
   "cronExpression": "Cron(필드 5개)",
   "timezone": "시간대",

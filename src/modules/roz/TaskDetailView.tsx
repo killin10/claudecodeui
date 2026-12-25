@@ -3,12 +3,12 @@ import type { ComponentProps, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  AlertCircle, ArrowLeft, ChevronRight, FileText, ListChecks, MessageCircle, Pause, Play, Square,
+  AlertCircle, ArrowLeft, ChevronRight, FileText, MessageCircle, Pause, Play, Square,
 } from 'lucide-react';
 
 import { api, readApiJson } from '@/shared/api';
 import { createClientToken, formatDateTime24 } from '@/shared/utils';
-import { RecurringTaskControls } from '@/modules/roz/RecurringTaskControls';
+import { RunNowButton, TaskRequirements, TaskSchedule } from '@/modules/roz/RecurringTaskControls';
 import { TaskDashboard } from '@/modules/roz/TaskDashboard';
 import { TaskWorktree } from '@/modules/roz/TaskWorktree';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
@@ -140,7 +140,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
   }
 
   type DashboardAction = Parameters<ComponentProps<typeof TaskDashboard>['change']>[0];
-  type RecurringAction = Parameters<ComponentProps<typeof RecurringTaskControls>['change']>[0];
+  type RecurringAction = Parameters<ComponentProps<typeof TaskSchedule>['change']>[0];
   async function change(action: 'pause' | 'resume' | 'stop' | DashboardAction | RecurringAction) {
     if (busy) return false;
     setBusy(true);
@@ -148,7 +148,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
     let deleted = false;
     let revision = task.revision;
     async function send(command: string | RecurringAction, selection?: RozExecution | { cwd: string }) {
-      const payload = typeof command === 'string' ? { revision, action: command, ...selection } : { revision, ...command };
+      const payload = typeof command === 'string' ? { revision, action: command, ...selection } : command;
       const key = JSON.stringify([task.id, payload]);
       if (pending.current?.key !== key) pending.current = { key, token: createClientToken() };
       const saved = await readApiJson<RozTask>(await api.roz.taskCommand(task.id, { ...payload, requestId: pending.current.token }));
@@ -190,6 +190,11 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
   const queued = Boolean(receipt?.queuedRunId && (receipt.revision > detail.task.revision ||
     detail.runs.some(run => run.id === receipt.queuedRunId && run.state === 'queued')));
   const hasOpenRun = queued || (detail.hasOpenRun ?? detail.runs.some(run => run.state === 'queued' || run.state === 'active'));
+  const paused = task.status === 'paused' || !!detail.schedulingPaused;
+  const recurring = {
+    task, busy, change, clearError: () => setError(''),
+    blocked: hasOpenRun || waiting || !!task.questionId || !!task.deletion || !!task.worktree || !['running', 'paused'].includes(task.status),
+  };
   const latestRun = detail.runs[0];
   const scheduledFailure = status === 'scheduled' && ['failed', 'interrupted'].includes(latestRun?.state);
   const issue = failed || scheduledFailure;
@@ -209,7 +214,8 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         <Link to="/roz/tasks" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft aria-hidden size={15} />{t('backToTasks')}
         </Link>
-        <div className="ms-auto flex flex-wrap gap-2">
+        <div className="ms-auto flex min-w-0 flex-wrap justify-end gap-1.5 sm:gap-2 max-sm:[&>button]:px-2">
+          {task.trackingCron && <RunNowButton {...recurring} paused={paused} className={SECONDARY} />}
           {['waiting', 'running', 'queued'].includes(task.status) && (
             <button className={SECONDARY} disabled={busy} onClick={() => void change('pause')}><Pause aria-hidden size={13} />{t('pause')}</button>
           )}
@@ -225,7 +231,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         <div className="min-w-0 flex-[1_1_22rem] space-y-2">
           <h2 className="text-lg font-semibold leading-snug tracking-tight">{task.title}</h2>
           <div className="flex flex-wrap items-center gap-2 [&>span]:rounded-full [&>span]:bg-muted [&>span]:px-2 [&>span]:py-1">
-            <TaskStatus status={status} />
+            <TaskStatus status={queued ? 'queued' : status} />
             <TaskReviewStatus policy={task.reviewPolicy} />
             <time className="text-xs text-muted-foreground">{formatDateTime24(new Date(task.updated), i18n.language)}</time>
           </div>
@@ -253,12 +259,9 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
               {waiting && event && <Link className={PRIMARY} to={rozReplyLink(event)}><MessageCircle aria-hidden size={14} />{t('replyInChat')}</Link>}
             </section>
           )}
-          {task.trackingCron && <RecurringTaskControls task={task} detail={detail} hasOpenRun={hasOpenRun} queued={queued}
-            busy={busy} change={change} clearError={() => setError('')} />}
           <Outputs files={detail.files} artifacts={detail.artifacts} />
-          {(task.requirement || task.criteria) && (
-            <details open className={CARD}>
-              <PanelHeading><ListChecks aria-hidden size={15} />{t('requirements')}</PanelHeading>
+          {(task.trackingCron || task.requirement || task.criteria) && (
+            <TaskRequirements {...recurring}>
               <div className="space-y-3 p-4">
                 {task.requirement && <section className="rounded-xl border bg-muted/30 p-4">
                   <h4 className="mb-2 w-fit rounded-full border bg-card px-2 py-1 text-xs font-semibold">{t('executionRequirement')}</h4>
@@ -269,7 +272,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
                   <DetailMarkdown>{task.criteria}</DetailMarkdown>
                 </section>}
               </div>
-            </details>
+            </TaskRequirements>
           )}
           {activity.length > 0 && <details className={CARD}>
             <PanelHeading count={activity.length}><MessageCircle aria-hidden size={15} />{t('activity')}</PanelHeading>
@@ -291,10 +294,11 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
             </ol>
           </details>}
         </div>
-        <TaskDashboard task={task} detail={detail} busy={busy || task.worktree?.state === 'removing'} change={change} clearError={() => setError('')}>
+        <TaskDashboard task={task} detail={detail} busy={busy || task.worktree?.state === 'removing'} change={change} clearError={recurring.clearError}>
           {task.worktree && <TaskWorktree
             key={[task.id, task.revision, task.status, task.worktree.state === 'invalid' ? 'invalid' : task.worktree.generation].join(':')}
             task={task} hasOpenRun={hasOpenRun} busy={busy} run={runWorktree} />}
+          {task.trackingCron && <TaskSchedule {...recurring} triggers={detail.triggers} paused={paused} queued={queued} />}
         </TaskDashboard>
       </div>
     </>

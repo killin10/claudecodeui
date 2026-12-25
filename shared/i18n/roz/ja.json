@@ -287,6 +287,7 @@
   "latestUpdate": "最新の進捗",
   "replyInChat": "会話で返信",
   "runHistory": "実行履歴",
+  "taskSchedule": "実行スケジュール",
   "editSchedule": "スケジュールを編集",
   "cronExpression": "Cron（5 項目）",
   "timezone": "タイムゾーン",

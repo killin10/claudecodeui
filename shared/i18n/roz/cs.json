@@ -287,6 +287,7 @@
   "latestUpdate": "Poslední aktualizace",
   "replyInChat": "Odpovědět v konverzaci",
   "runHistory": "Historie spuštění",
+  "taskSchedule": "Plán spouštění",
   "editSchedule": "Upravit plán",
   "cronExpression": "Cron (5 polí)",
   "timezone": "Časové pásmo",

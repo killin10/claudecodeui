@@ -287,6 +287,7 @@
   "latestUpdate": "עדכון אחרון",
   "replyInChat": "מענה בשיחה",
   "runHistory": "היסטוריית הרצות",
+  "taskSchedule": "תזמון",
   "editSchedule": "עריכת תזמון",
   "cronExpression": "Cron (5 שדות)",
   "timezone": "אזור זמן",

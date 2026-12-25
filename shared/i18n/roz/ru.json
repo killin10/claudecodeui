@@ -287,6 +287,7 @@
   "latestUpdate": "Последнее обновление",
   "replyInChat": "Ответить в чате",
   "runHistory": "История запусков",
+  "taskSchedule": "Расписание",
   "editSchedule": "Изменить расписание",
   "cronExpression": "Cron (5 полей)",
   "timezone": "Часовой пояс",

@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 
 import { ExecutionSelect } from '@/modules/roz/ExecutionSelect';
 import { TaskDependencies } from '@/modules/roz/TaskDependencies';
+import { TaskEditButton } from '@/modules/roz/TaskEditButton';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { TaskPathCopy } from '@/modules/roz/TaskPathCopy';
 import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
@@ -164,8 +165,7 @@ export function TaskDashboard({ task, detail, busy, change, clearError, children
       <section className="rounded-xl border bg-card text-xs">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
           <h3 className="flex items-center gap-2 text-sm font-semibold"><Settings2 aria-hidden size={15} />{t('taskManagement')}</h3>
-          {!draft && <button disabled={busy || Boolean(task.deletion)} className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted disabled:opacity-50"
-            onClick={() => setDraft({})}>{t('common:buttons.edit')}</button>}
+          {!draft && <TaskEditButton disabled={busy || Boolean(task.deletion)} onClick={() => setDraft({})} />}
         </div>
         {!draft ? <Properties task={task} /> : (
           <fieldset disabled={busy} className="min-w-0 space-y-3 p-4 disabled:opacity-60">

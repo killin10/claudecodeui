@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, waitFor, within } from '@testing-library/react';
 import { useContext, useEffect } from 'react';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,7 @@ import {
 } from '@/shared/hooks/useProviderModelCatalog';
 import { workspacePanels } from '@/modules/roz/utils/workspacePanels';
 import type { ChatHostExtension } from '@/shared/types';
-import type { RozTask, RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
+import type { RozDetail, RozTask, RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
 
 const rozApi = vi.hoisted(() => ({
   followups: vi.fn(async () => Response.json({mode:'manual',serverNow:Date.now(),items:[]})),
@@ -757,7 +757,10 @@ describe('roz UI', () => {
     expect(view.getByText(/default/).className).toContain('amber');
     expect(view.getByText('Proceed?').closest('section')?.className).toContain('amber');
     expect(view.getByText('replyInChat').closest('a')?.getAttribute('href')).toBe('/roz#roz-reply-4');
-    expect(view.getByText('executionRequirement').closest('details')?.open).toBe(true);
+    expect(view.getByRole('button', { name: 'requirements' }).getAttribute('aria-expanded')).toBe('true');
+    expect(view.queryByText('runNow')).toBeNull();
+    expect(view.queryByText('taskSchedule')).toBeNull();
+    expect(view.queryByRole('button', { name: 'editRequirement' })).toBeNull();
     expect(view.getByText('acceptanceCriteria').parentElement?.textContent).toContain('No writes');
     expect(view.getByText('reviewerRole').closest('li')?.textContent).toContain('#1');
     expect(view.getByText('Run failed').className).toContain('red');
@@ -960,79 +963,186 @@ describe('roz UI', () => {
   });
 
   const recurring: RozTask = {
-    id: 'routine', revision: 1, title: 'Daily', criteria: '', requirement: 'Original', updated: 1,
+    id: 'routine', revision: 1, title: 'Daily', criteria: 'Original criteria', requirement: 'Original', updated: 1,
     trackingCron: '0 9 * * *', trackingZone: 'Asia/Shanghai', nextCheck: 2000000000000,
     status: 'running', displayStatus: 'scheduled', model: 'old', provider: 'codex', effort: '', permissionMode: 'default',
     approval: 0, cwd: '', summary: '', question: '', questionId: '',
   };
 
-  it('edits cron with its explicit zone and refreshes, cancels or saves the future requirement', async () => {
+  function recurringPage(task = recurring, detail: Partial<RozDetail> = {}, refresh = async () => {}) {
+    return <MemoryRouter><TaskDetailView detail={{ task, artifacts: [], runs: [], messages: [], ...detail }}
+      refresh={refresh} /></MemoryRouter>;
+  }
+
+  it('puts the schedule before management in the sidebar and edits cron and timezone in place', async () => {
     const refresh = vi.fn(async () => {});
-    const view = render(<MemoryRouter><TaskDetailView detail={{ task: recurring, artifacts: [], runs: [], messages: [] }}
-      refresh={refresh} /></MemoryRouter>);
-    fireEvent.click(view.getByText('editSchedule'));
-    fireEvent.change(view.getByLabelText('cronExpression'), { target: { value: '0 7 * * *' } });
-    const zone = view.getByLabelText('timezone');
+    const view = render(recurringPage(recurring, { triggers: [{
+      id: 'cron', kind: 'cron', enabled: true, cron: recurring.trackingCron!, timezone: recurring.trackingZone!,
+      nextFireAt: recurring.nextCheck!, lastFiredAt: 1000, lastSucceededAt: 2000, lastError: 'Trigger failed',
+    }] }, refresh));
+    const rail = view.getByRole('complementary');
+    const schedule = within(rail).getByText('taskSchedule').closest('section')!;
+    expect(schedule.nextElementSibling).toBe(view.getByText('taskManagement').closest('section'));
+    expect(schedule.contains(view.getByText('nextCheck'))).toBe(true);
+    expect(schedule.textContent).toContain('Asia/Shanghai');
+    expect(schedule.textContent).toContain('0 9 * * *');
+    expect(schedule.textContent).toContain('lastCronSuccess');
+    expect(schedule.textContent).toContain('Trigger failed');
+    fireEvent.click(within(schedule).getByRole('button', { name: 'editSchedule' }));
+    const cron = within(schedule).getByLabelText('cronExpression');
+    const zone = within(schedule).getByLabelText('timezone');
     expect((zone as HTMLInputElement).value).toBe('Asia/Shanghai');
+    fireEvent.change(cron, { target: { value: '0 7' } });
+    expect(view.getByText('common:buttons.save').hasAttribute('disabled')).toBe(true);
+    fireEvent.change(cron, { target: { value: '0 7 * * *' } });
     fireEvent.change(zone, { target: { value: ' ' } });
     expect(view.getByText('common:buttons.save').hasAttribute('disabled')).toBe(true);
-    fireEvent.change(zone, { target: { value: 'UTC' } });
+    fireEvent.change(zone, { target: { value: ' UTC ' } });
     const task = { ...recurring, trackingZone: 'UTC', trackingCron: '0 7 * * *', revision: 2, nextCheck: 2000010000000 };
     rozApi.taskCommand.mockResolvedValueOnce(Response.json(task));
     fireEvent.click(view.getByText('common:buttons.save'));
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', expect.objectContaining({
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', {
       action: 'reschedule', revision: 1, cron: task.trackingCron, timezone: 'UTC', requestId: expect.any(String),
-    }));
-    expect(view.getByText(/· UTC/)).toBeTruthy();
-    fireEvent.click(view.getByText('editRequirement'));
-    fireEvent.change(view.getByRole('textbox'), { target: { value: 'Draft' } });
-    expect(view.getByText('unsavedChanges')).toBeTruthy();
-    fireEvent.click(view.getByText('common:buttons.cancel'));
-    expect(rozApi.taskCommand).toHaveBeenCalledTimes(1);
-    fireEvent.click(view.getByText('editRequirement'));
-    expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Original');
-    fireEvent.change(view.getByRole('textbox'), { target: { value: 'New rule' } });
-    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...task, requirement: 'New rule', revision: 3 }));
-    fireEvent.click(view.getByText('common:buttons.save'));
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
-    expect(rozApi.taskCommand).toHaveBeenLastCalledWith('routine', expect.objectContaining({
-      action: 'update_requirement', revision: 2, requirement: 'New rule',
-    }));
-    expect(view.getByText('New rule')).toBeTruthy();
+    });
+    expect(schedule.textContent).toContain('UTC');
+    expect(schedule.textContent).toContain(task.trackingCron);
+    expect(within(schedule).queryByRole('textbox')).toBeNull();
   });
 
-  it('keeps a dirty requirement tied to its original revision when polling detects a concurrent edit', () => {
-    const page = (task: RozTask) => <MemoryRouter><TaskDetailView detail={{ task, artifacts: [], runs: [], messages: [] }}
-      refresh={async () => {}} /></MemoryRouter>;
-    const view = render(page(recurring));
-    fireEvent.click(view.getByText('editRequirement'));
-    fireEvent.change(view.getByRole('textbox'), { target: { value: 'My rule' } });
-    view.rerender(page({ ...recurring, revision: 2, requirement: 'Concurrent change' }));
+  it.each([
+    ['New rule', 'New criteria'], ['New rule', recurring.criteria], [recurring.requirement, 'New criteria'],
+  ])('expands collapsed requirements to save "%s" and "%s" without running or rescheduling', async (requirement, criteria) => {
+    const view = render(recurringPage());
+    const panel = view.getByText('requirements').closest('section')!;
+    expect(view.getByRole('complementary').contains(panel)).toBe(false);
+    const next = view.getByText('nextCheck').parentElement?.textContent;
+    fireEvent.click(view.getByText('requirements'));
+    expect(view.queryByText('Original')).toBeNull();
+    fireEvent.click(within(panel).getByRole('button', { name: 'editRequirement' }));
+    expect(view.getByText('common:buttons.save').hasAttribute('disabled')).toBe(true);
+    fireEvent.change(within(panel).getByLabelText('executionRequirement'), { target: { value: requirement } });
+    fireEvent.change(within(panel).getByLabelText('acceptanceCriteria'), { target: { value: criteria } });
+    expect(within(panel).getByText('unsavedChanges')).toBeTruthy();
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...recurring, requirement, criteria, revision: 2 }));
+    fireEvent.click(view.getByText('common:buttons.save'));
+    await waitFor(() => expect(within(panel).queryByRole('textbox')).toBeNull());
+    expect(rozApi.taskCommand).toHaveBeenCalledTimes(1);
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', {
+      action: 'update_requirement', revision: 1, requirement, criteria, requestId: expect.any(String),
+    });
+    expect(within(panel).getByText(requirement)).toBeTruthy();
+    expect(within(panel).getByText(criteria)).toBeTruthy();
+    expect(view.getByText('nextCheck').parentElement?.textContent).toBe(next);
+  });
+
+  it('validates both fields, accepts the exact limits and discards both drafts on cancel', () => {
+    const view = render(recurringPage({ ...recurring, status: 'paused' }));
+    const edit = () => fireEvent.click(view.getByRole('button', { name: 'editRequirement' }));
+    edit();
+    const save = view.getByText('common:buttons.save') as HTMLButtonElement;
+    for (const [label, max] of [['executionRequirement', 50000], ['acceptanceCriteria', 8000]] as const) {
+      const input = view.getByLabelText(label);
+      for (const value of ['  ', 'x'.repeat(max + 1)]) {
+        fireEvent.change(input, { target: { value } });
+        expect(save.disabled).toBe(true);
+      }
+      fireEvent.change(input, { target: { value: 'x'.repeat(max) } });
+      expect(save.disabled).toBe(false);
+    }
+    fireEvent.click(view.getByText('common:buttons.cancel'));
+    expect(view.queryByRole('textbox')).toBeNull();
+    edit();
+    expect((view.getByLabelText('executionRequirement') as HTMLTextAreaElement).value).toBe('Original');
+    expect((view.getByLabelText('acceptanceCriteria') as HTMLTextAreaElement).value).toBe(recurring.criteria);
+    expect(rozApi.taskCommand).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['editRequirement', 'acceptanceCriteria', 'My criteria'], ['editSchedule', 'timezone', 'UTC'],
+  ])('keeps the %s draft but blocks stale saves after a concurrent change', (edit, label, value) => {
+    const view = render(recurringPage());
+    fireEvent.click(view.getByRole('button', { name: edit }));
+    fireEvent.change(view.getByLabelText(label), { target: { value } });
+    view.rerender(recurringPage({ ...recurring, revision: 2, requirement: 'Concurrent change' }));
     expect(view.getByText('taskChanged')).toBeTruthy();
     expect(view.getByText('common:buttons.save').hasAttribute('disabled')).toBe(true);
-    expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('My rule');
+    expect((view.getByLabelText(label) as HTMLInputElement).value).toBe(value);
+    fireEvent.click(view.getByText('common:buttons.cancel'));
+    expect(view.getByText('Concurrent change')).toBeTruthy();
+    expect(rozApi.taskCommand).not.toHaveBeenCalled();
   });
 
-  it('requires an idle unpaused task, confirms a manual run and reports enqueue rather than completion', async () => {
-    const page = (task: RozTask, hasOpenRun = false, schedulingPaused = false) => <MemoryRouter>
-      <TaskDetailView detail={{ task, artifacts: [], runs: [], messages: [], hasOpenRun, schedulingPaused }}
-        refresh={async () => {}} /></MemoryRouter>;
-    const view = render(page({ ...recurring, status: 'paused' }));
-    for (const blocked of [page({ ...recurring, status: 'paused' }), page(recurring, false, true), page(recurring, true)]) {
+  it('does not flag the successful save itself as a conflict while detail refresh is pending', async () => {
+    let finishRefresh!: () => void;
+    const refresh = vi.fn(() => new Promise<void>(resolve => { finishRefresh = resolve; }));
+    const view = render(recurringPage(recurring, {}, refresh));
+    fireEvent.click(view.getByRole('button', { name: 'editRequirement' }));
+    fireEvent.change(view.getByLabelText('acceptanceCriteria'), { target: { value: 'New criteria' } });
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...recurring, revision: 2, criteria: 'New criteria' }));
+    fireEvent.click(view.getByText('common:buttons.save'));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(view.queryByText('taskChanged')).toBeNull();
+    await act(async () => finishRefresh());
+    expect(view.getByText('New criteria')).toBeTruthy();
+  });
+
+  it('retains both fields when the server rejects a stale save before polling catches up', async () => {
+    const view = render(recurringPage());
+    fireEvent.click(view.getByRole('button', { name: 'editRequirement' }));
+    fireEvent.change(view.getByLabelText('executionRequirement'), { target: { value: 'Local rule' } });
+    fireEvent.change(view.getByLabelText('acceptanceCriteria'), { target: { value: 'Local criteria' } });
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ error: { message: 'Revision conflict' } }, { status: 409 }));
+    fireEvent.click(view.getByText('common:buttons.save'));
+    expect(await view.findByText('Revision conflict')).toBeTruthy();
+    expect(view.getByDisplayValue('Local rule')).toBeTruthy();
+    expect(view.getByDisplayValue('Local criteria')).toBeTruthy();
+    expect(view.getByText('unsavedChanges')).toBeTruthy();
+  });
+
+  it('locks recurring actions while busy, waiting, deleting or terminal, but permits edits on pause', () => {
+    const view = render(recurringPage());
+    const disabled = (name: string) => (view.getByRole('button', { name }) as HTMLButtonElement).disabled;
+    for (const blocked of [recurringPage(recurring, { hasOpenRun: true }), recurringPage({ ...recurring, questionId: 'q' }),
+      recurringPage({ ...recurring, deletion: 1 }), recurringPage({ ...recurring, status: 'completed' })]) {
       view.rerender(blocked);
-      expect(view.getByText('runNow').closest('button')?.disabled).toBe(true);
+      for (const name of ['runNow', 'editRequirement', 'editSchedule']) expect(disabled(name)).toBe(true);
     }
-    view.rerender(page(recurring));
-    fireEvent.click(view.getByText('runNow'));
+    for (const paused of [recurringPage({ ...recurring, status: 'paused' }), recurringPage(recurring, { schedulingPaused: true })]) {
+      view.rerender(paused);
+      expect(disabled('runNow')).toBe(true);
+      expect(disabled('editRequirement')).toBe(false);
+      expect(disabled('editSchedule')).toBe(false);
+      expect(view.getByText('recurringPaused')).toBeTruthy();
+    }
+  });
+
+  it('confirms a toolbar run against the inspected revision and reports enqueue rather than completion', async () => {
+    const view = render(recurringPage());
+    const run = view.getByRole('button', { name: 'runNow' }) as HTMLButtonElement;
+    expect(run.parentElement).toBe(view.getByText('pause').parentElement);
+    fireEvent.click(run);
+    const dialog = view.getByRole('dialog');
+    expect(within(dialog).getByText('confirmRunNow')).toBeTruthy();
+    view.rerender(recurringPage({ ...recurring, revision: 2 }));
+    expect(within(dialog).getByText('taskChanged')).toBeTruthy();
+    expect(within(dialog).getByText('common:buttons.confirm').hasAttribute('disabled')).toBe(true);
+    fireEvent.click(within(dialog).getByText('common:buttons.cancel'));
+    expect(view.queryByRole('dialog')).toBeNull();
+    fireEvent.click(run);
     expect(rozApi.taskCommand).not.toHaveBeenCalled();
-    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...recurring, revision: 2, queuedRunId: 'manual-run' }));
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...recurring, revision: 3, queuedRunId: 'manual-run' }));
     fireEvent.click(view.getByText('common:buttons.confirm'));
-    expect(await view.findByText('runQueued')).toBeTruthy();
-    expect(view.getByText('runNow').closest('button')?.disabled).toBe(true);
-    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', expect.objectContaining({
-      action: 'run_now', revision: 1, requestId: expect.any(String),
-    }));
+    expect(await within(view.getByRole('complementary')).findByText('runQueued')).toBeTruthy();
+    expect(run.disabled).toBe(true);
+    expect(view.getByText('queued').closest('header')).toBeTruthy();
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', {
+      action: 'run_now', revision: 2, requestId: expect.any(String),
+    });
+    view.rerender(recurringPage({ ...recurring, revision: 3 }, { hasOpenRun: true }));
+    expect(view.queryByText('runQueued')).toBeNull();
+    expect(view.getByText('recurringBusy')).toBeTruthy();
+    expect(run.disabled).toBe(true);
   });
 
   it('loads older runs on demand without replacing live state or changing run numbers', async () => {
