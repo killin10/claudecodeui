@@ -19,7 +19,6 @@ import { TaskGroupChip } from '@/modules/roz/TaskGroupChip';
 import { FollowupsPanel, FollowupsProvider, MessageFollowup } from '@/modules/roz/FollowupsPanel';
 import { useFollowupNavigation } from '@/modules/roz/hooks/useFollowupNavigation';
 import { useFollowupDraft } from '@/modules/roz/hooks/useFollowupDraft';
-import { ActiveTaskStrip } from '@/modules/roz/ActiveTaskStrip';
 import { MemoryDiff } from '@/modules/roz/MemoryDiff';
 import { RozMessageDot } from '@/modules/roz/RozMessageDot';
 import { RozAvatar, RozRobotIcon } from '@/modules/roz/RozAvatar';
@@ -566,7 +565,6 @@ export function RozPage({
           </NavLink>
         </div>
       )}
-      {main && <ActiveTaskStrip tasks={overview.stripTasks} />}
       <div className={main ? 'flex min-h-0 min-w-0 flex-1' : 'hidden'}>
       <div className="min-h-0 min-w-0 flex-1">
         {sessionState ? (

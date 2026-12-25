@@ -262,13 +262,15 @@ describe('roz UI', () => {
     };
     try {
       const view = mount();
-      fireEvent.click(await view.findByRole('button', { name: /Build/ }));
+      const chip = await view.findByRole('button', { name: 'statusActive:1' });
+      fireEvent.click(chip);
+      fireEvent.click(view.getByRole('button', { name: 'inspectOnRight', description: 'Build' }));
       await view.findByText('observing:exec');
       expect(view.getByRole('button', { name: 'roz:observing' }).getAttribute('aria-pressed')).toBe('true');
       expect(view.getByRole('link', { name: 'roz:fullPage' }).getAttribute('href')).toBe('/session/retired');
       await update({ title: 'Build patch', reviewPolicy: { enabled: true, round: 0, maxRounds: 3 } });
       await view.findByRole('option', { name: 'Build patch' });
-      expect(view.getAllByText('reviewerRole 0/3')).toHaveLength(2);
+      expect(view.getByText('reviewerRole 0/3')).toBeTruthy();
       await update({ latestReviewSessionId: 'review', reviewPolicy: null });
       expect(view.queryByText('reviewerRole 0/3')).toBeNull();
       await view.findByText('observing:review');
@@ -276,7 +278,9 @@ describe('roz UI', () => {
       await view.findByText('observing:review2');
       fireEvent.change(view.getByRole('combobox'), { target: { value: 'exec' } });
       await view.findByText('observing:exec');
-      expect(view.getByRole('button', { name: /Build/ }).getAttribute('aria-pressed')).toBe('false');
+      fireEvent.click(chip);
+      expect(view.getByRole('button', { name: 'inspectOnRight', description: 'Build patch' }).getAttribute('aria-pressed')).toBe('false');
+      fireEvent.keyDown(document, { key: 'Escape' });
       expect(view.getByRole('button', { name: 'roz:observe' }).getAttribute('aria-pressed')).toBe('false');
       await update({ latestSessionId: 'exec2', latestReviewSessionId: 'review3' });
       expect(view.getByText('observing:exec')).toBeTruthy();
@@ -322,7 +326,8 @@ describe('roz UI', () => {
     const mount = () => render(<MemoryRouter initialEntries={['/roz']}><RozPage>chat</RozPage></MemoryRouter>);
     try {
       const first = mount();
-      fireEvent.click(await first.findByRole('button', { name: /First/ }));
+      fireEvent.click(await first.findByRole('button', { name: 'statusActive:2' }));
+      fireEvent.click(first.getByRole('button', { name: 'inspectOnRight', description: 'First' }));
       await first.findByText('observing:exec');
       fireEvent.change(first.getByRole('combobox'), { target: { value: 'review' } });
       await first.findByText('observing:review');
@@ -330,14 +335,15 @@ describe('roz UI', () => {
       expect(workspacePanels.get('roz:')).toEqual({ kind: 'task', taskId: 'one', role: 'reviewer', pinnedSessionId: 'review' });
       const restored = mount();
       await restored.findByText('observing:review');
-      fireEvent.click(restored.getByRole('button', { name: /Second/ }));
+      fireEvent.click(restored.getByRole('button', { name: 'statusActive:2' }));
+      fireEvent.click(restored.getByRole('button', { name: 'inspectOnRight', description: 'Second' }));
       await restored.findByText('observing:next');
       expect(workspacePanels.get('roz:')).toMatchObject({ taskId: 'two', role: 'executor' });
       fireEvent.click(restored.getByRole('button', { name: 'common:buttons.close' }));
       expect(workspacePanels.get('roz:')).toBeUndefined();
       restored.unmount();
       const closed = mount();
-      await closed.findByRole('button', { name: /First/ });
+      await closed.findByRole('button', { name: 'statusActive:2' });
       expect(closed.queryByRole('complementary')).toBeNull();
     } finally {
       wide.mockRestore();
@@ -433,7 +439,13 @@ describe('roz UI', () => {
       const view = render(<MemoryRouter initialEntries={[{ pathname: '/roz', state }]}>
         <RozPage isMobile={mode === 'mobile'}>chat</RozPage>
       </MemoryRouter>);
-      await view.findByText('Other');
+      fireEvent.click(await view.findByRole('button', { name: /^statusActive:/ }));
+      const group = within(view.getByRole('dialog'));
+      expect(group.getByText('Other')).toBeTruthy();
+      if (mode === 'narrow' || mode === 'mobile') {
+        expect(group.queryByRole('button', { name: 'inspectOnRight' })).toBeNull();
+        expect(group.getAllByRole('link', { name: 'viewSession' })).toHaveLength(2);
+      }
       expect(rozApi.taskSession).not.toHaveBeenCalled();
       expect(view.queryByRole('complementary')).toBeNull();
       if (mode === 'explicit') expect(openFileInEditorSpy).toHaveBeenCalledWith('/work/report');
@@ -2148,9 +2160,9 @@ describe('roz UI', () => {
     expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', expect.objectContaining({ action: 'pause' }));
   });
 
-  it('deriveRozOverview orders only the strip by display priority, then by latest update with stable ties', () => {
+  it('deriveRozOverview preserves active task order and sorts attention by latest update', () => {
     const base = { ...detailTask, status: 'running', question: '', questionId: '' } as const;
-    const { stripTasks, groups, latestAttentionTitle } = deriveRozOverview([
+    const { groups, latestAttentionTitle } = deriveRozOverview([
       { ...base, id: 'stopping', status: 'stopping', updated: 9 },
       { ...base, id: 'failed', status: 'failed', updated: 7 },
       { ...base, id: 'queued', displayStatus: 'queued', updated: 5 },
@@ -2162,9 +2174,6 @@ describe('roz UI', () => {
       { ...base, id: 'tie-a', updated: 2 },
     ]);
 
-    assert.deepEqual(stripTasks.map(task => task.id), [
-      'tie-b', 'tie-a', 'old', 'waiting', 'async', 'queued', 'interrupted', 'failed', 'stopping',
-    ]);
     assert.deepEqual(groups.active.map(task => task.id), ['stopping', 'queued', 'old', 'tie-b', 'async', 'tie-a']);
     assert.deepEqual(groups.attention.map(task => task.id), ['interrupted', 'failed', 'waiting']);
     assert.equal(latestAttentionTitle, 'Interrupted job');
@@ -2211,7 +2220,6 @@ describe('roz UI', () => {
     assert.equal(oneSlot.activeCount, 2);
     assert.equal(oneSlot.scheduledCount, 1);
     assert.deepEqual(oneSlot.groups.active.map(task => task.id), ['queued', 'active']);
-    assert.deepEqual(oneSlot.stripTasks.map(task => task.id), ['active', 'queued']);
 
     const pending = deriveRozOverview([
       { ...baseTask, id: 'async', displayStatus: 'awaitingResult' },
@@ -2219,7 +2227,6 @@ describe('roz UI', () => {
       { ...baseTask, id: 'paused', status: 'paused' },
     ]);
     assert.deepEqual(pending.groups.active.map(task => task.id), ['async', 'ending']);
-    assert.deepEqual(pending.stripTasks, pending.groups.active);
 
     const attention = deriveRozOverview(
       [

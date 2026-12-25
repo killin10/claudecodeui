@@ -100,7 +100,8 @@ it('gives explicit observation priority over a saved file and restores only the 
 
   const second = mount();
   await second.findByText('consumed:/beta/new.ts');
-  fireEvent.click(await second.findByRole('button', { name: /Build/ }));
+  fireEvent.click(await second.findByRole('button', { name: '1 active' }));
+  fireEvent.click(second.getByRole('button', { name: 'View on right', description: 'Build' }));
   await second.findByRole('combobox');
   expect(second.getByText('consumed:')).toBeTruthy();
   second.unmount();

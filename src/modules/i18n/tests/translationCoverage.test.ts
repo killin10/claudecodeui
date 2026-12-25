@@ -64,7 +64,7 @@ describe('roz inspector locale coverage', () => {
   test.each(languages.map(language => language.value))('%s registers all task and header keys without fallback', locale => {
     const roz = flatten(i18n.getResourceBundle(locale, 'roz'));
     expect([...roz.keys()]).toEqual([...flatten(i18n.getResourceBundle('en', 'roz')).keys()]);
-    for (const key of ['observe', 'observing', 'quoteLeft', 'fullPage', 'resizeInspector', 'splitOn', 'splitOff', 'emptyProcess', 'activeTasksLabel',
+    for (const key of ['observe', 'observing', 'quoteLeft', 'fullPage', 'resizeInspector', 'inspectOnRight', 'closeRightPane', 'emptyProcess',
       'instructionsHint', 'profileHint', 'memoryHint', 'memoryTopics', 'noTopics', 'topicName', 'topicBody',
       'contextConflict', 'reloadContext', 'newTopic', 'confirmTopicDelete', 'characters', 'interrupted']) {
       expect(roz.get(key)?.trim()).toBeTruthy();

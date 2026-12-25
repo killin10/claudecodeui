@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Columns2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
@@ -23,19 +24,37 @@ const action = 'rounded border px-2 py-1 text-xs hover:bg-accent focus-visible:r
 function TaskRow({ task, close, onReply }: Pick<ChipProps, 'onReply'> & { task: RozTask; close: () => void }) {
   const { t } = useTranslation('roz');
   const status = taskDisplayStatus(task);
-  const target = useRozWorkspace()?.observation?.target(task.id);
+  const titleId = useId();
+  const workspace = useRozWorkspace();
+  const target = workspace?.observation?.target(task.id);
   return <li className="space-y-2 p-3">
     <div className="flex items-center gap-2">
       <TaskProviderIcon {...task} />
-      <strong className="min-w-0 flex-1 truncate text-sm" title={task.title}>{task.title}</strong>
+      <strong id={titleId} className="min-w-0 flex-1 truncate text-sm" title={task.title}>{task.title}</strong>
       <TaskStatus status={status} />
     </div>
     <TaskExecutionLabel provider={task.provider} model={task.model} />
     <div className="flex flex-wrap gap-1.5">
-      {target && (target.open
-        ? <button className={action} type="button" onClick={() => { close(); target.open?.(); }}>{t('observe')}</button>
-        : <Link className={action} to={target.href} onClick={close}>{t('viewSession')}</Link>)}
       <Link className={action} to={rozTaskLink(task.id)} onClick={close}>{t('taskDetails')}</Link>
+      {workspace?.observation?.enabled ? (
+        <button
+          type="button"
+          aria-describedby={titleId}
+          aria-pressed={Boolean(target?.selected)}
+          disabled={!target?.open}
+          title={!target?.open ? t('emptyProcess') : undefined}
+          className={`${action} inline-flex items-center gap-1 disabled:opacity-50 aria-pressed:border-teal-600/40 aria-pressed:bg-teal-600/10 aria-pressed:text-teal-700 dark:aria-pressed:text-teal-300`}
+          onClick={event => {
+            event.stopPropagation();
+            close();
+            if (target?.selected) workspace.close();
+            else target?.open?.();
+          }}
+        >
+          <Columns2 aria-hidden="true" size={13} />
+          {t(target?.selected ? 'closeRightPane' : 'inspectOnRight')}
+        </button>
+      ) : target && <Link className={action} to={target.href} onClick={close}>{t('viewSession')}</Link>}
       {status === 'waiting' && <Link className={action} to={task.questionEvent ? rozReplyLink(task.questionEvent) : '/roz'}
         state={task.questionEvent ? undefined : { replyTask: { id: task.id, title: task.title } }}
         onClick={() => { close(); onReply?.(); }}>{t('replyInChat')}</Link>}
@@ -49,6 +68,10 @@ export function TaskGroupChip({ tasks, label, tone, onReply }: ChipProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null);
+  function dismiss() {
+    setAnchor(null);
+    trigger.current?.focus({ preventScroll: true });
+  }
   function toggle() {
     if (!trigger.current || anchor) { setAnchor(null); return; }
     const rect = trigger.current.getBoundingClientRect();
@@ -66,8 +89,7 @@ export function TaskGroupChip({ tasks, label, tone, onReply }: ChipProps) {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      close();
-      trigger.current?.focus();
+      dismiss();
     };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('focusin', outside);
@@ -90,7 +112,7 @@ export function TaskGroupChip({ tasks, label, tone, onReply }: ChipProps) {
       className="fixed z-50 w-[min(22rem,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-xl border bg-card text-card-foreground shadow-lg"
       style={{ ...anchor, maxHeight: `min(24rem, calc(100dvh - ${anchor.top + 8}px))` }}>
       <div className="border-b px-3 py-2 text-xs font-semibold">{label}</div>
-      <ul className="divide-y">{tasks.map(task => <TaskRow key={task.id} task={task} onReply={onReply} close={() => setAnchor(null)} />)}</ul>
+      <ul className="divide-y">{tasks.map(task => <TaskRow key={task.id} task={task} onReply={onReply} close={dismiss} />)}</ul>
     </div>, document.body)}
   </>;
 }

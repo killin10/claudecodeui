@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { withInspectorFixture } from './with-inspector-fixture.mjs';
 
-await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, outgoing, pageErrors, child }) => {
+await withInspectorFixture('roz-inspector', async ({ page, ctx, origin, out, meta, outgoing, pageErrors, child }) => {
+  await ctx.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
+  await ctx.route('https://api.github.com/repos/siteboon/claudecodeui', route => route.fulfill({ json: { stargazers_count: 0 } }));
+  await ctx.route('https://api.github.com/repos/*/*/releases/latest', route => route.fulfill({ json: { tag_name: 'v0.0.0' } }));
+  const errors = [];
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('response', response => { if (response.status() >= 400) errors.push(response.status() + ' ' + response.url()); });
   await page.goto(origin + '/roz');
   const header = page.locator('main > header');
   const tab = (name) => header.getByRole('tab', { name, exact: true });
-  const strip = page.getByRole('region', { name: '进行中' });
-  const pill = (name) => strip.getByRole('button', { name: new RegExp(name) });
   const drawer = page.getByRole('complementary', { name: 'Roz 任务' });
   const exact = (parent, text) => parent.getByText(text, { exact: true });
   await exact(page, '历史输出 main').waitFor();
@@ -19,8 +23,60 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
     1,
   );
   assert.equal(await drawer.count(), 0);
-  const group = page.getByRole('dialog');
+  const group = page.getByRole('dialog', { name: /进行中/ });
   const activeChip = header.getByRole('button', { name: /进行中/ });
+  const row = name => group.getByRole('listitem').filter({ hasText: name });
+  const inspect = async name => {
+    await activeChip.click();
+    await row(name).getByRole('button', { name: '右侧查看' }).click();
+    await group.waitFor({ state: 'detached' });
+    assert.equal(page.url(), origin + '/roz');
+  };
+  const checkNarrow = async () => {
+    await activeChip.click();
+    assert.equal(await group.getByRole('button').count(), 0);
+    assert.equal(await row('重构调度队列').getByRole('link', { name: '查看执行会话' }).getAttribute('href'), '/session/' + meta.alpha.sid);
+    await page.keyboard.press('Escape');
+  };
+  for (const theme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForFunction(dark => document.documentElement.classList.contains('dark') === dark, theme === 'dark');
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await activeChip.waitFor();
+      assert.equal(await page.getByRole('region', { name: '进行中' }).count(), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await activeChip.click();
+      const bounds = await group.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
+      assert.equal(await group.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await group.getByRole('link', { name: '任务详情' }).count(), 2);
+      await page.screenshot({ path: out + '/menu-' + width + '-' + theme + '.png' });
+      if (width === 390) {
+        assert.equal(await group.getByRole('button').count(), 0);
+        assert.equal(await group.getByRole('link', { name: '查看执行会话' }).count(), 2);
+        await page.keyboard.press('Escape');
+        continue;
+      }
+      assert.equal(await group.getByRole('button', { name: '右侧查看' }).count(), 2);
+      await row('重构调度队列').getByRole('button', { name: '右侧查看' }).press('Enter');
+      await group.waitFor({ state: 'detached' });
+      await exact(drawer, '历史输出 alpha').waitFor();
+      const left = await page.locator('.chat-messages-pane:visible').first().boundingBox();
+      const right = await drawer.boundingBox();
+      assert.ok(left.width > 0 && left.x + left.width <= right.x && right.x + right.width <= width);
+      await page.screenshot({ path: out + '/split-' + theme + '.png' });
+      await activeChip.click();
+      const close = row('重构调度队列').getByRole('button', { name: '关闭右侧' });
+      assert.equal(await close.getAttribute('aria-pressed'), 'true');
+      await close.press('Space');
+      await drawer.waitFor({ state: 'detached' });
+      await group.waitFor({ state: 'detached' });
+      assert.ok(await activeChip.evaluate(el => document.activeElement === el));
+      assert.equal(page.url(), origin + '/roz');
+    }
+    console.log('PASS:', theme, 'desktop split, keyboard toggle and mobile menu');
+  }
   await activeChip.click();
   await group.getByText('重构调度队列', { exact: true }).waitFor();
   assert.equal(await group.locator('li').count(), 2);
@@ -33,21 +89,17 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   await activeChip.click();
   await activeChip.click();
   await group.waitFor({ state: 'detached' });
-  await header.getByRole('button', { name: /定时中/ }).click();
-  await group.getByText('检查明日计划', { exact: true }).waitFor();
-  assert.equal(await group.locator('li').count(), 1);
-  assert.equal(await group.getByRole('link', { name: '任务详情' }).getAttribute('href'), '/roz/tasks/' + meta.scheduled.task);
+  await activeChip.click();
+  assert.equal(await row('重构调度队列').getByRole('link', { name: '任务详情' }).getAttribute('href'), '/roz/tasks/' + meta.alpha.task);
   await header.getByRole('heading').click();
   await group.waitFor({ state: 'detached' });
   await header.getByRole('button', { name: /待确认/ }).click();
-  await group.getByRole('link', { name: '在对话中回复' }).click();
-  await group.waitFor({ state: 'detached' });
+  await page.getByRole('dialog', { name: /待确认/ }).getByRole('link', { name: '前往主对话回复' }).click();
+  await page.getByRole('dialog', { name: /待确认/ }).waitFor({ state: 'detached' });
   await page.waitForFunction(() => document.activeElement?.value?.includes('确认工作范围'));
   assert.equal(page.url(), origin + '/roz');
   await page.locator('textarea:visible').last().fill('');
-  await activeChip.click();
-  await group.locator('li').filter({ hasText: '重构调度队列' }).getByRole('button', { name: '右侧观察' }).click();
-  await group.waitFor({ state: 'detached' });
+  await inspect('重构调度队列');
   await exact(drawer, '历史输出 alpha').waitFor();
   assert.equal(page.url(), origin + '/roz');
   const right = drawer.locator('.chat-messages-pane');
@@ -79,11 +131,12 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   const leftBefore = await leftViewport.evaluate(el => el.scrollTop);
   const older = page.waitForResponse(r => r.ok() && r.url().includes(meta.alpha.sid) && new URL(r.url()).searchParams.get('offset') === '20');
   const anchor = await right.evaluate(el => {
-    el.scrollTop = 0;
-    const top = el.getBoundingClientRect().top;
-    const row = [...el.querySelectorAll('[data-message-timestamp]')].find(row => row.getBoundingClientRect().bottom >= top);
-    return { stamp: row.dataset.messageTimestamp, offset: row.getBoundingClientRect().top - top };
+    const row = el.querySelector('[data-message-timestamp]');
+    return { stamp: row.dataset.messageTimestamp, offset: row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop };
   });
+  // The transcript only loads older messages in response to user scrolling.
+  await right.hover();
+  await page.mouse.wheel(0, -10000);
   await older;
   await drawer.getByText(/显示 40 \/ 64/).waitFor();
   const position = await right.evaluate((el, stamp) =>
@@ -112,11 +165,11 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   await oneRow(drawerBar, [drawerBar.getByRole('img'), drawerBar.getByRole('combobox'), drawerBar.getByText('Run #1'), drawerBar.getByRole('button', { name: '停止' }), drawerBar.getByRole('link')]);
   await drawerBar.getByRole('button', { name: '关闭' }).click();
   await exact(page, '历史输出 main').waitFor();
-  for (const name of ['文件', 'Git', 'Shell', '聊天']) {
+  for (const name of ['文件', 'Git', 'TUI', '聊天']) {
     await tab(name).click();
     assert.equal(await tab(name).getAttribute('aria-selected'), 'true');
   }
-  assert.equal((await strip.boundingBox()).height, 40);
+  assert.equal(await page.getByRole('region', { name: '进行中' }).count(), 0);
   await tab('文件').click();
   await page.getByText('sample.ts', { exact: true }).first().click();
   const editor = page.locator('.cm-content:visible').first();
@@ -124,7 +177,7 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   await editor.click();
   await page.keyboard.press('End');
   await page.keyboard.insertText(' // local-unsaved');
-  await pill('重构调度队列').click();
+  await inspect('重构调度队列');
   await exact(drawer, '历史输出 alpha').waitFor();
   assert.equal(await page.locator('.cm-content:visible').count(), 0);
   // The observed link belongs to the task cwd. Switching to it must ask
@@ -136,18 +189,16 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   await drawer.getByRole('link', { name: 'sample.ts', exact: true }).click();
   await dismissed;
   assert.equal(await drawer.isVisible(), true);
-  await pill('核对发布清单').click();
+  await inspect('核对发布清单');
   await exact(drawer, '历史输出 beta').waitFor();
-  await pill('重构调度队列').click();
+  await inspect('重构调度队列');
   await exact(drawer, '历史输出 alpha').waitFor();
   await drawer.getByRole('button', { name: '关闭', exact: true }).click();
   assert.ok((await editor.innerText()).includes('local-unsaved'));
-  await pill('重构调度队列').click();
+  await inspect('重构调度队列');
   const input = page.locator('textarea:visible').last();
   await input.fill('保留我的草稿');
-  await pill('重构调度队列').click();
   await exact(drawer, '历史输出 alpha').waitFor();
-  assert.equal(await pill('重构调度队列').getAttribute('aria-pressed'), 'true');
   assert.equal(await drawer.getByText('历史输出 main').count(), 0);
   // A shortcut in the right pane must not abort the left turn.
   await drawer.getByRole('button', { name: '关闭', exact: true }).focus();
@@ -227,7 +278,9 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   await drawer.getByRole('button', { name: '停止', exact: true }).click();
   assert.ok((await stop).ok());
   await exact(drawer, '已停止').waitFor();
-  assert.equal(await strip.getByRole('button', { name: /核对发布清单/ }).count(), 0);
+  await header.getByRole('button', { name: '1 进行中' }).click();
+  assert.equal(await row('核对发布清单').count(), 0);
+  await page.keyboard.press('Escape');
   await drawer.getByRole('button', { name: '关闭', exact: true }).click();
   assert.equal(await drawer.count(), 0);
   await page.getByRole('button', { name: '右侧观察' }).first().click();
@@ -235,22 +288,29 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   assert.equal((await drawer.boundingBox()).width, resized);
   await page.getByRole('button', { name: '正在右侧观察' }).waitFor();
   const sid = await drawer.getByRole('combobox').inputValue();
+  // Leaving Roz now discards the test edit that survived the earlier switch.
+  const discard = page.waitForEvent('dialog').then(async dialog => {
+    assert.equal(dialog.type(), 'confirm');
+    await dialog.accept();
+  });
   await drawer.getByRole('link', { name: '全页打开' }).click();
+  await discard;
   await page.waitForURL('**/session/' + sid);
   await page.getByText('正在查看后台任务执行过程（只读）').waitFor();
   const fullHeader = page.locator('header').filter({ has: page.getByRole('tablist') });
   assert.equal(await fullHeader.count(), 1);
   await oneRow(fullHeader, [fullHeader.getByRole('link', { name: '任务详情' }), fullHeader.getByRole('img', { name: 'Pi' }), fullHeader.getByRole('heading'), fullHeader.getByText('Run #1'), fullHeader.getByRole('tablist')]);
   await page.screenshot({ path: out + '/task-full-page.png' });
-  await page.goto(origin + '/roz');
-  await strip.waitFor();
   await page.setViewportSize({ width: 1280, height: 800 });
-  await pill('重构调度队列').click();
+  await page.goto(origin + '/roz');
+  await exact(drawer, '任务滚动测试 27').waitFor();
+  await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+  await inspect('重构调度队列');
   // After replay the old history tail can be an unmounted lazy row.
   await exact(drawer, '任务滚动测试 27').waitFor();
   await page.setViewportSize({ width: 1279, height: 800 });
   await drawer.waitFor({ state: 'detached' });
-  assert.equal(await strip.getByRole('link', { name: /重构调度队列/ }).count(), 1);
+  await checkNarrow();
   await page.setViewportSize({ width: 390, height: 844 });
   await exact(page, '历史输出 main').waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -258,11 +318,9 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto(origin + '/roz');
   await exact(page, '历史输出 main').waitFor();
-  assert.equal(await strip.getByRole('button').count(), 0);
   assert.equal(await drawer.count(), 0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.screenshot({ animations: 'disabled', path: out + '/narrow.png' });
-  assert.equal(await strip.getByRole('link', { name: /重构调度队列/ }).getAttribute('href'), '/session/' + meta.alpha.sid);
   await activeChip.click();
   assert.equal(page.url(), origin + '/roz');
   await group.locator('li').filter({ hasText: '重构调度队列' }).getByRole('link', { name: '查看执行会话' }).click();
@@ -284,6 +342,7 @@ await withInspectorFixture('roz-inspector', async ({ page, origin, out, meta, ou
   assert.equal(await drawer.count(), 0);
   await page.screenshot({ animations: 'disabled', path: out + '/ordinary.png' });
   assert.deepEqual(pageErrors, []);
+  assert.deepEqual(errors, []);
   console.log(
     'PASS: native history, private live streams, switch, stop, quote, width, headers, full-page and narrow fallback',
   );

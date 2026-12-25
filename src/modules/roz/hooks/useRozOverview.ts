@@ -23,7 +23,6 @@ export type RozOverview = {
   activeCount: number;
   scheduledCount: number;
   paused: boolean;
-  stripTasks: RozTask[];
   sessionTasks: RozTask[];
   latestAttentionTitle: string;
 };
@@ -38,7 +37,6 @@ const EMPTY_OVERVIEW: RozOverview = {
   activeCount: 0,
   scheduledCount: 0,
   paused: false,
-  stripTasks: [],
   sessionTasks: [],
   latestAttentionTitle: '',
 };
@@ -49,16 +47,6 @@ function isAttentionTask(task: RozTask): boolean {
 
 function isActiveTask(task: RozTask): boolean {
   return ROZ_TASK_STATES[taskDisplayStatus(task)].group === 'active';
-}
-
-// The strip also sets the default split target, independently of sidebar attention order.
-function stripPriority(task: RozTask): number {
-  const status = taskDisplayStatus(task);
-  if (status === 'running') return 0;
-  if (status === 'waiting') return 1;
-  if (status === 'queued' || status === 'awaitingResult') return 2;
-  if (status === 'failed' || status === 'interrupted') return 3;
-  return 4;
 }
 
 function withPresence(overview: RozOverview, presence: Pick<RozOverview, 'mainSessionRunning' | 'unread'>): RozOverview {
@@ -93,9 +81,6 @@ export function deriveRozOverview(
     scheduledCount: scheduled.length,
     paused,
     sessionTasks: tasks.filter(task => !task.deletion && (task.latestSessionId || task.latestReviewSessionId)).sort((a, b) => b.updated - a.updated),
-    stripTasks: tasks
-      .filter(task => !task.deletion && (isAttentionTask(task) || isActiveTask(task)))
-      .sort((a, b) => stripPriority(a) - stripPriority(b) || b.updated - a.updated),
     latestAttentionTitle: attention[0]?.title ?? '',
   }, presence);
 }

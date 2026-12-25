@@ -191,7 +191,7 @@ it('hides connection indicator while connected or connecting, and surfaces a rec
   expect(within(warning).getByText('common:status.reconnecting')).toBeTruthy();
 });
 
-it('avoids duplicate replying dots but keeps the active overview alongside the main task strip', async () => {
+it('avoids duplicate replying dots but shows active tasks only inside the header dialog', async () => {
   const idle = mount('/roz');
   await waitFor(() => expect(screen.getByRole('heading', { name: '小维' })).toBeTruthy());
   expect(idle.container.querySelector('[class*="bg-emerald"]')).toBeNull();
@@ -228,8 +228,9 @@ it('avoids duplicate replying dots but keeps the active overview alongside the m
     id: 'task-2', title: 'Queued check', status: 'queued', updated: 999,
   }];
   const activeMain = mount('/roz');
-  await screen.findByText('Simplify digests');
-  const chip = screen.getByRole('button', { name: 'statusActive' });
+  const chip = await screen.findByRole('button', { name: 'statusActive' });
+  expect(screen.queryByText('Simplify digests')).toBeNull();
+  expect(screen.queryByText('Queued check')).toBeNull();
   fireEvent.click(chip);
   const overview = within(screen.getByRole('dialog', { name: 'statusActive' }));
   expect(overview.getAllByRole('listitem')).toHaveLength(2);
@@ -239,7 +240,7 @@ it('avoids duplicate replying dots but keeps the active overview alongside the m
   expect(chip.getAttribute('aria-expanded')).toBe('false');
   expect(screen.queryByText('ready')).toBeNull();
   expect(activeMain.container.querySelector('[class*="bg-emerald"]')).toBeNull();
-  // The same overview remains available away from the main strip.
+  // The same overview remains available on other Roz pages.
   fireEvent.click(screen.getByRole('link', { name: 'common:navigation.settings' }));
   await screen.findByRole('button', { name: 'statusActive' });
 });

@@ -12,10 +12,10 @@ vi.mock('@/shared/api', () => ({ api: { roz: {} } }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const waiting = { id: 't1', title: 'Approve', provider: 'pi', model: 'test-model', status: 'waiting', latestSessionId: 'session1', questionEvent: 9 } as RozTask;
 
-function group(tasks: RozTask[], label: string, observe?: () => void) {
-  const observation = createTaskObservation(new Map(tasks.map(task => [task.id, task])), null, observe);
+function group(tasks: RozTask[], label: string, observe?: () => void, selected: string | null = null, close = vi.fn()) {
+  const observation = createTaskObservation(new Map(tasks.map(task => [task.id, task])), selected, observe);
   return <MemoryRouter><RozWorkspaceContext.Provider value={{
-    observation, selected: null, close: vi.fn(), toolbar: null, unread: false, panelKey: 'roz:', explicitOpen: false,
+    observation, selected, close, toolbar: null, unread: false, panelKey: 'roz:', explicitOpen: false,
   }}><TaskGroupChip tasks={tasks} label={label} tone="" /></RozWorkspaceContext.Provider></MemoryRouter>;
 }
 
@@ -46,7 +46,7 @@ describe('task headers', () => {
     const list = within(ui.getByRole('dialog', { name: 'Attention' }));
     expect(list.getByRole('link', { name: 'taskDetails' }).getAttribute('href')).toBe('/roz/tasks/t1');
     expect(list.getByRole('link', { name: 'replyInChat' }).getAttribute('href')).toBe('/roz#roz-reply-9');
-    fireEvent.click(list.getByRole('button', { name: 'observe' }));
+    fireEvent.click(list.getByRole('button', { name: 'inspectOnRight' }));
     expect(observe).toHaveBeenCalledWith('review', task);
     expect(chip.getAttribute('aria-expanded')).toBe('false');
     open(); fireEvent.keyDown(document, { key: 'Escape' });
@@ -57,11 +57,44 @@ describe('task headers', () => {
     expect(ui.queryByRole('dialog')).toBeNull();
   });
 
+  it('toggles the selected task, switches to a live review and restores focus without bubbling', () => {
+    const observe = vi.fn(), close = vi.fn(), bubble = vi.fn();
+    const running = { ...waiting, status: 'running', questionEvent: null } as const;
+    const review = { ...running, id: 't2', title: 'Review', latestSessionId: 'session2',
+      activeSessionRole: 'reviewer', latestReviewSessionId: 'review' } as const;
+    const queued = { ...running, id: 't3', title: 'Pending', status: 'queued', latestSessionId: null } as const;
+    const ui = render(<div onClick={bubble}>{group([running, review, queued], 'Active', observe, 'session1', close)}</div>);
+    const chip = ui.getByRole('button', { name: 'Active' });
+    fireEvent.click(chip);
+    bubble.mockClear();
+    const list = within(ui.getByRole('dialog'));
+    const selected = list.getByRole('button', { name: 'closeRightPane', description: 'Approve' });
+    expect(selected.getAttribute('aria-pressed')).toBe('true');
+    expect(list.getByRole('button', { name: 'inspectOnRight', description: 'Pending' }).hasAttribute('disabled')).toBe(true);
+    expect(list.getAllByRole('link', { name: 'taskDetails' })).toHaveLength(3);
+    fireEvent.click(selected);
+    expect(close).toHaveBeenCalledOnce();
+    expect(observe).not.toHaveBeenCalled();
+    expect(bubble).not.toHaveBeenCalled();
+    expect(ui.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(chip);
+
+    fireEvent.click(chip);
+    const other = ui.getByRole('button', { name: 'inspectOnRight', description: 'Review' });
+    expect(other.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(other);
+    expect(observe.mock.calls).toEqual([['review', review]]);
+    expect(close).toHaveBeenCalledOnce();
+    expect(ui.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(chip);
+  });
+
   it('uses a native session link without an inspector, and keeps tasks without sessions actionable', () => {
     const ui = render(group([{ ...waiting, latestSessionId: null }, { ...waiting, id: 't2' }], 'Group'));
     fireEvent.click(ui.getByRole('button', { name: 'Group' }));
     const list = within(ui.getByRole('dialog'));
-    expect(list.getAllByRole('link', { name: 'viewSession' })).toHaveLength(1);
+    expect(list.queryByRole('button')).toBeNull();
+    expect(list.getByRole('link', { name: 'viewSession' }).getAttribute('href')).toBe('/session/session1');
     expect(list.getAllByRole('link', { name: 'taskDetails' })).toHaveLength(2);
   });
 });
