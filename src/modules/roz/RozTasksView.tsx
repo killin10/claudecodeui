@@ -9,6 +9,7 @@ import { useRozTasks } from '@/modules/roz/hooks/useRozTasks';
 import { ActiveTaskGroup } from '@/modules/roz/ActiveTaskGroup';
 import { TaskDetailView } from '@/modules/roz/TaskDetailView';
 import { TaskListRow } from '@/modules/roz/TaskListRow';
+import { rozLocales } from '@shared/i18n/roz';
 import { matchesTaskScope, taskDisplayStatus, taskListGroup } from '@shared/roz';
 import type { RozTaskListItem, RozTaskPage, RozTaskScope } from '@shared/roz';
 
@@ -19,26 +20,57 @@ const GROUPS = [
   { key: 'closed', label: 'closedTasks', accent: 'bg-muted-foreground/35' },
 ] as const;
 
-// Mask literal code before stripping emphasis. Delimited matches exclude their own
-// opener from the body, so malformed input cannot repeatedly scan a long suffix.
-function plainPreview(source: string): string {
+// A stored review heading can be in a different language from the current UI.
+// Match only system labels so ordinary progress like "**Imported 1/2**" stays visible.
+const REVIEW_LABELS = new Set(Object.values(rozLocales).flatMap(
+  labels => [labels.reviewerRole, labels.reviewChanges, labels.reviewApproved],
+));
+
+// Only skip standalone labels and known release boilerplate, never arbitrary text
+// before a colon (e.g. "部署失败：…"). Keep the original if nothing follows.
+function firstSentence(text: string): string {
+  const body = text
+    // Only discard a URL on its own line, not adjacent Chinese text.
+    .replace(/^<?https?:\/\/[!-~]+[ \t]*\n\s*/i, '')
+    .replace(/^(?:本轮结果|结论|摘要|结果|summary|result)[ \t]*(?:[:：]|\n)\s*/i, '')
+    .replace(/^(?:(?:Train[ \t]*\d+|(?:两|\d+)[支项]变更)[ \t]*已(?:合入|部署)|主仓收尾完成)[。；;：:，,\n]\s*/i, '')
+    .replace(/^未重复部署[。；;：:\n]\s*/, '')
+    .trim() || text;
+  // A soft wrap may split a sentence. Stop at the next paragraph or list item.
+  const paragraph = body.split(/\n[ \t]*\n/, 1)[0].trim();
+  // ASCII punctuation inside filenames, versions and query strings is not a boundary.
+  const end = /[。！？]+[”’」』】）]*|(?<!\be\.g|\bi\.e|[.!?])[.!?]+["'”’)\]]*(?=\s|$)/i.exec(paragraph);
+  return end ? paragraph.slice(0, end.index + end[0].length) : paragraph;
+}
+
+// Keep code masked through sentence detection: punctuation in a literal is not prose.
+function plainPreview(source: string, brief: boolean): string {
   const code: string[] = [];
-  return source
+  const text = source
     .replace(/\0/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .replace(/^\*\*([^*\n]+) \d+\/\d+\*\*[ \t]*\n[ \t]*\n\s*(?=\S)/,
+      (heading, label: string) => brief && REVIEW_LABELS.has(label) ? '' : heading)
     .replace(/(`{1,3})([^`]+)\1/g, (_, _ticks, text: string) => '\0' + (code.push(text) - 1) + '\0')
-    .replace(/^[\t ]*(?:#{1,6}|[-+*]|\d+[.)]|>)[\t ]+/gm, '')
+    .replace(/^[\t ]*(?:>[\t ]+)+/gm, '')
+    .replace(/^[\t ]*(?:#{1,6}|[-+*]|\d+[.)])[\t ]+(?:\[[ xX]\][\t ]+)?/gm, '\n')
     .replace(/!?\[([^[\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, '$1')
     .replace(/(\*{2,3})(?![\s*])([^*\n]*?[^\s*])\1(?!\*)/g, '$2')
     .replace(/(?<![\d*/])\*(?![\s*.])([^*\n]*?[^\s*])\*(?!\*)/g, '$1')
     .replace(/(?<!\w)(_{1,2})(?![\s_])([^_\n]*?[^\s_])\1(?!\w)/g, '$2')
+    .trim();
+  return (brief ? firstSentence(text) : text)
     .replace(/\0(\d+)\0/g, (_, index) => code[Number(index)])
     .replace(/\s+/g, ' ').trim();
 }
 
 function listItem(task: RozTaskListItem) {
   const status = taskDisplayStatus(task);
-  const preview = plainPreview((status === 'waiting' && task.question) || task.summary || '');
-  return { task, preview, group: taskListGroup(task), status };
+  const group = taskListGroup(task);
+  // The list API has no digest. Don't cut off the actual question or failure reason.
+  const question = status === 'waiting' && task.question?.trim();
+  const preview = plainPreview(question || task.summary || '', group !== 'attention');
+  return { task, preview, group, status };
 }
 
 function TaskList({ live, page, loading, loadMore, scope, refresh, query, setQuery, showClosed, setShowClosed }: {

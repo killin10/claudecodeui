@@ -91,7 +91,7 @@ function ScheduleRow({ task, now, preview }: Pick<RowProps, 'task' | 'now' | 'pr
     <span className="flex min-w-0 items-center gap-2">
       {idle && failed && <CircleAlert aria-hidden size={15} className="shrink-0 text-destructive" />}
       {idle && state === 'succeeded' && <CircleCheck aria-hidden size={15} className={paused ? 'shrink-0' : 'shrink-0 text-emerald-700 dark:text-emerald-400'} />}
-      <span className="truncate">{idle ? result : t(ROZ_TASK_STATUS_KEYS[status])}</span>
+      <span dir="auto" className="line-clamp-2">{idle ? result : t(ROZ_TASK_STATUS_KEYS[status])}</span>
       {status === 'scheduled' && <span className="sr-only">{t('scheduled')}</span>}
     </span>
     <NextRun task={task} now={now} />
@@ -120,7 +120,7 @@ function WorkRow({ task, now, preview, group }: RowProps) {
         <span dir="auto" className={`line-clamp-2 font-semibold ${attention ? 'text-base leading-6' : 'text-[14.5px] leading-[21px]'}`}>
           {attention && preview ? preview : task.title}
         </span>
-        {!attention && preview && <span className="mt-1 line-clamp-2 text-[13px] leading-5 text-foreground/80">{preview}</span>}
+        {!attention && preview && <span dir="auto" className="mt-1 line-clamp-2 text-[13px] leading-5 text-foreground/80">{preview}</span>}
         <span className="roz-meta">
           {attention && <span className={`font-semibold ${color}`}><TaskStateLabel task={task} /></span>}
           {attention && preview && <span>{task.title}</span>}
@@ -155,7 +155,7 @@ function HistoryRow({ task, now, preview }: RowProps) {
     </span>
     <Link className="roz-hit flex-1" aria-label={task.title} to={rozTaskLink(task.id)}>
       <span dir="auto" className="line-clamp-2 text-sm font-medium">{task.title}</span>
-      {preview && <span className="mt-0.5 block truncate text-[13px] text-foreground/80">{preview}</span>}
+      {preview && <span dir="auto" className="mt-0.5 line-clamp-2 text-[13px] leading-5 text-foreground/80">{preview}</span>}
       <span className="roz-meta"><ExecutionMeta task={task} /></span>
     </Link>
     <UpdatedTime updated={task.updated} now={now} />

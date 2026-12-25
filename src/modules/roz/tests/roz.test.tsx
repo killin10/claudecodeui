@@ -1864,13 +1864,13 @@ describe('roz UI', () => {
   it('renders plain Markdown previews without damaging identifiers, arithmetic or inline code', async () => {
     const task = {
       id: 'md', title: 'Preview', status: 'running', updated: new Date(2026, 0, 1, 14, 35).getTime(),
-      summary: '## **Result**\n\n- *See* [docs](https://example.org/a(b))\n1. `a_b`\n+ `*.ts` #42 2 * 3 * 4\n* C#',
+      summary: '## **Result**\n\n- *See* [docs](https://example.org/a(b)) `a_b` `*.ts` #42 2 * 3 * 4 C#\n1. More details',
       latestSessionId: 'worker', latestSessionRunState: 'active', latestReviewSessionId: 'review',
       activeSessionRole: 'executor', dependsOn: ['parent'], dependencies: [{ id: 'parent', title: 'Parent', status: 'completed' }],
     };
     mockList([task]);
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
-    await ui.findByText('Result See docs a_b *.ts #42 2 * 3 * 4 C#');
+    await ui.findByText('See docs a_b *.ts #42 2 * 3 * 4 C#');
     expect(ui.getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/roz/tasks/md');
     expect(ui.queryByText('viewSession')).toBeNull();
     fireEvent.click(ui.getByRole('button', { name: /taskActions/ }));
@@ -1882,7 +1882,7 @@ describe('roz UI', () => {
 
   it('protects code literals, globs and arithmetic in previews, including on closed-only lists', async () => {
     const task = { id: 'out', status: 'completed', title: 'Finished', updated: 1, latestArtifact: 'result',
-      summary: '1) **.env** **`foo_bar`**: `**not bold**` src/*.ts and *.js 2*3*4\n- [*guide*](https://example.org)' };
+      summary: '1) **.env** **`foo_bar`**: `**not bold**` src/*.ts and *.js 2*3*4 [*guide*](https://example.org)\n- More details' };
     mockList([task]);
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
     const toggle = await ui.findByRole('button', { expanded: false });
@@ -1901,6 +1901,63 @@ describe('roz UI', () => {
     mockList(tasks);
     return render(<MemoryRouter initialEntries={['/roz/tasks' + search]}><RozTasksView /></MemoryRouter>);
   }
+
+  it.each([
+    ['> **结论：** [任务列表](https://example.org/a(b)?tab=1)已支持分页。提交 abc1234。', '任务列表已支持分页。'],
+    ['### 本轮结果\n- **Train 10 已部署**。\n- 历史任务可以搜索了！验证通过。', '历史任务可以搜索了！'],
+    ['两支变更已合入，未重复部署。提醒支持暂停。详情见附件。', '提醒支持暂停。'],
+    ['主仓收尾完成：重试仍在等审批。旧单已完成。', '重试仍在等审批。'],
+    ['Train 10 已部署。', 'Train 10 已部署。'],
+    ['**评审 1/2**\n\n**结论：**列表已支持搜索。测试通过。', '列表已支持搜索。'],
+    ['**要求修改 1/2**\n\n- 列表遗漏了失败原因。请补充。', '列表遗漏了失败原因。'],
+    ['**评审通过 2/2**\n\n归档功能可用。尚未发布。', '归档功能可用。'],
+    ['**Review 1/2**\r\n\r\nSearch is ready. Tests passed.', 'Search is ready.'],
+    ['**Modifications demandées 1/2**\n\nLa liste est vide. À corriger.', 'La liste est vide.'],
+    ['**Review 1/2**\n\n  ', 'Review 1/2'],
+    ['**导入成功 1/2**\n\n另一项等待重试。', '导入成功 1/2'],
+    ['**结论**\r\n两支变更已合入。未重复部署。\r\n- [x] 追加任务可以撤回。', '追加任务可以撤回。'],
+    ['[发布说明](https://example.org/release)修正了 `v1.2` 的显示。更多细节。', '发布说明修正了 v1.2 的显示。'],
+    ['See e.g. config.json for details. Next sentence.', 'See e.g. config.json for details.'],
+    ['部署失败：连接超时。自动重试已暂停。', '部署失败：连接超时。'],
+    ['Train 10 部署失败。不要重试。', 'Train 10 部署失败。'],
+    ['**Summary:** [Node.js](https://nodejs.org) v22.4.1 is live. Tests passed.', 'Node.js v22.4.1 is live.'],
+    ['Review `a? b : c。x!` at https://example.net/a?q=1 now? More info.', 'Review a? b : c。x! at https://example.net/a?q=1 now?'],
+    ['修复了“不能保存”。下一步发布。', '修复了“不能保存”。'],
+    ['状态显示“已暂停！”下一步再重试。', '状态显示“已暂停！”'],
+    ['新订单仍在等审批\n\n- 旧单已归档。', '新订单仍在等审批'],
+    ['Search results now include\narchived tasks. Tests passed.', 'Search results now include archived tasks.'],
+    ['<https://example.net/a?b=1>\n\n**结论：**导出已恢复。查看报告。', '导出已恢复。'],
+    ['https://example.net/a?b=1', 'https://example.net/a?b=1'],
+    ['https://example.net已恢复。\n- 通过检查。', 'https://example.net已恢复。'],
+  ])('shows the first meaningful sentence for %s', async (summary, expected) => {
+    const ui = renderList([{ ...listTask, summary }]);
+    const row = within(await ui.findByRole('article'));
+    expect(row.getByText(expected).classList.contains('line-clamp-2')).toBe(true);
+  });
+
+  it('keeps the entire pending question and the failure context ahead of ordinary previews', async () => {
+    const ui = renderList([
+      { ...detailTask, question: '**暂停了。**\n1. 是否继续？', summary: '旧结果。' },
+      { ...listTask, id: 'failed', status: 'failed', summary: '导出失败。磁盘已满。' },
+      { ...cronTask, id: 'cron', latestSessionRunState: 'interrupted', summary: '旧结果。' },
+    ]);
+    await ui.findByRole('link', { name: '暂停了。 是否继续？' });
+    expect(ui.getByRole('link', { name: '导出失败。磁盘已满。' })).toBeTruthy();
+    expect(ui.getByText('common:status.failed')).toBeTruthy();
+    expect(ui.getByText('interrupted')).toBeTruthy();
+    expect(ui.queryByText(/旧结果/)).toBeNull();
+  });
+
+  it('limits history and scheduled results to the conclusion, not verification details', async () => {
+    const ui = renderList([
+      { ...listTask, status: 'completed', summary: '账单已导出。验证通过。' },
+      { ...cronTask, id: 'cron', latestSessionRunState: 'succeeded', summary: '没有新告警。检查了 6 项。' },
+    ]);
+    expect((await ui.findByText('没有新告警。')).classList.contains('line-clamp-2')).toBe(true);
+    fireEvent.click(ui.getByRole('button', { name: 'closedTasks 1', expanded: false }));
+    expect((await ui.findByText('账单已导出。')).classList.contains('line-clamp-2')).toBe(true);
+    expect(ui.queryByText(/验证通过|检查了/)).toBeNull();
+  });
 
   describe('active task topology', () => {
     const chain: RozTask[] = [
@@ -1935,6 +1992,13 @@ describe('roz UI', () => {
         .toEqual(['First', 'Third']);
       fireEvent.keyDown(second, { key: 'Escape' });
       expect(ui.queryByText('In progress')).toBeNull();
+    });
+
+    it('shows the review conclusion instead of the round in the topology preview', async () => {
+      const ui = renderList([{ ...chain[0], summary: '**Review 1/2**\n\nSearch is ready. Tests passed.' }, ...chain.slice(1)]);
+      const first = await ui.findByRole('link', { name: 'First' });
+      act(() => first.focus());
+      expect(ui.container.querySelector('.roz-preview p')?.textContent).toBe('Search is ready.');
     });
 
     it('routes a fan-in across the open lane and deduplicates visible edges', async () => {

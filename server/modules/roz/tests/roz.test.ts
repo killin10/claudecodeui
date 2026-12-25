@@ -50,7 +50,8 @@ test('background reports stay quiet and scannable without changing the reporting
   }
   assert.match(task, /notify_user.*0–1.*1–2 sentences/);
   assert.match(task, /routine gates.*tests.*candidate freezes.*deployment checks/);
-  assert.match(task, /deliver_result.summary.*5 seconds.*first sentence.*short commit or link/);
+  assert.match(task, /deliver_result\.summary.*5 seconds/);
+  assert.doesNotMatch(task, /first sentence[^.]*short commit/);
   assert.match(task, /2–4.*bold keywords.*limitations.*one line.*verification and deployment/);
   assert.match(task, /64-character SHA.*cleanup.*deployment IDs.*artifact/);
   assert.match(task, /read-only.*1,500–2,000.*main table.*summary/i);
@@ -80,6 +81,16 @@ test('background reports stay quiet and scannable without changing the reporting
   assert.match(task, /cumulative digest.*80–180.*entire task/);
   assert.match(task, /never create external timers.*trackingCron.*deadline fires/);
   assert.doesNotMatch(rozInstructions(''), /deliver_result.summary/);
+});
+
+test('background reports lead with the concrete outcome and distinguish this round from prior results', () => {
+  const task = rozInstructions('task');
+  assert.match(task, /updates.*what you did.*current status/);
+  assert.match(task, /first sentence of both summary and digest.*specific change.*live.*conclusion/i);
+  assert.match(task, /Never open with.*两支变更已合入.*Train 10 已部署.*主仓收尾完成/);
+  assert.match(task, /commit hashes.*test counts.*未重复部署.*later.*details/);
+  assert.match(task, /natural.*one point per.*sentence or bullet.*Never.*semicolons.*internal field names/i);
+  assert.match(task, /follow-up.*reports and.*digest.*this round.*overall status.*earlier.*external.*pending/i);
 });
 
 test('execution instructions keep artifacts structured and readable', () => {
