@@ -55,6 +55,36 @@ describe('task headers', () => {
     expect(ui.queryByRole('dialog')).toBeNull();
     open(); fireEvent.pointerDown(document.body);
     expect(ui.queryByRole('dialog')).toBeNull();
+    open(); fireEvent.focusIn(document.body);
+    expect(ui.queryByRole('dialog')).toBeNull();
+  });
+
+  it('ignores transcript and panel scrolling but closes when the chip’s header scrolls', () => {
+    const ui = render(<>
+      <header>{group([waiting], 'Attention')}</header>
+      <main />
+      <aside />
+    </>);
+    fireEvent.click(ui.getByRole('button', { name: 'Attention' }));
+    const panel = ui.getByRole('dialog');
+    fireEvent.scroll(ui.getByRole('complementary'));
+    fireEvent.scroll(ui.getByRole('main'));
+    fireEvent.scroll(panel);
+    expect(ui.queryByRole('dialog')).toBe(panel);
+
+    fireEvent.scroll(ui.getByRole('banner'));
+    expect(ui.queryByRole('dialog')).toBeNull();
+  });
+
+  it('closes the group on document or window scroll', () => {
+    const ui = render(group([waiting], 'Attention'));
+    const chip = ui.getByRole('button', { name: 'Attention' });
+    for (const target of [document, window]) {
+      fireEvent.click(chip);
+      expect(ui.getByRole('dialog')).toBeTruthy();
+      fireEvent.scroll(target);
+      expect(ui.queryByRole('dialog')).toBeNull();
+    }
   });
 
   it('toggles the selected task, switches to a live review and restores focus without bubbling', () => {

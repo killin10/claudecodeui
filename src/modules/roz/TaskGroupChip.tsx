@@ -86,6 +86,12 @@ export function TaskGroupChip({ tasks, label, tone, onReply }: ChipProps) {
     const outside = (event: Event) => {
       if (event.target instanceof Node && !trigger.current?.contains(event.target) && !panel.current?.contains(event.target)) close();
     };
+    // Streaming transcripts scroll independently without moving the chip's anchor.
+    const closeOnAnchorScroll = ({ target, currentTarget }: Event) => {
+      if (target === currentTarget || target === document || (target instanceof Node && target.contains(trigger.current))) {
+        close();
+      }
+    };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
@@ -95,13 +101,13 @@ export function TaskGroupChip({ tasks, label, tone, onReply }: ChipProps) {
     document.addEventListener('focusin', outside);
     document.addEventListener('keydown', escape);
     window.addEventListener('resize', close);
-    window.addEventListener('scroll', outside, true);
+    window.addEventListener('scroll', closeOnAnchorScroll, true);
     return () => {
       document.removeEventListener('pointerdown', outside);
       document.removeEventListener('focusin', outside);
       document.removeEventListener('keydown', escape);
       window.removeEventListener('resize', close);
-      window.removeEventListener('scroll', outside, true);
+      window.removeEventListener('scroll', closeOnAnchorScroll, true);
     };
   }, [anchor]);
 
