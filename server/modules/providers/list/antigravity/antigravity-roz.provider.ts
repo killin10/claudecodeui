@@ -11,12 +11,14 @@ export async function bindAntigravityRozTurn(cwd: string, sessionId: string): Pr
   if (!preflight) return undefined;
 
   // Only the HTTP transport persists. Context, approvals and task receipts stay turn-scoped.
-  const bearer = preflight.run.task ? preflight.capability
+  const unattended = Boolean(preflight.run.task) || preflight.run.role === 'reviewer';
+  const bearer = unattended ? preflight.capability
     : rozDb.ensureMainMcpToken(sessionId, preflight.run.owner, preflight.capability, randomBytes(32).toString('hex'));
   if (!bearer) throw new Error('Roz main turn is no longer active.');
 
   return {
-    unattended: Boolean(preflight.run.task),
+    unattended,
+    ...(!unattended && { pinned: true, idleMs: 12 * 60 * 60_000 }),
     mcpServers: [{
       type: 'http',
       name: 'cloudcli_roz',

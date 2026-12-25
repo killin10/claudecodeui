@@ -25,6 +25,10 @@ import type {
 export type AcpTurnBinding = {
   /** A verified Roz task or review stays unattended even if transport options omit the flag. */
   unattended?: boolean;
+  /** Reserve the runtime's single idle slot outside the ordinary LRU. Ignored for unattended turns. */
+  pinned?: boolean;
+  /** Override the idle lifetime in milliseconds for this interactive session only. */
+  idleMs?: number;
   mcpServers: McpServer[];
   promptPrefix: ContentBlock[];
   request: string;

@@ -23,6 +23,7 @@ import {
   unregisterDesktopNotificationClient,
 } from '@/modules/notifications/index.js';
 import { registerRozRuntime } from '@/modules/roz/index.js';
+import { AcpClient } from '@/modules/providers/acp/acp-client.js';
 import { AcpPermissions } from '@/modules/providers/acp/acp-permissions.js';
 import { AcpRuntime, clearAcpSessionCostUsd, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
@@ -173,6 +174,117 @@ test('ACP changes to native id, permission, cwd, launch or MCP discard the warm 
   assert.ok(f.pids().every(exited));
 });
 
+const pinnedTurn = { pinned: true, idleMs: 12 * 60 * 60_000, request: 'main', promptPrefix: [], mcpServers: [] };
+
+test('ordinary and pinned ACP children expire after two and twelve idle hours respectively', async t => {
+  const f = fixture(t, 'warm', null, {
+    bindTurn: (_, id) => id === 'main' ? pinnedTurn : undefined,
+  });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  for (const [sessionId, hours] of [['ordinary', 2], ['main', 12]] as const) {
+    const options = { ...bypass, sessionId };
+    await f.run(options);
+    const pid = f.pids().at(-1);
+    t.mock.timers.tick(hours * 3_600_000 - 1);
+    await f.run(options);
+    assert.equal(f.pids().at(-1), pid, 'reused just before expiry');
+    t.mock.timers.tick(hours * 3_600_000);
+    await f.run(options);
+    assert.notEqual(f.pids().at(-1), pid, 'cold start at the refreshed deadline');
+    t.mock.timers.tick(hours * 3_600_000);
+  }
+  t.mock.timers.reset();
+  await waitFor(() => f.pids().every(exited));
+});
+
+test('one pinned ACP child is independent of the three ordinary LRU slots', async t => {
+  const f = fixture(t, 'warm', null, {
+    bindTurn: (_, id) => id.startsWith('main') ? pinnedTurn : undefined,
+  });
+  for (const sessionId of ['main', 'a', 'b', 'c', 'a', 'd', 'e', 'main']) await f.run({ ...bypass, sessionId });
+  const pids = f.pids();
+  assert.equal(pids.length, 6);
+  await waitFor(() => exited(pids[2]) && exited(pids[3]));
+  assert.deepEqual(pids.map(exited), [false, false, true, true, false, false]);
+  await f.run({ ...bypass, sessionId: 'main-replacement' });
+  await waitFor(() => exited(pids[0]));
+  assert.deepEqual(f.pids().map(exited), [true, false, true, true, false, false, false]);
+  await f.runtime.closeAll();
+  assert.ok(f.pids().every(exited));
+});
+
+test('pinned children close on session close, abort, model or effort changes and never park unattended', async t => {
+  const f = fixture(t, 'warm', null, {
+    maxIdle: 0,
+    bindTurn: (_, id) => ({ ...pinnedTurn, unattended: id === 'task' }),
+  });
+  await f.run(bypass);
+  await f.run({ ...bypass, model: 'model-high' });
+  await f.run({ ...bypass, model: 'model-high', effort: 'high' });
+  assert.deepEqual(f.pids().map(exited), [true, true, false]);
+  await f.runtime.closeSession(f.sessionId);
+  assert.ok(f.pids().every(exited));
+  await f.run(bypass);
+  await f.runtime.abort(f.sessionId);
+  assert.ok(f.pids().every(exited));
+  await f.run({ ...bypass, sessionId: 'task' });
+  await f.run({ ...bypass, unattended: true });
+  assert.ok(f.pids().every(exited));
+});
+
+test('warm ACP skips configure and retains the model actually returned by the agent', async t => {
+  const configure = t.mock.method(AcpClient.prototype, 'configure');
+  const f = fixture(t, 'warm');
+  const options = { ...bypass, model: 'model-high', effort: 'high' };
+  await f.run(options);
+  configure.mock.resetCalls();
+  f.transcript.clear();
+  await f.run(options);
+  assert.equal(configure.mock.callCount(), 0);
+  assert.deepEqual(f.requests(), ['initialize', 'session/new', 'session/set_model', 'session/set_config_option',
+    'session/set_mode', 'session/prompt', 'session/prompt']);
+  assert.equal([...f.transcript.values()].find(row => row.role === 'assistant')?.model, 'fixture-default');
+});
+
+test('warm ACP reapplies a changed default effort once without restarting the child', async t => {
+  let target = 'low';
+  const f = fixture(t, 'load-effort', 'native-fixture-id', { resolveDefaultEffort: () => target });
+  const options = { ...bypass, model: 'model-high', effort: 'default' };
+  await f.run(options);
+  await f.run(options);
+  target = 'medium';
+  await f.run(options);
+  await f.run(options);
+  assert.equal(f.pids().length, 1);
+  const configure = ['session/set_model', 'session/set_config_option', 'session/set_mode'];
+  assert.deepEqual(f.requests(), ['initialize', 'session/load', ...configure, 'session/prompt', 'session/prompt',
+    ...configure, 'session/prompt', 'session/prompt']);
+  assert.equal(readFileSync(path.join(f.cwd, 'config-updates'), 'utf8'), 'thought_level=low\nthought_level=medium\n');
+});
+
+test('disconnect while resolving an unchanged default reconfigures the replacement before dispatch', async t => {
+  const configure = t.mock.method(AcpClient.prototype, 'configure');
+  let disconnect = false;
+  const f = fixture(t, 'warm', null, {
+    resolveDefaultEffort: async () => {
+      if (disconnect) {
+        disconnect = false;
+        const client = configure.mock.calls[0].this;
+        assert.ok(client instanceof AcpClient);
+        await client.close();
+      }
+      return 'low';
+    },
+  });
+  const options = { ...bypass, effort: 'default' };
+  await f.run(options);
+  disconnect = true;
+  await f.run(options);
+  assert.deepEqual(f.requests(), ['initialize', 'session/new', 'session/set_mode', 'session/prompt',
+    'initialize', 'session/load', 'session/set_mode', 'session/prompt']);
+  assert.equal(configure.mock.callCount(), 2);
+});
+
 test('warm ACP is exclusive by session and expires by LRU, TTL and shutdown', async t => {
   const f = fixture(t, 'warm', null, { maxIdle: 2 });
   for (const sessionId of ['a', 'b', 'a', 'c']) await f.run({ ...bypass, sessionId });
@@ -201,7 +313,7 @@ test('shutdown also drains a nested MCP process that ignores termination', { ski
 });
 
 test('idle exit and disconnect during configure reload once; prompt errors are not replayed', async t => {
-  const f = fixture(t, 'warm-exit');
+  const f = fixture(t, 'warm-exit', null, { bindTurn: () => pinnedTurn });
   const first = f.run();
   f.runtime.permissions.resolve(await f.permission, { sessionId: f.sessionId, userId: 1, allow: false });
   await first;
@@ -213,9 +325,11 @@ test('idle exit and disconnect during configure reload once; prompt errors are n
   assert.ok(f.pids().every(exited));
   assert.ok(f.requests().includes('session/load'));
 
-  const g = fixture(t, 'warm-disconnect');
-  await g.run(bypass);
-  await g.run(bypass);
+  let target = 'low';
+  const g = fixture(t, 'warm-disconnect', null, { resolveDefaultEffort: () => target });
+  await g.run({ ...bypass, effort: 'default' });
+  target = 'medium';
+  await g.run({ ...bypass, effort: 'default' });
   assert.deepEqual(g.requests(), ['initialize', 'session/new', 'session/set_mode', 'session/prompt',
     'session/set_mode', 'initialize', 'session/load', 'session/set_mode', 'session/prompt']);
   assert.equal([...g.transcript.values()].filter(row => row.role === 'user').length, 2);
@@ -530,6 +644,8 @@ test('Antigravity main MCP bearer follows only the current live owner/submission
     const binding = await dispatchIdentity.run(submission, () => bindAntigravityRozTurn(f.cwd, session));
     assert.equal(binding?.request, submission);
     assert.equal(binding.unattended, false);
+    assert.equal(binding.pinned, true);
+    assert.equal(binding.idleMs, 12 * 60 * 60_000);
     const token = /Bearer ([a-f0-9]{64})/.exec(JSON.stringify(binding.mcpServers))?.[1];
     assert.ok(token);
     assert.notEqual(token, capability);
@@ -692,6 +808,8 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   assert.deepEqual(reportCalls, [{ session: appSessionId, token: reportToken }]);
   assert.equal(binding.request, 'Run check');
   assert.equal(binding.unattended, true);
+  assert.equal(binding.pinned, undefined);
+  assert.equal(binding.idleMs, undefined);
   assert.match(JSON.stringify(binding.mcpServers), new RegExp('Bearer ' + turnCapability));
   assert.ok(binding.trustedTools?.includes('read_memory'));
   assert.ok(binding.trustedTools?.includes('read_session'));

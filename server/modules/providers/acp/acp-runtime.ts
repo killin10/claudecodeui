@@ -18,8 +18,15 @@ import { AcpTranscript } from './acp-transcript.js';
 
 type Launch = { executable: string; args: string[] };
 
+type AppliedConfiguration = {
+  configuredKey: string;
+  appliedModel: string | undefined;
+};
+
 type IdleSession = {
   client: AcpClient;
+  pinned: boolean;
+  configuration?: AppliedConfiguration;
   key: string;
   nativeId: string;
   acceptsImages?: boolean;
@@ -33,6 +40,7 @@ type ActiveTurn = {
   key: string;
   acceptsImages?: boolean;
   client: AcpClient;
+  configuration?: AppliedConfiguration;
   approvals: AcpPermissions;
   nativeId: string | null;
   cancelled: boolean;
@@ -189,7 +197,7 @@ export class AcpRuntime implements IProviderRuntime {
   private readonly mapPermissionMode?: (mode: string) => string;
 
   constructor(options: AcpRuntimeOptions) {
-    this.idleMs = options.idleMs ?? 25 * 60_000;
+    this.idleMs = options.idleMs ?? 2 * 60 * 60_000;
     this.maxIdle = options.maxIdle ?? 3;
     this.provider = options.provider;
     this.launch = options.launch;
@@ -237,15 +245,20 @@ export class AcpRuntime implements IProviderRuntime {
   }
 
   private park(sessionId: string, turn: ActiveTurn, nativeId: string) {
-    const { key, client, acceptsImages } = turn;
+    const { key, client, acceptsImages, configuration, input } = turn;
+    const pinned = input.pinned === true;
+    const idleMs = input.idleMs ?? this.idleMs;
     const timer = setTimeout(() => {
       if (this.idle.get(sessionId)?.client === client) void this.take(sessionId)?.client.close();
-    }, this.idleMs);
+    }, idleMs);
     timer.unref();
-    this.idle.set(sessionId, { key, client, nativeId, acceptsImages, timer, expires: Date.now() + this.idleMs });
-    if (this.idle.size > this.maxIdle) {
-      const oldest = this.idle.keys().next().value;
-      if (oldest !== undefined) void this.take(oldest)?.client.close();
+    this.idle.set(sessionId, { key, client, nativeId, acceptsImages, configuration, pinned, timer, expires: Date.now() + idleMs });
+
+    // Re-parking moves a session to the end. Evict only within its own pool.
+    const pool = [...this.idle].filter(([, entry]) => entry.pinned === pinned);
+    if (pool.length > (pinned ? 1 : this.maxIdle)) {
+      const [oldest] = pool[0];
+      void this.take(oldest)?.client.close();
     }
   }
 
@@ -397,6 +410,7 @@ export class AcpRuntime implements IProviderRuntime {
         await turn.client.close();
         if (turn.cancelled) return;
         turn.client = this.spawn(sessionId, turn.launch, options.projectPath);
+        turn.configuration = undefined;
         turn.nativeId = nativeId = null;
       } else {
         if (context.resolveProviderSessionId(sessionId) !== nativeId) throw new Error('The native ACP session changed.');
@@ -429,16 +443,22 @@ export class AcpRuntime implements IProviderRuntime {
       ? await this.resolveDefaultEffort?.(options.model)
       : undefined;
     if (turn.cancelled) return;
-    transcript.model = await turn.client.configure(nativeId, {
-      model: options.model,
-      defaultModelId: this.defaultModelId,
-      mode: options.permissionMode,
-      mapMode: this.mapPermissionMode,
-      effort: options.effort,
-      effortConfigId: this.effortConfigId,
-      defaultEffort,
-    });
-    if (turn.cancelled) return;
+    // A provider's default can change without changing the session's transport key.
+    const configuredKey = JSON.stringify([options.model, options.permissionMode, options.effort, defaultEffort]);
+    if (turn.configuration?.configuredKey !== configuredKey) {
+      const appliedModel = await turn.client.configure(nativeId, {
+        model: options.model,
+        defaultModelId: this.defaultModelId,
+        mode: options.permissionMode,
+        mapMode: this.mapPermissionMode,
+        effort: options.effort,
+        effortConfigId: this.effortConfigId,
+        defaultEffort,
+      });
+      if (turn.cancelled) return;
+      turn.configuration = { configuredKey, appliedModel };
+    }
+    transcript.model = turn.configuration.appliedModel;
     return prepareUserInput(turn.input.request, options, turn.acceptsImages);
   }
 
@@ -474,6 +494,7 @@ export class AcpRuntime implements IProviderRuntime {
     const turn: ActiveTurn = {
       launch, key, input, approvals, unattended, cancelled: false,
       client: cached?.client ?? this.spawn(sessionId, launch, cwd),
+      configuration: cached?.configuration,
       nativeId: cached?.nativeId ?? null, acceptsImages: cached?.acceptsImages,
     };
     this.starting.delete(sessionId);

@@ -29,7 +29,10 @@ test('Pi and Antigravity verify only reviewer MCP tools and never provision a de
   });
   t.after(() => registerRozProviderHooks(null));
   const acp = await bindAntigravityRozTurn('/fixture', 'session');
-  assert.deepEqual(acp?.trustedTools, verdicts);
+  assert.equal(acp?.unattended, true);
+  assert.equal(acp.pinned, undefined);
+  assert.equal(acp.idleMs, undefined);
+  assert.deepEqual(acp.trustedTools, verdicts);
   assert.match(JSON.stringify(acp?.promptPrefix), /review only.*evidence/);
   const pi = await bindPiRozTurn('/fixture', 'session', 'review');
   assert.deepEqual(pi.tools, verdicts.map(name => 'mcp__cloudcli_roz__' + name));
