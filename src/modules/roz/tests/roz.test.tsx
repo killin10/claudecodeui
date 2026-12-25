@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, fireEvent, render, renderHook, waitFor, within } from '@testing-library/react';
 import { useContext, useEffect } from 'react';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
@@ -425,25 +425,82 @@ describe('roz UI', () => {
     }
   });
 
-  it('restores and saves the inspector width under the Roz key', async () => {
+  describe('inspector width', () => {
     const key = 'roz.inspector.width';
-    localStorage.setItem(key, '420');
-    try {
+    afterEach(() => localStorage.removeItem(key));
+
+    async function renderInspector(available = 1000) {
       rozApi.taskSession.mockResolvedValueOnce(new Response(null, { status: 404 }));
       const view = render(<MemoryRouter><SessionInspector sessionId="inspected" tasks={[]}
         onSelectSession={vi.fn()} onClose={vi.fn()} onQuote={vi.fn()} /></MemoryRouter>);
       await view.findByText('emptyProcess');
       const pane = view.getByRole('complementary');
-      expect(pane.style.width).toBe('420px');
-      Object.defineProperty(pane.parentElement!, 'clientWidth', { value: 1000 });
-      Object.defineProperty(pane, 'offsetWidth', { get: () => parseInt(pane.style.width, 10) });
-      const separator = view.getByRole('separator');
-      fireEvent.keyDown(separator, { key: 'ArrowLeft' });
-      fireEvent.keyUp(separator, { key: 'ArrowLeft' });
-      expect(localStorage.getItem(key)).toBe('444');
-    } finally {
-      localStorage.removeItem(key);
+      const parent = pane.parentElement!;
+      Object.defineProperty(parent, 'clientWidth', { value: available });
+      parent.getBoundingClientRect = () => new DOMRect(150, 0, available, 600);
+      const separator = view.getByRole('separator', { name: 'resizeInspector' });
+      separator.setPointerCapture = vi.fn();
+      separator.hasPointerCapture = () => true;
+      separator.releasePointerCapture = vi.fn();
+      return { pane, separator };
     }
+
+    it.each(['900', 'invalid', '0.19', '0.76'])('ignores legacy or invalid width %s until adjusted', async stored => {
+      localStorage.setItem(key, stored);
+      const { pane } = await renderInspector();
+      expect(pane.style.width).toBe('46%');
+      expect(pane.style.minWidth).toBe('320px');
+      expect(pane.style.maxWidth).toBe('calc(100% - 320px)');
+      expect(localStorage.getItem(key)).toBe(stored);
+    });
+
+    it.each([
+      ['ltr', 1000, 550, 60],
+      ['rtl', 1000, 550, 40],
+      ['ltr', 1000, 1150, 32],
+      ['ltr', 1000, 150, 68],
+      ['ltr', 2000, 2150, 20],
+      ['ltr', 2000, 150, 75],
+    ] as const)('drags in %s at width %i to x=%i, saving %i%% on release', async (direction, available, clientX, percent) => {
+      localStorage.setItem(key, '900');
+      const { pane, separator } = await renderInspector(available);
+      separator.style.direction = direction;
+      fireEvent.pointerDown(separator);
+      // jsdom lacks PointerEvent; dispatch a mouse event with the pointer event name for clientX.
+      fireEvent(separator, new MouseEvent('pointermove', { bubbles: true, clientX }));
+      expect(pane.style.width).toBe(`${percent}%`);
+      expect(localStorage.getItem(key)).toBe('900');
+      fireEvent.pointerUp(separator);
+      expect(localStorage.getItem(key)).toBe(String(percent / 100));
+    });
+
+    it.each([
+      ['ltr', 'ArrowLeft', 20, 320, 34.4],
+      ['ltr', 'ArrowRight', 75, 680, 65.6],
+      ['rtl', 'ArrowRight', 20, 320, 34.4],
+      ['rtl', 'ArrowLeft', 75, 680, 65.6],
+    ] as const)('steps from the CSS-clamped width in %s with %s', async (direction, arrow, initial, actual, expected) => {
+      localStorage.setItem(key, String(initial / 100));
+      const { pane, separator } = await renderInspector();
+      expect(pane.style.width).toBe(`${initial}%`);
+      Object.defineProperty(pane, 'offsetWidth', { value: actual });
+      separator.style.direction = direction;
+      fireEvent.keyDown(separator, { key: arrow });
+      fireEvent.keyUp(separator, { key: arrow });
+      expect(pane.style.width.endsWith('%')).toBe(true);
+      expect(parseFloat(pane.style.width)).toBeCloseTo(expected, 6);
+      expect(Number(localStorage.getItem(key))).toBeCloseTo(expected / 100, 6);
+    });
+
+    it('resets the preferred width and clears storage on double click', async () => {
+      localStorage.setItem(key, '0.6');
+      const { pane, separator } = await renderInspector();
+      expect(pane.style.width).toBe('60%');
+      fireEvent.doubleClick(separator);
+      expect(separator.getAttribute('aria-valuenow')).toBe('46');
+      expect(pane.style.width).toBe('46%');
+      expect(localStorage.getItem(key)).toBeNull();
+    });
   });
 
   it('formats and replaces new and legacy Roz event reply prefixes safely', () => {

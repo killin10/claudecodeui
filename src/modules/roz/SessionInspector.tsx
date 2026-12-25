@@ -13,12 +13,16 @@ import type { RozTask, RozTaskSessionContext } from '@shared/roz';
 
 const WIDTH_KEY = 'roz.inspector.width';
 const MIN_WIDTH = 320;
+const MIN_RATIO = 0.2;
+const MAX_RATIO = 0.75;
+const DEFAULT_RATIO = 0.46;
 
-function readWidth() {
+function readRatio() {
   try {
-    const w = Number(localStorage.getItem(WIDTH_KEY));
-    return Number.isFinite(w) && w >= MIN_WIDTH ? w : null;
-  } catch { return null; }
+    // Legacy pixel widths are outside the valid ratio range.
+    const ratio = Number(localStorage.getItem(WIDTH_KEY));
+    return ratio >= MIN_RATIO && ratio <= MAX_RATIO ? ratio : DEFAULT_RATIO;
+  } catch { return DEFAULT_RATIO; }
 }
 
 /** RozPage's wide-screen, read-only view of a single execution session. */
@@ -42,33 +46,47 @@ export function SessionInspector({ sessionId, tasks, onSelectSession, onClose, o
     openFileInEditor(absolute ? path : `${cwd}/${path}`, line);
   }, [cwd, openFileInEditor]);
   const pane = useRef<HTMLElement>(null);
-  // Keep the preferred width, rather than the CSS-clamped width after a window resize.
-  const [width, setWidth] = useState(readWidth);
+  // CSS clamps the visible width without changing the preferred split on resize.
+  const [ratio, setRatio] = useState(readRatio);
+  // Pointer release can precede React rendering the final move.
+  const pendingRatio = useRef<number | null>(null);
   function resize(value: number) {
     const available = pane.current?.parentElement?.clientWidth;
-    if (!available) return;
-    setWidth(Math.round(Math.max(MIN_WIDTH, Math.min(available - MIN_WIDTH, value))));
+    if (!available || available < 2 * MIN_WIDTH) return;
+    const clampedPx = Math.max(MIN_WIDTH, Math.min(available - MIN_WIDTH, value));
+    const next = Math.max(MIN_RATIO, Math.min(MAX_RATIO, clampedPx / available));
+    pendingRatio.current = next;
+    setRatio(next);
   }
-  function saveWidth() {
-    if (!pane.current) return;
-    try { localStorage.setItem(WIDTH_KEY, String(pane.current.offsetWidth)); } catch { /* unavailable storage */ }
+  function saveRatio() {
+    if (pendingRatio.current === null) return;
+    try { localStorage.setItem(WIDTH_KEY, String(pendingRatio.current)); } catch { /* unavailable storage */ }
+    pendingRatio.current = null;
+  }
+  function resetRatio() {
+    pendingRatio.current = null;
+    setRatio(DEFAULT_RATIO);
+    try { localStorage.removeItem(WIDTH_KEY); } catch { /* unavailable storage */ }
   }
   return <aside ref={pane} data-independent-transcript tabIndex={-1} aria-label={t('taskSession')} className="relative flex min-h-0 shrink-0 flex-col border-s bg-background"
-    style={{ width: width ?? '46%', minWidth: MIN_WIDTH, maxWidth: 'calc(100% - 320px)' }}>
+    style={{ width: `${ratio * 100}%`, minWidth: MIN_WIDTH, maxWidth: `calc(100% - ${MIN_WIDTH}px)` }}>
     <div role="separator" aria-orientation="vertical" aria-label={t('resizeInspector')} tabIndex={0}
+      aria-valuemin={MIN_RATIO * 100} aria-valuemax={MAX_RATIO * 100} aria-valuenow={Math.round(ratio * 100)}
+      onDoubleClick={resetRatio}
       className="absolute inset-y-0 -start-1 z-10 flex w-2 touch-none cursor-col-resize items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/20"
       onPointerDown={e => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
       onPointerMove={e => {
         if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
         const parent = pane.current!.parentElement!.getBoundingClientRect();
         resize(getComputedStyle(e.currentTarget).direction === 'rtl' ? e.clientX - parent.left : parent.right - e.clientX);
-      }} onPointerUp={e => { e.currentTarget.releasePointerCapture(e.pointerId); saveWidth(); }}
+      }} onPointerUp={e => { e.currentTarget.releasePointerCapture(e.pointerId); saveRatio(); }}
+      onPointerCancel={() => { pendingRatio.current = null; }}
       onKeyDown={e => {
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
         e.preventDefault();
         const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';
         resize(pane.current!.offsetWidth + ((e.key === 'ArrowLeft') !== rtl ? 24 : -24));
-      }} onKeyUp={e => { if (e.key.startsWith('Arrow')) saveWidth(); }}>
+      }} onKeyUp={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') saveRatio(); }}>
       <span className="h-7 w-1 rounded-full bg-border" />
     </div>
     <header className="scrollbar-hide flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap border-b px-2 text-xs">
