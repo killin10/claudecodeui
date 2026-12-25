@@ -1359,6 +1359,99 @@ test('recurring edits and manual runs use guarded, replayable commands without m
   assert.deepEqual(await send(run), receipt);
 });
 
+test('rotating an idle recurring executor archives atomically, replays and preserves the next check', async t => {
+  const { executeTaskCommand } = await import('../roz-actions.js');
+  const { rozDb } = await import('@/modules/database/index.js');
+  const { sessionsService } = await import('@/modules/providers/index.js');
+  const { queueDueChecks } = await import('../roz.service.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('rotation','unused')").run().lastInsertRowid);
+  const item = rozService.create(owner, execution('rotate'), {
+    title: 'Routine', requirement: 'Inspect', criteria: 'Report', requiresApproval: false,
+    cron: '*/20 * * * *', timezone: 'UTC',
+  });
+  const { id } = item;
+  const current = () => rozService.task(owner, id);
+  const binding = () => rozDb.findLatestRozSession(owner, id)!;
+  const triggers = () => rozDb.listTaskTriggers(id);
+  const rotate = (requestId: string, options = {}) => executeTaskCommand(owner, id, {
+    action: 'rotate_session', requestId, revision: current().revision, ...options,
+  });
+  const conflict = { statusCode: 409 };
+  rozService.reply(owner, id, { revision: item.revision, body: 'First check' });
+  const first = rozDb.listEligibleRuns().find(row => row.task === id)!;
+  assert.ok(rozDb.claimQueuedRun(first.id, first.input, 'first-token', 'tools'));
+  const old = first.rozSessionId;
+  const session = 'previous-executor';
+  sessionsDb.createAppSession(session, 'opencode', root);
+  rozDb.attachRuntimeSession(old, session);
+  rozDb.setRunSession(first.id, session);
+  settle(first, 'succeeded', '');
+  assert.equal(current().latestSessionId, session);
+  const running = t.mock.method(sessionsService, 'listRunningSessions', async () => [{ sessionId: session }]);
+  await assert.rejects(rotate('running'), conflict);
+  // A new question may arrive during the asynchronous provider check without a revision bump.
+  running.mock.mockImplementationOnce(async () => {
+    rozDb.createInteraction({ id: 'rotate-race', owner, taskId: id, kind: 'question', prompt: 'Proceed?' });
+    return [];
+  });
+  await assert.rejects(rotate('race'), conflict);
+  rozDb.cancelPendingInteractions(id);
+  running.mock.mockImplementation(async () => []);
+  await assert.rejects(rotate('invalid', { archivePrevious: 'false' }), { statusCode: 400 });
+  const sibling = rozService.ensureRozSession(owner, id, item, false, undefined, 'reviewer');
+  rozDb.attachRuntimeSession(sibling, session);
+  await assert.rejects(rotate('shared'), conflict);
+  rozDb.attachRuntimeSession(sibling, '');
+  const before = current();
+  const plan = triggers();
+  const archive = t.mock.method(sessionsDb, 'updateSessionIsArchived', () => { throw new Error('archive failed'); });
+  await assert.rejects(rotate('rollback'), /archive failed/);
+  archive.mock.restore();
+  assert.deepEqual(current(), before);
+  assert.equal(binding().id, old);
+  assert.equal(sessionsDb.getSessionById(session)?.isArchived, 0);
+
+  const saved = await rotate('rotate');
+  assert.deepEqual(saved, { ...before, latestSessionId: null, revision: before.revision + 1, updated: current().updated });
+  const fresh = binding();
+  assert.notEqual(fresh.id, old);
+  assert.equal(rozDb.getRozSessionRuntimeId(fresh.id), '');
+  assert.equal(sessionsDb.getSessionById(session)?.isArchived, 1);
+  assert.equal(rozDb.findLatestRozSession(owner, id, 'reviewer')?.id, sibling);
+  assert.deepEqual(await rotate('rotate', { revision: before.revision }), saved);
+  await assert.rejects(rotate('stale', { revision: before.revision }), conflict);
+  assert.equal(binding().id, fresh.id);
+  assert.deepEqual(triggers(), plan);
+  const history = rozService.detail(owner, id);
+  assert.equal(history.task.latestSessionRunState, null);
+  assert.equal(history.runCount, 1);
+  assert.equal(history.runs[0].session, session);
+
+  sessionsDb.createAppSession('retained', 'opencode', root);
+  rozDb.attachRuntimeSession(fresh.id, 'retained');
+  rozService.change(owner, id, { action: 'pause', revision: current().revision });
+  await rotate('retain', { archivePrevious: false });
+  assert.equal(sessionsDb.getSessionById('retained')?.isArchived, 0);
+  assert.equal(current().status, 'paused');
+  assert.deepEqual(triggers(), plan);
+  const next = binding().id;
+  assert.notEqual(next, fresh.id);
+  rozService.change(owner, id, { action: 'resume', revision: current().revision });
+  queueDueChecks(new Date(current().nextCheck!));
+  const run = rozDb.listEligibleRuns().find(row => row.task === id)!;
+  assert.equal(run.rozSessionId, next);
+  await assert.rejects(rotate('queued'), conflict);
+  assert.ok(rozDb.claimQueuedRun(run.id, run.input, 'rotation-token', 'tools'));
+  await assert.rejects(rotate('active'), conflict);
+  settle(run, 'succeeded', '');
+  rozDb.createInteraction({ id: 'rotate-question', owner, taskId: id, kind: 'question', prompt: 'Proceed?' });
+  await assert.rejects(rotate('question'), conflict);
+  rozDb.cancelPendingInteractions(id);
+  db.prepare('UPDATE roz_triggers SET enabled=0 WHERE task_id=?').run(id);
+  await assert.rejects(rotate('one-off'), conflict);
+});
+
 test('recurring commands leave pending review handoffs and unanswered questions intact', async () => {
   const { rozDb } = await import('@/modules/database/index.js');
   const item = rozService.create(1, execution('guards'), {
@@ -1491,9 +1584,45 @@ test('a manual first check can finish quietly without moving the schedule or hid
   settle(activate(), 'failed', 'permission denied');
   assert.equal(detail().task.status, 'running');
   assert.equal(detail().runs[0].state, 'failed');
-  queueDueChecks(new Date(detail().task.nextCheck!));
-  settle(activate(), 'succeeded', '');
+  assert.equal(detail().task.summary, 'permission denied');
+  const check = () => {
+    queueDueChecks(new Date(detail().task.nextCheck!));
+    return activate();
+  };
+  settle(check(), 'succeeded', '');
   assert.equal(detail().runs[0].state, 'succeeded');
+  assert.equal(detail().task.summary, '');
+  assert.equal(detail().runs[1].error, 'permission denied');
+
+  // Simulate a stale failure left by an older worker across multiple quiet rounds.
+  const failure = '执行失败。 [ROZ_MISSING_REPORT]';
+  settle(check(), 'failed', failure);
+  const previous = check();
+  rozDb.settleActiveRun(previous.id, 'succeeded', '');
+  settle(check(), 'succeeded', '');
+  assert.equal(detail().task.summary, '');
+
+  // A failed retry with a queued reply records an issue but doesn't own the summary.
+  settle(check(), 'failed', 'original issue');
+  const retry = check();
+  rozService.reply(owner, item.id, { revision: detail().task.revision, body: 'Try once more' });
+  settle(retry, 'failed', 'retry issue');
+  assert.equal(detail().task.summary, 'original issue');
+  settle(activate(), 'succeeded', '');
+  assert.equal(detail().task.summary, '');
+
+  // notify_user updates the summary without setting the reported flag, even for identical text.
+  const { recordTaskEvent } = await import('../roz-events.js');
+  settle(check(), 'failed', failure);
+  const progress = check();
+  recordTaskEvent(progress, 'progress', failure);
+  settle(progress, 'succeeded', '');
+  assert.equal(detail().task.summary, failure);
+  const failedAfterProgress = check();
+  rozService.reply(owner, item.id, { revision: detail().task.revision, body: 'Retry' });
+  settle(failedAfterProgress, 'failed', failure);
+  settle(activate(), 'succeeded', '');
+  assert.equal(detail().task.summary, failure);
 });
 
 test('a bound task can report after its submission ends and retry a delivered occurrence', async () => {

@@ -338,7 +338,12 @@ export function settle(
     if (current.status === 'stopping') {
       status = state === 'interrupted' ? 'interrupted' : ending ? 'completed' : 'stopped';
     } else if (ok) {
-      // Acknowledged handoffs remain open to late delivery; cron checks may be quiet.
+      // Quiet checks leave no event, so the last failure can predate several successes.
+      if (current.trackingCron && current.summary && run.role === 'executor' &&
+          rozDb.hasFailureSummary(run.owner, run.task, current.summary)) {
+        rozDb.updateTaskSummary(run.owner, run.task, '', Date.now());
+        afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), run.owner));
+      }
       return;
     }
     const outcome = status;

@@ -816,6 +816,7 @@ describe('roz UI', () => {
     expect(view.getByText('replyInChat').closest('a')?.getAttribute('href')).toBe('/roz#roz-reply-4');
     expect(view.getByRole('button', { name: 'requirements' }).getAttribute('aria-expanded')).toBe('true');
     expect(view.queryByText('runNow')).toBeNull();
+    expect(view.queryByText('rotateSession')).toBeNull();
     expect(view.queryByText('taskSchedule')).toBeNull();
     expect(view.queryByRole('button', { name: 'editRequirement' })).toBeNull();
     expect(view.getByText('acceptanceCriteria').parentElement?.textContent).toContain('No writes');
@@ -1179,15 +1180,39 @@ describe('roz UI', () => {
     for (const blocked of [recurringPage(recurring, { hasOpenRun: true }), recurringPage({ ...recurring, questionId: 'q' }),
       recurringPage({ ...recurring, deletion: 1 }), recurringPage({ ...recurring, status: 'completed' })]) {
       view.rerender(blocked);
-      for (const name of ['runNow', 'editRequirement', 'editSchedule']) expect(disabled(name)).toBe(true);
+      for (const name of ['runNow', 'editRequirement', 'editSchedule', 'rotateSession']) expect(disabled(name)).toBe(true);
     }
     for (const paused of [recurringPage({ ...recurring, status: 'paused' }), recurringPage(recurring, { schedulingPaused: true })]) {
       view.rerender(paused);
       expect(disabled('runNow')).toBe(true);
+      expect(disabled('rotateSession')).toBe(false);
       expect(disabled('editRequirement')).toBe(false);
       expect(disabled('editSchedule')).toBe(false);
       expect(view.getByText('recurringPaused')).toBeTruthy();
     }
+  });
+
+  it.each([true, false])('rotates the inspected session with archivePrevious=%s', async archivePrevious => {
+    const view = render(recurringPage());
+    const open = () => fireEvent.click(view.getByRole('button', { name: 'rotateSession' }));
+    open();
+    expect(view.getByText('confirmRotateSession')).toBeTruthy();
+    const check = () => view.getByRole('checkbox', { name: 'archivePrevious' }) as HTMLInputElement;
+    expect(check().checked).toBe(true);
+    fireEvent.click(check());
+    view.rerender(recurringPage({ ...recurring, revision: 2 }));
+    expect(view.getByText('common:buttons.confirm')).toHaveProperty('disabled', true);
+    fireEvent.click(view.getByText('common:buttons.cancel'));
+    expect(rozApi.taskCommand).not.toHaveBeenCalled();
+    open();
+    expect(check().checked).toBe(true);
+    if (!archivePrevious) fireEvent.click(check());
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...recurring, revision: 3 }));
+    fireEvent.click(view.getByText('common:buttons.confirm'));
+    expect(await view.findByText('sessionRotated')).toBeTruthy();
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', {
+      action: 'rotate_session', revision: 2, archivePrevious, requestId: expect.any(String),
+    });
   });
 
   it('confirms a toolbar run against the inspected revision and reports enqueue rather than completion', async () => {

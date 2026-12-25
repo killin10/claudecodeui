@@ -2,10 +2,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { providerCapabilitiesService, providerRuntimeService } from '@/modules/providers/index.js';
-import { submissionDispatcher } from '@/modules/session-control/index.js';
-import { getConnection, isRozWorktree, rozDb } from '@/modules/database/index.js';
+import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
+import { getConnection, isRozWorktree, rozDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import {
+  AppError,
   nextScheduleTime,
   rozProviders,
   scheduleTiming,
@@ -1103,6 +1104,38 @@ export const rozService = {
       });
       return result;
     });
+  },
+  /** Hold the runtime reservation across the synchronous binding, archive and command receipt transaction. */
+  async rotateSessionCommand(owner: number, id: string, input: Record<string, unknown>, key: string) {
+    const rotate = (reserved?: string) => command(owner, key, [id, input], () => {
+      const item = checkRevision(owner, id, input.revision);
+      requireIdleRecurring(item);
+      const previous = rozDb.findLatestRozSession(owner, id);
+      const session = previous && rozDb.getRozSessionRuntimeId(previous.id);
+      // The worker allocates the native session on first use, never inside a SQLite transaction.
+      ensureRozSession(owner, id, item, true);
+      if (input.archivePrevious !== false && previous && session) {
+        if (session !== reserved || !sessionsDb.canAccessSession(session, owner) ||
+            rozDb.hasOtherSessionBinding(session, previous.id)) invalid('sessionInUse', 409);
+        sessionsDb.updateSessionIsArchived(session, true);
+      }
+      rozDb.bumpTaskRevision(id, Date.now());
+      notifyTasksChanged(owner);
+      return task(owner, id);
+    });
+    // Replay without consulting (or reserving) the replacement session.
+    if (rozDb.getCommand(owner, key)) return rotate();
+    if (input.archivePrevious !== undefined && typeof input.archivePrevious !== 'boolean') invalid('badSubmission');
+    requireIdleRecurring(checkRevision(owner, id, input.revision));
+    const previous = rozDb.findLatestRozSession(owner, id);
+    const session = previous && rozDb.getRozSessionRuntimeId(previous.id);
+    if (!session || input.archivePrevious === false) return rotate();
+    try {
+      return await sessionControlService.withIdleSession(session, () => rotate(session));
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'SESSION_BUSY') invalid('sessionInUse', 409);
+      throw error;
+    }
   },
   change(owner: number, id: string, input: Record<string, unknown>, parsedExecution?: RozExecution, replacementSha?: string) {
     return runCommittedTransaction(() => {

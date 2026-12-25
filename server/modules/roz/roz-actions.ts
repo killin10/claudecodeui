@@ -141,6 +141,9 @@ export async function executeTaskCommand(
   taskId: string,
   body: Record<string, unknown>,
 ) {
+  if (body.action === 'rotate_session') {
+    return rozService.rotateSessionCommand(owner, taskId, body, 'web:' + bounded(body.requestId, 'requestId', 128));
+  }
   if (body.action === 'cleanWorktree') {
     bounded(body.requestId, 'requestId', 128);
     return cleanWorktree(owner, taskId, body);

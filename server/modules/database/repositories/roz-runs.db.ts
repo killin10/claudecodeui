@@ -327,6 +327,15 @@ export const rozRunsDb = {
       .run(owner, taskId, scope);
   },
 
+  /** Rotation must not archive a shared runtime or implicitly pause another automation. */
+  hasOtherSessionBinding(session: string, binding: string) {
+    const db = getConnection();
+    if (db.prepare('SELECT 1 FROM roz_sessions WHERE session_id=? AND id<>? LIMIT 1').get(session, binding)) return true;
+    // Older installations may still have an archive trigger on this optional table.
+    return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schedules'").get()
+      && db.prepare('SELECT 1 FROM schedules WHERE session_id=? AND deleted=0 LIMIT 1').get(session));
+  },
+
   listTaskRuntimeSessions(owner: number, taskId: string) {
     return getConnection()
       .prepare(

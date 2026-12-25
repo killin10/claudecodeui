@@ -64,11 +64,18 @@ const TIMELINE_RUN_REF_SQL = `COALESCE(
 // Trigger admission counts queued reservations as well as turns already started.
 const TASK_RUN_IN_BUDGET_WINDOW = `task_id IS NOT NULL AND state <> 'cancelled' AND COALESCE(started_at, created_at) >= ?`;
 
+// Keep old runs accessible in history, but don't advertise a rotated executor as the
+// current session before the new generation has started its first native turn.
+const SHOW_EXECUTOR_SESSION = `b.is_current=1 OR NOT EXISTS (
+  SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron' AND tr.enabled=1
+)`;
+
 /** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
 const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criteria, t.approval, t.model,
   t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.worktree, t.provider, t.depends_on, t.review_policy,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
-  (SELECT r.session_id FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
+  (SELECT CASE WHEN ${SHOW_EXECUTOR_SESSION} THEN r.session_id END
+    FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
     WHERE r.task_id=t.id AND r.owner=t.owner AND b.role='executor'
     AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionId,
   (SELECT r.session_id FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
@@ -109,7 +116,8 @@ const ROZ_TASK_PROJECTION_SQL = `t.id, t.owner, t.title, t.requirement, t.criter
 // Only inspect unfinished turns. A later queued follow-up must not hide an active turn,
 // and a completed report must not keep its old turn visible during executor cleanup.
 const TASK_DISPLAY_PROJECTION_SQL = `${ROZ_TASK_PROJECTION_SQL},
-  (SELECT r.state FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
+  (SELECT CASE WHEN ${SHOW_EXECUTOR_SESSION} THEN r.state END
+    FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
     WHERE r.task_id = t.id AND r.owner = t.owner AND b.role='executor'
     AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionRunState,
   (SELECT i.timeline_entry_id FROM roz_interactions i
@@ -796,6 +804,22 @@ export const rozTasksDb = {
       .prepare(`UPDATE roz_tasks SET status=@status, summary=@summary, digest=COALESCE(NULLIF(@digest,''),digest),
         updated=@updated, revision=revision+@advance,worktree=${WORKTREE_CLOCK} WHERE id=@id`)
       .run({ status, summary, digest, updated, advance: Number(advanceRevision), id });
+  },
+
+  // Failure settlement emits an issue followed by its task-local copy. A queued
+  // successor emits only the issue; notify_user writes progress even with identical text.
+  hasFailureSummary(owner: number, id: string, summary: string) {
+    return Boolean(getConnection().prepare(`
+      SELECT 1 FROM (
+        SELECT e.role, e.body FROM roz_timeline_entries e
+        WHERE e.owner=@owner AND e.subject_task_id=@id AND e.entry_kind='task_event'
+          AND (e.role<>'issue' OR EXISTS (
+            SELECT 1 FROM roz_timeline_entries m
+            WHERE m.owner=@owner AND m.stream_task_id=@id AND m.id>e.id
+              AND m.entry_kind='message' AND m.role='system' AND m.body=e.body
+          ))
+        ORDER BY e.id DESC LIMIT 1
+      ) event WHERE event.role='issue' AND event.body=@summary`).get({ owner, id, summary }));
   },
 
   updateTaskSummary(owner: number, id: string, summary: string, updated: number) {

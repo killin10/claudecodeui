@@ -1,4 +1,4 @@
-import { ChevronRight, Clock, ListChecks, Play } from 'lucide-react';
+import { ChevronRight, Clock, ListChecks, Play, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +12,7 @@ type Command = { revision: number } & (
   | { action: 'reschedule'; cron: string; timezone: string }
   | { action: 'update_requirement'; requirement: string; criteria: string }
   | { action: 'run_now' }
+  | { action: 'rotate_session'; archivePrevious: boolean }
 );
 
 type Controls = {
@@ -166,30 +167,38 @@ export function TaskSchedule({ task, busy, blocked, change, clearError, triggers
   );
 }
 
-/** TaskDetailView uses a portal so confirming a manual run never reflows the toolbar. */
-export function RunNowButton({ task, busy, blocked, change, clearError, paused, className }: Controls & {
-  paused: boolean;
+/** TaskDetailView confirms recurring toolbar actions against the revision the user inspected. */
+export function RecurringActionButton({ task, busy, blocked, change, clearError, action, className }: Controls & {
+  action: 'run_now' | 'rotate_session';
   className: string;
 }) {
   const { t } = useTranslation('roz');
-  // A poll between opening and confirming must not run a different set of instructions.
-  const [revision, setRevision] = useState<number>();
-  const disabled = busy || blocked || paused;
-  const stale = revision !== task.revision;
+  // Pin the revision and reset the archive choice each time the dialog opens.
+  const [draft, setDraft] = useState<{ revision: number; archivePrevious: boolean }>();
+  const rotate = action === 'rotate_session';
+  const label = t(rotate ? 'rotateSession' : 'runNow');
+  const Icon = rotate ? RefreshCw : Play;
+  const disabled = busy || blocked;
+  const stale = draft?.revision !== task.revision;
   return (
-    <Dialog open={revision !== undefined} onOpenChange={open => {
+    <Dialog open={!!draft} onOpenChange={open => {
       if (open) clearError();
-      setRevision(open ? task.revision : undefined);
+      setDraft(open ? { revision: task.revision, archivePrevious: true } : undefined);
     }}>
-      <DialogTrigger className={className} disabled={disabled} aria-haspopup="dialog"><Play aria-hidden size={13} />{t('runNow')}</DialogTrigger>
-      <DialogContent aria-label={t('runNow')} className="w-[calc(100%-2rem)] max-w-sm space-y-4 p-4 text-sm">
-        <p>{t('confirmRunNow')}</p>
+      <DialogTrigger className={className} disabled={disabled} aria-haspopup="dialog"><Icon aria-hidden size={13} />{label}</DialogTrigger>
+      <DialogContent aria-label={label} className="w-[calc(100%-2rem)] max-w-sm space-y-4 p-4 text-sm">
+        <p>{t(rotate ? 'confirmRotateSession' : 'confirmRunNow')}</p>
+        {rotate && draft && <label className="flex items-center gap-2">
+          <input type="checkbox" className="accent-primary" checked={draft.archivePrevious}
+            onChange={event => setDraft({ ...draft, archivePrevious: event.target.checked })} />
+          {t('archivePrevious')}
+        </label>}
         {stale && <p role="alert" className="text-destructive">{t('taskChanged')}</p>}
         <div className="flex flex-wrap justify-end gap-2 text-xs">
-          <button className={BUTTON} onClick={() => setRevision(undefined)}>{t('common:buttons.cancel')}</button>
+          <button className={BUTTON} onClick={() => setDraft(undefined)}>{t('common:buttons.cancel')}</button>
           <button className={PRIMARY} disabled={disabled || stale} onClick={() => {
-            setRevision(undefined);
-            if (revision !== undefined) void change({ action: 'run_now', revision });
+            setDraft(undefined);
+            if (draft) void change(rotate ? { action, ...draft } : { action, revision: draft.revision });
           }}>{t('common:buttons.confirm')}</button>
         </div>
       </DialogContent>

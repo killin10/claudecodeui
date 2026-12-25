@@ -8,7 +8,7 @@ import {
 
 import { api, readApiJson } from '@/shared/api';
 import { createClientToken, formatDateTime24 } from '@/shared/utils';
-import { RunNowButton, TaskRequirements, TaskSchedule } from '@/modules/roz/RecurringTaskControls';
+import { RecurringActionButton, TaskRequirements, TaskSchedule } from '@/modules/roz/RecurringTaskControls';
 import { TaskDashboard } from '@/modules/roz/TaskDashboard';
 import { TaskWorktree } from '@/modules/roz/TaskWorktree';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
@@ -109,7 +109,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
   const { t, i18n } = useTranslation('roz');
   const navigate = useNavigate();
   // Keep successful changes (including a partial save) until polling catches up with the command receipt.
-  const [receipt, setReceipt] = useState<RozTask & { queuedRunId?: string }>();
+  const [receipt, setReceipt] = useState<RozTask & { queuedRunId?: string; rotated?: boolean }>();
   const task = receipt && receipt.revision > detail.task.revision
     ? { ...detail.task, ...receipt, displayStatus: receipt.status === detail.task.status ? detail.task.displayStatus : undefined }
     : detail.task;
@@ -154,7 +154,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
       const saved = await readApiJson<RozTask>(await api.roz.taskCommand(task.id, { ...payload, requestId: pending.current.token }));
       pending.current = undefined;
       revision = saved.revision;
-      setReceipt(saved);
+      setReceipt({ ...saved, rotated: payload.action === 'rotate_session' });
     }
     try {
       if (typeof action === 'string') {
@@ -191,10 +191,8 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
     detail.runs.some(run => run.id === receipt.queuedRunId && run.state === 'queued')));
   const hasOpenRun = queued || (detail.hasOpenRun ?? detail.runs.some(run => run.state === 'queued' || run.state === 'active'));
   const paused = task.status === 'paused' || !!detail.schedulingPaused;
-  const recurring = {
-    task, busy, change, clearError: () => setError(''),
-    blocked: hasOpenRun || waiting || !!task.questionId || !!task.deletion || !!task.worktree || !['running', 'paused'].includes(task.status),
-  };
+  const blocked = hasOpenRun || waiting || !!task.questionId || !!task.deletion || !!task.worktree || !['running', 'paused'].includes(task.status);
+  const recurring = { task, busy, change, clearError: () => setError(''), blocked };
   const latestRun = detail.runs[0];
   const scheduledFailure = status === 'scheduled' && ['failed', 'interrupted'].includes(latestRun?.state);
   const issue = failed || scheduledFailure;
@@ -215,7 +213,10 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           <ArrowLeft aria-hidden size={15} />{t('backToTasks')}
         </Link>
         <div className="ms-auto flex min-w-0 flex-wrap justify-end gap-1.5 sm:gap-2 max-sm:[&>button]:px-2">
-          {task.trackingCron && <RunNowButton {...recurring} paused={paused} className={SECONDARY} />}
+          {task.trackingCron && <>
+            <RecurringActionButton {...recurring} action="run_now" blocked={blocked || paused} className={SECONDARY} />
+            <RecurringActionButton {...recurring} action="rotate_session" className={SECONDARY} />
+          </>}
           {['waiting', 'running', 'queued'].includes(task.status) && (
             <button className={SECONDARY} disabled={busy} onClick={() => void change('pause')}><Pause aria-hidden size={13} />{t('pause')}</button>
           )}
@@ -244,6 +245,9 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           </Link>}
         </div>
       </header>
+      {receipt?.rotated && receipt.revision === task.revision && !error && !hasOpenRun && (
+        <p role="status" className="text-sm text-muted-foreground">{t('sessionRotated')}</p>
+      )}
       {error && <div role="alert" className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-sm ${ERROR}`}>
         <AlertCircle aria-hidden size={16} className="mt-0.5 shrink-0" />{error}
       </div>}
