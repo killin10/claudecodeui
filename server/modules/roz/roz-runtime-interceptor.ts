@@ -50,8 +50,7 @@ export function getRozMcpEndpointUrl(): string {
  * the current `dispatchIdentity` AsyncLocalStorage context. Throws HTTP 403
  * `ROZ_SESSION_LOCKED` if a Roz-managed workspace/session is invoked
  * outside an active dispatched run.
- * AGY/Pi request turn-scoped credentials and the full structured input; other hosts
- * retain the background reporting token used by detached clients.
+ * All hosts receive a run credential. AGY/Pi additionally request full structured input.
  * Consumed by `roz/index.ts` and `ensureRozRuntimeDefaults`.
  */
 export function resolveRozActiveContext(

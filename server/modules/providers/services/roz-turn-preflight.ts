@@ -38,6 +38,7 @@ type TurnScopedRozPreflight = {
 export async function verifyRozMcpTools(input: {
   capability: string;
   reviewer?: boolean;
+  reviewEnabled?: boolean;
   owner: number;
   task: string;
   signal?: AbortSignal;
@@ -54,7 +55,7 @@ export async function verifyRozMcpTools(input: {
     .map((tool) => readObjectRecord(tool)?.name)
     .filter((name): name is string => typeof name === 'string' && name.length > 0);
   const available = new Set(toolNames);
-  const required = hooks.requiredTools(input.task, input.reviewer);
+  const required = hooks.requiredTools(input.task, input.reviewer, input.reviewEnabled);
   if (!required.every(name => available.has(name)) || (input.reviewer && (!required.length || tools.length !== required.length))) {
     throw new Error(hooks.strings(input.owner).toolsOffline);
   }
@@ -128,6 +129,7 @@ export async function preflightTurnScopedRozRun(
     owner: run.owner,
     task: run.task,
     reviewer: run.role === 'reviewer',
+    reviewEnabled: run.reviewEnabled,
     timeoutMs: options.timeoutMs,
   });
   const { request, turnContext, restarting } = parseRozTurnContext(run.context);
@@ -135,7 +137,7 @@ export async function preflightTurnScopedRozRun(
     task: run.task,
     reviewer: run.role === 'reviewer',
     sessionId,
-    reportToken: run.reportToken || run.capability,
+    reportToken: run.reportToken,
   });
 
   return {

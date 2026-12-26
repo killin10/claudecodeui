@@ -62,6 +62,8 @@ export type RozTaskRunInput = RozRunInputBase & {
   restartRecoveryCount?: number;
   /** Codex fixes the tool set at thread creation, even across live policy changes. */
   nativeReviewTools?: boolean;
+  /** Preserve report idempotency when a restarted Codex run needs new native tools. */
+  reportBinding?: string;
   humanReviewReply?: boolean;
   /** Marks only automatic rechecks, so a newer reply may safely replace them. */
   refreshReview?: boolean;

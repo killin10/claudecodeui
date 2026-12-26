@@ -145,7 +145,7 @@ test('a controlled background task dispatch uses its claimed submission, not the
   t.mock.method(providerRegistry.resolveProvider('pi').runtime, 'run', async (_command: string, options: Record<string, unknown>, writer: ProviderRuntimeWriter) => {
     assert.equal(dispatchIdentity.getStore(), submissionId);
     assert.equal(options.model, selection.model);
-    assert.equal(resolveActiveRozContext(directory, sessionId, true)?.capability, 'task-cap');
+    assert.match(resolveActiveRozContext(directory, sessionId, true)!.capability, /^[a-f0-9]{64}$/);
     writer.send(createCompleteMessage({ provider: 'pi', sessionId, exitCode: 0 }));
   });
   const dispatcher = createSubmissionDispatcher({ ...providerRuntimeService, hasBackgroundWork: () => false });

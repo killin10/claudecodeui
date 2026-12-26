@@ -39,6 +39,7 @@ export class CodexRozHost {
         owner: this.rozContext.owner,
         task: this.rozContext.task,
         reviewer: this.reviewer,
+        reviewEnabled: this.rozContext.reviewEnabled,
         timeoutMs: 10_000,
       }));
     }
@@ -47,7 +48,7 @@ export class CodexRozHost {
         task: this.rozContext.task,
         reviewer: this.reviewer,
         sessionId: this.session,
-        reportToken: this.rozContext.capability,
+        reportToken: this.rozContext.reportToken,
         separator: ' ',
       }),
       ...(!resume && {

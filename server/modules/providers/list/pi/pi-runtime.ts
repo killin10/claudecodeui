@@ -205,7 +205,6 @@ async function startRpc(
     tools: binding.tools,
     approvedRules,
     endpoint: binding.endpoint,
-    token: binding.token,
   };
   const scopeFile = await writePiTempFile(scratchDir, 'turn-scope.json', JSON.stringify(scope));
 
@@ -243,7 +242,7 @@ async function startRpc(
   const rpc = new PiRpc(
     args,
     options.projectPath,
-    { ...process.env, CLOUDCLI_PI_TURN_FILE: scopeFile },
+    { ...process.env, CLOUDCLI_PI_TURN_FILE: scopeFile, CLOUDCLI_PI_ROZ_BEARER: binding.token },
     (event) => turn.event(event),
   );
   turn.rpc = rpc;

@@ -26,7 +26,12 @@ export function rozMcpRouter() {
       res.sendStatus(401);
       return;
     }
-    const response = await handleRozMcpJsonRpc(bearer[1], req.body ?? {});
+    const reportSession = req.get('X-CloudCLI-Report-Session');
+    if (reportSession !== undefined && (!/^[\w-]+$/.test(reportSession) || req.body?.method !== 'tools/call')) {
+      res.sendStatus(401);
+      return;
+    }
+    const response = await handleRozMcpJsonRpc(bearer[1], req.body ?? {}, reportSession);
     if (response.payload === undefined) {
       res.sendStatus(response.status);
       return;

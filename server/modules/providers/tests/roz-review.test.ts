@@ -14,6 +14,49 @@ import { bindPiRozTurn } from '../list/pi/pi-roz.provider.js';
 import { buildPiRpcArgs } from '../list/pi/pi-runtime.js';
 import { registerRozProviderHooks } from '../services/roz-mcp-bridge.service.js';
 
+test('all Roz hosts verify with the run credential and never substitute it for a report token', async t => {
+  const { CodexRozHost } = await import('../list/codex/codex-roz.provider.js');
+  const { prepareRozHost } = await import('../list/opencode/roz-host.provider.js');
+  const run = { owner: 1, task: 't', capability: 'turn', reportToken: '', reviewEnabled: true,
+    context: JSON.stringify({ request: 'work' }) };
+  const tools = [{ name: 'deliver_result' }];
+  const reports: string[] = [];
+  const url = 'http://localhost/fixture';
+  registerRozProviderHooks({
+    resolveActiveContext: () => run,
+    getMcpEndpointUrl: () => url,
+    requiredTools: (_, __, enabled) => enabled ? ['deliver_result', 'request_review'] : ['deliver_result'],
+    handleMcp: async token => {
+      assert.equal(token, run.capability);
+      return { status: 200, payload: { result: { tools } } };
+    },
+    backgroundReportInstructions: async (session, token) => {
+      assert.equal(session, 'app');
+      reports.push(token);
+      return 'helper';
+    },
+  });
+  t.after(() => registerRozProviderHooks(null));
+  const client = {
+    session: { instructions: { entry: { put: async () => {} } } },
+    config: { get: async () => [{ type: 'document', info: { mcp: { servers: { cloudcli_roz: { type: 'remote', url } } } } }] },
+  };
+  const hosts = [
+    () => bindPiRozTurn('/fixture', 'app', 'work'),
+    () => bindAntigravityRozTurn('/fixture', 'app'),
+    () => CodexRozHost.forSession('/fixture', 'app')!.threadOptions(true),
+    () => prepareRozHost(client as never, '/fixture', 'native', run, new AbortController().signal, 'app'),
+  ];
+  for (const host of hosts) await assert.rejects(host(), /task tools/);
+  tools.push({ name: 'request_review' });
+  for (const host of hosts) await host();
+  assert.deepEqual(reports, []);
+  run.reportToken = 'report';
+  for (const host of hosts) await host();
+  assert.deepEqual(reports, hosts.map(() => 'report'));
+  assert.doesNotMatch(rozHostConfig(run)!, /report/);
+});
+
 const verdicts = ['approve_review', 'request_changes', 'escalate_to_user', 'read_memory'];
 
 test('Pi and Antigravity verify only reviewer MCP tools and never provision a detached report client', async t => {

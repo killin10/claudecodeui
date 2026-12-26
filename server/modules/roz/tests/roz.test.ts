@@ -5,7 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, test } from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
+import { closeConnection, findActiveRozContext, getConnection, initializeDatabase, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { createNormalizedMessage, dispatchIdentity } from '@/shared/index.js';
 
 import { RozError, rozStrings } from '../roz-i18n.js';
@@ -1113,7 +1113,7 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
     db.prepare(`UPDATE roz_runs SET session_id=?, submission_id=?, capability=?, state='active', reporting_mode='tools' WHERE id=?`)
       .run(session, submissionId, capability, run.id);
     db.prepare(`UPDATE roz_tasks SET status='running' WHERE id=?`).run(task.id);
-    return { session, submissionId, task, capability };
+    return { session, submissionId, task, capability: findActiveRozContext(root, session, submissionId)!.capability };
   }
   const first = start('first credential');
   const second = start('second credential');
@@ -1143,7 +1143,7 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
   };
   const before = rozService.detail(owner, second.task.id);
   db.prepare('UPDATE roz_sessions SET session_id=? WHERE task_id=?').run(first.session, second.task.id);
-  await call('read_memory', {}, true);
+  assert.equal((await list(second.capability)).status, 401);
   db.prepare('UPDATE roz_sessions SET session_id=? WHERE task_id=?').run(second.session, second.task.id);
   const changes = db.prepare('SELECT total_changes()').pluck();
   const count = changes.get();
@@ -1181,8 +1181,7 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
   }
   db.prepare('UPDATE roz_tasks SET deletion=0 WHERE id=?').run(second.task.id);
   rozService.ensureRozSession(owner, second.task.id, execution('new binding'), true);
-  await call('read_memory', {}, true);
-  assert.equal((await list(second.capability)).status, 200);
+  assert.equal((await list(second.capability)).status, 401);
   sessionControlDb.transition(replacement.submissionId, ['running'], 'succeeded');
   assert.equal((await list(resumed.capability)).status, 401);
 });
@@ -1654,6 +1653,9 @@ test('a manual first check can finish quietly without moving the schedule or hid
 test('a bound task can report after its submission ends and retry a delivered occurrence', async () => {
   const { default: express } = await import('express');
   const { randomBytes } = await import('node:crypto');
+  const { spawn } = await import('node:child_process');
+  const { ROZ_MCP_ENDPOINT_PATH } = await import('../roz-runtime-interceptor.js');
+  const { backgroundReportInstructions } = await import('../roz-report.js');
   const { rozMcpRouter } = await import('../roz-mcp.routes.js');
   const { taskEvents } = await import('../roz-events.js');
   const row = rozService.create(1, execution('background'), {
@@ -1668,7 +1670,7 @@ test('a bound task can report after its submission ends and retry a delivered oc
   // A background handoff is acknowledged while active; the final delivery can arrive later.
   const { handleRozMcpJsonRpc } = await import('../roz-mcp.js');
   const progress = {eventKey:'observed-1',message:'still monitoring'};
-  const ack = await handleRozMcpJsonRpc(capability, { id: 1, method: 'tools/call', params: { name: 'notify_user', arguments: progress } });
+  const ack = await handleRozMcpJsonRpc(capability, { id: 1, method: 'tools/call', params: { name: 'notify_user', arguments: progress } }, 'background');
   assert.equal(ack.status, 200);
   settle(run, 'succeeded', '');
   const events = () => taskEvents(1, 0).filter(e => e.task === row.id);
@@ -1677,15 +1679,28 @@ test('a bound task can report after its submission ends and retry a delivered oc
   assert.equal(rozService.task(1,row.id).status,'running');
   assert.equal(rozService.detail(1, row.id).task.displayStatus, 'awaitingResult');
   const app = express();
-  app.use(express.json(), rozMcpRouter());
+  app.use(ROZ_MCP_ENDPOINT_PATH, express.json(), rozMcpRouter());
   const server = app.listen(0, '127.0.0.1');
   try {
     await new Promise<void>(resolve => server.once('listening', resolve));
     const address = server.address();
     assert.ok(address && typeof address === 'object');
+    await backgroundReportInstructions('background', capability);
+    const script = path.join(root, 'roz-report-clients', 'report.cjs');
+    const retry = await new Promise<string>((resolve, reject) => {
+      const child = spawn(process.execPath, [script, 'background', 'notify_user'], {
+        env: { ...process.env, SERVER_PORT: String(address.port) },
+      });
+      let stdout = '';
+      child.stdout.on('data', chunk => { stdout += chunk; });
+      child.once('error', reject);
+      child.once('close', code => code === 0 ? resolve(stdout.trim()) : reject(new Error('Detached report failed')));
+      child.stdin.end(JSON.stringify(progress));
+    });
+    assert.equal(retry, (ack.payload!.result!.content as { text: string }[])[0].text);
     const call = async (name: string, args: object) => {
-      const response = await fetch('http://127.0.0.1:' + address.port, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + capability },
+      const response = await fetch('http://127.0.0.1:' + address.port + ROZ_MCP_ENDPOINT_PATH, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + capability, 'X-CloudCLI-Report-Session': 'background' },
         body: JSON.stringify({ jsonrpc:'2.0', id:1, method:'tools/call', params:{name, arguments:args} }),
       });
       return (await response.json() as { result: { isError?: boolean } }).result;
@@ -1831,6 +1846,7 @@ test('restart continues an unfinished task once with its original session, execu
   assert.equal(detail.runs.length, 1);
   assert.equal(detail.runs[0].id, active.run.id);
   assert.equal(detail.runs[0].submission, resume.submissionId);
+  sessionControlDb.transition(resume.submissionId, ['queued'], 'running');
   const rozCtx = dispatchIdentity.run(resume.submissionId, () => resolveActiveRozContext(root, active.session));
   assert.equal(rozCtx?.task, active.task.id);
   assert.ok(rozCtx?.capability);
@@ -1879,6 +1895,7 @@ test('restart reattaches a main conversation to its existing context and tool re
   await resumeSessionsAfterRestart();
   const [next] = sessionControlDb.queued().filter(row => row.sessionId === session);
   assert.equal(next.userId, owner);
+  sessionControlDb.transition(next.submissionId, ['queued'], 'running');
   const rozCtx = dispatchIdentity.run(next.submissionId, () => resolveActiveRozContext(root, session));
   assert.ok(rozCtx?.capability);
   const context = JSON.parse(rozCtx.context!);
@@ -1989,6 +2006,12 @@ test('background reporting uses one static helper script with separate private t
   const { backgroundReportInstructions, cleanupReportClient } = await import('../roz-report.js');
   const session = 'report-static-test';
   const token = randomBytes(32).toString('hex');
+  const task = rozService.create(1, execution('helper'), {
+    title: 'Private', requirement: 'Report', criteria: 'Done', requiresApproval: false,
+  });
+  sessionsDb.createAppSession(session, 'opencode', root);
+  getConnection().prepare('UPDATE roz_sessions SET session_id=?, report_token=? WHERE task_id=?').run(session, token, task.id);
+  getConnection().prepare("UPDATE roz_runs SET state='active', reporting_mode='tools', session_id=? WHERE task_id=?").run(session, task.id);
   const dir = path.join(path.dirname(getDatabasePath()), 'roz-report-clients');
   const legacyFile = path.join(dir, `${session}.cjs`);
   const { mkdir } = await import('node:fs/promises');
@@ -2002,6 +2025,7 @@ test('background reporting uses one static helper script with separate private t
   const script = await readFile(path.join(dir, 'report.cjs'), 'utf8');
   assert.ok(!script.includes(token), 'bearer token must never be embedded in static helper script');
   assert.equal((await readFile(path.join(dir, `${session}.token`), 'utf8')).trim(), token);
+  assert.equal((await stat(path.join(dir, `${session}.token`))).mode & 0o777, 0o600);
   await assert.rejects(stat(legacyFile), { code: 'ENOENT' });
   await cleanupReportClient(session);
   await assert.rejects(stat(path.join(dir, `${session}.token`)), { code: 'ENOENT' });
@@ -2583,7 +2607,7 @@ test('separate task default execution persists, survives partial main updates, v
     createdAt: nowIso,
     updatedAt: nowIso,
   });
-  const capability = 'c'.repeat(64);
+  const nonce = 'c'.repeat(64);
   rozDb.insertRun({
     id: 'task-exec-main-run',
     owner,
@@ -2600,7 +2624,8 @@ test('separate task default execution persists, survives partial main updates, v
     priority: 100,
   });
   db.prepare(`UPDATE roz_runs SET state = 'active', session_id = ?, submission_id = ?, capability = ? WHERE id = ?`)
-    .run(appSessionId, submissionId, capability, 'task-exec-main-run');
+    .run(appSessionId, submissionId, nonce, 'task-exec-main-run');
+  const { capability } = findActiveRozContext(directory, appSessionId, submissionId)!;
 
   async function memoryTool(name: string, args: Record<string, unknown>, error = false) {
     const reply = await handleRozMcpJsonRpc(capability, {

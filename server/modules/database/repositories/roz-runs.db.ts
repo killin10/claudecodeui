@@ -1,7 +1,7 @@
 import { getConnection } from '@/modules/database/connection.js';
 import type { RozDetail, RozExecution, RozRun } from '@/shared/index.js';
 
-import { hasRozSessionsTable } from './roz-session.db.js';
+import { hasRozSessionsTable, liveRozRunId } from './roz-session.db.js';
 
 type RozRunRow = {
   role: RozRun['role'];
@@ -33,6 +33,11 @@ function refundReviewRounds(taskId: string, count: number) {
 function toNullableId(value: string | null | undefined): string | null {
   return value && value.length > 0 ? value : null;
 }
+
+// Steering can change the effective policy without changing the dynamic tools
+// Codex froze on thread/start. Both startup migration and worker resume use this value.
+const initialReviewTools = `CASE WHEN json_valid(input) THEN
+  COALESCE(json_extract(input,'$.nativeReviewTools'), json_extract(input,'$.task.reviewPolicy.enabled')) END`;
 
 // Reused inside the claim transaction: an earlier claim in the same scan may
 // have consumed the last opt-in slot or the last run in today's budget.
@@ -72,18 +77,6 @@ const QUEUED_AND_READY = `r.state = 'queued'
       AND earlier.seq < r.seq AND earlier.state IN ('active', 'queued')
   )`;
 
-// The indexed token slot is disjoint from task reporting (which requires a non-null task).
-// Require the same live submission as turn-scoped MCP, plus the private AGY session owner.
-const liveMainBinding = `
-  FROM roz_sessions b
-  JOIN roz_runs r ON r.roz_session_id=b.id AND r.owner=b.owner AND r.session_id=b.session_id
-  JOIN sessions a ON a.session_id=b.session_id AND a.user_id=b.owner AND a.provider=b.provider
-  JOIN session_submissions s ON s.id=r.submission_id AND s.session_id=r.session_id AND s.user_id=r.owner
-  WHERE b.task_id IS NULL AND b.role='executor' AND b.is_current=1 AND b.provider='antigravity'
-    AND a.isArchived=0 AND r.provider=b.provider AND r.kind='main' AND r.task_id IS NULL
-    AND r.scheduled_for IS NULL AND r.trigger_id IS NULL AND r.state='active' AND r.capability IS NOT NULL
-    AND s.state IN ('running', 'waiting-for-input')`;
-
 function decodeRun(row: RozRunRow): RozRun {
   return {
     id: row.id,
@@ -111,6 +104,31 @@ function decodeRun(row: RozRunRow): RozRun {
  */
 export const rozRunsDb = {
   //----------------- AGENT SESSIONS ------------
+
+  // Startup records the public schema once per role and invalidates only threads
+  // that actually froze a previous version. Unstarted bindings have no native tools.
+  syncCodexToolVersions(versions: Record<'main' | 'executor' | 'reviewer' | 'handoff', string>, baseline: Record<string, string>) {
+    const db = getConnection();
+    db.transaction(() => {
+      const get = db.prepare('SELECT value FROM app_config WHERE key=?').pluck();
+      const save = db.prepare(`INSERT INTO app_config(key,value) VALUES (?,?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value`);
+      const retire = db.prepare(`UPDATE roz_sessions AS b SET legacy_tools=1
+        WHERE b.provider='codex' AND b.is_current=1 AND b.legacy_tools=0
+          AND b.session_id IN (SELECT session_id FROM sessions WHERE COALESCE(provider_session_id, '') <> '')
+          AND CASE WHEN b.task_id IS NULL THEN 'main' WHEN b.role='reviewer' THEN 'reviewer'
+            WHEN (SELECT ${initialReviewTools}
+              FROM roz_runs WHERE roz_session_id=b.id AND submission_id IS NOT NULL ORDER BY seq LIMIT 1)
+              THEN 'handoff' ELSE 'executor' END = ?`);
+      for (const [role, version] of Object.entries(versions)) {
+        const key = 'roz.codex-tools.' + role;
+        const previous = get.get(key);
+        if (previous === version) continue;
+        if ((previous ?? baseline[role]) !== version) retire.run(role);
+        save.run(key, version);
+      }
+    })();
+  },
 
   // Codex fixes dynamic tools at thread creation. Only schema upgrades retire main bindings across all owners.
   markLegacyMainTools(owner: number | null, db = getConnection()) {
@@ -148,7 +166,7 @@ export const rozRunsDb = {
     const db = getConnection();
     const taskId = toNullableId(input.task);
     const role = input.role ?? 'executor';
-    const reportToken = toNullableId(input.reportToken);
+    const reportToken = taskId && role === 'executor' ? toNullableId(input.reportToken) : null;
     db.transaction(() => {
       const next = db
         .prepare('SELECT COALESCE(MAX(generation), 0) + 1 AS generation FROM roz_sessions WHERE owner = ? AND task_id IS ? AND role = ?')
@@ -215,7 +233,7 @@ export const rozRunsDb = {
 
   // Roz worker checks the first submitted turn before resuming a thread with fixed native tools.
   executorReviewToolsChanged(rozSessionId: string, enabled: boolean) {
-    const initial = getConnection().prepare(`SELECT COALESCE(json_extract(input, '$.nativeReviewTools'), json_extract(input, '$.task.reviewPolicy.enabled'))
+    const initial = getConnection().prepare(`SELECT ${initialReviewTools}
       FROM roz_runs WHERE roz_session_id = ? AND submission_id IS NOT NULL ORDER BY seq LIMIT 1`)
       .pluck().get(rozSessionId);
     return initial !== undefined && Boolean(initial) !== enabled;
@@ -280,37 +298,16 @@ export const rozRunsDb = {
     return row?.directory;
   },
 
-  /** Providers exchange only a verified Antigravity main turn for its session's MCP credential. */
-  ensureMainMcpToken(session: string, owner: number, capability: string, fresh: string): string | undefined {
-    const db = getConnection();
-    const binding = db.prepare(`SELECT b.id, b.report_token ${liveMainBinding}
-      AND b.session_id=? AND b.owner=? AND r.capability=?`).get(session, owner, capability) as
-      { id: string; report_token: string | null } | undefined;
-    if (!binding) return undefined;
-    if (binding.report_token) return binding.report_token;
-    return db.prepare(`UPDATE roz_sessions SET report_token=?
-      WHERE id=? AND is_current=1 AND report_token IS NULL RETURNING report_token`)
-      .pluck().get(fresh, binding.id) as string | undefined;
-  },
-
-  /** Providers revoke the previous native conversation's bearer on a context reset. */
+  // Antigravity context reset also invalidates its live main turn.
   revokeMainMcpToken(session: string) {
-    getConnection().prepare("UPDATE roz_sessions SET report_token=NULL WHERE session_id=? AND task_id IS NULL AND provider='antigravity'")
-      .run(session);
-  },
-
-  /** Roz MCP pins subsequent checks to the actual turn capability, never the reusable bearer. */
-  findLiveMainRunByToken(token: string) {
-    const rows = getConnection().prepare(`SELECT r.*, b.role ${liveMainBinding} AND b.report_token=? LIMIT 2`)
-      .all(token) as RozRunRow[];
-    const [row] = rows;
-    if (rows.length !== 1 || !row.capability) return undefined;
-    return { ...decodeRun(row), capability: row.capability };
+    getConnection().prepare(`UPDATE roz_runs SET capability=NULL WHERE session_id=? AND task_id IS NULL
+      AND provider='antigravity' AND state='active'`).run(session);
   },
 
   ensureRozSessionReportToken(rozSessionId: string, reportToken: string) {
     getConnection()
-      .prepare('UPDATE roz_sessions SET report_token = ? WHERE id = ? AND report_token IS NULL')
+      .prepare(`UPDATE roz_sessions SET report_token = ? WHERE id = ? AND report_token IS NULL
+        AND is_current=1 AND task_id IS NOT NULL AND role='executor'`)
       .run(toNullableId(reportToken), rozSessionId);
   },
 
@@ -858,8 +855,8 @@ export const rozRunsDb = {
     const row = getConnection().prepare(`SELECT reported, (
       SELECT MAX(e.id) FROM roz_timeline_entries e
       WHERE e.run_id = r.id AND e.entry_kind = 'task_event' AND e.role = 'progress'
-    ) AS progress FROM roz_runs r WHERE r.capability = ? AND r.state = 'active'`)
-      .get(capability) as { reported: number; progress: number | null } | undefined;
+    ) AS progress FROM roz_runs r WHERE r.id = ? AND r.state = 'active'`)
+      .get(liveRozRunId(capability) ?? null) as { reported: number; progress: number | null } | undefined;
     return { reported: Boolean(row?.reported), progress: row?.progress ?? 0 };
   },
 
@@ -894,38 +891,39 @@ export const rozRunsDb = {
     getConnection().prepare('DELETE FROM roz_runs WHERE owner = ? AND task_id = ?').run(owner, taskId);
   },
 
-  // MCP selects main tools by the absence of a task. Only a current interactive binding may meet that test.
-  findLiveRunByCapability(capability: string): (RozRun & { capability: string }) | undefined {
-    const row = getConnection()
-      .prepare(
-        `SELECT r.*, b.role FROM roz_runs r
-         JOIN roz_sessions b ON b.id = r.roz_session_id AND b.owner = r.owner AND b.task_id IS r.task_id
-         JOIN session_submissions s ON s.id = r.submission_id
-         WHERE r.capability = ? AND s.user_id = r.owner AND s.session_id = r.session_id
-           AND r.state = 'active' AND s.state IN ('running', 'waiting-for-input')
-           AND (r.task_id IS NOT NULL OR (r.kind='main' AND r.scheduled_for IS NULL AND r.trigger_id IS NULL
-             AND b.role='executor' AND b.is_current=1 AND b.session_id=r.session_id))`,
-      )
-      .get(capability) as RozRunRow | undefined;
-    return row ? { ...decodeRun(row), capability: row.capability ?? '' } : undefined;
+  findLiveRunByCapability(capability: string) {
+    const id = liveRozRunId(capability);
+    if (!id) return;
+    const row = getConnection().prepare(`SELECT r.*, b.role FROM roz_runs r
+      JOIN roz_sessions b ON b.id=r.roz_session_id WHERE r.id=?`).get(id) as RozRunRow;
+    return { ...decodeRun(row), capability };
   },
 
-  findReportingRunByToken(token: string): (RozRun & { capability: string }) | undefined {
+  findReportingRunByToken(token: string, session: string) {
     const row = getConnection()
       .prepare(
-        `SELECT r.*, b.role, b.report_token AS report_capability
+        `SELECT r.*, b.role
          FROM roz_sessions b
          JOIN roz_runs r ON r.roz_session_id = b.id AND r.session_id = b.session_id
            AND r.owner = b.owner AND r.task_id IS b.task_id
-         WHERE b.report_token = ? AND b.role = 'executor' AND b.task_id IS NOT NULL AND b.session_id IS NOT NULL
+         JOIN sessions a ON a.session_id=b.session_id AND a.provider=b.provider AND a.isArchived=0
+           AND (a.user_id=b.owner OR (a.user_id IS NULL AND b.provider<>'antigravity'))
+         JOIN roz_tasks t ON t.id=b.task_id AND t.owner=b.owner AND t.deletion=0
+         WHERE b.report_token = ? AND b.role = 'executor' AND b.task_id IS NOT NULL AND b.session_id = ?
+           AND r.kind='task' AND r.provider=b.provider AND r.reporting_mode='tools'
+           AND CASE WHEN json_valid(r.input) THEN json_extract(r.input,'$.review.action') IS NOT 'request_review' END
+           AND (r.submission_id IS NULL OR EXISTS (SELECT 1 FROM session_submissions sub
+             WHERE sub.id=r.submission_id AND sub.session_id=r.session_id AND sub.user_id=r.owner))
            AND b.is_current = 1 AND r.state IN ('active', 'succeeded')
+           AND r.id = (SELECT last.id FROM roz_runs last
+             WHERE last.roz_session_id=b.id AND last.session_id=b.session_id
+             ORDER BY last.seq DESC, last.created_at DESC LIMIT 1)
            AND NOT EXISTS (SELECT 1 FROM roz_runs newer JOIN roz_sessions s ON s.id = newer.roz_session_id
              WHERE newer.task_id = r.task_id AND newer.owner = r.owner AND newer.seq > r.seq
              AND s.role = 'reviewer' AND newer.state IN ('queued','active'))
-         ORDER BY r.seq DESC, r.created_at DESC
          LIMIT 1`,
       )
-      .get(token) as (RozRunRow & { report_capability: string }) | undefined;
-    return row ? { ...decodeRun(row), capability: row.report_capability } : undefined;
+      .get(token, session) as RozRunRow | undefined;
+    return row ? { ...decodeRun(row), capability: token, reportSession: session } : undefined;
   },
 };

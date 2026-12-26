@@ -154,7 +154,7 @@ export async function prepareRozHost(
   client: OpenCodeClient,
   directory: string,
   sessionID: string,
-  roz: { owner: number; task: string; role?: string; capability: string; context?: string | null },
+  roz: { owner: number; task: string; role?: string; capability: string; reportToken?: string; reviewEnabled?: boolean; context?: string | null },
   signal: AbortSignal,
   appSessionId?: string | null,
 ): Promise<boolean> {
@@ -168,7 +168,7 @@ export async function prepareRozHost(
       task: roz.task,
       reviewer: roz.role === 'reviewer',
       sessionId: reportSessionId,
-      reportToken: roz.capability,
+      reportToken: roz.reportToken,
       separator: ' ',
     }),
   }, { signal });
@@ -192,6 +192,7 @@ export async function prepareRozHost(
     owner: roz.owner,
     task: roz.task,
     reviewer: roz.role === 'reviewer',
+    reviewEnabled: roz.reviewEnabled,
     signal,
     timeoutMs: 5_000,
   });

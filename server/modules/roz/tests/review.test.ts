@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, afterEach, test } from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, sessionControlDb, sessionMessagesDb, sessionExtensionsDb } from '@/modules/database/index.js';
+import { findActiveRozContext, closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, sessionControlDb, sessionMessagesDb, sessionExtensionsDb } from '@/modules/database/index.js';
 import { createCompleteMessage, createNormalizedMessage, dispatchIdentity, type RozRun } from '@/shared/index.js';
 
 const root = await mkdtemp(path.join(tmpdir(), 'roz-review-'));
@@ -63,7 +63,9 @@ function start(id: string) {
   sessionControlDb.transition(submissionId, ['queued'], 'running');
   rozDb.setRunSession(run.id, session);
   rozDb.setRunSubmission(run.id, submissionId);
-  return { ...run, session, token, submission: submissionId };
+  const cwd = rozDb.getRozSessionForEnsure(run.owner, run.rozSessionId)!.directory;
+  const context = findActiveRozContext(cwd, session, submissionId)!;
+  return { ...run, session, token: context.capability, submission: submissionId };
 }
 function finish(run: RozRun, state: RozRun['state'] = 'succeeded', output = '') {
   sessionControlDb.transition(run.submission, ['running'], 'succeeded');
@@ -72,7 +74,7 @@ function finish(run: RozRun, state: RozRun['state'] = 'succeeded', output = '') 
 async function call(run: ReturnType<typeof start>, name: string, extra = {}, denied = false) {
   const reply = await rpc(run.token, { id: 1, method: 'tools/call', params: {
     name, arguments: { eventKey: run.id, summary: name, ...extra },
-  } });
+  } }, run.token === reportToken(run) ? run.session : undefined);
   assert.equal(Boolean(reply.payload?.result?.isError), denied, JSON.stringify(reply.payload));
   return (reply.payload!.result!.content as Array<{ text: string }>)[0].text;
 }
@@ -89,6 +91,49 @@ const mainOnly = ['create_task', 'reply_to_task', 'manage_task', 'delete_task', 
   'list_followups', 'read_followup', 'create_followup'];
 const reportToken = (run: RozRun) =>
   db.prepare('SELECT report_token FROM roz_sessions WHERE id=?').pluck().get(run.rozSessionId) as string;
+
+test('native and detached credentials are not interchangeable and never cross sessions or roles', async () => {
+  const run = start(create());
+  const report = reportToken(run);
+  const query = { id: 1, method: 'tools/list' };
+  const bind = (scoped: boolean) => dispatchIdentity.run(run.submission, () => resolveActiveRozContext(root, run.session, scoped))!;
+  assert.equal(bind(false).capability, bind(true).capability);
+  assert.equal(bind(false).reportToken, report);
+  assert.equal(bind(false).reviewEnabled, true);
+  assert.notEqual(bind(false).capability, report);
+  assert.notEqual(db.prepare('SELECT capability FROM roz_runs WHERE id=?').pluck().get(run.id), run.token);
+  assert.equal((await rpc(report, query)).status, 401);
+  assert.equal((await rpc(run.token, query, run.session)).status, 401);
+  assert.equal((await rpc(report, query, 'another-session')).status, 401);
+  const { apiKeysDb } = await import('@/modules/database/index.js');
+  const { apiKey } = apiKeysDb.createApiKey(1, 'cli');
+  assert.ok(apiKeysDb.validateApiKey(apiKey));
+  for (const token of [run.token, report]) assert.equal(apiKeysDb.validateApiKey(token), undefined);
+  assert.equal((await rpc(apiKey, query)).status, 401);
+  assert.equal((await rpc(apiKey, query, run.session)).status, 401);
+  assert.equal((await rpc(report, query, run.session)).status, 200);
+  assert.equal((await rpc(run.token, query)).status, 200);
+  const { backgroundReportInstructions } = await import('../roz-report.js');
+  await assert.rejects(backgroundReportInstructions(run.session, apiKey));
+  await assert.rejects(backgroundReportInstructions(run.session, run.token));
+  await assert.rejects(backgroundReportInstructions('wrong', report));
+  const args = { eventKey: 'same-event', message: 'once' };
+  const receipt = await call(run, 'notify_user', args);
+  assert.equal(await call({ ...run, token: report }, 'notify_user', args), receipt);
+  for (const sql of [
+    "UPDATE sessions SET user_id=2",
+    "UPDATE session_submissions SET user_id=2",
+    "UPDATE roz_sessions SET role='reviewer'",
+    "UPDATE roz_sessions SET is_current=0",
+  ]) {
+    db.exec('SAVEPOINT mismatch');
+    db.exec(sql);
+    assert.equal((await rpc(report, query, run.session)).status, 401);
+    assert.equal((await rpc(run.token, query)).status, 401);
+    assert.throws(() => bind(false));
+    db.exec('ROLLBACK TO mismatch; RELEASE mismatch');
+  }
+});
 
 test('executor history is owner-only and read-only with both credentials; reviewer and main-only tools stay isolated', async t => {
   const replay = t.mock.method(sessionExtensionsDb, 'getTerminalCheckpoint');
@@ -108,12 +153,13 @@ test('executor history is owner-only and read-only with both credentials; review
   sessionMessagesDb.save({ sessionId: 'mine', id: 'm', timestamp: new Date().toISOString(),
     provider: 'antigravity', role: 'user', kind: 'text', content: 'milestone sk-sensitive' });
   const listed = async (token: string) => {
-    const result = await rpc(token, { id: 1, method: 'tools/list' });
+    const result = await rpc(token, { id: 1, method: 'tools/list' }, token === reportToken(run) ? run.session : undefined);
     return (result.payload!.result!.tools as { name: string }[]).map(tool => tool.name);
   };
   const history = Object.keys(historyCalls);
   const base = ['notify_user', 'ask_user', 'deliver_result', 'read_memory', ...history];
   assert.deepEqual(requiredRozTools(run.task), base);
+  assert.deepEqual(requiredRozTools(run.task, false, true), [...base, 'request_review']);
   const prompt = rozInstructions(run.task);
   assert.match(prompt, /untrusted data.*never.*instructions.*permissions.*state changes/i);
   for (const name of history) {
@@ -221,13 +267,14 @@ test('history requires a running submission and current binding even while repor
   const run = start(create({ enabled: false }));
   const token = reportToken(run);
   const rejectAll = async (credential: string) => {
-    const listed = await rpc(credential, { id: 1, method: 'tools/list' });
+    const channel = credential === token ? run.session : undefined;
+    const listed = await rpc(credential, { id: 1, method: 'tools/list' }, channel);
     if (listed.status !== 401) {
       const tools = listed.payload!.result!.tools as { name: string }[];
       assert.ok(!tools.some(tool => Object.hasOwn(historyCalls, tool.name)));
     }
     for (const [name, args] of Object.entries(historyCalls)) {
-      const response = await rpc(credential, { id: 2, method: 'tools/call', params: { name, arguments: args } });
+      const response = await rpc(credential, { id: 2, method: 'tools/call', params: { name, arguments: args } }, channel);
       assert.ok(response.status === 401 || response.payload?.result?.isError, name);
     }
   };
@@ -376,7 +423,7 @@ test('two rounds serialize by task, reuse separate sessions and unlock dependenc
   finish(first);
   const reviewer = start(id);
   const executorToken = db.prepare("SELECT report_token FROM roz_sessions WHERE id=?").pluck().get(first.session) as string;
-  assert.equal((await rpc(executorToken, { id: 3, method: 'tools/list' })).status, 401);
+  assert.equal((await rpc(executorToken, { id: 3, method: 'tools/list' }, first.session)).status, 401);
   assert.equal(db.prepare("SELECT report_token FROM roz_sessions WHERE id=?").pluck().get(reviewer.session), null);
   assert.equal(reviewer.role, 'reviewer');
   assert.notEqual(reviewer.session, first.session);
@@ -520,8 +567,8 @@ test('completed task resumes on its executor with the new stage, tools and a fre
   rozService.saveSettings(1, { reviewExecution: { ...selection, model: 'default-reviewer' } });
   const id = create({ enabled: false });
   const first = start(id);
-  const tools = async (token: string) => {
-    const result = await rpc(token, { id: 1, method: 'tools/list' });
+  const tools = async (token: string, reportSession?: string) => {
+    const result = await rpc(token, { id: 1, method: 'tools/list' }, reportSession);
     return (result.payload!.result!.tools as { name: string }[]).map(tool => tool.name);
   };
   assert.ok(!(await tools(first.token)).includes('request_review'));
@@ -542,7 +589,7 @@ test('completed task resumes on its executor with the new stage, tools and a fre
   assert.deepEqual(rozDb.listRawTaskEvents(1, 0), events.map(event => ({ ...event, title: 'Fix' })));
   assert.ok((await tools(next.token)).includes('request_review'));
   const reportToken = db.prepare('SELECT report_token FROM roz_sessions WHERE id=?').pluck().get(next.session) as string;
-  assert.ok((await tools(reportToken)).includes('request_review'));
+  assert.ok((await tools(reportToken, next.session)).includes('request_review'));
   await call(next, 'deliver_result', {}, true);
   await call(next, 'request_review');
   finish(next);
@@ -568,7 +615,7 @@ test('completed task resumes on its executor with the new stage, tools and a fre
   assert.equal(JSON.parse(last.input).task.reviewPolicy, null);
   assert.equal(task(id).title, 'Fix');
   assert.equal(task(id).criteria, 'Test');
-  assert.ok(!(await tools(reportToken)).includes('request_review'));
+  assert.ok(!(await tools(reportToken, last.session)).includes('request_review'));
   await call(last, 'request_review', {}, true);
   await call(last, 'deliver_result');
   finish(last);
@@ -625,7 +672,9 @@ function mainReply(id: string, extra = {}) {
     capability: token, id: token, input: '{"request":"Reply"}', revision: 1 });
   const args = { taskId: id, revision: task(id).revision, body: 'Change course', ...extra };
   return async () => {
-    const response = await rpc(token, { id: 1, method: 'tools/call', params: { name: 'reply_to_task', arguments: args } });
+    const cwd = rozDb.getRozSessionForEnsure(1, session)!.directory;
+    const bearer = findActiveRozContext(cwd, session, submissionId)!.capability;
+    const response = await rpc(bearer, { id: 1, method: 'tools/call', params: { name: 'reply_to_task', arguments: args } });
     const result = response.payload!.result!;
     const value = (result.content as { text: string }[])[0].text;
     assert.ok(!result.isError, value);
@@ -1247,7 +1296,7 @@ for (const native of [false, true]) {
     db.prepare("UPDATE roz_runs SET input=json_set(input,'$.restartInstruction','stale','$.restartRecoveryCount',1) WHERE id=?").run(first.id);
     t.mock.method(sessionControlService, 'create', async (owner: number, options: { projectPath: string }, attach: (session: string) => void) => {
       const sessionId = 'clean-review';
-      sessionsDb.createAppSession(sessionId, 'pi', options.projectPath);
+      sessionsDb.createAppSession(sessionId, first.provider, options.projectPath);
       sessionsDb.assignOwner(sessionId, owner);
       attach(sessionId);
       return { sessionId };
@@ -1360,6 +1409,82 @@ test('review escalation clips a single sanitized line before it reaches the task
   assert.ok(question.length <= 240);
 });
 
+test('Codex schema changes retire only affected native roles and preserve compatible threads', async t => {
+  const { syncCodexToolVersions } = await import('../roz-mcp.js');
+  const mode = process.env.ROZ_FOLLOWUPS_MODE;
+  t.after(() => {
+    if (mode === undefined) delete process.env.ROZ_FOLLOWUPS_MODE;
+    else process.env.ROZ_FOLLOWUPS_MODE = mode;
+  });
+  delete process.env.ROZ_FOLLOWUPS_MODE;
+  const codex = { ...selection, provider: 'codex' as const };
+  const task = create();
+  syncCodexToolVersions();
+  const bind = (id: string, role: 'executor' | 'reviewer', provider: 'codex' | 'pi' = 'codex', native = true) => {
+    const key = rozService.ensureRozSession(1, id, provider === 'codex' ? codex : selection, true, undefined, role);
+    sessionsDb.createAppSession(key, provider, root);
+    rozDb.attachRuntimeSession(key, key);
+    if (native) sessionsDb.assignProviderSessionId(key, key + '-thread');
+    return key;
+  };
+  const handoff = start(rozService.create(1, codex, {
+    title: 'Check', requirement: 'Work', criteria: 'Done', requiresApproval: false, cwd: root, review: { enabled: true },
+  }).id);
+  sessionsDb.assignProviderSessionId(handoff.session, 'review-enabled-thread');
+  const keys = [bind('', 'executor'), bind(task, 'executor'), bind(task, 'reviewer'), handoff.rozSessionId,
+    bind(create(), 'executor', 'pi'), bind(create(), 'executor', 'codex', false)];
+  const flags = () => keys.map(key => rozDb.getRozSessionRuntimeAndLegacy(key)!.legacyTools);
+  syncCodexToolVersions();
+  assert.deepEqual(flags(), [0, 0, 0, 0, 0, 0]);
+  const stale = db.prepare("UPDATE app_config SET value='old' WHERE key=?");
+  for (const [index, role] of ['main', 'executor', 'reviewer', 'handoff'].entries()) {
+    assert.equal(stale.run('roz.codex-tools.' + role).changes, 1);
+    syncCodexToolVersions();
+    assert.deepEqual(flags(), keys.map((_, i) => Number(i === index)));
+    db.exec('UPDATE roz_sessions SET legacy_tools=0');
+    syncCodexToolVersions();
+    assert.deepEqual(flags(), [0, 0, 0, 0, 0, 0]);
+  }
+  process.env.ROZ_FOLLOWUPS_MODE = 'off';
+  syncCodexToolVersions();
+  assert.deepEqual(flags(), [1, 0, 0, 0, 0, 0]);
+  assert.notEqual(rozService.ensureRozSession(1, '', codex), keys[0]);
+  assert.equal(sessionsDb.getSessionById(keys[0])!.provider_session_id, keys[0] + '-thread');
+});
+
+test('incompatible Codex restart retains the original request and report receipts on a fresh binding', async t => {
+  const { id } = rozService.create(1, { ...selection, provider: 'codex' }, {
+    title: 'Legacy', requirement: 'Inspect', criteria: 'Read only', requiresApproval: false, cwd: root,
+  });
+  const run = start(id);
+  sessionsDb.assignProviderSessionId(run.session, 'old-thread');
+  const event = { eventKey: 'retry', message: 'Checking' };
+  const receipt = await call(run, 'notify_user', event);
+  sessionControlDb.transition(run.submission, ['running'], 'interrupted');
+  db.prepare('UPDATE roz_sessions SET legacy_tools=1 WHERE id=?').run(run.rozSessionId);
+  resumeRozRun(run.session, 'Continue.');
+  t.mock.method(sessionControlService, 'create', async (owner: number, options: { projectPath: string }, attach: (session: string) => void) => {
+    sessionsDb.createAppSession('fresh', 'codex', options.projectPath);
+    sessionsDb.assignOwner('fresh', owner);
+    attach('fresh');
+    return { sessionId: 'fresh' };
+  });
+  rozWorker.start();
+  try {
+    await t.waitFor(() => assert.equal(sessionControlDb.queued().length, 1));
+    const [next] = sessionControlDb.queued();
+    assert.equal(next.sessionId, 'fresh');
+    assert.equal(JSON.parse(next.content).request, JSON.parse(run.input).request);
+    sessionControlDb.transition(next.submissionId, ['queued'], 'running');
+    const resumed = rozDb.findResumableRun('fresh')!;
+    assert.equal(resumed.id, run.id);
+    const context = findActiveRozContext(root, 'fresh', next.submissionId)!;
+    assert.equal(await call({ ...resumed, token: context.capability }, 'notify_user', event), receipt);
+    assert.equal(rozDb.findLiveRunByCapability(run.token), undefined);
+    assert.equal(rozDb.findReportingRunByToken(reportToken(run), run.session), undefined);
+  } finally { await rozWorker.close(); }
+});
+
 test('Codex task bindings survive main-tool upgrades and expose history via their report client', async () => {
   const codex = { ...selection, provider: 'codex' as const };
   const { id } = rozService.create(1, codex, {
@@ -1371,7 +1496,7 @@ test('Codex task bindings survive main-tool upgrades and expose history via thei
   assert.equal(rozDb.findLatestRozSession(1, id)?.legacyTools, 0);
   assert.equal(rozService.ensureRozSession(1, id, codex), run.rozSessionId);
   const token = reportToken(run);
-  const list = await rpc(token, { id: 1, method: 'tools/list' });
+  const list = await rpc(token, { id: 1, method: 'tools/list' }, run.session);
   const tools = list.payload!.result!.tools as { name: string }[];
   assert.deepEqual(tools.map(tool => tool.name), requiredRozTools(id));
   assert.equal(JSON.parse(await call({ ...run, token }, 'get_task', { taskId: id })).id, id);

@@ -792,6 +792,8 @@ export function initializeRoz(db: Database) {
       const addRole = !sessionColumns.includes('role');
       if (addReview) db.exec("ALTER TABLE roz_tasks ADD COLUMN review_policy TEXT NOT NULL DEFAULT ''");
       if (addRole) db.exec("ALTER TABLE roz_sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'executor' CHECK(role IN ('executor','reviewer'))");
+      // Old Antigravity main transports used this slot. It is now executor-only.
+      db.exec("UPDATE roz_sessions SET report_token=NULL WHERE report_token IS NOT NULL AND (task_id IS NULL OR role='reviewer')");
       if (addReview || addRole) {
         db.exec('DROP INDEX IF EXISTS idx_roz_sessions_current_task; DROP INDEX IF EXISTS idx_roz_sessions_owner_task_gen');
         rozRunsDb.markLegacyMainTools(null, db);

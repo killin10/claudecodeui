@@ -9,6 +9,7 @@ import { after, beforeEach, afterEach, test } from 'node:test';
 import express from 'express';
 
 import {
+  findActiveRozContext,
   closeConnection,
   getConnection,
   initializeDatabase,
@@ -575,7 +576,8 @@ test('duplicate and absent native text require selection; live main tools read o
       input: '{}',
     });
     const answer = rozDb.insertMessage(1, '', 'assistant', 'Answer ' + id, '', id);
-    return { id, input, submissionId, capability, answer };
+    const cwd = rozDb.getRozSessionForEnsure(1, binding)!.directory;
+    return { id, input, submissionId, capability: findActiveRozContext(cwd, session, submissionId)!.capability, answer };
   };
   const first = native('Repeated');
   const args = { role: 'user', body: 'Repeated', session };
@@ -602,6 +604,8 @@ test('duplicate and absent native text require selection; live main tools read o
   assert.equal((await call('close_followup', { id }))?.isError, true);
   assert.equal(mainTaskContext(1, '[Test](/roz?followupSource=' + id + ')').workingMemory, undefined);
   const tools = (await rpc(first.capability, { id: 1, method: 'tools/list' })).payload?.result?.tools as {name:string}[];
+  assert.deepEqual(tools.map(t => t.name), requiredRozTools(''));
+  assert.equal(tools.length, 17);
   assert.deepEqual(tools.filter(t => t.name.includes('followup')).map(t => t.name).sort(),
     ['create_followup', 'list_followups', 'read_followup']);
   const add = (args: object) => call('create_followup', args);
@@ -624,7 +628,13 @@ test('duplicate and absent native text require selection; live main tools read o
   for (const extra of [{ owner: 2 }, { sourceRef: 'https://evil' }, { action: 'close' }, { title: '' }])
     assert.equal((await add({ title: 'Skip', ...extra }))?.isError, true);
   process.env.ROZ_FOLLOWUPS_MODE = 'off';
-  assert.match(JSON.stringify(await add({ title: 'Off' })), /disabled|off/i);
+  assert.equal((await add({ title: 'Off' }))?.isError, true);
+  const disabled = (await rpc(first.capability, { id: 1, method: 'tools/list' })).payload!.result!.tools as { name: string }[];
+  assert.deepEqual(disabled.map(t => t.name), requiredRozTools(''));
+  assert.equal(disabled.length, 14);
+  const { rozInstructions } = await import('../roz-report.js');
+  assert.doesNotMatch(rozInstructions(''), /create_followup/);
+  assert.ok(!disabled.some(t => t.name.includes('followup')));
   delete process.env.ROZ_FOLLOWUPS_MODE;
   assert.equal(followups.list(1).items.length, 3);
   for (const patch of ["kind='heartbeat'", "scheduled_for='2026-12-23'"]) {
@@ -776,6 +786,8 @@ test('executor cannot enumerate or read arbitrary Follow-ups, including by guess
   sessionControlDb.transition(submissionId, ['queued'], 'running');
   rozDb.setRunSession(run.id, session);
   rozDb.setRunSubmission(run.id, submissionId);
+  const cwd = rozDb.getRozSessionForEnsure(1, run.rozSessionId)!.directory;
+  run.token = findActiveRozContext(cwd, session, submissionId)!.capability;
   const { rozInstructions } = await import('../roz-report.js');
   assert.match(rozInstructions(''), /create_followup.*this turn/);
   assert.doesNotMatch(rozInstructions(run.task), /create_followup/);

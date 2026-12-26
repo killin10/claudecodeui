@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { rozDb } from '@/modules/database/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 import { backgroundReportInstructions } from '../roz-report.js';
@@ -51,8 +52,13 @@ test('STATIC_REPORT_SCRIPT strips only Roz prefixes and leaves other tool names 
 
   const sessionId = 'report-prefix-session';
   const token = 'a'.repeat(64);
+  t.mock.method(rozDb, 'findReportingRunByToken', () => ({ session: sessionId }));
+  t.mock.method(rozDb, 'findLiveRunByCapability', () => undefined);
   await backgroundReportInstructions(sessionId, token);
   const scriptPath = path.join(root, 'roz-report-clients', 'report.cjs');
+  const { upgradeReportClient } = await import('../roz-report.js');
+  await writeFile(scriptPath, '// legacy static script');
+  await upgradeReportClient();
   const captureLog = path.join(root, 'captured-requests.jsonl');
   const fetchPreload = path.join(root, 'mock-fetch.cjs');
 
@@ -113,5 +119,6 @@ globalThis.fetch = async (url, init) => {
     ['deliver_result', 'ask_user', 'notify_user', 'mcp__cloudcli_assistant__deliver_result',
       'cloudcli_assistant:ask_user', 'assistant_notify_user', 'ask_user'],
   );
+  assert.ok(captured.every((entry) => entry.headers['X-CloudCLI-Report-Session'] === sessionId));
   assert.ok(captured.every((entry) => entry.headers.Authorization === `Bearer ${token}`));
 });

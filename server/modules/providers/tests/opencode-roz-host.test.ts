@@ -169,7 +169,8 @@ test('OpenCode task host keys background report instructions by appSessionId whe
         },
       },
     }),
-    backgroundReportInstructions: async (session) => {
+    backgroundReportInstructions: async (session, token) => {
+      assert.equal(token, 'b'.repeat(64));
       recordedSessions.push(session);
       return 'report';
     },
@@ -178,7 +179,7 @@ test('OpenCode task host keys background report instructions by appSessionId whe
     client,
     root,
     'ses_native_123',
-    { owner: 1, task: 'task-1', capability: 'a'.repeat(64) },
+    { owner: 1, task: 'task-1', capability: 'a'.repeat(64), reportToken: 'b'.repeat(64) },
     new AbortController().signal,
     'app-session-uuid-1',
   );

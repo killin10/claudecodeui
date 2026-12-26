@@ -6,6 +6,7 @@ import {
   rozWorker,
   ROZ_MCP_ENDPOINT_PATH,
   registerRozRuntime,
+  prepareRozTools,
 } from '@/modules/roz/index.js';
 import {
   createSessionControlRouter,
@@ -47,6 +48,7 @@ export function mountForkAuthenticatedRoutes(
  * Consumed by `server/index.ts`.
  */
 export async function prepareForkServices(reconcileBrowserMcp: () => Promise<void>): Promise<void> {
+  await prepareRozTools();
   await reconcileBrowserMcp().catch((error) => {
     console.error('[Browser] Could not refresh managed MCP registrations:', error);
   });

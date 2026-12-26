@@ -4,8 +4,8 @@ import { registerRozProviderHooks } from '@/modules/providers/index.js';
 import { registerRozRestartResumer } from '@/modules/session-control/index.js';
 
 import { rozStrings } from './roz-i18n.js';
-import { handleRozMcpJsonRpc, requiredRozTools } from './roz-mcp.js';
-import { rozInstructions, backgroundReportInstructions } from './roz-report.js';
+import { handleRozMcpJsonRpc, requiredRozTools, syncCodexToolVersions } from './roz-mcp.js';
+import { rozInstructions, backgroundReportInstructions, upgradeReportClient } from './roz-report.js';
 import { rozNotificationTitle, resumeRozRun, runRozChat } from './roz-session.js';
 import {
   getRozMcpEndpointUrl,
@@ -18,6 +18,12 @@ export { rozRouter } from './roz.routes.js';
 export { rozMcpRouter } from './roz-mcp.routes.js';
 export { rozWorker } from './roz-worker.js';
 export { ROZ_MCP_ENDPOINT_PATH } from './roz-runtime-interceptor.js';
+
+/** Called by fork-bootstrap after SQLite initialization, before admission and restart recovery. */
+export async function prepareRozTools() {
+  syncCodexToolVersions();
+  await upgradeReportClient();
+}
 
 /**
  * Registers all roz runtime interceptors, provider hooks, and restart hooks in one call.

@@ -172,6 +172,17 @@ export function resumeRozRun(session: string, instruction: string, hasNativeHist
     return;
   }
 
+  if (run.provider === 'codex' && rozDb.getRozSessionRuntimeAndLegacy(run.rozSessionId)?.legacyTools) {
+    // thread/resume cannot update dynamicTools. Re-enter worker submission with
+    // the same logical run, review budget and original report receipt namespace.
+    if (isTaskRunInput(input)) input.reportBinding ??= run.rozSessionId;
+    input.restartInstruction = instruction;
+    rozDb.updateRunForRestart(run.id, null, randomBytes(32).toString('hex'), serializeRozRunInput(input));
+    rozService.replaceRozSession(run);
+    wakeRozWorker();
+    return;
+  }
+
   // Keep the same logical run (including its MCP command receipts) and resume the native history.
   const next = sessionControlService.enqueue(owner, session, instruction, {
     model: run.model,

@@ -14,7 +14,7 @@ process.env.HOME = root;
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.DATABASE_PATH = path.join(root, 'auth.db');
 writeFileSync(process.env.DATABASE_PATH, '');
-const { closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, sessionControlDb, projectsDb, rozWorkspace } = await import('@/modules/database/index.js');
+const { findActiveRozContext, closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, sessionControlDb, projectsDb, rozWorkspace } = await import('@/modules/database/index.js');
 const { rozService } = await import('../roz.service.js');
 const { rozWorker } = await import('../roz-worker.js');
 const { handleRozMcpJsonRpc } = await import('../roz-mcp.js');
@@ -30,9 +30,10 @@ const main = rozService.ensureRozSession(1, '', selection);
 sessionsDb.createAppSession(main, 'pi', root);
 rozDb.attachRuntimeSession(main, main);
 const now = new Date().toISOString();
-const token = 'a'.repeat(64);
+const nonce = 'a'.repeat(64);
 sessionControlDb.insert({ submissionId: main, sessionId: main, userId: 1, content: 'create', options: {}, state: 'running', result: [], error: null, createdAt: now, updatedAt: now });
-rozDb.insertActiveMainRun({ ...selection, owner: 1, id: main, revision: 1, rozSessionId: main, session: main, submission: main, input: '{"request":"create"}', capability: token });
+rozDb.insertActiveMainRun({ ...selection, owner: 1, id: main, revision: 1, rozSessionId: main, session: main, submission: main, input: '{"request":"create"}', capability: nonce });
+const token = findActiveRozContext(rozDb.getRozSessionForEnsure(1, main)!.directory, main, main)!.capability;
 const managed = path.join(root, 'roz-worktrees');
 let repo: string;
 let modelPaths: Array<string | undefined>;
@@ -111,7 +112,7 @@ test('MCP model discovery uses the source before checkout and the worktree for r
   await waitFor(() => submitted(item.id));
   const active = queued(item.id);
   sessionControlDb.transition(active.submission, ['queued'], 'running');
-  const capability = db.prepare('SELECT capability FROM roz_runs WHERE id=?').pluck().get(active.id) as string;
+  const { capability } = findActiveRozContext(target, active.session, active.submission)!;
   modelPaths.length = 0;
   const response = await handleRozMcpJsonRpc(capability, { id: 3, method: 'tools/call', params: {
     name: 'request_review', arguments: { eventKey: 'handoff', summary: 'Review this checkout.' },

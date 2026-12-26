@@ -9,7 +9,6 @@ type TurnBinding = {
   tools: string[];
   approvedRules?: string[];
   endpoint?: string;
-  token?: string;
 };
 
 type ExtensionUi = {
@@ -175,14 +174,17 @@ function parseApprovalDecision(raw: unknown): { allow: boolean; message?: string
 
 /** Explicit Pi 1.8 extension: binds loopback MCP, mediates tool approvals, and exposes ExitPlanMode & AskUserQuestion. */
 export default function cloudCliExtension(pi: ExtensionHost) {
+  const bearer = process.env.CLOUDCLI_PI_ROZ_BEARER;
+  delete process.env.CLOUDCLI_PI_ROZ_BEARER;
   const binding = readTurnBinding();
   let currentMode = binding.mode;
 
   if (binding.endpoint) {
+    if (!bearer) throw new Error('Missing Roz turn credential.');
     pi.registerMcpServer('cloudcli_roz', {
       url: binding.endpoint,
       exposure: 'direct',
-      headers: { Authorization: `Bearer ${binding.token}` },
+      headers: { Authorization: `Bearer ${bearer}` },
     });
   }
 

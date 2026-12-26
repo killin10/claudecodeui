@@ -25,6 +25,8 @@ import type {
 export type AcpTurnBinding = {
   /** A verified Roz task or review stays unattended even if transport options omit the flag. */
   unattended?: boolean;
+  /** Set false for single-turn transports. ACP then skips idle reuse and closes the client after the prompt. */
+  keepAlive?: boolean;
   /** Reserve the runtime's single idle slot outside the ordinary LRU. Ignored for unattended turns. */
   pinned?: boolean;
   /** Override the idle lifetime in milliseconds for this interactive session only. */
@@ -425,8 +427,12 @@ export type ActiveRozRunContext = {
   role?: 'executor' | 'reviewer';
   owner: number;
   task: string;
+  /** Process-local bearer for the current native MCP submission. Never persist. */
   capability: string;
+  /** Executor-only reusable credential for report.cjs, empty when detached reporting is unavailable. */
   reportToken: string;
+  /** Effective run snapshot, including acknowledged steering, independent of native prompt placement. */
+  reviewEnabled?: boolean;
   context: string | null;
 };
 
@@ -472,5 +478,5 @@ export type RozProviderHooks = {
   instructions?: (task: string, reviewer?: boolean) => string;
   backgroundReportInstructions?: (session: string, token: string) => Promise<string>;
   strings?: (owner?: number) => RozHostStrings;
-  requiredTools?: (task: string, reviewer?: boolean) => readonly string[];
+  requiredTools?: (task: string, reviewer?: boolean, reviewEnabled?: boolean) => readonly string[];
 };

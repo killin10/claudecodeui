@@ -1024,6 +1024,25 @@ test('Pi RPC args enable user resources and MCP for both coding chats and Roz ru
   assert.deepEqual(resolved.defaultArgs, ['--provider', 'openai', '--model', 'gpt-6']);
 });
 
+test('Pi consumes its native bearer from the subprocess environment instead of the scope file', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-scope-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'turn-scope.json');
+  await writeFile(file, JSON.stringify({ endpoint: 'http://localhost', isRoz: true, tools: [], token: 'stale' }));
+  process.env.CLOUDCLI_PI_TURN_FILE = file;
+  process.env.CLOUDCLI_PI_ROZ_BEARER = 'live';
+  let registered;
+  cloudCliExtension({
+    registerMcpServer(_name, config) { registered = config; },
+    getActiveTools: () => [],
+    registerTool() {},
+    registerCommand() {},
+    on() {},
+  });
+  assert.equal(process.env.CLOUDCLI_PI_ROZ_BEARER, undefined);
+  assert.deepEqual(registered, { url: 'http://localhost', exposure: 'direct', headers: { Authorization: 'Bearer live' } });
+});
+
 test('Pi extension allows read-only MCP discovery/resource tools and preserves denial reason & plan feedback', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'pi-ext-'));
   t.after(async () => rm(root, { recursive: true, force: true }));
@@ -2571,7 +2590,8 @@ test('Pi Roz keeps userPrompt clean, uses persistent reportToken, unwraps legacy
   assert.equal(binding.isRoz, true);
   assert.equal(binding.request, 'Check status');
   assert.equal(binding.userPrompt, 'Check status');
-  assert.equal(binding.token, turnCapability);
+  assert.ok(binding.token && binding.token !== turnCapability && binding.token !== reportToken);
+  assert.ok(rozDb.findLiveRunByCapability(binding.token));
   assert.ok(binding.tools?.includes('mcp__cloudcli_roz__read_memory'));
   assert.ok(binding.tools?.includes('mcp__cloudcli_roz__read_artifact'));
   assert.ok(!binding.tools?.includes('mcp__cloudcli_roz__list_followups'));

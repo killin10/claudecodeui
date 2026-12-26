@@ -291,6 +291,23 @@ test('ordinary and pinned ACP children expire after two and twelve idle hours re
   await waitFor(() => f.pids().every(exited));
 });
 
+test('a single-turn Roz main child exits without evicting any of the three warm chats', async t => {
+  const fingerprint = t.mock.fn(async () => 'stable');
+  const f = fixture(t, 'warm', null, {
+    configFingerprint: fingerprint,
+    bindTurn: (_, id) => id === 'main'
+      ? { keepAlive: false, unattended: false, request: 'main', promptPrefix: [], mcpServers: [] }
+      : undefined,
+  });
+  const chats = ['a', 'b', 'c'];
+  for (const sessionId of chats) await f.run({ ...bypass, sessionId });
+  await f.run({ ...bypass, sessionId: 'main' });
+  assert.deepEqual(f.pids().map(exited), [false, false, false, true]);
+  assert.equal(fingerprint.mock.callCount(), 3);
+  for (const sessionId of chats) await f.run({ ...bypass, sessionId });
+  assert.equal(f.pids().length, 4, 'all ordinary chats reused their children');
+});
+
 test('one pinned ACP child is independent of the three ordinary LRU slots', async t => {
   const f = fixture(t, 'warm', null, {
     bindTurn: (_, id) => id.startsWith('main') ? pinnedTurn : undefined,
@@ -738,13 +755,14 @@ test('Antigravity main MCP bearer follows only the current live owner/submission
     const binding = await dispatchIdentity.run(submission, () => bindAntigravityRozTurn(f.cwd, session));
     assert.equal(binding?.request, submission);
     assert.equal(binding.unattended, false);
-    assert.equal(binding.pinned, true);
-    assert.equal(binding.idleMs, 12 * 60 * 60_000);
+    assert.equal(binding.keepAlive, false);
+    assert.equal(binding.pinned, undefined);
+    assert.equal(db.prepare('SELECT report_token FROM roz_sessions WHERE session_id=?').pluck().get(session), null);
     const token = /Bearer ([a-f0-9]{64})/.exec(JSON.stringify(binding.mcpServers))?.[1];
     assert.ok(token);
     assert.notEqual(token, capability);
     assert.ok(!JSON.stringify(binding.promptPrefix).includes(token));
-    assert.equal(rozDb.findReportingRunByToken(token), undefined);
+    assert.equal(rozDb.findReportingRunByToken(token, session), undefined);
     const result = await callRozMcp(token, 'tools/call', { name: 'list_followups', arguments: {} });
     assert.ok(!result.isError);
     return token;
@@ -756,12 +774,15 @@ test('Antigravity main MCP bearer follows only the current live owner/submission
     rozDb.attachRuntimeSession(id, id);
   };
   attach(f.sessionId);
-  const token = await start(f.sessionId, 1);
+  let token = await start(f.sessionId, 1);
   const denied = () => assert.rejects(callRozMcp(token, 'tools/list'), /connect/i);
   db.prepare("UPDATE roz_runs SET state='succeeded', capability=NULL WHERE id='turn-1'").run();
   await denied();
   sessionControlDb.transition('turn-1', ['running'], 'succeeded');
-  assert.equal(await start(f.sessionId, 2), token);
+  const second = await start(f.sessionId, 2);
+  assert.notEqual(second, token);
+  await denied();
+  token = second;
   const changeOwner = db.prepare('UPDATE sessions SET user_id=? WHERE session_id=?');
   changeOwner.run(other, f.sessionId);
   await denied();
@@ -833,6 +854,7 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   mkdirSync(workspaceDir, { recursive: true });
   const appSessionId = sessionsDb.createSession('agy-pa-session-1', 'antigravity', workspaceDir, 'AGY Task');
   rozDb.ensureWorkspace(ownerId, workspaceDir);
+  sessionsDb.assignOwner(appSessionId, ownerId);
   const taskId = 'task-agy-1';
   const now = Date.now();
   db.prepare(
@@ -904,7 +926,9 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
   assert.equal(binding.unattended, true);
   assert.equal(binding.pinned, undefined);
   assert.equal(binding.idleMs, undefined);
-  assert.match(JSON.stringify(binding.mcpServers), new RegExp('Bearer ' + turnCapability));
+  const bearer = /Bearer ([a-f0-9]{64})/.exec(JSON.stringify(binding.mcpServers))?.[1];
+  assert.ok(bearer && bearer !== turnCapability && bearer !== reportToken);
+  assert.equal(rozDb.findLiveRunByCapability(turnCapability), undefined);
   assert.ok(binding.trustedTools?.includes('read_memory'));
   assert.ok(binding.trustedTools?.includes('read_session'));
   assert.ok(!binding.trustedTools?.includes('reply_to_task'));
@@ -1020,7 +1044,7 @@ test('bindAntigravityRozTurn verifies required MCP tools and injects background 
 
   // Verify parallel Roz MCP capability remains valid while submission is waiting-for-input.
   sessionControlDb.transition(submissionId, ['running'], 'waiting-for-input');
-  assert.ok(rozDb.findLiveRunByCapability(turnCapability));
+  assert.ok(rozDb.findLiveRunByCapability(bearer));
   sessionControlDb.transition(submissionId, ['waiting-for-input'], 'running');
 });
 

@@ -475,9 +475,10 @@ export class AcpRuntime implements IProviderRuntime {
     await this.beforeNativeAccess?.(sessionId);
     if (gate.cancelled) return;
     // Sample before taking the idle slot, not on return: edits during a prompt must invalidate its next reuse.
-    const fingerprint = unattended ? undefined : await this.configFingerprint?.();
+    const reusable = !unattended && binding?.keepAlive !== false;
+    const fingerprint = reusable ? await this.configFingerprint?.() : undefined;
     if (gate.cancelled) return;
-    const keepAlive = !unattended && fingerprint !== null;
+    const keepAlive = reusable && fingerprint !== null;
     const launch = this.launch(permissionMode, Boolean(binding));
     const input = binding ?? { request: command, mcpServers: [], promptPrefix: [] };
     // Hash the complete transport configuration, including headers, without retaining credentials.

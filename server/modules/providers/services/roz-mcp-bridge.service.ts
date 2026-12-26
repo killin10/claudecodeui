@@ -144,6 +144,6 @@ export function getRozProviderHooks() {
     instructions: registeredHooks.instructions ?? (() => ''),
     backgroundReportInstructions: registeredHooks.backgroundReportInstructions ?? (async () => ''),
     strings: (owner?: number): RozHostStrings => registeredHooks.strings?.(owner) ?? DEFAULT_STRINGS,
-    requiredTools: (task: string, reviewer = false): readonly string[] => registeredHooks.requiredTools?.(task, reviewer) ?? [],
+    requiredTools: (task: string, reviewer = false, reviewEnabled = false): readonly string[] => registeredHooks.requiredTools?.(task, reviewer, reviewEnabled) ?? [],
   };
 }
