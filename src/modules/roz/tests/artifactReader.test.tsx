@@ -104,6 +104,23 @@ describe('Roz artifact reader', () => {
     expect(view.queryByRole('dialog')).toBeNull();
   });
 
+  it('keeps text and scrollable blocks in one centered column only inside the reader', async () => {
+    const body = `正文\n\n- 要点\n\n> 摘要\n\n${markdown}`;
+    vi.spyOn(api.roz, 'taskDetail').mockResolvedValue(Response.json({ artifacts: [{ ...artifact, body }] }));
+    const view = await card({ body });
+    const compact = view.getByText('正文').closest('.task-markdown');
+    fireEvent.click(view.getByTitle(path));
+    const reader = within(view.getByRole('article'));
+    const column = (await reader.findByText('正文')).closest('.roz-artifact-document');
+    expect(column?.classList.contains('mx-auto')).toBe(true);
+    expect(column?.classList.contains('max-w-[52rem]')).toBe(true);
+    for (const block of ['h1', 'ul', 'blockquote', 'pre.overflow-x-auto', '.overflow-x-auto > table']) {
+      expect(column?.querySelector(block)).toBeTruthy();
+    }
+    expect(compact?.closest('.roz-artifact-document')).toBeNull();
+    expect(compact?.classList.contains('prose-sm')).toBe(true);
+  });
+
   it('handles missing and failed reads without paths, and closes by Escape, backdrop and button', async () => {
     const detail = vi.spyOn(api.roz, 'taskDetail')
       .mockRejectedValueOnce(new Error(path))

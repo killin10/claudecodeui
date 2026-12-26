@@ -1,0 +1,77 @@
+.roz-artifact-document .task-markdown {
+  font-size: 1rem;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+
+/* The column sets the measure here, not the 74ch cap used by compact task text. */
+.roz-artifact-document .task-markdown :is(p, ul, ol) {
+  max-width: none;
+  margin-block: 1rem;
+}
+
+.roz-artifact-document :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+
+.roz-artifact-document li::marker {
+  color: hsl(var(--muted-foreground));
+}
+
+.roz-artifact-document .task-markdown li :is(p, ul, ol) {
+  margin-block: 0.5rem;
+}
+
+.roz-artifact-document .task-markdown :is(h1, h2, h3, h4) {
+  @apply mb-3 mt-6 font-semibold leading-snug text-foreground;
+}
+
+.roz-artifact-document .task-markdown h1 {
+  @apply mb-6 mt-10 border-b border-border pb-4 text-[1.375rem] md:text-[1.625rem];
+}
+
+.roz-artifact-document .task-markdown h2 {
+  @apply mt-9 text-xl;
+}
+
+.roz-artifact-document h3 {
+  font-size: 1.125rem;
+}
+
+.roz-artifact-document blockquote {
+  @apply my-5 border-l-[3px] border-muted-foreground/40 bg-muted/40 px-4 py-3 font-normal not-italic text-foreground/80;
+  quotes: none;
+}
+
+.roz-artifact-document pre:not(.not-prose) {
+  @apply my-5 rounded-lg p-4 text-sm leading-relaxed;
+}
+
+/* Keep the frame stationary while TaskMarkdown scrolls the table inside it. */
+.roz-artifact-document div:has(> table) {
+  @apply my-5 rounded-lg border border-foreground/15;
+}
+
+.roz-artifact-document table {
+  @apply m-0 text-sm leading-relaxed;
+}
+
+.roz-artifact-document :is(thead, tr) {
+  @apply border-foreground/15;
+}
+
+.roz-artifact-document :is(th, td) {
+  @apply px-3 py-2.5 align-top md:px-4 md:py-3;
+}
+
+.roz-artifact-document th {
+  @apply bg-muted/80 font-semibold text-foreground;
+}
+
+.roz-artifact-document :is(.task-markdown, blockquote) > :first-child {
+  margin-top: 0;
+}
+
+.roz-artifact-document :is(.task-markdown, blockquote) > :last-child {
+  margin-bottom: 0;
+}

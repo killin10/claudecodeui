@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
+import '@/modules/roz/artifactReader.css';
 import { api, readApiJson } from '@/shared/api';
 import { Dialog, DialogContent, DialogTrigger, useDialog } from '@/shared/ui/Dialog';
 import { copyTextToClipboard } from '@/shared/utils';
@@ -16,6 +17,7 @@ type ArtifactProps = {
 };
 
 const action = 'inline-flex shrink-0 items-center gap-1.5 rounded-lg p-2.5 text-sm hover:bg-accent disabled:opacity-50';
+const readerAction = `${action} min-h-11 min-w-11 justify-center text-foreground/80`;
 
 // DialogContent mounts this component only while open. Closing drops both the body and the pending read.
 function ReaderContent({ artifact, taskId, deleted, onFileOpen, titleId }: ArtifactProps & { titleId: string }) {
@@ -46,31 +48,33 @@ function ReaderContent({ artifact, taskId, deleted, onFileOpen, titleId }: Artif
   const { path } = artifact;
   return (
     <>
-      <header className="flex shrink-0 items-center gap-1 border-b px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-6">
-        <h2 id={titleId} className="min-w-0 flex-1 truncate font-semibold" title={artifact.title}>{artifact.title}</h2>
-        <button type="button" className={action} disabled={!body || Boolean(deleted)}
+      <header className="flex shrink-0 items-center gap-1 border-b border-border/80 bg-muted/25 pb-2 pl-4 pr-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:gap-2 md:pl-6 md:pr-4">
+        <h2 id={titleId} className="min-w-0 flex-1 truncate text-sm font-semibold md:text-base" title={artifact.title}>{artifact.title}</h2>
+        <button type="button" className={readerAction} disabled={!body || Boolean(deleted)}
           title={t('copyArtifact')} aria-label={t('copyArtifact')}
           onClick={async () => { if (body) setCopied(await copyTextToClipboard(body)); }}>
           {copied ? <Check size={17} /> : <Copy size={17} />}
           <span className="hidden md:inline">{t('copyArtifact')}</span>
         </button>
         {path && onFileOpen && (
-          <button type="button" className={action} title={t('openInEditor')} aria-label={t('openInEditor')}
+          <button type="button" className={readerAction} title={t('openInEditor')} aria-label={t('openInEditor')}
             onClick={() => { onOpenChange(false); onFileOpen(path); }}>
             <FilePenLine size={17} /><span className="hidden md:inline">{t('openInEditor')}</span>
           </button>
         )}
-        <button type="button" className={action} aria-label={t('common:buttons.close')} onClick={() => onOpenChange(false)}>
+        <button type="button" className={readerAction} aria-label={t('common:buttons.close')} onClick={() => onOpenChange(false)}>
           <X size={19} />
         </button>
       </header>
       {copied !== undefined && <p role="status" className={copied ? 'sr-only' : 'px-3 py-1 text-sm text-destructive'}>
         {t(copied ? 'artifactCopied' : 'artifactCopyFailed')}
       </p>}
-      <article className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-7">
-        {deleted || body === null ? <p role="alert">{t(deleted ? 'deletedTask' : 'artifactError')}</p>
-          : body === undefined ? <p role="status">{t('common:status.loading')}</p>
-          : <TaskMarkdown onNavigate={() => onOpenChange(false)}>{body}</TaskMarkdown>}
+      <article className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-6 md:px-8 md:pt-10">
+        <div className="roz-artifact-document mx-auto w-full max-w-[52rem]">
+          {deleted || body === null ? <p role="alert">{t(deleted ? 'deletedTask' : 'artifactError')}</p>
+            : body === undefined ? <p role="status">{t('common:status.loading')}</p>
+            : <TaskMarkdown onNavigate={() => onOpenChange(false)}>{body}</TaskMarkdown>}
+        </div>
       </article>
     </>
   );
@@ -96,7 +100,7 @@ export function ArtifactReader(props: ArtifactProps) {
         </button>}
       </div>
       <DialogContent aria-labelledby={titleId} data-quote-ignore="true" wrapperClassName="z-[100]"
-        className="flex h-dvh max-w-none flex-col overflow-hidden rounded-none border-0 md:h-[88dvh] md:w-[94vw] md:max-w-6xl md:rounded-xl md:border">
+        className="flex h-dvh max-w-none flex-col overflow-hidden rounded-none border-0 md:h-[88dvh] md:w-[94vw] md:max-w-5xl md:rounded-xl md:border">
         <ReaderContent {...props} titleId={titleId} />
       </DialogContent>
     </Dialog>
