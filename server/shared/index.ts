@@ -2,6 +2,10 @@ export { appendFilesInputTag, buildCodexInputItems, normalizeImageDescriptors } 
 export { createCompleteMessage, createNormalizedMessage, isAssistantReply, redactSessionText } from './utils.js';
 export type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from './types.js';
 
+// The top-level CLI uses shared environment, output and version checks.
+export type { CliApplication, CliEnvironment, CliFileSystem, CliOutput, CliPackageMetadata, SandboxCommandService } from './types.js';
+export { isNewerVersion, isReleaseVersion, readUploadMaxFileSizeMegabytes, stripAnsiSequences, terminalTextStyles } from './utils.js';
+
 // Database and Providers share the persisted session-pin summary contract.
 export type { SessionPinRecord } from './types.js';
 // Session Control validates Roz overrides against the provider's execution catalog.

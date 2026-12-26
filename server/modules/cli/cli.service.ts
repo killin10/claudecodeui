@@ -7,8 +7,8 @@ import type {
   CliOutput,
   CliPackageMetadata,
   SandboxCommandService,
-} from '@/shared/types.js';
-import { readUploadMaxFileSizeMegabytes, terminalTextStyles } from '@/shared/utils.js';
+} from '@/shared/index.js';
+import { isNewerVersion, isReleaseVersion, readUploadMaxFileSizeMegabytes, terminalTextStyles } from '@/shared/index.js';
 
 type CliServiceDependencies = {
   applicationRoot: string;
@@ -73,16 +73,6 @@ function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
 
   parsedArguments.command ||= 'start';
   return parsedArguments;
-}
-
-function isNewerVersion(candidateVersion: string, currentVersion: string): boolean {
-  const candidateParts = candidateVersion.split('.').map(Number);
-  const currentParts = currentVersion.split('.').map(Number);
-  for (let partIndex = 0; partIndex < 3; partIndex += 1) {
-    if (candidateParts[partIndex] > currentParts[partIndex]) return true;
-    if (candidateParts[partIndex] < currentParts[partIndex]) return false;
-  }
-  return false;
 }
 
 // Prints the cap the server will actually enforce, so a typo such as "1GB" shows up here.
@@ -158,6 +148,7 @@ Commands:
   sandbox          Manage Docker sandbox environments
   browser-use-mcp  Run Browser MCP stdio server
   status           Show configuration and data locations
+  info             Alias for status
   update           Update to the latest version
   help             Show this help information
   version          Show version information
@@ -197,43 +188,42 @@ Report Issues:
  * cross-module startup dependency is explicit and required.
  */
 export function createCliService(dependencies: CliServiceDependencies): CliApplication {
-  const checkForUpdates = async (silent = false): Promise<boolean> => {
+  const checkForUpdates = async (): Promise<'available' | 'current' | 'failed'> => {
     try {
       const latestVersion = await dependencies.getLatestPackageVersion();
       const currentVersion = dependencies.packageMetadata.version;
-      if (isNewerVersion(latestVersion, currentVersion)) {
-        dependencies.output.log(`\n${terminalTextStyles.warn('[UPDATE]')} New version available: ${terminalTextStyles.bright(latestVersion)} (current: ${currentVersion})`);
-        dependencies.output.log(`         Run ${terminalTextStyles.bright('cloudcli update')} to update\n`);
-        return true;
-      }
-      if (!silent) {
-        dependencies.output.log(`${terminalTextStyles.ok('[OK]')} You are on the latest version (${currentVersion})`);
-      }
-      return false;
+      if (!isReleaseVersion(latestVersion) || !isReleaseVersion(currentVersion)) return 'failed';
+      if (!isNewerVersion(latestVersion, currentVersion)) return 'current';
+      dependencies.output.log(`\n${terminalTextStyles.warn('[UPDATE]')} New version available: ${terminalTextStyles.bright(latestVersion)} (current: ${currentVersion})`);
+      dependencies.output.log(`         Run ${terminalTextStyles.bright('cloudcli update')} to update\n`);
+      return 'available';
     } catch {
-      if (!silent) {
-        dependencies.output.log(`${terminalTextStyles.warn('[WARN]')} Could not check for updates`);
-      }
-      return false;
+      return 'failed';
     }
   };
 
-  const updatePackage = async (): Promise<void> => {
+  const updatePackage = async (): Promise<number> => {
     dependencies.output.log(`${terminalTextStyles.info('[INFO]')} Checking for updates...`);
-    const hasUpdate = await checkForUpdates(true);
-    if (!hasUpdate) {
+    const result = await checkForUpdates();
+    if (result === 'failed') {
+      dependencies.output.error(`${terminalTextStyles.error('[ERROR]')} Could not check for updates`);
+      return 1;
+    }
+    if (result === 'current') {
       dependencies.output.log(`${terminalTextStyles.ok('[OK]')} Already on the latest version (${dependencies.packageMetadata.version})`);
-      return;
+      return 0;
     }
 
     try {
       dependencies.output.log(`${terminalTextStyles.info('[INFO]')} Updating ${dependencies.packageMetadata.version}...`);
       dependencies.updateGlobalPackage();
       dependencies.output.log(`${terminalTextStyles.ok('[OK]')} Update complete! Restart cloudcli to use the new version.`);
+      return 0;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       dependencies.output.error(`${terminalTextStyles.error('[ERROR]')} Update failed: ${message}`);
       dependencies.output.log(`${terminalTextStyles.tip('[TIP]')} Try running manually: npm update -g @cloudcli-ai/cloudcli`);
+      return 1;
     }
   };
 
@@ -251,7 +241,7 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
 
       switch (parsedArguments.command) {
         case 'start':
-          void checkForUpdates(true);
+          void checkForUpdates();
           await dependencies.startServer();
           return 0;
         case 'sandbox':
@@ -272,8 +262,7 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
           dependencies.output.log(dependencies.packageMetadata.version);
           return 0;
         case 'update':
-          await updatePackage();
-          return 0;
+          return updatePackage();
         default:
           dependencies.output.error(`\n❌ Unknown command: ${parsedArguments.command}`);
           dependencies.output.log('   Run "cloudcli help" for usage information.\n');

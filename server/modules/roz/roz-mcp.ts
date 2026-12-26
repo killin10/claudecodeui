@@ -64,6 +64,7 @@ const editFields = { mode: { enum: ['replace', 'patch'] }, content: text, oldTex
 const readMemoryTool = tool('read_memory',
   'Read only: omit arguments to list topic summaries, pass topic without .md for one file, or main: true for memory.md. Do not combine topic and main: true.',
   { topic, main: { type: 'boolean' } }, []);
+const maxTaskPageSize = 100;
 const historyTools = [
   tool('list_activity_digests','Find summarized work, task deliveries and recent sessions awaiting a digest.',{
     since:text,until:text,projectPath:text,query:text,kind:{enum:['all','chat','task']},onlyOpenItems:{type:'boolean'},limit:{type:'integer'},
@@ -76,8 +77,14 @@ const historyTools = [
   }, ['sessionId']),
   tool(
     'list_tasks',
-    'Find tasks by title, status or ISO date range.',
-    { query: text, status: text, since: text, until: text },
+    'Find tasks by title, status or ISO date range. Without pagination, returns an array of up to 50 tasks. '
+      + 'Pass offset: 0 or limit (default 50) on the first call for { items, nextOffset }. '
+      + 'Keep the same filters and pass nextOffset as offset until it is null.',
+    {
+      query: text, status: text, since: text, until: text,
+      limit: { type: 'integer', minimum: 1, maximum: maxTaskPageSize },
+      offset: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+    },
     [],
   ),
   tool('get_task', 'Read task progress, pending question, revision and available artifact IDs.', {
@@ -282,8 +289,14 @@ function readHistory(owner: number, name: string, args: Record<string, unknown>,
   if (name === 'search_sessions') return rozSessionReader.search(owner, args, ownedOnly);
   if (name === 'read_session') return rozSessionReader.read(owner, args, ownedOnly);
   if (name === 'list_tasks') {
-    return rozService
-      .list(owner, args, 0, 50)
+    const paged = args.limit !== undefined || args.offset !== undefined;
+    const { limit = 50, offset = 0 } = args;
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > maxTaskPageSize)
+      throw new Error(`limit must be an integer from 1 to ${maxTaskPageSize}.`);
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
+      throw new Error('offset must be a non-negative safe integer.');
+    const rows = rozService.list(owner, args, offset, paged ? limit + 1 : limit);
+    const items = rows.slice(0, limit)
       .map(({ id, title, revision, status, summary, question, questionId, dependsOn, approval, reviewPolicy, latestReviewSessionId, activeSessionRole }) => ({
         id, dependsOn, approval, reviewPolicy, latestReviewSessionId, activeSessionRole,
         title,
@@ -292,6 +305,7 @@ function readHistory(owner: number, name: string, args: Record<string, unknown>,
         summary,
         question, questionId,
       }));
+    return paged ? { items, nextOffset: rows.length > limit ? offset + limit : null } : items;
   }
   const id = bounded(args.taskId, 'taskId', 80);
   const detail = rozService.detail(owner, id);

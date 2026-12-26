@@ -1788,8 +1788,8 @@ const RELEASE_VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+
 
 /**
  * Whether `version` is a whole `major.minor.patch` release, with an optional
- * `-prerelease` and `+build`. Used by the providers module's CLI update
- * service to drop a registry answer it could not compare.
+ * `-prerelease` and `+build`. The top-level CLI and the providers module's
+ * CLI update service use this to reject versions they cannot compare.
  */
 export function isReleaseVersion(version: string): boolean {
   return RELEASE_VERSION_PATTERN.test(version);
@@ -1801,9 +1801,9 @@ export function isReleaseVersion(version: string): boolean {
  * prereleases. Anything else (a date-based or unparsable version) compares as
  * not newer, so callers never act on a guess.
  *
- * Used by the providers module's CLI update service (whether npm has a newer
- * release) and its Codex CLI resolver (whether CloudCLI's bundled Codex is
- * newer than the user's own install).
+ * The top-level CLI and the providers module check npm releases with this
+ * helper. The providers module also compares CloudCLI's bundled Codex with
+ * the user's own install.
  */
 export function isNewerVersion(candidate: string, current: string): boolean {
   const next = RELEASE_VERSION_PATTERN.exec(candidate);

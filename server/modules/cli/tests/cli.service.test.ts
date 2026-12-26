@@ -4,8 +4,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import type { CliEnvironment, CliOutput } from '@/shared/types.js';
-import { stripAnsiSequences } from '@/shared/utils.js';
+import type { CliEnvironment, CliOutput } from '@/shared/index.js';
+import { stripAnsiSequences } from '@/shared/index.js';
 
 import { createCliService } from '../cli.service.js';
 import { createCliApplication } from '../index.js';
@@ -13,7 +13,12 @@ import { createCliApplication } from '../index.js';
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 const applicationRoot = path.resolve(testDirectory, '..', '..', '..', '..');
 
-function createHarness(modifiedAt?: Date) {
+function createHarness(options: {
+  modifiedAt?: Date;
+  getLatestPackageVersion?: () => Promise<string>;
+  updateGlobalPackage?: () => void;
+} = {}) {
+  const { modifiedAt } = options;
   const logMessages: string[] = [];
   const errorMessages: string[] = [];
   const environment: CliEnvironment = {};
@@ -49,8 +54,8 @@ function createHarness(modifiedAt?: Date) {
       sessionCall = argumentsList;
       return 9;
     },
-    getLatestPackageVersion: async () => '1.2.3',
-    updateGlobalPackage: () => undefined,
+    getLatestPackageVersion: options.getLatestPackageVersion ?? (async () => '1.2.3'),
+    updateGlobalPackage: options.updateGlobalPackage ?? (() => undefined),
     startServer: async () => {
       serverStarts += 1;
     },
@@ -69,9 +74,61 @@ function createHarness(modifiedAt?: Date) {
 }
 
 test('status shows database modification time on a 00–23 clock', async () => {
-  const harness = createHarness(new Date(2026, 0, 1, 0, 5));
+  const harness = createHarness({ modifiedAt: new Date(2026, 0, 1, 0, 5) });
   assert.equal(await harness.service.run(['status']), 0);
   assert.match(harness.logMessages.join('\n'), /Modified: .*00:05:00/);
+});
+
+test('help identifies info as an alias for status', async () => {
+  const help = createHarness();
+  assert.equal(await help.service.run(['--help']), 0);
+  assert.match(help.logMessages.join('\n'), /info\s+Alias for status/i);
+  const info = createHarness();
+  const status = createHarness();
+  assert.equal(await info.service.run(['info']), 0);
+  assert.equal(await status.service.run(['status']), 0);
+  assert.deepEqual(info.logMessages, status.logMessages);
+});
+
+test('update fails on a failed or invalid version check without claiming to be current', async t => {
+  for (const getLatestPackageVersion of [async () => { throw new Error('offline'); }, async () => '']) {
+    const updateGlobalPackage = t.mock.fn();
+    const harness = createHarness({ getLatestPackageVersion, updateGlobalPackage });
+    assert.equal(await harness.service.run(['update']), 1);
+    assert.match(harness.errorMessages.join('\n'), /Could not check for updates/);
+    assert.doesNotMatch(harness.logMessages.join('\n'), /latest version/i);
+    assert.equal(updateGlobalPackage.mock.callCount(), 0);
+  }
+});
+
+test('a failed background version check does not fail start', async () => {
+  const harness = createHarness({ getLatestPackageVersion: async () => { throw new Error('offline'); } });
+  assert.equal(await harness.service.run(['start']), 0);
+  assert.equal(harness.getServerStarts(), 1);
+  assert.deepEqual(harness.errorMessages, []);
+});
+
+test('update reports an installation failure and returns a nonzero exit code', async () => {
+  const harness = createHarness({
+    getLatestPackageVersion: async () => '1.2.4',
+    updateGlobalPackage: () => { throw new Error('permission denied'); },
+  });
+  assert.equal(await harness.service.run(['update']), 1);
+  assert.match(harness.errorMessages.join('\n'), /Update failed: permission denied/);
+  assert.doesNotMatch(harness.logMessages.join('\n'), /Update complete/);
+});
+
+test('update succeeds when current or after installing a newer version', async t => {
+  const updateGlobalPackage = t.mock.fn();
+  const current = createHarness({ updateGlobalPackage });
+  assert.equal(await current.service.run(['update']), 0);
+  assert.match(current.logMessages.join('\n'), /Already on the latest version/);
+  assert.equal(updateGlobalPackage.mock.callCount(), 0);
+
+  const newer = createHarness({ getLatestPackageVersion: async () => '1.2.4', updateGlobalPackage });
+  assert.equal(await newer.service.run(['update']), 0);
+  assert.match(newer.logMessages.join('\n'), /Update complete/);
+  assert.equal(updateGlobalPackage.mock.callCount(), 1);
 });
 
 test('applies CLI options to the injected environment before starting the server', async () => {

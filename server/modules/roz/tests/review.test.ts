@@ -163,6 +163,60 @@ test('executor history is owner-only and read-only with both credentials; review
   for (const name of mainOnly) assert.match(await call(reviewer, name, {}, true), /Unknown task tool|Unavailable/);
 });
 
+test('list_tasks pages matching owner rows in stable order without changing the legacy array', async () => {
+  const run = start(create());
+  const insert = db.prepare(`INSERT INTO roz_tasks(id,owner,title,status,updated,requirement,criteria,approval,model)
+    VALUES (?,?,?,?,?,'r','c',0,'m')`);
+  const updated = Date.parse('2026-01-10T12:00:00Z');
+  const ids = Array.from({ length: 51 }, (_, index) => `row-${index}`);
+  for (const id of ids) insert.run(id, 1, 'Target', 'queued', updated);
+  insert.run('foreign', 2, 'Target', 'queued', updated);
+  insert.run('other-title', 1, 'Other', 'queued', updated);
+  insert.run('other-status', 1, 'Target', 'stopped', updated);
+  insert.run('too-new', 1, 'Target', 'queued', updated + 1);
+  insert.run('too-old', 1, 'Target', 'queued', updated - 1);
+  const date = new Date(updated).toISOString();
+  const list = async (page = {}) => JSON.parse(await call(run, 'list_tasks', {
+    query: 'target', status: 'queued', since: date, until: date, owner: 2, ...page,
+  }));
+
+  const legacy = await list();
+  assert.deepEqual(legacy.map((item: { id: string }) => item.id), ids.reverse().slice(0, 50));
+  const first = await list({ offset: 0 });
+  assert.deepEqual(first, { items: legacy, nextOffset: 50 });
+  const last = await list({ offset: first.nextOffset, limit: 1 });
+  assert.equal(last.items.length, 1);
+  assert.equal(last.items[0].id, 'row-0');
+  assert.equal(last.nextOffset, null);
+  assert.deepEqual(await list({ offset: 51 }), { items: [], nextOffset: null });
+  assert.deepEqual(await list({ limit: 100 }), { items: [...legacy, ...last.items], nextOffset: null });
+  assert.deepEqual(await list({ limit: 2, offset: 1 }), { items: legacy.slice(1, 3), nextOffset: 3 });
+});
+
+test('list_tasks advertises optional pagination and how to request the first page', async () => {
+  const run = start(create());
+  const result = await rpc(run.token, { id: 1, method: 'tools/list' });
+  const tools = result.payload!.result!.tools as Array<{
+    name: string; description: string; inputSchema: { required: string[]; properties: Record<string, unknown> };
+  }>;
+  const tool = tools.find(entry => entry.name === 'list_tasks');
+  assert.ok(tool);
+  assert.match(tool.description, /offset: 0.*nextOffset/);
+  assert.deepEqual(tool.inputSchema.required, []);
+  assert.deepEqual(tool.inputSchema.properties.limit, { type: 'integer', minimum: 1, maximum: 100 });
+  assert.deepEqual(tool.inputSchema.properties.offset, { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+});
+
+test('list_tasks rejects invalid pagination arguments even without client-side schema validation', async () => {
+  const run = start(create());
+  for (const limit of [0, -1, 101, 1.5, '1', null]) {
+    assert.match(await call(run, 'list_tasks', { limit }, true), /limit/);
+  }
+  for (const offset of [-1, 0.5, '0', null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.match(await call(run, 'list_tasks', { offset }, true), /offset/);
+  }
+});
+
 test('history requires a running submission and current binding even while reports are retryable', async t => {
   const run = start(create({ enabled: false }));
   const token = reportToken(run);
