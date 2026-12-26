@@ -197,7 +197,6 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
   const scheduledFailure = status === 'scheduled' && ['failed', 'interrupted'].includes(latestRun?.state);
   const issue = failed || scheduledFailure;
   const current = question || (scheduledFailure && latestRun.error) || task.summary || (failed && latestRun?.error);
-  const live = task.activeSessionRole ? task.activeSessionRole === 'executor' : task.latestSessionRunState === 'active' && status === 'running';
   // Only collapse the exact assistant copy paired with this timeline event, never equal text from other turns.
   const questions = detail.questions ?? [];
   const paired = new Set(questions.map(entry => entry.summaryMessageId));
@@ -238,7 +237,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 empty:hidden">
-          {task.latestSessionId && <Link className={PRIMARY} to={rozSessionLink(task.latestSessionId)}>{t(live ? 'liveSession' : 'viewSession')}</Link>}
+          {task.latestSessionId && <Link className={PRIMARY} to={rozSessionLink(task.latestSessionId)}>{t('openSession')}</Link>}
           {task.latestReviewSessionId && <Link className={SECONDARY} to={rozSessionLink(task.latestReviewSessionId)}>{t('viewReviewSession')}</Link>}
           {event && <Link className={SECONDARY} to={waiting ? rozReplyLink(event) : rozEventLink(event)}>
             <MessageCircle aria-hidden size={14} />{t(waiting ? 'replyToTask' : 'inConversation')}

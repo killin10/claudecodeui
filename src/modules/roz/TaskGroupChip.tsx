@@ -54,7 +54,7 @@ function TaskRow({ task, close, onReply }: Pick<ChipProps, 'onReply'> & { task: 
           <Columns2 aria-hidden="true" size={13} />
           {t(target?.selected ? 'closeRightPane' : 'inspectOnRight')}
         </button>
-      ) : target && <Link className={action} to={target.href} onClick={close}>{t('viewSession')}</Link>}
+      ) : target && <Link className={action} to={target.href} onClick={close}>{t('openSession')}</Link>}
       {status === 'waiting' && <Link className={action} to={task.questionEvent ? rozReplyLink(task.questionEvent) : '/roz'}
         state={task.questionEvent ? undefined : { replyTask: { id: task.id, title: task.title } }}
         onClick={() => { close(); onReply?.(); }}>{t('replyInChat')}</Link>}

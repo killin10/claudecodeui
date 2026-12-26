@@ -62,9 +62,9 @@ export function TaskSessionIdentity({ context, refresh }: { context: RozTaskSess
     </span>}
     {context.otherSessionId && <Link to={rozSessionLink(context.otherSessionId)}
       className="inline-flex shrink-0 items-center gap-1 rounded border p-1 text-xs hover:bg-accent"
-      title={t(context.role === 'reviewer' ? 'viewSession' : 'viewReviewSession')}>
+      title={t(context.role === 'reviewer' ? 'viewExecutionSession' : 'viewReviewSession')}>
       <ArrowLeftRight size={14} aria-hidden />
-      <span className="max-sm:sr-only">{t(context.role === 'reviewer' ? 'viewSession' : 'viewReviewSession')}</span>
+      <span className="max-sm:sr-only">{t(context.role === 'reviewer' ? 'viewExecutionSession' : 'viewReviewSession')}</span>
     </Link>}
     <h2 aria-label={context.taskTitle} className="min-w-10 max-w-[18vw] truncate text-sm font-semibold sm:max-w-44">
       <Link to={rozTaskLink(context.taskId)} aria-label={t('taskDetails')} title={context.taskTitle + ' · ' + t('taskDetails')} className="hover:underline">{context.taskTitle}</Link>

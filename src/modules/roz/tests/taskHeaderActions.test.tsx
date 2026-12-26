@@ -25,7 +25,7 @@ describe('task headers', () => {
       otherSessionId: 'exec', runNumber: 2, status: 'running', displayStatus: 'running' } as RozTaskSessionContext;
     const ui = render(<MemoryRouter><TaskSessionIdentity context={context} refresh={vi.fn()} /></MemoryRouter>);
     expect(ui.getByText('reviewerRole')).toBeTruthy();
-    expect(ui.getByRole('link', { name: 'viewSession' }).getAttribute('href')).toBe('/session/exec');
+    expect(ui.getByRole('link', { name: 'viewExecutionSession' }).getAttribute('href')).toBe('/session/exec');
   });
 
   it('exposes the executor, metadata and run in the full-page identity', () => {
@@ -124,7 +124,7 @@ describe('task headers', () => {
     fireEvent.click(ui.getByRole('button', { name: 'Group' }));
     const list = within(ui.getByRole('dialog'));
     expect(list.queryByRole('button')).toBeNull();
-    expect(list.getByRole('link', { name: 'viewSession' }).getAttribute('href')).toBe('/session/session1');
+    expect(list.getByRole('link', { name: 'openSession' }).getAttribute('href')).toBe('/session/session1');
     expect(list.getAllByRole('link', { name: 'taskDetails' })).toHaveLength(2);
   });
 });

@@ -358,7 +358,7 @@ export function RozTaskEventCard({
           </button>
           {target?.open && <button type="button" aria-pressed={observed}
             className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent"
-            onClick={target.open}>{t(observed ? 'roz:observing' : 'roz:observe')}</button>}
+            onClick={target.open}>{t(observed ? 'roz:observing' : 'roz:inspectOnRight')}</button>}
           {event.sessionId && <Link className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-accent" to={rozSessionLink(event.sessionId)}>
             {t(observation?.enabled ? 'roz:fullPage' : 'roz:openSession')}
           </Link>}

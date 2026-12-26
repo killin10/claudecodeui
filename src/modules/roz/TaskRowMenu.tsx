@@ -117,7 +117,7 @@ export function TaskRowMenu({ task, command }: MenuProps) {
   }
   const session = task.latestSessionId;
   const review = task.latestReviewSessionId;
-  if (session) items.push({ key: 'session', label: t('viewSession'), icon: MessageSquare,
+  if (session) items.push({ key: 'session', label: t('openSession'), icon: MessageSquare,
     showDividerBefore: !!schedule && !!items.length, onSelect: () => navigate(rozSessionLink(session)) });
   if (review) items.push({ key: 'review', label: t('viewReviewSession'), icon: MessagesSquare,
     onSelect: () => navigate(rozSessionLink(review)) });

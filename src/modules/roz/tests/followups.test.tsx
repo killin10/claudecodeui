@@ -103,7 +103,7 @@ test.each([false, true])('delivery keeps only task controls in the card (attachm
   const bookmark = await view.findByRole('button', { name: 'Follow-up' });
   const reply = view.getByRole('button', { name: i18n.t('roz:reply') });
   expect(Array.from(reply.parentElement!.children, el => el.textContent)).toEqual([
-    i18n.t('roz:reply'), i18n.t('roz:observe'), i18n.t('roz:fullPage'),
+    i18n.t('roz:reply'), i18n.t('roz:inspectOnRight'), i18n.t('roz:fullPage'),
   ]);
   expect(reply.parentElement!.parentElement!.contains(bookmark)).toBe(false);
   view.unmount();

@@ -35,7 +35,7 @@ await withInspectorFixture('roz-inspector', async ({ page, ctx, origin, out, met
   const checkNarrow = async () => {
     await activeChip.click();
     assert.equal(await group.getByRole('button').count(), 0);
-    assert.equal(await row('重构调度队列').getByRole('link', { name: '查看执行会话' }).getAttribute('href'), '/session/' + meta.alpha.sid);
+    assert.equal(await row('重构调度队列').getByRole('link', { name: '查看会话' }).getAttribute('href'), '/session/' + meta.alpha.sid);
     await page.keyboard.press('Escape');
   };
   for (const theme of ['light', 'dark']) {
@@ -54,7 +54,7 @@ await withInspectorFixture('roz-inspector', async ({ page, ctx, origin, out, met
       await page.screenshot({ path: out + '/menu-' + width + '-' + theme + '.png' });
       if (width === 390) {
         assert.equal(await group.getByRole('button').count(), 0);
-        assert.equal(await group.getByRole('link', { name: '查看执行会话' }).count(), 2);
+        assert.equal(await group.getByRole('link', { name: '查看会话' }).count(), 2);
         await page.keyboard.press('Escape');
         continue;
       }
@@ -233,7 +233,7 @@ await withInspectorFixture('roz-inspector', async ({ page, ctx, origin, out, met
   );
   assert.ok((await input.inputValue()).endsWith('保留我的草稿'));
   assert.equal(page.url(), origin + '/roz');
-  const sep = drawer.getByRole('separator', { name: '调整观察抽屉宽度' });
+  const sep = drawer.getByRole('separator', { name: '调整右侧面板宽度' });
   const start = (await drawer.boundingBox()).width;
   const b = await sep.boundingBox();
   await page.mouse.move(b.x + b.width / 2, b.y + 40);
@@ -283,10 +283,10 @@ await withInspectorFixture('roz-inspector', async ({ page, ctx, origin, out, met
   await page.keyboard.press('Escape');
   await drawer.getByRole('button', { name: '关闭', exact: true }).click();
   assert.equal(await drawer.count(), 0);
-  await page.getByRole('button', { name: '右侧观察' }).first().click();
+  await page.getByRole('button', { name: '右侧查看', exact: true }).first().click();
   await drawer.getByRole('combobox').waitFor();
   assert.equal((await drawer.boundingBox()).width, resized);
-  await page.getByRole('button', { name: '正在右侧观察' }).waitFor();
+  await page.getByRole('button', { name: '正在右侧查看', exact: true }).waitFor();
   const sid = await drawer.getByRole('combobox').inputValue();
   // Leaving Roz now discards the test edit that survived the earlier switch.
   const discard = page.waitForEvent('dialog').then(async dialog => {
@@ -323,7 +323,7 @@ await withInspectorFixture('roz-inspector', async ({ page, ctx, origin, out, met
   await page.screenshot({ animations: 'disabled', path: out + '/narrow.png' });
   await activeChip.click();
   assert.equal(page.url(), origin + '/roz');
-  await group.locator('li').filter({ hasText: '重构调度队列' }).getByRole('link', { name: '查看执行会话' }).click();
+  await group.locator('li').filter({ hasText: '重构调度队列' }).getByRole('link', { name: '查看会话' }).click();
   await page.waitForURL('**/session/' + meta.alpha.sid);
   await fullHeader.getByRole('heading', { name: '重构调度队列' }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });

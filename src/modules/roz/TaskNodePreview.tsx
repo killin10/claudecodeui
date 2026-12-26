@@ -94,7 +94,7 @@ export function TaskNodePreview({ task, now, preview }: { task: RozTaskListItem;
       <div className="mt-2 text-xs leading-[18px] text-muted-foreground"><ExecutionMeta task={task} mode="preview" /></div>
       <TaskDependencies compact task={task} className="mt-2" />
       <div className="mt-3 flex flex-wrap items-center gap-1 border-t pt-2 text-xs">
-        {task.latestSessionId && <Link to={rozSessionLink(task.latestSessionId)}><MessageSquare aria-hidden size={14} />{t('viewSession')}</Link>}
+        {task.latestSessionId && <Link to={rozSessionLink(task.latestSessionId)}><MessageSquare aria-hidden size={14} />{t('openSession')}</Link>}
         {task.latestReviewSessionId && <Link to={rozSessionLink(task.latestReviewSessionId)}><MessagesSquare aria-hidden size={14} />{t('viewReviewSession')}</Link>}
         <Link className="ms-auto font-medium text-primary" to={rozTaskLink(task.id)}>{t('taskDetails')}<ArrowUpRight aria-hidden size={14} /></Link>
       </div>

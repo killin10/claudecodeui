@@ -281,7 +281,7 @@ describe('roz UI', () => {
       fireEvent.click(chip);
       expect(view.getByRole('button', { name: 'inspectOnRight', description: 'Build patch' }).getAttribute('aria-pressed')).toBe('false');
       fireEvent.keyDown(document, { key: 'Escape' });
-      expect(view.getByRole('button', { name: 'roz:observe' }).getAttribute('aria-pressed')).toBe('false');
+      expect(view.getByRole('button', { name: 'roz:inspectOnRight' }).getAttribute('aria-pressed')).toBe('false');
       await update({ latestSessionId: 'exec2', latestReviewSessionId: 'review3' });
       expect(view.getByText('observing:exec')).toBeTruthy();
       view.unmount();
@@ -293,7 +293,7 @@ describe('roz UI', () => {
       await restored.findByText('observing:exec2');
       fireEvent.change(restored.getByRole('combobox'), { target: { value: 'review3' } });
       await restored.findByText('observing:review3');
-      fireEvent.click(restored.getByRole('button', { name: 'roz:observe' }));
+      fireEvent.click(restored.getByRole('button', { name: 'roz:inspectOnRight' }));
       await restored.findByText('observing:exec2');
       await update({ latestSessionId: 'exec3' });
       await restored.findByText('observing:exec3');
@@ -390,7 +390,7 @@ describe('roz UI', () => {
       const view = render(<MemoryRouter initialEntries={['/roz']}>
         <RozPage><RozTaskEventCard event={event} onReply={vi.fn()} /></RozPage>
       </MemoryRouter>);
-      fireEvent.click(view.getByRole('button', { name: 'roz:observe' }));
+      fireEvent.click(view.getByRole('button', { name: 'roz:inspectOnRight' }));
       await view.findByText('observing:review');
       expect(rozApi.taskSession).toHaveBeenCalledWith('old', expect.anything());
       expect(rozApi.tasks.mock.calls.filter(([, offset]) => offset === 200)).toHaveLength(1);
@@ -444,7 +444,7 @@ describe('roz UI', () => {
       expect(group.getByText('Other')).toBeTruthy();
       if (mode === 'narrow' || mode === 'mobile') {
         expect(group.queryByRole('button', { name: 'inspectOnRight' })).toBeNull();
-        expect(group.getAllByRole('link', { name: 'viewSession' })).toHaveLength(2);
+        expect(group.getAllByRole('link', { name: 'openSession' })).toHaveLength(2);
       }
       expect(rozApi.taskSession).not.toHaveBeenCalled();
       expect(view.queryByRole('complementary')).toBeNull();
@@ -835,6 +835,16 @@ describe('roz UI', () => {
     }} refresh={async () => {}} /></MemoryRouter>);
   }
 
+  it.each(['running', 'completed'] as const)('uses the same session link for a %s task in details', status => {
+    const view = renderDetail({
+      ...detailTask, status, latestSessionId: 'exec', latestReviewSessionId: 'review',
+      activeSessionRole: status === 'running' ? 'executor' : null,
+    });
+    const header = within(view.getByRole('banner'));
+    expect(header.getByRole('link', { name: 'openSession' }).getAttribute('href')).toBe('/session/exec');
+    expect(header.getByRole('link', { name: 'viewReviewSession' }).getAttribute('href')).toBe('/session/review');
+  });
+
   it('keeps the reply, requirements and run information visible in the two-column workspace', () => {
     const view = renderDetail();
     expect(view.getByRole('link', { name: 'backToTasks' }).getAttribute('href')).toBe('/roz/tasks');
@@ -1073,7 +1083,7 @@ describe('roz UI', () => {
     expect(history.getByText('0')).toBeTruthy();
     expect(history.getByText('digestEmpty')).toBeTruthy();
     expect(view.queryByText('lastCronSuccess')).toBeNull();
-    expect(view.queryByText('viewSession')).toBeNull();
+    expect(view.queryByText('openSession')).toBeNull();
     for (const name of ['runNow', 'editRequirement', 'editSchedule']) {
       expect(view.getByRole('button', { name })).toHaveProperty('disabled', false);
     }
@@ -1872,9 +1882,9 @@ describe('roz UI', () => {
     const ui = render(<MemoryRouter initialEntries={['/roz/tasks']}><RozTasksView /></MemoryRouter>);
     await ui.findByText('See docs a_b *.ts #42 2 * 3 * 4 C#');
     expect(ui.getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/roz/tasks/md');
-    expect(ui.queryByText('viewSession')).toBeNull();
+    expect(ui.queryByText('openSession')).toBeNull();
     fireEvent.click(ui.getByRole('button', { name: /taskActions/ }));
-    expect(ui.getByRole('menuitem', { name: 'viewSession' })).toBeTruthy();
+    expect(ui.getByRole('menuitem', { name: 'openSession' })).toBeTruthy();
     expect(ui.getByRole('menuitem', { name: 'viewReviewSession' })).toBeTruthy();
     expect(ui.container.querySelector('time')?.title).toContain('14:35');
     expect(ui.container.querySelector('a a, a button, button a')).toBeNull();
@@ -1984,7 +1994,7 @@ describe('roz UI', () => {
       const second = ui.getByRole('link', { name: 'Second' });
       act(() => second.focus());
       expect(ui.getByText('In progress')).toBeTruthy();
-      expect(ui.getByText('viewSession').getAttribute('href')).toBe('/session/worker');
+      expect(ui.getByText('openSession').getAttribute('href')).toBe('/session/worker');
       expect(ui.getByText('viewReviewSession').getAttribute('href')).toBe('/session/review');
       expect(ui.getByText('taskDetails').getAttribute('href')).toBe('/roz/tasks/b');
       expect(ui.container.querySelectorAll('.roz-edge[data-hot]')).toHaveLength(2);
@@ -2117,7 +2127,7 @@ describe('roz UI', () => {
   });
 
   it.each([
-    ['viewSession', '/session/session', 'running'],
+    ['openSession', '/session/session', 'running'],
     ['viewReviewSession', '/session/review', 'running'],
     ['viewOutputs', '/roz/tasks/detail#artifact-result', 'completed'],
   ] as const)('routes %s from the menu without opening the row', async (name, url, status) => {

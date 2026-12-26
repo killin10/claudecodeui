@@ -61,10 +61,18 @@ test.each(languages.map(language => language.value))('%s registers diagram contr
 });
 
 describe('roz inspector locale coverage', () => {
+  test.each([
+    ['zh-CN', '查看会话', '右侧查看', '正在右侧查看', '全页打开'],
+    ['en', 'Open session', 'View on right', 'Viewing on right', 'Full page'],
+  ])('%s distinguishes opening a session from viewing it on the right', (locale, openSession, inspectOnRight, observing, fullPage) => {
+    expect(i18n.getResourceBundle(locale, 'roz')).toMatchObject({ openSession, inspectOnRight, observing, fullPage });
+  });
+
   test.each(languages.map(language => language.value))('%s registers all task and header keys without fallback', locale => {
     const roz = flatten(i18n.getResourceBundle(locale, 'roz'));
     expect([...roz.keys()]).toEqual([...flatten(i18n.getResourceBundle('en', 'roz')).keys()]);
-    for (const key of ['observe', 'observing', 'quoteLeft', 'fullPage', 'resizeInspector', 'inspectOnRight', 'closeRightPane', 'emptyProcess',
+    for (const key of ['openSession', 'viewExecutionSession', 'viewReviewSession', 'inspectOnRight', 'observing', 'observer',
+      'quoteLeft', 'fullPage', 'resizeInspector', 'closeRightPane', 'emptyProcess',
       'instructionsHint', 'profileHint', 'memoryHint', 'memoryTopics', 'noTopics', 'topicName', 'topicBody',
       'contextConflict', 'reloadContext', 'newTopic', 'confirmTopicDelete', 'characters', 'interrupted']) {
       expect(roz.get(key)?.trim()).toBeTruthy();
