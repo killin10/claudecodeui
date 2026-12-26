@@ -1,4 +1,5 @@
-import type { CliCommandDefinition, CliCommandFamily } from './cli-command-framework.js';
+import type { CliCommandDefinition, CliCommandFamily } from '@/shared/index.js';
+
 import { kebabToCamelCase, MESSAGE_SOURCE_OPTIONS } from './cli-command-framework.js';
 
 const SESSION_COMMANDS: Record<string, CliCommandDefinition> = {
@@ -15,12 +16,16 @@ const SESSION_COMMANDS: Record<string, CliCommandDefinition> = {
   'submission cancel': { options: ['session-id', 'submission-id'], required: ['session-id', 'submission-id'], description: 'Cancel this queued submission or stop its own active run.' },
 };
 
-// Consumed by session-cli.ts to register the `cloudcli session` command family.
+// Consumed by automation-cli.ts to register the `cloudcli session` command family.
 export const SESSION_COMMAND_FAMILY: CliCommandFamily = {
+  name: 'session',
+  apiPath: '/api/session-control/v1',
   commands: SESSION_COMMANDS,
   booleans: ['stdin', 'permanent', 'no-digest'],
   listQueryKeys: ['provider', 'project-path', 'search', 'archive-state', 'execution-state', 'starting-token'],
   helpLines: [
+    'Permission modes: default, auto, accept-edits, bypass-permissions, plan (provider-specific).',
+    'Use CloudCLI session IDs, not provider-native IDs. Project paths refer to the server; message files are local.',
     'create: --no-digest excludes the new session from summaries.',
     'create: --effort sets the session reasoning level. send: --effort overrides it for one submission.',
     'send: --if-busy queue|reject (default queue). --client-token deduplicates create/send requests.',

@@ -1946,6 +1946,47 @@ export type VoiceService = {
 
 // ---------------------------
 //----------------- CLI MODULE CONTRACTS ------------
+/** Parsed named CLI options shared across the CLI module's command parser, HTTP client, and executor; undefined means omitted. */
+export type CliOptions = Record<string, string | boolean | undefined>;
+
+/** Allowed and required named arguments for one automation command. Global flags are implicit. */
+export type CliCommandDefinition = {
+  options: string[];
+  required?: string[];
+  description: string;
+};
+
+/** Callbacks supplied by the automation runner. Run pages use beforeRun on
+ * the wire but expose the same nextToken continuation as other CLI lists. */
+type CliExecutionContext = {
+  request: (method: string, resource: string, body?: unknown, timeoutMs?: number) => Promise<Record<string, unknown>>;
+  list: (resource: string, options: CliOptions, cursor?: 'beforeRun') => Promise<{ items: unknown[]; nextToken: string | null }>;
+  message: (options: CliOptions) => Promise<string>;
+  wait: (resource: string, options: CliOptions) => Promise<Record<string, unknown>>;
+  fail: (code: string, message: string, exitCode?: number) => never;
+};
+
+/** A CLI command group owns its fixed API prefix, help, validation and dispatch.
+ * The CLI runner supplies credentials, pagination and output formatting without server imports. */
+export type CliCommandFamily = {
+  name: 'session' | 'roz';
+  apiPath: string;
+  commands: Record<string, CliCommandDefinition>;
+  booleans: readonly string[];
+  listQueryKeys: readonly string[];
+  helpLines: readonly string[];
+  validate: (
+    command: string,
+    options: CliOptions,
+    fail: (code: string, message: string) => never,
+  ) => void;
+  execute: (
+    command: string,
+    options: CliOptions,
+    context: CliExecutionContext,
+  ) => Promise<unknown>;
+};
+
 /**
  * Output boundary used by the CLI and Sandbox services.
  *

@@ -97,6 +97,19 @@ function decodeRun(row: RozRunRow): RozRun {
   };
 }
 
+// Resolve the anchor within this owner and task. The inspector and read-only API
+// must break legacy sequence ties in exactly the same order.
+function taskRunPage(owner: number, taskId: string, page?: { limit: number; beforeRun?: string }) {
+  const anchor = page?.beforeRun
+    ? 'AND (seq, created_at, id) < (SELECT seq, created_at, id FROM roz_runs WHERE owner=? AND task_id=? AND id=?)'
+    : '';
+  return {
+    sql: `FROM roz_runs WHERE owner = ? AND task_id = ? ${anchor}
+          ORDER BY seq DESC, created_at DESC, id DESC LIMIT ?`,
+    args: [owner, taskId, ...(page?.beforeRun ? [owner, taskId, page.beforeRun] : []), page?.limit ?? -1],
+  };
+}
+
 /**
  * Persistence for Roz sessions and execution runs
  * (`roz_sessions`, `roz_runs`, and their joins with `sessions` and `session_submissions`).
@@ -440,21 +453,30 @@ export const rozRunsDb = {
       FROM roz_runs WHERE owner=? AND task_id=?`).get(owner, taskId) as { runCount: number; openRuns: number };
   },
 
-  // Only the inspector supplies a page. Resolve its anchor within this task and break legacy sequence ties by id.
+  // Restrict the summary source to event kinds and counts. Event bodies may include
+  // questions, and even the error column can contain raw provider output.
+  readRunIndex(owner: number, taskId: string, page: { limit: number; beforeRun?: string }) {
+    const { sql, args } = taskRunPage(owner, taskId, page);
+    return getConnection().prepare(`SELECT id, state, created_at AS createdAt, started_at AS startedAt, finished_at AS finishedAt,
+      (SELECT e.role FROM roz_timeline_entries e WHERE e.owner=roz_runs.owner AND e.subject_task_id=roz_runs.task_id
+        AND e.run_id=roz_runs.id AND e.entry_kind='task_event' ORDER BY e.id DESC LIMIT 1) AS event,
+      (SELECT count(*) FROM roz_artifacts a WHERE a.task_id=roz_runs.task_id AND a.run_id=roz_runs.id) AS artifacts
+      ${sql}`).all(...args) as Array<{
+        id: string; state: RozRun['state']; createdAt: string; startedAt: string | null; finishedAt: string | null;
+        event: string | null; artifacts: number;
+      }>;
+  },
+
   listTaskRuns(owner: number, taskId: string, page?: { limit: number; beforeRun?: string }): RozDetail['runs'] {
-    const anchor = page?.beforeRun
-      ? 'AND (seq, created_at, id) < (SELECT seq, created_at, id FROM roz_runs WHERE owner=? AND task_id=? AND id=?)'
-      : '';
+    const { sql, args } = taskRunPage(owner, taskId, page);
     const rows = getConnection()
       .prepare(
         `SELECT id, (SELECT role FROM roz_sessions WHERE id = roz_runs.roz_session_id) AS role, state, provider, model, effort, permission_mode AS permissionMode, revision,
                 COALESCE(session_id, '') AS session, COALESCE(submission_id, '') AS submission, error,
                 created_at AS createdAt, started_at AS startedAt, scheduled_for AS scheduledFor, end_requested AS endRequested
-         FROM roz_runs
-         WHERE owner = ? AND task_id = ? ${anchor}
-         ORDER BY seq DESC, created_at DESC, id DESC LIMIT ?`,
+         ${sql}`,
       )
-      .all(owner, taskId, ...(page?.beforeRun ? [owner, taskId, page.beforeRun] : []), page?.limit ?? -1) as Array<RozDetail['runs'][number] & { endRequested?: number }>;
+      .all(...args) as Array<RozDetail['runs'][number] & { endRequested?: number }>;
     return rows.map(({ endRequested, ...rest }) => (endRequested ? { ...rest, endRequested: true } : rest));
   },
 

@@ -50,7 +50,7 @@ function createHarness(options: {
         return 7;
       },
     },
-    runSessionCommand: async (argumentsList) => {
+    runAutomationCommand: async (_family, argumentsList) => {
       sessionCall = argumentsList;
       return 9;
     },

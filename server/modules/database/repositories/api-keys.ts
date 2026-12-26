@@ -70,10 +70,10 @@ export const apiKeysDb = {
 
   /**
    * Validates an API key and resolves the owning user.
-   * If the key is valid, its `last_used` timestamp is updated as a side effect.
+   * Records last use by default. Strictly read-only automation must opt out.
    * Returns undefined when the key is invalid or the user is inactive.
    */
-  validateApiKey(apiKey: string): ValidatedApiKeyUser | undefined {
+  validateApiKey(apiKey: string, recordUse = true): ValidatedApiKeyUser | undefined {
     const db = getConnection();
     const row = db
       .prepare(
@@ -84,7 +84,7 @@ export const apiKeysDb = {
       )
       .get(apiKey) as ValidatedApiKeyUser | undefined;
 
-    if (row) {
+    if (row && recordUse) {
       db.prepare(
         'UPDATE api_keys SET last_used = CURRENT_TIMESTAMP WHERE id = ?'
       ).run(row.api_key_id);

@@ -2,6 +2,7 @@ import type { Express, RequestHandler } from 'express';
 
 import {
   rozMcpRouter,
+  rozReadRouter,
   rozRouter,
   rozWorker,
   ROZ_MCP_ENDPOINT_PATH,
@@ -27,6 +28,7 @@ export function mountForkPublicRoutes(app: Express, parsePublicBody: RequestHand
   registerRozRuntime();
   app.use(ROZ_MCP_ENDPOINT_PATH, parsePublicBody, rozMcpRouter());
   // Session automation uses a per-user API key, independently of the legacy API_KEY gate.
+  app.use('/api/roz-read/v1', rozReadRouter());
   app.use('/api/session-control/v1', createSessionControlRouter(submissionDispatcher));
 }
 

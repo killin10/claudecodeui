@@ -15,6 +15,8 @@ import {
 
 // rozRouter, rozMcpRouter, rozWorker, ROZ_MCP_ENDPOINT_PATH: used by `server/fork-bootstrap.ts` to mount routes and run the background worker.
 export { rozRouter } from './roz.routes.js';
+// fork-bootstrap mounts scoped API key reads separately from the JWT-only Web router.
+export { rozReadRouter } from './roz-read.routes.js';
 export { rozMcpRouter } from './roz-mcp.routes.js';
 export { rozWorker } from './roz-worker.js';
 export { ROZ_MCP_ENDPOINT_PATH } from './roz-runtime-interceptor.js';

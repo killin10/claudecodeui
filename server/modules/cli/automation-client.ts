@@ -2,10 +2,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { SessionCliError, type SessionCliOptions } from './cli-command-framework.js';
+import type { CliOptions } from '@/shared/index.js';
 
-// Consumed by session-cli.ts to send authenticated HTTP requests without importing server or database modules.
-export async function createSessionClient(options: SessionCliOptions) {
+import { CliError } from './cli-command-framework.js';
+
+// Consumed by automation-cli.ts to send authenticated HTTP requests without importing server or database modules.
+export async function createAutomationClient(options: CliOptions, apiPath: string) {
   const file = String(options['config-file'] ?? path.join(os.homedir(), '.config/cloudcli/cli.json'));
   let config: {
     endpoint?: string;
@@ -23,12 +25,13 @@ export async function createSessionClient(options: SessionCliOptions) {
   }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || options['config-file']) {
-      throw new SessionCliError('CONFIG_ERROR', error instanceof Error ? error.message : String(error), 6);
+      // JSON parser messages can include excerpts of credentials.
+      throw new CliError('CONFIG_ERROR', 'Check CLI config JSON, file access and permissions (0600).', 6);
     }
   }
   const key = process.env.CLOUDCLI_API_KEY ?? config.apiKey;
   if (typeof key !== 'string' || !key.trim()) {
-    throw new SessionCliError('AUTH_REQUIRED', 'Set CLOUDCLI_API_KEY or apiKey in the CLI config file.', 4);
+    throw new CliError('AUTH_REQUIRED', 'Set CLOUDCLI_API_KEY or apiKey in the CLI config file.', 4);
   }
   let endpoint: URL;
   try {
@@ -38,7 +41,7 @@ export async function createSessionClient(options: SessionCliOptions) {
     }
   }
   catch {
-    throw new SessionCliError('CONFIG_ERROR', 'Endpoint must be an HTTP(S) origin without credentials, path, query or fragment.', 6);
+    throw new CliError('CONFIG_ERROR', 'Endpoint must be an HTTP(S) origin without credentials, path, query or fragment.', 6);
   }
   return async (method: string, resource: string, body?: unknown, timeoutMs = 30000): Promise<Record<string, unknown>> => {
     if (options.debug && !options['only-show-errors']) {
@@ -46,22 +49,22 @@ export async function createSessionClient(options: SessionCliOptions) {
     }
     let response: Response;
     try {
-      response = await fetch(new URL('/api/session-control/v1' + resource, endpoint), {
+      response = await fetch(new URL(apiPath + resource, endpoint), {
         method, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
         headers: { 'x-api-key': key, 'Content-Type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch {
-      throw new SessionCliError('TRANSPORT_ERROR', 'Request failed or timed out. For mutations the outcome may be unknown; reuse the same client-token when retrying.', 6);
+      throw new CliError('TRANSPORT_ERROR', method === 'GET' ? 'Request failed or timed out.' : 'Request failed or timed out. For mutations the outcome may be unknown; reuse the same client-token when retrying.', 6);
     }
     let result: Record<string, unknown>;
     try {
       result = await response.json() as Record<string, unknown>;
     } catch {
-      throw new SessionCliError('INVALID_RESPONSE', `HTTP ${response.status}: expected a JSON response. Check server version and endpoint.`, 6);
+      throw new CliError('INVALID_RESPONSE', `HTTP ${response.status}: expected a JSON response. Check server version and endpoint.`, 6);
     }
     if (!result || typeof result !== 'object' || Array.isArray(result)) {
-      throw new SessionCliError('INVALID_RESPONSE', 'Expected a JSON object.', 6);
+      throw new CliError('INVALID_RESPONSE', 'Expected a JSON object.', 6);
     }
     if (!response.ok) {
       const error = result.error as {
@@ -69,7 +72,7 @@ export async function createSessionClient(options: SessionCliOptions) {
         message?: string;
       } | undefined;
       const exitCode = [404, 410].includes(response.status) ? 3 : [401, 403].includes(response.status) ? 4 : response.status === 409 ? 5 : response.status < 500 ? 2 : 6;
-      throw new SessionCliError(error?.code ?? 'HTTP_ERROR', error?.message ?? `HTTP ${response.status}`, exitCode);
+      throw new CliError(error?.code ?? 'HTTP_ERROR', error?.message ?? `HTTP ${response.status}`, exitCode);
     }
     return result;
   };

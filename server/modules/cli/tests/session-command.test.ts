@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseSessionCommand, sessionHelp } from '../session-cli.js';
+import { formatFamilyHelp, parseFamilyCommand } from '../cli-command-framework.js';
+import { SESSION_COMMAND_FAMILY } from '../session-command.js';
+
+const parseSessionCommand = (args: string[]) => parseFamilyCommand(args, SESSION_COMMAND_FAMILY);
+const sessionHelp = (command: string) => formatFamilyHelp(command, SESSION_COMMAND_FAMILY);
 
 test('session IDs are named and options are order independent', () => {
   const parsed = parseSessionCommand(['--output', 'json', 'show', '--session-id=abc']);

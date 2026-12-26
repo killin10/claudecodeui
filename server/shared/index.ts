@@ -3,7 +3,7 @@ export { createCompleteMessage, createNormalizedMessage, isAssistantReply, redac
 export type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from './types.js';
 
 // The top-level CLI uses shared environment, output and version checks.
-export type { CliApplication, CliEnvironment, CliFileSystem, CliOutput, CliPackageMetadata, SandboxCommandService } from './types.js';
+export type { CliApplication, CliCommandDefinition, CliCommandFamily, CliOptions, CliEnvironment, CliFileSystem, CliOutput, CliPackageMetadata, SandboxCommandService } from './types.js';
 export { isNewerVersion, isReleaseVersion, readUploadMaxFileSizeMegabytes, stripAnsiSequences, terminalTextStyles } from './utils.js';
 
 // Database and Providers share the persisted session-pin summary contract.

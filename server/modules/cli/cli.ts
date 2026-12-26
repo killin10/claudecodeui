@@ -2,11 +2,11 @@
 
 async function runCli(): Promise<number> {
   const argv = process.argv.slice(2);
-  // Direct session invocations skip server env bootstrap. Leading global flags
+  // Direct HTTP client invocations skip server env bootstrap. Leading global flags
   // still go through the full CLI application.
-  if (argv[0] === 'session') {
-    const { runSessionCli } = await import('./session-cli.js');
-    return runSessionCli(argv.slice(1));
+  if (argv[0] === 'session' || argv[0] === 'roz') {
+    const { runAutomationCli } = await import('./automation-cli.js');
+    return runAutomationCli(argv[0], argv.slice(1));
   }
   // Bootstrap the server environment only for the original server commands.
   // eslint-disable-next-line boundaries/no-unknown

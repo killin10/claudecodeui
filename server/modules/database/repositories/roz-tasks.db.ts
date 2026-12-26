@@ -136,6 +136,11 @@ const TASK_DISPLAY_PROJECTION_SQL = displayProjection(false);
 const LIST_OUTPUTS = `(SELECT a.id FROM roz_artifacts a WHERE a.task_id=t.id ORDER BY a.version DESC LIMIT 1) AS latestArtifact,
   (SELECT f.path FROM roz_output_files f WHERE f.task_id=t.id ORDER BY f.id DESC LIMIT 1) AS latestFile`;
 const SLIM_LIST = `SELECT t.rowid AS listOrder, ${displayProjection(true)}, ${LIST_OUTPUTS} FROM roz_tasks t`;
+// MCP and restricted reads use identical ordering and literal title matching.
+// Only search labels the caller is allowed to see.
+const taskSearch = (title: string, visibility: string) => `FROM roz_tasks t
+  WHERE t.owner=? AND ${visibility} AND instr(lower(${title}),lower(?))>0 AND (?='' OR t.status=?)
+  AND t.updated BETWEEN ? AND ? ORDER BY t.updated DESC, t.rowid DESC LIMIT ? OFFSET ?`;
 const CLOSED = "t.status IN ('completed','stopped')";
 
 type TaskRow = Omit<RozTask, 'worktree'> & { depends_on: string; review_policy: string; worktree: string | null };
@@ -323,14 +328,34 @@ export const rozTasksDb = {
     const rows = getConnection()
       .prepare(
         `SELECT ${TASK_DISPLAY_PROJECTION_SQL}, ${LIST_OUTPUTS}
-          FROM roz_tasks t WHERE t.owner=? AND t.deletion<>2 AND instr(lower(t.title),lower(?))>0 AND (?='' OR t.status=?)
-        AND t.updated BETWEEN ? AND ? ORDER BY t.updated DESC, t.rowid DESC LIMIT ? OFFSET ?`,
+          ${taskSearch('t.title', 't.deletion<>2')}`,
       )
       .all(owner, query, status, status, since, until, limit, offset) as TaskDisplayRow[];
     const now = Date.now();
     const tasks = rows.map(row => withDisplayStatus(row, now));
     attachDependencies(owner, tasks);
     return tasks;
+  },
+
+  // Restricted API key reads must not select task inputs, paths, prompts or artifact bodies.
+  readTaskIndex(owner: number, query: string, status: string, since: number, until: number, limit: number, offset: number) {
+    return getConnection().prepare(`SELECT t.id, roz_read_title(t.title) AS title, t.status, t.updated
+      ${taskSearch('roz_read_title(t.title)', 't.deletion=0')}`)
+      .all(owner, query, status, status, since, until, limit, offset) as Array<Pick<RozTask, 'id' | 'title' | 'status' | 'updated'>>;
+  },
+
+  readTaskStatus(owner: number, id: string) {
+    return getConnection().prepare(`SELECT id, revision, status,
+      EXISTS(SELECT 1 FROM roz_interactions i WHERE i.owner=t.owner AND i.task_id=t.id AND i.status='pending') AS pending
+      FROM roz_tasks t WHERE owner=? AND id=? AND deletion=0`).get(owner, id) as
+      (Pick<RozTask, 'id' | 'revision' | 'status'> & { pending: number }) | undefined;
+  },
+
+  readArtifactIndex(owner: number, id: string) {
+    return getConnection().prepare(`SELECT a.id, a.version, roz_read_title(a.title) AS title
+      FROM roz_artifacts a JOIN roz_tasks t ON t.id=a.task_id
+      WHERE t.owner=? AND t.id=? AND t.deletion=0 ORDER BY a.version DESC`)
+      .all(owner, id) as Array<Pick<RozArtifact, 'id' | 'version' | 'title'>>;
   },
 
   // Use a subquery so search sees exactly the current prompt and enabled cron shown in the UI.

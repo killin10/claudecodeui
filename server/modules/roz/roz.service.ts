@@ -7,6 +7,9 @@ import { getConnection, isRozWorktree, rozDb, sessionsDb } from '@/modules/datab
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import {
   AppError,
+  cursor,
+  fingerprint,
+  readCursor,
   nextScheduleTime,
   rozProviders,
   scheduleTiming,
@@ -758,7 +761,7 @@ export function queueDueChecks(now = new Date()) {
   }
 }
 
-function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, limit = 200) {
+function taskFilters(filters: Record<string, unknown>) {
   const query = bounded(filters.query, 'query', 200, true);
   const status = bounded(filters.status, 'status', 32, true);
   const timestamp = (key: string, fallback: number) => {
@@ -766,15 +769,56 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
     const value = Date.parse(bounded(filters[key], key, 48));
     return Number.isFinite(value) ? value : invalid('invalidDate');
   };
-  return rozDb.listTasks(
-    owner,
-    query,
-    status,
-    timestamp('since', 0),
-    timestamp('until', Number.MAX_SAFE_INTEGER),
-    limit,
-    offset,
-  );
+  return [query, status, timestamp('since', 0), timestamp('until', Number.MAX_SAFE_INTEGER)] as const;
+}
+
+function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, limit = 200) {
+  return rozDb.listTasks(owner, ...taskFilters(filters), limit, offset);
+}
+
+// The API key surface projects only public metadata, never detail(), task DTOs or raw reports.
+function readTaskIndex(owner: number, filters: Record<string, unknown>, limit: number, token?: string) {
+  const args = taskFilters(filters);
+  const scope = fingerprint(['roz-tasks', owner, ...args]);
+  const position = readCursor(token, scope) ?? [0];
+  const [offset] = position;
+  if (position.length !== 1 || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
+    invalid('badRange');
+  const rows = rozDb.readTaskIndex(owner, ...args, limit + 1, offset);
+  const items = rows.slice(0, limit).map(({ id, title, status, updated }) => ({ id, title, status, updated }));
+  return { items, nextToken: rows.length > limit ? cursor(scope, [offset + limit]) : null };
+}
+
+function readTaskStatus(owner: number, id: string) {
+  return getConnection().transaction(() => {
+    const row = rozDb.readTaskStatus(owner, id) ?? invalid('taskMissing', 404);
+    const { runCount, openRuns } = rozDb.taskRunStats(owner, id);
+    return {
+      id, revision: row.revision, status: row.status, pendingInput: Boolean(row.pending),
+      progress: { runCount, openRuns },
+      artifacts: rozDb.readArtifactIndex(owner, id).map(({ id, title, version }) => ({ id, title, version })),
+      link: '/roz/tasks/' + encodeURIComponent(id),
+    };
+  })();
+}
+
+function readRunIndex(owner: number, id: string, limit: number, beforeRun?: string) {
+  return getConnection().transaction(() => {
+    if (!rozDb.readTaskStatus(owner, id)) invalid('taskMissing', 404);
+    const rows = rozDb.readRunIndex(owner, id, { limit: limit + 1, beforeRun });
+    const items = rows.slice(0, limit).map(({ id, state, createdAt, startedAt, finishedAt, event, artifacts }) => {
+      let summary = 'No report';
+      switch (event) {
+        case 'delivery': summary = 'Result delivered'; break;
+        case 'question': summary = 'Input requested'; break;
+        case 'progress': summary = 'Progress reported'; break;
+        case 'issue': summary = 'Issue reported'; break;
+      }
+      if (artifacts) summary += ` (${artifacts} artifacts)`;
+      return { id, state, createdAt, startedAt, finishedAt, summary };
+    });
+    return { items, beforeRun: rows.length > limit ? items[limit - 1].id : null };
+  })();
 }
 
 // A single read snapshot keeps counts and the open/history boundary consistent. In search,
@@ -905,6 +949,9 @@ export const rozService = {
   displayName,
   ensureRozSession,
   list,
+  readTaskIndex,
+  readTaskStatus,
+  readRunIndex,
   taskList,
   detail,
   olderRuns(owner: number, id: string, beforeRun: string) {

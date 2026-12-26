@@ -19,14 +19,14 @@ type CliServiceDependencies = {
   fileSystem: CliFileSystem;
   output: CliOutput;
   sandboxService: SandboxCommandService;
-  runSessionCommand(argumentsList: string[]): Promise<number>;
+  runAutomationCommand(family: 'session' | 'roz', argumentsList: string[]): Promise<number>;
   getLatestPackageVersion(): Promise<string>;
   updateGlobalPackage(): void;
   startServer(): Promise<void>;
   startBrowserUseMcp(): Promise<void>;
 };
 
-const SUBCOMMANDS_WITH_OWN_ARGS = new Set(['sandbox', 'session']);
+const SUBCOMMANDS_WITH_OWN_ARGS = new Set(['sandbox', 'session', 'roz']);
 
 type ParsedCliArguments = {
   command: string;
@@ -143,6 +143,7 @@ Usage:
   cloudcli [command] [options]
 
 Commands:
+  roz task <command>       Read Roz tasks and run history (roz --help)
   session <command>        Manage sessions via the running server (session --help)
   start            Start the CloudCLI server (default)
   sandbox          Manage Docker sandbox environments
@@ -247,7 +248,8 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
         case 'sandbox':
           return dependencies.sandboxService.execute(parsedArguments.remainingArguments);
         case 'session':
-          return dependencies.runSessionCommand(parsedArguments.remainingArguments);
+        case 'roz':
+          return dependencies.runAutomationCommand(parsedArguments.command, parsedArguments.remainingArguments);
         case 'browser-use-mcp':
           await dependencies.startBrowserUseMcp();
           return 0;

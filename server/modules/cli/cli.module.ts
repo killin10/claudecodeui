@@ -69,9 +69,9 @@ export function createCliApplication(): CliApplication {
     fileSystem,
     output,
     sandboxService,
-    runSessionCommand: async (argumentsList) => {
-      const { runSessionCli } = await import('./session-cli.js');
-      return runSessionCli(argumentsList);
+    runAutomationCommand: async (family, argumentsList) => {
+      const { runAutomationCli } = await import('./automation-cli.js');
+      return runAutomationCli(family, argumentsList);
     },
     getLatestPackageVersion: async () => {
       // Yield first so the default `start` command can begin loading the server

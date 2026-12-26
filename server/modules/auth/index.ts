@@ -7,5 +7,5 @@ export { authenticateToken } from './auth.middleware.js';
 export { authenticateWebSocket } from './auth.middleware.js';
 // validateApiKey: used by the server entrypoint for optional API-wide key validation.
 export { validateApiKey } from './auth.middleware.js';
-// Session Control authenticates requests with a per-user API key.
+// Session Control and Roz reads authenticate requests with a per-user API key.
 export { createAutomationAuthMiddleware } from './automation.middleware.js';
