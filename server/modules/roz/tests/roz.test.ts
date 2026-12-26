@@ -2688,14 +2688,17 @@ test('separate task default execution persists, survives partial main updates, v
   } }[];
   const manageSchema = schemas.find(tool => tool.name === 'manage_task')!.inputSchema;
   assert.deepEqual(manageSchema.required, ['taskId', 'revision', 'action']);
-  assert.ok((manageSchema.properties.action as { enum: string[] }).enum.includes('update_requirement'));
+  const actions = (manageSchema.properties.action as { enum: string[] }).enum;
+  assert.ok(actions.includes('update_requirement'));
+  assert.ok(actions.includes('execution'));
+  for (const field of ['permissionMode', 'cwd', 'worktree']) assert.ok(!(field in manageSchema.properties));
   for (const field of ['requirement', 'criteria']) {
     assert.equal((manageSchema.properties[field] as { type: string }).type, 'string');
   }
   const replySchema = schemas.find(tool => tool.name === 'reply_to_task')!.inputSchema;
   const createSchema = schemas.find(tool => tool.name === 'create_task')!.inputSchema;
   const reviewSchema = createSchema.properties.review as { properties: Record<string, unknown> };
-  for (const { properties } of [createSchema, reviewSchema]) {
+  for (const { properties } of [createSchema, reviewSchema, manageSchema]) {
     for (const key of ['provider', 'model', 'effort']) {
       assert.match((properties[key] as { description: string }).description, /inherit/i);
     }

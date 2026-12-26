@@ -960,6 +960,18 @@ export const rozService = {
   },
   taskSession,
   task,
+  /** MCP checks before model discovery and again inside command(), before change() can retire any review. */
+  executionTarget(owner: number, id: string, revision: unknown) {
+    const item = checkRevision(owner, id, revision);
+    const scheduled = item.status === 'running' && item.nextCheck && item.nextCheck > Date.now();
+    if (item.deletion || (!scheduled && !['waiting', 'paused', 'completed', 'failed', 'interrupted'].includes(item.status)) ||
+        (item.worktree && !['ready', 'removed'].includes(item.worktree.state)) ||
+        (item.dependsOn?.length && !rozDb.getLatestTaskRunStateAndProtocol(id)) ||
+        rozDb.hasRunInState({ task: id, state: 'active' }) || rozDb.hasRunInState({ task: id, state: 'queued' })) {
+      invalid('actionUnavailable', 409);
+    }
+    return item;
+  },
   /** Results and worker claims must agree on when to discard the reviewed snapshot. */
   reviewConflict(run: RozRun, current: RozTask) {
     if (current.questionId) return 'reviewQuestionPending';

@@ -2,7 +2,7 @@ import { rozDb } from '@/modules/database/index.js';
 import { providerCapabilitiesService, providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import type { RozExecution } from '@/shared/index.js';
+import type { RozExecution, RozTask } from '@/shared/index.js';
 
 import { validateAuxiliary } from './roz-digest-settings.js';
 import { cleanWorktree } from './roz-cleanup.js';
@@ -22,6 +22,13 @@ function resolveRozModelWorkspace(owner: number, explicitPath?: string): string 
   return candidate || undefined;
 }
 
+/** Web and MCP edits discover models in the checkout once ready. Never fall back on a damaged record. */
+export function taskModelWorkspace(owner: number, task: RozTask) {
+  const state = task.worktree?.state;
+  const catalogPath = state === 'ready' || state === 'invalid' ? effectiveCwd(task) : task.cwd;
+  return resolveRozModelWorkspace(owner, catalogPath);
+}
+
 // The provider owns discovery, caching and in-flight deduplication. Limit only this caller's wait.
 async function taskCatalog(provider: RozExecution['provider'], workspacePath?: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -37,10 +44,10 @@ async function taskCatalog(provider: RozExecution['provider'], workspacePath?: s
   }
 }
 
-/** MCP creation, first review handoff and Web task commands resolve overrides before entering command(). */
+/** MCP creation and edits, first review handoff and Web commands resolve overrides before entering command(). */
 export async function resolveTaskExecution(
   input: Record<string, unknown>, previous: RozExecution, workspacePath: string | undefined,
-  role: 'executor' | 'reviewer' = 'executor',
+  purpose: 'executor' | 'reviewer' | 'managed-edit' = 'executor',
 ): Promise<RozExecution> {
   // Web settings reset model and effort on change; permission inheritance is shared by all callers.
   const selection = parseExecution(input, previous);
@@ -49,10 +56,13 @@ export async function resolveTaskExecution(
   const inheritModel = switched && input.model == null && previous.model;
   const inheritEffort = changed && input.effort == null && previous.effort;
   // As before, explicit reviewer choices are validated at session allocation, not at handoff.
-  const validate = role === 'executor' && Boolean(selection.model || selection.effort);
+  const validate = purpose !== 'reviewer' && Boolean(selection.model || selection.effort);
   if (!validate && !inheritModel && !inheritEffort) return selection;
 
-  const catalog = changed ? await taskCatalog(selection.provider, workspacePath) : undefined;
+  const managed = purpose === 'managed-edit';
+  const catalog = changed || managed ? await taskCatalog(selection.provider, workspacePath) : undefined;
+  // A main-chat edit must not acknowledge an unverified explicit model or effort.
+  if (managed && validate && !catalog) throw new Error('Executor model catalog unavailable.');
   // On lookup failure parseExecution has already cleared implicit overrides. Explicit
   // choices survive and still undergo normal validation when the runtime starts.
   if (changed && !catalog) return selection;
@@ -156,10 +166,7 @@ export async function executeTaskCommand(
   let validatedExecution: RozExecution | undefined;
   if (['model', 'execution'].includes(String(body.action))) {
     const task = rozService.task(owner, taskId);
-    // Only catalog discovery may use the source before checkout. Invalid records never fall back.
-    const state = task.worktree?.state;
-    const catalogPath = state === 'ready' || state === 'invalid' ? effectiveCwd(task) : task.cwd;
-    validatedExecution = await resolveTaskExecution(body, task, resolveRozModelWorkspace(owner, catalogPath));
+    validatedExecution = await resolveTaskExecution(body, task, taskModelWorkspace(owner, task));
   }
   return runWebCommand(owner, `task.command:${taskId}`, body, () =>
     rozService.change(owner, taskId, input, validatedExecution, base),

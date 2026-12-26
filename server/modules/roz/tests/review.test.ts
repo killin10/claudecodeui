@@ -658,7 +658,7 @@ test('invalid stage edits neither retire a pending review nor append messages or
   assert.equal(task(id).reviewPolicy?.round, 0);
 });
 
-function mainReply(id: string, extra = {}) {
+function mainToolCaller() {
   const token = randomBytes(32).toString('hex');
   const session = rozService.ensureRozSession(1, '', selection);
   if (!rozDb.getRozSessionRuntimeId(session)) {
@@ -670,17 +670,154 @@ function mainReply(id: string, extra = {}) {
   sessionControlDb.transition(submissionId, ['queued'], 'running');
   rozDb.insertActiveMainRun({ ...selection, owner: 1, session, rozSessionId: session, submission: submissionId,
     capability: token, id: token, input: '{"request":"Reply"}', revision: 1 });
-  const args = { taskId: id, revision: task(id).revision, body: 'Change course', ...extra };
-  return async () => {
-    const cwd = rozDb.getRozSessionForEnsure(1, session)!.directory;
-    const bearer = findActiveRozContext(cwd, session, submissionId)!.capability;
-    const response = await rpc(bearer, { id: 1, method: 'tools/call', params: { name: 'reply_to_task', arguments: args } });
+  const cwd = rozDb.getRozSessionForEnsure(1, session)!.directory;
+  const bearer = findActiveRozContext(cwd, session, submissionId)!.capability;
+  return async (name: string, args: Record<string, unknown>, denied = false) => {
+    const response = await rpc(bearer, { id: 1, method: 'tools/call', params: { name, arguments: args } });
     const result = response.payload!.result!;
     const value = (result.content as { text: string }[])[0].text;
-    assert.ok(!result.isError, value);
-    return JSON.parse(value);
+    assert.equal(Boolean(result.isError), denied, value);
+    return denied ? value : JSON.parse(value);
   };
 }
+
+function mainReply(id: string, extra = {}) {
+  const send = mainToolCaller();
+  const args = { taskId: id, revision: task(id).revision, body: 'Change course', ...extra };
+  return () => send('reply_to_task', args);
+}
+
+const catalog = {
+  DEFAULT: 'next', OPTIONS: [{ value: 'next', label: 'Next', effort: { values: [{ value: 'high' }] } }],
+};
+
+test('manage_task execution changes only the next executor and leaves draft approval to an explicit reply', async t => {
+  const { id } = rozService.create(1, { ...selection, permissionMode: 'plan' }, {
+    title: 'Draft', requirement: 'Write', criteria: 'Done', requiresApproval: true, cwd: root,
+  });
+  const run = start(id);
+  await call(run, 'ask_user', { question: 'Approve?' });
+  finish(run);
+  const before = task(id);
+  const history = runs(id);
+  const send = mainToolCaller();
+  const probe = t.mock.method(providerModelsService, 'getProviderModels', async () => catalog);
+  const target = { taskId: id, revision: before.revision };
+  const args = { ...target, action: 'execution', provider: 'codex', model: 'next', effort: 'high' };
+  const receipt = await send('manage_task', args);
+  assert.deepEqual(probe.mock.calls[0].arguments, ['codex', root, 'execution']);
+  assert.equal(receipt.taskId, id);
+  assert.equal(receipt.revision, before.revision + 1);
+  assert.equal(receipt.effective, 'next_run');
+  assert.deepEqual([receipt.provider, receipt.model, receipt.effort], ['codex', 'next', 'high']);
+  assert.deepEqual(task(id), { ...before, provider: 'codex', model: 'next', effort: 'high',
+    revision: receipt.revision, updated: task(id).updated });
+  assert.deepEqual(runs(id), history);
+  assert.equal(await send('reply_to_task', { ...target, body: 'Continue' }, true), rozStrings().taskChanged);
+  const reply = { ...target, revision: receipt.revision, body: 'Revise', questionId: before.questionId };
+  assert.equal(await send('reply_to_task', { ...reply, requiresApproval: false }, true), rozStrings().reviewDraft);
+  assert.deepEqual(runs(id), history);
+  await send('reply_to_task', reply);
+  const next = start(id);
+  assert.deepEqual([next.provider, next.model, next.effort, next.permissionMode], ['codex', 'next', 'high', 'plan']);
+  assert.equal(JSON.parse(next.input).task.approval, 1);
+  assert.deepEqual(await send('manage_task', args), receipt);
+  assert.equal(probe.mock.callCount(), 1);
+  assert.equal(await send('manage_task', { ...args, effort: '' }, true), rozStrings().replayMismatch);
+});
+
+test('manage_task execution rejects malformed overrides, permission fallback and unverified models', async t => {
+  const { id } = rozService.create(1, { ...selection, permissionMode: 'auto' }, {
+    title: 'Check', requirement: 'Work', criteria: 'Done', requiresApproval: false, cwd: root,
+  });
+  const run = start(id);
+  await call(run, 'deliver_result');
+  finish(run);
+  const before = task(id);
+  const send = mainToolCaller();
+  const args = { action: 'execution', taskId: id, revision: before.revision };
+  const probe = t.mock.method(providerModelsService, 'getProviderModels', async () => catalog);
+  for (const field of [{ permissionMode: 'bypassPermissions' }, { cwd: '/' }, { worktree: false },
+    { review: { enabled: false } }, { approve: true }, { requiresApproval: false }, { cron: '* * * * *' },
+    { provider: 'unknown' }, { provider: null }, { model: null }, { effort: 1 }]) {
+    await send('manage_task', { ...args, model: 'next', ...field }, true);
+  }
+  await send('manage_task', args, true);
+  assert.equal(await send('manage_task', { ...args, provider: 'opencode' }, true), rozStrings().invalidPermissionMode);
+  assert.equal(await send('manage_task', { ...args, revision: 0, model: 'next' }, true), rozStrings().taskChanged);
+  assert.equal(probe.mock.callCount(), 0);
+  assert.match(await send('manage_task', { ...args, model: 'missing' }, true), /catalog/);
+  assert.match(await send('manage_task', { ...args, model: 'next', effort: 'low' }, true), /effort/);
+  probe.mock.mockImplementation(async () => { throw new Error('offline'); });
+  await send('manage_task', { ...args, model: 'next' }, true);
+  assert.deepEqual(task(id), before);
+  probe.mock.mockImplementation(async () => catalog);
+  const receipt = await send('manage_task', { ...args, provider: 'codex' });
+  assert.deepEqual([receipt.provider, receipt.model, receipt.effort], ['codex', '', '']);
+  assert.equal(task(id).status, 'completed');
+  assert.equal(task(id).permissionMode, 'auto');
+  assert.equal(runs(id).length, 1);
+});
+
+test('manage_task execution can change effort alone without running or rescheduling an idle recurring task', async t => {
+  const { id } = rozService.create(1, { ...selection, model: 'next' }, {
+    title: 'Poll', requirement: 'Check', criteria: 'Report', requiresApproval: false, cron: '0 9 * * *', timezone: 'UTC',
+  });
+  const before = task(id);
+  const triggers = rozDb.listTaskTriggers(id);
+  const send = mainToolCaller();
+  const args = { taskId: id, revision: before.revision, effort: 'high' };
+  t.mock.method(providerModelsService, 'getProviderModels', async () => catalog);
+  await send('manage_task', { ...args, action: 'pause' }, true);
+  const receipt = await send('manage_task', { ...args, action: 'execution' });
+  assert.deepEqual([receipt.provider, receipt.model, receipt.effort], ['pi', 'next', 'high']);
+  assert.equal(task(id).status, before.status);
+  assert.deepEqual(rozDb.listTaskTriggers(id), triggers);
+  assert.deepEqual(runs(id), []);
+});
+
+test('manage_task execution never retires queued or active executors or reviewers, even on paused tasks', async t => {
+  const send = mainToolCaller();
+  const probe = t.mock.method(providerModelsService, 'getProviderModels', async () => catalog);
+  for (const reviewer of [false, true]) {
+    for (const active of [false, true]) {
+      const id = create();
+      if (reviewer) await queuedReview(id);
+      if (active) start(id);
+      rozDb.updateTaskStatus(id, 'paused', Date.now());
+      const before = rozService.detail(1, id);
+      const args = { action: 'execution', taskId: id, revision: task(id).revision, model: 'next' };
+      assert.equal(await send('manage_task', args, true), rozStrings().actionUnavailable);
+      assert.deepEqual(rozService.detail(1, id), before);
+    }
+  }
+  assert.equal(probe.mock.callCount(), 0);
+});
+
+test('manage_task execution fences task, approval and main turn changes during catalog discovery', async t => {
+  const send = mainToolCaller();
+  let race: () => void;
+  t.mock.method(providerModelsService, 'getProviderModels', async () => { race(); return catalog; });
+  for (const conflict of ['revision', 'approval', 'question', 'queue', 'stopped', 'expired']) {
+    const id = create({ enabled: false });
+    const run = start(id);
+    await call(run, 'deliver_result');
+    finish(run);
+    const before = task(id);
+    race = () => {
+      if (conflict === 'revision') rozDb.bumpTaskRevision(id, Date.now());
+      if (conflict === 'approval') db.prepare('UPDATE roz_tasks SET approval=1 WHERE id=?').run(id);
+      if (conflict === 'question') rozDb.createInteraction({ id: 'new', owner: 1, taskId: id, kind: 'question', prompt: 'Proceed?' });
+      if (conflict === 'queue') db.prepare("UPDATE roz_runs SET state='queued' WHERE id=?").run(run.id);
+      if (conflict === 'stopped') db.prepare("UPDATE roz_tasks SET status='stopped' WHERE id=?").run(id);
+      if (conflict === 'expired') db.exec("UPDATE roz_runs SET capability=NULL WHERE task_id IS NULL");
+    };
+    const args = { action: 'execution', taskId: id, revision: before.revision, model: 'next' };
+    await send('manage_task', args, true);
+    assert.equal(task(id).model, before.model);
+    assert.equal(task(id).revision, before.revision + Number(conflict === 'revision'), conflict);
+  }
+});
 
 test('controlled steering commits the full stage, coalesces MCP retries and permits fresh review', async t => {
   const id = create({ enabled: false });

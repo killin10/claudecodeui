@@ -540,6 +540,26 @@ async function completed(extra = {}, status: RozTask['status'] = 'completed') {
   return { id, run, w, dir: w.worktreePath };
 }
 
+test('manage_task execution validates in the ready checkout without moving it or starting work', async () => {
+  const { id, w, dir } = await completed();
+  const before = task(id);
+  const change = () => handleRozMcpJsonRpc(token, { id: 1, method: 'tools/call', params: {
+    name: 'manage_task', arguments: { taskId: id, revision: before.revision, action: 'execution', provider: 'codex', model: 'test' },
+  } });
+  modelPaths.length = 0;
+  db.prepare("UPDATE roz_tasks SET worktree='{' WHERE id=?").run(id);
+  assert.equal((await change()).payload?.result?.isError, true);
+  assert.deepEqual(modelPaths, []);
+  rozDb.saveWorktree(1, id, w);
+  const response = await change();
+  assert.ok(!response.payload?.result?.isError, JSON.stringify(response.payload));
+  assert.deepEqual(modelPaths, [path.join(dir, 'api')]);
+  assert.equal(task(id).provider, 'codex');
+  assert.equal(task(id).cwd, before.cwd);
+  assert.deepEqual(task(id).worktree, w);
+  assert.equal(queued(id), undefined);
+});
+
 async function sweep(now = ended) {
   const { sweepWorktrees } = await import('../roz-cleanup.js');
   await sweepWorktrees(now);
