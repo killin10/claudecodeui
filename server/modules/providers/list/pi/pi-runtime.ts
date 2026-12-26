@@ -24,7 +24,7 @@ import {
 import { askPiSideQuestion } from './pi-fork.provider.js';
 import { formatPiEffortArgs, formatPiModelArgs, PI_DEFAULT_MODEL } from './pi-models.provider.js';
 import { piApprovalStore } from './pi-permissions.js';
-import { PiRpc } from './pi-rpc.js';
+import { PI_TOOL_CHECK_COMMAND, PiRpc } from './pi-rpc.js';
 import { PiTurn } from './pi-turn.js';
 
 const PLAN_MODE_SYSTEM_PROMPT = [
@@ -273,7 +273,7 @@ async function verifyBinding(
     throw new Error('Pi session or permission extension did not initialize.');
   }
   if (requireStrictTools) {
-    const check = await rpc.request('prompt', { message: '/cloudcli-check-tools' });
+    const check = await rpc.request('prompt', { message: PI_TOOL_CHECK_COMMAND });
     if (!turn.toolsReady || check.disposition !== 'handled') {
       throw new Error('Pi did not load the tools for this submission.');
     }
@@ -362,7 +362,6 @@ async function execute(
       await rpc.request(
         'compact',
         compactCommand.customInstructions ? { customInstructions: compactCommand.customInstructions } : {},
-        5 * 60_000,
       );
       await publishBestEffortUsage(turn, rpc);
       return;
