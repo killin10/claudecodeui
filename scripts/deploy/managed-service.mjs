@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { assertOwned, exists, readConfig } from './layout.mjs';
+import { assertOwned, exists, noSymlink, readConfig } from './layout.mjs';
 
 const exec = promisify(execFile);
 
@@ -68,6 +68,37 @@ export async function rotateLogs(p) {
   }
 }
 
+function backupName(date) {
+  return `${date.toISOString().replaceAll(/[:.]/g, '-')}-auth.db`;
+}
+
+function isBackupName(name) {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z-auth\.db$/.exec(name);
+  if (!match) return false;
+  const date = new Date(`${match[1]}:${match[2]}:${match[3]}.${match[4]}Z`);
+  return Number.isFinite(date.getTime()) && backupName(date) === name;
+}
+
+async function pruneBackups(p, database, latest, keep = 10) {
+  const dir = await fs.realpath(p.backups);
+  const live = await fs.realpath(database);
+  const previous = [];
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !isBackupName(entry.name)) continue;
+    if (entry.name === latest || path.join(dir, entry.name) === live) continue;
+    previous.push(entry.name);
+  }
+  // Reserve one slot for this recovery point even if the system clock went backwards.
+  const excess = previous.length + 1 - keep;
+  if (excess <= 0) return;
+  for (const name of previous.sort().slice(0, excess)) {
+    await noSymlink(p.root);
+    await noSymlink(p.backups);
+    const file = path.join(p.backups, name);
+    if ((await fs.lstat(file)).isFile()) await fs.unlink(file);
+  }
+}
+
 function requireRelease(release) {
   if (!release) throw new Error('Release path is required');
   return release;
@@ -118,9 +149,19 @@ export async function createManagedAdapter(p, createController) {
     async backup(release) {
       const target = requireRelease(release);
       if (!await exists(config.database)) return null;
-      const destination = path.join(p.backups, `${new Date().toISOString().replaceAll(/[:.]/g, '-')}-auth.db`);
+      await assertOwned(p);
+      const name = backupName(new Date());
+      const destination = path.join(p.backups, name);
+      if (await exists(destination)) throw new Error(`Backup already exists: ${destination}`);
       await databaseState(target, runtime.node, config.database, destination);
+      await assertOwned(p);
+      if (!(await fs.lstat(destination)).isFile()) throw new Error(`Not a regular backup: ${destination}`);
       await fs.chmod(destination, 0o600);
+      try {
+        await pruneBackups(p, config.database, name);
+      } catch (error) {
+        console.warn(`[deploy] Could not prune old database backups: ${error.message}`);
+      }
       return destination;
     },
   };
