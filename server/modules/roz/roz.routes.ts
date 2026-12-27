@@ -13,12 +13,13 @@ import {
 import { rozConsolidation } from './roz-consolidation.service.js';
 import { rozDigestWorker } from './roz-digest-worker.js';
 import { rozDigestService } from './roz-digest.service.js';
-import { archivedMainTurns, mainPresence, taskEvents } from './roz-events.js';
+import { archivedMainTurns, taskEvents } from './roz-events.js';
 import { followups } from './roz-followups.service.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
 import { previewCleanup } from './roz-cleanup.js';
+import { rozThreads } from './roz-threads.service.js';
 import { rozService } from './roz.service.js';
 
 /** Mounted by the composition root after authentication and bounded JSON parsing. */
@@ -65,8 +66,30 @@ export function rozRouter() {
   router.patch('/followups/:id', asyncHandler(async (req,res) => {
     res.json(await followups.write(owner(req),plainBody(req),followupId(String(req.params.id))));
   }));
-  router.get('/presence', (req, res) => res.json(mainPresence(owner(req))));
-  router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0))));
+  const thread = (value: unknown) => {
+    if (value === undefined) return null;
+    if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) throw new RozError('badRange',400);
+    return value;
+  };
+  router.get('/threads',(req,res)=>{
+    const {state='open'} = req.query;
+    const limit = positive(req.query.limit,30,100);
+    if (!limit || (state!=='open' && state!=='archived')) throw new RozError('badRange',400);
+    res.json(rozThreads.list(owner(req),state==='archived',limit,positive(req.query.offset,0)));
+  });
+  router.post('/threads',(req,res)=>res.json(rozThreads.create(owner(req),plainBody(req))));
+  router.get('/threads/:id',(req,res)=>res.json(rozThreads.detail(owner(req),req.params.id)));
+  router.get('/threads/:id/history',(req,res)=>res.json(
+    rozThreads.history(owner(req),req.params.id,positive(req.query.before,Number.MAX_SAFE_INTEGER))));
+  router.patch('/threads/:id',asyncHandler(async(req,res)=>res.json(
+    await rozThreads.mutate(owner(req),String(req.params.id),'rename',plainBody(req)))));
+  for (const action of ['archive','restore'] as const) {
+    router.post('/threads/:id/'+action,asyncHandler(async(req,res)=>res.json(
+      await rozThreads.mutate(owner(req),String(req.params.id),action,plainBody(req)))));
+  }
+  router.get('/presence',(req,res)=>res.json(rozThreads.presence(owner(req))));
+  router.get('/events/:id/location',(req,res)=>res.json(rozThreads.location(owner(req),positive(req.params.id,0))));
+  router.get('/events',(req,res)=>res.json(taskEvents(owner(req),positive(req.query.after,0),thread(req.query.threadId))));
   router.get('/sessions/:session/task', (req, res) => res.json(
     rozService.taskSession(owner(req), req.params.session, req.query.optional === '1'),
   ));
@@ -141,7 +164,7 @@ export function rozRouter() {
   router.post('/settings', asyncHandler(async (req, res) =>
     res.json(await saveValidatedSettings(owner(req), plainBody(req)))));
   router.post('/session', asyncHandler(async (req, res) =>
-    res.json(await openRozSessionWithDetails(owner(req)))));
+    res.json(await openRozSessionWithDetails(owner(req),thread(req.body?.threadId)))));
   router.get('/task-list', (req, res) => {
     const { scope = 'all', query = '' } = req.query;
     if (typeof query !== 'string' || (scope !== 'all' && scope !== 'active' && scope !== 'attention'

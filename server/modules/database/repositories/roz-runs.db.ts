@@ -1,6 +1,7 @@
 import { getConnection } from '@/modules/database/connection.js';
 import type { RozDetail, RozExecution, RozRun } from '@/shared/index.js';
 
+import { rozThreadsDb } from './roz-threads.db.js';
 import { hasRozSessionsTable, liveRozRunId } from './roz-session.db.js';
 
 type RozRunRow = {
@@ -50,6 +51,17 @@ const NOT_BLOCKED = `CASE WHEN json_valid(t.worktree)
     AND json_extract(t.worktree, '$.state') IS NOT 'removing' ELSE 1 END`;
 const QUEUED_AND_READY = `r.state = 'queued'
   AND COALESCE(a.target, '') = ''
+  AND EXISTS (SELECT 1 FROM roz_sessions scope WHERE scope.id=r.roz_session_id AND scope.owner=r.owner
+    AND scope.task_id IS r.task_id AND (
+      COALESCE(scope.thread_id,t.origin_thread_id) IS NULL OR (
+        (scope.is_current=1 OR r.task_id IS NOT NULL) AND r.trigger_id IS NULL AND r.scheduled_for IS NULL
+        AND EXISTS (SELECT 1 FROM roz_threads h WHERE h.id=COALESCE(scope.thread_id,t.origin_thread_id)
+          AND h.owner=r.owner AND h.archived_at IS NULL)
+        AND (SELECT count(*) FROM roz_runs live JOIN roz_sessions b ON b.id=live.roz_session_id
+          LEFT JOIN roz_tasks job ON job.id=live.task_id WHERE live.state='active'
+          AND (live.task_id IS NULL)=(r.task_id IS NULL)
+          AND COALESCE(b.thread_id,job.origin_thread_id) IS NOT NULL) < CASE WHEN r.task_id IS NULL THEN 1 ELSE 2 END
+      )))
   AND (
     r.task_id IS NULL
     OR (
@@ -74,6 +86,9 @@ const QUEUED_AND_READY = `r.state = 'queued'
   AND NOT EXISTS (
     SELECT 1 FROM roz_runs earlier
     WHERE earlier.owner = r.owner AND earlier.task_id IS r.task_id
+      AND (r.task_id IS NOT NULL OR
+        (SELECT thread_id FROM roz_sessions WHERE id=earlier.roz_session_id) IS
+        (SELECT thread_id FROM roz_sessions WHERE id=r.roz_session_id))
       AND earlier.seq < r.seq AND earlier.state IN ('active', 'queued')
   )`;
 
@@ -120,7 +135,7 @@ export const rozRunsDb = {
 
   // Startup records the public schema once per role and invalidates only threads
   // that actually froze a previous version. Unstarted bindings have no native tools.
-  syncCodexToolVersions(versions: Record<'main' | 'executor' | 'reviewer' | 'handoff', string>, baseline: Record<string, string>) {
+  syncCodexToolVersions(versions: Record<'main' | 'executor' | 'reviewer' | 'handoff' | 'side', string>, baseline: Record<string, string>) {
     const db = getConnection();
     db.transaction(() => {
       const get = db.prepare('SELECT value FROM app_config WHERE key=?').pluck();
@@ -129,7 +144,7 @@ export const rozRunsDb = {
       const retire = db.prepare(`UPDATE roz_sessions AS b SET legacy_tools=1
         WHERE b.provider='codex' AND b.is_current=1 AND b.legacy_tools=0
           AND b.session_id IN (SELECT session_id FROM sessions WHERE COALESCE(provider_session_id, '') <> '')
-          AND CASE WHEN b.task_id IS NULL THEN 'main' WHEN b.role='reviewer' THEN 'reviewer'
+          AND CASE WHEN b.thread_id IS NOT NULL THEN 'side' WHEN b.task_id IS NULL THEN 'main' WHEN b.role='reviewer' THEN 'reviewer'
             WHEN (SELECT ${initialReviewTools}
               FROM roz_runs WHERE roz_session_id=b.id AND submission_id IS NOT NULL ORDER BY seq LIMIT 1)
               THEN 'handoff' ELSE 'executor' END = ?`);
@@ -150,20 +165,21 @@ export const rozRunsDb = {
         AND session_id IN (SELECT session_id FROM sessions WHERE COALESCE(provider_session_id, '') <> '')`).run({ owner });
   },
 
-  findLatestRozSession(owner: number, taskId: string, role: RozRun['role'] = 'executor') {
+  findLatestRozSession(owner: number, taskId: string, role: RozRun['role'] = 'executor', threadId: string | null = null) {
     const task = toNullableId(taskId);
     return getConnection()
       .prepare(
         `SELECT id, provider, model, effort, permission_mode AS permissionMode, cwd, legacy_tools AS legacyTools, is_current AS isCurrent
          FROM roz_sessions
-         WHERE owner = ? AND task_id IS ? AND role = ?
+         WHERE owner = ? AND task_id IS ? AND role = ? AND thread_id IS ?
          ORDER BY is_current DESC, generation DESC
          LIMIT 1`,
       )
-      .get(owner, task, role) as (RozExecution & { id: string; cwd: string; legacyTools: number; isCurrent: number }) | undefined;
+      .get(owner, task, role, threadId) as (RozExecution & { id: string; cwd: string; legacyTools: number; isCurrent: number }) | undefined;
   },
 
   insertRozSession(input: {
+    threadId?: string | null;
     role?: RozRun['role'];
     id: string;
     owner: number;
@@ -181,18 +197,23 @@ export const rozRunsDb = {
     const role = input.role ?? 'executor';
     const reportToken = taskId && role === 'executor' ? toNullableId(input.reportToken) : null;
     db.transaction(() => {
+      const thread = input.threadId ?? null;
+      if (taskId && thread) throw new Error('Task bindings cannot own a thread');
+      rozThreadsDb.writable(input.owner, thread);
       const next = db
-        .prepare('SELECT COALESCE(MAX(generation), 0) + 1 AS generation FROM roz_sessions WHERE owner = ? AND task_id IS ? AND role = ?')
-        .get(input.owner, taskId, role) as { generation: number };
+        .prepare('SELECT COALESCE(MAX(generation), 0) + 1 AS generation FROM roz_sessions WHERE owner = ? AND task_id IS ? AND role = ? AND thread_id IS ?')
+        .get(input.owner, taskId, role, thread) as { generation: number };
       db.prepare(`UPDATE roz_sessions SET is_current = 0,
           report_token = CASE WHEN task_id IS NULL THEN NULL ELSE report_token END
-        WHERE owner = ? AND task_id IS ? AND role = ? AND is_current = 1`)
-        .run(input.owner, taskId, role);
+        WHERE owner = ? AND task_id IS ? AND role = ? AND thread_id IS ? AND is_current = 1`)
+        .run(input.owner, taskId, role, thread);
       db.prepare(
         `INSERT INTO roz_sessions (
            id, owner, task_id, role, generation, is_current, provider, model, permission_mode,
-           effort, directory, cwd, report_token, created_at
-         ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           effort, directory, cwd, report_token, created_at, thread_id, last_task_event_id
+         ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           COALESCE((SELECT last_task_event_id FROM roz_sessions WHERE owner=? AND task_id IS NULL
+              AND thread_id IS ? AND ? IS NULL ORDER BY generation DESC LIMIT 1),0))`,
       ).run(
         input.id,
         input.owner,
@@ -206,7 +227,7 @@ export const rozRunsDb = {
         input.directory,
         input.cwd,
         reportToken,
-        new Date().toISOString(),
+        new Date().toISOString(), thread, input.owner, thread, taskId,
       );
     })();
   },
@@ -261,8 +282,8 @@ export const rozRunsDb = {
 
   findMainRozSessionByRuntimeId(sessionId: string, owner: number) {
     return getConnection()
-      .prepare('SELECT id, provider, model, generation FROM roz_sessions WHERE session_id = ? AND owner = ? AND task_id IS NULL')
-      .get(sessionId, owner) as (Pick<RozExecution, 'provider' | 'model'> & { id: string; generation: number }) | undefined;
+      .prepare('SELECT id, provider, model, generation, thread_id AS threadId, is_current AS current FROM roz_sessions WHERE session_id = ? AND owner = ? AND task_id IS NULL')
+      .get(sessionId, owner) as (Pick<RozExecution, 'provider' | 'model'> & { id: string; generation: number; threadId: string | null; current: number }) | undefined;
   },
 
   listLegacyRozSessions(owner: number) {
@@ -270,7 +291,7 @@ export const rozRunsDb = {
       .prepare(
         `SELECT id, directory, COALESCE(task_id, '') AS task
          FROM roz_sessions
-         WHERE owner = ? AND cwd = ''
+         WHERE owner = ? AND cwd = '' AND thread_id IS NULL
          ORDER BY generation DESC, created_at DESC`,
       )
       .all(owner) as Array<{ id: string; directory: string; task: string }>;
@@ -306,7 +327,7 @@ export const rozRunsDb = {
 
   getLatestMainRozSessionDirectory(owner: number): string | undefined {
     const row = getConnection()
-      .prepare('SELECT directory FROM roz_sessions WHERE owner = ? AND task_id IS NULL ORDER BY is_current DESC, generation DESC LIMIT 1')
+      .prepare('SELECT directory FROM roz_sessions WHERE owner = ? AND task_id IS NULL AND thread_id IS NULL ORDER BY is_current DESC, generation DESC LIMIT 1')
       .get(owner) as { directory: string } | undefined;
     return row?.directory;
   },
@@ -417,6 +438,8 @@ export const rozRunsDb = {
     effort: string;
     permissionMode: string;
   }) {
+    const thread = rozThreadsDb.bindingThread(input.owner,input.rozSessionId);
+    if (thread) rozThreadsDb.checkSideSlot(input.owner,thread,false);
     const now = new Date().toISOString();
     getConnection()
       .prepare(
@@ -573,7 +596,7 @@ export const rozRunsDb = {
       .run(new Date().toISOString(), taskId);
   },
 
-  hasRunInState(filter: { id?: string; owner?: number; task?: string; state: 'active' | 'queued' | 'cancelled' }): boolean {
+  hasRunInState(filter: { threadId?: string|null; id?: string; owner?: number; task?: string; state: 'active' | 'queued' | 'cancelled' }): boolean {
     const clauses = ['state = ?'];
     const params: Array<string | number | null> = [filter.state];
     if (filter.id !== undefined) {
@@ -583,6 +606,10 @@ export const rozRunsDb = {
     if (filter.owner !== undefined) {
       clauses.push('owner = ?');
       params.push(filter.owner);
+    }
+    if (filter.threadId !== undefined) {
+      clauses.push('roz_session_id IN (SELECT id FROM roz_sessions WHERE thread_id IS ?)');
+      params.push(filter.threadId);
     }
     if (filter.task !== undefined) {
       clauses.push('task_id IS ?');
@@ -653,6 +680,7 @@ export const rozRunsDb = {
                 permission_mode AS permissionMode
          FROM roz_runs
          WHERE owner = ? AND task_id IS NULL AND state = 'active' AND session_id IS NOT NULL
+           AND roz_session_id IN (SELECT id FROM roz_sessions WHERE thread_id IS NULL)
          ORDER BY seq DESC, created_at DESC
          LIMIT 1`,
       )
@@ -672,6 +700,10 @@ export const rozRunsDb = {
            AND (s.state IN ('running', 'interrupted', 'failed', 'cancelled')
              OR (b.role = 'reviewer' AND s.state = 'waiting-for-input'))
            AND (b.role <> 'reviewer' OR b.is_current = 1)
+           AND (COALESCE(b.thread_id,t.origin_thread_id) IS NULL OR
+             (b.is_current=1 AND r.scheduled_for IS NULL AND r.trigger_id IS NULL AND EXISTS (
+                SELECT 1 FROM roz_threads h WHERE h.owner=r.owner AND h.id=COALESCE(b.thread_id,t.origin_thread_id)
+                  AND h.archived_at IS NULL)))
            AND (r.task_id IS NULL OR (t.status IN ('running', 'queued') AND t.deletion = 0))
            AND r.seq = (SELECT MAX(seq) FROM roz_runs WHERE session_id = r.session_id AND submission_id IS NOT NULL)`,
       )

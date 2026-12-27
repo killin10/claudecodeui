@@ -3,6 +3,7 @@ import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifica
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozArtifact, RozRun, RozTaskEvent, RozArchivedMainPage } from '@/shared/index.js';
 
+import { rozThreads } from './roz-threads.service.js';
 import { followups } from './roz-followups.service.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { outputFileView, rozArtifactPath } from './roz-paths.js';
@@ -44,9 +45,10 @@ export function recordTaskEvent(
   if (kind === 'progress') recordTaskActivity(run, body, now);
   const eventId = rozDb.insertTaskEventMessage(run, kind, body, now, reportKey);
   const { owner, task: taskId, provider } = run;
+  const threadId = rozDb.eventThread(owner,eventId);
   afterCommit(() => {
     const rozEventKind = kind === 'progress' || kind === 'system' ? undefined : kind;
-    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', eventId, rozEventKind }), owner);
+    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', eventId, threadId, taskId, rozEventKind }), owner);
     if (!rozEventKind) return;
     // A channel failure must not turn a committed report into a failed run.
     try {
@@ -61,7 +63,7 @@ export function recordTaskEvent(
           dedupeKey: `roz:${taskId}:${rozEventKind}:${eventId}`,
           meta: {
             sessionName: title, message: summary ? prefix + ': ' + summary : prefix,
-            taskId, eventId, rozEventKind, urlPath: '/roz#roz-event-' + eventId,
+            taskId, eventId, rozEventKind, urlPath: '/roz' + (threadId ? '?thread='+threadId : '') + '#roz-event-' + eventId,
           },
         }),
       });
@@ -75,7 +77,7 @@ export function recordTaskEvent(
 /** Consolidation notifies the native transcript via its durable cursor, without scheduling a turn. */
 export function recordContextNotice(owner: number, body: string) {
   const eventId = rozDb.insertContextNotice(owner, body);
-  broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', eventId }), owner);
+  broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', eventId, threadId:null }), owner);
 }
 
 /** Sidebar snapshot: unlike opening the conversation, observing it must never allocate a session. */
@@ -88,8 +90,9 @@ export function mainPresence(owner: number) {
 }
 
 /** The native chat fetches events in id order and can catch up after a disconnect. Used by `roz.routes.ts`. */
-export function taskEvents(owner: number, after: number): RozTaskEvent[] {
-  const rows = rozDb.listRawTaskEvents(owner, after);
+export function taskEvents(owner: number, after: number, threadId: string | null = null, through?: number): RozTaskEvent[] {
+  if (threadId) rozDb.thread(owner,threadId);
+  const rows = rozDb.listRawTaskEvents(owner, after,threadId,through);
   if (!rows.length) return [];
   const workspaceMoving = rozDb.isWorkspaceMoving(owner);
   const entryIds = rows.map((row) => row.id);
@@ -125,14 +128,14 @@ export function taskEvents(owner: number, after: number): RozTaskEvent[] {
 export function archivedMainTurns(owner: number, session: string, before: number, limit: number): RozArchivedMainPage {
   const binding = rozDb.findMainRozSessionByRuntimeId(session, owner);
   if (!binding) throw new RozError('denied', 404);
-  const rows = rozDb.listArchivedMainTurns(owner, binding.generation, before, limit + 1);
+  const rows = rozDb.listArchivedMainTurns(owner, binding.generation, before, limit + 1,binding.threadId);
   const turns = rows.slice(0, limit).reverse();
   return { turns, before: rows.length > limit ? turns[0].id : null };
 }
 
 /** Recent task messages and outstanding questions for the main task snapshot and Roz service input type. */
 export function taskContext(owner: number, rozSessionId = '') {
-  const { cursor, recent, questions } = rozDb.getTaskContext(owner, rozSessionId);
+  const { cursor, recent, questions, threadId } = rozDb.getTaskContext(owner, rozSessionId);
   // A run may report several times. Batch by the exact timeline entries, never by run or task.
   const byEntry = new Map<number, Pick<RozArtifact, 'id' | 'title' | 'version'>[]>();
   for (const { timelineEntryId, id, title, version } of rozDb.listEventArtifactsForEntries(recent.map(row => row.id))) {
@@ -146,7 +149,7 @@ export function taskContext(owner: number, rozSessionId = '') {
     maxInjectedEventId: recent.at(-1)?.id ?? 0,
     recent: recent.map(({ id, body, ...event }, index) => {
       const artifacts = byEntry.get(id);
-      const includeBody = cursor ? id > cursor : index >= recent.length - 6;
+      const includeBody = cursor || threadId ? id > cursor : index >= recent.length - 6;
       return { ...event, ...(includeBody && body !== null && { body }), ...(artifacts && { artifacts }) };
     }),
   };
@@ -215,7 +218,7 @@ function* prose(request: string) {
 // Tokenize brackets rather than retrying a full label match at every '['.
 // Destination segments cannot consume a later link's opening parenthesis.
 function* referenceLinks(request: string) {
-  const token = /\\.|!\[|\[|\n|\]\(\/(roz|assistant)(?:#\1-event-(\d+)|\/tasks\/([^()\s/#?]+)(?:[?#][^()\s]*)?)\)|\]/g;
+  const token = /\\.|!\[|\[|\n|\]\(\/(roz|assistant)(?:(?:\?thread=[0-9a-f-]{36})?#\1-event-(\d+)|\/tasks\/([^()\s/#?]+)(?:[?#][^()\s]*)?)\)|\]/g;
   for (const paragraph of prose(request)) {
     const labels: boolean[] = [];
     for (const [part, prefix, eventId, taskId] of paragraph.matchAll(token)) {
@@ -254,8 +257,10 @@ export function referencedEvent(owner: number, request: string) {
 export function mainTaskContext(owner: number, request: string, rozSessionId = '') {
   const quoted = new Set<string>();
   const quotes = referencedEvents(owner, request, quoted);
-  const workingMemory = followups.memory(owner, request, quoted);
+  const threadId = rozSessionId ? rozDb.bindingThread(owner,rozSessionId) : null;
+  const workingMemory = followups.memory(owner, request, quoted,threadId);
   return {
+    ...(threadId && {sideChat:{threadId,material:rozThreads.selected(owner,rozDb.thread(owner,threadId).source)}}),
     ...(workingMemory && {workingMemory}),
     taskUpdates: taskContext(owner, rozSessionId),
     quotedEvent: quotes[0],

@@ -222,15 +222,27 @@ const reviewerTools = [
   readMemoryTool,
 ];
 
-function roleTools(task: string, reviewer: boolean, reviewEnabled: boolean) {
+// Keep a separate schema fingerprint. Never mutate Main's shared property objects.
+const sideActions = ['dependencies','pause','resume','stop','execution'];
+const sideTools = [readMemoryTool,...historyTools,...mainTools.filter(t =>
+  ['create_task','reply_to_task','manage_task'].includes(t.name)).map(entry=>{
+    const properties = {...entry.inputSchema.properties};
+    for (const key of ['cron','runAt','timezone','deadline','reminderOnly']) delete properties[key];
+    if (entry.name==='manage_task') properties.action = {type:'string',enum:sideActions};
+    return tool(entry.name,entry.description,properties,entry.inputSchema.required);
+  })];
+
+function roleTools(task: string, reviewer: boolean, reviewEnabled: boolean, sideChat = false) {
   if (reviewer) return reviewerTools;
   if (task) return reviewEnabled ? reviewTaskTools : taskTools;
+  if (sideChat) return followups.mode()==='off' ? sideTools : [...followupTools.filter(t=>t.name!=='create_followup'),...sideTools];
   return followups.mode() === 'off' ? mainTools : [...followupTools, ...mainTools];
 }
 
 function availableTools(run: RozRun, input: RozRunInput) {
   // Only an acknowledged steer updates the effective snapshot; queued edits never change this turn’s tools.
-  return roleTools(run.task, run.role === 'reviewer', Boolean(input.task?.reviewPolicy?.enabled));
+  return roleTools(run.task, run.role === 'reviewer', Boolean(input.task?.reviewPolicy?.enabled),
+    !run.task && !!rozDb.bindingThread(run.owner,run.rozSessionId));
 }
 
 type AuthenticatedRun = RozRun & { capability: string; reportSession?: string };
@@ -288,6 +300,7 @@ async function report(run: AuthenticatedRun, input: RozRunInput, name: string, a
     }
   }
   return command(run.owner, 'report:' + id, args, () => {
+    rozDb.taskOrigin(run.owner,run.task);
     if (reviewer) {
       const live = refresh(run);
       if (live?.id !== run.id) throw new Error('Roz turn has ended.');
@@ -311,11 +324,11 @@ async function report(run: AuthenticatedRun, input: RozRunInput, name: string, a
   });
 }
 
-function readHistory(owner: number, name: string, args: Record<string, unknown>, ownedOnly: boolean) {
-  if (name === 'list_activity_digests') return rozDigestService.list(owner, args);
-  if (name === 'list_sessions') return rozSessionReader.list(owner, args, ownedOnly);
-  if (name === 'search_sessions') return rozSessionReader.search(owner, args, ownedOnly);
-  if (name === 'read_session') return rozSessionReader.read(owner, args, ownedOnly);
+function readHistory(owner: number, name: string, args: Record<string, unknown>, ownedOnly: boolean, threadId?: string) {
+  if (name === 'list_activity_digests') return rozDigestService.list(owner, args,threadId);
+  if (name === 'list_sessions') return rozSessionReader.list(owner, args, ownedOnly,threadId);
+  if (name === 'search_sessions') return rozSessionReader.search(owner, args, ownedOnly,threadId);
+  if (name === 'read_session') return rozSessionReader.read(owner, args, ownedOnly,threadId);
   if (name === 'list_tasks') {
     const paged = args.limit !== undefined || args.offset !== undefined;
     const { limit = 50, offset = 0 } = args;
@@ -323,7 +336,7 @@ function readHistory(owner: number, name: string, args: Record<string, unknown>,
       throw new Error(`limit must be an integer from 1 to ${maxTaskPageSize}.`);
     if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
       throw new Error('offset must be a non-negative safe integer.');
-    const rows = rozService.list(owner, args, offset, paged ? limit + 1 : limit);
+    const rows = rozService.list(owner, args, offset, paged ? limit + 1 : limit,threadId);
     const items = rows.slice(0, limit)
       .map(({ id, title, revision, status, summary, question, questionId, dependsOn, approval, reviewPolicy, latestReviewSessionId, activeSessionRole }) => ({
         id, dependsOn, approval, reviewPolicy, latestReviewSessionId, activeSessionRole,
@@ -389,25 +402,49 @@ async function manageExecution(run: AuthenticatedRun, id: string, key: string, a
 async function invoke(run: AuthenticatedRun, name: string, args: Record<string, unknown>) {
   const owner = run.owner;
   const input = parseRozRunInput(run.input);
-  if (!availableTools(run, input).some(entry => entry.name === name)) throw new Error('Unknown task tool.');
+  const entry = availableTools(run,input).find(tool=>tool.name===name);
+  if (!entry) throw new Error('Unknown task tool.');
+  const threadId = run.task ? rozDb.getTask(owner,run.task)?.originThreadId : rozDb.bindingThread(owner,run.rozSessionId);
+  if (!run.task && threadId) {
+    const schema = entry.inputSchema;
+    if (Object.keys(args).some(key=>!Object.hasOwn(schema.properties,key)) ||
+        (name==='manage_task' && !sideActions.includes(String(args.action))))
+      throw new Error('Unavailable in Side Chat.');
+  }
   if (name === 'read_followup' || name === 'list_followups' || name === 'create_followup') {
     // Task requirements and replies can be supplied by a model, not a verified human.
     // A report token, reviewer or executor therefore cannot authorize access.
     if (run.task || run.role === 'reviewer' || liveRun(run.capability)?.id !== run.id) throw new Error('Unavailable');
-    return name === 'create_followup' ? followups.createTool(owner, args) : followups.readTool(owner, name, args);
+    return name === 'create_followup' ? followups.createTool(owner, args) : followups.readTool(owner, name, args,threadId ?? undefined);
   }
   if (name === 'read_memory') {
     if (run.task) requireTaskRead(run, 'memory');
     return rozContext.read(owner, args.topic, args.main);
   }
   if (historyTools.some(entry => entry.name === name)) {
-    if (!run.task) return readHistory(owner, name, args, false);
-    requireTaskRead(run, 'history');
-    const result = await readHistory(owner, name, args, true);
-    // Session search and transcript I/O can outlive a turn or a token rotation.
+    if (run.task) requireTaskRead(run, 'history');
+    if (threadId && (name==='get_task' || name==='read_artifact')) {
+      const taskId = bounded(args.taskId,'taskId',80);
+      const task = rozDb.getTask(owner,taskId);
+      if (!task || task.deletion) throw new Error('Task not found.');
+      if (task.originThreadId!==threadId) {
+        // A delivery reference permits only the immutable attachments on that event.
+        const ids = new Set<string>();
+        const quotes = run.task ? [] : referencedEvents(owner,input.request,ids);
+        const source = rozDb.thread(owner,threadId).source;
+        if (!run.task && source?.kind==='task_delivery' && rozDb.followupSource(owner,{kind:source.kind,ref:source.ref})?.taskId===taskId)
+          ids.add(source.ref);
+        const explicitTask = quotes.some(q=>q.kind==='task' && q.taskId===taskId);
+        const attachment = name==='read_artifact' && rozDb.listEventArtifactsForEntries([...ids].map(Number))
+          .some(a=>a.id===args.artifactId && a.task===taskId);
+        if (!explicitTask && !attachment) throw new Error('Select a specific task or delivery first.');
+      }
+    }
+    const result = await readHistory(owner, name, args, !!run.task,threadId ?? undefined);
+    // I/O can outlive the original capability. Never return stale history.
     const current = refresh(run);
     if (current?.id !== run.id || current.submission !== run.submission) throw new Error('Roz turn has ended.');
-    requireTaskRead(current, 'history');
+    if (run.task) requireTaskRead(current, 'history');
     return result;
   }
   if (run.task) return report(run, input, name, args);
@@ -440,16 +477,19 @@ async function invoke(run: AuthenticatedRun, name: string, args: Record<string, 
     );
   }
   const id = bounded(args.taskId, 'taskId', 80);
+  if (rozDb.taskOrigin(owner,id)!==threadId) throw new Error('Return to the originating conversation to change this task.');
   if (name === 'manage_task') {
     const quotes = referencedEvents(owner, input.request);
-    if (quotes.length && !quotes.some(q => q.taskId === id)) throw new Error('Select the task in the quoted message.');
+    if (quotes.length && !quotes.some(q => q.taskId === id) &&
+        !(args.action==='dependencies' && !threadId && quotes.every(q=>q.kind==='delivery' &&
+          Array.isArray(args.dependsOn) && args.dependsOn.includes(q.taskId) && rozDb.getTask(owner,q.taskId)?.originThreadId))) throw new Error('Select the task in the quoted message.');
     if (typeof args.action !== 'string' || !manageActions.includes(args.action)) throw new Error('Unknown task action.');
     const key = run.id + ':manage:' + id + ':' + args.action;
     if (args.action === 'execution') return manageExecution(run, id, key, args);
     if (Object.keys(managedExecutionFields).some(field => Object.hasOwn(args, field))) {
       throw new Error('Provider, model and effort require action execution.');
     }
-    return command(owner, key, args, () => rozService.change(owner, id, args));
+    return command(owner, key, args, () => rozService.change(owner, id, args,undefined,undefined,run.id));
   }
   if (name === 'delete_task') {
     return command(owner, run.id + ':delete:' + id, args, () => {
@@ -546,6 +586,7 @@ export function syncCodexToolVersions() {
     .digest('hex');
   rozDb.syncCodexToolVersions({
     main: version(roleTools('', false, false)),
+    side: version(roleTools('',false,false,true)),
     executor: version(taskTools),
     handoff: version(reviewTaskTools),
     reviewer: version(reviewerTools),
@@ -560,6 +601,6 @@ export function syncCodexToolVersions() {
 }
 
 /** All tools exposed for a role are required at provider preflight, including conditional handoff. */
-export function requiredRozTools(task: string, reviewer = false, reviewEnabled = false): readonly string[] {
-  return roleTools(task, reviewer, reviewEnabled).map(tool => tool.name);
+export function requiredRozTools(task: string, reviewer = false, reviewEnabled = false, sideChat = false): readonly string[] {
+  return roleTools(task, reviewer, reviewEnabled,sideChat).map(tool => tool.name);
 }

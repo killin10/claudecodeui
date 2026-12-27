@@ -5,11 +5,13 @@ import { isRozWorktree, rozDb, projectsDb, sessionControlDb, sessionsDb } from '
 import { isProviderNativeHistoryAvailable, providerModelsService } from '@/modules/providers/index.js';
 import { createSubmissionResult, sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients, chatRunRegistry } from '@/modules/websocket/index.js';
-import { dispatchIdentity, isOwnerScopedProvider } from '@/shared/index.js';
+import { AppError, dispatchIdentity, isOwnerScopedProvider } from '@/shared/index.js';
 import type { RozExecution, ProviderRuntimeWriter, SessionSubmission } from '@/shared/index.js';
 
+import { settle } from './roz-results.js';
+import { rozThreads } from './roz-threads.service.js';
 import { requireReadyWorktree } from './roz-worktree.js';
-import { rozStrings } from './roz-i18n.js';
+import { RozError, rozStrings } from './roz-i18n.js';
 import { mainTaskContext } from './roz-events.js';
 import { extractRunUsage, type RozRunUsage } from './roz-run-usage.js';
 import { wakeRozWorker } from './roz-wake.js';
@@ -26,6 +28,7 @@ function initialSessionTitle(owner: number, rozSessionId: string): string | unde
 export function rozNotificationTitle(owner: number, sessionId: string, provider: string) {
   const binding = rozDb.findMainRozSessionByRuntimeId(sessionId, owner);
   if (!binding || binding.provider !== provider) return null;
+  if (binding.threadId) return rozDb.thread(owner,binding.threadId).title;
   const stored = sessionsDb.getSessionName(sessionId, provider);
   if (stored && stored !== initialSessionTitle(owner, binding.id)) return stored;
   return rozService.displayName(owner);
@@ -35,6 +38,7 @@ export function rozNotificationTitle(owner: number, sessionId: string, provider:
 export async function ensureRuntimeSession(owner: number, id: string) {
   const rozSession = rozDb.getRozSessionForEnsure(owner, id);
   if (!rozSession) throw new Error(rozStrings(owner).denied);
+  const thread = !rozSession.task ? rozDb.writable(owner,rozDb.bindingThread(owner,id)) : undefined;
   const task = rozSession.task && rozService.task(owner, rozSession.task);
   if (task && task.worktree) requireReadyWorktree(task, rozSession.directory);
   else if (isRozWorktree(rozSession.directory)) throw new Error('Worktree 缺少任务记录。');
@@ -51,7 +55,14 @@ export async function ensureRuntimeSession(owner: number, id: string) {
     ? rozService.task(owner, rozSession.task).title
     : rozService.displayName(owner));
   // Persist ownership before the session service can publish a sidebar event in a shared project.
-  const attach = (sessionId: string) => rozDb.attachRuntimeSession(id, sessionId);
+  const attach = (sessionId: string) => {
+    if (thread) {
+      rozDb.writable(owner,thread.id,thread.version);
+      const latest = rozDb.findLatestRozSession(owner,'','executor',thread.id);
+      if (!latest?.isCurrent || latest.id!==id || rozDb.isWorkspaceMoving(owner)) throw new RozError('taskChanged',409);
+    }
+    rozDb.attachRuntimeSession(id,sessionId);
+  };
   const created = await sessionControlService.create(owner, {
     provider: rozSession.provider,
     effort: rozSession.effort || undefined,
@@ -63,7 +74,7 @@ export async function ensureRuntimeSession(owner: number, id: string) {
   }, attach);
   if (previousTitle !== undefined) attach(created.sessionId);
   if (!rozSession.task) {
-    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_session_bound' }), owner);
+    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_session_bound',threadId:thread?.id ?? null,sessionId:created.sessionId }), owner);
   }
   return created.sessionId;
 }
@@ -88,9 +99,9 @@ export function openingRozSession(owner: number) {
 }
 
 /** Opens the current executor session generation, including sessions created by earlier releases. */
-export async function openRozSession(owner:number) {
+export async function openRozSession(owner:number,threadId: string|null = null) {
   opening.set(owner,(opening.get(owner) ?? 0) + 1);
-  try { return await openSession(owner); }
+  try { return await openSession(owner,threadId); }
   finally {
     const remaining = opening.get(owner)! - 1;
     if (remaining) opening.set(owner,remaining);
@@ -98,16 +109,22 @@ export async function openRozSession(owner:number) {
   }
 }
 
-async function openSession(owner: number) {
+async function openSession(owner: number,threadId: string|null) {
+  const version = rozDb.writable(owner,threadId)?.version;
   const selection = await defaultExecution(owner);
   if (rozDb.isWorkspaceMoving(owner)) {
+    if (threadId) throw new RozError('workspaceBusy',409);
     const active = rozDb.getLatestActiveMainRun(owner);
     if (!active) throw new Error(rozStrings(owner).workspaceBusy);
     const { session, rozSessionId, ...execution } = active;
     return { sessionId: session, initialTitle: initialSessionTitle(owner, rozSessionId), execution };
   }
   const id = runCommittedTransaction(() => {
-    let key = rozService.ensureRozSession(owner, '', selection);
+    rozDb.writable(owner,threadId,version);
+    const previous = rozDb.findLatestRozSession(owner,'','executor',threadId);
+    if (previous?.isCurrent && rozDb.hasRunInState({owner,task:'',threadId,state:'active'}) &&
+        rozDb.getRozSessionRuntimeId(previous.id)) return previous.id;
+    let key = rozService.ensureRozSession(owner, '', selection,false,undefined,'executor',threadId);
     const existingSession = rozDb.getRozSessionRuntimeId(key);
     if (existingSession) {
       const session = sessionsDb.getSessionById(existingSession);
@@ -116,13 +133,21 @@ async function openSession(owner: number) {
         session.isArchived ||
         !isProviderNativeHistoryAvailable(session.provider, session.provider_session_id)
       ) {
-        key = rozService.ensureRozSession(owner, '', selection, true);
+        key = rozService.ensureRozSession(owner, '', selection,true,undefined,'executor',threadId);
       }
     }
     return key;
   });
   const sessionId = await ensureRuntimeSession(owner, id);
+  rozDb.writable(owner,threadId,version);
+  const current = rozDb.findLatestRozSession(owner,'','executor',threadId);
+  if (!current?.isCurrent || current.id!==id || rozDb.isWorkspaceMoving(owner)) throw new RozError('taskChanged',409);
+  if (rozDb.hasRunInState({owner,task:'',threadId,state:'active'})) {
+    const {provider,model,permissionMode,effort} = current;
+    return {sessionId,execution:{provider,model,permissionMode,effort},initialTitle:initialSessionTitle(owner,id)};
+  }
   const row = sessionsDb.getSessionById(sessionId);
+  if (!row || row.isArchived) throw new RozError('denied',404);
   if (row && (row.effort || '') !== selection.effort)
     sessionsDb.setSessionEffort(sessionId, selection.effort);
   if (row && row.permission_mode !== selection.permissionMode)
@@ -137,6 +162,22 @@ export function resumeRozRun(session: string, instruction: string, hasNativeHist
   if (!run || (!hasNativeHistory && run.role !== 'reviewer')) return;
 
   const { owner } = run;
+  let threadId: string | null;
+  try {
+    threadId = run.task ? rozDb.taskOrigin(owner, run.task) : rozDb.bindingThread(owner, run.rozSessionId);
+    if (threadId) rozDb.checkSideSlot(owner, threadId, !!run.task, run.id);
+  } catch (error) {
+    // A scope conflict is terminal for this attempt. Throwing would roll back consumption of
+    // the restart marker, hiding the active reservation from the worker indefinitely.
+    if (!(error instanceof AppError) || error.statusCode !== 409) throw error;
+    if (run.task && error.code === 'SIDE_BUSY') {
+      // Unlike a queued successor, an excess task may have no other run to take over its status.
+      settle(run, 'interrupted', rozStrings(owner).interrupted);
+    } else {
+      rozDb.markRunInterrupted(run.id);
+    }
+    return;
+  }
   const input = parseRozRunInput(run.input);
   if (run.role === 'reviewer') {
     if (!sessionsDb.getSessionById(session)?.resume_after_restart || !isTaskRunInput(input)) return;
@@ -165,7 +206,7 @@ export function resumeRozRun(session: string, instruction: string, hasNativeHist
       return;
     }
     instruction = '上一轮只读评审因 CloudCLI 服务重启中断。请根据已有进度继续评审，避免重复已完成的检查，只提交一次裁决。';
-  } else if (rozDb.hasRunInState({ owner, task: run.task, state: 'queued' }) ||
+  } else if (rozDb.hasRunInState({ owner, task: run.task, threadId:run.task ? undefined : threadId, state: 'queued' }) ||
       (!run.task && sessionControlDb.hasReadyFollowup(session))) {
     // User instructions already waiting on this task take over on the next worker tick.
     rozDb.markRunInterrupted(run.id);
@@ -213,16 +254,20 @@ export async function runRozChat(
   }
   if (existing && submitted) {
     const snapshot = rozDb.getActiveRunExecutionSnapshot(sessionId, submitted, owner);
-    if (snapshot) return run(writer, snapshot);
+    if (snapshot) {
+      rozDb.checkDispatch(owner,sessionId,submitted);
+      return run(writer, snapshot);
+    }
   }
   const rozSession = rozDb.findMainRozSessionByRuntimeId(sessionId, owner);
   if (!rozSession) throw new Error(rozStrings(owner).denied);
   const selection = await defaultExecution(owner);
-  const latest = rozDb.findLatestRozSession(owner, '');
+  const {threadId} = rozSession;
+  const latest = rozDb.findLatestRozSession(owner, '','executor',threadId);
   const expectedCwd = rozDb.getWorkspacePath(owner);
   if (
     rozDb.isWorkspaceMoving(owner) ||
-    !latest ||
+    !latest?.isCurrent || !rozSession.current ||
     latest.id !== rozSession.id ||
     latest.legacyTools ||
     latest.cwd !== expectedCwd ||
@@ -246,12 +291,19 @@ export async function runRozChat(
   };
   const runId = randomUUID();
   runCommittedTransaction(() => {
+    if (threadId) {
+      const binding = rozDb.findMainRozSessionByRuntimeId(sessionId,owner);
+      if (!binding?.current || binding.id!==rozSession.id || sessionsDb.getSessionById(sessionId)?.isArchived!==0)
+        throw new RozError('denied',409);
+      rozDb.checkSideSlot(owner,threadId,false);
+      rozThreads.firstMessage(owner,threadId,content);
+    }
     if (!existing) sessionControlDb.insert(row);
     const session = sessionsDb.getSessionById(sessionId);
     const history = session?.provider_session_id
       ? undefined
-      : rozDb.listMessages(owner, '', Number.MAX_SAFE_INTEGER, 200).slice(-16);
-    const revision = rozDb.insertMessage(owner, '', 'user', content);
+      : rozDb.listMessages(owner, '', Number.MAX_SAFE_INTEGER, 200,threadId).slice(-16);
+    const revision = rozDb.insertMessage(owner, '', 'user', content,'',null,threadId);
     const { instructions, profile, memory, memoryTopics, name } = rozService.settings(owner);
     const input = serializeRozRunInput({
       interactive: true,

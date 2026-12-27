@@ -424,6 +424,8 @@ export type RuntimeRunInterceptor = (
  * Roz (`roz-runtime-interceptor.ts`).
  */
 export type ActiveRozRunContext = {
+  /** Derived from the binding or task origin, never from model-supplied arguments. */
+  sideChat?: boolean;
   role?: 'executor' | 'reviewer';
   owner: number;
   task: string;
@@ -475,8 +477,8 @@ export type RozProviderHooks = {
     session: string | null,
     turnScoped?: boolean,
   ) => ActiveRozRunContext | null;
-  instructions?: (task: string, reviewer?: boolean) => string;
+  instructions?: (task: string, reviewer?: boolean, sideChat?: boolean) => string;
   backgroundReportInstructions?: (session: string, token: string) => Promise<string>;
   strings?: (owner?: number) => RozHostStrings;
-  requiredTools?: (task: string, reviewer?: boolean, reviewEnabled?: boolean) => readonly string[];
+  requiredTools?: (task: string, reviewer?: boolean, reviewEnabled?: boolean, sideChat?: boolean) => readonly string[];
 };

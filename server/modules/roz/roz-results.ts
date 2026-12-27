@@ -146,6 +146,7 @@ function reviewComments(value: unknown) {
 /** MCP applies one role transition, its timeline record and successor inside the receipt transaction. */
 export function reviewResult(run: RozRun, id: string, action: string, args: Record<string, unknown>, reviewer?: RozExecution) {
   const task = rozService.task(run.owner, run.task);
+  rozDb.writable(run.owner,task.originThreadId ?? null);
   if (rozDb.getRunReportedFlag(run.id) ||
       (action === 'request_review') === (run.role === 'reviewer')) throw new RozError('invalidResult');
   // A newer reply may have disabled review. Retire stale turns before checking
@@ -194,6 +195,7 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
 
 /** Apply a model's explicit task report in the MCP command receipt transaction. */
 export function reportResult(origin: RozRun, reportId: string, result: Record<string, unknown>, reviewQuestion = false) {
+  rozDb.taskOrigin(origin.owner,origin.task);
   const validated = validateReport(origin, result);
   const { status, summary, artifacts, files } = validated;
 
@@ -291,21 +293,24 @@ export function settle(
     const ending = rozDb.isRunEndRequested(run.id);
     if (!rozDb.settleActiveRun(run.id, state, ok ? '' : output, usage)) return;
     if (!run.task) {
-      const eventId = rozDb.insertMessage(run.owner, '', ok ? 'assistant' : 'error', output, '', run.id);
+      const threadId = rozDb.bindingThread(run.owner,run.rozSessionId);
+      const eventId = rozDb.insertMessage(run.owner, '', ok ? 'assistant' : 'error', output, '', run.id,threadId);
       if (ok) {
         const input = parseRozRunInput(run.input);
         const maxId = !input.task && input.taskUpdates?.maxInjectedEventId;
         if (maxId && Number.isSafeInteger(maxId)) rozDb.advanceMainTaskCursor(run.owner, run.rozSessionId, maxId);
         afterCommit(() => broadcastToConnectedClients(JSON.stringify({
-          kind: 'roz_main_turn_settled', sessionId: run.session, eventId,
+          kind: 'roz_main_turn_settled', threadId, sessionId: run.session, eventId,
         }), run.owner));
       }
       return;
     }
     const current = rozService.task(run.owner, run.task);
     if (current.deletion) {
-      if (state === 'interrupted' || state === 'failed')
+      if (state === 'interrupted' || state === 'failed') {
+        recordTaskEvent(run,'issue',output);
         rozDb.failTaskDeletion(run.task, output, Date.now());
+      }
       return;
     }
     if (rozDb.hasQueuedSuccessor(run)) afterCommit(wakeRozWorker);

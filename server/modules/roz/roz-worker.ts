@@ -185,7 +185,7 @@ async function submit(run: RozRun) {
     delete main.workingMemory;
     Object.assign(main, mainTaskContext(run.owner, main.request, run.rozSessionId));
     main.history = rozDb
-      .listMessages(run.owner, '', Number.MAX_SAFE_INTEGER, 200)
+      .listMessages(run.owner, '', Number.MAX_SAFE_INTEGER, 200, rozDb.bindingThread(run.owner,run.rozSessionId))
       .filter((item) => item.role !== 'user' || item.id < run.revision)
       .slice(-16);
     run.input = serializeRozRunInput(main);
@@ -254,6 +254,8 @@ async function submit(run: RozRun) {
       filterRetiredOutputs(context);
       run.input = serializeRozRunInput(context);
     }
+    const threadId = run.task ? rozDb.taskOrigin(run.owner,run.task) : rozDb.bindingThread(run.owner,run.rozSessionId);
+    if (threadId) rozDb.checkSideSlot(run.owner,threadId,!!run.task,run.id);
     sessionsDb.setSessionPermissionMode(run.session, run.permissionMode);
     const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
       model: run.model || undefined,
@@ -303,7 +305,15 @@ async function processRun(run: RozRun) {
     return;
   }
   watchedSubmissions.delete(run.submission);
-  if (!(await quiescent(run, stop || (run.role === 'reviewer' && run.error === 'superseded')))) return;
+  try {
+    if (!(await quiescent(run, stop || (run.role === 'reviewer' && run.error === 'superseded')))) return;
+  } catch (error) {
+    const side = task ? task.originThreadId : rozDb.bindingThread(run.owner,run.rozSessionId);
+    if (!side) throw error;
+    // A failed probe is not proof that the retained host exited. Keep the active reservation.
+    console.warn('[Roz] Side Chat still awaiting provider cleanup',run.id,error);
+    return;
+  }
   if (!stop && run.task && row.state === 'succeeded' && Date.now() - Date.parse(row.updatedAt) < REPORT_GRACE_MS
     && rozDb.needsExecutorReport(run.id)) return;
   const snapshot = run.session && await providerTokenUsageService.getSessionTokenUsage(run.session).catch(() => null);

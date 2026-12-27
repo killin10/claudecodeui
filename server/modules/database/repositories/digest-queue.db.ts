@@ -6,7 +6,7 @@ import { sessionExtensionsDb } from './session-extensions.db.js';
 
 const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 // This projection must never include task events, task streams or native provider history.
-const mainSource = `FROM roz_timeline_entries WHERE owner=? AND stream_task_id IS NULL
+const mainSource = `FROM roz_timeline_entries WHERE owner=? AND stream_task_id IS NULL AND thread_id IS NULL
   AND entry_kind='message' AND role IN ('user','assistant')`;
 const mainTime = "coalesce(nullif(event_time,0),round(unixepoch(created_at,'subsec')*1000))";
 const eligible = `s.isArchived=0 AND NOT EXISTS(SELECT 1 FROM roz_sessions a WHERE a.session_id=s.session_id)

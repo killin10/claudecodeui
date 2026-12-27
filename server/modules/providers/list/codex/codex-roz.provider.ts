@@ -38,6 +38,7 @@ export class CodexRozHost {
         capability: this.rozContext.capability,
         owner: this.rozContext.owner,
         task: this.rozContext.task,
+        sideChat: this.rozContext.sideChat,
         reviewer: this.reviewer,
         reviewEnabled: this.rozContext.reviewEnabled,
         timeoutMs: 10_000,
@@ -46,6 +47,7 @@ export class CodexRozHost {
     return {
       developerInstructions: await buildRozRoleInstructions({
         task: this.rozContext.task,
+        sideChat: this.rozContext.sideChat,
         reviewer: this.reviewer,
         sessionId: this.session,
         reportToken: this.rozContext.reportToken,

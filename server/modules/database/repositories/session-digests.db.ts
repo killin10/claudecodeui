@@ -213,25 +213,25 @@ export const sessionDigestsDb = {
   // Resolve main digest references independently of the search page, under the same visibility rules.
   completedTaskIds(owner: number, ids: string[]) {
     return getConnection().prepare(`SELECT t.id FROM roz_tasks t ${taskWhere}
-      AND t.status='completed' AND t.id IN (SELECT value FROM json_each(?))`)
+      AND t.origin_thread_id IS NULL AND t.status='completed' AND t.id IN (SELECT value FROM json_each(?))`)
       .pluck().all(owner, JSON.stringify(ids)) as string[];
   },
   // Delivery projection only: never read task transcripts or re-summarize task events.
   taskIncrements(owner: number, since: number, afterId: string) {
     return getConnection().prepare(`
       SELECT t.id,t.updated,${taskSummary} AS summary FROM roz_tasks t ${taskWhere}
-      AND t.status='completed' AND trim(${taskSummary})<>''
+      AND t.origin_thread_id IS NULL AND t.status='completed' AND trim(${taskSummary})<>''
       AND (t.updated,t.id)>(?,?) ORDER BY t.updated,t.id LIMIT 50
     `).all(owner,since,afterId) as { id:string; updated:number; summary:string }[];
   },
-  search(owner: number, input: Search) {
+  search(owner: number, input: Search, threadId?: string) {
     const terms = input.query?.trim().split(/\s+/).filter(Boolean) ?? [];
     const searching = terms.length > 0;
     const kind = input.kind || 'all';
     const branches = [];
-    if (kind === 'all' || kind === 'chat') branches.push(chatBranch(owner, searching, input.onlyOpenItems));
+    if (!threadId && (kind === 'all' || kind === 'chat')) branches.push(chatBranch(owner, searching, input.onlyOpenItems));
     const withTasks = kind === 'all' || kind === 'task';
-    if (withTasks) branches.push({ sql: taskBranch(searching, input.onlyOpenItems), args: [owner] });
+    if (withTasks) branches.push({ sql: taskBranch(searching, input.onlyOpenItems) + (threadId ? ' AND t.origin_thread_id=?' : ''), args: threadId ? [owner,threadId] : [owner] });
     if (!branches.length) return [] as Activity[];
 
     const filters = searchFilters(input, terms);

@@ -22,6 +22,7 @@ async function removeTask(owner: number, id: string) {
   for (const session of runtimeSessions) {
     await cancelProviderRozAutomations(session.provider, session.provider_session_id);
   }
+  const threadId = rozDb.taskOrigin(owner,id);
   await rozWorkspace.preserveTaskArtifacts(owner, id);
   runCommittedTransaction(() => {
     for (const { session_id } of runtimeSessions) {
@@ -45,7 +46,7 @@ async function removeTask(owner: number, id: string) {
     ),
   );
   await Promise.all([...reportKeys].map((key) => cleanupReportClient(key)));
-  broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_deleted', task: id }), owner);
+  broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_deleted', task: id, threadId, taskId:id }), owner);
 }
 
 /** Called by `roz-worker.ts` after draining foreground submissions. The pending request survives restart. */
@@ -57,12 +58,13 @@ export async function processTaskDeletions() {
     const work = removeTask(owner, id)
       .catch((error) => {
         const message = error instanceof RozError ? error.messageFor(owner) : String(error);
-        runCommittedTransaction(() => {
+        const eventId = runCommittedTransaction(() => {
           const now = Date.now();
-          rozDb.insertDeletionIssueMessage(owner, id, message, now);
+          const event = rozDb.insertDeletionIssueMessage(owner, id, message, now);
           rozDb.failTaskDeletion(id, message, now);
+          return event;
         });
-        broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event' }), owner);
+        broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', taskId:id, eventId, threadId:rozDb.eventThread(owner,eventId) }), owner);
       })
       .finally(() => {
         processing.delete(id);

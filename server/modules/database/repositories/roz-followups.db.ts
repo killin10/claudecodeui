@@ -27,31 +27,38 @@ const validSession = `NOT EXISTS (
 // Historical task events survive deletion. A surviving id alone is not evidence of access.
 const sources = `FROM roz_timeline_entries e
   LEFT JOIN roz_tasks t ON t.id=e.subject_task_id AND t.owner=e.owner AND t.deletion=0
-  WHERE e.owner=@owner AND e.stream_task_id IS NULL AND e.body<>''
+  WHERE e.owner=@owner AND e.stream_task_id IS NULL AND e.thread_id IS NULL AND e.body<>''
     AND ((@kind='main_message' AND e.entry_kind='message' AND e.role IN ('user','assistant') AND e.subject_task_id IS NULL)
       OR (@kind='task_delivery' AND e.entry_kind='task_event' AND e.role='delivery' AND t.id IS NOT NULL))`;
 
 /** The Roz facade uses these owner-scoped queries inside its existing command transactions. */
 export const rozFollowupsDb = {
-  followupRows(owner: number, anchor?: FollowupAnchor): Row[] {
-    // Filter the bounded live set before joining; an anchor lookup also sees its undo tombstone.
+  followupRows(owner: number, selector?: FollowupAnchor | number): Row[] {
+    // The panel only sees live rows. Exact lookups also see closed sources retained by Side Chats.
+    const [filter, ...args] = typeof selector === 'number'
+      ? ['f.id=?', selector]
+      : selector ? ['f.anchor_kind=? AND f.anchor_ref=?', selector.kind, selector.ref] : ['f.closed_at IS NULL'];
     return getConnection()
       .prepare(
         `SELECT f.*, COALESCE(e.subject_task_id,t.id) AS taskId,
-        (e.id IS NOT NULL OR t.id IS NOT NULL OR s.session_id IS NOT NULL) AS available
+        (e.id IS NOT NULL OR t.id IS NOT NULL OR s.session_id IS NOT NULL OR
+          (f.anchor_kind='side_chat' AND EXISTS(SELECT 1 FROM roz_threads h WHERE h.owner=f.owner AND h.id=f.anchor_ref))) AS available
       FROM roz_followups f LEFT JOIN roz_timeline_entries e ON e.owner=f.owner
-      AND e.id=CAST(f.anchor_ref AS INTEGER) AND e.stream_task_id IS NULL AND e.body<>''
+      AND e.id=CAST(f.anchor_ref AS INTEGER) AND e.stream_task_id IS NULL AND e.thread_id IS NULL AND e.body<>''
       AND ((f.anchor_kind='main_message' AND e.entry_kind='message' AND e.role IN ('user','assistant') AND e.subject_task_id IS NULL)
         OR (f.anchor_kind='task_delivery' AND e.entry_kind='task_event' AND e.role='delivery' AND EXISTS (
           SELECT 1 FROM roz_tasks t WHERE t.owner=f.owner AND t.id=e.subject_task_id AND t.deletion=0)))
       LEFT JOIN roz_tasks t ON f.anchor_kind='task' AND t.id=f.anchor_ref AND t.owner=f.owner AND t.deletion=0
       LEFT JOIN sessions s ON f.anchor_kind='session' AND s.session_id=f.anchor_ref AND s.user_id=f.owner AND ${validSession}
-      WHERE f.owner=? AND ${anchor ? 'f.anchor_kind=? AND f.anchor_ref=?' : 'f.closed_at IS NULL'}`,
+      WHERE f.owner=? AND ${filter}`,
       )
-      .all(owner, ...(anchor ? [anchor.kind, anchor.ref] : [])) as Row[];
+      .all(owner, ...args) as Row[];
   },
 
   followupSource(owner: number, anchor: FollowupAnchor) {
+    if (anchor.kind === 'side_chat') return getConnection().prepare(
+      'SELECT title AS body,NULL AS taskId FROM roz_threads WHERE owner=? AND id=?'
+    ).get(owner,anchor.ref) as {body:string;taskId:null}|undefined;
     if (anchor.kind === 'task' || anchor.kind === 'session') {
       const query = anchor.kind === 'task'
         ? 'SELECT title AS body, id AS taskId FROM roz_tasks WHERE owner=? AND id=? AND deletion=0'
@@ -80,7 +87,7 @@ export const rozFollowupsDb = {
       WHERE e.owner=? AND e.id=?`).get(owner, id) as {
         role: string; run_id: string | null; revision: number | null; binding: string | null;
       };
-    const question = `SELECT body,id FROM roz_timeline_entries WHERE owner=? AND stream_task_id IS NULL
+    const question = `SELECT body,id FROM roz_timeline_entries WHERE owner=? AND stream_task_id IS NULL AND thread_id IS NULL
       AND subject_task_id IS NULL AND entry_kind='message' AND role='user' AND id<?`;
     if (turn.role === 'assistant' && turn.run_id) {
       return db.prepare(question + ' AND id=?').pluck().get(owner, id, turn.revision) as string | undefined;
@@ -136,7 +143,8 @@ export const rozFollowupsDb = {
     getConnection()
       .prepare(
         `DELETE FROM roz_followups WHERE id IN
-      (SELECT id FROM roz_followups WHERE owner=? AND closed_at<? LIMIT 100)`,
+      (SELECT id FROM roz_followups WHERE owner=? AND closed_at<? AND id NOT IN
+        (SELECT followup_id FROM roz_threads WHERE followup_id IS NOT NULL) LIMIT 100)`,
       )
       .run(owner, cutoff);
   },
@@ -153,7 +161,7 @@ export const rozFollowupsDb = {
       FROM roz_timeline_entries e JOIN roz_runs r ON r.owner=e.owner AND
         ((e.role='user' AND r.revision=e.id) OR (e.role='assistant' AND r.id=e.run_id))
       JOIN roz_sessions s ON s.id=r.roz_session_id AND s.owner=e.owner AND s.task_id IS NULL
-      WHERE e.owner=? AND e.id=? AND e.entry_kind='message' AND e.stream_task_id IS NULL
+      WHERE e.owner=? AND e.id=? AND e.entry_kind='message' AND e.stream_task_id IS NULL AND e.thread_id IS NULL
         AND e.subject_task_id IS NULL AND r.kind='main' AND r.task_id IS NULL AND s.session_id IS NOT NULL
     `).get(owner, id) as { role: 'user' | 'assistant'; session: string; binding: string } | undefined;
   },
@@ -176,7 +184,7 @@ export const rozFollowupsDb = {
         `SELECT DISTINCT e.id, e.body, e.created_at
       FROM roz_runs r JOIN roz_timeline_entries e ON ${join} AND e.owner=r.owner
       WHERE r.owner=? AND r.roz_session_id=? AND r.kind='main' AND r.task_id IS NULL
-        AND e.entry_kind='message' AND e.stream_task_id IS NULL AND e.subject_task_id IS NULL
+        AND e.entry_kind='message' AND e.stream_task_id IS NULL AND e.thread_id IS NULL AND e.subject_task_id IS NULL
         AND e.role=? AND e.body<>'' AND e.id<? AND (? IS NULL OR r.submission_id=?)
         AND (? IS NULL OR ${match})
       ORDER BY e.id DESC LIMIT 11`,

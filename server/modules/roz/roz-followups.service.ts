@@ -82,7 +82,7 @@ function clip(value: string, limit: number) {
 function item(row: Row, now: number): Followup {
   const { id, version, title, point, anchor_kind: kind, anchor_ref: ref, updated_at: updatedAt } = row;
   const snoozedUntil = row.snoozed_until;
-  const href = kind === 'task' ? '/roz/tasks/' + encodeURIComponent(ref)
+  const href = kind === 'side_chat' ? '/roz?thread=' + ref : kind === 'task' ? '/roz/tasks/' + encodeURIComponent(ref)
     : kind === 'session' ? '/session/' + encodeURIComponent(ref)
     : kind === 'task_delivery' ? '/roz#roz-event-' + ref
     : kind === 'main_message' ? '/roz?followupSource=' + id : null;
@@ -103,6 +103,14 @@ function item(row: Row, now: number): Followup {
       ...(row.source_excerpt && { excerpt: row.source_excerpt }),
     },
   };
+}
+
+// Resolve a previously selected source, not a live panel entry or a new selection.
+function threadMaterial(owner: number, id: number) {
+  const row = rozDb.followupRows(owner, id)[0];
+  if (!row || (row.anchor_kind !== 'manual' && !row.available)) return;
+  const selected = item(row, Date.now());
+  return { title: selected.title, excerpt: selected.point, href: selected.source.href, artifacts: [] };
 }
 
 function touched(i: Followup) {
@@ -168,7 +176,7 @@ function resolve(owner: number, args: Input): FollowupResolution {
   )
     fail();
   const binding = rozDb.findMainRozSessionByRuntimeId(session, owner);
-  if (!binding) fail('unavailable', 404);
+  if (!binding || binding.threadId) fail('unavailable', 404);
   const cursor = args.before === undefined ? Number.MAX_SAFE_INTEGER : positive(args.before);
   const query = (submission: string | null, match: string | null) =>
     rozDb.followupCandidates(owner, binding.id, role, cursor, submission, match);
@@ -237,7 +245,12 @@ function insert(owner: number, anchor: FollowupAnchor, title: string, point: str
   const excerpt = label && !unsafeFollowupText(label) && !/[\p{Cc}\p{Cf}]/u.test(label) ? clip(label, limits.title) : null;
   // Direct links have no timeline button to reopen them. Only an admitted replacement
   // consumes the closed anchor, in the same transaction and with a fresh ID for stale undo.
-  if (existing) rozDb.deleteClosedFollowup(owner, existing.id);
+  if (existing) {
+    const { id, version } = existing;
+    // Deleting a referenced anchor would detach the thread and erase its selected source.
+    if (rozDb.bySource(owner, null, id)) fail('closed', 409, { id, version });
+    rozDb.deleteClosedFollowup(owner, id);
+  }
   const id = rozDb.insertFollowup(owner, anchor, title, point || title, now, excerpt);
   return changed(owner, { id, version: 1, effect: 'created' }, auto);
 }
@@ -333,9 +346,9 @@ function create(owner: number, args: Input, io = model) {
   fields(args.anchor, ['kind', 'ref']);
   const { kind, ref } = args.anchor;
   if (
-    (kind !== 'main_message' && kind !== 'task_delivery') ||
+    (kind !== 'main_message' && kind !== 'task_delivery' && kind !== 'side_chat') ||
     typeof ref !== 'string' ||
-    String(positive(Number(ref))) !== ref
+    (kind !== 'side_chat' && String(positive(Number(ref))) !== ref)
   )
     fail();
   const anchor: FollowupAnchor = { kind, ref };
@@ -343,8 +356,27 @@ function create(owner: number, args: Input, io = model) {
   const point = text(args.point, limits.point);
   const refineRequested = args.refine === true;
   return command(owner, key(args.requestId), { anchor, title, point, refine: args.refine }, () => {
+    const thread = kind === 'side_chat' ? rozDb.writable(owner, ref) : undefined;
+    if (thread?.followupId) {
+      const id = thread.followupId;
+      const state = rozDb.followupState(owner, id);
+      if (!state) fail('unavailable', 404);
+      const { version, closed_at } = state;
+      if (closed_at !== null) fail('closed', 409, { id, version });
+      return { id, version, effect: 'existing' as const };
+    }
     const receipt = insert(owner, anchor, title, point, false);
-    if (refineRequested && receipt.effect === 'created') {
+    const target = kind !== 'side_chat' ? rozDb.bySource(owner, { kind, ref }, null) : undefined;
+    const row = thread ?? (target ? rozDb.thread(owner, target) : undefined);
+    if (row && !row.archivedAt && !row.followupId) {
+      const { id: threadId } = row;
+      rozDb.linkThread(owner, threadId, receipt.id);
+      const { version } = rozDb.thread(owner, threadId);
+      afterCommit(() => broadcastToConnectedClients(JSON.stringify({
+        kind: 'roz_thread_changed', threadId, version, change: 'followup',
+      }), owner));
+    }
+    if (kind !== 'side_chat' && refineRequested && receipt.effect === 'created') {
       afterCommit(() => void refine(owner, anchor, receipt, io));
     }
     return receipt;
@@ -397,7 +429,7 @@ function change(owner: number, id: number, args: Input) {
 // Called only for actual final delivery events, inside the report receipt transaction.
 function capture(run: RozRun, task: RozTask, eventId: number, candidate: unknown): 'created' | 'skipped' {
   if (
-    mode() !== 'auto' ||
+    task.originThreadId || mode() !== 'auto' ||
     run.role !== 'executor' ||
     run.state !== 'active' ||
     run.scheduledFor ||
@@ -435,11 +467,13 @@ function capture(run: RozRun, task: RozTask, eventId: number, candidate: unknown
   }
 }
 
-function memory(owner: number, request: string, quoted: Set<string>) {
+function memory(owner: number, request: string, quoted: Set<string>, threadId: string | null = null) {
   const { items, serverNow } = list(owner);
+  const selected = threadId ? rozDb.thread(owner,threadId).followupId : null;
   const result: Pick<Followup, 'id' | 'title' | 'point'>[] = [];
   for (const i of items) {
     if (
+      (threadId ? selected !== i.id : i.anchor.kind==='side_chat' || Boolean(rozDb.bySource(owner,null,i.id))) ||
       i.state !== 'open' ||
       (!i.source.available && i.anchor.kind !== 'manual') ||
       serverNow - touched(i) >= limits.stale ||
@@ -458,10 +492,10 @@ function memory(owner: number, request: string, quoted: Set<string>) {
   return result.length ? result : undefined;
 }
 
-function readTool(owner: number, name: string, args: Input) {
+function readTool(owner: number, name: string, args: Input, threadId?: string) {
   enabled();
   fields(args, name === 'read_followup' ? ['id'] : ['state']);
-  const { items } = list(owner);
+  const items = list(owner).items.filter(i => !threadId || rozDb.thread(owner,threadId).followupId===i.id);
   if (name === 'list_followups') {
     const state = args.state === undefined ? 'open' : args.state;
     if (state !== 'all' && state !== 'open' && state !== 'snoozed') fail();
@@ -487,4 +521,4 @@ async function write(owner: number, args: Input, id?: number) {
 }
 
 /** Owner-scoped working memory for Roz HTTP, main MCP and eligible final reports. */
-export const followups = { list, source, create, change, write, resolve, capture, memory, readTool, createTool, mode };
+export const followups = { list, source, sourceText, threadMaterial, create, change, write, resolve, capture, memory, readTool, createTool, mode };

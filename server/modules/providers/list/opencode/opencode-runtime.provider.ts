@@ -83,7 +83,7 @@ const SESSION_ABORT_TIMEOUT_MS = 5_000;
 /** Repair missed background events without starting another native host. */
 const BACKGROUND_RECONCILE_INTERVAL_MS = 5_000;
 
-type OpenCodeServer = { url: string; close(): void; isCurrent?(): boolean };
+type OpenCodeServer = { url: string; closed?: Promise<void>; close(): void; isCurrent?(): boolean };
 
 function customWorkingDirectory({ cwd, projectPath }: AnyRecord): string | undefined {
   return cwd && projectPath && path.resolve(cwd) !== path.resolve(projectPath) ? cwd : undefined;
@@ -273,6 +273,7 @@ class OpenCodeRun {
   private foregroundStarted = false;
   private preparingContinuation = false;
   private isRoz = false;
+  private sideChat = false;
   private shared = false;
   private completeSent = false;
   private retainedBackground = false;
@@ -565,11 +566,12 @@ class OpenCodeRun {
   private async startHost(roz: ReturnType<typeof resolveActiveRozContext>): Promise<OpencodeClient> {
     this.turn.abortController.signal.throwIfAborted();
     this.isRoz = Boolean(roz);
+    this.sideChat = Boolean(roz?.sideChat);
     const config = roz ? rozHostConfig(roz) : undefined;
     const customCwd = customWorkingDirectory(this.options);
     this.shared = !roz && !config && !customCwd;
     const signal = this.turn.abortController.signal;
-    const start = () => this.shared ? acquireSharedOpenCodeServer(signal) : startOpenCodeServer(signal, customCwd, config);
+    const start = () => this.shared ? acquireSharedOpenCodeServer(signal) : startOpenCodeServer(signal, customCwd, config, this.sideChat);
     const started = await start().catch(error => {
       if (this.turn.aborted || !isRetryableStartFailure(error)) throw error;
       return start();
@@ -679,6 +681,8 @@ class OpenCodeRun {
     if (this.turn.aborted) await this.turn.abortFinished;
     this.turn.abortController.abort();
     this.turn.server?.close();
+    // Side Chat admission counts live private hosts, not just the foreground text stream.
+    if (this.sideChat) await this.turn.server?.closed;
     await this.eventLoop;
     liveTurns.delete(this.turn);
     this.gateway.close();

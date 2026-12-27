@@ -154,7 +154,7 @@ export async function prepareRozHost(
   client: OpenCodeClient,
   directory: string,
   sessionID: string,
-  roz: { owner: number; task: string; role?: string; capability: string; reportToken?: string; reviewEnabled?: boolean; context?: string | null },
+  roz: { owner: number; task: string; role?: string; capability: string; reportToken?: string; sideChat?: boolean; reviewEnabled?: boolean; context?: string | null },
   signal: AbortSignal,
   appSessionId?: string | null,
 ): Promise<boolean> {
@@ -166,6 +166,7 @@ export async function prepareRozHost(
     key: 'cloudcli-roz',
     value: await buildRozRoleInstructions({
       task: roz.task,
+      sideChat: roz.sideChat,
       reviewer: roz.role === 'reviewer',
       sessionId: reportSessionId,
       reportToken: roz.reportToken,
@@ -191,6 +192,7 @@ export async function prepareRozHost(
     capability: roz.capability,
     owner: roz.owner,
     task: roz.task,
+    sideChat: roz.sideChat,
     reviewer: roz.role === 'reviewer',
     reviewEnabled: roz.reviewEnabled,
     signal,

@@ -65,6 +65,17 @@ function fixture(sessionId: string) {
   return { owner, binding, cursor, snapshot, task, chat };
 }
 
+test('cold Main starts with the latest sixteen events even when the legacy timeline is longer', () => {
+  const { task, snapshot } = fixture('cold-main');
+  const job = task('Legacy');
+  const bodies = Array.from({ length: 25 }, (_, i) => 'legacy ' + i);
+  const ids = bodies.map(job.progress);
+  const { recent, maxInjectedEventId } = snapshot().taskUpdates;
+  assert.equal(maxInjectedEventId, ids.at(-1));
+  assert.equal(recent.length, 16);
+  assert.deepEqual(recent.flatMap(row => row.body ?? []), bodies.slice(-6));
+});
+
 test('interactive main turns keep six cold bodies, then only new bodies; quotes and pending questions stay complete', async t => {
   const { owner, binding, cursor, snapshot, task, chat } = fixture('interactive');
   const question = 'Which environment?'.repeat(40);
@@ -109,8 +120,8 @@ test('interactive main turns keep six cold bodies, then only new bodies; quotes 
   assert.deepEqual(quoted.quotedEvents?.map(row => row.body), ['Need input\n\n' + question, 'Arrived during the reply']);
   const replacement = rozService.ensureRozSession(owner, '', execution, true);
   assert.notEqual(replacement, binding);
-  assert.equal(cursor(replacement), 0);
-  assert.equal(snapshot('', replacement).taskUpdates.recent.filter(row => row.body).length, 6);
+  assert.equal(cursor(replacement), delivery, 'model rotation inherits this conversation’s acknowledgement');
+  assert.equal(snapshot('', replacement).taskUpdates.recent.filter(row => row.body).length, 0);
   assert.equal(cursor(binding), delivery);
 });
 

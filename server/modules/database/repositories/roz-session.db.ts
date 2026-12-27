@@ -76,6 +76,7 @@ export function rozSession(session: string | null | undefined): boolean {
 // The actual bearer is bound to a submission and dies with this server process.
 const runKey = randomBytes(32);
 const runScope = `json_array(r.capability, r.id, r.owner, r.task_id, b.id, b.role, r.session_id, r.submission_id, r.provider)`;
+const sideOrigin = 'COALESCE(b.thread_id,(SELECT origin_thread_id FROM roz_tasks WHERE id=r.task_id AND owner=r.owner))';
 const liveBinding = `
   FROM roz_runs r
   JOIN roz_sessions b ON b.id=r.roz_session_id AND b.owner=r.owner AND b.task_id IS r.task_id
@@ -83,7 +84,9 @@ const liveBinding = `
   JOIN sessions a ON a.session_id=r.session_id AND a.provider=r.provider AND a.isArchived=0
     AND (a.user_id=r.owner OR (a.user_id IS NULL AND b.provider<>'antigravity'))
   JOIN session_submissions s ON s.id=r.submission_id AND s.user_id=r.owner AND s.session_id=r.session_id
-  WHERE r.state='active' AND NULLIF(r.capability,'') IS NOT NULL
+  WHERE (${sideOrigin} IS NULL OR EXISTS (SELECT 1 FROM roz_threads h
+      WHERE h.owner=r.owner AND h.id=${sideOrigin} AND h.archived_at IS NULL))
+    AND r.state='active' AND NULLIF(r.capability,'') IS NOT NULL
     AND ((r.task_id IS NULL AND r.kind='main' AND r.scheduled_for IS NULL AND r.trigger_id IS NULL AND b.role='executor')
       OR (r.task_id IS NOT NULL AND r.kind='task'
         AND b.role=CASE WHEN NOT json_valid(r.input) THEN NULL
@@ -115,7 +118,7 @@ export function findActiveRozContext(
   if (!hasRozSessionsTable()) return null;
   const resolvedDirectory = isRozWorktree(directory) ? canonicalFuturePath(directory) : path.resolve(directory);
   const row = getConnection().prepare(`
-    SELECT r.owner, b.role, COALESCE(r.task_id, '') AS task, ${runScope} AS scope,
+    SELECT r.owner, b.role, ${sideOrigin} AS thread, COALESCE(r.task_id, '') AS task, ${runScope} AS scope,
            json_extract(r.input, '$.task.reviewPolicy.enabled') AS reviewEnabled,
            CASE WHEN r.task_id IS NOT NULL AND r.reporting_mode='tools' AND b.role='executor'
              THEN COALESCE(b.report_token, '') ELSE '' END AS reportToken,
@@ -125,11 +128,11 @@ export function findActiveRozContext(
       AND COALESCE(NULLIF(b.cwd, ''), b.directory) IN (@resolvedDirectory, @directory)
       AND b.session_id=@session AND r.submission_id=@submissionId AND s.state='running'`)
     .get({ turnScoped: Number(turnScoped), resolvedDirectory, directory, session, submissionId }) as
-      | (Omit<ActiveRozRunContext, 'capability' | 'reviewEnabled'> & { scope: string; reviewEnabled: number | null })
+      | (Omit<ActiveRozRunContext, 'capability' | 'reviewEnabled'> & { scope: string; thread: string|null; reviewEnabled: number | null })
       | undefined;
   if (!row) return null;
-  const { scope, reviewEnabled, ...context } = row;
-  return { ...context, reviewEnabled: Boolean(reviewEnabled), capability: runToken(scope).toString('hex') };
+  const { scope, reviewEnabled, thread, ...context } = row;
+  return { ...context, ...(thread && {sideChat:true}), reviewEnabled: Boolean(reviewEnabled), capability: runToken(scope).toString('hex') };
 }
 
 /**

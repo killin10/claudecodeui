@@ -37,6 +37,7 @@ type TurnScopedRozPreflight = {
  */
 export async function verifyRozMcpTools(input: {
   capability: string;
+  sideChat?: boolean;
   reviewer?: boolean;
   reviewEnabled?: boolean;
   owner: number;
@@ -55,8 +56,8 @@ export async function verifyRozMcpTools(input: {
     .map((tool) => readObjectRecord(tool)?.name)
     .filter((name): name is string => typeof name === 'string' && name.length > 0);
   const available = new Set(toolNames);
-  const required = hooks.requiredTools(input.task, input.reviewer, input.reviewEnabled);
-  if (!required.every(name => available.has(name)) || (input.reviewer && (!required.length || tools.length !== required.length))) {
+  const required = hooks.requiredTools(input.task, input.reviewer, input.reviewEnabled, input.sideChat);
+  if (!required.every(name => available.has(name)) || ((input.reviewer || input.sideChat) && (!required.length || tools.length !== required.length))) {
     throw new Error(hooks.strings(input.owner).toolsOffline);
   }
   return { tools, toolNames };
@@ -93,6 +94,7 @@ export function parseRozTurnContext(rawContext: string): ParsedRozTurnContext {
 export async function buildRozRoleInstructions(input: {
   task: string;
   sessionId: string;
+  sideChat?: boolean;
   reviewer?: boolean;
   reportToken?: string | null;
   separator?: string;
@@ -101,7 +103,7 @@ export async function buildRozRoleInstructions(input: {
   const backgroundReport = !input.reviewer && input.task && input.reportToken
     ? await hooks.backgroundReportInstructions(input.sessionId, input.reportToken)
     : '';
-  return [hooks.instructions(input.task, input.reviewer), backgroundReport].filter(Boolean).join(input.separator ?? '\n\n');
+  return [hooks.instructions(input.task, input.reviewer, input.sideChat), backgroundReport].filter(Boolean).join(input.separator ?? '\n\n');
 }
 
 /**
@@ -128,6 +130,7 @@ export async function preflightTurnScopedRozRun(
     capability: run.capability,
     owner: run.owner,
     task: run.task,
+    sideChat: run.sideChat,
     reviewer: run.role === 'reviewer',
     reviewEnabled: run.reviewEnabled,
     timeoutMs: options.timeoutMs,
@@ -135,6 +138,7 @@ export async function preflightTurnScopedRozRun(
   const { request, turnContext, restarting } = parseRozTurnContext(run.context);
   const roleInstructions = await buildRozRoleInstructions({
     task: run.task,
+    sideChat: run.sideChat,
     reviewer: run.role === 'reviewer',
     sessionId,
     reportToken: run.reportToken,

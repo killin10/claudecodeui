@@ -12,7 +12,7 @@ export function unsafeFollowupText(value: string): boolean {
 }
 
 /** Owner-scoped timeline entry, task or app session. Manual refs are opaque server-generated IDs. */
-export type FollowupAnchor = { kind: 'main_message' | 'task_delivery' | 'manual' | 'task' | 'session'; ref: string };
+export type FollowupAnchor = { kind: 'main_message' | 'task_delivery' | 'manual' | 'task' | 'session' | 'side_chat'; ref: string };
 /** Live view; closed rows are retained briefly for undo, never returned by the list. */
 export type Followup = {
   id: number; version: number; anchor: FollowupAnchor; title: string; point: string;
@@ -229,7 +229,46 @@ export type RozWorktree = {
   blockedRunId?: string;
   reason?: string;
 };
+//----------------- ROZ CONVERSATIONS ------------
+/** Stable, owner-scoped reference. A delivery identifies one event, never the task's latest output. */
+export type RozThreadSource = { kind: 'main_message' | 'task_delivery' | 'followup'; ref: string };
+/** Frozen at archive. The high-water mark is a timeline id, not an unread or model cursor. */
+export type RozThreadDigest = {
+  version: number; archivedAt: number; through: number; status: 'basic' | 'skipped';
+  title: string; summary: string; artifacts: Pick<RozArtifact, 'id' | 'title'>[];
+};
+/** Side Chat metadata. Main has no row. Version is only for optimistic writes. */
+export type RozThread = {
+  id: string; title: string; autoTitle: boolean; version: number;
+  source: RozThreadSource | null; followupId: number | null; followupVersion: number | null;
+  createdAt: number; updatedAt: number; archivedAt: number | null;
+};
+/** Resolved on each read. Missing material means the reference is no longer accessible. */
+export type RozThreadDetail = RozThread & {
+  material: { title: string; excerpt: string; taskId?: string; href: string | null;
+    artifacts: Pick<RozArtifact, 'id' | 'title' | 'version'>[] } | null;
+  digest: RozThreadDigest | null;
+};
+/** Chronological page. Use before as the exclusive cursor to retrieve earlier entries. */
+export type RozThreadHistory = { entries: (RozMessage | RozTaskEvent)[]; before: number | null };
+/** Latest incoming item is a snapshot, not a read acknowledgement. */
+export type RozPresence = {
+  sessionId: string | null; latestId: number;
+  threads: Array<{ threadId: string; version: number; latestId: number; pending: number; running: number }>;
+};
+/** Authenticated navigation target for both legacy Main links and Side Chat events. */
+export type RozEventLocation = { threadId: string | null; eventId: number; url: string };
+/** Committed invalidations carry identifiers only. Old broadcasts without location invalidate global state. */
+export type RozThreadNotification =
+  | { kind: 'roz_thread_changed'; threadId: string; version: number; change: 'create' | 'rename' | 'archive' | 'restore' | 'followup' | 'digest' }
+  | { kind: 'roz_followups_changed'; id?: number; version?: number }
+  | { kind: 'roz_task_event' | 'roz_task_deleted'; threadId?: string | null; taskId?: string; eventId?: number }
+  | { kind: 'roz_session_bound' | 'roz_main_turn_settled'; threadId: string | null; sessionId: string; eventId?: number };
+
+// ---------------------------
 export type RozTask = RozExecution & {
+  originThreadId?: string | null;
+  originUrl?: string;
   /** A damaged non-NULL record stays isolated, even when its paths are unreadable. */
   worktree?: RozWorktree | { state: 'invalid'; reason: string; blockedRunId?: string } | null;
   reviewPolicy?: RozReviewPolicy | null;

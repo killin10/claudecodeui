@@ -1,0 +1,489 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+import express from 'express';
+
+import {
+  closeConnection,
+  getConnection,
+  initializeDatabase,
+  rozDb,
+  sessionsDb,
+  sessionDigestsDb,
+} from '@/modules/database/index.js';
+import { createCompleteMessage } from '@/shared/index.js';
+
+const root = await mkdtemp(path.join(tmpdir(), 'roz-side-'));
+process.env.DATABASE_PATH = path.join(root, 'auth.db');
+await writeFile(process.env.DATABASE_PATH, '');
+await initializeDatabase();
+const db = getConnection();
+assert.equal(db.name, process.env.DATABASE_PATH);
+const { rozThreads } = await import('../roz-threads.service.js');
+const { settle, reportResult } = await import('../roz-results.js');
+const { taskEvents, mainTaskContext, recordTaskEvent } = await import('../roz-events.js');
+const { runRozChat, resumeRozRun } = await import('../roz-session.js');
+const { handleRozMcpJsonRpc, requiredRozTools } = await import('../roz-mcp.js');
+const { resolveActiveRozContext } = await import('@/modules/providers/index.js');
+const { followups } = await import('../roz-followups.service.js');
+const { rozDigestService } = await import('../roz-digest.service.js');
+
+after(async () => {
+  closeConnection();
+  await rm(root, { recursive: true, force: true });
+});
+const owner = Number(
+  db.prepare("INSERT INTO users(username,password_hash) VALUES ('side','unused')").run().lastInsertRowid,
+);
+const execution = { provider: 'opencode' as const, model: 'test', permissionMode: 'default', effort: '' };
+const { rozService } = await import('../roz.service.js');
+rozService.saveSettings(owner, execution);
+
+test('upgrade a populated pre-thread database twice, without losing the Main generation or adding triggers', async () => {
+  const main = rozService.ensureRozSession(owner, '', execution);
+  const legacy = rozDb.insertMessage(owner, '', 'user', 'legacy');
+  const triggers = () => db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' ORDER BY name").all();
+  const before = triggers();
+  db.exec(`DROP INDEX idx_roz_sessions_current_main;
+    DROP INDEX idx_roz_sessions_current_side;
+    DROP INDEX idx_roz_thread_feed;
+    DROP INDEX idx_roz_thread_tasks;
+    ALTER TABLE roz_sessions DROP COLUMN thread_id;
+    ALTER TABLE roz_tasks DROP COLUMN origin_thread_id;
+    ALTER TABLE roz_timeline_entries DROP COLUMN thread_id;
+    DROP TABLE roz_threads;
+    CREATE UNIQUE INDEX idx_roz_sessions_current_main ON roz_sessions(owner) WHERE task_id IS NULL AND is_current=1`);
+  await initializeDatabase();
+  await initializeDatabase();
+  assert.deepEqual(triggers(), before);
+  assert.equal(rozDb.findLatestRozSession(owner, '')?.id, main);
+  assert.equal(rozDb.listMessages(owner, '', 100, 1)[0].id, legacy);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+});
+
+const create = (extra = {}) => rozThreads.create(owner, { clientToken: randomUUID(), ...extra });
+const binding = (thread: string, rotate = false) =>
+  rozService.ensureRozSession(owner, '', execution, rotate, undefined, 'executor', thread);
+const conflict = { statusCode: 409 };
+const archive = (id: string, extra = {}) =>
+  rozThreads.mutate(owner, id, 'archive', {
+    clientToken: randomUUID(),
+    version: rozDb.thread(owner, id).version,
+    ...extra,
+  });
+const args = { title: 'isolated', requirement: 'analyze', criteria: 'answer', requiresApproval: false };
+
+function attach(thread: string) {
+  const id = binding(thread);
+  const { directory } = rozDb.getRozSessionForEnsure(owner, id)!;
+  const session = randomUUID();
+  sessionsDb.createAppSession(session, execution.provider, directory);
+  rozDb.attachRuntimeSession(id, session);
+  return { session, id, directory };
+}
+
+async function turn(thread: string, message = 'user turn') {
+  const { session, id, directory } = attach(thread);
+  let token = '';
+  let context = '';
+  await runRozChat(session, owner, message, { userId: owner, send() {} }, async (writer) => {
+    const active = resolveActiveRozContext(directory, session)!;
+    assert.ok(active.sideChat);
+    assert.equal(active.reportToken, '');
+    token = active.capability;
+    context = active.context!;
+    writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
+  });
+  const run = rozDb.listEligibleRuns().find((r) => r.session === session)!;
+  return { run, id, session, token, context };
+}
+
+test('stable source, reverse Follow-up, versioned archive replay, restore and generation isolation', async () => {
+  const main = rozDb.findLatestRozSession(owner, '')!;
+  const source = { kind: 'main_message', ref: '1' };
+  const a = create({ source });
+  const b = create();
+  assert.equal(create({ source }).id, a.id);
+  assert.equal(a.material?.excerpt, 'legacy');
+  assert.throws(() => rozThreads.detail(owner + 1, a.id), { statusCode: 404 });
+  assert.equal(rozDb.findLatestRozSession(owner, '', 'executor', a.id), undefined);
+  const old = binding(a.id);
+  const other = binding(b.id);
+  assert.equal(rozDb.findLatestRozSession(owner, '')?.id, main.id);
+  const f = followups.create(owner, {
+    requestId: 'link',
+    anchor: { kind: 'side_chat', ref: a.id },
+    title: 'linked',
+    point: 'discuss',
+  });
+  assert.equal(create({ source: { kind: 'followup', ref: String(f.id) } }).id, a.id);
+  assert.equal(mainTaskContext(owner, '', main.id).workingMemory, undefined);
+  assert.equal(mainTaskContext(owner, '', other).workingMemory, undefined);
+  assert.equal(mainTaskContext(owner, '', old).workingMemory?.[0].id, f.id);
+  await assert.rejects(archive(a.id), conflict);
+  await assert.rejects(archive(a.id, { followupId: f.id, followupVersion: 99 }), conflict);
+  const key = {
+    clientToken: 'archive',
+    version: rozDb.thread(owner, a.id).version,
+    followupId: f.id,
+    followupVersion: f.version,
+  };
+  const results = await Promise.allSettled([archive(a.id, key), archive(a.id, { ...key, clientToken: 'race' })]);
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ['fulfilled', 'rejected'],
+  );
+  const closed = rozThreads.detail(owner, a.id);
+  assert.equal(closed.digest?.summary, '未形成结论');
+  assert.equal(create({ source }).id, a.id);
+  assert.ok(rozDb.followupState(owner, f.id)?.closed_at);
+  assert.throws(() => binding(a.id), conflict);
+  assert.ok(rozDigestService.list(owner, {}).items.some((i) => i.refId === 'roz-side:' + a.id));
+  await rozThreads.mutate(owner, a.id, 'restore', { clientToken: 'restore', version: closed.version });
+  assert.ok((await archive(a.id, key)).archivedAt);
+  assert.equal(rozDb.thread(owner, a.id).archivedAt, null);
+  assert.ok(rozDb.followupState(owner, f.id)?.closed_at);
+  assert.throws(
+    () => followups.create(owner, {
+      requestId: 'linked-again',
+      anchor: { kind: 'side_chat', ref: a.id },
+      title: 'linked',
+      point: 'discuss',
+    }),
+    { statusCode: 409, code: 'closed', details: { id: f.id, version: f.version + 1 } },
+  );
+  assert.notEqual(binding(a.id), old);
+  assert.equal(binding(b.id), other);
+  assert.equal(
+    rozDigestService.list(owner, {}).items.some((i) => i.refId === 'roz-side:' + a.id),
+    false,
+  );
+});
+
+test('an archived Side Chat does not prevent bookmarking the original Main message', async () => {
+  const source = { kind: 'main_message', ref: String(rozDb.insertMessage(owner, '', 'user', 'bookmark later')) };
+  const a = create({ source });
+  const archived = await archive(a.id);
+  const receipt = followups.create(owner, {
+    requestId: randomUUID(), anchor: source, title: 'later', point: 'review later',
+  });
+  assert.equal(receipt.effect, 'created');
+  assert.equal(rozDb.thread(owner, a.id).followupId, null);
+  assert.equal(rozDb.thread(owner, a.id).version, archived.version);
+  followups.change(owner, receipt.id, { requestId: randomUUID(), action: 'close', version: receipt.version });
+});
+
+test('selected material survives closure and disabled Follow-ups without restoring working memory', async (t) => {
+  const f = followups.createTool(owner, { title: 'manual source', question: 'which choice?' });
+  const source = { kind: 'followup', ref: String(f.id) };
+  const a = create({ source });
+  assert.equal(a.material?.excerpt, 'which choice?');
+  assert.equal(rozThreads.selected(owner + 1, a.source), undefined);
+  const archived = await archive(a.id, { followupId: f.id, followupVersion: a.followupVersion });
+  assert.deepEqual(rozThreads.detail(owner, a.id).material, a.material);
+  await rozThreads.mutate(owner, a.id, 'restore', { version: archived.version, clientToken: randomUUID() });
+  const id = binding(a.id);
+  assert.deepEqual(mainTaskContext(owner, '', id).sideChat?.material, a.material);
+  assert.ok(rozDb.followupState(owner, f.id)?.closed_at);
+  const prior = process.env.ROZ_FOLLOWUPS_MODE;
+  t.after(() => {
+    if (prior === undefined) delete process.env.ROZ_FOLLOWUPS_MODE;
+    else process.env.ROZ_FOLLOWUPS_MODE = prior;
+  });
+  process.env.ROZ_FOLLOWUPS_MODE = 'off';
+  assert.deepEqual(rozThreads.detail(owner, a.id).material, a.material);
+  assert.deepEqual(mainTaskContext(owner, '', id).sideChat?.material, a.material);
+  assert.equal(mainTaskContext(owner, '', id).workingMemory, undefined);
+  assert.throws(() => create({ source }), { statusCode: 404 });
+});
+
+test('a closed source retained by a Side Chat cannot be replaced or read after loss of access', async () => {
+  const task = rozService.create(owner, execution, args);
+  const sourceRef = '/roz/tasks/' + task.id;
+  const f = followups.createTool(owner, { sourceRef, title: 'task source', question: 'next step?' });
+  const a = create({ source: { kind: 'followup', ref: String(f.id) } });
+  assert.equal(a.material?.href, sourceRef);
+  await archive(a.id, { followupId: f.id, followupVersion: a.followupVersion });
+  assert.throws(() => followups.createTool(owner, { sourceRef, title: 'replace source' }), {
+    statusCode: 409, code: 'closed',
+  });
+  assert.deepEqual(rozThreads.detail(owner, a.id).material, a.material);
+  rozDb.markTaskDeleting(task.id, Date.now());
+  assert.equal(rozThreads.detail(owner, a.id).material, null);
+});
+
+test('real interactive credential scopes tools, writes and reads, with a single machine-wide interactive slot', async () => {
+  const a = create();
+  const b = create();
+  const { session, directory } = attach(a.id);
+  const other = attach(b.id);
+  const main = rozService.create(owner, execution, args);
+  let token = '';
+  await runRozChat(session, owner, '**first**\nmessage', { userId: owner, send() {} }, async (writer) => {
+    const active = resolveActiveRozContext(directory, session)!;
+    token = active.capability;
+    assert.equal(active.sideChat, true);
+    assert.doesNotMatch(active.context!, /legacy/);
+    const listed = await handleRozMcpJsonRpc(token, { id: 1, method: 'tools/list' });
+    const tools = listed.payload!.result!.tools as { name: string }[];
+    assert.deepEqual(
+      tools.map((t) => t.name),
+      requiredRozTools('', false, false, true),
+    );
+    const call = async (name: string, input: unknown) =>
+      (
+        await handleRozMcpJsonRpc(token, {
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: input },
+        })
+      ).payload!.result!;
+    for (const name of ['delete_task', 'update_profile', 'update_memory', 'create_followup', 'create_session']) {
+      assert.ok(!tools.some((t) => t.name === name));
+      assert.ok((await call(name, {})).isError);
+    }
+    for (const field of ['cron', 'runAt', 'deadline', 'originThreadId', 'threadId'])
+      assert.ok((await call('create_task', { ...args, [field]: 'no' })).isError);
+    for (const name of ['manage_task', 'reply_to_task', 'get_task'])
+      assert.ok((await call(name, { taskId: main.id, revision: 1, action: 'stop' })).isError);
+    const result = await call('create_task', args);
+    assert.ok(!result.isError, JSON.stringify(result));
+    assert.equal(rozService.list(owner, {}, 0, 10, a.id).length, 1);
+    assert.doesNotMatch(JSON.stringify(await call('list_tasks', {})), new RegExp(main.id));
+    writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
+  });
+  await assert.rejects(
+    runRozChat(other.session, owner, 'busy', { userId: owner, send() {} }, async () => assert.fail()),
+    conflict,
+  );
+  assert.equal(rozDb.listMessages(owner, '', 1e9, 100, b.id).length, 0);
+  assert.equal(rozDb.thread(owner, a.id).title, 'first message');
+  assert.equal((await handleRozMcpJsonRpc(token, { id: 1, method: 'tools/list' })).status, 401);
+  const run = rozDb.listEligibleRuns().find((r) => r.session === session)!;
+  settle(run, 'succeeded', 'side answer');
+  assert.throws(() => rozService.create(owner, execution, args, run.id));
+  assert.equal(rozDb.listMessages(owner, '', 1e9, 100, a.id).at(-1)?.body, 'side answer');
+  assert.ok(!rozDb.listMessages(owner, '', 1e9, 100).some((m) => m.body === 'side answer'));
+  const item = rozService.list(owner, {}, 0, 10, a.id)[0];
+  rozService.change(owner, item.id, { action: 'stop', revision: item.revision });
+  await archive(a.id);
+  await assert.rejects(runRozChat(session, owner, 'old', { userId: owner, send() {} }, async () => assert.fail()));
+});
+
+test('task origin, 100-event REST pages, oldest-first snapshots, no-run events and two background claims', async () => {
+  const a = create();
+  const b = create();
+  const first = await turn(a.id);
+  await assert.rejects(archive(a.id), conflict);
+  const items = Array.from({ length: 3 }, (_, i) =>
+    rozService.create(owner, execution, { ...args, title: 'job ' + i }, first.run.id),
+  );
+  settle(first.run, 'succeeded', 'answer');
+  const runs = items.map((item) => rozDb.listEligibleRuns().find((r) => r.task === item.id)!);
+  const claim = (i: number) => rozDb.claimQueuedRun(runs[i].id, runs[i].input, 'cap-' + i);
+  assert.ok(claim(0));
+  assert.ok(claim(1));
+  assert.ok(!claim(2));
+  assert.throws(() =>
+    rozService.change(owner, items[2].id, { action: 'reschedule', revision: 1, deadline: 'tomorrow' }),
+  );
+  for (const action of ['run_now', 'update_requirement']) {
+    assert.throws(() => rozService.change(owner, items[2].id, { action, revision: 1 }), { statusCode: 400 });
+  }
+  assert.throws(() => rozService.create(owner, execution, { ...args, dependsOn: [items[2].id] }));
+  const ids = Array.from({ length: 105 }, (_, i) => recordTaskEvent(runs[0], 'progress', 'update ' + i));
+  assert.equal(taskEvents(owner, 0, a.id).length, 100);
+  assert.equal(taskEvents(owner, ids[99], a.id).length, 5);
+  assert.equal(taskEvents(owner, 0, b.id).length, 0);
+  assert.equal(taskEvents(owner, 0).length, 0);
+  assert.equal(rozThreads.location(owner, ids[0]).threadId, a.id);
+  const snap = mainTaskContext(owner, '', first.id);
+  assert.equal(snap.taskUpdates.maxInjectedEventId, ids[15]);
+  assert.equal(snap.taskUpdates.recent[0].body, 'update 0');
+  rozDb.advanceMainTaskCursor(owner, first.id, ids[15]);
+  assert.equal(mainTaskContext(owner, '', binding(a.id, true)).taskUpdates.recent[0].body, 'update 16');
+  assert.equal(mainTaskContext(owner, '', binding(b.id)).taskUpdates.recent.length, 0);
+  const q = recordTaskEvent({ ...runs[1], id: '' }, 'question', 'no run');
+  const issue = rozDb.insertDeletionIssueMessage(owner, items[1].id, 'failed deletion', Date.now());
+  assert.deepEqual(
+    taskEvents(owner, ids.at(-1)!, a.id).map((e) => e.id),
+    [q, issue],
+  );
+  assert.throws(() => rozDb.insertDeletionIssueMessage(owner + 1, items[1].id, 'bad', Date.now()));
+  settle(runs[0], 'failed', 'failed');
+  assert.ok(claim(2));
+  for (const run of runs.slice(1)) {
+    reportResult(run, 'result', { outcome: 'completed', summary: 'side delivery', artifacts: [] });
+    settle(run, 'succeeded', '');
+  }
+  await assert.rejects(archive(a.id), conflict);
+  const failed = rozService.task(owner, items[0].id);
+  rozService.change(owner, failed.id, { action: 'stop', revision: failed.revision });
+  const archived = await archive(a.id);
+  assert.ok(archived.archivedAt);
+  assert.equal(rozThreads.detail(owner, a.id).digest?.summary, 'side delivery');
+  assert.equal(rozThreads.history(owner, a.id, Number.MAX_SAFE_INTEGER).entries.length, 100);
+  assert.equal(
+    sessionDigestsDb.taskIncrements(owner, 0, '').some((i) => items.some((t) => i.id === t.id)),
+    false,
+  );
+  assert.throws(
+    () => rozService.reply(owner, failed.id, { revision: failed.revision + 1, reopen: true, body: 'late' }),
+    conflict,
+  );
+  assert.throws(() => recordTaskEvent(runs[1], 'progress', 'late'), conflict);
+  assert.equal(taskEvents(owner, 0).length, 0);
+
+  // A Main handoff must select the exact completed Side Chat delivery.
+  const delivery = taskEvents(owner, issue, a.id).find((e) => e.kind === 'delivery')!;
+  const main = rozService.ensureRozSession(owner, '', execution);
+  const session = randomUUID();
+  sessionsDb.createAppSession(session, execution.provider, rozDb.getRozSessionForEnsure(owner, main)!.directory);
+  rozDb.attachRuntimeSession(main, session);
+  await runRozChat(
+    session,
+    owner,
+    '[selected](' + rozThreads.location(owner, delivery.id).url + ')',
+    { userId: owner, send() {} },
+    async (writer) => {
+      writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
+    },
+  );
+  const mainRun = rozDb.listEligibleRuns().find((r) => r.session === session)!;
+  const next = rozService.create(owner, execution, { ...args, dependsOn: [delivery.task] }, mainRun.id);
+  const nextRun = rozDb.listEligibleRuns().find((r) => r.task === next.id)!;
+  assert.equal(JSON.parse(nextRun.input).upstreamTasks[0].summary, 'side delivery');
+  assert.equal(next.originThreadId, null);
+  settle(mainRun, 'succeeded', 'done');
+});
+
+test('HTTP lifecycle is owner scoped and listing 50 Side Chats allocates no sessions', async (t) => {
+  const { rozRouter } = await import('../roz.routes.js');
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    Object.assign(req, { user: { id: req.headers.other ? owner + 1 : owner } });
+    next();
+  });
+  app.use(rozRouter());
+  app.use(((err, _req, res, _next) =>
+    res.status(err.statusCode ?? 500).json(err.details ?? {})) as express.ErrorRequestHandler);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  const post = (url: string, body: unknown, method = 'POST') =>
+    fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const count = () => db.prepare('SELECT count(*) FROM roz_sessions').pluck().get();
+  const before = count();
+  for (let i = 0; i < 50; i++) create();
+  const first = await post('/threads', { clientToken: 'web', title: '**scope**' });
+  assert.equal(first.status, 200);
+  const { id, version } = (await first.json()) as { id: string; version: number };
+  const list = (await (await fetch(base + '/threads?limit=2')).json()) as { items: unknown[]; nextOffset: number };
+  assert.equal(list.items.length, 2);
+  assert.equal(list.nextOffset, 2);
+  const presence = (await (await fetch(base + '/presence')).json()) as { threads: unknown[] };
+  assert.ok(presence.threads.length > 50);
+  assert.equal((await fetch(base + '/events?threadId=')).status, 400);
+  assert.equal((await fetch(base + '/threads/' + id, { headers: { other: '1' } })).status, 404);
+  assert.equal((await fetch(base + '/events?threadId=' + id, { headers: { other: '1' } })).status, 404);
+  assert.equal((await post('/threads/' + id, { version, title: ' ', clientToken: 'blank' }, 'PATCH')).status, 400);
+  assert.equal((await post('/threads/' + id, { version, title: 'new', clientToken: 'rename' }, 'PATCH')).status, 200);
+  assert.equal((await post('/threads/' + id + '/archive', { version, clientToken: 'stale' })).status, 409);
+  assert.equal((await post('/threads/' + id + '/archive', { version: version + 1, clientToken: 'close' })).status, 200);
+  assert.equal((await post('/session', { threadId: id })).status, 409);
+  assert.equal((await fetch(base + '/threads/' + id + '/history')).status, 200);
+  assert.equal(count(), before);
+});
+
+test('restart consumes an excess interactive reservation without resuming it or blocking archive', async (t) => {
+  const { sessionsService } = await import('@/modules/providers/index.js');
+  const { registerRozRestartResumer, resumeSessionsAfterRestart } = await import('@/modules/session-control/index.js');
+  registerRozRestartResumer(resumeRozRun);
+  t.after(() => registerRozRestartResumer(null));
+  t.mock.method(sessionsService, 'fetchHistory', async () => ({ messages: [{ kind: 'text', content: 'prior' }] }));
+  const a = create();
+  const first = await turn(a.id);
+  settle(first.run, 'interrupted', 'restart');
+  const other = await turn(create().id);
+  // Simulate a crash leaving two active interactive reservations. Only the first has a restart marker.
+  db.prepare("UPDATE roz_runs SET state='active', finished_at=NULL, capability='old' WHERE id=?").run(first.run.id);
+  db.prepare("UPDATE session_submissions SET state='interrupted' WHERE id=?").run(first.run.submission);
+  sessionsDb.assignProviderSessionId(first.session, randomUUID());
+  sessionsDb.setResumeAfterRestart(first.session, true);
+  assert.ok(rozDb.findResumableRun(first.session));
+  await resumeSessionsAfterRestart();
+  assert.equal(sessionsDb.getSessionById(first.session)?.resume_after_restart, 0);
+  assert.deepEqual(db.prepare('SELECT state, capability FROM roz_runs WHERE id=?').get(first.run.id), {
+    state: 'interrupted', capability: null,
+  });
+  assert.equal(db.prepare('SELECT count(*) FROM session_submissions WHERE session_id=?').pluck().get(first.session), 1);
+  assert.ok(rozDb.hasRunInState({ id: other.run.id, state: 'active' }));
+  settle(other.run, 'succeeded', 'done');
+  assert.ok((await archive(a.id)).archivedAt);
+});
+
+test('excess task restart releases its slot and reports interruption to the originating Side Chat', async () => {
+  const a = create();
+  const first = await turn(a.id);
+  const tasks = Array.from({ length: 3 }, () => rozService.create(owner, execution, args, first.run.id));
+  settle(first.run, 'succeeded', 'done');
+  const runs = tasks.map((task) => rozDb.listEligibleRuns().find((r) => r.task === task.id)!);
+  for (const run of runs.slice(0, 2)) assert.ok(rozDb.claimQueuedRun(run.id, run.input, randomUUID()));
+  const excess = runs[2];
+  const session = randomUUID();
+  const submission = randomUUID();
+  sessionsDb.createAppSession(session, execution.provider, root);
+  rozDb.attachRuntimeSession(excess.rozSessionId, session);
+  db.prepare(`INSERT INTO session_submissions(id, user_id, session_id, state, content, options, created_at, updated_at)
+    VALUES (?,?,?,'interrupted','original','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`).run(submission, owner, session);
+  db.prepare(`UPDATE roz_runs SET state='active',session_id=?,submission_id=?,capability='old' WHERE id=?`)
+    .run(session, submission, excess.id);
+  sessionsDb.setResumeAfterRestart(session, true);
+  assert.ok(rozDb.findResumableRun(session));
+  db.transaction(() => {
+    resumeRozRun(session, 'continue');
+    sessionsDb.setResumeAfterRestart(session, false);
+  })();
+  assert.equal(rozService.task(owner, excess.task).status, 'interrupted');
+  assert.deepEqual(db.prepare('SELECT state, capability FROM roz_runs WHERE id=?').get(excess.id), {
+    state: 'interrupted', capability: null,
+  });
+  assert.equal(taskEvents(owner, 0, a.id).at(-1)?.task, excess.task);
+  assert.equal(taskEvents(owner, 0).length, 0);
+  for (const run of runs.slice(0, 2)) settle(run, 'interrupted', 'restart');
+});
+
+test('archive is atomic on digest failure, and suppresses excluded conclusions on retry', async (t) => {
+  const a = create();
+  const f = followups.create(owner, {
+    requestId: 'rollback',
+    anchor: { kind: 'side_chat', ref: a.id },
+    title: 'check',
+    point: 'review',
+  });
+  const first = await turn(a.id);
+  settle(first.run, 'succeeded', '结论：excluded material');
+  db.prepare(
+    'INSERT INTO session_extensions(session_id,digest_excluded) VALUES (?,1) ON CONFLICT(session_id) DO UPDATE SET digest_excluded=1',
+  ).run(first.session);
+  const key = { followupId: f.id, followupVersion: f.version, clientToken: 'retry-archive' };
+  const failure = t.mock.method(rozDb, 'threadConclusion', () => {
+    throw new Error('injected failure');
+  });
+  await assert.rejects(archive(a.id, key), /injected failure/);
+  failure.mock.restore();
+  assert.equal(rozDb.thread(owner, a.id).archivedAt, null);
+  assert.equal(rozDb.followupState(owner, f.id)?.closed_at, null);
+  await archive(a.id, key);
+  const digest = rozThreads.detail(owner, a.id).digest!;
+  assert.equal(digest.status, 'skipped');
+  assert.doesNotMatch(JSON.stringify(digest), /excluded material/);
+});

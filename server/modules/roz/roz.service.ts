@@ -30,7 +30,7 @@ import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
 import { availableAuxiliary, validateConsolidationSettings, validateDigestSettings } from './roz-digest-settings.js';
 import { rozContext } from './roz-context-store.js';
-import { recordTaskEvent, type referencedEvents, type taskContext } from './roz-events.js';
+import { recordTaskEvent, referencedEvents, type taskContext } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { effectiveCwd, outputFileView, type planTaskWorktree, rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
 import { blockedWorktree, reopenWorktree } from './roz-worktree.js';
@@ -170,8 +170,9 @@ export function afterCommit(effect: () => void): void {
   }
 }
 
-function notifyTasksChanged(owner: number, titleChanged = false) {
-  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', titleChanged: titleChanged || undefined }), owner));
+function notifyTasksChanged(owner: number, taskId: string, titleChanged = false) {
+  const threadId = rozDb.getTask(owner,taskId)?.originThreadId;
+  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', ...(threadId && {threadId,taskId}), titleChanged: titleChanged || undefined }), owner));
 }
 
 /** Retains the newest command receipts per owner so `idempotency_receipts` stays bounded. Used by `roz-worker.ts` and tests. */
@@ -316,7 +317,7 @@ async function steerReply(target: NonNullable<ReturnType<typeof replyTarget>>, c
     if (context.review?.action === 'approve_review') delete context.review;
     if (!rozDb.consumeSteeredReply(run, fallback, revision, serializeRozRunInput(context))) return false;
     if (commandKey) rozDb.markReplySteered(owner, commandKey);
-    notifyTasksChanged(owner);
+    notifyTasksChanged(owner,id);
     return true;
   });
 }
@@ -392,16 +393,18 @@ function task(owner: number, id: string): RozTask {
 }
 
 function ensureRozSession(owner: number, id: string, selection: RozExecution, replace = false, directoryOverride?: string,
-  role: RozRun['role'] = 'executor') {
+  role: RozRun['role'] = 'executor', threadId: string | null = null) {
   const item = id ? task(owner, id) : undefined;
   const cwd = item?.worktree ? effectiveCwd(item) : directoryOverride ?? (item?.cwd || rozDb.getWorkspacePath(owner));
-  const previous = rozDb.findLatestRozSession(owner, id, role);
-  if (!replace && previous?.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
+  rozDb.writable(owner,item?.originThreadId ?? threadId);
+  const previous = rozDb.findLatestRozSession(owner, id, role, threadId);
+  if (!replace && previous?.isCurrent && previous.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
     return previous.id;
   const key = randomUUID();
   const directory = path.join(rozWorkspacesRoot(), key);
   rozDb.insertRozSession({
     id: key,
+    threadId,
     role,
     owner,
     task: id,
@@ -420,7 +423,28 @@ function ensureRozSession(owner: number, id: string, selection: RozExecution, re
   return key;
 }
 
-function parseDependencies(owner: number, id: string, value: unknown, editing = false) {
+// Main may import one explicitly quoted delivery per completed Side Chat dependency.
+// Freeze that exact event into the initial run; never defer authorization or follow future revisions.
+function selectedOutputs(owner: number, runId?: string | null) {
+  const origin = runId ? rozDb.creationOrigin(owner,runId) : undefined;
+  const selected = new Map<string,number>();
+  if (origin && origin.id === null) {
+    const input = parseRozRunInput(origin.input);
+    if (!input.task && input.interactive) {
+      const refs = new Set<string>();
+      referencedEvents(owner,input.request,refs);
+      for (const ref of refs) {
+        const event = rozDb.getReferencedEvent(owner,ref);
+        if (event?.kind === 'delivery' && rozDb.getTask(owner,event.taskId)?.originThreadId)
+          selected.set(event.taskId,selected.has(event.taskId) ? 0 : Number(ref));
+      }
+    }
+  }
+  return {origin:origin?.id ?? null,selected};
+}
+
+function parseDependencies(owner: number, id: string, value: unknown, editing = false, origin: string | null = null,
+  selected = new Map<string,number>()) {
   if (!Array.isArray(value)) invalid('invalidDependencies');
   const ids = [...new Set(value.map(entry => bounded(entry, 'dependsOn', 80)))];
   if (ids.length > 16) invalid('invalidDependencies');
@@ -428,6 +452,10 @@ function parseDependencies(owner: number, id: string, value: unknown, editing = 
   if (ids.includes(id)) invalid('dependencyCycle');
   const states = rozDb.dependencyStates(owner, ids);
   if (states.some(unavailableDependency)) invalid('invalidDependencies');
+  for (const parent of ids) {
+    if (rozDb.getTask(owner,parent)?.originThreadId === origin) continue;
+    if (origin || !selected.get(parent) || states.some(s=>s.busy || s.status!=='completed')) invalid('invalidDependencies');
+  }
   if (editing) {
     // A new cycle must reach this task from one of its replacement parents.
     const graph = rozDb.dependencyGraph(owner);
@@ -448,9 +476,23 @@ function unavailableDependency({ status, deletion }: ReturnType<typeof rozDb.dep
   return deletion !== 0 || !status || status === 'failed' || status === 'stopped' || status === 'interrupted';
 }
 
-function upstreamOutputs(owner: number, ids: string[]) {
+function upstreamOutputs(owner: number, ids: string[], origin: string|null, selected?: Map<string,number>) {
   const directory = rozDb.isWorkspaceMoving(owner) ? '' : rozDb.getWorkspacePath(owner);
   return ids.flatMap(id => {
+    const parent = task(owner,id);
+    if (parent.originThreadId!==origin) {
+      const eventId = selected?.get(id);
+      if (origin || !eventId) return invalid('invalidDependencies');
+      const event = rozDb.getReferencedEvent(owner,String(eventId));
+      if (event?.taskId!==id || event.kind!=='delivery') return invalid('invalidDependencies');
+      return [{
+        id,title:parent.title,summary:event.body,
+        artifacts:rozDb.listEventArtifactsForEntries([eventId]).slice(0,10).map(({title,version})=>({
+          title,path:directory ? rozArtifactPath(directory,id,version) : null,
+        })),
+        files:rozDb.listOutputFilesForEntries([eventId]).slice(0,100).map(outputFileView).filter(f=>!f.unavailable),
+      }];
+    }
     const output = rozDb.upstreamOutput(owner, id);
     if (!output) return [];
     return [{
@@ -478,7 +520,7 @@ function askBeforeRun(owner: number, current: RozTask, prompt: string, now: numb
 }
 
 // Called only for a task without runs, including an explicitly cleared dependency list.
-function reconcileFirstRun(owner: number, current: RozTask) {
+function reconcileFirstRun(owner: number, current: RozTask, selected?: Map<string,number>) {
   if (current.status !== 'queued' || current.questionId || current.deletion || current.worktree?.state === 'invalid') return;
   if (current.dependsOn?.length) {
     const states = rozDb.dependencyStates(owner, current.dependsOn);
@@ -499,7 +541,7 @@ function reconcileFirstRun(owner: number, current: RozTask) {
   const request = additions ? `${current.requirement}\n\nAdditional user instructions (in order):\n${additions}` : current.requirement;
   const result = schedule(owner, current.id, current, current.revision, request, {
     priority: current.deadline ? PRIORITY_DEADLINE_OR_ONCE : PRIORITY_USER,
-    upstreamTasks: current.dependsOn?.length ? upstreamOutputs(owner, current.dependsOn) : undefined,
+    upstreamTasks: current.dependsOn?.length ? upstreamOutputs(owner, current.dependsOn,current.originThreadId ?? null,selected) : undefined,
   });
   afterCommit(() => wakeRozWorker());
   return result;
@@ -508,7 +550,7 @@ function reconcileFirstRun(owner: number, current: RozTask) {
 /** Results and task commands reconcile inside their transaction; only worker startup scans all owners. */
 export function reconcileDependentTasks(owner?: number, changedTaskId?: string) {
   for (const row of rozDb.pendingDependents(owner, changedTaskId)) {
-    if (reconcileFirstRun(row.owner, task(row.owner, row.id))) notifyTasksChanged(row.owner);
+    if (reconcileFirstRun(row.owner, task(row.owner, row.id))) notifyTasksChanged(row.owner,row.id);
   }
 }
 
@@ -529,6 +571,10 @@ function schedule(
     upstreamTasks, review, humanReviewReply, refreshReview } = options;
   const run = randomUUID();
   const current = id ? task(owner, id) : undefined;
+  if (current?.originThreadId) {
+    rozDb.writable(owner,current.originThreadId);
+    if (triggerId || scheduledFor) invalid('actionUnavailable');
+  }
   // Claim refreshes context. Never let a downstream workspace read roll back an upstream settlement.
   const context = refreshReview || current?.dependsOn?.length ? { instructions: '', profile: '', memory: '', memoryTopics: undefined }
     : id ? rozContext.task(owner) : rozContext.settings(owner);
@@ -641,6 +687,7 @@ function setDeadlineTrigger(owner: number, id: string, deadline: unknown, timezo
 export function queueDueChecks(now = new Date()) {
   const nowMs = now.getTime();
   const dayStartIso = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
+  rozDb.quarantineSideTriggers();
   const due = rozDb.listDueTriggers(nowMs, dayStartIso);
   for (const item of due) {
     runCommittedTransaction(() => {
@@ -705,7 +752,7 @@ export function queueDueChecks(now = new Date()) {
           'Task deadline reached. Finalize and deliver the result now, or ask the user whether to extend or stop.',
           { scheduledFor, triggerId: item.triggerId, priority: PRIORITY_DEADLINE_OR_ONCE },
         );
-        notifyTasksChanged(item.owner);
+        notifyTasksChanged(item.owner,item.taskId);
         return;
       }
 
@@ -730,7 +777,7 @@ export function queueDueChecks(now = new Date()) {
           'Scheduled reminder reached. Complete the requested action and deliver the result to the user.',
           { scheduledFor, triggerId: item.triggerId, priority: PRIORITY_DEADLINE_OR_ONCE },
         );
-        notifyTasksChanged(item.owner);
+        notifyTasksChanged(item.owner,item.taskId);
         return;
       }
 
@@ -772,8 +819,8 @@ function taskFilters(filters: Record<string, unknown>) {
   return [query, status, timestamp('since', 0), timestamp('until', Number.MAX_SAFE_INTEGER)] as const;
 }
 
-function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, limit = 200) {
-  return rozDb.listTasks(owner, ...taskFilters(filters), limit, offset);
+function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, limit = 200, threadId?: string) {
+  return rozDb.listTasks(owner, ...taskFilters(filters), limit, offset, threadId);
 }
 
 // The API key surface projects only public metadata, never detail(), task DTOs or raw reports.
@@ -920,8 +967,15 @@ function runNow(owner: number, item: RozTask) {
   return { ...current, queuedRunId: run };
 }
 
+function guardScope(args: Record<string,unknown>, thread?: string|null) {
+  if ('threadId' in args || 'originThreadId' in args || 'origin_thread_id' in args) invalid('badSubmission');
+  if (thread && (['cron','runAt','deadline','timezone','reminderOnly'].some(key => key in args)
+    || ['reschedule', 'run_now', 'update_requirement'].includes(String(args.action)))) invalid('actionUnavailable');
+}
+
 function checkRevision(owner: number, id: string, revision: unknown) {
   const item = task(owner, id);
+  rozDb.writable(owner,item.originThreadId ?? null);
   if (item.revision !== revision) invalid('taskChanged', 409);
   return item;
 }
@@ -996,7 +1050,8 @@ export const rozService = {
   },
   replaceRozSession(run: RozExecution & Pick<RozRun, 'owner' | 'task' | 'rozSessionId' | 'role'>) {
     return runCommittedTransaction(() => {
-      const fresh = ensureRozSession(run.owner, run.task, run, true, undefined, run.role);
+      const fresh = ensureRozSession(run.owner, run.task, run, true, undefined, run.role,
+        run.task ? null : rozDb.bindingThread(run.owner,run.rozSessionId));
       rozDb.reassignPendingRunsRozSession(fresh, run.rozSessionId);
       return fresh;
     });
@@ -1042,6 +1097,8 @@ export const rozService = {
     plan?: Awaited<ReturnType<typeof planTaskWorktree>>) {
     return runCommittedTransaction(() => {
       const id = plan?.id ?? randomUUID();
+      const {origin:originThreadId,selected} = selectedOutputs(owner,createdByRunId);
+      guardScope(args,originThreadId);
       if ((args.worktree ?? false) !== Boolean(plan) || (!plan && (args.worktreeBranch !== undefined || args.worktreeBranchMode !== undefined))
         || (plan && (args.cron !== undefined || args.runAt !== undefined))) invalid('actionUnavailable');
       const cwd = bounded(args.cwd, 'cwd', 4096, true);
@@ -1051,7 +1108,7 @@ export const rozService = {
       const criteria = bounded(args.criteria, 'criteria', 8000);
       if (typeof args.requiresApproval !== 'boolean') invalid('requiresApproval');
       const hasSchedule = args.cron !== undefined || args.runAt !== undefined;
-      const dependsOn = args.dependsOn === undefined ? [] : parseDependencies(owner, id, args.dependsOn);
+      const dependsOn = args.dependsOn === undefined ? [] : parseDependencies(owner, id, args.dependsOn,false,originThreadId,selected);
       if (hasSchedule && dependsOn.length) invalid('dependencySchedule');
       rozDb.insertTask({
         id,
@@ -1068,6 +1125,7 @@ export const rozService = {
         permissionMode: selection.permissionMode,
         cwd, worktree: plan?.record,
         reviewPolicy: reviewPolicy(args.review),
+        originThreadId,
         createdByRunId: createdByRunId ?? null,
         dependsOn,
       });
@@ -1080,9 +1138,9 @@ export const rozService = {
       rozDb.insertMessage(owner, '', 'assistant', '', id);
       rozDb.insertMessage(owner, id, 'user', requirement);
       const current = task(owner, id);
-      if (!hasSchedule) reconcileFirstRun(owner, current);
+      if (!hasSchedule) reconcileFirstRun(owner, current,selected);
       if (hasSchedule || (current.deadline && dependsOn.length)) afterCommit(() => wakeRozWorker());
-      notifyTasksChanged(owner);
+      notifyTasksChanged(owner,id);
       return current;
     });
   },
@@ -1098,6 +1156,7 @@ export const rozService = {
   reply(owner: number, id: string, input: Record<string, unknown>, commandKey?: string) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
+      guardScope(input,item.originThreadId);
       const title = input.title === undefined ? item.title : bounded(input.title, 'title', 200);
       const criteria = input.criteria === undefined ? item.criteria : bounded(input.criteria, 'criteria', 8000);
       const policy = input.review === undefined ? undefined : reviewPolicy(input.review);
@@ -1154,7 +1213,7 @@ export const rozService = {
       const status = ['paused', 'running'].includes(item.status) ? item.status : 'queued';
       rozDb.updateTaskAfterReply(id, status, Date.now(), { title, criteria, approval, reviewPolicy: policy });
       const current = task(owner, id);
-      notifyTasksChanged(owner, title !== item.title);
+      notifyTasksChanged(owner,id,title !== item.title);
       const log = (steered: boolean) => console.info('[Roz] reply_to_task', {
         task: id, revision: current.revision, effective: steered ? 'steered' : 'next_run',
       });
@@ -1202,6 +1261,7 @@ export const rozService = {
   async rotateSessionCommand(owner: number, id: string, input: Record<string, unknown>, key: string) {
     const rotate = (reserved?: string) => command(owner, key, [id, input], () => {
       const item = checkRevision(owner, id, input.revision);
+      guardScope(input,item.originThreadId);
       requireIdleRecurring(item);
       const previous = rozDb.findLatestRozSession(owner, id);
       const session = previous && rozDb.getRozSessionRuntimeId(previous.id);
@@ -1213,7 +1273,7 @@ export const rozService = {
         sessionsDb.updateSessionIsArchived(session, true);
       }
       rozDb.bumpTaskRevision(id, Date.now());
-      notifyTasksChanged(owner);
+      notifyTasksChanged(owner,id);
       return task(owner, id);
     });
     // Replay without consulting (or reserving) the replacement session.
@@ -1230,9 +1290,10 @@ export const rozService = {
       throw error;
     }
   },
-  change(owner: number, id: string, input: Record<string, unknown>, parsedExecution?: RozExecution, replacementSha?: string) {
+  change(owner: number, id: string, input: Record<string, unknown>, parsedExecution?: RozExecution, replacementSha?: string, managingRunId?: string) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
+      guardScope(input,item.originThreadId);
       if (item.worktree && (input.action === 'directory' || input.cron !== undefined || input.runAt !== undefined))
         invalid('actionUnavailable', 409);
       if (input.worktree !== undefined || input.worktreeBranch !== undefined || input.worktreeBranchMode !== undefined)
@@ -1252,7 +1313,7 @@ export const rozService = {
           state: w.state === 'ready' ? 'ready' : 'pending', operationId: undefined, expectedSha: undefined,
           ...(rebuild && { branch: 'roz/' + id, branchMode: 'auto' as const, branchOwned: false,
             tip: undefined, mergeKind: undefined, mergedBaseSha: undefined, baseSha: undefined, rebuildFrom: replacementSha }) });
-        notifyTasksChanged(owner);
+        notifyTasksChanged(owner,id);
         afterCommit(() => wakeRozWorker());
         return task(owner, id);
       }
@@ -1263,11 +1324,11 @@ export const rozService = {
           const requirement = input.requirement === undefined ? item.requirement : bounded(input.requirement, 'requirement');
           const criteria = input.criteria === undefined ? item.criteria : bounded(input.criteria, 'criteria', 8000);
           rozDb.updateTaskRequirement(id, requirement, criteria, Date.now());
-          notifyTasksChanged(owner);
+          notifyTasksChanged(owner,id);
           return task(owner, id);
         }
         const receipt = runNow(owner, item);
-        notifyTasksChanged(owner);
+        notifyTasksChanged(owner,id);
         return receipt;
       }
       if (input.action === 'reschedule' && input.cron != null) {
@@ -1278,21 +1339,23 @@ export const rozService = {
       const retired = item.reviewPolicy && rozDb.cancelPendingReviews(id);
       const finishChange = () => {
         if (retired) continueReview(owner, id);
-        notifyTasksChanged(owner);
+        notifyTasksChanged(owner,id);
         return task(owner, id);
       };
       if (input.action === 'delete') {
         rozDb.cancelQueuedTaskRuns(id);
         rozDb.markTaskDeleting(id, Date.now());
         reconcileDependentTasks(owner, id);
-        notifyTasksChanged(owner);
+        notifyTasksChanged(owner,id);
         afterCommit(() => wakeRozWorker());
         return task(owner, id);
       }
       if (item.deletion || item.status === 'stopping') invalid('waitStop', 409);
       const action = input.action;
       if (action === 'dependencies') {
-        const ids = parseDependencies(owner, id, input.dependsOn, true);
+        const {selected} = selectedOutputs(owner,managingRunId);
+        const ids = parseDependencies(owner, id, input.dependsOn, true,item.originThreadId,selected);
+        if (item.status==='paused' && ids.some(parent=>selected.has(parent))) invalid('invalidDependencies');
         if (input.cron !== undefined || input.runAt !== undefined || item.nextCheck || item.trackingCron)
           invalid('dependencySchedule');
         // Dependencies are a first-run admission rule, never rewrite work already handed to the scheduler.
@@ -1303,9 +1366,9 @@ export const rozService = {
           rozDb.resolveInteraction(item.questionId, 'cancelled');
         }
         rozDb.updateDependencies(id, ids, item.status === 'paused' ? 'paused' : 'queued', Date.now());
-        reconcileFirstRun(owner, task(owner, id));
+        reconcileFirstRun(owner, task(owner, id),selected);
         reconcileDependentTasks(owner, id);
-        notifyTasksChanged(owner);
+        notifyTasksChanged(owner,id);
         return task(owner, id);
       }
       if (action === 'reschedule') {

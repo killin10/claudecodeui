@@ -183,8 +183,8 @@ export async function listRozModels(owner: number, requestedProvider: unknown, w
 }
 
 /** Opens the owner's active Roz session together with its workspace session summary. Used by `roz.routes.ts`. */
-export async function openRozSessionWithDetails(owner: number) {
-  const session = await openRozSession(owner);
+export async function openRozSessionWithDetails(owner: number, threadId: string | null = null) {
+  const session = await openRozSession(owner,threadId);
   const details = sessionsService.getSessionDetailsById(session.sessionId);
   return { ...session, details };
 }

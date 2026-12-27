@@ -11,7 +11,7 @@ function number(input: unknown, fallback: number, min: number, max: number): num
   return Math.min(input, max);
 }
 
-function inspect(owner: number, input: Input, ownedOnly: boolean, page: { limit?: number; offset?: number; ids?: string[] } = {}) {
+function inspect(owner: number, input: Input, ownedOnly: boolean, threadId?: string, page: { limit?: number; offset?: number; ids?: string[] } = {}) {
   if (!Number.isSafeInteger(owner) || owner <= 0) throw new Error('Missing owner.');
   const field = (name: string) => {
     const value = input[name];
@@ -22,7 +22,7 @@ function inspect(owner: number, input: Input, ownedOnly: boolean, page: { limit?
   if (kind && !['chat', 'roz_task', 'all'].includes(kind)) throw new Error('Invalid kind.');
   const { total, sessions } = sessionsDb.inspectionRows(owner, {
     ...page,
-    ownedOnly,
+    ownedOnly,threadId,
     id: field('sessionId'),
     since: field('since'),
     until: field('until'),
@@ -40,7 +40,7 @@ function inspect(owner: number, input: Input, ownedOnly: boolean, page: { limit?
       taskId: row.taskId ?? undefined,
       hasDigest: Boolean(row.hasDigest),
       isArchived: Boolean(row.isArchived),
-      link: row.taskId
+      link: row.kind==='roz_side' ? '/roz?thread='+threadId : row.taskId
         ? `/roz/tasks/${encodeURIComponent(row.taskId)}`
         : `/session/${encodeURIComponent(row.sessionId)}`,
     })),
@@ -62,18 +62,18 @@ function messageBody(msg: NormalizedMessage, tools: boolean): string {
 
 /** Roz MCP and digest inspection. Only the caller, never tool input, can select executor scope. */
 export const rozSessionReader = {
-  list(owner: number, input: Input, ownedOnly = false) {
-    return inspect(owner, input, ownedOnly, {
+  list(owner: number, input: Input, ownedOnly = false, threadId?: string) {
+    return inspect(owner, input, ownedOnly, threadId, {
       offset: number(input.offset, 0, 0, Number.MAX_SAFE_INTEGER),
       limit: number(input.limit, 30, 1, 100),
     });
   },
 
-  async search(owner: number, input: Input, ownedOnly = false) {
+  async search(owner: number, input: Input, ownedOnly = false, threadId?: string) {
     if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 500)
       throw new Error('Invalid query.');
     const filters = { ...input, includeArchived: false, includeMainHistory: false };
-    const candidates = inspect(owner, filters, ownedOnly).sessions;
+    const candidates = inspect(owner, filters, ownedOnly, threadId).sessions;
     const limit = number(input.limit, 20, 1, 100);
     const result = await searchConversations(input.query, limit, null, null, null, owner, {
       ids: new Set(candidates.map((row) => row.sessionId)),
@@ -88,19 +88,19 @@ export const rozSessionReader = {
         );
     }
     return {
-      sessions: inspect(owner, filters, ownedOnly, { ids: [...matches.keys()], limit }).sessions.map((row) => ({
+      sessions: inspect(owner, filters, ownedOnly, threadId, { ids: [...matches.keys()], limit }).sessions.map((row) => ({
         ...row,
         snippets: matches.get(row.sessionId),
       })),
     };
   },
 
-  async read(owner: number, input: Input, ownedOnly = false) {
+  async read(owner: number, input: Input, ownedOnly = false, threadId?: string) {
     const id = input.sessionId;
     const visible = () =>
       typeof id === 'string' &&
       sessionsDb.canAccessSession(id, owner) &&
-      inspect(owner, { sessionId: id, includeMainHistory: true, includeArchived: true }, ownedOnly).sessions[0];
+      inspect(owner, { sessionId: id, includeMainHistory: true, includeArchived: true }, ownedOnly, threadId).sessions[0];
     const meta = visible();
     if (!meta) throw new Error('Session not found.');
     const size = number(input.limit, 25, 1, 100);

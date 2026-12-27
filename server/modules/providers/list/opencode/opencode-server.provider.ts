@@ -119,7 +119,7 @@ async function awaitReady(running: ReturnType<typeof spawnTurnServer>, signal: A
 }
 
 /** Used by the OpenCode runtime and custom-config/cwd operations to own an isolated authenticated V2 server. */
-export async function startOpenCodeServer(signal: AbortSignal, cwd?: string, config?: string) {
+export async function startOpenCodeServer(signal: AbortSignal, cwd?: string, config?: string, waitForExit = false) {
   signal.throwIfAborted();
   const port = await reservePort();
   signal.throwIfAborted();
@@ -129,6 +129,7 @@ export async function startOpenCodeServer(signal: AbortSignal, cwd?: string, con
     return { server: running.server, client: running.client };
   } catch (error) {
     running.server.close();
+    if (waitForExit) await running.server.closed;
     throw error;
   }
 }

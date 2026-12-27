@@ -206,6 +206,7 @@ async function run(owner: number, draft = generateDigestDraft, signal?: AbortSig
   const mainSince = state.lastMainUpdatedAt ?? since;
   const increments = () => ({
     chats: digestQueueDb.increments(owner,state.lastDigestUpdatedAt ?? since,state.cursorId),
+    // Only Main tasks qualify, filtered in SQL before cursor pagination. Never merge on-demand Side Chat digests here.
     tasks: sessionDigestsDb.taskIncrements(owner,state.lastTaskUpdatedAt ?? initial,state.taskCursorId),
     main: mainDigests.project(owner)
       .filter(day=>day.status==='ready' && (day.updatedAt>mainSince ||

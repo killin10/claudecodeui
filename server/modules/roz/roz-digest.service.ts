@@ -1,9 +1,9 @@
-import { digestQueueDb, sessionDigestsDb } from '@/modules/database/index.js';
+import { digestQueueDb, rozDb, sessionDigestsDb } from '@/modules/database/index.js';
 import { generateDigestDraft } from '@/modules/providers/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { redactSessionText } from '@/shared/index.js';
 
-import type { RozDigestItem, RozDigestEvent, RozDigestJob, RozDigestSettings, RozAuxiliary } from '../../../shared/roz.js';
+import type { RozThreadDigest, RozDigestItem, RozDigestEvent, RozDigestJob, RozDigestSettings, RozAuxiliary } from '../../../shared/roz.js';
 
 import { availableAuxiliary } from './roz-digest-settings.js';
 import { INSTRUCTION, parseSummary } from './roz-digest-format.js';
@@ -393,7 +393,7 @@ export const rozDigestService = {
     if (outcome==='excluded') throw new RozError('digestRestoreFirst',400);
     return outcome;
   },
-  list(owner: number, input: Record<string, unknown>) {
+  list(owner: number, input: Record<string, unknown>, threadId?: string) {
     const config = rozService.preferences(owner).digest!;
     for (const key of ['since', 'until', 'projectPath', 'query', 'kind']) {
       if (input[key] !== undefined && (typeof input[key] !== 'string' || (input[key] as string).length > 4096))
@@ -409,7 +409,7 @@ export const rozDigestService = {
     const items = (
       !config.includeTaskSessions && params.kind === 'task'
         ? []
-        : sessionDigestsDb.search(owner, { ...params, kind: config.includeTaskSessions ? params.kind : 'chat' })
+        : sessionDigestsDb.search(owner, { ...params, kind: config.includeTaskSessions ? params.kind : 'chat' },threadId)
     ).map((r) => ({
       kind: r.kind,
       refId: r.ref_id,
@@ -426,7 +426,7 @@ export const rozDigestService = {
       link: (r.kind === 'chat' ? '/session/' : '/roz/tasks/') + encodeURIComponent(r.ref_id),
     }));
     const pendingHotSessions =
-      params.kind === 'task'
+      threadId || params.kind === 'task'
         ? []
         : digestQueueDb
             .hot(owner, params, config.backfillDays)
@@ -436,7 +436,7 @@ export const rozDigestService = {
               link: '/session/' + encodeURIComponent(r.sessionId),
             }));
     const terms = params.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-    const main = params.kind === 'task' || params.projectPath ? [] : mainActivity(owner).filter(day=>{
+    const main = threadId || params.kind === 'task' || params.projectPath ? [] : mainActivity(owner).filter(day=>{
       if (day.status !== 'ready' || (params.onlyOpenItems && !day.openItems.length)) return false;
       const time = Date.parse(day.lastActivityAt);
       if ((params.since && !(time >= Date.parse(params.since))) || (params.until && !(time <= Date.parse(params.until)))) return false;
@@ -447,7 +447,20 @@ export const rozDigestService = {
       title:day.title, status:day.status, summary:day.summary, topics:day.topics, decisions:day.decisions,
       artifacts:day.artifacts, openItems:day.openItems, lastActivityAt:day.lastActivityAt, link:day.link,
     }));
-    const merged = [...items,...main].sort((a,b)=>(b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''));
+    // Only on-demand retrieval includes archived Side Chats. Never feed this union to consolidation.
+    const side = params.kind==='task' || params.projectPath || params.onlyOpenItems ? [] :
+      rozDb.threadDigestRows(owner,threadId).flatMap(({id,digest})=>{
+        const d = JSON.parse(digest) as RozThreadDigest;
+        if ((params.since && !(d.archivedAt>=Date.parse(params.since))) ||
+            (params.until && !(d.archivedAt<=Date.parse(params.until)))) return [];
+        const artifacts = d.artifacts.map(a=>a.title);
+        const text = [d.title,d.summary,...artifacts].join(' ').toLowerCase();
+        if (!terms.every(term=>text.includes(term))) return [];
+        return [{kind:'chat' as const,refId:'roz-side:'+id,sessionId:null,provider:'roz',projectPath:null,
+          title:d.title,status:d.status,summary:d.summary,topics:[],decisions:[],artifacts,openItems:[],
+          lastActivityAt:new Date(d.archivedAt).toISOString(),link:'/roz?thread='+id}];
+      });
+    const merged = [...items,...main,...side].sort((a,b)=>(b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''));
     return { digestEnabled: config.enabled, items:merged.slice(0,Math.min(100,params.limit ?? 30)), pendingHotSessions };
   },
 };

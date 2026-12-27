@@ -14,6 +14,8 @@ import type {
   RozTriggerSummary,
 } from '@/shared/index.js';
 
+import { rozThreadsDb } from './roz-threads.db.js';
+
 /** Raw task event row before service-layer attachment of artifact paths and output files. */
 type RozTaskEventRow = Omit<RozTaskEvent, 'artifacts' | 'files'>;
 
@@ -71,7 +73,7 @@ const SHOW_EXECUTOR_SESSION = `b.is_current=1 OR NOT EXISTS (
 )`;
 
 /** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
-const taskProjection = (slim: boolean) => `t.id, t.owner, t.title,
+const taskProjection = (slim: boolean) => `t.id, t.owner, t.title, t.origin_thread_id AS originThreadId,
   ${slim ? "'' AS requirement, '' AS criteria" : 't.requirement, t.criteria'}, t.approval, t.model,
   t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.worktree, t.provider, t.depends_on, t.review_policy,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
@@ -176,7 +178,7 @@ function decodeWorktree(raw: string | null): RozTask['worktree'] {
 }
 
 function decodeTask({ depends_on, review_policy, worktree, ...row }: TaskRow): RozTask {
-  return { ...row, worktree: decodeWorktree(worktree), dependsOn: JSON.parse(depends_on), reviewPolicy: review_policy ? JSON.parse(review_policy) : null };
+  return { ...row, originUrl: row.originThreadId ? '/roz?thread=' + row.originThreadId : '/roz', worktree: decodeWorktree(worktree), dependsOn: JSON.parse(depends_on), reviewPolicy: review_policy ? JSON.parse(review_policy) : null };
 }
 
 // Resolve the entire page in one owner-scoped read, including parents outside the page.
@@ -294,6 +296,7 @@ export const rozTasksDb = {
     permissionMode: string;
     cwd: string;
     status?: RozStatus;
+    originThreadId?: string | null;
     createdByRunId?: string | null;
     dependsOn?: string[];
     reviewPolicy?: RozTask['reviewPolicy'];
@@ -301,7 +304,7 @@ export const rozTasksDb = {
   }) {
     getConnection()
       .prepare(
-        `INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id,depends_on,review_policy,worktree) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,status,updated,provider,effort,permission_mode,cwd,created_by_run_id,depends_on,review_policy,worktree,origin_thread_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         input.id,
@@ -321,16 +324,17 @@ export const rozTasksDb = {
         JSON.stringify(input.dependsOn ?? []),
         input.reviewPolicy ? JSON.stringify(input.reviewPolicy) : '',
         input.worktree ? JSON.stringify(input.worktree) : null,
+        input.originThreadId ?? null,
       );
   },
 
-  listTasks(owner: number, query: string, status: string, since: number, until: number, limit: number, offset: number): RozTask[] {
+  listTasks(owner: number, query: string, status: string, since: number, until: number, limit: number, offset: number, threadId?: string): RozTask[] {
     const rows = getConnection()
       .prepare(
         `SELECT ${TASK_DISPLAY_PROJECTION_SQL}, ${LIST_OUTPUTS}
-          ${taskSearch('t.title', 't.deletion<>2')}`,
+          ${taskSearch('t.title', threadId ? 't.deletion<>2 AND t.origin_thread_id=?' : 't.deletion<>2')}`,
       )
-      .all(owner, query, status, status, since, until, limit, offset) as TaskDisplayRow[];
+      .all(owner, ...(threadId ? [threadId] : []), query, status, status, since, until, limit, offset) as TaskDisplayRow[];
     const now = Date.now();
     const tasks = rows.map(row => withDisplayStatus(row, now));
     attachDependencies(owner, tasks);
@@ -453,6 +457,7 @@ export const rozTasksDb = {
     specJson?: string;
   }): string {
     const db = getConnection();
+    if (input.taskId && rozThreadsDb.taskOrigin(input.owner,input.taskId)) throw new Error('Side Chat cannot schedule tasks');
     const existing = db
       .prepare(
         `SELECT id FROM roz_triggers
@@ -559,7 +564,7 @@ export const rozTasksDb = {
          FROM roz_triggers tr
          LEFT JOIN roz_tasks t ON t.id = tr.task_id
          LEFT JOIN roz_profiles a ON a.owner = tr.owner
-         WHERE tr.enabled = 1
+         WHERE tr.enabled = 1 AND t.origin_thread_id IS NULL
            AND tr.next_fire_at > 0
            AND tr.next_fire_at <= ?
            AND (
@@ -628,7 +633,8 @@ export const rozTasksDb = {
           `UPDATE roz_triggers
            SET next_fire_at = ?, last_fired_at = ?, enabled = ?${succeededSql},
                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ? AND enabled = 1 AND next_fire_at = ?`,
+           WHERE id = ? AND enabled = 1 AND next_fire_at = ?
+             AND NOT EXISTS (SELECT 1 FROM roz_tasks WHERE id=roz_triggers.task_id AND origin_thread_id IS NOT NULL)`,
         )
         .run(...params).changes > 0;
     if (advanced && input.taskId) {
@@ -685,7 +691,7 @@ export const rozTasksDb = {
          FROM roz_triggers tr
          LEFT JOIN roz_tasks t ON t.id = tr.task_id
          LEFT JOIN roz_profiles a ON a.owner = tr.owner
-         WHERE tr.enabled = 1
+         WHERE tr.enabled = 1 AND t.origin_thread_id IS NULL
            AND tr.next_fire_at > 0
            AND (
              (tr.kind = 'heartbeat' AND COALESCE(a.paused, 0) = 0)
@@ -935,52 +941,55 @@ export const rozTasksDb = {
     )`).pluck().get(owner, taskId) as string;
   },
 
-  listMessages(owner: number, taskId: string, before: number, limit: number): RozMessage[] {
+  listMessages(owner: number, taskId: string, before: number, limit: number, threadId: string | null = null): RozMessage[] {
     const streamTaskId = toNullableId(taskId);
     return (
       getConnection()
         .prepare(
           `SELECT id, COALESCE(stream_task_id, '') AS task, role, body, COALESCE(subject_task_id, '') AS card
            FROM roz_timeline_entries
-           WHERE owner = ? AND stream_task_id IS ? AND id < ?
+           WHERE owner = ? AND stream_task_id IS ? AND thread_id IS ? AND id < ?
            ORDER BY id DESC LIMIT ?`,
         )
-        .all(owner, streamTaskId, before, limit) as RozMessage[]
+        .all(owner, streamTaskId, threadId, before, limit) as RozMessage[]
     ).reverse();
   },
 
   // Legacy main rows have no run_id. Each interactive run's revision is its user
   // entry ID: the first native turn is an exclusive boundary, even for identical text.
-  listArchivedMainTurns(owner: number, generation: number, before: number, limit: number): RozArchivedMainTurn[] {
+  listArchivedMainTurns(owner: number, generation: number, before: number, limit: number, threadId: string | null = null): RozArchivedMainTurn[] {
     return getConnection().prepare(`
       WITH boundary AS (
         SELECT MIN(r.revision) AS firstNative FROM roz_sessions s
         JOIN roz_runs r ON r.roz_session_id = s.id AND r.owner = s.owner
-        WHERE s.owner = @owner AND s.task_id IS NULL AND s.generation >= @generation
+        WHERE s.owner = @owner AND s.task_id IS NULL AND s.thread_id IS @threadId AND s.generation >= @generation
           AND r.kind = 'main' AND r.task_id IS NULL
       )
       SELECT m.id, m.role, m.body, ROUND((julianday(m.created_at) - 2440587.5) * 86400000) AS time
       FROM roz_timeline_entries m
       LEFT JOIN roz_runs r ON r.id = m.run_id AND r.owner = m.owner
       LEFT JOIN roz_sessions s ON s.id = r.roz_session_id AND s.owner = m.owner
-      WHERE m.owner = @owner AND m.stream_task_id IS NULL AND m.subject_task_id IS NULL
+      WHERE m.owner = @owner AND m.stream_task_id IS NULL AND m.thread_id IS @threadId AND m.subject_task_id IS NULL
         AND m.entry_kind = 'message' AND m.role IN ('user','assistant') AND m.body <> '' AND m.id < @before
         AND (
           (m.run_id IS NULL AND m.id < COALESCE((SELECT firstNative FROM boundary), @before))
           OR (r.kind = 'main' AND r.task_id IS NULL AND s.task_id IS NULL AND s.generation < @generation)
         )
       ORDER BY m.id DESC LIMIT @limit
-    `).all({ owner, generation, before, limit }) as RozArchivedMainTurn[];
+    `).all({ owner, generation, before, limit, threadId }) as RozArchivedMainTurn[];
   },
 
-  insertMessage(owner: number, taskId: string, role: string, body: string, card = '', runId: string | null = null): number {
+  insertMessage(owner: number, taskId: string, role: string, body: string, card = '', runId: string | null = null, threadId: string | null = null): number {
+    if (taskId) rozThreadsDb.taskOrigin(owner,taskId);
+    else if (card) threadId = rozThreadsDb.taskOrigin(owner,card);
+    if (threadId) rozThreadsDb.touchThread(owner,threadId);
     return Number(
       getConnection()
         .prepare(
-          `INSERT INTO roz_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, run_id)
-           VALUES (?, ?, 'message', ?, ?, ?, ?)`,
+          `INSERT INTO roz_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, run_id, thread_id)
+           VALUES (?, ?, 'message', ?, ?, ?, ?, ?)`,
         )
-        .run(owner, toNullableId(taskId), role, body, toNullableId(card), runId).lastInsertRowid,
+        .run(owner, toNullableId(taskId), role, body, toNullableId(card), runId, threadId).lastInsertRowid,
     );
   },
 
@@ -1023,12 +1032,14 @@ export const rozTasksDb = {
     nowMs: number,
     reportKey: string | null = null,
   ): number {
+    const thread = rozThreadsDb.taskOrigin(run.owner,run.task);
+    if (thread) rozThreadsDb.touchThread(run.owner,thread);
     const result = getConnection()
       .prepare(
         `INSERT INTO roz_timeline_entries (
            owner, stream_task_id, entry_kind, role, body, subject_task_id,
-           run_id, report_key, event_time, event_provider, event_model
-         ) VALUES (?, NULL, 'task_event', ?, ?, ?, ?, ?, ?, ?, ?)`,
+           run_id, report_key, event_time, event_provider, event_model, thread_id
+         ) VALUES (?, NULL, 'task_event', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.owner,
@@ -1039,7 +1050,7 @@ export const rozTasksDb = {
         toNullableId(reportKey),
         nowMs,
         run.provider,
-        run.model,
+        run.model, thread,
       );
     return Number(result.lastInsertRowid);
   },
@@ -1049,12 +1060,11 @@ export const rozTasksDb = {
   },
 
   insertDeletionIssueMessage(owner: number, taskId: string, body: string, nowMs: number) {
-    getConnection()
-      .prepare(
-        `INSERT INTO roz_timeline_entries (owner, stream_task_id, entry_kind, role, body, subject_task_id, event_time)
-         VALUES (?, NULL, 'task_event', 'issue', ?, ?, ?)`,
-      )
-      .run(owner, body, taskId, nowMs);
+    const thread = rozThreadsDb.taskOrigin(owner,taskId);
+    if (thread) rozThreadsDb.touchThread(owner,thread);
+    return Number(getConnection().prepare(`INSERT INTO roz_timeline_entries
+      (owner, thread_id, entry_kind, role, body, subject_task_id, event_time)
+      VALUES (?, ?, 'task_event', 'issue', ?, ?, ?)`).run(owner,thread,body,taskId,nowMs).lastInsertRowid);
   },
 
   snapshotDeletedTaskEventMetadata(owner: number, taskId: string) {
@@ -1080,13 +1090,13 @@ export const rozTasksDb = {
   latestIncomingEntryId(owner: number): number {
     const row = getConnection().prepare(
       `SELECT COALESCE(MAX(id), 0) AS latest FROM roz_timeline_entries
-       WHERE owner = ? AND stream_task_id IS NULL AND (entry_kind = 'task_event'
+       WHERE owner = ? AND stream_task_id IS NULL AND thread_id IS NULL AND (entry_kind = 'task_event'
          OR (role = 'assistant' AND subject_task_id IS NULL))`,
     ).get(owner) as { latest: number };
     return row.latest;
   },
 
-  listRawTaskEvents(owner: number, after: number): RozTaskEventRow[] {
+  listRawTaskEvents(owner: number, after: number, threadId: string | null = null, through = Number.MAX_SAFE_INTEGER): RozTaskEventRow[] {
     return getConnection()
       .prepare(
         `SELECT
@@ -1107,12 +1117,12 @@ export const rozTasksDb = {
          LEFT JOIN roz_tasks t ON t.id = m.subject_task_id AND t.owner = m.owner
          LEFT JOIN roz_interactions i ON i.id=m.interaction_id AND i.owner=m.owner
          LEFT JOIN roz_runs r ON r.id = m.run_id AND r.owner = m.owner AND r.task_id = m.subject_task_id
-         WHERE m.owner = ? AND m.entry_kind = 'task_event' AND m.id > ?
+         WHERE m.owner = ? AND m.stream_task_id IS NULL AND m.thread_id IS ? AND m.entry_kind = 'task_event' AND m.id > ? AND m.id <= ?
            AND (t.id IS NOT NULL OR m.role='system')
          ORDER BY m.id
          LIMIT 100`,
       )
-      .all(owner, after) as RozTaskEventRow[];
+      .all(owner, threadId, after, through) as RozTaskEventRow[];
   },
 
   listEventArtifactsForEntries(entryIds: number[]): RozEventArtifactRow[] {
@@ -1131,6 +1141,7 @@ export const rozTasksDb = {
          FROM roz_artifacts a
          JOIN roz_tasks t ON t.id = a.task_id
          LEFT JOIN roz_profiles w ON w.owner = t.owner
+         JOIN roz_timeline_entries event ON event.id=a.timeline_entry_id AND event.owner=t.owner AND COALESCE(event.subject_task_id,event.stream_task_id)=t.id
          WHERE a.timeline_entry_id IN (${placeholders})
          ORDER BY a.version`,
       )
@@ -1142,38 +1153,43 @@ export const rozTasksDb = {
     const placeholders = entryIds.map(() => '?').join(',');
     return getConnection()
       .prepare(
-        `${OUTPUT_FILES} WHERE f.timeline_entry_id IN (${placeholders}) ORDER BY f.id ASC`,
+        `${OUTPUT_FILES} JOIN roz_timeline_entries event ON event.id=f.timeline_entry_id AND event.owner=t.owner
+           AND COALESCE(event.subject_task_id,event.stream_task_id)=t.id WHERE f.timeline_entry_id IN (${placeholders}) ORDER BY f.id ASC`,
       )
       .all(...entryIds) as RozEventFileRow[];
   },
 
   getTaskContext(owner: number, rozSessionId = '') {
     const db = getConnection();
+    const threadId = rozSessionId ? rozThreadsDb.bindingThread(owner,rozSessionId) : null;
     const cursor = (db.prepare('SELECT last_task_event_id FROM roz_sessions WHERE owner=? AND id=? AND task_id IS NULL')
       .pluck().get(owner, rozSessionId) as number | null | undefined) ?? 0;
     const limit = 16;
     const events = `SELECT m.id, m.subject_task_id AS taskId, COALESCE(t.title, '') AS title,
       ${TIMELINE_RUN_REF_SQL} AS run, m.role, CASE WHEN m.id > @cursor THEN m.body END AS body
       FROM roz_timeline_entries m LEFT JOIN roz_tasks t ON t.id=m.subject_task_id AND t.owner=m.owner
-      WHERE m.owner=@owner AND m.entry_kind='task_event' AND m.role <> 'system'`;
-    // Drain a burst oldest-first: taking the newest 16 would acknowledge unseen deliveries.
-    const unread = cursor ? db.prepare(`${events} AND m.id > @cursor ORDER BY m.id LIMIT @limit`)
-      .all({ owner, cursor, limit }) as TaskContextEvent[] : [];
+      WHERE m.owner=@owner AND m.stream_task_id IS NULL AND m.thread_id IS @threadId AND m.entry_kind='task_event' AND m.role <> 'system'`;
+    // Legacy Main opens on its latest window. New Side Chats drain every event, even from cursor zero.
+    const coldMain = !cursor && !threadId;
+    const unread = coldMain ? [] : db.prepare(`${events} AND m.id > @cursor ORDER BY m.id LIMIT @limit`)
+      .all({ owner, cursor, threadId, limit }) as TaskContextEvent[];
+    const through = coldMain ? Number.MAX_SAFE_INTEGER : cursor;
     const older = db.prepare(`${events} AND m.id <= @through ORDER BY m.id DESC LIMIT @limit`)
-      .all({ owner, cursor, through: cursor || Number.MAX_SAFE_INTEGER, limit: limit - unread.length }) as TaskContextEvent[];
+      .all({ owner, cursor, threadId, through, limit: limit - unread.length }) as TaskContextEvent[];
     return {
       cursor,
+      threadId,
       recent: older.reverse().concat(unread),
       questions: db
         .prepare(
           `SELECT i.task_id AS taskId, t.title, i.id AS questionId, i.prompt AS question, t.revision
            FROM roz_interactions i
            JOIN roz_tasks t ON t.id = i.task_id
-           WHERE i.owner = ? AND i.status = 'pending'
+           WHERE i.owner = ? AND t.owner=i.owner AND t.origin_thread_id IS ? AND i.status = 'pending'
              AND t.deletion = 0 AND t.status NOT IN ('completed', 'stopped', 'stopping')
            ORDER BY t.updated DESC`,
         )
-        .all(owner) as Array<{ taskId: string; title: string; questionId: string; question: string; revision: number }>,
+        .all(owner,threadId) as Array<{ taskId: string; title: string; questionId: string; question: string; revision: number }>,
     };
   },
 

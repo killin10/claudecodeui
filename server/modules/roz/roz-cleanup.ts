@@ -47,6 +47,7 @@ async function checkProcesses(owner: number, id: string) {
 // No Git, network or filesystem inside this fence. Re-read after every asynchronous preflight.
 function candidate(owner: number, id: string, manual: boolean) {
   const task = rozService.task(owner, id);
+  rozDb.writable(owner,task.originThreadId ?? null);
   const w = task.worktree;
   if (task.deletion || w?.state !== 'ready' || w.blockedRunId || (!manual && w.needsCheck)
     || !(manual ? manualStates : automatic).includes(task.status)

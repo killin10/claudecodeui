@@ -5,6 +5,7 @@ import { redactSessionText } from '@/shared/index.js';
 
 import { rozFollowupsDb } from './roz-followups.db.js';
 import { rozRunsDb } from './roz-runs.db.js';
+import { rozThreadsDb } from './roz-threads.db.js';
 import { rozTasksDb } from './roz-tasks.db.js';
 import { rozWorkspaceDb } from './roz-workspace.db.js';
 
@@ -851,6 +852,40 @@ export function initializeRoz(db: Database) {
       }
       db.exec('DROP TABLE IF EXISTS agent_task_resources; DROP TABLE IF EXISTS agent_resources;');
 
+      // Run after every legacy rebuild, inside the same migration transaction.
+      db.exec(`CREATE TABLE IF NOT EXISTS roz_threads (
+        id TEXT PRIMARY KEY NOT NULL,
+        owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 48),
+        auto_title INTEGER NOT NULL DEFAULT 0,
+        source_kind TEXT, source_ref TEXT,
+        followup_id INTEGER REFERENCES roz_followups(id) ON DELETE SET NULL,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        archived_at INTEGER, version INTEGER NOT NULL DEFAULT 1,
+        digest_json TEXT,
+        CHECK ((source_kind IS NULL) = (source_ref IS NULL)),
+        UNIQUE(owner, source_kind, source_ref),
+        UNIQUE(owner, followup_id)
+      );`);
+      for (const table of ['roz_tasks', 'roz_sessions', 'roz_timeline_entries']) {
+        const column = table === 'roz_tasks' ? 'origin_thread_id' : 'thread_id';
+        if (!getColumnNames(db, table).includes(column)) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT REFERENCES roz_threads(id)`);
+        }
+      }
+      const mainIndex = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_roz_sessions_current_main'").pluck().get();
+      if (typeof mainIndex === 'string' && !/\bthread_id IS NULL/i.test(mainIndex)) {
+        db.exec('DROP INDEX idx_roz_sessions_current_main');
+      }
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_roz_sessions_current_main ON roz_sessions(owner)
+        WHERE task_id IS NULL AND thread_id IS NULL AND is_current=1;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_roz_sessions_current_side ON roz_sessions(owner,thread_id)
+        WHERE task_id IS NULL AND thread_id IS NOT NULL AND is_current=1;
+      CREATE INDEX IF NOT EXISTS idx_roz_thread_feed ON roz_timeline_entries(owner,thread_id,id)
+        WHERE stream_task_id IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_roz_thread_tasks ON roz_tasks(owner,origin_thread_id,status);
+      CREATE INDEX IF NOT EXISTS idx_roz_thread_list ON roz_threads(owner,archived_at,updated_at DESC);`);
+
       // Indexes for Roz tables.
       db.exec('DROP INDEX IF EXISTS agent_runs_by_task');
       db.exec('DROP INDEX IF EXISTS idx_agent_runs_binding');
@@ -869,7 +904,6 @@ export function initializeRoz(db: Database) {
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_interactions_entry ON roz_interactions(timeline_entry_id) WHERE timeline_entry_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_sessions_session ON roz_sessions(session_id) WHERE session_id IS NOT NULL');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_roz_sessions_report_token ON roz_sessions(report_token) WHERE report_token IS NOT NULL');
-      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_roz_sessions_current_main ON roz_sessions(owner) WHERE task_id IS NULL AND is_current = 1');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_roz_sessions_current_task ON roz_sessions(owner, task_id, role) WHERE task_id IS NOT NULL AND is_current = 1');
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_sessions_owner_task_gen ON roz_sessions(owner, task_id, role, generation DESC)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_work ON roz_runs(state, priority DESC, seq ASC)');
@@ -917,5 +951,6 @@ export const rozDb = {
   ...rozWorkspaceDb,
   ...rozFollowupsDb,
   ...rozTasksDb,
+  ...rozThreadsDb,
   ...rozRunsDb,
 };
