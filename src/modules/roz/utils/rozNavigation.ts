@@ -35,13 +35,13 @@ export function normalizeRozEventHash(hash: string): string {
 }
 
 /** Builds the route URL linking directly to a Roz event in the conversation timeline. */
-export function rozEventLink(id: number | string): string {
-  return `${ROZ_ROUTE}${rozEventHash(id)}`;
+export function rozEventLink(id: number | string, origin = ROZ_ROUTE): string {
+  return `${origin}${rozEventHash(id)}`;
 }
 
 /** Builds the route URL that opens the conversation and pre-fills a reply to a task event. */
-export function rozReplyLink(id: number | string): string {
-  return `${ROZ_ROUTE}#${ROZ_REPLY_PREFIX}${id}`;
+export function rozReplyLink(id: number | string, origin = ROZ_ROUTE): string {
+  return `${origin}#${ROZ_REPLY_PREFIX}${id}`;
 }
 
 /** Parses `#roz-reply-<id>` from a location hash, returning the numeric event id or null. */

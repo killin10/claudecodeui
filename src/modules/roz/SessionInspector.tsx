@@ -7,6 +7,7 @@ import { usePaletteOps } from '@/modules/command-palette';
 import { ObservedTranscript } from '@/modules/chat';
 import { TaskReviewStatus, TaskStatus } from '@/modules/roz/TaskStatus';
 import { TaskProviderIcon, TaskStopButton } from '@/modules/roz/TaskSessionControls';
+import { useTaskOrigin } from '@/modules/roz/hooks/useTaskOrigin';
 import { useTaskSession } from '@/modules/roz/hooks/useTaskSession';
 import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
 import type { RozTask, RozTaskSessionContext } from '@shared/roz';
@@ -25,16 +26,17 @@ function readRatio() {
   } catch { return DEFAULT_RATIO; }
 }
 
-/** RozPage's wide-screen, read-only view of a single execution session. */
-export function SessionInspector({ sessionId, tasks, onSelectSession, onClose, onQuote, onResolved }: {
-  sessionId: string; tasks: RozTask[]; onSelectSession: (id: string) => void; onClose: () => void;
-  onQuote: (context: RozTaskSessionContext) => void;
+/** RozPage's task transcript, in a desktop split or a mobile overlay. */
+export function SessionInspector({ compact, sessionId, tasks, onSelectSession, onClose, onQuote, onResolved }: {
+  compact?: boolean; sessionId: string; tasks: RozTask[]; onSelectSession: (id: string) => void; onClose: () => void;
+  onQuote?: (context: RozTaskSessionContext, origin: RozTask) => void;
   onResolved?: (context: RozTaskSessionContext | null) => void;
 }) {
   const { t } = useTranslation('roz');
   const { context, error, refresh } = useTaskSession(sessionId);
   const { openFileInEditor } = usePaletteOps();
   const cwd = context?.cwd;
+  const { origin, readOnly } = useTaskOrigin(context?.taskId, tasks.find(task => task.id === context?.taskId));
   useEffect(() => {
     if (context !== undefined) onResolved?.(context);
   }, [context, onResolved]);
@@ -69,8 +71,8 @@ export function SessionInspector({ sessionId, tasks, onSelectSession, onClose, o
     try { localStorage.removeItem(WIDTH_KEY); } catch { /* unavailable storage */ }
   }
   return <aside ref={pane} data-independent-transcript tabIndex={-1} aria-label={t('taskSession')} className="relative flex min-h-0 shrink-0 flex-col border-s bg-background"
-    style={{ width: `${ratio * 100}%`, minWidth: MIN_WIDTH, maxWidth: `calc(100% - ${MIN_WIDTH}px)` }}>
-    <div role="separator" aria-orientation="vertical" aria-label={t('resizeInspector')} tabIndex={0}
+    style={compact ? { height: '100%', width: '100%' } : { width: `${ratio * 100}%`, minWidth: MIN_WIDTH, maxWidth: `calc(100% - ${MIN_WIDTH}px)` }}>
+    {!compact && <div role="separator" aria-orientation="vertical" aria-label={t('resizeInspector')} tabIndex={0}
       aria-valuemin={MIN_RATIO * 100} aria-valuemax={MAX_RATIO * 100} aria-valuenow={Math.round(ratio * 100)}
       onDoubleClick={resetRatio}
       className="absolute inset-y-0 -start-1 z-10 flex w-2 touch-none cursor-col-resize items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/20"
@@ -88,7 +90,7 @@ export function SessionInspector({ sessionId, tasks, onSelectSession, onClose, o
         resize(pane.current!.offsetWidth + ((e.key === 'ArrowLeft') !== rtl ? 24 : -24));
       }} onKeyUp={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') saveRatio(); }}>
       <span className="h-7 w-1 rounded-full bg-border" />
-    </div>
+    </div>}
     <header className="scrollbar-hide flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap border-b px-2 text-xs">
         {context && <TaskProviderIcon {...context} />}
         <label className="relative inline-flex min-w-12 flex-1">
@@ -104,7 +106,7 @@ export function SessionInspector({ sessionId, tasks, onSelectSession, onClose, o
         {context && <TaskReviewStatus policy={tasks.find(task => task.id === context.taskId)?.reviewPolicy} />}
         {context && <><span className="rounded-full border bg-muted/35 px-2 py-0.5"><TaskStatus status={context.displayStatus} /></span><span className="font-mono">{t('runNumber', { number: context.runNumber })}</span></>}
         <div className="ms-auto flex items-center gap-1.5">
-          {context && <TaskStopButton key={context.runId} context={context} refresh={refresh} />}
+          {context && onQuote && <TaskStopButton key={context.runId} context={context} refresh={refresh} />}
           <Link className="inline-grid size-7 shrink-0 place-items-center rounded border" to={rozSessionLink(sessionId)} aria-label={t('fullPage')} title={t('fullPage')}><ExternalLink size={14} /></Link>
           <button type="button" className="rounded border p-1" aria-label={t('common:buttons.close')} onClick={onClose}><X size={14} /></button>
         </div>
@@ -115,8 +117,8 @@ export function SessionInspector({ sessionId, tasks, onSelectSession, onClose, o
         {(error || context === null) && <button onClick={refresh} className="ms-2 underline">{t('common:buttons.retry')}</button>}</div>}
     <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-3 py-2 text-xs">
       <span className="inline-flex items-center gap-1.5 text-muted-foreground"><Eye size={14} />{t('observer')}</span>
-      <button type="button" disabled={!context} onClick={() => context && onQuote(context)}
-        className="rounded-lg bg-foreground px-2.5 py-1.5 font-medium text-background disabled:opacity-50">{t('quoteLeft')}</button>
+      {onQuote && !readOnly && <button type="button" disabled={!context} onClick={() => context && origin && onQuote(context, origin)}
+        className="rounded-lg bg-foreground px-2.5 py-1.5 font-medium text-background disabled:opacity-50">{t('quoteLeft')}</button>}
     </footer>
   </aside>;
 }

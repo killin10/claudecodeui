@@ -494,7 +494,9 @@ export type ChatHostExtension = {
   /** Optional host-owned pagination/retry control for read-only transcript rows. */
   historyControl?: ReactNode;
   /** Logical transcript identity and archive readiness independent of the current native session. */
-  readingHistory?: { key: string; loading: boolean; loadOlder?: () => void };
+  readingHistory?: { key: string; loading: boolean; loadOlder?: () => void; onBottom?: () => void };
+  /** Opt-in logical composer identity for hosts whose native session can rotate. Queues remain session-bound. */
+  draftScope?: string;
   timelineEvents?: ChatMessage[];
   /** Optional anchor id from the host route (e.g. `roz-event-42`) that requires loading older history if currently clipped. */
   activeTimelineAnchorId?: string | null;

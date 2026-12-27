@@ -9,6 +9,7 @@ import {
 import { api, readApiJson } from '@/shared/api';
 import { createClientToken, formatDateTime24 } from '@/shared/utils';
 import { RecurringActionButton, TaskRequirements, TaskSchedule } from '@/modules/roz/RecurringTaskControls';
+import { useThreadReadOnly } from '@/modules/roz/context/RozPresenceContext';
 import { TaskDashboard } from '@/modules/roz/TaskDashboard';
 import { TaskWorktree } from '@/modules/roz/TaskWorktree';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
@@ -181,8 +182,9 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
     }
   }
 
+  const readOnly = useThreadReadOnly(task.originThreadId);
   const status = taskDisplayStatus(task);
-  const waiting = status === 'waiting';
+  const waiting = !readOnly && status === 'waiting';
   const failed = status === 'failed' || status === 'interrupted';
   const question = waiting && task.question;
   const event = (waiting && task.questionEvent) || detail.conversationEvent;
@@ -211,7 +213,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         <Link to="/roz/tasks" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft aria-hidden size={15} />{t('backToTasks')}
         </Link>
-        <div className="ms-auto flex min-w-0 flex-wrap justify-end gap-1.5 sm:gap-2 max-sm:[&>button]:px-2">
+        {!readOnly && <div className="ms-auto flex min-w-0 flex-wrap justify-end gap-1.5 sm:gap-2 max-sm:[&>button]:px-2">
           {task.trackingCron && <>
             <RecurringActionButton {...recurring} action="run_now" blocked={blocked || paused} className={SECONDARY} />
             <RecurringActionButton {...recurring} action="rotate_session" className={SECONDARY} />
@@ -225,7 +227,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           {!['stopping', 'completed', 'stopped'].includes(task.status) && (
             <button className={SECONDARY} disabled={busy} onClick={() => void change('stop')}><Square aria-hidden size={13} />{t('stop')}</button>
           )}
-        </div>
+        </div>}
       </div>
       <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4 sm:px-5">
         <div className="min-w-0 flex-[1_1_22rem] space-y-2">
@@ -239,7 +241,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         <div className="flex flex-wrap items-center gap-2 empty:hidden">
           {task.latestSessionId && <Link className={PRIMARY} to={rozSessionLink(task.latestSessionId)}>{t('openSession')}</Link>}
           {task.latestReviewSessionId && <Link className={SECONDARY} to={rozSessionLink(task.latestReviewSessionId)}>{t('viewReviewSession')}</Link>}
-          {event && <Link className={SECONDARY} to={waiting ? rozReplyLink(event) : rozEventLink(event)}>
+          {event && <Link className={SECONDARY} to={waiting ? rozReplyLink(event, task.originUrl) : rozEventLink(event, task.originUrl)}>
             <MessageCircle aria-hidden size={14} />{t(waiting ? 'replyToTask' : 'inConversation')}
           </Link>}
         </div>
@@ -259,7 +261,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
                 {t(waiting ? 'waiting' : issue ? 'eventIssue' : status === 'completed' ? 'eventDelivery' : 'latestUpdate')}
               </h3>
               {current && <DetailMarkdown>{current}</DetailMarkdown>}
-              {waiting && event && <Link className={PRIMARY} to={rozReplyLink(event)}><MessageCircle aria-hidden size={14} />{t('replyInChat')}</Link>}
+              {waiting && event && <Link className={PRIMARY} to={rozReplyLink(event, task.originUrl)}><MessageCircle aria-hidden size={14} />{t('replyInChat')}</Link>}
             </section>
           )}
           <Outputs files={detail.files} artifacts={detail.artifacts} />
@@ -286,7 +288,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
                   <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
                     {t(message.role === 'user' ? 'settings:mcp.scope.user' : 'title')}
                     {message.role === 'question' && (
-                      <Link className="inline-flex items-center gap-1 text-primary hover:underline" to={rozEventLink(message.id)}>
+                      <Link className="inline-flex items-center gap-1 text-primary hover:underline" to={rozEventLink(message.id, task.originUrl)}>
                         <MessageCircle aria-hidden size={14} />{t('inConversation')}
                       </Link>
                     )}
@@ -297,11 +299,11 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
             </ol>
           </details>}
         </div>
-        <TaskDashboard task={task} detail={detail} busy={busy || task.worktree?.state === 'removing'} change={change} clearError={recurring.clearError}>
-          {task.worktree && <TaskWorktree
+        <TaskDashboard key={String(readOnly)} task={task} detail={detail} busy={busy || task.worktree?.state === 'removing'} change={change} clearError={recurring.clearError}>
+          {!readOnly && task.worktree && <TaskWorktree
             key={[task.id, task.revision, task.status, task.worktree.state === 'invalid' ? 'invalid' : task.worktree.generation].join(':')}
             task={task} hasOpenRun={hasOpenRun} busy={busy} run={runWorktree} />}
-          {task.trackingCron && <TaskSchedule {...recurring} triggers={detail.triggers} paused={paused} queued={queued} />}
+          {!readOnly && task.trackingCron && <TaskSchedule {...recurring} triggers={detail.triggers} paused={paused} queued={queued} />}
         </TaskDashboard>
       </div>
     </>

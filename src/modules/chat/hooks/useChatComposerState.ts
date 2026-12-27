@@ -338,11 +338,12 @@ export function useChatComposerState({
    */
   const [editingAnchorId, setEditingAnchorId] = useState<string | null>(null);
 
+  const host = useContext(ChatHostExtensionContext);
   const [inputState, setInputState] = useState<{ scope: string | null; value: string }>(() => {
     if (typeof window === 'undefined') {
       return { scope: null, value: '' };
     }
-    const initialScope = routeSessionId || selectedSession?.id || currentSessionId
+    const initialScope = host?.draftScope || routeSessionId || selectedSession?.id || currentSessionId
       || (selectedProject ? `project:${selectedProject.projectId}` : null);
     return {
       scope: initialScope,
@@ -382,7 +383,7 @@ export function useChatComposerState({
   // to currentSessionId for a just-established session that hasn't been
   // handed back to the parent's `selectedSession` prop yet.
   const sessionKey = selectedSession?.id || currentSessionId || null;
-  const draftReference = useContext(ChatHostExtensionContext)?.draftReference;
+  const draftReference = host?.draftReference;
   // A removed or replaced chip cannot accompany an upload already in progress.
   const referenceRef = useRef(draftReference);
   useLayoutEffect(() => {
@@ -395,9 +396,17 @@ export function useChatComposerState({
   // The chat scope a draft belongs to: the open session, or the project for a
   // chat that has not been sent yet and so has no session id. Drafts used to be
   // keyed by project alone, so every session in a project shared one draft.
-  const draftScope = routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
+  const draftScope = host?.draftScope ?? routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
+  // A keyed host bridge can disappear during an upload or a receipt. Invalidate
+  // its local target synchronously, including when the same thread reopens.
+  const logicalScope = host?.draftScope;
+  useLayoutEffect(() => {
+    if (!logicalScope) return;
+    draftScopeRef.current = logicalScope;
+    return () => { draftScopeRef.current = null; };
+  }, [logicalScope]);
   // Edits made while a submit is in progress are counted per draft scope.
   const inputRevisionRef = useRef(new Map<string | null, number>());
   const readInputRevision = useCallback((scope = draftScopeRef.current) => inputRevisionRef.current.get(scope) ?? 0, []);
@@ -1269,8 +1278,8 @@ export function useChatComposerState({
     setInput(restored);
     inputValueRef.current = restored;
     setAttachedFiles((current) => [...unread.flatMap((steer) => steer.attachments), ...current]);
-    writeDraftText(sessionKey, restored);
-  }, [isLoading, sessionKey, setInput, updatePendingSteers]);
+    writeDraftText(logicalScope ?? sessionKey, restored);
+  }, [isLoading, logicalScope, sessionKey, setInput, updatePendingSteers]);
 
   // Cards belong to the session they were sent into; switching away drops
   // them (the messages themselves are already the run's, on the server).
@@ -1310,6 +1319,7 @@ export function useChatComposerState({
       // The chat this send belongs to: the upload and session allocation below can outlast a
       // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
       const submittedScope = draftScopeRef.current;
+      const retired = () => logicalScope && draftScopeRef.current !== logicalScope;
       const submittedRevision = readInputRevision(submittedScope);
 
       // Check route binding before `/btw`, queue, steer, and normal send so
@@ -1399,6 +1409,7 @@ export function useChatComposerState({
           return;
         }
 
+        if (retired()) return;
         if (steersIntoTurn && queuedSessionKey) {
           steerIntoRunningTurn({
             content: currentInput,
@@ -1464,6 +1475,7 @@ export function useChatComposerState({
       }
 
       const resolvedProjectPath = selectedProject.fullPath || selectedProject.path || '';
+      if (retired()) return;
       const sessionSummary = getNotificationSessionSummary(selectedSession, currentInput);
 
       // The conversation always has a stable backend-allocated session id
@@ -1545,7 +1557,7 @@ export function useChatComposerState({
         const work = ownBackgroundTasks(backgroundActivity.tasks ?? [])
           .map((task) => describeBackgroundTask(task, t));
         const choice = submitOptions?.presetBackgroundChoice ?? await askBeforeSendingOverBackgroundWork(work);
-        if (choice === 'cancel') {
+        if (retired() || choice === 'cancel') {
           return;
         }
         if (choice === 'sideQuestion') {
@@ -1651,6 +1663,7 @@ export function useChatComposerState({
     },
     [
       selectedSession,
+      logicalScope,
       draftReference,
       askBeforeSendingOverBackgroundWork,
       askSideQuestionAndClear,

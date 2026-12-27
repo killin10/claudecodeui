@@ -3,7 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
-import type { RozTaskScope } from '@shared/roz';
+import type { RozTaskScope, RozThreadSource } from '@shared/roz';
 import type { SubscriptionUsageProvider } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
@@ -715,8 +715,24 @@ export const api = {
 
   // Roz workspace, settings, tasks, events, and embedded session binding.
   roz: {
+    threads: (state: 'open' | 'archived', offset = 0, options: ApiRequestOptions = {}) =>
+      get('/api/roz/threads' + query({ state, offset, limit: 100 }), options),
+    thread: (id: string, options: ApiRequestOptions = {}) =>
+      get('/api/roz/threads/' + encodeURIComponent(id), options),
+    threadHistory: (id: string, before?: number, options: ApiRequestOptions = {}) =>
+      get('/api/roz/threads/' + encodeURIComponent(id) + '/history' + query({ before }), options),
+    createThread: (body: { clientToken: string; title?: string; source?: RozThreadSource; followupVersion?: number }, options: ApiRequestOptions = {}) =>
+      post('/api/roz/threads', body, options),
+    renameThread: (id: string, body: { clientToken: string; version: number; title: string }, options: ApiRequestOptions = {}) =>
+      patch('/api/roz/threads/' + encodeURIComponent(id), body, options),
+    archiveThread: (id: string, body: { clientToken: string; version: number; followupId: number | null; followupVersion: number | null }, options: ApiRequestOptions = {}) =>
+      post('/api/roz/threads/' + encodeURIComponent(id) + '/archive', body, options),
+    restoreThread: (id: string, body: { clientToken: string; version: number }, options: ApiRequestOptions = {}) =>
+      post('/api/roz/threads/' + encodeURIComponent(id) + '/restore', body, options),
+    eventLocation: (id: number, options: ApiRequestOptions = {}) =>
+      get('/api/roz/events/' + id + '/location', options),
     followups: () => get('/api/roz/followups', {signal: AbortSignal.timeout(10000)}),
-    resolveFollowup: (body: unknown) => post('/api/roz/followups/resolve',body),
+    resolveFollowup: (body: unknown, options: ApiRequestOptions = {}) => post('/api/roz/followups/resolve', body, options),
     followupSource: (id: number, signal?: AbortSignal) => get(`/api/roz/followups/${id}/source`, {
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
     }),
@@ -728,8 +744,8 @@ export const api = {
     },
     archive: (session: string, before?: number, options: ApiRequestOptions = {}) =>
       get(`/api/roz/sessions/${encodeURIComponent(session)}/archive${query({ before })}`, options),
-    events: (after = 0, options: ApiRequestOptions = {}) =>
-      get(`/api/roz/events${query({ after })}`, options),
+    events: (after = 0, { threadId, ...options }: ApiRequestOptions & { threadId?: string } = {}) =>
+      get('/api/roz/events' + query({ after, threadId }), options),
     workspace: (options: ApiRequestOptions = {}) =>
       get('/api/roz/workspace', options),
     previewWorkspaceMove: (target: string, options: ApiRequestOptions = {}) =>
@@ -759,8 +775,8 @@ export const api = {
     deleteMemoryTopic: (topic: string, version: string) =>
       del('/api/roz/memory/' + encodeURIComponent(topic), { version }),
     presence: (options: ApiRequestOptions = {}) => get('/api/roz/presence', options),
-    openSession: (options: ApiRequestOptions = {}) =>
-      post('/api/roz/session', {}, options),
+    openSession: ({ threadId, ...options }: ApiRequestOptions & { threadId?: string } = {}) =>
+      post('/api/roz/session', { threadId }, options),
     tasks: (options: ApiRequestOptions = {}, offset?: number) =>
       get('/api/roz/tasks' + query({ offset }), options),
     taskList: (params: { scope?: RozTaskScope; query?: string; offset?: number; limit?: number }, options: ApiRequestOptions = {}) =>

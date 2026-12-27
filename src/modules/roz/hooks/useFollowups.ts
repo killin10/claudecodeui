@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api, ApiRequestError, readApiJson } from '@/shared/api';
@@ -23,9 +23,9 @@ type Target = Pick<Followup, 'id' | 'version'> & Partial<Pick<Followup, 'snoozed
 type Undo = { target: Target; action: FollowupAction; until?: number };
 type Note = { label: string; undo?: Undo };
 type Capture = Pick<Followup, 'anchor' | 'title' | 'point'>;
-type Picker = FollowupResolution & { role: string };
+type Picker = FollowupResolution & { role: string; choose?: (ref: string) => void };
 type Pending = {
-  key: string; id?: number; action?: FollowupAction; until?: number;
+  key: string; id: number; action?: FollowupAction; until?: number;
   capture?: Capture; refine?: boolean; edit?: Pick<Followup, 'title' | 'point'>;
 };
 
@@ -73,7 +73,7 @@ function optimistic(items: Followup[], pending: Pending[], now: number) {
       next = [
         {
           ...patch.capture,
-          id: -Number(patch.capture.anchor.ref),
+          id: patch.id,
           version: 0,
           updatedAt: now,
           state: 'open',
@@ -93,8 +93,10 @@ function optimistic(items: Followup[], pending: Pending[], now: number) {
   return next;
 }
 
+export type ReferenceState = [Followup | undefined, Dispatch<SetStateAction<Followup | undefined>>];
+
 /** Mounted once under the owner/session key. WS is an invalidation, never the data source. */
-export function useFollowups(session: string, enabled = Boolean(session)) {
+export function useFollowups(session: string, enabled = Boolean(session), saved?: ReferenceState) {
   const { t } = useTranslation('roz');
   // Keep the last confirmed snapshot visible across transient failures.
   const [data, setData] = useState<FollowupSnapshot>();
@@ -104,10 +106,14 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
   const [pending, setPending] = useState<Pending[]>([]);
   // Prevent double writes before pending state renders.
   const locks = useRef(new Map<string, Pending>());
+  // UUID anchors are not numbers. Allocate once per write so concurrent rows
+  // keep their identity when an earlier write leaves the pending list.
+  const nextTemporaryId = useRef(-1);
   // One ephemeral receipt holds the inverse operation, never a copy of source text.
   const [note, setNote] = useState<Note>();
   // Freeze the selected version so another tab cannot silently change the reference.
-  const [draft, setDraft] = useState<Followup>();
+  const local = useState<Followup>();
+  const [draft, setDraft] = saved ?? local;
   // An open panel survives removal of its last item for undo.
   const [panel, setPanel] = useState(false);
   // Locate an existing capture without changing its order.
@@ -177,7 +183,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
         });
       }
       if (
-        ['roz_followups_changed', 'websocket_reconnected', 'roz_task_deleted', 'roz_task_event'].includes(
+        ['roz_thread_changed', 'roz_followups_changed', 'websocket_reconnected', 'roz_task_deleted', 'roz_task_event'].includes(
           String(event.kind),
         )
       )
@@ -311,7 +317,7 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     }
     if (items.some((i) => normalize(i.title) === normalize(capture.title)) && !window.confirm(t('followupDuplicate')))
       return;
-    void submit({ key, capture, refine }, undefined, 'close');
+    void submit({ key, id: nextTemporaryId.current--, capture, refine }, undefined, 'close');
   }
   function capture(anchor: FollowupAnchor, body: string, title?: string, confirm = false) {
     const existing = items.find((i) => anchorKey(i.anchor) === anchorKey(anchor));
@@ -325,28 +331,38 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
       setEditor({ anchor, ...values });
     } else save({ anchor, ...values }, true);
   }
-  async function resolve(role: string, body?: string, nativeId?: string, before?: number) {
+  // Native messages need a server-confirmed timeline id for either footer action.
+  const resolving = useRef<AbortController>();
+  useEffect(() => () => resolving.current?.abort(), [session]);
+  async function resolve(role: string, body?: string, nativeId?: string, before?: number, choose?: Picker['choose'], missing?: () => void) {
+    resolving.current?.abort();
+    const controller = new AbortController();
+    resolving.current = controller;
     const gen = generation.current;
     try {
       const match = body && Array.from(body).length <= 16384 ? body : undefined;
       const result = await readApiJson<FollowupResolution>(
-        await api.roz.resolveFollowup({ session, role, body: match, before }),
+        await api.roz.resolveFollowup({ session, role, body: match, before }, { signal: controller.signal }),
       );
-      if (gen !== generation.current) return;
+      if (gen !== generation.current || controller.signal.aborted) return;
       const row = result.candidates[0];
       if (!row) {
+        if (missing) return missing();
         error();
         return;
       }
       if (result.exact && match) {
         if (nativeId) setResolved((old) => new Map(old).set(nativeId, row.anchor));
-        capture(row.anchor, match);
+        if (choose) choose(row.anchor.ref);
+        else capture(row.anchor, match);
       } else {
         show();
-        setPicker({ ...result, role });
+        setPicker({ ...result, role, choose });
       }
-    } catch {
-      if (gen === generation.current) error();
+    } catch (cause) {
+      if (gen !== generation.current || controller.signal.aborted) return;
+      if (missing && cause instanceof ApiRequestError && cause.status === 404) missing();
+      else error();
     }
   }
   const togglePreview = (id: number) => {
@@ -427,7 +443,9 @@ export function useFollowups(session: string, enabled = Boolean(session)) {
     },
     [session, subscribe, error],
   );
-  const accepted = useCallback(() => setDraft((value) => (value === draft ? undefined : value)), [draft]);
+  const accepted = useCallback(() => {
+    setDraft(value => value === draft ? undefined : value);
+  }, [draft, setDraft]);
   function resume(item: Followup) {
     if (draft && draft.id !== item.id && !window.confirm(t('followupReplace'))) return;
     setDraft({ ...item });

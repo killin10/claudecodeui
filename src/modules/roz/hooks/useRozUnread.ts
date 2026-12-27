@@ -1,57 +1,59 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 
-function readCursor(key: string): number | null {
+import type { RozPresence } from '@shared/roz';
+
+function stored(key: string) {
   try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) return null;
-    const value = Number(raw);
-    return Number.isSafeInteger(value) && value >= 0 ? value : null;
-  } catch {
-    return null;
-  }
+    const value = Number(localStorage.getItem(key));
+    if (Number.isSafeInteger(value) && value > 0) return value;
+  } catch { /* Storage may be unavailable in private browsing. */ }
+  return 0;
 }
 
-/** The server's timeline IDs span executor generations. Only the read watermark needs persistence. */
-export function useRozUnread(owner: string, chatOpen: boolean) {
-  const key = 'roz.lastRead:' + owner;
-  const viewing = useRef(false);
-  // Keep synchronous watermarks: socket frames, focus and navigation can precede the next render.
-  const latest = useRef(0);
-  const read = useRef<number | null>(null);
-  // Expose only the membership change, not each incoming timeline ID, to the workspace.
-  const [unread, setUnread] = useState(false);
-
-  const observe = useCallback((id: number, live = false) => {
-    if (!Number.isSafeInteger(id) || id < 0) return;
-    latest.current = Math.max(latest.current, id);
-    const stored = readCursor(key);
-    const previous = Math.max(read.current ?? -1, stored ?? -1);
-    const visible = viewing.current && document.visibilityState === 'visible';
-    // First install takes existing history as its baseline, never a genuinely live message.
-    const next = visible || (previous < 0 && !live) ? Math.max(previous, latest.current) : Math.max(0, previous);
-    read.current = next;
-    if (stored !== next) {
-      try { localStorage.setItem(key, String(next)); } catch { /* in-memory cursor still works */ }
-    }
-    setUnread(latest.current > next);
+/** Mounted under the account key. Presence never acknowledges a message or changes the model cursor. */
+export function useRozUnread(owner: string) {
+  const prefix = 'roz.lastRead:' + owner;
+  const key = useCallback((id: string) => prefix + (id ? ':' + id : ''), [prefix]);
+  // Retain per-conversation high water marks even if another tab writes an older acknowledgement.
+  const [cursors, setCursors] = useState(new Map<string, { latest: number; read: number }>());
+  const observe = useCallback((snapshot: RozPresence) => {
+    setCursors(previous => {
+      const next = new Map<string, { latest: number; read: number }>();
+      for (const { threadId, latestId } of [{ threadId: '', latestId: snapshot.latestId }, ...snapshot.threads]) {
+        const current = previous.get(threadId);
+        next.set(threadId, {
+          latest: Math.max(current?.latest ?? 0, latestId),
+          read: Math.max(current?.read ?? 0, stored(key(threadId))),
+        });
+      }
+      return next;
+    });
   }, [key]);
-
+  const acknowledge = useCallback((id: string, through: number) => {
+    if (document.visibilityState !== 'visible' || !Number.isSafeInteger(through) || through <= 0) return;
+    const name = key(id);
+    const next = Math.max(through, stored(name));
+    try { localStorage.setItem(name, String(next)); } catch { /* Keep the in-memory watermark. */ }
+    setCursors(previous => {
+      const row = previous.get(id);
+      if (!row || row.read >= next) return previous;
+      return new Map(previous).set(id, { ...row, read: next });
+    });
+  }, [key]);
   useLayoutEffect(() => {
-    viewing.current = chatOpen;
-    const reconcile = () => {
-      // Do not initialize a zero baseline before the first snapshot arrives.
-      if (latest.current || read.current !== null) observe(latest.current);
+    const sync = (event: StorageEvent) => {
+      if (event.key !== prefix && !event.key?.startsWith(prefix + ':')) return;
+      const id = event.key.slice(prefix.length + 1);
+      const value = stored(key(id));
+      setCursors(previous => {
+        const row = previous.get(id);
+        if (!row || row.read >= value) return previous;
+        return new Map(previous).set(id, { ...row, read: value });
+      });
     };
-    reconcile();
-    const onStorage = (event: StorageEvent) => { if (event.key === key) reconcile(); };
-    document.addEventListener('visibilitychange', reconcile);
-    window.addEventListener('focus', reconcile);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      document.removeEventListener('visibilitychange', reconcile);
-      window.removeEventListener('focus', reconcile);
-      window.removeEventListener('storage', onStorage);
-    };
-  }, [chatOpen, key, observe]);
-  return { unread, observe };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [key, prefix]);
+  const unreadIds = useMemo(() => new Set([...cursors].filter(([, row]) => row.latest > row.read).map(([id]) => id)), [cursors]);
+  return { unreadIds, observe, acknowledge, cursors };
 }

@@ -37,6 +37,7 @@ export const RozWorkspaceContext = createContext<{
   unread: boolean;
   selected: string | null;
   observation?: ReturnType<typeof createTaskObservation>;
+  inspectMobile?: (sessionId: string) => void;
   panelKey: string;
   explicitOpen: boolean;
   close: () => void;

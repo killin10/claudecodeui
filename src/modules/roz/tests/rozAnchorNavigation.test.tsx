@@ -12,6 +12,7 @@ import { api } from '@/shared/api';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import { SessionProtectionProvider } from '@/shared/context/SessionProtectionContext';
 
+vi.mock('@/modules/auth', () => ({ useAuth: () => ({ user: { id: 7 } }) }));
 const subscribe = () => () => {};
 vi.mock('@/shared/context/WebSocketContext', () => ({
   useWebSocket: () => ({ subscribe, isConnected: true }),
@@ -82,6 +83,7 @@ beforeEach(() => {
   };
   vi.stubGlobal('fetch', async () => Response.json([]));
   vi.spyOn(api.providers, 'capabilities').mockResolvedValue(Response.json({ success: true, data: { providers: [] } }));
+  vi.spyOn(api.roz, 'eventLocation').mockImplementation(async eventId => Response.json({ eventId, threadId: null }));
   vi.spyOn(api.roz, 'archive').mockImplementation(async () => Response.json({ before: null, turns: [] }));
   vi.spyOn(api.roz, 'events').mockImplementation(async after => Response.json(after ? [] : events));
   vi.spyOn(api.roz, 'followups').mockImplementation(async () => Response.json({ mode: 'manual', items: [] }));
@@ -149,7 +151,7 @@ it('waits for mobile chat visibility, then centers once per navigation, not per 
   click('Show files');
   click('Recent');
   expect(screen.getByTestId('route').textContent).toBe('chat#roz-event-30');
-  expect(centers).toEqual(['roz-event-30', 'roz-event-30']);
+  await waitFor(() => expect(centers).toEqual(['roz-event-30', 'roz-event-30']));
   expect(fullLoads()).toBe(0);
 });
 
@@ -209,17 +211,17 @@ function seed(item: Followup, excerpt: string, binding?: FollowupSource['native'
     Response.json({ anchor: item.anchor, href: item.source.href, excerpt, native: binding }));
 }
 
-it('keeps Follow-ups at the end of the header as the workspace toolbar comes and goes', async () => {
+it('keeps Follow-ups before navigation in a single header as the workspace toolbar comes and goes', async () => {
   seed(followup, 'turn 30', native);
   const { ready } = await mount();
   const nav = screen.getByRole('navigation');
   const trigger = await screen.findByRole('button', { name: 'Follow-ups 1' });
   const checkHeader = (path: string) => {
     expect(nav.querySelector('[aria-current="page"]')?.getAttribute('href')).toBe(path);
-    expect(nav.nextElementSibling).toBe(trigger);
-    expect(nav.closest('header')?.lastElementChild).toBe(trigger);
-    const anchor = path === '/roz' ? nav.previousElementSibling : nav;
-    expect(anchor?.classList.contains('ms-auto')).toBe(true);
+    expect(nav.previousElementSibling).toBe(trigger);
+    expect(nav.closest('header')?.lastElementChild).toBe(nav);
+    expect(nav.closest('header')?.className).not.toContain('flex-wrap');
+    expect(screen.getByRole('button', { name: 'Main' })).toBeTruthy();
   };
   checkHeader('/roz');
   for (const path of ['/roz/tasks', '/roz/settings', '/roz']) {
@@ -243,7 +245,7 @@ it('keeps the retry action from shrinking and removes it after an empty retry', 
   await mount();
   const nav = screen.getByRole('navigation');
   const retry = await screen.findByRole('button', { name: /Follow-ups.*↻/ });
-  expect(nav.nextElementSibling).toBe(retry);
+  expect(nav.previousElementSibling).toBe(retry);
   expect(retry.classList.contains('shrink-0')).toBe(true);
   fireEvent.click(retry);
   await waitFor(() => expect(nav.closest('header')?.lastElementChild).toBe(nav));

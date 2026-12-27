@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import '@/modules/i18n';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
+import { api } from '@/shared/api';
 import type { ChatHostExtension } from '@/shared/types';
 import type * as Drafts from '@/shared/chatDrafts';
 import { appendQueuedMessage, readDraftText, resetChatDrafts, writeDraftText } from '@/shared/chatDrafts';
@@ -205,6 +206,39 @@ test('an edited turn does not carry a new reference', async () => {
   expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'chat.edit-send', content: 'replacement' }));
   expect(accepted).not.toHaveBeenCalled();
 });
+test('logical host drafts survive binding rotation without crossing conversations', () => {
+  const { extension, type, view } = composer();
+  extension.draftScope = 'roz:7:main';
+  view.rerender('one');
+  type('Main only');
+  extension.draftScope = 'roz:7:side';
+  view.rerender('two');
+  expect(view.result.current.input).toBe('');
+  type('Side only');
+  extension.draftScope = 'roz:7:main';
+  view.rerender('new-binding');
+  expect(view.result.current.input).toBe('Main only');
+  expect(readDraftText('roz:7:side')).toBe('Side only');
+});
+
+test('a host upload finishing after unmount cannot dispatch or erase a newer draft', async () => {
+  const { extension, view, sendMessage, type } = composer();
+  extension.draftReference = undefined;
+  extension.draftScope = 'roz:7:side';
+  view.rerender('two');
+  type('old');
+  let finish!: (res: Response) => void;
+  vi.spyOn(api.assets, 'uploadFiles').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  act(() => view.result.current.setAttachedFiles([new File(['text'], 'note.txt', { type: 'text/plain' })]));
+  const pending = view.result.current.handleSubmit({ preventDefault: vi.fn() } as never);
+  view.unmount();
+  writeDraftText('roz:7:side', 'new');
+  finish(Response.json({ attachments: [{ name: 'note.txt', type: 'text/plain' }] }));
+  await pending;
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(readDraftText('roz:7:side')).toBe('new');
+});
+
 test('a non-host chat still sends exactly the draft', async () => {
   const { submit, sendMessage } = composer(false, false);
   await submit();

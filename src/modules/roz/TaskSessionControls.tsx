@@ -8,6 +8,7 @@ import { LLMProviderLogo } from '@/shared/ui/LLMProviderLogo';
 import { rozProviders } from '@shared/roz';
 import { createClientToken, isCliDefaultSentinel } from '@/shared/utils';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
+import { useTaskOrigin } from '@/modules/roz/hooks/useTaskOrigin';
 import { TaskStatus } from '@/modules/roz/TaskStatus';
 import { rozReplyLink, rozSessionLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
 import type { RozTaskSessionContext } from '@shared/roz';
@@ -54,8 +55,9 @@ export function TaskProviderIcon({ provider, model, cwd }: Pick<RozTaskSessionCo
 export function TaskSessionIdentity({ context, refresh }: { context: RozTaskSessionContext; refresh: () => Promise<void> }) {
   const { t } = useTranslation('roz');
   const { displayName } = useRozOverview();
+  const event = context.questionEvent ?? context.conversationEvent;
   return <>
-    <Link className="inline-flex shrink-0 rounded p-1 hover:bg-accent" to="/roz" title={displayName} aria-label={displayName}><ArrowLeft size={15} /></Link>
+    <Link className="inline-flex shrink-0 rounded p-1 hover:bg-accent" to={event ? '/roz#roz-event-' + event : rozTaskLink(context.taskId)} title={displayName} aria-label={displayName}><ArrowLeft size={15} /></Link>
     <TaskProviderIcon {...context} />
     {context.role && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
       {t(context.role === 'reviewer' ? 'reviewerRole' : 'executorRole')}
@@ -79,9 +81,11 @@ export function TaskSessionIdentity({ context, refresh }: { context: RozTaskSess
 export function TaskSessionObserver({ context }: { context: RozTaskSessionContext }) {
   const { t } = useTranslation('roz');
   const event = context.questionEvent ?? context.conversationEvent;
+  const { origin, readOnly } = useTaskOrigin(context.taskId);
   return <aside className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/40 px-4 py-3 text-sm">
     <span className="inline-flex items-center gap-2 text-muted-foreground"><Eye size={16} />{t('observer')}</span>
-    <Link className="rounded-lg border bg-card px-3 py-1.5 font-medium hover:bg-accent" to={event ? rozReplyLink(event) : '/roz'}
-      state={event ? undefined : { replyTask: { id: context.taskId, title: context.taskTitle } }}>{t('replyToTask')}</Link>
+    {origin?.id === context.taskId && !readOnly && <Link className="rounded-lg border bg-card px-3 py-1.5 font-medium hover:bg-accent"
+      to={event ? rozReplyLink(event, origin.originUrl) : origin.originUrl ?? '/roz'}
+      state={event ? undefined : { replyTask: { id: context.taskId, title: context.taskTitle } }}>{t('replyToTask')}</Link>}
   </aside>;
 }

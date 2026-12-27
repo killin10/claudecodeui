@@ -57,7 +57,7 @@ function withPresence(overview: RozOverview, presence: Pick<RozOverview, 'mainSe
   else if (presence.unread) visualState = 'unread';
   else if (overview.activeCount) visualState = 'active';
   else if (overview.scheduledCount) visualState = 'scheduled';
-  return { ...overview, ...presence, visualState };
+  return { ...overview, unread: presence.unread, mainSessionRunning: presence.mainSessionRunning, visualState };
 }
 
 /** Derives sidebar and header presence indicators from roz tasks and settings. Used by `useRozOverview` and tests. */
@@ -246,5 +246,20 @@ export function useRozOverview() {
 
   const presence = useMainPresence();
   const displayName = overview.name || t('roz:title');
-  return useMemo(() => ({ ...withPresence(overview, presence), displayName, findInspectorTask, refresh: triggerRefresh }), [overview, presence, displayName, triggerRefresh]);
+  return useMemo(() => {
+    // The overview can be paginated. Side Chat totals come from the complete
+    // presence snapshot; don't count a task twice if it is also on this page.
+    const mainPending = overview.groups.attention.filter(task => !task.originThreadId && taskDisplayStatus(task) === 'waiting').length;
+    const mainRunning = overview.groups.active.filter(task => !task.originThreadId).length;
+    const pendingCount = presence.threads
+      ? mainPending + presence.threads.reduce((count, row) => count + row.pending, 0)
+      : overview.groups.attention.filter(task => taskDisplayStatus(task) === 'waiting').length;
+    const runningCount = presence.threads
+      ? mainRunning + presence.threads.reduce((count, row) => count + row.running, 0)
+      : overview.activeCount;
+    return {
+      ...withPresence(overview, presence), displayName, findInspectorTask, refresh: triggerRefresh,
+      pendingCount, runningCount, mainPending, mainRunning,
+    };
+  }, [overview, presence, displayName, triggerRefresh]);
 }

@@ -516,6 +516,23 @@ describe('per-transcript reading position', () => {
   const host = { readingHistory: { key: 'roz:1', loading: false },
     timelineEvents: [{ type: 'assistant', timestamp: 1, hostEvent: { id: '7', anchorId: 'roz-event-7', data: null } }] };
 
+  it('acknowledges host replay only at the visible bottom, never on a restored scroll anchor', async () => {
+    const onBottom = vi.fn();
+    const extension = { ...host, readingHistory: { ...host.readingHistory, key: 'side', onBottom } };
+    const a = await openReader(extension);
+    await a.settle();
+    expect(onBottom).toHaveBeenCalled();
+    a.read(540);
+    a.unmount();
+    onBottom.mockClear();
+    const restored = await openReader(extension);
+    await restored.settle();
+    expect(onBottom).not.toHaveBeenCalled();
+    restored.read(4500);
+    await restored.settle();
+    expect(onBottom).toHaveBeenCalled();
+  });
+
   it('restores Roz across remount and native rotation, independently of the native chat; a deep link wins', async () => {
     const first = await openReader(host);
     await first.settle();

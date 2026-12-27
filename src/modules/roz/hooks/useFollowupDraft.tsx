@@ -8,14 +8,14 @@ import type { ChatHostExtension } from '@/shared/types';
 /** Keep the reference object stable while snapshots and WS invalidations change. */
 export function useFollowupDraft(): ChatHostExtension['draftReference'] {
   const { t } = useTranslation('roz');
-  const { session, draft, accepted, compose, dispatch, active } = useContext(FollowupsContext)!;
+  const { session, draft, accepted, compose, dispatch, active, mode } = useContext(FollowupsContext)!;
   const kind = draft?.anchor.kind;
   const sourceLabel = kind === 'task' || kind === 'task_delivery'
     ? draft?.source.available ? (kind === 'task' ? 'taskDetails' : 'eventDelivery') : 'deletedTask'
     : kind === 'session' || kind === 'main_message' ? 'conversation' : null;
   return useMemo(
     () =>
-      draft && active
+      draft && (active || !mode)
         ? {
             session,
             accepted,
@@ -50,6 +50,6 @@ export function useFollowupDraft(): ChatHostExtension['draftReference'] {
             ),
           }
         : undefined,
-    [draft, active, session, accepted, compose, dispatch, sourceLabel, t],
+    [draft, active, mode, session, accepted, compose, dispatch, sourceLabel, t],
   );
 }

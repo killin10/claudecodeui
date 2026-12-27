@@ -1,19 +1,22 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Bookmark, Check, Clock3, CornerDownLeft, Link2, Pencil, X } from 'lucide-react';
+import { Bookmark, Check, Clock3, CornerDownLeft, Link2, MessagesSquare, Pencil, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
+import { useThreads } from '@/modules/roz/context/ThreadContext';
 import { FollowupsContext as Context } from '@/modules/roz/context/FollowupsContext';
 import type { ChatMessage } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
-import { useFollowups } from '@/modules/roz/hooks/useFollowups';
+import { useFollowups, type ReferenceState } from '@/modules/roz/hooks/useFollowups';
 import { FOLLOWUP_DAY, FOLLOWUP_LIMITS as limits, type Followup, type RozTaskEvent } from '@shared/roz';
 
 /** RozPage shares owner-scoped captures across all tabs, even before chat has a session. */
-export function FollowupsProvider({ session, children }: { session: string; children: ReactNode }) {
-  const value = useFollowups(session, true);
+export function FollowupsProvider({ session, children, saved }: {
+  session: string; children: ReactNode; saved?: ReferenceState;
+}) {
+  const value = useFollowups(session, true, saved);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
@@ -26,7 +29,8 @@ const primary = action + ' ' + primaryTone;
 function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMessage }) {
   const state = useContext(Context);
   const { t } = useTranslation('roz');
-  if (!state?.active) return null;
+  const threads = useThreads();
+  if (!state || threads?.threadId !== undefined) return null;
   const body = event?.body || message?.content?.trim();
   if (!body) return null;
   const nativeId = typeof message?.id === 'string' ? message.id : undefined;
@@ -37,8 +41,9 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
   const existing = state.items.find((i) => i.anchor.kind === kind && i.anchor.ref === ref);
   const Icon = existing ? Check : Bookmark;
   const label = t(existing ? 'followupSaved' : 'followupSave');
-  return (
-    <button
+  const open = (ref: string) => threads?.open({ kind, ref });
+  return <>
+    {state.active && <button
       type="button"
       data-quote-ignore="true"
       title={label}
@@ -56,8 +61,17 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
     >
       <Icon size={14} className="hidden md:block" />
       {label}
+    </button>}
+    <button type="button" data-quote-ignore="true" disabled={threads?.busy}
+      className="roz-open-side inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium leading-[15px] text-muted-foreground hover:bg-muted hover:text-foreground"
+      onClick={() => {
+        if (ref) open(ref);
+        else if (state.mode === 'off') threads?.missing();
+        else if (message) void state.resolve(message.type, body, nativeId, undefined, open, threads?.missing);
+      }}>
+      <MessagesSquare size={14} className="hidden md:block" />{t('threadOpen')}
     </button>
-  );
+  </>;
 }
 
 /** Used by RozPage for both conversation and task delivery footers. */
@@ -93,6 +107,7 @@ function SourcePreview({ excerpt, state }: { excerpt?: string; state: State }) {
 
 function Row({ item, state, onContinue }: { item: Followup; state: State; onContinue?: () => void }) {
   const { t } = useTranslation('roz');
+  const threads = useThreads();
   const days = Math.floor((state.now - Math.max(item.updatedAt, item.snoozedUntil ?? 0)) / FOLLOWUP_DAY);
   const later = item.state === 'snoozed';
   const busy = state.busy(item);
@@ -182,7 +197,11 @@ function Row({ item, state, onContinue }: { item: Followup; state: State; onCont
         </div>
       )}
       <div className="-mx-1 flex flex-wrap items-center gap-0.5 border-t border-border/60 text-muted-foreground">
-        {!later && (
+        {threads && <button type="button" className={primary + ' me-auto'} disabled={busy || threads.busy}
+          onClick={() => threads.open({ kind: 'followup', ref: String(item.id) }, item.version)}>
+          <MessagesSquare size={14} />{t('threadOpen')}
+        </button>}
+        {!later && !threads?.threadId && (
           <button
             type="button"
             disabled={busy}
@@ -233,7 +252,8 @@ function FollowupForm({ state, initial, item, cancel }: {
   const [value, setValue] = useState(initial);
   const title = value.title.trim();
   const point = value.point.trim();
-  const requiredPoint = initial.anchor.kind === 'main_message' || initial.anchor.kind === 'task_delivery';
+  // Creation always requires a point. Editing a title-only item still accepts an empty point.
+  const requiredPoint = !item || initial.anchor.kind === 'main_message' || initial.anchor.kind === 'task_delivery';
   const busy = !!item && state.busy(item);
   const stale = item && item.version !== initial.version;
   const unchanged = item && title === initial.title && point === initial.point;
@@ -306,7 +326,12 @@ function Contents({ state, onContinue }: { state: State; onContinue?: () => void
             key={row.anchor.ref}
             type="button"
             className="mb-2 block w-full rounded-lg border p-3 text-start text-sm [overflow-wrap:anywhere] hover:bg-muted"
-            onClick={() => state.capture(row.anchor, row.excerpt, undefined, true)}
+            onClick={() => {
+              if (picker.choose) {
+                state.setPanel(false);
+                picker.choose(row.anchor.ref);
+              } else state.capture(row.anchor, row.excerpt, undefined, true);
+            }}
           >
             <span className="block text-xs text-muted-foreground">
               {new Date(row.at).toLocaleString()} · #{row.anchor.ref}
@@ -318,7 +343,7 @@ function Contents({ state, onContinue }: { state: State; onContinue?: () => void
           <button
             type="button"
             className={action}
-            onClick={() => void state.resolve(picker.role, undefined, undefined, picker.before!)}
+            onClick={() => void state.resolve(picker.role, undefined, undefined, picker.before!, picker.choose)}
           >
             {t('chat:session.messages.loadEarlier')}
           </button>
@@ -448,7 +473,7 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
         ?.scrollIntoView?.({ block: 'nearest' });
   }, [panel, state.selected, state.preview]);
   const count = items.filter((i) => i.state === 'open').length;
-  const label = (count ? 'Follow-ups' : t('followupLater')) + ' ' + (count || items.length);
+  const label = t('threadFollowups') + ' ' + (count || items.length);
   const undo = note?.undo;
   const title = undo?.target.title ?? items.find((i) => i.id === undo?.target.id)?.title;
   const notification = note && (
@@ -473,7 +498,7 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
   );
   return (
     <>
-      {!!items.length && (
+      {state.active && (
         <button
           ref={trigger}
           type="button"
@@ -482,18 +507,18 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
           aria-expanded={panel}
           onClick={() => (panel ? setPanel(false) : show())}
           className={
-            'inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium hover:bg-muted sm:px-2 ' +
+            'inline-flex h-8 min-w-10 shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium hover:bg-muted sm:px-2 ' +
             (count ? 'text-teal-700 dark:text-teal-300' : 'text-muted-foreground')
           }
         >
           <Bookmark size={14} />
-          <span className="hidden lg:[@container(min-width:44rem)]:inline">{count ? 'Follow-ups' : t('followupLater')}</span>
+          <span className="hidden lg:[@container(min-width:44rem)]:inline">{t('threadFollowups')}</span>
           <span className="rounded-md bg-muted px-1.5 py-0.5 tabular-nums">{count || items.length}</span>
         </button>
       )}
       {!items.length && state.failed && (
         <button type="button" className={action + ' shrink-0'} onClick={() => void state.refresh()} title={t('common:buttons.retry')}>
-          <span className="sr-only lg:[@container(min-width:44rem)]:not-sr-only">Follow-ups</span> ↻
+          <span className="sr-only lg:[@container(min-width:44rem)]:not-sr-only">{t('threadFollowups')}</span> ↻
         </button>
       )}
       {createPortal(
@@ -501,7 +526,7 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
           <div className="fixed inset-0 z-[100] bg-black/20 min-[701px]:pointer-events-none min-[701px]:bg-transparent">
             <div
               role="dialog"
-              aria-label="Follow-ups"
+              aria-label={t('threadFollowups')}
               ref={dialog}
               tabIndex={-1}
               style={{ right: position.right, top: position.top }}
@@ -509,11 +534,11 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
             >
               <div className="flex items-center gap-2 border-b border-border px-4 py-2">
                 <Bookmark size={17} className="text-teal-700 dark:text-teal-300" />
-                <h2 className="me-auto text-sm font-semibold">Follow-ups</h2>
+                <h2 className="me-auto text-sm font-semibold">{t('threadFollowups')}</h2>
                 <button
                   type="button"
                   className={action}
-                  aria-label={'Follow-ups · ' + t('common:buttons.close')}
+                  aria-label={t('threadFollowups') + ' · ' + t('common:buttons.close')}
                   onClick={() => setPanel(false)}
                 >
                   <X size={16} />

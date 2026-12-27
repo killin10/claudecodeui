@@ -12,6 +12,7 @@ import {
   rozSessionLink,
   rozTaskLink,
 } from '@/modules/roz/utils/rozNavigation';
+import { useThreads } from '@/modules/roz/context/ThreadContext';
 import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { applyRozReplyPrefix, copyTextToClipboard, formatDateTime24, highlightTranscriptTarget } from '@/shared/utils';
@@ -38,7 +39,7 @@ const EVENT_STYLES: Record<RozTaskEventKind, EventVisualStyle> = {
     labelKey: 'roz:eventDelivery',
     card: 'border-s-emerald-500/70 dark:border-s-emerald-400/60',
     badge: 'bg-emerald-500/15 text-emerald-800 dark:bg-emerald-400/20 dark:text-emerald-200',
-    replyButton: 'rounded-lg border border-border/80 bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent',
+    replyButton: 'rounded-lg bg-foreground px-3 py-1.5 text-xs font-medium text-background hover:opacity-90',
   },
   issue: {
     icon: AlertTriangle,
@@ -174,7 +175,8 @@ function EventBody({ event, targeted }: { event: RozTaskEvent; targeted: boolean
   // Only fold a separable draft. A standalone or embedded question must never disappear under the fade.
   const prompt = event.kind === 'question' && event.question && event.body.endsWith('\n\n' + event.question)
     ? event.question : '';
-  const foldable = event.kind === 'delivery' || Boolean(prompt);
+  const sideChat = useThreads()?.threadId;
+  const foldable = (!sideChat && event.kind === 'delivery') || Boolean(prompt);
   const long = foldable && overflows;
   // An explicit collapse lasts until a new quoted jump needs the whole passage.
   const [choice, setChoice] = useState<{ open: boolean; key: string }>();
@@ -226,7 +228,7 @@ type RozTaskEventCardProps = {
   collapsedByDefault?: boolean;
   event: RozTaskEvent;
   onFileOpen?: (filePath: string) => void;
-  onReply: (id: number, title: string) => void;
+  onReply?: (id: number, title: string) => void;
 };
 
 /**
@@ -243,10 +245,14 @@ export function RozTaskEventCard({
 }: RozTaskEventCardProps) {
   const { t } = useTranslation('chat');
   const location = useLocation();
-  const observation = useRozWorkspace()?.observation;
+  const workspace = useRozWorkspace();
+  const observation = workspace?.observation;
+  const conversation = useThreads();
   // A notification keeps its original full-page link, but inspection follows the task.
   const target = observation?.target(event.task, event.sessionId);
   const observed = target?.selected;
+  const sessionId = event.sessionId;
+  const inspect = target?.open ?? (sessionId && workspace?.inspectMobile ? () => workspace.inspectMobile?.(sessionId) : undefined);
   const cardRef = useRef<HTMLDivElement>(null);
   const anchorHash = rozEventHash(event.id);
   const style = event.kind === 'system' ? EVENT_STYLES.progress : EVENT_STYLES[event.kind];
@@ -284,7 +290,7 @@ export function RozTaskEventCard({
     return () => clearTimeout(timer);
   }, [chatVisible, targeted, collapsed, location.key, location.state]);
 
-  const cardClass = `min-w-0 max-w-full rounded-xl border border-s-[3px] border-border/70 bg-card text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`;
+  const cardClass = `min-w-0 max-w-full rounded-[14px] border border-s-[3px] border-border/70 bg-card text-sm transition-colors ${style.card} ${observed ? 'ring-1 ring-primary' : ''}`;
   const badge = (
     <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${style.badge}`}>
       <KindIcon aria-hidden="true" className="h-3 w-3" />
@@ -310,7 +316,7 @@ export function RozTaskEventCard({
   }
 
   return (
-    <div ref={cardRef} data-centered-card={targeted ? '' : undefined} className={`space-y-3 px-3 py-3 sm:p-4 ${cardClass}`}>
+    <div ref={cardRef} data-centered-card={targeted ? '' : undefined} className={`space-y-3 px-[13px] py-3 sm:px-5 sm:py-4 ${cardClass}`}>
       <div data-quote-ignore="true" className="relative flex flex-wrap items-center gap-2 border-b border-border/50 pb-2.5">
         {badge}
         {event.deleted ? (
@@ -323,7 +329,7 @@ export function RozTaskEventCard({
           </Link>
         )}
         <div className="ms-auto min-w-0 max-w-full"><TaskExecutionLabel provider={event.provider} model={event.model} /></div>
-        <EventTime time={event.time} />
+        {(event.kind !== 'delivery' || !conversation || conversation.thread?.archivedAt) && <EventTime time={event.time} />}
         {collapsible && (
           <button type="button" aria-expanded={true} aria-label={t('roz:collapseProgress')}
             onClick={() => setDisclosure({ open: false, key: location.key })}
@@ -347,20 +353,20 @@ export function RozTaskEventCard({
       {event.files && event.files.length > 0 && (
         <DeliveredFiles key={'files:'+event.id} files={event.files} onFileOpen={onFileOpen} />
       )}
-      {!event.deleted && (
-        <div data-quote-ignore="true" className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2.5">
-          <button
+      {!event.deleted && (onReply || target?.open || event.sessionId) && (
+        <div data-quote-ignore="true" className="roz-card-controls flex flex-nowrap items-center gap-2 border-t border-border/50 pt-2.5">
+          {onReply && <button
             type="button"
             className={`transition-colors ${style.replyButton}`}
             onClick={() => onReply(event.id, event.title)}
           >
             {t('roz:reply')}
-          </button>
-          {target?.open && <button type="button" aria-pressed={observed}
+          </button>}
+          {inspect && <button type="button" aria-pressed={observed}
             className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent"
-            onClick={target.open}>{t(observed ? 'roz:observing' : 'roz:inspectOnRight')}</button>}
+            onClick={inspect}>{t(observed ? 'roz:observing' : 'roz:inspectOnRight')}</button>}
           {event.sessionId && <Link className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-accent" to={rozSessionLink(event.sessionId)}>
-            {t(observation?.enabled ? 'roz:fullPage' : 'roz:openSession')}
+            {t(observation ? 'roz:fullPage' : 'roz:openSession')}
           </Link>}
         </div>
       )}

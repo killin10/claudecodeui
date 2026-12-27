@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Ellipsis, FileText, Info, MessageSquare, MessagesSquare, Pause, Play, RefreshCw, Square, Trash2 } from 'lucide-react';
 
 import type { useTaskListCommand } from '@/modules/roz/hooks/useTaskListCommand';
+import { useThreadReadOnly } from '@/modules/roz/context/RozPresenceContext';
 import { createRozOutputLocationState, ROZ_CONVERSATION_PATH, rozSessionLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
 import { api, readApiJson } from '@/shared/api';
 import { ActionMenu } from '@/shared/ui/ActionMenu';
@@ -96,7 +97,8 @@ export function TaskRowMenu({ task, command }: MenuProps) {
   const confirm = (action: Confirmation) => () => setDraft({ action, revision: task.revision });
   const items: ActionMenuItem[] = [];
   const closed = task.status === 'completed' || task.status === 'stopped';
-  const mutable = !task.deletion && task.worktree?.state !== 'removing' && task.status !== 'stopping';
+  const readOnly = useThreadReadOnly(task.originThreadId);
+  const mutable = !readOnly && !task.deletion && task.worktree?.state !== 'removing' && task.status !== 'stopping';
   const paused = task.status === 'paused';
   const schedule = task.trackingCron || taskDisplayStatus(task) === 'scheduled' || task.nextCheck;
   const idle = canManageSchedule(task);
@@ -112,7 +114,7 @@ export function TaskRowMenu({ task, command }: MenuProps) {
   if (closed && (task.latestArtifact || task.latestFile)) {
     items.push({ key: 'outputs', label: t('viewOutputs'), icon: FileText, onSelect: () => {
       if (task.latestArtifact) navigate(rozTaskLink(task.id, task.latestArtifact));
-      else if (task.latestFile) navigate(ROZ_CONVERSATION_PATH, { state: createRozOutputLocationState(task.latestFile) });
+      else if (task.latestFile) navigate(task.originUrl ?? ROZ_CONVERSATION_PATH, { state: createRozOutputLocationState(task.latestFile) });
     } });
   }
   const session = task.latestSessionId;
@@ -134,7 +136,7 @@ export function TaskRowMenu({ task, command }: MenuProps) {
         label={t('taskActions', { title: task.title })} items={items} portalWidth={196}
         triggerClassName="rounded-lg text-muted-foreground hover:text-foreground aria-expanded:bg-muted [&_svg]:size-[18px]"
         menuClassName="min-w-0 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-xl [&_button]:text-[13px]" />
-      {draft && <ConfirmAction task={task} command={command} {...draft} close={close} />}
+      {mutable && draft && <ConfirmAction task={task} command={command} {...draft} close={close} />}
     </div>
   );
 }

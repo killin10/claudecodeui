@@ -62,6 +62,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
     return (
       <NavLink
         to={ROZ_CONVERSATION_PATH}
+        state={{ rozSwitcher: true }}
         title={tooltip}
         aria-label={title}
         aria-description={tooltip}
@@ -74,18 +75,18 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
         }
       >
         <RozAvatar state={overview.visualState} size="sm" />
-        {overview.unread && !overview.paused && (
-          <RozMessageDot className={overview.attentionCount ? 'absolute right-0 top-3' : 'absolute -right-0.5 -top-0.5'} />
+        {overview.unread && (
+          <RozMessageDot className={overview.pendingCount ? 'absolute right-0 top-3' : 'absolute -right-0.5 -top-0.5'} />
         )}
-        {!overview.unread && !overview.attentionCount && isWorking && (
+        {!overview.unread && !overview.pendingCount && isWorking && (
           <span
             aria-hidden="true"
             className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-teal-600/80 ring-2 ring-background motion-safe:animate-pulse dark:bg-teal-400/85"
           />
         )}
-        {overview.attentionCount > 0 && (
+        {overview.pendingCount > 0 && (
           <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-none text-white shadow-sm">
-            {overview.attentionCount > 9 ? '9+' : overview.attentionCount}
+            {overview.pendingCount > 9 ? '9+' : overview.pendingCount}
           </span>
         )}
       </NavLink>
@@ -100,6 +101,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
   return (
     <NavLink
       to={ROZ_CONVERSATION_PATH}
+      state={{ rozSwitcher: true }}
       aria-label={title}
       aria-description={tooltip}
       title={tooltip}
@@ -121,13 +123,12 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
           <span className="truncate text-sm font-semibold tracking-tight text-foreground">
             {title}
           </span>
-          {overview.attentionCount > 0 ? (
+          {overview.unread && <RozMessageDot />}
+          {overview.pendingCount > 0 ? (
             <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-amber-500/15 px-1.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
-              {overview.attentionCount}
+              {overview.pendingCount}
             </span>
-          ) : overview.unread && !overview.paused ? (
-            <RozMessageDot />
-          ) : !isWorking ? (
+          ) : !overview.unread && !isWorking ? (
             <ChevronRight
               aria-hidden="true"
               className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
@@ -179,16 +180,16 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
       title={chipTitle}
       className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-1 text-xs font-medium transition-colors ${surface} ${className}`}
     >
-      {overview.unread && !overview.paused && <RozMessageDot className="absolute -right-0.5 -top-0.5" />}
+      {overview.unread && <RozMessageDot className="absolute -right-0.5 -top-0.5" />}
       <RozRobotIcon className={`h-3.5 w-3.5 shrink-0 ${iconTone}`} />
       {isWorking && (
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85" />
       )}
       <span className="max-w-[5.5rem] truncate">{title}</span>
       {overview.visualState === 'replying' && <span className="text-muted-foreground">{t('replying')}</span>}
-      {overview.attentionCount > 0 && (
+      {overview.pendingCount > 0 && (
         <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500/15 px-1 text-[10px] font-semibold leading-none text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
-          {overview.attentionCount > 9 ? '9+' : overview.attentionCount}
+          {overview.pendingCount > 9 ? '9+' : overview.pendingCount}
         </span>
       )}
     </NavLink>

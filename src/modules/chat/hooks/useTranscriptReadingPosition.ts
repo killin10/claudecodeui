@@ -258,5 +258,33 @@ export function useTranscriptReadingPosition({
     align();
   });
 
+  // A host may acknowledge a specific snapshot only after native history, host
+  // replay and any saved reading anchor have settled in a visible pane.
+  const onBottom = history?.onBottom;
+  useEffect(() => {
+    const pane = containerRef.current;
+    if (!onBottom || !active || !ready || history?.loading || !pane) return;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      if (pending.current) return schedule();
+      if (document.visibilityState === 'visible' && pane.clientHeight > 0 &&
+          pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 2) onBottom();
+    };
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(check);
+    }
+    schedule();
+    pane.addEventListener('scroll', schedule);
+    window.addEventListener('focus', schedule);
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      pane.removeEventListener('scroll', schedule);
+      window.removeEventListener('focus', schedule);
+      document.removeEventListener('visibilitychange', schedule);
+    };
+  }, [active, containerRef, history?.loading, messages, onBottom, ready]);
+
   return { pending, userInput, upwardFrom, record, reset, jump };
 }

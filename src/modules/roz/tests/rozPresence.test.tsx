@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { RozPage } from '@/modules/roz/RozPage';
 import { RozHeaderChip, RozSidebarCard } from '@/modules/roz/RozSidebarCard';
+import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
 import { RozPresenceProvider } from '@/modules/roz/context/RozPresenceProvider';
 import type { ServerEvent } from '@/shared/types';
 
@@ -48,13 +49,17 @@ vi.mock('react-i18next', async (original) => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
+function Reader() {
+  const { acknowledge, cursors } = useMainPresence();
+  return <button onClick={() => acknowledge?.('', cursors?.get('')?.latest ?? 0)}>Bottom</button>;
+}
 function Workspace() {
   const { pathname } = useLocation();
   const [tab, setTab] = useState('chat');
   return <RozPresenceProvider chatOpen={pathname === '/roz' && tab === 'chat'}>
     <RozSidebarCard /><RozSidebarCard variant="collapsed" /><RozHeaderChip />
     <RozPage activeTab={tab} onSelectChat={() => setTab('chat')}>
-      <button onClick={() => setTab('files')}>Files</button>
+      <Reader /><button onClick={() => setTab('files')}>Files</button>
     </RozPage>
   </RozPresenceProvider>;
 }
@@ -71,6 +76,7 @@ beforeEach(() => {
   fixture.background.clear();
   fixture.sessionId = 'main';
   fixture.latestId = 10;
+  localStorage.setItem('roz.lastRead:7', '10');
   fixture.tasks = [];
   fixture.connectionStatus = 'connected';
   fixture.presence.mockReset().mockImplementation(async () =>
@@ -116,60 +122,52 @@ it('shares one binding, pulses all entries and rebinds when another executor cre
   expect(screen.queryAllByRole('link', { name: '小维', description: /replying/ })).toHaveLength(0);
 });
 
-it('only new incoming IDs light all entries when chat is not being viewed; opening chat acknowledges them', async () => {
-  mount();
-  await waitFor(() => expect(localStorage.getItem('roz.lastRead:7')).toBe('10'));
-  emit('roz_main_turn_settled', 11);
-  emit('roz_task_event', 12);
-  expect(dot()).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Files' }));
-  emit('roz_task_event', 12);
-  emit('roz_task_event');
-  await waitFor(() => expect(fixture.presence).toHaveBeenCalledTimes(2));
-  expect(dot()).toBeNull();
-  emit('roz_task_event', 13);
-  expect(dot()).toBeTruthy();
-  const unreadEntries = screen.getAllByRole('link', { name: '小维', description: '小维 · unread' });
-  for (const entry of unreadEntries) {
-    expect(within(entry).getByRole('img', { name: 'unread' })).toBeTruthy();
-  }
-  expect(unreadEntries).toHaveLength(3);
-  fireEvent.click(conversation());
-  expect(dot()).toBeNull();
-  fireEvent.click(screen.getByRole('link', { name: 'common:tabs.tasks' }));
-  emit('roz_main_turn_settled', 14);
-  expect(dot()).toBeTruthy();
-  fireEvent.click(conversation());
-  expect(dot()).toBeNull();
-  expect(localStorage.getItem('roz.lastRead:7')).toBe('14');
-});
-
-it('restores unread across reload, treats hidden chat as away, and clears on visibility/focus', async () => {
+it('requires a bottom acknowledgement rather than opening chat, tasks, or a background tab', async () => {
   let visibility: DocumentVisibilityState = 'visible';
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
   const view = mount();
-  await waitFor(() => expect(localStorage.getItem('roz.lastRead:7')).toBe('10'));
-  visibility = 'hidden';
-  fireEvent(document, new Event('visibilitychange'));
-  emit('roz_task_event', 11);
+  fireEvent.click(screen.getByText('Files'));
+  emit('roz_task_event', 13);
+  await waitFor(() => expect(dot()).toBeTruthy());
+  expect(screen.getAllByRole('link', { name: '小维', description: '小维 · unread' })).toHaveLength(3);
+  fireEvent.click(screen.getByText('Bottom'));
+  expect(localStorage.getItem('roz.lastRead:7')).toBe('10');
+  fireEvent.click(conversation());
   expect(dot()).toBeTruthy();
-  fireEvent.focus(window);
+  visibility = 'hidden';
+  fireEvent.click(screen.getByText('Bottom'));
   expect(dot()).toBeTruthy();
   view.unmount();
+  visibility = 'visible';
+  mount('/roz/tasks');
+  await waitFor(() => expect(dot()).toBeTruthy());
+  fireEvent.click(conversation());
+  expect(dot()).toBeTruthy();
+  fireEvent.click(screen.getByText('Bottom'));
+  expect(dot()).toBeNull();
+  expect(localStorage.getItem('roz.lastRead:7')).toBe('13');
+});
+
+it('isolates Side Chat watermarks, including the first snapshot, storage sync and WS archive', async () => {
+  let threads = [{ threadId: 'side', version: 2, latestId: 30, pending: 2, running: 0 }];
+  fixture.presence.mockImplementation(async () => Response.json({ sessionId: 'main', latestId: 12, threads }));
   mount();
   await waitFor(() => expect(dot()).toBeTruthy());
-  visibility = 'visible';
-  fireEvent(document, new Event('visibilitychange'));
+  fireEvent.click(screen.getByText('Bottom'));
+  expect(localStorage.getItem('roz.lastRead:7')).toBe('12');
+  expect(localStorage.getItem('roz.lastRead:7:side')).toBeNull();
+  expect(dot()).toBeTruthy();
+  const key = 'roz.lastRead:7:side';
+  localStorage.setItem(key, '30');
+  fireEvent(window, new StorageEvent('storage', { key }));
   expect(dot()).toBeNull();
-  expect(localStorage.getItem('roz.lastRead:7')).toBe('11');
-  visibility = 'hidden';
-  emit('roz_main_turn_settled', 12);
-  visibility = 'visible';
-  fireEvent.focus(window);
-  expect(dot()).toBeNull();
-  fireEvent.click(screen.getByRole('link', { name: 'common:navigation.settings' }));
-  emit('roz_main_turn_settled', 12);
-  expect(dot()).toBeNull();
+  threads = [{ ...threads[0], latestId: 31 }];
+  emit('roz_task_event');
+  await waitFor(() => expect(dot()).toBeTruthy());
+  threads = [];
+  emit('roz_thread_changed');
+  await waitFor(() => expect(dot()).toBeNull());
+  expect(localStorage.getItem(key)).toBe('30');
 });
 
 it('hides connection indicator while connected or connecting, and surfaces a reconnecting status only when disconnected', async () => {

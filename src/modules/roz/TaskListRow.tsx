@@ -71,6 +71,15 @@ export function ExecutionMeta({ task, mode = 'row' }: { task: RozTaskListItem; m
   </>;
 }
 
+function TaskOrigin({ task }: { task: RozTaskListItem }) {
+  const { t } = useTranslation('roz');
+  if (!task.originUrl) return null;
+  return <Link className="relative z-10 shrink-0 rounded text-xs text-muted-foreground hover:text-primary"
+    to={task.originUrl + (task.questionEvent ? '#roz-event-' + task.questionEvent : '')}>
+    {t(task.originThreadId ? 'threadSide' : 'threadMain')}
+  </Link>;
+}
+
 function ScheduleRow({ task, now, preview }: Pick<RowProps, 'task' | 'now' | 'preview'>) {
   const { t } = useTranslation('roz');
   const status = taskDisplayStatus(task);
@@ -87,6 +96,7 @@ function ScheduleRow({ task, now, preview }: Pick<RowProps, 'task' | 'now' | 'pr
         <span dir="auto">{task.title}</span>
         <span className="roz-meta text-xs font-normal text-muted-foreground"><ExecutionMeta task={task} /></span>
       </Link>
+      <TaskOrigin task={task} />
     </div>
     <span className="flex min-w-0 items-center gap-2">
       {idle && failed && <CircleAlert aria-hidden size={15} className="shrink-0 text-destructive" />}
@@ -129,9 +139,10 @@ function WorkRow({ task, now, preview, group }: RowProps) {
           {attention && <UpdatedTime updated={task.updated} now={now} />}
         </span>
       </Link>
+      <TaskOrigin task={task} />
     </div>
     {status === 'waiting' && (
-      <Link className="roz-reply" to={task.questionEvent ? rozReplyLink(task.questionEvent) : ROZ_CONVERSATION_PATH}
+      <Link className="roz-reply" to={task.questionEvent ? rozReplyLink(task.questionEvent, task.originUrl) : task.originUrl ?? ROZ_CONVERSATION_PATH}
         state={task.questionEvent ? undefined : { replyTask: { id: task.id, title: task.title } }}>
         <Reply aria-hidden size={14} />{t('quickReply')}
       </Link>
@@ -158,6 +169,7 @@ function HistoryRow({ task, now, preview }: RowProps) {
       {preview && <span dir="auto" className="mt-0.5 line-clamp-2 text-[13px] leading-5 text-foreground/80">{preview}</span>}
       <span className="roz-meta"><ExecutionMeta task={task} /></span>
     </Link>
+    <TaskOrigin task={task} />
     <UpdatedTime updated={task.updated} now={now} />
   </>;
 }

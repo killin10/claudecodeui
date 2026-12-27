@@ -6,7 +6,7 @@ import type { useArchivedMainTurns } from '@/modules/roz/hooks/useArchivedMainTu
 import { followupSourceId, normalizeRozEventHash, rozEventHash } from '@/modules/roz/utils/rozNavigation';
 import { api, readApiJson } from '@/shared/api';
 import type { ChatHostExtension, ChatMessage } from '@/shared/types';
-import { FOLLOWUP_LIMITS, type FollowupSource, type RozTaskEvent } from '@shared/roz';
+import { FOLLOWUP_LIMITS, type FollowupSource, type FollowupResolution, type RozThreadDetail, type RozTaskEvent } from '@shared/roz';
 
 function nativeMatcher(source: FollowupSource) {
   const { role, truncated } = source.native!;
@@ -30,13 +30,17 @@ export function useFollowupNavigation(
   const hash = normalizeRozEventHash(rawHash);
   const navigate = useNavigate();
   const { session, items, mode, failed: listFailed, previewSource, preview, panel, lookupInterrupted } = useContext(FollowupsContext)!;
-  const query = followupSourceId(search);
+  const params = new URLSearchParams(search);
+  const query = params.has('thread') ? null : followupSourceId(search);
+  const message = !params.has('thread') && !query && !hash && typeof state?.rozSource === 'string'
+    ? params.get('message') : null;
+  const sourceThread = message ? state.rozSource as string : '';
   // Shared event links have no router state. Match the event ref, not the Follow-up id.
   const card = !query && /^#roz-event-\d+$/.test(hash);
   const item = items.find(row => query ? row.id === query
     : card && row.anchor.kind === 'task_delivery' && hash === rozEventHash(row.anchor.ref));
   const id = query ?? item?.id ?? 0;
-  const ref = item?.source.available ? item.anchor.ref : undefined;
+  const ref = message ?? (item?.source.available ? item.anchor.ref : undefined);
   // Responses belong to a router visit, never to another click on the same item.
   const [resolved, setResolved] = useState<{ key: string; source: FollowupSource }>();
   // A delivery card centers itself. Fetch its excerpt only if Chat could not mount it.
@@ -45,7 +49,7 @@ export function useFollowupNavigation(
     ? events.find(row => !row.deleted && rozEventHash(row.id) === hash)?.body.slice(0, FOLLOWUP_LIMITS.excerpt) : undefined;
   // Do not replay a completed delivery on a tab switch while its hash remains.
   const [completed, setCompleted] = useState<string>();
-  const pending = (card || Boolean(query)) && completed !== key;
+  const pending = (card || Boolean(query || message)) && completed !== key;
   // A located archive row can predate the native window. Keep it mounted after clearing the URL.
   const [locatedArchive, setLocatedArchive] = useState<string>();
   // Count requests across both stores; a new visit starts at zero even for the same source.
@@ -71,6 +75,7 @@ export function useFollowupNavigation(
     // A cancelled event hash could otherwise center itself later on a manual scroll.
     const params = new URLSearchParams(search);
     params.delete('followupSource');
+    params.delete('message');
     navigate({ search: params.toString() }, { replace: true });
   }, [navigate, search]);
 
@@ -81,8 +86,8 @@ export function useFollowupNavigation(
     setResolved(undefined);
     if (result === 'miss') previewSource(id, excerpt);
     if (result === 'interrupted') lookupInterrupted();
-    if (query || result === 'interrupted') clearRoute();
-  }, [clearRoute, controller, id, key, lookupInterrupted, previewSource, query]);
+    if (query || message || result === 'interrupted') clearRoute();
+  }, [clearRoute, controller, id, key, lookupInterrupted, previewSource, query, message]);
 
   const cancel = useCallback(() => {
     controller?.abort();
@@ -110,6 +115,33 @@ export function useFollowupNavigation(
 
   useEffect(() => {
     if (!active || (!mode && !listFailed) || source || (card && missedCard !== key)) return;
+    // A direct Side Chat source need not have a Follow-up. Verify its durable id and
+    // current access again. Only a unique native match may replace an archive-id jump.
+    if (message) {
+      const { signal } = controller;
+      let current = true;
+      async function locate() {
+        const detail = await readApiJson<RozThreadDetail>(await api.roz.thread(sourceThread, { signal }));
+        if (!current || signal.aborted) return;
+        if (detail.source?.kind !== 'main_message' || detail.source.ref !== message || !detail.material) return finish('miss');
+        const { excerpt, href } = detail.material;
+        const row: FollowupSource = { anchor: { kind: 'main_message', ref: detail.source.ref }, excerpt, href };
+        if (mode !== 'off' && excerpt) {
+          for (const role of ['user', 'assistant'] as const) {
+            const match = await readApiJson<FollowupResolution>(
+              await api.roz.resolveFollowup({ session, role, body: excerpt }, { signal }));
+            if (!current || signal.aborted) return;
+            if (match.exact && match.candidates[0]?.anchor.ref === message) {
+              row.native = { session, role, unique: true, truncated: false };
+              break;
+            }
+          }
+        }
+        setResolved({ key, source: row });
+      }
+      void locate().catch(() => { if (current) interrupt(); });
+      return () => { current = false; };
+    }
     if (card && !id) return fallback(eventExcerpt);
     if (!ref || id <= 0) return fallback();
     if (card && preview?.id === id && preview.excerpt) return fallback(preview.excerpt);
@@ -120,7 +152,7 @@ export function useFollowupNavigation(
       setResolved({ key, source: row });
     }).catch(() => { if (current) interrupt(); });
     return () => { current = false; };
-  }, [active, controller, mode, listFailed, ref, card, eventExcerpt, preview, source, missedCard, key, id, finish, interrupt, fallback]);
+  }, [active, controller, mode, listFailed, message, sourceThread, session, ref, card, eventExcerpt, preview, source, missedCard, key, id, finish, interrupt, fallback]);
 
   // Never repeat an exclusive cursor, including after a concurrent archive refresh.
   const cursor = useRef<{ key: string; before: number }>();

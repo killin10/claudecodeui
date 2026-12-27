@@ -15,7 +15,7 @@ function mergePage(previous: RozArchivedMainPage, page: RozArchivedMainPage, old
 }
 
 /** The bridge is keyed by native session. Archive pages never enter the chat store. */
-export function useArchivedMainTurns(session: string) {
+export function useArchivedMainTurns(session: string, threadId?: string) {
   // A new request object retries the same exclusive cursor without skipping a failed page.
   const [request, setRequest] = useState<{ before?: number; signal?: AbortSignal }>({});
   // Commit each page, its next cursor, and the completed request as a single state update.
@@ -73,7 +73,7 @@ export function useArchivedMainTurns(session: string) {
     disconnectedPollMs: 30_000,
     onEvent(event, refresh) {
       if (event.kind === 'websocket_reconnected' ||
-          (event.kind === 'roz_main_turn_settled' && event.sessionId !== session)) refresh();
+          (event.kind === 'roz_main_turn_settled' && (event.threadId === undefined || event.threadId === (threadId ?? null)) && event.sessionId !== session)) refresh();
     },
   });
 

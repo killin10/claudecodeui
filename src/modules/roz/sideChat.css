@@ -1,0 +1,113 @@
+.roz-page {
+  container-type: inline-size;
+}
+/* The host action slot lives inside the native user bubble. Give just
+   its text the bubble surface so the whole toolbar and time sit outside. */
+.roz-page .chat-message.user .group:has(> div > .roz-open-side) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.roz-page .chat-message.user .group:has(> div > .roz-open-side) > div:first-child {
+  max-width: 100%;
+  border-radius: 16px;
+  padding: 10px 14px;
+  background: hsl(var(--muted));
+}
+.roz-page .chat-messages-pane :has(> .roz-open-side) {
+  max-width: 100%;
+  font-size: 11px;
+  margin-top: 4px;
+}
+.roz-page .chat-content-width {
+  max-width: 882px;
+}
+.roz-header {
+  height: 55px;
+  container-type: inline-size;
+  position: relative;
+  z-index: 21;
+}
+.roz-brand h1 {
+  max-width: 9rem;
+}
+.roz-running {
+  flex: 0 1 auto;
+  max-width: 35%;
+}
+.roz-header .roz-task-badge, .roz-header .roz-running-dot { display: none; }
+.roz-header details > summary::-webkit-details-marker {
+  display: none;
+}
+.roz-thread-menu {
+  max-height: min(75dvh, 720px);
+}
+.roz-page .roz-card-controls > * {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+@container (max-width: 670px) {
+  .roz-header {
+    height: 51px;
+    padding-inline: 8px;
+  }
+  .roz-header nav a {
+    padding-inline: 6px;
+  }
+  .roz-page .roz-card-controls {
+    gap: 4px;
+  }
+  .roz-page .roz-card-controls > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: center;
+    padding-inline: 6px;
+    font-size: 11px;
+  }
+  .roz-page .chat-messages-pane :has(> .roz-open-side) {
+    gap: 2px;
+    font-size: 11px;
+    flex-wrap: wrap;
+  }
+  .roz-page .chat-messages-pane :has(> .roz-open-side) > button {
+    padding-inline: 1px;
+  }
+  .roz-page .chat-messages-pane :has(> .roz-open-side) > button[data-quote-ignore] > svg {
+    display: none;
+  }
+}
+@container (max-width: 540px) {
+  .roz-header .roz-brand, .roz-header .roz-running {
+    display: none;
+  }
+  .roz-header .roz-running-dot { display: block; }
+  .roz-header .roz-task-badge {
+    display: inline-flex;
+    position: absolute;
+    inset-block-start: -2px;
+    inset-inline-end: -2px;
+    min-width: 12px;
+    height: 12px;
+    font-size: 9px;
+    padding-inline: 2px;
+    background: #b45309;
+    color: white;
+  }
+}
+@media (max-width: 700px) {
+  .roz-thread-menu {
+    inset: auto 0 0 !important;
+    width: 100% !important;
+    max-width: 100%;
+    max-height: 86dvh;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+}

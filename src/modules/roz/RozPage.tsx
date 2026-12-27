@@ -3,11 +3,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
-import { CircleAlert, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff, X } from 'lucide-react';
+import { CircleAlert, PanelsTopLeft, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff, X } from 'lucide-react';
 
+import '@/modules/roz/sideChat.css';
+import { useThreads } from '@/modules/roz/context/ThreadContext';
+import { ThreadProvider } from '@/modules/roz/ThreadControls';
+import { ArchivedThread, ThreadSource } from '@/modules/roz/ThreadHistory';
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
+import { Dialog, DialogContent } from '@/shared/ui/Dialog';
 import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import { applyRozReplyPrefix, isCliDefaultSentinel } from '@/shared/utils';
@@ -42,7 +47,7 @@ import {
   readRozOutputPath,
 } from '@/modules/roz/utils/rozNavigation';
 import { taskDisplayStatus } from '@shared/roz';
-import type { RozTask, RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
+import type { Followup, RozTask, RozTaskEvent, RozTaskSessionContext, RozThreadDetail } from '@shared/roz';
 
 const wideSnapshot = () => window.matchMedia(WORKSPACE_SPLIT_MEDIA).matches;
 function listenWidth(listener: () => void) {
@@ -52,6 +57,8 @@ function listenWidth(listener: () => void) {
 }
 
 type RozSessionShellState = {
+  thread?: RozThreadDetail;
+  threadId?: string;
   sessionId: string;
   hasSession: boolean;
   ready: boolean;
@@ -61,6 +68,7 @@ type RozSessionShellState = {
 };
 
 function RozChatHostBridge({
+  threadId,
   chatVisible,
   displayName,
   sessionId,
@@ -69,6 +77,7 @@ function RozChatHostBridge({
   clearQuote,
   children,
 }: {
+  threadId?: string;
   chatVisible: boolean;
   displayName: string;
   sessionId: string;
@@ -78,12 +87,18 @@ function RozChatHostBridge({
   children: ReactNode;
 }) {
   const { t } = useTranslation('roz');
-  const { key, hash: locationHash, state } = useLocation();
+  const { key, search, hash: locationHash, state } = useLocation();
   const hash = normalizeRozEventHash(locationHash || window.location.hash);
   const navigate = useNavigate();
-  const { owner } = useMainPresence();
-  const { events, loaded } = useTaskEvents(Boolean(execution));
-  const history = useArchivedMainTurns(sessionId);
+  const { owner, acknowledge, cursors } = useMainPresence();
+  const obscured = useThreads()?.obscured;
+  const cursor = cursors?.get(threadId ?? '');
+  const { events, loaded, through } = useTaskEvents(Boolean(execution), threadId, cursor?.latest);
+  const history = useArchivedMainTurns(sessionId, threadId);
+  const unreadThrough = cursor && cursor.read < cursor.latest && through === cursor.latest ? through : 0;
+  const onBottom = useCallback(() => {
+    if (unreadThrough && chatVisible && !obscured) acknowledge?.(threadId ?? '', unreadThrough);
+  }, [acknowledge, threadId, unreadThrough, chatVisible, obscured]);
   const { archive, failed, loading, loadOlder } = history;
   const { messageJump, progress, cancel, revealedArchive } = useFollowupNavigation(chatVisible, history, loaded, events);
   // Use durable ids across the full feed, even when the archive hides some rows.
@@ -145,9 +160,9 @@ function RozChatHostBridge({
   }, [events, hash, state]);
   const onComposerTransformApplied = useCallback(
     (id: string) => {
-      navigate({ hash: id.startsWith('task:') ? '' : rozEventHash(id) }, { replace: true, state: null });
+      navigate({ search, hash: id.startsWith('task:') ? '' : rozEventHash(id) }, { replace: true, state: null });
     },
-    [navigate],
+    [navigate, search],
   );
   const renderTimelineEvent = useCallback<NonNullable<ChatHostExtension['renderTimelineEvent']>>(
     (message, { onFileOpen, quoteIntoComposer }) => {
@@ -185,10 +200,12 @@ function RozChatHostBridge({
   const extension = useMemo<ChatHostExtension>(
     () => ({
       execution: effectiveExecution,
-      messageAction: message => <MessageFollowup message={message} />,
-      draftReference,
+      messageAction: threadId ? undefined : message => <MessageFollowup message={message} />,
+      draftScope: owner ? 'roz:' + owner + ':' + (threadId ?? 'main') : undefined,
+      draftReference: threadId ? undefined : draftReference,
       readingHistory: {
-        key: `roz-main:${owner}`,
+        key: threadId ? 'roz:' + owner + ':' + threadId : 'roz-main:' + owner,
+        onBottom: unreadThrough && !failed && !messageJump ? onBottom : undefined,
         loading: loading || !loaded,
         loadOlder: !failed && archive.before !== null ? loadOlder : undefined,
       },
@@ -218,6 +235,9 @@ function RozChatHostBridge({
       chatVisible,
       archive.before,
       owner,
+      threadId,
+      onBottom,
+      unreadThrough,
       loaded,
       quote,
       clearQuote,
@@ -279,11 +299,17 @@ export function RozPage({
   const overview = useRozOverview();
   const main = Boolean(useMatch(ROZ_CONVERSATION_PATH));
   const settings = Boolean(useMatch('/roz/settings'));
-  // A cold Tasks or Settings visit has no binding yet. Keep its draft on the first open, but
-  // still remount all session-scoped state when a real binding rotates.
-  const [firstSession, setFirstSession] = useState(sessionState?.sessionId);
-  if (!firstSession && sessionState?.sessionId) setFirstSession(sessionState.sessionId);
-  const followupKey = sessionState?.sessionId === firstSession ? '' : sessionState?.sessionId;
+  const threadId = sessionState?.threadId;
+  const thread = sessionState?.thread;
+  const archived = !!thread?.archivedAt;
+  const { owner } = useMainPresence();
+  // Main's unsent Follow-up remains frozen while other conversations own the composer.
+  const savedReference = useState<Followup>();
+  const [referenceOwner, setReferenceOwner] = useState(owner);
+  if (owner !== referenceOwner) {
+    setReferenceOwner(owner);
+    savedReference[1](undefined);
+  }
   const ready = sessionState
     ? Boolean(sessionState.hasSession && sessionState.ready && sessionState.execution)
     : true;
@@ -293,30 +319,46 @@ export function RozPage({
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   // Keep a native fallback for historical links and tasks outside the overview's first page.
   const [selection, setSelection] = useState<{ id: string; taskId?: string; pinned: boolean } | null>(null);
+  // A phone inspector is explicit and temporary. It must never replace the saved desktop split.
+  const [mobileSession, setMobileSession] = useState<string>();
   const tasksById = useMemo(() => new Map(overview.sessionTasks.map(task => [task.id, task])),
     [overview.sessionTasks]);
   // Hand off a one-shot draft edit to the existing left composer without touching the URL.
   const [quote, setQuote] = useState<ChatHostExtension['pendingComposerTransform']>(null);
   const clearQuote = useCallback(() => setQuote(null), []);
-  const { owner } = useMainPresence();
-  const panelKey = 'roz:' + owner;
+  const panelKey = 'roz:' + owner + (threadId ? ':' + threadId : '');
+  // Selection and pending quotes may not follow a different owner or conversation.
+  const sessionId = sessionState?.sessionId;
+  const [panel, setPanel] = useState({ key: panelKey, sessionId, generation: 0 });
+  if (panel.key !== panelKey) {
+    setPanel({ key: panelKey, sessionId, generation: 0 });
+    setMobileSession(undefined);
+    setSelection(null);
+    setQuote(null);
+  } else if (sessionId && panel.sessionId !== sessionId) {
+    // The first binding belongs to the already visible panel. Remount only for
+    // a real rotation, ignoring any transient gap between two native sessions.
+    setPanel({ key: panelKey, sessionId, generation: panel.sessionId ? panel.generation + 1 : 0 });
+  }
   const outputPath = readRozOutputPath(location.state);
   const outputLine = location.state?.rozOutputLine;
   const requestedSession = typeof location.state?.rozObserveSessionId === 'string' ? location.state.rozObserveSessionId : '';
-  const chatVisible = main && ready && activeTab === 'chat';
+  const mobileInspector = (!wide || isMobile) && main && activeTab === 'chat' && (ready || archived);
+  if (!mobileInspector && mobileSession) setMobileSession(undefined);
+  const chatVisible = main && ready && activeTab === 'chat' && !mobileSession;
   // Select Chat on arrival, not on every tab change while the hash stays in the URL.
   const lastNavigation = useRef<string>();
   useEffect(() => {
     if (lastNavigation.current === location.key) return;
     lastNavigation.current = location.key;
     if (!main || activeTab === 'chat') return;
-    if (followupSourceId(location.search) || /^#roz-event-\d+$/.test(normalizeRozEventHash(location.hash))
+    if (new URLSearchParams(location.search).has('message') || followupSourceId(location.search) || /^#roz-event-\d+$/.test(normalizeRozEventHash(location.hash))
       || parseRozReplyEventId(location.hash) !== null) {
       onSelectChat?.();
     }
   }, [activeTab, location.hash, location.key, location.search, main, onSelectChat]);
 
-  const enabled = main && ready && wide && !isMobile;
+  const enabled = main && (ready || archived) && wide && !isMobile;
   const visible = enabled && activeTab === 'chat';
   const followedTask = !selection?.pinned ? selection?.taskId : undefined;
   const currentTask = followedTask && tasksById.get(followedTask);
@@ -393,11 +435,19 @@ export function RozPage({
 
   const host = useMemo(() => ({
     toolbar, unread: overview.unread, selected,
+    inspectMobile: mobileInspector ? setMobileSession : undefined,
     observation: createTaskObservation(tasksById, selected, enabled ? observe : undefined),
     close, panelKey, explicitOpen: Boolean(outputPath || (enabled && requestedSession)),
-  }), [toolbar, overview.unread, selected, tasksById, enabled, observe, close, panelKey, outputPath, requestedSession]);
-  function quoteTask(task: RozTaskSessionContext) {
+  }), [toolbar, overview.unread, mobileInspector, selected, tasksById, enabled, observe, close, panelKey, outputPath, requestedSession]);
+  function quoteTask(task: RozTaskSessionContext, origin: RozTask) {
     const event = task.questionEvent ?? task.conversationEvent;
+    if ((origin.originThreadId ?? undefined) !== threadId) {
+      const target = origin.originUrl ?? '/roz';
+      navigate(event ? target + '#roz-reply-' + event : target, {
+        state: event ? undefined : { replyTask: { id: task.taskId, title: task.taskTitle } },
+      });
+      return;
+    }
     setQuote({ id: 'inspector:' + task.taskId, apply: value => replaceRozTaskReplyPrefix(value, event ?? task.taskId, task.taskTitle) });
   }
   useEffect(() => {
@@ -409,9 +459,12 @@ export function RozPage({
     } else if (enabled) {
       observe(requestedSession);
     }
-    navigate(ROZ_CONVERSATION_PATH, { replace: true, state: null });
-  }, [enabled, main, navigate, observe, openFileInEditor, outputPath, outputLine, panelKey, ready, requestedSession, selection]);
+    navigate({ pathname: ROZ_CONVERSATION_PATH, search: location.search, hash: location.hash }, { replace: true, state: null });
+  }, [enabled, main, location.search, location.hash, navigate, observe, openFileInEditor, outputPath, outputLine, panelKey, ready, requestedSession, selection]);
 
+  // Presence already includes the waiting tasks on this page. Only add other issues.
+  const issues = overview.groups.attention.filter(task => taskDisplayStatus(task) !== 'waiting').length;
+  const attentionCount = issues + overview.pendingCount;
   const statusChips: Array<{ key: keyof typeof overview.groups | 'paused'; label: string; tone: string }> = [];
   if (overview.paused) {
     statusChips.push({
@@ -420,44 +473,47 @@ export function RozPage({
       tone: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
     });
   } else {
-    if (overview.attentionCount > 0) {
-      const waitingOnly = overview.groups.attention.every(task => taskDisplayStatus(task) === 'waiting');
+    if (attentionCount > 0) {
       statusChips.push({
         key: 'attention',
-        label: t(waitingOnly ? 'statusWaiting' : 'statusAttention', { count: overview.attentionCount }),
+        label: t(issues ? 'statusAttention' : 'statusWaiting', { count: attentionCount }),
         tone: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
       });
     }
-    if (overview.activeCount > 0) {
+    if (overview.runningCount > 0) {
       statusChips.push({
         key: 'active',
-        label: t('statusActive', { count: overview.activeCount }),
+        label: t('statusActive', { count: overview.runningCount }),
         tone: 'border-border/80 bg-muted/60 text-foreground',
       });
     }
   }
-  // On narrow phones even one status chip can push the rightmost action off the first row.
-  const stackChips = statusChips.length > 1 || (statusChips.length > 0 && (overview.mainSessionRunning || connection === 'disconnected'));
   const showReadyHint =
     statusChips.length === 0 && !overview.mainSessionRunning && overview.activeCount === 0 && !overview.paused;
 
-  const statusLayout = showReadyHint && connection !== 'disconnected'
-    ? 'max-sm:hidden'
-    : stackChips ? 'max-sm:order-last max-sm:basis-full' : 'max-[479px]:order-last max-[479px]:basis-full';
-
+  const conversationUrl = threadId !== undefined ? '/roz?thread=' + encodeURIComponent(threadId) : '/roz';
+  statusChips.reverse();
+  const extraWaiting = (issues || overview.paused) && overview.pendingCount
+    ? t('statusWaiting', { count: overview.pendingCount }) : '';
+  const statusLabel = [...statusChips.map(chip => chip.label), extraWaiting].filter(Boolean).join(' · ');
   return (
     <RozWorkspaceContext.Provider value={host}>
-    <FollowupsProvider key={owner + ':' + followupKey} session={sessionState?.sessionId || ''}>
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      {/* The resizable sidebar can leave a desktop viewport with only a phone-sized header. */}
-      <header className="pwa-header-safe flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b border-border/60 bg-background/95 px-2 py-2 backdrop-blur-sm [container-type:inline-size] max-sm:flex-wrap sm:px-4">
-        <div className="contents sm:flex sm:min-w-24 sm:items-center sm:gap-2.5 md:min-w-12">
+    <FollowupsProvider key={panelKey + ':' + panel.generation} session={sessionId || ''}
+      saved={threadId === undefined ? savedReference : undefined}>
+    <ThreadProvider thread={thread} threadId={threadId} retry={sessionState?.retry} onSelectChat={onSelectChat}
+      tasks={[...overview.groups.attention, ...overview.groups.active]}>
+    {switcher => <main className="roz-page flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
+      <header className="roz-header pwa-header-safe flex shrink-0 flex-nowrap items-center gap-1 whitespace-nowrap border-b border-border/60 bg-background/95 px-2 py-2 sm:px-4">
           {mobileMenu}
+          <div className="roz-brand flex shrink-0 items-center gap-2">
           <RozAvatar state={overview.visualState} size="sm" />
           <h1 title={overview.displayName} className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground max-sm:max-w-max max-sm:flex-1">
             {overview.displayName}
           </h1>
-          <div className={`scrollbar-hide flex min-w-0 items-center gap-1 overflow-x-auto sm:gap-2 ${statusLayout}`}>
+          <span aria-hidden="true" className="text-muted-foreground/60">/</span>
+          </div>
+          {switcher}
+          <div className="roz-running scrollbar-hide flex items-center gap-1 overflow-x-auto sm:gap-2">
             {connection === 'disconnected' && (
               <span
                 role="status"
@@ -479,42 +535,49 @@ export function RozPage({
               <div className="flex shrink-0 items-center gap-1">
                 {statusChips.map(chip => chip.key === 'paused' ? (
                   <NavLink key={chip.key} to="/roz/settings?section=execution" className={`rounded-full border px-2 py-0.5 text-[11px] ${chip.tone}`}>{chip.label}</NavLink>
+                ) : overview.groups[chip.key].length !== (chip.key === 'attention' ? attentionCount : overview.runningCount) ? (
+                  <NavLink key={chip.key} to={'/roz/tasks?view=' + chip.key}
+                    className={'rounded-full border px-2 py-1 text-[11px] ' + chip.tone}>{chip.label}</NavLink>
                 ) : (
                   <TaskGroupChip key={chip.key} tasks={overview.groups[chip.key]} label={chip.label} tone={chip.tone}
                     onReply={onSelectChat} />
                 ))}
+                {extraWaiting && <span className="text-[11px] text-amber-700 dark:text-amber-300">{extraWaiting}</span>}
               </div>
             ) : showReadyHint && (
               <span className="hidden text-xs text-muted-foreground sm:inline">{t('ready')}</span>
             )}
           </div>
-        </div>
-        {main && <div ref={setToolbar} className="scrollbar-hide ms-auto min-w-8 overflow-x-auto max-sm:flex-1" />}
+        <div className="ms-auto" />
+        {main && !archived && <details className="relative shrink-0 [&:has(>div:empty)]:hidden">
+          <summary className="grid size-7 cursor-pointer list-none place-items-center rounded-lg text-muted-foreground hover:bg-muted"
+            aria-label={t('common:tabs.views')} title={t('common:tabs.views')}><PanelsTopLeft size={15} /></summary>
+          <div ref={setToolbar} className="absolute end-0 top-full z-40 max-w-[45cqw] overflow-x-auto rounded-xl border bg-card p-1 shadow-lg"
+            onClick={event => { if ((event.target as Element).closest('button')) event.currentTarget.closest('details')?.removeAttribute('open'); }} />
+        </details>}
+        <FollowupsPanel onContinue={() => {
+          if (!main) navigate(ROZ_CONVERSATION_PATH);
+          onSelectChat?.();
+        }} />
         <nav
           aria-label={overview.displayName}
-          className={`flex max-w-[65%] shrink-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/45 p-0.5 ${main ? '' : 'ms-auto'}`}
+          className="flex shrink-0 items-center gap-0.5 rounded-xl border border-border/60 bg-muted/45 p-0.5"
         >
           {([
             ['/roz', t('conversation'), MessageCircle],
             ['/roz/tasks', t('common:tabs.tasks'), ListChecks],
             ['/roz/settings', t('common:navigation.settings'), Settings2],
           ] as const).map(([url, label, Icon]) => {
-            const taskBadgeCount =
-              url === '/roz/tasks'
-                ? overview.attentionCount > 0
-                  ? overview.attentionCount
-                  : overview.activeCount
-                : 0;
-            const taskBadgeIsAttention = url === '/roz/tasks' && overview.attentionCount > 0;
             return (
               <NavLink
                 end={url === '/roz'}
                 key={url}
-                to={url}
-                title={label}
+                to={url === '/roz' ? conversationUrl : url}
+                title={url === '/roz/tasks' && statusLabel ? label + ' · ' + statusLabel : label}
+                aria-description={url === '/roz/tasks' ? statusLabel : undefined}
                 onClick={url === '/roz' ? onSelectChat : undefined}
                 className={({ isActive }) =>
-                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-xs transition-all focus-visible:outline-offset-[-2px] [@container(min-width:40rem)]:px-3 [@container(min-width:40rem)]:text-sm ' +
+                  'relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-xs transition-all focus-visible:outline-offset-[-2px] [@container(min-width:40rem)]:px-3 [@container(min-width:40rem)]:text-sm ' +
                   (isActive
                     ? 'bg-background font-semibold text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground')
@@ -530,26 +593,18 @@ export function RozPage({
                     className="size-1.5 shrink-0 rounded-full bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85"
                   />
                 )}
-                {url === '/roz' && overview.unread && !overview.paused && <RozMessageDot />}
-                {taskBadgeCount > 0 && (
-                  <span
-                    className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none ${
-                      taskBadgeIsAttention
-                        ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-400/20 dark:text-amber-300'
-                        : 'bg-muted text-muted-foreground'
-                    }`}
-                  >
-                    {taskBadgeCount > 9 ? '9+' : taskBadgeCount}
+                {url === '/roz' && overview.unread && <RozMessageDot />}
+                {url === '/roz/tasks' && overview.runningCount > 0 &&
+                  <span className="roz-running-dot absolute bottom-0.5 start-1 size-1.5 rounded-full bg-teal-600" />}
+                {url === '/roz/tasks' && overview.pendingCount > 0 && (
+                  <span aria-hidden="true" className="roz-task-badge items-center justify-center rounded-full font-semibold leading-none">
+                    {overview.pendingCount > 9 ? '9+' : overview.pendingCount}
                   </span>
                 )}
               </NavLink>
             );
           })}
         </nav>
-        <FollowupsPanel onContinue={() => {
-          if (!main) navigate(ROZ_CONVERSATION_PATH);
-          onSelectChat?.();
-        }} />
       </header>
       {overview.paused && !settings && (
         <div
@@ -567,7 +622,7 @@ export function RozPage({
       )}
       <div className={main ? 'flex min-h-0 min-w-0 flex-1' : 'hidden'}>
       <div className="min-h-0 min-w-0 flex-1">
-        {sessionState ? (
+        {thread && archived ? <ArchivedThread key={thread.id} thread={thread} /> : sessionState ? (
           <>
             {ready && sessionState.error && (
               <div role="alert" className="flex items-center justify-between gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
@@ -579,7 +634,8 @@ export function RozPage({
             )}
             {sessionState.hasSession && (
               <RozChatHostBridge
-                key={sessionState.sessionId}
+                key={panelKey + ':' + sessionState.sessionId}
+                threadId={threadId}
                 chatVisible={chatVisible}
                 displayName={overview.displayName}
                 quote={quote}
@@ -587,7 +643,10 @@ export function RozPage({
                 sessionId={sessionState.sessionId}
                 execution={sessionState.execution}
               >
-                <div className={ready ? 'h-full' : 'hidden'}>{children}</div>
+                <div className={ready ? 'flex h-full flex-col' : 'hidden'}>
+                  {thread?.source && chatVisible && <ThreadSource thread={thread} />}
+                  <div className="min-h-0 flex-1">{children}</div>
+                </div>
               </RozChatHostBridge>
             )}
             {!ready && (
@@ -619,8 +678,14 @@ export function RozPage({
           children
         )}
       </div>
+      {mobileSession && <Dialog open onOpenChange={open => { if (!open) setMobileSession(undefined); }}>
+        <DialogContent aria-label={t('taskSession')} className="h-dvh max-w-none overflow-hidden rounded-none border-none p-0">
+          <SessionInspector compact sessionId={mobileSession} tasks={overview.sessionTasks}
+            onSelectSession={setMobileSession} onClose={() => setMobileSession(undefined)} />
+        </DialogContent>
+      </Dialog>}
       {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks}
-        onSelectSession={id => observe(id, 'dropdown')} onClose={close} onQuote={quoteTask} onResolved={resolved} />}
+        onSelectSession={id => observe(id, 'dropdown')} onClose={close} onQuote={archived ? undefined : quoteTask} onResolved={resolved} />}
       </div>
       {!main &&
         (settings ? (
@@ -628,7 +693,8 @@ export function RozPage({
         ) : (
           <RozTasksView />
         ))}
-    </main>
+    </main>}
+    </ThreadProvider>
     </FollowupsProvider>
     </RozWorkspaceContext.Provider>
   );

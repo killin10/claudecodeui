@@ -2,83 +2,72 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, readApiJson } from '@/shared/api';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
-import type { ServerEvent } from '@/shared/types';
 import type { RozTaskEvent } from '@shared/roz';
 
-/** Roz's native transcript reads durable events on mount, reconnect and notification. */
-export function useTaskEvents(enabled: boolean) {
-  // The cursor and displayed events advance together, including when multiple socket frames arrive.
-  const [events, setEvents] = useState<RozTaskEvent[]>([]);
-  // Existing cards join live task metadata. Renames and deletions invalidate rows before the cursor.
+/** Each owner/thread/binding bridge owns one REST cursor. A replay never modifies either read watermark. */
+export function useTaskEvents(enabled: boolean, threadId?: string, latest = 0) {
+  // Publish merged rows with the presence snapshot covered by a complete catch-up.
+  const [feed, setFeed] = useState<{ rows: RozTaskEvent[]; through?: number }>({ rows: [] });
+  // A rename or deletion can change cards before the REST cursor.
   const [revision, setRevision] = useState(0);
-  // A saved reading anchor can be on the last page of the initial event replay.
-  const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
-  const cursorRef = useRef(0);
-  const rowsRef = useRef<RozTaskEvent[]>([]);
-  const generationRef = useRef(0);
-  const inFlightGenRef = useRef(0);
-  const dirtyRef = useRef(false);
-
-  const fetchEvents = useCallback(async () => {
-    const gen = generationRef.current;
-    dirtyRef.current = true;
-    if (inFlightGenRef.current === gen) return;
-    inFlightGenRef.current = gen;
-    try {
-      while (generationRef.current === gen && dirtyRef.current) {
-        dirtyRef.current = false;
-        const page = await readApiJson<RozTaskEvent[]>(
-          await api.roz.events(cursorRef.current),
-        );
-        if (generationRef.current !== gen) return;
-        if (page.length) {
-          rowsRef.current = [...rowsRef.current, ...page];
-          cursorRef.current = page[page.length - 1].id;
-          setEvents(rowsRef.current);
-        } else if (cursorRef.current === 0) {
-          setEvents([]);
-        }
-        if (page.length === 100) dirtyRef.current = true;
-      }
-    } catch (error) {
-      console.error('Could not load Roz task updates', error);
-    } finally {
-      if (generationRef.current === gen) setLoadedRevision(revision);
-      if (inFlightGenRef.current === gen) {
-        inFlightGenRef.current = 0;
-      }
-    }
-  }, [revision]);
-
+  const refresh = useRef<(latest?: number) => void>(() => {});
   useEffect(() => {
-    generationRef.current += 1;
     if (!enabled) return;
-    cursorRef.current = 0;
-    rowsRef.current = [];
-    void fetchEvents();
+    const controller = new AbortController();
+    const { signal } = controller;
+    let cursor = 0;
+    let through = 0;
+    let flight = false;
+    let dirty = false;
+    const rows = new Map<number, RozTaskEvent>();
+    async function load(watermark = through) {
+      through = Math.max(through, watermark);
+      dirty = true;
+      if (flight) return;
+      flight = true;
+      try {
+        while (dirty && !signal.aborted) {
+          dirty = false;
+          const page = await readApiJson<RozTaskEvent[]>(await api.roz.events(cursor, { threadId, signal }));
+          if (signal.aborted) return;
+          const previous = cursor;
+          for (const event of page) {
+            rows.set(event.id, event);
+            cursor = Math.max(cursor, event.id);
+          }
+          if (page.length === 100) {
+            if (cursor === previous) throw new Error('Stalled event cursor');
+            dirty = true;
+          }
+          if (!dirty) setFeed({ rows: [...rows.values()].sort((a, b) => a.id - b.id), through });
+        }
+      } catch {
+        // Never acknowledge an incomplete replay. The next invalidation retries this cursor.
+      } finally {
+        flight = false;
+      }
+    }
+    refresh.current = load;
     return () => {
-      generationRef.current += 1;
+      controller.abort();
+      refresh.current = () => {};
     };
-  }, [enabled, revision, fetchEvents]);
+  }, [enabled, revision, threadId]);
 
-  const handleEvent = useCallback((event: ServerEvent, triggerRefresh: () => void) => {
-    if (event.kind === 'roz_task_deleted' || (event.kind === 'roz_task_event' && event.titleChanged)) {
-      setRevision((value) => value + 1);
-      return;
-    }
-    if (event.kind === 'roz_task_event' || event.kind === 'websocket_reconnected') {
-      triggerRefresh();
-    }
-  }, []);
-
+  useEffect(() => { refresh.current(latest); }, [enabled, revision, threadId, latest]);
+  const fetchEvents = useCallback(() => refresh.current(), []);
   useRealtimePolling({
     enabled,
     onRefresh: fetchEvents,
-    onEvent: handleEvent,
+    onEvent(event, trigger) {
+      if (event.kind === 'websocket_reconnected') return trigger();
+      if (event.kind !== 'roz_task_deleted' && event.kind !== 'roz_task_event') return;
+      if (event.threadId !== undefined && event.threadId !== (threadId ?? null)) return;
+      if (event.kind === 'roz_task_deleted' || event.titleChanged) setRevision(value => value + 1);
+      else trigger();
+    },
     connectedPollMs: 30_000,
-    disconnectedPollMs: 30_000,
-    refreshOnFocus: true,
+    disconnectedPollMs: 15_000,
   });
-
-  return { events: enabled ? events : [], loaded: enabled && loadedRevision === revision };
+  return { events: enabled ? feed.rows : [], loaded: enabled && feed.through !== undefined, through: feed.through };
 }

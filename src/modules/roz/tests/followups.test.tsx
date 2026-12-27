@@ -48,9 +48,17 @@ const emit = (event: ServerEvent) =>
     for (const cb of [...listeners]) cb(event);
   });
 test('all Roz locales use the same Follow-ups action and membership labels', () => {
+  expect(Object.keys(rozLocales)).toHaveLength(15);
   for (const [locale, labels] of Object.entries(rozLocales)) {
+    expect(labels.threadSide).toBe('Side Chat');
+    expect(labels.threadFollowups).toBe('Follow-ups');
     expect(labels.followupSave, locale).toBe('Follow-up');
     expect(labels.followupSaved, locale).toBe('In Follow-ups');
+    expect(labels.threadMain).toBe('Main');
+    expect(labels.threadNew).toBe('New Side Chat');
+    expect(labels.threadOpen).toBe('Open in Side Chat');
+    expect(labels.threadArchived).toBe('Archived');
+    expect(Object.keys(labels).sort()).toEqual(Object.keys(rozLocales.en).sort());
     expect(labels.followupLocate, locale).toMatch(/\S/);
     expect(labels.followupLocating, locale).toContain('{{page}}');
     expect(labels.followupInterrupted, locale).toMatch(/\S/);
@@ -106,6 +114,9 @@ test.each([false, true])('delivery keeps only task controls in the card (attachm
     i18n.t('roz:reply'), i18n.t('roz:inspectOnRight'), i18n.t('roz:fullPage'),
   ]);
   expect(reply.parentElement!.parentElement!.contains(bookmark)).toBe(false);
+  const open = view.getByRole('button', { name: 'Open in Side Chat' });
+  expect(bookmark.nextElementSibling).toBe(open);
+  expect(reply.parentElement!.parentElement!.contains(open)).toBe(false);
   view.unmount();
 });
 
@@ -287,6 +298,28 @@ test('switching anchors while confirming an excerpt resets both editor fields', 
   tree.unmount();
 });
 
+test('keeps distinct Side Chat placeholders locked and stable as earlier requests finish', async () => {
+  vi.spyOn(api.roz, 'followups').mockImplementation(async () => response([]));
+  const replies: ((r: Response) => void)[] = [];
+  vi.spyOn(api.roz, 'createFollowup').mockImplementation(() => new Promise(resolve => replies.push(resolve)));
+  const view = renderHook(() => useFollowups('side'));
+  await waitFor(() => expect(view.result.current.active).toBe(true));
+  for (const prefix of ['11111111', '22222222']) {
+    const ref = prefix + '-1111-4111-8111-111111111111';
+    act(() => view.result.current.save({ anchor: { kind: 'side_chat', ref }, title: prefix, point: 'Discuss' }));
+  }
+  const rows = view.result.current.items;
+  expect(new Set(rows.map(row => row.id)).size).toBe(2);
+  for (const row of rows) {
+    expect(Number.isSafeInteger(row.id) && row.id < 0).toBe(true);
+    expect(view.result.current.busy(row)).toBe(true);
+  }
+  await act(async () => replies[0](Response.json({ id: 51, version: 1, effect: 'created' })));
+  expect(view.result.current.items.map(row => row.id)).toEqual([rows[0].id]);
+  await act(async () => replies[1](Response.json({ id: 52, version: 1, effect: 'created' })));
+  view.unmount();
+});
+
 test('a later invalidation wins over the in-flight initial read and a stale draft blocks send', async () => {
   let release!: (r: Response) => void;
   const first = new Promise<Response>((resolve) => {
@@ -325,12 +358,12 @@ test('send receipt must match this session and request, not another tab', async 
   expect(listeners.size).toBe(1);
   view.unmount();
 });
-test('MCP items appear on invalidation, only live linked sources navigate, clearing hides the trigger', async () => {
+test('MCP items appear on invalidation, only live linked sources navigate, clearing resets the count', async () => {
   let rows: Followup[] = [];
   const load = vi.spyOn(api.roz, 'followups').mockImplementation(async () => response(rows));
   const tree = render(<MemoryRouter><FollowupsProvider session="main"><FollowupsPanel /></FollowupsProvider></MemoryRouter>);
   await act(async () => { await load.mock.results[0].value; });
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Follow-ups 0' })).toBeTruthy();
   const manual: Followup = { ...item, title: 'Manual', point: '', anchor: { kind: 'manual', ref: 'm' },
     source: { available: false, href: null } };
   rows = [
@@ -352,7 +385,7 @@ test('MCP items appear on invalidation, only live linked sources navigate, clear
   expect(screen.getAllByRole('link')).toHaveLength(1);
   rows = [];
   emit({ kind: 'roz_followups_changed' });
-  await waitFor(() => expect(tree.container.querySelector('button')).toBeNull());
+  await screen.findByRole('button', { name: 'Follow-ups 0' });
   tree.unmount();
 });
 

@@ -19,6 +19,7 @@ import {
   formatRozTaskReplyPrefix,
   replaceRozTaskReplyPrefix,
 } from '@/modules/roz/RozTaskEventCard';
+import { RozPresenceContext } from '@/modules/roz/context/RozPresenceContext';
 import { deriveRozOverview, useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import { useArchivedMainTurns } from '@/modules/roz/hooks/useArchivedMainTurns';
 import { useTaskSession } from '@/modules/roz/hooks/useTaskSession';
@@ -33,6 +34,7 @@ import type { ChatHostExtension } from '@/shared/types';
 import { matchesTaskScope, taskListGroup } from '@shared/roz';
 import type { RozDetail, RozTask, RozTaskEvent, RozTaskSessionContext } from '@shared/roz';
 
+vi.mock('@/modules/auth', () => ({ useAuth: () => ({ user: { id: 7 } }) }));
 const rozApi = vi.hoisted(() => ({
   followups: vi.fn(async () => Response.json({mode:'manual',serverNow:Date.now(),items:[]})),
   workspace: vi.fn(),
@@ -1366,7 +1368,7 @@ describe('roz UI', () => {
       ),
     );
 
-    const { result } = renderHook(() => useRozSession(true, wsSubscribe));
+    const { result } = renderHook(() => useRozSession(true, wsSubscribe), { wrapper: MemoryRouter });
     await waitFor(() => assert.equal(result.current.ready, true));
     for (const next of ['小维', '']) {
       name = next;
@@ -1670,7 +1672,7 @@ describe('roz UI', () => {
         }),
       ),
     );
-    const { result, rerender } = renderHook(() => useRozSession(true, wsSubscribe));
+    const { result, rerender } = renderHook(() => useRozSession(true, wsSubscribe), { wrapper: MemoryRouter });
     await waitFor(() => assert.equal(result.current.ready, true));
     const firstReference = result.current;
     rerender();
@@ -1692,7 +1694,7 @@ describe('roz UI', () => {
         }),
       ),
     );
-    const { result } = renderHook(() => useRozSession(true, wsSubscribe));
+    const { result } = renderHook(() => useRozSession(true, wsSubscribe), { wrapper: MemoryRouter });
     await waitFor(() => assert.ok(result.current.error.length > 0));
     assert.equal(result.current.ready, false);
     assert.equal(result.current.id, '');
@@ -2349,6 +2351,23 @@ describe('roz UI', () => {
     assert.ok(view.getByRole('button', { name: chip + ':' + tasks.length }));
   });
 
+  it('includes pending Side Chats outside the overview page exactly once in mixed attention totals', async () => {
+    rozApi.tasks.mockImplementation(async () => Response.json([
+      { id: 'issue', title: 'Failed', status: 'failed', updated: 3 },
+      { id: 'main', title: 'Main question', status: 'waiting', updated: 2 },
+      { id: 'side', title: 'Side question', status: 'waiting', originThreadId: 'a', updated: 1 },
+    ]));
+    const threads = [{ threadId: 'a', latestId: 1, version: 1, pending: 4, running: 0 }];
+    const view = render(<MemoryRouter initialEntries={['/roz']}>
+      <RozPresenceContext.Provider value={{ owner: '7', threads, unread: false, mainSessionRunning: false }}>
+        <RozPage>chat</RozPage>
+      </RozPresenceContext.Provider>
+    </MemoryRouter>);
+    const attention = await view.findByRole('link', { name: 'statusAttention:6' });
+    expect(attention.getAttribute('href')).toBe('/roz/tasks?view=attention');
+    expect(view.container.querySelector('nav .roz-task-badge')?.textContent).toBe('5');
+  });
+
   it.each(['/roz/tasks', '/roz/tasks?view=active'])('keeps active counts and rows aligned on %s', async route => {
     const tasks = ['running', 'queued', 'awaitingResult', 'scheduled', 'paused'].map(displayStatus => ({
       id: displayStatus, title: 'Task ' + displayStatus, status: 'running', displayStatus, updated: 1,
@@ -2359,7 +2378,10 @@ describe('roz UI', () => {
     await view.findByText('activeSubtitle:3');
     expect(rozApi.tasks).not.toHaveBeenCalled();
     assert.ok(view.getByRole('button', { name: 'statusActive:3' }));
-    assert.equal(view.container.querySelector('nav a[href="/roz/tasks"]')?.textContent, 'common:tabs.tasks3');
+    const taskNav = view.container.querySelector('nav a[href="/roz/tasks"]')!;
+    expect(taskNav.getAttribute('aria-description')).toContain('statusActive:3');
+    expect(taskNav.querySelector('.roz-running-dot')).toBeTruthy();
+    expect(taskNav.querySelector('.roz-task-badge')).toBeNull();
     const group = route === '/roz/tasks'
       ? (await view.findByRole('heading', { name: 'inProgress 3' })).closest('section')!
       : view.container;

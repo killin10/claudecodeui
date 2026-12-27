@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
+import { useAuth } from '@/modules/auth';
+import { normalizeRozEventHash, parseRozReplyEventId } from '@/modules/roz/utils/rozNavigation';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import { api, readApiJson } from '@/shared/api';
 import { createClientToken } from '@/shared/utils';
 import type { RozWorkspaceSelection, ChatExecutionOverride, Project, ServerEvent } from '@/shared/types';
-import type { RozExecution } from '@shared/roz';
+import type { RozEventLocation, RozExecution, RozThreadDetail } from '@shared/roz';
 
 type OpenedSession = {
   sessionId: string;
@@ -30,7 +33,41 @@ type RozSessionBinding =
     error: string;
   };
 
-type RozSessionState = RozSessionBinding & { displayName: string; retry: () => void };
+type RozSessionState = RozSessionBinding & {
+  displayName: string; retry: () => void; thread?: RozThreadDetail; threadId?: string;
+};
+
+const empty: RozSessionBinding = { ready: false, id: '', error: '' };
+const validThread = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+/** Legacy anchors have no thread. Resolve before opening a binding or applying a reply transform. */
+function useThreadRoute(open: boolean, owner: string, attempt: number) {
+  const { key, search, hash, state } = useLocation();
+  const navigate = useNavigate();
+  const ids = new URLSearchParams(search).getAll('thread');
+  const invalid = ids.length > 1 || (ids.length === 1 && !validThread.test(ids[0]));
+  const event = open && !ids.length
+    ? parseRozReplyEventId(hash) ?? Number(/^#roz-event-(\d+)$/.exec(normalizeRozEventHash(hash))?.[1]) : 0;
+  const visit = event ? owner + ':' + key : '';
+  // Resolve by visit rather than event number: back/forward can revisit the same event.
+  const [location, setLocation] = useState<{ visit: string; failed: boolean }>();
+  useEffect(() => {
+    if (!visit) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+    void api.roz.eventLocation(event, { signal }).then(readApiJson<RozEventLocation>).then(row => {
+      if (signal.aborted) return;
+      if (row.eventId !== event || (row.threadId !== null && !validThread.test(row.threadId))) throw new Error();
+      if (row.threadId) navigate({ search: '?thread=' + row.threadId, hash }, { replace: true, state });
+      else setLocation({ visit, failed: false });
+    }).catch(() => { if (!controller.signal.aborted) setLocation({ visit, failed: true }); });
+    return () => controller.abort();
+  }, [visit, event, navigate, state, hash, attempt]);
+  return {
+    id: ids[0], invalid: invalid || Boolean(visit && location?.visit === visit && location.failed),
+    locating: Boolean(visit && location?.visit !== visit),
+  };
+}
 
 const markNotReady = (previous: RozSessionBinding, error = ''): RozSessionBinding => ({
   ready: false,
@@ -54,18 +91,39 @@ export function useRozSession(
   // Keep the last id mounted while another tab is open. Recheck it before enabling input
   // on return, since a model change in Settings may have allocated a different binding.
   // Discriminated on `ready`: when true, `id` (non-empty), `selection`, and `execution` are always defined.
-  const [binding, setBinding] = useState<RozSessionBinding>({ id: '', ready: false, error: '' });
+  const [binding, setBinding] = useState<RozSessionBinding>(empty);
   // Monotonic trigger incremented on manual retry, focus, or settings-change events to re-open the binding.
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const { user } = useAuth();
+  const owner = String(user?.id ?? user?.username ?? '');
+  const route = useThreadRoute(open, owner, attempt);
+  // Tasks and Settings keep the last conversation mounted. A different owner or
+  // query invalidates its selection synchronously, before any effects can run.
+  const [scope, setScope] = useState({ owner, id: route.id });
+  const threadId = open ? route.id : scope.id;
+  const invalid = open && route.invalid;
+  // The detail doubles as the archive gate. Never open a provider for a read-only thread.
+  const [thread, setThread] = useState<RozThreadDetail>();
+  if (scope.owner !== owner || scope.id !== threadId || (invalid && (binding.id || thread))) {
+    setScope({ owner, id: threadId });
+    setBinding(empty);
+    setThread(undefined);
+  }
   // A menu pick must finish saving before the workspace accepts the next message.
-  const savingDefaults = useRef(false);
-  // Retains one idempotency token per logical execution-defaults patch across retries until inputs change or saving succeeds.
+  const savingDefaults = useRef<AbortController>();
+  // Retain idempotency only across retries of one conversation's defaults patch.
   const pendingDefaultsTokenRef = useRef<{ key: string; token: string } | null>(null);
+  useEffect(() => () => {
+    savingDefaults.current?.abort();
+    savingDefaults.current = undefined;
+    pendingDefaultsTokenRef.current = null;
+  }, [owner, threadId]);
 
   const updateDefaults = useCallback<ChatExecutionOverride['updateDefaults']>(async (patch) => {
     if (savingDefaults.current) return false;
-    savingDefaults.current = true;
+    const controller = new AbortController();
+    savingDefaults.current = controller;
     setBinding((previous) => markNotReady(previous));
     const patchKey = JSON.stringify({
       model: patch.model,
@@ -75,7 +133,6 @@ export function useRozSession(
     if (pendingDefaultsTokenRef.current?.key !== patchKey) {
       pendingDefaultsTokenRef.current = { key: patchKey, token: createClientToken() };
     }
-    const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);
     try {
       await readApiJson(
@@ -84,10 +141,12 @@ export function useRozSession(
           { signal: controller.signal },
         ),
       );
+      if (savingDefaults.current !== controller) return false;
       pendingDefaultsTokenRef.current = null;
       retry();
       return true;
     } catch (cause) {
+      if (savingDefaults.current !== controller) return false;
       setBinding((previous) =>
         markNotReady(
           previous,
@@ -97,12 +156,14 @@ export function useRozSession(
       return false;
     } finally {
       window.clearTimeout(timeout);
-      savingDefaults.current = false;
+      if (savingDefaults.current === controller) savingDefaults.current = undefined;
     }
   }, [retry, t]);
 
+  const bindEnabled = open && (!route.locating || binding.ready);
   useEffect(() => {
-    if (!open) {
+    if (invalid) return;
+    if (!bindEnabled) {
       setBinding((previous) =>
         previous.ready || previous.error ? markNotReady(previous) : previous,
       );
@@ -114,9 +175,25 @@ export function useRozSession(
     let current = true;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);
-    void api.roz.openSession({ signal: controller.signal })
-      .then((response) => readApiJson<OpenedSession>(response))
-      .then(({ sessionId, execution, initialTitle, details }) => {
+    const { signal } = controller;
+    async function bind() {
+      if (threadId) {
+        const detail = await readApiJson<RozThreadDetail>(await api.roz.thread(threadId, { signal }));
+        if (!current) return;
+        if (detail.id !== threadId) throw new Error(t('messages.notFound'));
+        setThread(detail);
+        if (detail.archivedAt) {
+          setBinding(empty);
+          return;
+        }
+      }
+      const response = await api.roz.openSession({ threadId, signal });
+      return readApiJson<OpenedSession>(response);
+    }
+    void bind()
+      .then(result => {
+        if (!result) return;
+        const { sessionId, execution, initialTitle, details } = result;
         if (!current || savingDefaults.current) return;
         const project = details?.project;
         if (!sessionId || !project?.projectId || !execution?.provider) {
@@ -160,7 +237,7 @@ export function useRozSession(
         const message = controller.signal.aborted || cause instanceof TypeError
           ? t('messages.networkError')
           : cause.message;
-        setBinding((previous) => withBindingError(previous, message));
+        setBinding(previous => threadId ? { ...empty, error: message } : withBindingError(previous, message));
       })
       .finally(() => window.clearTimeout(timeout));
     return () => {
@@ -168,24 +245,32 @@ export function useRozSession(
       controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [open, attempt, t, updateDefaults]);
+  }, [bindEnabled, owner, threadId, invalid, attempt, t, updateDefaults]);
 
   useEffect(() => {
     if (!open) return;
     const unsubscribe = subscribe((event) => {
-      if (event.kind === 'roz_settings_changed' && event.executionChanged !== false) retry();
+      if (event.kind === 'websocket_reconnected' || (event.kind === 'roz_settings_changed' && event.executionChanged !== false)) retry();
+      if (event.threadId === (threadId ?? null) && (event.kind === 'roz_thread_changed' || event.kind === 'roz_session_bound')) {
+        if (event.change === 'archive' || event.kind === 'roz_session_bound') setBinding(empty);
+        retry();
+      }
+      if (threadId && (event.kind === 'roz_followups_changed' || event.kind === 'roz_task_deleted')) retry();
     });
     window.addEventListener('focus', retry);
     return () => {
       unsubscribe();
       window.removeEventListener('focus', retry);
     };
-  }, [open, retry, subscribe]);
+  }, [open, retry, subscribe, threadId]);
 
   return useMemo<RozSessionState>(() => {
-    const state = { ...binding, retry, displayName };
+    const base = { retry, displayName, threadId };
+    if (invalid) return { ...base, ...empty, error: t('messages.notFound') };
+    if (route.locating) return { ...base, ...markNotReady(binding) };
+    const state = { ...binding, ...base, thread };
     return binding.execution
       ? { ...state, execution: { ...binding.execution, displayTitle: displayName } }
       : state;
-  }, [binding, retry, displayName]);
+  }, [binding, retry, displayName, thread, threadId, route.locating, invalid, t]);
 }

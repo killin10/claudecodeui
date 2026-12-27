@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 
 import { ExecutionSelect } from '@/modules/roz/ExecutionSelect';
 import { TaskDependencies } from '@/modules/roz/TaskDependencies';
+import { useThreadReadOnly } from '@/modules/roz/context/RozPresenceContext';
 import { TaskEditButton } from '@/modules/roz/TaskEditButton';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
 import { TaskPathCopy } from '@/modules/roz/TaskPathCopy';
@@ -143,6 +144,7 @@ export function TaskDashboard({ task, detail, busy, change, clearError, children
   clearError: () => void;
 }) {
   const { t } = useTranslation('roz');
+  const readOnly = useThreadReadOnly(task.originThreadId);
   // Only edited fields override the live task snapshot. Closing the editor discards both overrides.
   const [draft, setDraft] = useState<Edits & { catalogPath?: string }>();
   // Keep a destructive confirmation scoped to the revision the user inspected.
@@ -165,7 +167,7 @@ export function TaskDashboard({ task, detail, busy, change, clearError, children
       <section className="rounded-xl border bg-card text-xs">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
           <h3 className="flex items-center gap-2 text-sm font-semibold"><Settings2 aria-hidden size={15} />{t('taskManagement')}</h3>
-          {!draft && <TaskEditButton disabled={busy || Boolean(task.deletion)} onClick={() => setDraft({})} />}
+          {!readOnly && !draft && <TaskEditButton disabled={busy || Boolean(task.deletion)} onClick={() => setDraft({})} />}
         </div>
         {!draft ? <Properties task={task} /> : (
           <fieldset disabled={busy} className="min-w-0 space-y-3 p-4 disabled:opacity-60">
