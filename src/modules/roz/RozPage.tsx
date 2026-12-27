@@ -368,12 +368,11 @@ export function RozPage({
     if (workspacePanels.get(panelKey)?.kind === 'task') workspacePanels.delete(panelKey);
     setSelection(null);
   }, [panelKey]);
-  const observe = useCallback((id: string, source?: RozTask | 'dropdown') => {
+  const observe = useCallback((id: string, source?: RozTask) => {
     onSelectChat?.();
-    // Only routes, historical links and the native dropdown need a reverse lookup.
-    const task = source && source !== 'dropdown' ? source
-      : overview.sessionTasks.find(item => item.latestSessionId === id || item.latestReviewSessionId === id);
-    const pinned = source === 'dropdown' && (!task || activeRozSessionId(task) !== id);
+    const task = source ?? overview.sessionTasks.find(item => item.latestSessionId === id || item.latestReviewSessionId === id);
+    // The inspector can pick a non-live role. Routes and historical links still follow the live session.
+    const pinned = Boolean(source && activeRozSessionId(source) !== id);
     if (task) {
       workspacePanels.set(panelKey, {
         kind: 'task', taskId: task.id, role: task.latestReviewSessionId === id ? 'reviewer' : 'executor',
@@ -685,7 +684,7 @@ export function RozPage({
         </DialogContent>
       </Dialog>}
       {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks}
-        onSelectSession={id => observe(id, 'dropdown')} onClose={close} onQuote={archived ? undefined : quoteTask} onResolved={resolved} />}
+        onSelectSession={observe} onClose={close} onQuote={archived ? undefined : quoteTask} onResolved={resolved} />}
       </div>
       {!main &&
         (settings ? (

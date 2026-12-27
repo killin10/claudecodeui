@@ -91,23 +91,23 @@ it('gives explicit observation priority over a saved file and restores only the 
     </MemoryRouter>,
   );
   const first = mount({ rozObserveSessionId: 'exec' });
-  await first.findByRole('combobox');
+  await first.findByRole('complementary', { name: 'Roz task' });
   expect(api.getFiles).not.toHaveBeenCalled();
   fireEvent.click(first.getByText('Open file'));
   await first.findByText('consumed:/beta/new.ts');
-  expect(first.queryByRole('combobox')).toBeNull();
+  expect(first.queryByRole('complementary', { name: 'Roz task' })).toBeNull();
   first.unmount();
 
   const second = mount();
   await second.findByText('consumed:/beta/new.ts');
   fireEvent.click(await second.findByRole('button', { name: '1 active' }));
   fireEvent.click(second.getByRole('button', { name: 'View on right', description: 'Build' }));
-  await second.findByRole('combobox');
+  await second.findByRole('complementary', { name: 'Roz task' });
   expect(second.getByText('consumed:')).toBeTruthy();
   second.unmount();
 
   const third = mount();
-  await third.findByRole('combobox');
+  await third.findByRole('complementary', { name: 'Roz task' });
   expect(third.getByText('consumed:')).toBeTruthy();
   expect(api.getFiles).toHaveBeenCalledTimes(1);
 });

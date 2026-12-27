@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ExternalLink, Eye, X } from 'lucide-react';
+import { ExternalLink, Eye, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
@@ -28,7 +28,7 @@ function readRatio() {
 
 /** RozPage's task transcript, in a desktop split or a mobile overlay. */
 export function SessionInspector({ compact, sessionId, tasks, onSelectSession, onClose, onQuote, onResolved }: {
-  compact?: boolean; sessionId: string; tasks: RozTask[]; onSelectSession: (id: string) => void; onClose: () => void;
+  compact?: boolean; sessionId: string; tasks: RozTask[]; onSelectSession: (id: string, task: RozTask) => void; onClose: () => void;
   onQuote?: (context: RozTaskSessionContext, origin: RozTask) => void;
   onResolved?: (context: RozTaskSessionContext | null) => void;
 }) {
@@ -36,7 +36,15 @@ export function SessionInspector({ compact, sessionId, tasks, onSelectSession, o
   const { context, error, refresh } = useTaskSession(sessionId);
   const { openFileInEditor } = usePaletteOps();
   const cwd = context?.cwd;
-  const { origin, readOnly } = useTaskOrigin(context?.taskId, tasks.find(task => task.id === context?.taskId));
+  // Keep the title and role buttons mounted while the new session context loads.
+  const known = tasks.find(task => context ? task.id === context.taskId
+    : task.latestSessionId === sessionId || task.latestReviewSessionId === sessionId);
+  const { origin, readOnly } = useTaskOrigin(context?.taskId ?? known?.id, known);
+  const title = context?.taskTitle ?? origin?.title ?? t('taskSession');
+  const sessions = origin?.latestSessionId && origin.latestReviewSessionId ? [
+    { id: origin.latestSessionId, label: t('executorRole') },
+    { id: origin.latestReviewSessionId, label: t('reviewerRole') },
+  ] : null;
   useEffect(() => {
     if (context !== undefined) onResolved?.(context);
   }, [context, onResolved]);
@@ -91,25 +99,27 @@ export function SessionInspector({ compact, sessionId, tasks, onSelectSession, o
       }} onKeyUp={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') saveRatio(); }}>
       <span className="h-7 w-1 rounded-full bg-border" />
     </div>}
-    <header className="scrollbar-hide flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap border-b px-2 text-xs">
+    <header className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1.5 text-xs">
+      <div className="flex min-w-0 grow items-center gap-1.5">
         {context && <TaskProviderIcon {...context} />}
-        <label className="relative inline-flex min-w-12 flex-1">
-        <select style={{ backgroundImage: 'none' }} aria-label={t('taskSession')} value={sessionId} onChange={e => onSelectSession(e.target.value)}
-          className="w-full appearance-none truncate rounded border bg-background py-1 ps-1.5 pe-5 font-semibold">
-          {!tasks.some(task => task.latestSessionId === sessionId || task.latestReviewSessionId === sessionId)
-            && <option value={sessionId}>{context?.taskTitle ?? t('taskSession')}</option>}
-          {tasks.map(task => <optgroup key={task.id} label={task.title}>
-            {task.latestSessionId && <option value={task.latestSessionId}>{task.title}{task.latestReviewSessionId && ' · ' + t('executorRole')}</option>}
-            {task.latestReviewSessionId && <option value={task.latestReviewSessionId}>{task.title} · {t('reviewerRole')}</option>}
-          </optgroup>)}
-        </select><ChevronDown size={12} className="pointer-events-none absolute top-1/2 end-1 -translate-y-1/2" /></label>
-        {context && <TaskReviewStatus policy={tasks.find(task => task.id === context.taskId)?.reviewPolicy} />}
+        <h2 className="w-24 grow truncate font-semibold" title={title}>{title}</h2>
+        {origin && sessions && <div role="group" aria-label={t('taskSession')} className="inline-flex shrink-0 rounded-md bg-muted p-0.5">
+          {sessions.map(({ id, label }) => <button key={id} type="button" aria-pressed={sessionId === id}
+            onClick={() => onSelectSession(id, origin)}
+            className="rounded px-2 py-1 font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
+            {label}
+          </button>)}
+        </div>}
+      </div>
+      <div className="ms-auto flex max-w-full flex-wrap items-center gap-1.5">
+        <TaskReviewStatus policy={origin?.reviewPolicy} />
         {context && <><span className="rounded-full border bg-muted/35 px-2 py-0.5"><TaskStatus status={context.displayStatus} /></span><span className="font-mono">{t('runNumber', { number: context.runNumber })}</span></>}
-        <div className="ms-auto flex items-center gap-1.5">
+        <div className="ms-auto flex max-w-full flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
           {context && onQuote && <TaskStopButton key={context.runId} context={context} refresh={refresh} />}
           <Link className="inline-grid size-7 shrink-0 place-items-center rounded border" to={rozSessionLink(sessionId)} aria-label={t('fullPage')} title={t('fullPage')}><ExternalLink size={14} /></Link>
           <button type="button" className="rounded border p-1" aria-label={t('common:buttons.close')} onClick={onClose}><X size={14} /></button>
         </div>
+      </div>
     </header>
     {context ? <ObservedTranscript key={sessionId + ':' + context.runId} provider={context.provider} sessionId={sessionId}
       title={context.taskTitle} openFile={openFile} expectLive={context.runState === 'active' && context.displayStatus === 'running'} />

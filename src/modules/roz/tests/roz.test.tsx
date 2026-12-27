@@ -241,6 +241,45 @@ describe('roz UI', () => {
     }
   });
 
+  it.each([false, true])('shows only the current inspector title without a review session (compact: %s)', async compact => {
+    const tasks = [
+      { id: 'one', title: 'Old title', latestSessionId: 'exec' },
+      { id: 'two', title: 'Other task', latestSessionId: 'other', latestReviewSessionId: 'review' },
+    ] as RozTask[];
+    rozApi.taskSession.mockResolvedValueOnce(Response.json({
+      taskId: 'one', taskTitle: 'Current title', provider: 'pi', displayStatus: 'running', runNumber: 1,
+    }));
+    const view = render(<MemoryRouter><SessionInspector compact={compact} sessionId="exec" tasks={tasks}
+      onSelectSession={vi.fn()} onClose={vi.fn()} /></MemoryRouter>);
+    await view.findByText('observing:exec');
+    expect(view.container.querySelector('select, optgroup, [aria-pressed]')).toBeNull();
+    expect(view.getByTitle('Current title').textContent).toBe('Current title');
+    expect(view.queryByText('Other task')).toBeNull();
+  });
+
+  it('switches both ways within the compact inspector and marks the selected session', async () => {
+    const task = { id: 'one', title: 'Build', latestSessionId: 'exec', latestReviewSessionId: 'review' } as RozTask;
+    const select = vi.fn();
+    const inspector = (id: string) => {
+      rozApi.taskSession.mockResolvedValueOnce(Response.json({
+        taskId: task.id, taskTitle: task.title, provider: 'pi', displayStatus: 'running', runNumber: 1,
+      }));
+      return <MemoryRouter><SessionInspector compact sessionId={id} tasks={[task]}
+        onSelectSession={select} onClose={vi.fn()} /></MemoryRouter>;
+    };
+    const view = render(inspector('exec'));
+    await view.findByText('observing:exec');
+    expect(view.queryByRole('combobox')).toBeNull();
+    expect(view.getByRole('button', { name: 'executorRole', pressed: true })).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: 'reviewerRole', pressed: false }));
+    expect(select).toHaveBeenCalledWith('review', task);
+    view.rerender(inspector('review'));
+    await view.findByText('observing:review');
+    expect(view.getByRole('button', { name: 'reviewerRole', pressed: true })).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: 'executorRole', pressed: false }));
+    expect(select).toHaveBeenLastCalledWith('exec', task);
+  });
+
   it('follows live task roles and native replacements unless the inspector pins a session', async () => {
     const wide = vi.spyOn(window, 'matchMedia').mockReturnValue({
       matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -271,14 +310,14 @@ describe('roz UI', () => {
       expect(view.getByRole('button', { name: 'roz:observing' }).getAttribute('aria-pressed')).toBe('true');
       expect(view.getByRole('link', { name: 'roz:fullPage' }).getAttribute('href')).toBe('/session/retired');
       await update({ title: 'Build patch', reviewPolicy: { enabled: true, round: 0, maxRounds: 3 } });
-      await view.findByRole('option', { name: 'Build patch' });
+      await view.findByTitle('Build patch');
       expect(view.getByText('reviewerRole 0/3')).toBeTruthy();
       await update({ latestReviewSessionId: 'review', reviewPolicy: null });
       expect(view.queryByText('reviewerRole 0/3')).toBeNull();
       await view.findByText('observing:review');
       await update({ latestReviewSessionId: 'review2' });
       await view.findByText('observing:review2');
-      fireEvent.change(view.getByRole('combobox'), { target: { value: 'exec' } });
+      fireEvent.click(view.getByRole('button', { name: 'executorRole', pressed: false }));
       await view.findByText('observing:exec');
       fireEvent.click(chip);
       expect(view.getByRole('button', { name: 'inspectOnRight', description: 'Build patch' }).getAttribute('aria-pressed')).toBe('false');
@@ -289,11 +328,11 @@ describe('roz UI', () => {
       view.unmount();
       const restored = mount();
       await restored.findByText('observing:exec');
-      fireEvent.change(restored.getByRole('combobox'), { target: { value: 'review3' } });
+      fireEvent.click(restored.getByRole('button', { name: 'reviewerRole', pressed: false }));
       await restored.findByText('observing:review3');
       await update({ activeSessionRole: 'executor' });
       await restored.findByText('observing:exec2');
-      fireEvent.change(restored.getByRole('combobox'), { target: { value: 'review3' } });
+      fireEvent.click(restored.getByRole('button', { name: 'reviewerRole', pressed: false }));
       await restored.findByText('observing:review3');
       fireEvent.click(restored.getByRole('button', { name: 'roz:inspectOnRight' }));
       await restored.findByText('observing:exec2');
@@ -331,7 +370,7 @@ describe('roz UI', () => {
       fireEvent.click(await first.findByRole('button', { name: 'statusActive:2' }));
       fireEvent.click(first.getByRole('button', { name: 'inspectOnRight', description: 'First' }));
       await first.findByText('observing:exec');
-      fireEvent.change(first.getByRole('combobox'), { target: { value: 'review' } });
+      fireEvent.click(first.getByRole('button', { name: 'reviewerRole', pressed: false }));
       await first.findByText('observing:review');
       first.unmount();
       expect(workspacePanels.get('roz:')).toEqual({ kind: 'task', taskId: 'one', role: 'reviewer', pinnedSessionId: 'review' });
