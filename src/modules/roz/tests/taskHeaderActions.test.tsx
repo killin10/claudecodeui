@@ -20,19 +20,29 @@ function group(tasks: RozTask[], label: string, observe?: () => void, selected: 
 }
 
 describe('task headers', () => {
-  it('identifies the review session and links back to its executor', () => {
-    const context = { taskId: 't1', taskTitle: 'Review', provider: 'pi', model: 'model', role: 'reviewer',
-      otherSessionId: 'exec', runNumber: 2, status: 'running', displayStatus: 'running' } as RozTaskSessionContext;
+  it.each([
+    ['reviewer', 'reviewerRole', 'executorRole', 'exec/1', '/session/exec%2F1'],
+    ['executor', 'executorRole', 'reviewerRole', 'review', '/session/review'],
+  ] as const)('marks the current %s segment and links only the other session', (role, current, other, otherSessionId, href) => {
+    const context = { taskId: 't1', taskTitle: 'Review', provider: 'pi', model: 'model', role, otherSessionId,
+      runNumber: 2, status: 'running', displayStatus: 'running', questionEvent: 9 } as RozTaskSessionContext;
     const ui = render(<MemoryRouter><TaskSessionIdentity context={context} refresh={vi.fn()} /></MemoryRouter>);
-    expect(ui.getByText('reviewerRole')).toBeTruthy();
-    expect(ui.getByRole('link', { name: 'viewExecutionSession' }).getAttribute('href')).toBe('/session/exec');
+    const segments = within(ui.getByRole('group', { name: 'taskSession' }));
+    expect(segments.getByText(current).getAttribute('aria-current')).toBe('page');
+    expect(segments.getAllByRole('link')).toHaveLength(1);
+    expect(segments.getByRole('link', { name: other }).getAttribute('href')).toBe(href);
+    expect(ui.getByRole('link', { name: 'taskDetails' }).getAttribute('href')).toBe('/roz/tasks/t1');
+    expect(ui.container.querySelector('a[href="/roz#roz-event-9"]')).toBeTruthy();
   });
 
   it('exposes the executor, metadata and run in the full-page identity', () => {
-    const context = { taskId: 't1', taskTitle: 'Approve', provider: 'pi', model: 'test-model', cwd: '/fixture', runNumber: 3, displayStatus: 'running', status: 'running', runState: 'active' } as RozTaskSessionContext;
+    const context = { taskId: 't1', taskTitle: 'Approve', provider: 'pi', model: 'test-model', cwd: '/fixture', role: 'executor', otherSessionId: null, runNumber: 3, displayStatus: 'running', status: 'running', runState: 'active' } as RozTaskSessionContext;
     const ui = render(<MemoryRouter><TaskSessionIdentity context={context} refresh={vi.fn()} /></MemoryRouter>);
     expect(ui.getByRole('img', { name: 'Pi' }).getAttribute('title')).toContain('/fixture');
     expect(ui.getByRole('heading', { name: 'Approve' })).toBeTruthy();
+    expect(ui.queryByRole('group')).toBeNull();
+    expect(ui.queryByText('executorRole')).toBeNull();
+    expect(ui.getByText('runNumber')).toBeTruthy();
     expect(ui.getByRole('button', { name: 'chat:input.stop' })).toBeTruthy();
   });
 

@@ -100,10 +100,10 @@ export default function WorkspaceHeader({
   };
 
   return (
-    <header className={cn('pwa-header-safe flex-shrink-0 border-b border-border/60 bg-background/95 backdrop-blur-sm sm:px-4',
-      taskIdentity ? 'px-1.5 py-1' : 'px-3 py-1.5 sm:py-2')}>
-      <div className={taskIdentity ? 'scrollbar-hide flex min-w-0 items-center gap-2 overflow-x-auto whitespace-nowrap' : 'flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3'}>
-        <div className={taskIdentity ? 'flex shrink-0 items-center gap-1 sm:gap-1.5' : 'flex min-w-0 items-center gap-2 sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]'}>
+    <header className={cn('flex-shrink-0 border-b border-border/60 bg-background/95 backdrop-blur-sm sm:px-4',
+      taskIdentity ? 'flex h-10 items-center px-1.5' : 'pwa-header-safe px-3 py-1.5 sm:py-2')}>
+      <div className={taskIdentity ? 'flex w-full min-w-0 items-center gap-1 whitespace-nowrap' : 'flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3'}>
+        <div className={taskIdentity ? 'relative flex min-w-0 flex-1 items-center gap-0.5 [container-type:inline-size] sm:gap-1' : 'flex min-w-0 items-center gap-2 sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]'}>
           {isMobile && onMenuClick && <MobileMenuButton onMenuClick={onMenuClick} />}
           {taskIdentity || <WorkspaceTitle
             activeTab={activeTab}
@@ -112,12 +112,13 @@ export default function WorkspaceHeader({
             shouldShowTasksTab={shouldShowTasksTab}
             onRenameSession={onRenameSession}
           />}
-          <WorkspaceConnectionStatus />
+          <WorkspaceConnectionStatus compact={Boolean(taskIdentity)} />
           {!taskIdentity && isMobile && onMenuClick && <RozHeaderChip className="ml-auto md:hidden" />}
         </div>
 
-        <div className={taskIdentity ? 'min-w-20 flex-1' : '-mx-3 min-w-0 sm:mx-0 sm:flex-1'}>
-          <div className="relative ml-auto w-fit max-w-full">
+        {/* Only the tab strip scrolls. Reserve one icon on phones and up to half the header on desktop. */}
+        <div className={taskIdentity ? 'w-[clamp(3rem,100%-19rem,50%)] shrink-0 [container-type:inline-size]' : '-mx-3 min-w-0 sm:mx-0 sm:flex-1'}>
+          <div className={cn('relative ml-auto w-fit max-w-full', taskIdentity && '[@container(max-width:10rem)]:[&>button]:hidden [@container(max-width:10rem)]:[&>.pointer-events-none]:w-2')}>
             {canScrollLeft && (
               <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 bg-gradient-to-r from-background via-background/90 to-transparent" />
             )}
@@ -128,6 +129,7 @@ export default function WorkspaceHeader({
                 'scrollbar-hide max-w-full scroll-smooth overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]',
                 !taskIdentity && 'px-3',
                 hasOverflow ? 'sm:px-9' : 'sm:pl-3 sm:pr-0',
+                taskIdentity && '[@container(max-width:10rem)]:!px-0 [@container(max-width:10rem)]:[&_[role=tab]>.truncate]:hidden',
               )}
             >
               <WorkspaceTabs

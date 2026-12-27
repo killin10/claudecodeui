@@ -8,7 +8,7 @@ import { useWebSocket } from '@/shared/context/WebSocketContext';
  * every tab: while the socket is down nothing typed into the chat can reach the
  * server. Shows nothing while connected or during the first handshake.
  */
-export default function WorkspaceConnectionStatus() {
+export default function WorkspaceConnectionStatus({ compact }: { compact?: boolean }) {
   const { t } = useTranslation();
   const { connectionStatus } = useWebSocket();
   const isDisconnected = connectionStatus === 'disconnected';
@@ -31,10 +31,11 @@ export default function WorkspaceConnectionStatus() {
         <span
           aria-hidden="true"
           title={description}
-          className="inline-flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300"
+          className={compact ? 'shrink-0 text-amber-800 dark:text-amber-300'
+            : 'inline-flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300'}
         >
           <WifiOff className="h-3.5 w-3.5 flex-shrink-0" />
-          <span className="sm:hidden xl:inline">{t('status.reconnecting')}</span>
+          {!compact && <span className="sm:hidden xl:inline">{t('status.reconnecting')}</span>}
         </span>
       )}
     </>

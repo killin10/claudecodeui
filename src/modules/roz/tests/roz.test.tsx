@@ -253,8 +253,29 @@ describe('roz UI', () => {
       onSelectSession={vi.fn()} onClose={vi.fn()} /></MemoryRouter>);
     await view.findByText('observing:exec');
     expect(view.container.querySelector('select, optgroup, [aria-pressed]')).toBeNull();
-    expect(view.getByTitle('Current title').textContent).toBe('Current title');
+    const title = view.getByRole('link', { name: 'taskDetails' });
+    expect(title.getAttribute('href')).toBe('/roz/tasks/one');
+    expect(title.title).toBe('Current title');
+    expect(title.textContent).toBe('Current title');
     expect(view.queryByText('Other task')).toBeNull();
+  });
+
+  it('keeps the inspector available when dismissing a rejected stop', async () => {
+    const session = { taskId: 'one', taskTitle: 'Build', provider: 'pi', runState: 'active', runId: 'run',
+      status: 'running', displayStatus: 'running', runNumber: 1, revision: 7 };
+    rozApi.taskSession.mockResolvedValueOnce(Response.json(session)).mockResolvedValueOnce(Response.json(session));
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ error: 'Revision conflict' }, { status: 409 }));
+    const close = vi.fn();
+    const view = render(<MemoryRouter><SessionInspector sessionId="exec"
+      tasks={[{ id: 'one', title: 'Build', latestSessionId: 'exec' } as RozTask]}
+      onSelectSession={vi.fn()} onClose={close} onQuote={vi.fn()} /></MemoryRouter>);
+    fireEvent.click(await view.findByRole('button', { name: 'chat:input.stop' }));
+    const alert = await view.findByRole('alert');
+    expect(alert.textContent).toContain('Revision conflict');
+    fireEvent.click(within(alert).getByRole('button', { name: 'common:buttons.close' }));
+    expect(view.queryByRole('alert')).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    expect(view.getByRole('link', { name: 'fullPage' }).getAttribute('href')).toBe('/session/exec');
   });
 
   it('switches both ways within the compact inspector and marks the selected session', async () => {
@@ -270,11 +291,13 @@ describe('roz UI', () => {
     const view = render(inspector('exec'));
     await view.findByText('observing:exec');
     expect(view.queryByRole('combobox')).toBeNull();
+    expect(view.getByRole('link', { name: 'taskDetails' }).getAttribute('href')).toBe('/roz/tasks/one');
     expect(view.getByRole('button', { name: 'executorRole', pressed: true })).toBeTruthy();
     fireEvent.click(view.getByRole('button', { name: 'reviewerRole', pressed: false }));
     expect(select).toHaveBeenCalledWith('review', task);
     view.rerender(inspector('review'));
     await view.findByText('observing:review');
+    expect(view.getByRole('link', { name: 'fullPage' }).getAttribute('href')).toBe('/session/review');
     expect(view.getByRole('button', { name: 'reviewerRole', pressed: true })).toBeTruthy();
     fireEvent.click(view.getByRole('button', { name: 'executorRole', pressed: false }));
     expect(select).toHaveBeenLastCalledWith('exec', task);

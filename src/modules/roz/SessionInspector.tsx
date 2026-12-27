@@ -5,8 +5,7 @@ import { Link } from 'react-router-dom';
 
 import { usePaletteOps } from '@/modules/command-palette';
 import { ObservedTranscript } from '@/modules/chat';
-import { TaskReviewStatus, TaskStatus } from '@/modules/roz/TaskStatus';
-import { TaskProviderIcon, TaskStopButton } from '@/modules/roz/TaskSessionControls';
+import { TaskSessionInfo } from '@/modules/roz/TaskSessionControls';
 import { useTaskOrigin } from '@/modules/roz/hooks/useTaskOrigin';
 import { useTaskSession } from '@/modules/roz/hooks/useTaskSession';
 import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
@@ -40,11 +39,8 @@ export function SessionInspector({ compact, sessionId, tasks, onSelectSession, o
   const known = tasks.find(task => context ? task.id === context.taskId
     : task.latestSessionId === sessionId || task.latestReviewSessionId === sessionId);
   const { origin, readOnly } = useTaskOrigin(context?.taskId ?? known?.id, known);
-  const title = context?.taskTitle ?? origin?.title ?? t('taskSession');
-  const sessions = origin?.latestSessionId && origin.latestReviewSessionId ? [
-    { id: origin.latestSessionId, label: t('executorRole') },
-    { id: origin.latestReviewSessionId, label: t('reviewerRole') },
-  ] : null;
+  const execution = origin?.latestSessionId;
+  const review = origin?.latestReviewSessionId;
   useEffect(() => {
     if (context !== undefined) onResolved?.(context);
   }, [context, onResolved]);
@@ -83,7 +79,7 @@ export function SessionInspector({ compact, sessionId, tasks, onSelectSession, o
     {!compact && <div role="separator" aria-orientation="vertical" aria-label={t('resizeInspector')} tabIndex={0}
       aria-valuemin={MIN_RATIO * 100} aria-valuemax={MAX_RATIO * 100} aria-valuenow={Math.round(ratio * 100)}
       onDoubleClick={resetRatio}
-      className="absolute inset-y-0 -start-1 z-10 flex w-2 touch-none cursor-col-resize items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/20"
+      className="absolute inset-y-0 -start-1 z-10 flex w-2 cursor-col-resize touch-none items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/20"
       onPointerDown={e => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
       onPointerMove={e => {
         if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
@@ -99,27 +95,14 @@ export function SessionInspector({ compact, sessionId, tasks, onSelectSession, o
       }} onKeyUp={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') saveRatio(); }}>
       <span className="h-7 w-1 rounded-full bg-border" />
     </div>}
-    <header className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1.5 text-xs">
-      <div className="flex min-w-0 grow items-center gap-1.5">
-        {context && <TaskProviderIcon {...context} />}
-        <h2 className="w-24 grow truncate font-semibold" title={title}>{title}</h2>
-        {origin && sessions && <div role="group" aria-label={t('taskSession')} className="inline-flex shrink-0 rounded-md bg-muted p-0.5">
-          {sessions.map(({ id, label }) => <button key={id} type="button" aria-pressed={sessionId === id}
-            onClick={() => onSelectSession(id, origin)}
-            className="rounded px-2 py-1 font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
-            {label}
-          </button>)}
-        </div>}
-      </div>
-      <div className="ms-auto flex max-w-full flex-wrap items-center gap-1.5">
-        <TaskReviewStatus policy={origin?.reviewPolicy} />
-        {context && <><span className="rounded-full border bg-muted/35 px-2 py-0.5"><TaskStatus status={context.displayStatus} /></span><span className="font-mono">{t('runNumber', { number: context.runNumber })}</span></>}
-        <div className="ms-auto flex max-w-full flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
-          {context && onQuote && <TaskStopButton key={context.runId} context={context} refresh={refresh} />}
-          <Link className="inline-grid size-7 shrink-0 place-items-center rounded border" to={rozSessionLink(sessionId)} aria-label={t('fullPage')} title={t('fullPage')}><ExternalLink size={14} /></Link>
-          <button type="button" className="rounded border p-1" aria-label={t('common:buttons.close')} onClick={onClose}><X size={14} /></button>
-        </div>
-      </div>
+    <header className="relative flex h-10 shrink-0 items-center gap-1 whitespace-nowrap border-b px-2 text-xs [container-type:inline-size]">
+      <TaskSessionInfo context={context} origin={origin} refresh={onQuote ? refresh : undefined}
+        sessions={origin && execution && review ? {
+          role: context?.role ?? (sessionId === review ? 'reviewer' : 'executor'),
+          onSelect: role => onSelectSession(role === 'reviewer' ? review : execution, origin),
+        } : undefined} />
+      <Link className="inline-grid size-7 shrink-0 place-items-center rounded border" to={rozSessionLink(sessionId)} aria-label={t('fullPage')} title={t('fullPage')}><ExternalLink size={14} /></Link>
+      <button type="button" className="inline-grid size-7 shrink-0 place-items-center rounded border" aria-label={t('common:buttons.close')} onClick={onClose}><X size={14} /></button>
     </header>
     {context ? <ObservedTranscript key={sessionId + ':' + context.runId} provider={context.provider} sessionId={sessionId}
       title={context.taskTitle} openFile={openFile} expectLive={context.runState === 'active' && context.displayStatus === 'running'} />

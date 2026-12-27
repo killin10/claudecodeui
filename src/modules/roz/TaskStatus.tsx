@@ -12,14 +12,16 @@ export function TaskReviewStatus({ policy }: { policy: RozTask['reviewPolicy'] }
   </span>;
 }
 
-/** Used by RozTasksView and TaskDetailView to render one task's status icon and label. */
-export function TaskStatus({ status }: { status: RozTaskDisplayStatus }) {
+/** Roz task views show the full status. Session headers keep the icon and accessible label in narrow panes. */
+export function TaskStatus({ status, compact }: { status: RozTaskDisplayStatus; compact?: boolean }) {
   const { t } = useTranslation('roz');
   const { icon: Icon, color } = ROZ_TASK_STATES[status];
+  const label = t(ROZ_TASK_STATUS_KEYS[status]);
+  const badge = compact ? 'min-w-6 rounded-full border bg-muted/35 px-1 py-0.5 ' : '';
   return (
-    <span className={'inline-flex items-center gap-1.5 text-xs font-medium ' + color}>
-      <Icon aria-hidden="true" size={14} />
-      {t(ROZ_TASK_STATUS_KEYS[status])}
+    <span title={compact ? label : undefined} className={'inline-flex items-center gap-1.5 text-xs font-medium ' + badge + color}>
+      <Icon aria-hidden="true" size={14} className={compact ? 'shrink-0' : undefined} />
+      {compact ? <span className="truncate [@container(max-width:24rem)]:sr-only">{label}</span> : label}
     </span>
   );
 }

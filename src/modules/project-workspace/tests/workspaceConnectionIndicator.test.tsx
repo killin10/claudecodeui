@@ -74,9 +74,10 @@ const PROJECT: Project = {
   sessionMeta: { hasMore: false, total: 0 },
 };
 
-const header = (activeTab: AppTab) => (
+const header = (activeTab: AppTab, taskIdentity?: string) => (
   <WebSocketProvider>
     <WorkspaceHeader
+      taskIdentity={taskIdentity}
       activeTab={activeTab}
       setActiveTab={() => undefined}
       selectedProject={PROJECT}
@@ -145,6 +146,15 @@ test('the header says it is reconnecting while the chat socket is down, and clea
   act(() => latestSocket().serverOpens());
   assert.equal(isIndicatorShown(), false, 'the indicator clears once the socket reopens');
   assert.equal(liveRegionText(), '');
+});
+
+test('task headers keep a disconnected socket visible and announced without the reconnecting text', () => {
+  render(header('chat', 'Task'));
+  act(() => latestSocket().serverDrops());
+  assert.equal(isIndicatorShown(), false);
+  assert.equal(liveRegionText(), 'Chat connection lost. Reconnecting...');
+  assert.ok(screen.getByTitle('Chat connection lost. Reconnecting...'));
+  assert.ok(screen.getByRole('tablist'));
 });
 
 test('a first connection that fails is shown too', () => {
