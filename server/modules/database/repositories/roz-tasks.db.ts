@@ -23,6 +23,7 @@ type TaskContextEvent = {
   id: number;
   taskId: string;
   title: string;
+  revision: number | null;
   run: string;
   role: string;
   body: string | null;
@@ -1214,7 +1215,8 @@ export const rozTasksDb = {
     const cursor = (db.prepare('SELECT last_task_event_id FROM roz_sessions WHERE owner=? AND id=? AND task_id IS NULL')
       .pluck().get(owner, rozSessionId) as number | null | undefined) ?? 0;
     const limit = 16;
-    const events = `SELECT m.id, m.subject_task_id AS taskId, COALESCE(t.title, '') AS title,
+    // Keep each event, but use the task's current revision even for older runs.
+    const events = `SELECT m.id, m.subject_task_id AS taskId, COALESCE(t.title, '') AS title, t.revision,
       ${TIMELINE_RUN_REF_SQL} AS run, m.role, CASE WHEN m.id > @cursor THEN m.body END AS body
       FROM roz_timeline_entries m LEFT JOIN roz_tasks t ON t.id=m.subject_task_id AND t.owner=m.owner
       WHERE m.owner=@owner AND m.stream_task_id IS NULL AND m.thread_id IS @threadId AND m.entry_kind='task_event' AND m.role <> 'system'`;

@@ -224,7 +224,9 @@ const reviewerTools = [
 
 // Keep a separate schema fingerprint. Never mutate Main's shared property objects.
 const sideActions = ['dependencies','pause','resume','stop','execution'];
-const sideTools = [readMemoryTool,...historyTools,...mainTools.filter(t =>
+const sideHistoryTools = historyTools.filter(t =>
+  ['list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'get_task', 'read_artifact'].includes(t.name));
+const sideTools = [readMemoryTool,...sideHistoryTools,...mainTools.filter(t =>
   ['create_task','reply_to_task','manage_task'].includes(t.name)).map(entry=>{
     const properties = {...entry.inputSchema.properties};
     for (const key of ['cron','runAt','timezone','deadline','reminderOnly']) delete properties[key];
@@ -428,14 +430,15 @@ async function invoke(run: AuthenticatedRun, name: string, args: Record<string, 
       const task = rozDb.getTask(owner,taskId);
       if (!task || task.deletion) throw new Error('Task not found.');
       if (task.originThreadId!==threadId) {
-        // A delivery reference permits only the immutable attachments on that event.
+        // Explicit references can authorize immutable artifacts, never another chat's task details.
+        if (name === 'get_task') throw new Error('Task not found.');
         const ids = new Set<string>();
         const quotes = run.task ? [] : referencedEvents(owner,input.request,ids);
         const source = rozDb.thread(owner,threadId).source;
         if (!run.task && source?.kind==='task_delivery' && rozDb.followupSource(owner,{kind:source.kind,ref:source.ref})?.taskId===taskId)
           ids.add(source.ref);
         const explicitTask = quotes.some(q=>q.kind==='task' && q.taskId===taskId);
-        const attachment = name==='read_artifact' && rozDb.listEventArtifactsForEntries([...ids].map(Number))
+        const attachment = rozDb.listEventArtifactsForEntries([...ids].map(Number))
           .some(a=>a.id===args.artifactId && a.task===taskId);
         if (!explicitTask && !attachment) throw new Error('Select a specific task or delivery first.');
       }

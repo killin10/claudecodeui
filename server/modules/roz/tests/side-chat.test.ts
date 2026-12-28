@@ -88,7 +88,15 @@ function attach(thread: string) {
   return { session, id, directory };
 }
 
-async function turn(thread: string, message = 'user turn') {
+async function callTool(token: string, name: string, input: unknown) {
+  const response = await handleRozMcpJsonRpc(token, {
+    id: 1, method: 'tools/call', params: { name, arguments: input },
+  });
+  assert.equal(response.status, 200);
+  return response.payload!.result!;
+}
+
+async function turn(thread: string, message = 'user turn', inspect?: (token: string) => Promise<void>) {
   const { session, id, directory } = attach(thread);
   let token = '';
   let context = '';
@@ -98,6 +106,7 @@ async function turn(thread: string, message = 'user turn') {
     assert.equal(active.reportToken, '');
     token = active.capability;
     context = active.context!;
+    await inspect?.(token);
     writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
   });
   const run = rozDb.listEligibleRuns().find((r) => r.session === session)!;
@@ -282,26 +291,20 @@ test('real interactive credential scopes tools, writes and reads, with a single 
       tools.map((t) => t.name),
       requiredRozTools('', false, false, true),
     );
-    const call = async (name: string, input: unknown) =>
-      (
-        await handleRozMcpJsonRpc(token, {
-          id: 1,
-          method: 'tools/call',
-          params: { name, arguments: input },
-        })
-      ).payload!.result!;
-    for (const name of ['delete_task', 'update_profile', 'update_memory', 'create_followup', 'create_session']) {
+    const call = (name: string, input: unknown) => callTool(token, name, input);
+    assert.ok(tools.some((t) => t.name === 'get_task'));
+    for (const name of ['list_tasks', 'delete_task', 'update_profile', 'update_memory', 'create_followup', 'create_session']) {
       assert.ok(!tools.some((t) => t.name === name));
       assert.ok((await call(name, {})).isError);
     }
     for (const field of ['cron', 'runAt', 'deadline', 'originThreadId', 'threadId'])
       assert.ok((await call('create_task', { ...args, [field]: 'no' })).isError);
-    for (const name of ['manage_task', 'reply_to_task', 'get_task'])
-      assert.ok((await call(name, { taskId: main.id, revision: 1, action: 'stop' })).isError);
+    assert.ok((await call('get_task', { taskId: main.id })).isError);
+    assert.ok((await call('manage_task', { taskId: main.id, revision: 1, action: 'stop' })).isError);
+    assert.ok((await call('reply_to_task', { taskId: main.id, revision: 1, body: 'continue' })).isError);
     const result = await call('create_task', args);
     assert.ok(!result.isError, JSON.stringify(result));
     assert.equal(rozService.list(owner, {}, 0, 10, a.id).length, 1);
-    assert.doesNotMatch(JSON.stringify(await call('list_tasks', {})), new RegExp(main.id));
     writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
   });
   await assert.rejects(
@@ -320,6 +323,87 @@ test('real interactive credential scopes tools, writes and reads, with a single 
   rozService.change(owner, item.id, { action: 'stop', revision: item.revision });
   await archive(a.id);
   await assert.rejects(runRozChat(session, owner, 'old', { userId: owner, send() {} }, async () => assert.fail()));
+});
+
+async function createSideTask() {
+  const thread = create().id;
+  const first = await turn(thread);
+  const task = rozService.create(owner, execution, args, first.run.id);
+  settle(first.run, 'succeeded', 'accepted');
+  const run = rozDb.listEligibleRuns().find(r => r.task === task.id)!;
+  return { thread, first, task, run };
+}
+
+test('get_task rejects Main and other Side Chats even with explicit task links', async () => {
+  const main = rozService.create(owner, execution, args);
+  const ids = [main.id];
+  for (const archived of [false, true]) {
+    const { thread, task } = await createSideTask();
+    rozService.change(owner, task.id, { action: 'stop', revision: task.revision });
+    if (archived) await archive(thread);
+    ids.push(task.id);
+  }
+  const request = ids.map(id => `[selected](/roz/tasks/${id})`).join(' ');
+  const chat = await turn(create().id, request, async token => {
+    for (const taskId of [...ids, randomUUID()]) {
+      assert.ok((await callTool(token, 'get_task', { taskId })).isError, taskId);
+    }
+  });
+  settle(chat.run, 'succeeded', 'not available');
+});
+
+test('Side Chat can resume a completed task from the delivered revision without a pending question', async () => {
+  const { thread, first, task, run } = await createSideTask();
+  assert.ok(rozDb.claimQueuedRun(run.id, run.input, randomUUID()));
+  reportResult(run, 'done', { outcome: 'completed', summary: 'delivered', artifacts: [] });
+  settle(run, 'succeeded', '');
+  const { questions, recent } = mainTaskContext(owner, '', first.id).taskUpdates;
+  assert.equal(questions.length, 0);
+  const { taskId, revision } = recent[0];
+  assert.equal(taskId, task.id);
+  assert.equal(revision, rozService.task(owner, taskId).revision);
+  binding(thread, true);
+  const next = await turn(thread, 'continue', async token => {
+    const reply = await callTool(token, 'reply_to_task', { taskId, revision, body: 'continue' });
+    assert.ok(!reply.isError, JSON.stringify(reply));
+  });
+  settle(next.run, 'succeeded', 'resumed');
+  assert.equal(rozService.task(owner, taskId).status, 'queued');
+});
+
+test('Side Chat can look up a pending question and resume the same task with its current revision', async () => {
+  const { thread, first, task, run } = await createSideTask();
+  assert.ok(rozDb.claimQueuedRun(run.id, run.input, randomUUID()));
+  recordTaskEvent(run, 'progress', 'started');
+  reportResult(run, 'ask', { outcome: 'waiting', summary: 'choose', question: 'which?', artifacts: [] });
+  settle(run, 'succeeded', '');
+  const waiting = rozService.task(owner, task.id);
+  assert.ok(waiting.revision > run.revision);
+  const { questions, recent } = mainTaskContext(owner, '', first.id).taskUpdates;
+  assert.equal(questions[0].revision, waiting.revision);
+  assert.equal(questions[0].questionId, waiting.questionId);
+  assert.deepEqual(recent.map(e => [e.role, e.revision]), [['progress', waiting.revision], ['question', waiting.revision]]);
+
+  binding(thread, true);
+  const next = await turn(thread, 'option A', async token => {
+    const result = await callTool(token, 'get_task', { taskId: task.id });
+    assert.ok(!result.isError);
+    const { id, status, revision, questionId } = JSON.parse((result.content as { text: string }[])[0].text);
+    assert.equal(id, task.id);
+    assert.equal(status, 'waiting');
+    assert.equal(revision, waiting.revision);
+    assert.equal(questionId, waiting.questionId);
+    const reply = { taskId: id, revision, questionId, body: 'option A' };
+    assert.ok((await callTool(token, 'reply_to_task', { ...reply, revision: run.revision })).isError);
+    assert.ok(!(await callTool(token, 'reply_to_task', reply)).isError);
+  });
+  settle(next.run, 'succeeded', 'resumed');
+  const resumed = rozService.task(owner, task.id);
+  assert.equal(resumed.status, 'queued');
+  assert.ok(resumed.revision > waiting.revision);
+  const updates = mainTaskContext(owner, '', next.id).taskUpdates;
+  assert.equal(updates.questions.length, 0);
+  assert.deepEqual(updates.recent.map(e => e.revision), [resumed.revision, resumed.revision]);
 });
 
 test('task origin, 100-event REST pages, oldest-first snapshots, no-run events and two background claims', async () => {
