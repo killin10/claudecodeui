@@ -24,8 +24,10 @@ export default function ProjectEffects({
   const location = useLocation();
   const { isRoz } = useWorkspaceRouteMode();
   useEffect(() => {
-    if (isRoz) setSidebarOpen(false);
-  }, [isRoz, location.pathname, location.search, setSidebarOpen]);
+    if (!isRoz) return;
+    setSidebarOpen(false);
+    if (location.state?.rozChat) setRozTab('chat');
+  }, [isRoz, location.key, location.state, setRozTab, setSidebarOpen]);
 
   usePaletteOpsRegister({
     openSettings,

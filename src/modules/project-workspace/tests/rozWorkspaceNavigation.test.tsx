@@ -87,7 +87,7 @@ vi.mock('@/shared/context/SessionProtectionContext', () => ({
 }));
 
 vi.mock('@/modules/command-palette', () => ({
-  PaletteOpsProvider: Pass,
+  PaletteOpsProvider: Pass, usePaletteOpsRegister: () => {},
 }));
 
 vi.mock('@/shared/hooks/useDeviceSettings', () => ({
@@ -115,10 +115,6 @@ vi.mock('@/modules/roz', () => ({
   ),
 }));
 
-vi.mock('@/modules/project-workspace/controllers/ProjectEffects', () => ({
-  default: () => null,
-}));
-
 vi.mock('@/modules/project-workspace/ProjectCommandPalette', () => ({
   default: () => null,
 }));
@@ -130,7 +126,7 @@ vi.mock('@/modules/project-workspace/ProjectQuickSettingsRegion', () => ({
 vi.mock('@/modules/project-workspace/ProjectSidebarRegion', () => ({
   default: function MockSidebar() {
     const navigate = useNavigate();
-    const { sidebarSharedProps: { projects, onProjectSelect, onNewSession, onProjectDelete } } = useProjectSidebarState();
+    const { sidebarOpen, setSidebarOpen, sidebarSharedProps: { projects, onProjectSelect, onNewSession, onProjectDelete } } = useProjectSidebarState();
     return (
       <nav aria-label="Workspace nav">
         <button type="button" onClick={() => navigate('/workspace')}>Workspace</button>
@@ -141,7 +137,9 @@ vi.mock('@/modules/project-workspace/ProjectSidebarRegion', () => ({
             <button onClick={() => onProjectDelete(p.projectId)}>Delete {p.displayName}</button>
           </div>
         ))}
-        <button type="button" onClick={() => navigate('/roz')}>Go assistant</button>
+        <button type="button" onClick={() => navigate('/roz', { state: { rozChat: true } })}>Go assistant</button>
+        <button onClick={() => setSidebarOpen(true)}>Drawer</button>
+        {sidebarOpen && <span>Open drawer</span>}
       </nav>
     );
   },
@@ -150,8 +148,10 @@ vi.mock('@/modules/project-workspace/ProjectSidebarRegion', () => ({
 vi.mock('@/modules/project-workspace/WorkspaceMain', () => ({
   default: function MockWorkspaceMain({
     selectedProject,
-    selectedSession,
+    selectedSession, activeTab, setActiveTab,
   }: {
+    activeTab: string;
+    setActiveTab: (tab: string) => void;
     selectedProject: Project | null;
     selectedSession: ProjectSession | null;
   }) {
@@ -165,6 +165,7 @@ vi.mock('@/modules/project-workspace/WorkspaceMain', () => ({
           editor.handleFileOpen('/repo-1/test.txt');
           editor.handleUnsavedChangesChange(true);
         }}>Edit</button>
+        <button onClick={() => setActiveTab('files')}>Tab {activeTab}</button>
         <span data-testid="buffer">{editor.editingFile?.path}</span>
         <span data-testid="selected-project">{selectedProject?.projectId ?? 'none'}</span>
         <span data-testid="selected-session">{selectedSession?.id ?? 'none'}</span>
@@ -183,6 +184,22 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('returns to chat across projects and closes the drawer on repeated same-address picks', async () => {
+  window.history.replaceState({}, '', '/roz');
+  render(<App />);
+  fireEvent.click(await screen.findByText('Tab chat'));
+  expect(screen.getByText('Tab files')).toBeTruthy();
+  fireEvent.click(screen.getByText('Workspace'));
+  await waitFor(() => expect(window.location.pathname).toBe('/workspace'));
+  fireEvent.click(screen.getByText('Go assistant'));
+  await screen.findByTestId('assistant-page');
+  await screen.findByText('Tab chat');
+  fireEvent.click(screen.getByText('Drawer'));
+  expect(screen.getByText('Open drawer')).toBeTruthy();
+  fireEvent.click(screen.getByText('Go assistant'));
+  await waitFor(() => expect(screen.queryByText('Open drawer')).toBeNull());
 });
 
 test('a cancelled dirty-editor transition keeps the URL, selection and mounted buffer, including leaving for Roz', async () => {

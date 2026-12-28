@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Archive, ArrowLeft, Check, ChevronDown, Ellipsis, GitFork, MessageCircle, Plus, X } from 'lucide-react';
+import { Archive, ArrowLeft, Check, ChevronDown, GitFork, MessageCircle, Plus, X } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -12,7 +12,9 @@ import { RozMessageDot } from '@/modules/roz/RozMessageDot';
 import { TaskStatus } from '@/modules/roz/TaskStatus';
 import { api, ApiRequestError, readApiJson } from '@/shared/api';
 import { createClientToken } from '@/shared/utils';
-import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
+import { useArchivedThreads } from '@/modules/roz/hooks/useThreadPages';
+import { NewThreadForm } from '@/modules/roz/NewThreadForm';
+import { ThreadStatus } from '@/modules/roz/ThreadStatus';
 import { Dialog, DialogContent } from '@/shared/ui/Dialog';
 import { taskDisplayStatus, type RozTask, type RozThread, type RozThreadDetail, type RozThreadSource } from '@shared/roz';
 
@@ -23,69 +25,25 @@ type Mode = 'open' | 'archived' | 'more' | 'new' | 'rename' | 'archive' | 'block
 
 function ThreadList({ archived, change, close }: { archived: boolean; change: (mode: Mode) => void; close: () => void }) {
   const { t } = useTranslation('roz');
-  const { threadId, select, create } = useThreads()!;
-  const { threads, unreadIds } = useMainPresence();
+  const { threadId, thread, select, create } = useThreads()!;
+  const { active } = useMainPresence();
   const { mainPending, mainRunning } = useRozOverview();
-  // Pages belong to a single snapshot. Reopening the menu always reads server order.
-  const [items, setItems] = useState<RozThread[]>();
-  // Distinguish a load failure from a genuinely empty archive.
-  const [failed, setFailed] = useState(false);
-  const request = useRef<AbortController>();
-  const load = useCallback(async () => {
-    request.current?.abort();
-    const current = new AbortController();
-    request.current = current;
-    const { signal } = current;
-    try {
-      const all = new Map<string, RozThread>();
-      let offset = 0;
-      while (!signal.aborted) {
-        const page = await readApiJson<{ items: RozThread[]; nextOffset: number | null }>(
-          await api.roz.threads(archived ? 'archived' : 'open', offset, { signal }));
-        if (signal.aborted) return;
-        for (const item of page.items) all.set(item.id, item);
-        if (page.nextOffset === null) break;
-        if (!(page.nextOffset > offset)) throw new Error();
-        offset = page.nextOffset;
-      }
-      if (!signal.aborted) {
-        setItems([...all.values()]);
-        setFailed(false);
-      }
-    } catch {
-      if (!signal.aborted) setFailed(true);
-    }
-  }, [archived]);
-  useLayoutEffect(() => {
-    void load();
-    return () => request.current?.abort();
-  }, [load]);
-  useRealtimePolling({ onRefresh: load, eventDebounceMs: 150, onEvent(event, refresh) {
-    if (['roz_thread_changed', 'roz_main_turn_settled', 'roz_task_event', 'websocket_reconnected'].includes(event.kind ?? '')) refresh();
-  } });
+  const archive = useArchivedThreads(archived);
+  const { items, failed, load } = (archived ? archive : active) ?? {};
   function entry(title: string, id?: string, updated?: number) {
     const current = id === threadId;
-    const status = id ? threads?.find(item => item.threadId === id) : { pending: mainPending, running: mainRunning };
     const Icon = id ? GitFork : MessageCircle;
     return <button key={id ?? 'main'} className={row + (current ? ' bg-muted font-medium' : '')}
       aria-current={current || undefined} onClick={() => select(id)}>
       <Icon size={15} className="shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-2">
-        <span className="min-w-0 grow basis-36 [overflow-wrap:anywhere]">
-          <bdi className="font-medium">{title}</bdi>
+        <span className="min-w-0 grow basis-36">
+          <bdi title={title} className="block truncate font-medium">{title}</bdi>
           {!!updated && <time className="block pt-1 text-xs text-muted-foreground">
             {new Date(updated).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
           </time>}
         </span>
-        <span className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 whitespace-nowrap text-xs empty:hidden">
-          {!!status?.running && <span className="shrink-0 text-muted-foreground">{t('statusActive', { count: status.running })}</span>}
-          {unreadIds?.has(id ?? '') && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal-500/[0.12] px-2 py-0.5 font-medium text-teal-800 dark:text-teal-300">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-teal-600 dark:bg-teal-400" />
-            {t('unread')}
-          </span>}
-          {!!status?.pending && <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300">
-            {t('statusWaiting', { count: status.pending })}</span>}
-        </span>
+        {!archived && <ThreadStatus variant="menu" id={id} main={{ pending: mainPending, running: mainRunning }} />}
       </span>
       {current && <Check size={16} className="shrink-0 text-primary" />}
     </button>;
@@ -103,11 +61,12 @@ function ThreadList({ archived, change, close }: { archived: boolean; change: (m
         <button className="flex min-h-11 items-center gap-1 text-primary" onClick={create}><Plus size={14} />{t('threadNew')}</button>
       </div>
     </>}
-    {failed ? <button className={row} onClick={load}>{t('common:buttons.retry')}</button>
-      : !items ? <p className="p-3 text-xs">{t('common:status.loading')}</p>
+    {failed && <button className={row} onClick={load}>{t('common:buttons.retry')}</button>}
+    {!items ? !failed && <p className="p-3 text-xs">{t('common:status.loading')}</p>
       : items.length ? items.map(item => entry(item.title, item.id, item.updatedAt))
         : <p className="p-4 text-sm text-muted-foreground">{t(archived ? 'threadEmptyArchive' : 'threadEmpty')}</p>}
     {!archived && <div className="mt-1 border-t pt-1">
+      {thread && !thread.archivedAt && <button className={row} onClick={() => change('more')}>{t('threadActions')}</button>}
       <button className={row} onClick={() => change('archived')}><Archive size={16} />{t('threadArchived')}</button>
     </div>}
   </>;
@@ -120,30 +79,26 @@ function ThreadSwitcher({ show }: { show: (mode: Mode, anchor: HTMLElement) => v
   const { unreadIds } = useMainPresence();
   const title = thread?.title ?? t(threadId === undefined ? 'threadMain' : 'threadSide');
   return <>
-    <button type="button" aria-haspopup="dialog" title={title} aria-label={title}
-      className="flex h-8 min-w-0 items-center gap-1 rounded-lg px-1 text-sm font-semibold hover:bg-muted [@container(min-width:32rem)]:max-w-[34%]"
+    <button type="button" aria-haspopup="dialog" title={title} aria-label={t('threadSwitch') + ' · ' + title}
+      className="roz-switcher flex h-8 min-w-0 items-center gap-1 rounded-lg px-1 text-sm font-semibold hover:bg-muted [@container(min-width:32rem)]:max-w-[34%]"
       onClick={e => show('open', e.currentTarget)}>
       <bdi className="truncate">{title}</bdi>
       {unreadIds && [...unreadIds].some(id => id !== (threadId ?? '')) && <RozMessageDot />}
       <ChevronDown size={15} className="shrink-0 text-muted-foreground" />
     </button>
-    {thread && !thread.archivedAt && <button type="button" aria-label={t('threadActions')} aria-haspopup="dialog"
-      className="grid size-7 shrink-0 place-items-center rounded-lg hover:bg-muted" onClick={e => show('more', e.currentTarget)}>
-      <Ellipsis size={16} />
-    </button>}
   </>;
 }
 
 /** RozPage owns one modal for switching, editing and explicit archive confirmation. */
 export function ThreadProvider({ thread, threadId, retry, onSelectChat, tasks, children }: {
   thread?: RozThreadDetail; threadId?: string; retry?: () => void; onSelectChat?: () => void;
-  tasks: RozTask[]; children: (trigger: ReactNode) => ReactNode;
+  tasks: RozTask[]; children: (trigger: ReactNode, select: (id?: string) => void) => ReactNode;
 }) {
   const { t } = useTranslation('roz');
   const navigate = useNavigate();
   const location = useLocation();
   const followups = useContext(FollowupsContext)!;
-  const { refreshPresence } = useMainPresence();
+  const { threadChanged } = useMainPresence();
   // Place the desktop menu at the triggering breadcrumb, including with the sidebar expanded.
   const [rect, setRect] = useState<DOMRect>();
   // Only a single panel can own focus and its original optimistic concurrency token.
@@ -166,14 +121,12 @@ export function ThreadProvider({ thread, threadId, retry, onSelectChat, tasks, c
   }, []);
   useLayoutEffect(() => {
     close();
-    if (location.state?.rozSwitcher) setMode('open');
     return () => flight.current?.abort();
-  }, [location.key, location.state, close]);
+  }, [location.key, close]);
   const linked = followups.items.find(item => item.id === thread?.followupId);
   function show(next: Mode, element?: HTMLElement) {
     if (element) setRect(element.getBoundingClientRect());
-    if (next === 'new' || next === 'rename') setName(next === 'new' ? '' : thread?.title ?? '');
-    if (next === 'new') lastCommand.current = undefined;
+    if (next === 'rename') setName(thread?.title ?? '');
     if (thread && (next === 'archive' || next === 'rename')) {
       setSnapshot({ thread: { ...thread, followupVersion: linked?.version ?? thread.followupVersion }, label: linked?.title });
     }
@@ -210,7 +163,7 @@ export function ThreadProvider({ thread, threadId, retry, onSelectChat, tasks, c
       if (controller.signal.aborted) return;
       if (!result.id || (action !== 'new' && result.id !== target?.id)) throw new Error();
       lastCommand.current = undefined;
-      refreshPresence?.();
+      threadChanged?.(result);
       void followups.refresh();
       if (action === 'new') {
         if (result.id === threadId) retry?.();
@@ -251,7 +204,7 @@ export function ThreadProvider({ thread, threadId, retry, onSelectChat, tasks, c
     missing: () => show('missing'),
     open: (source, version, title) => void run('new', title, source, version),
     manage: (action, title) => void run(action, title) }}>
-    {children(<ThreadSwitcher show={show} />)}
+    {children(<ThreadSwitcher show={show} />, select)}
     <Dialog open={!!mode} onOpenChange={open => { if (!open) close(); }}>
       <DialogContent aria-label={title} style={position}
         animationClassName="" wrapperClassName={menu ? 'z-[110] min-[701px]:[&>div:first-child]:bg-transparent min-[701px]:[&>div:first-child]:backdrop-blur-none' : 'z-[110]'}
@@ -272,16 +225,15 @@ export function ThreadProvider({ thread, threadId, retry, onSelectChat, tasks, c
               <h2 className="font-semibold">{title}</h2>
               <button aria-label={t('common:buttons.close')} onClick={close}><X size={16} /></button>
             </div>
-            {mode === 'new' || mode === 'rename' ? <form className="space-y-3" onSubmit={e => {
+            {mode === 'new' ? <NewThreadForm created={select} /> : mode === 'rename' ? <form className="space-y-3" onSubmit={e => {
               e.preventDefault();
-              if (mode === 'new' || name.trim()) void run(mode, name.trim());
+              if (name.trim()) void run('rename', name.trim());
             }}>
               <label className="block">{t('followupTitle')}
                 <input className="mt-1 w-full rounded-lg border bg-background px-3 py-2" value={name} dir="auto"
-                  autoFocus required={mode === 'rename'} placeholder={mode === 'new' ? t('threadAuto') : undefined}
-                  onChange={e => setName(Array.from(e.target.value).slice(0, 48).join(''))} />
+                  autoFocus required onChange={e => setName(Array.from(e.target.value).slice(0, 48).join(''))} />
               </label>
-              <button className={primary} disabled={busy || (mode === 'rename' && !name.trim())}>{t(mode === 'new' ? 'threadNew' : 'common:buttons.save')}</button>
+              <button className={primary} disabled={busy || !name.trim()}>{t('common:buttons.save')}</button>
             </form> : mode === 'archive' && snapshot ? <>
               <p className="break-words">{snapshot.thread.title}</p>
               {snapshot.thread.followupId && (snapshot.label || followups.mode === 'off') &&

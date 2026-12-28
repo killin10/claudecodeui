@@ -9,7 +9,9 @@ import SidebarFooter from '@/modules/sidebar/SidebarFooter';
 import SidebarHeader from '@/modules/sidebar/SidebarHeader';
 
 function CurrentPath() {
-  return <output>{useLocation().pathname}</output>;
+  const location = useLocation();
+  expect(location.state?.rozSwitcher).toBeUndefined();
+  return <output>{location.pathname}</output>;
 }
 
 function verifyRozNavigation() {
@@ -61,6 +63,8 @@ test('expanded sidebar elevates assistant to header, footer retains settings, an
   expect(screen.queryByText('actions.joinCommunity')).toBeNull();
   expect(screen.getAllByText('actions.settings')).toHaveLength(2);
   verifyRozNavigation();
+  expect(document.querySelector('a button')).toBeNull();
+  expect(document.querySelector('a + button[aria-haspopup="dialog"]')).toBeTruthy();
   cleanup();
 
   // Footer alone should no longer render the Roz link.

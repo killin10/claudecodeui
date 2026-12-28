@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useContext } from 'react';
-import type { ContextType } from 'react';
-import { Link, MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import '@/modules/i18n';
 import { ChatHostExtensionContext } from '@/modules/chat';
-import { RozPresenceContext } from '@/modules/roz/context/RozPresenceContext';
+import { RozPresenceProvider } from '@/modules/roz/context/RozPresenceProvider';
+import { RozHeaderChip, RozSidebarCard } from '@/modules/roz/RozSidebarCard';
+import { SessionProtectionProvider } from '@/shared/context/SessionProtectionContext';
 import { RozPage } from '@/modules/roz/RozPage';
 import { useRozSession } from '@/modules/roz/hooks/useRozSession';
 import { api } from '@/shared/api';
@@ -35,21 +36,32 @@ function Probe() {
     {host?.messageAction?.({ type: 'user', timestamp: 2, content: 'Selected message', id: 'native' })}
   </>;
 }
-function Workspace({ presence }: { presence?: Partial<ContextType<typeof RozPresenceContext>> }) {
-  const roz = useRozSession(true, subscribe);
-  const { search, hash } = useLocation();
+function Workspace() {
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  const roz = useRozSession(pathname === '/roz', subscribe);
   return <>
     <Link to="/roz">Home</Link><Link to={url}>Side</Link>
     <output data-testid="url">{search}{hash}</output>
-    <RozPresenceContext.Provider value={{ owner: '7', unread: false, mainSessionRunning: false, ...presence }}>
-    <RozPage sessionState={{ ...roz, sessionId: roz.id, hasSession: !!roz.selection }}>
+    <Link to="/workspace">Project</Link>
+    <button onClick={() => navigate(-1)}>Go back</button>
+    <SessionProtectionProvider><RozPresenceProvider chatOpen={roz.ready} bindingId={roz.id}>
+    <aside><RozSidebarCard /><RozSidebarCard variant="collapsed" /><RozHeaderChip /></aside>
+    {pathname === '/roz' && <RozPage sessionState={{ ...roz, sessionId: roz.id, hasSession: !!roz.selection }}>
       <Probe /><textarea aria-label={roz.id} />
-    </RozPage>
-    </RozPresenceContext.Provider>
+    </RozPage>}
+    </RozPresenceProvider></SessionProtectionProvider>
   </>;
 }
 const mount = (path = '/roz') => render(<MemoryRouter initialEntries={[path]}><Workspace /></MemoryRouter>);
+const memory = 'roz.lastConversation:v1:7';
+const entries = () => within(screen.getByRole('complementary')).getAllByRole('link').filter(link => link.hasAttribute('aria-description'));
+const menu = () => within(screen.getByRole('banner')).getByRole('button', { name: /Switch conversation/ });
 beforeEach(() => {
+  localStorage.clear();
+  vi.spyOn(api.roz, 'presence').mockImplementation(async () => Response.json({
+    sessionId: 'main', latestId: 0, threads: [{ threadId: id, version: 3, latestId: 0, pending: 0, running: 0 }],
+  }));
   vi.stubGlobal('fetch', async () => Response.json([]));
   vi.spyOn(api.roz, 'thread').mockImplementation(async () => Response.json(thread));
   vi.spyOn(api.roz, 'threads').mockImplementation(async () => Response.json({ items: [thread], nextOffset: null }));
@@ -61,21 +73,22 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('labels unread messages separately from task counts on the matching Side Chat', async () => {
-  render(<MemoryRouter initialEntries={['/roz']}><Workspace presence={{
-    unread: true, unreadIds: new Set([id]),
+  vi.mocked(api.roz.presence).mockImplementation(async () => Response.json({
+    sessionId: 'main', latestId: 0,
     threads: [{ threadId: id, version: 3, latestId: 8, running: 2, pending: 1 }],
-  }} /></MemoryRouter>);
+  }));
+  mount();
   await screen.findByLabelText('main');
-  const trigger = screen.getByRole('button', { name: 'Main' });
+  const trigger = menu();
   expect(within(trigger).getByRole('img', { name: 'New message' })).toBeTruthy();
   fireEvent.click(trigger);
-  const menu = within(await screen.findByRole('dialog'));
-  const side = within(await menu.findByRole('button', { name: /Capacity/ }));
+  const dialog = within(await screen.findByRole('dialog'));
+  const side = within(await dialog.findByRole('button', { name: /Capacity/ }));
   const badge = side.getByText('New message');
   expect(badge.querySelector('[aria-hidden="true"]')).toBeTruthy();
   expect(badge.contains(side.getByText('2 active'))).toBe(false);
   expect(side.getByText('1 waiting')).toBeTruthy();
-  expect(menu.getByRole('button', { name: 'Main' })).toBeTruthy();
+  expect(dialog.getByRole('button', { name: 'Main' })).toBeTruthy();
 });
 
 it('keeps the switcher open while a newly selected thread finishes binding', async () => {
@@ -86,7 +99,7 @@ it('keeps the switcher open while a newly selected thread finishes binding', asy
   fireEvent.click(screen.getByText('Side'));
   await waitFor(() => expect(release).toBeDefined());
   const header = screen.getByRole('banner');
-  fireEvent.click(screen.getByRole('button', { name: 'Capacity' }));
+  fireEvent.click(menu());
   const switcher = await screen.findByRole('dialog');
   const reads = vi.mocked(api.roz.followups).mock.calls.length;
   await act(async () => release(session('side')));
@@ -118,6 +131,7 @@ it('requires a discussion point when adding a Side Chat to Follow-ups', async ()
   const create = vi.spyOn(api.roz, 'createFollowup').mockResolvedValue(Response.json({ id: 13, version: 1, effect: 'created' }));
   mount(url);
   await screen.findByLabelText('side');
+  fireEvent.click(menu());
   fireEvent.click(screen.getByRole('button', { name: 'Side Chat actions' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Follow-up' }));
   const point = await screen.findByRole('textbox', { name: 'Discussion point' });
@@ -140,8 +154,8 @@ it('removes the old composer immediately and rejects an aborted late binding', a
   await screen.findByLabelText('main');
   const main = screen.getByTestId('draft').textContent;
   vi.mocked(api.roz.openSession).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
-  fireEvent.click(screen.getByRole('button', { name: 'Main' }));
-  fireEvent.click(await screen.findByText('Capacity'));
+  fireEvent.click(menu());
+  fireEvent.click(await within(screen.getByRole('dialog')).findByText('Capacity'));
   expect(screen.queryByRole('textbox')).toBeNull();
   await waitFor(() => expect(release).toBeDefined());
   const request = vi.mocked(api.roz.openSession).mock.calls.at(-1)![0]!;
@@ -204,9 +218,9 @@ it('starts blank without sending, and reflects an archive in a second tab', asyn
   const create = vi.spyOn(api.roz, 'createThread').mockResolvedValue(Response.json(thread));
   mount();
   await screen.findByLabelText('main');
-  fireEvent.click(screen.getByRole('button', { name: 'Main' }));
-  fireEvent.click(await screen.findByText('New Side Chat'));
-  fireEvent.click(screen.getByRole('button', { name: 'New Side Chat' }));
+  fireEvent.click(menu());
+  fireEvent.click(within(screen.getByRole('dialog')).getByText('New Side Chat'));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'New Side Chat' }));
   await screen.findByLabelText('side');
   expect(create.mock.calls[0][0].source).toBeUndefined();
   vi.mocked(api.roz.thread).mockResolvedValueOnce(Response.json({ ...thread, archivedAt: 10 }));
@@ -248,6 +262,7 @@ it('preserves a Main reference while opening the linked Side Chat and confirms t
     source: { kind: 'followup', ref: '5' }, followupVersion: 4,
   }), expect.anything());
   expect(document.querySelector('[data-followup-reference]')).toBeNull();
+  fireEvent.click(menu());
   fireEvent.click(screen.getByRole('button', { name: 'Side Chat actions' }));
   fireEvent.click(screen.getByText('Archive'));
   expect(within(screen.getByRole('dialog')).getByText(item.title)).toBeTruthy();
@@ -264,6 +279,7 @@ it('shows blocking tasks without issuing a task command', async () => {
   } }, { status: 409 }));
   mount(url);
   await screen.findByLabelText('side');
+  fireEvent.click(menu());
   fireEvent.click(screen.getByRole('button', { name: 'Side Chat actions' }));
   fireEvent.click(screen.getByText('Archive'));
   fireEvent.click(screen.getByText('Confirm archive'));
@@ -288,4 +304,141 @@ it('reads all archive pages in order without binding and restores only on reques
   fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
   await screen.findByLabelText('side');
   expect(restore).toHaveBeenCalledWith(id, expect.objectContaining({ version: 3 }), expect.anything());
+});
+
+it.each([0, 1, 2])('returns from a project through entry %i without a switcher and remembers Main', async index => {
+  mount(url);
+  await screen.findByLabelText('side');
+  expect(localStorage.getItem(memory)).toBe(id);
+  fireEvent.click(screen.getByText('Project'));
+  const links = entries();
+  expect(links[index].getAttribute('href')).toBe(url);
+  fireEvent.click(links[index]);
+  await screen.findByLabelText('side');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(api.roz.threads).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(screen.getByRole('heading', { level: 1 })).getByRole('link'));
+  await screen.findByLabelText('main');
+  expect(localStorage.getItem(memory)).toBe('main');
+});
+
+it.each(['archive', '404', 'timeout', '401', '500', 'binding404'])('distinguishes restore failures: %s', async failure => {
+  localStorage.setItem(memory, id);
+  const missing = Response.json({ error: 'Missing' }, { status: 404 });
+  if (failure === 'binding404') vi.mocked(api.roz.openSession).mockResolvedValueOnce(missing);
+  else if (failure === 'timeout') vi.mocked(api.roz.thread).mockRejectedValueOnce(new TypeError('timeout'));
+  else vi.mocked(api.roz.thread).mockResolvedValueOnce(failure === 'archive'
+    ? Response.json({ ...thread, archivedAt: 10 }) : Response.json({ error: 'Missing' }, { status: Number(failure) }));
+  mount('/workspace');
+  fireEvent.click(entries()[0]);
+  if (failure === 'archive' || failure === '404') {
+    await screen.findByLabelText('main');
+    expect(screen.getByTestId('url').textContent).toBe('');
+    expect(localStorage.getItem(memory)).toBe('main');
+    expect(api.roz.openSession).toHaveBeenCalledTimes(1);
+  } else {
+    await screen.findByRole('alert');
+    expect(localStorage.getItem(memory)).toBe(id);
+    expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
+  }
+  expect(api.roz.thread).toHaveBeenCalledTimes(1);
+});
+
+it('consumes restore before a later archive and keeps the current reader on history', async () => {
+  localStorage.setItem(memory, id);
+  mount('/workspace');
+  fireEvent.click(entries()[0]);
+  await screen.findByLabelText('side');
+  vi.spyOn(api.roz, 'threadHistory').mockResolvedValue(Response.json({ before: null, entries: [] }));
+  vi.mocked(api.roz.thread).mockResolvedValueOnce(Response.json({ ...thread, archivedAt: 11 }));
+  act(() => [...listeners].forEach(listener => listener({ kind: 'roz_thread_changed', threadId: id, change: 'archive' })));
+  await screen.findByText('Restore');
+  expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
+  expect(entries()[0].getAttribute('href')).toBe('/roz');
+});
+
+it('cancels creation in place, then opens one new thread without visiting Main', async () => {
+  const create = vi.spyOn(api.roz, 'createThread').mockResolvedValue(Response.json(thread));
+  mount('/workspace');
+  const plus = screen.getByRole('button', { name: 'New Side Chat' });
+  expect(plus.closest('a')).toBeNull();
+  fireEvent.click(plus);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.click(plus);
+  const form = within(screen.getByRole('dialog'));
+  fireEvent.change(form.getByRole('textbox'), { target: { value: ' Capacity ' } });
+  fireEvent.click(form.getByRole('button', { name: 'New Side Chat' }));
+  await screen.findByLabelText('side');
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Capacity' }), expect.anything());
+  expect(api.roz.openSession).toHaveBeenCalledTimes(1);
+});
+
+it('never replays a consumed recovery intent through history', async () => {
+  localStorage.setItem(memory, id);
+  mount('/workspace');
+  fireEvent.click(entries()[0]);
+  await screen.findByLabelText('side');
+  fireEvent.click(screen.getByText('Project'));
+  vi.spyOn(api.roz, 'threadHistory').mockResolvedValue(Response.json({ before: null, entries: [] }));
+  vi.mocked(api.roz.thread).mockResolvedValueOnce(Response.json({ ...thread, archivedAt: 10 }));
+  fireEvent.click(screen.getByText('Go back'));
+  await screen.findByText('Restore');
+  expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
+});
+
+it('does not redirect or forget a newer selection on a late 404', async () => {
+  let release!: (response: Response) => void;
+  vi.mocked(api.roz.thread).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  localStorage.setItem(memory, id);
+  mount('/workspace');
+  fireEvent.click(entries()[0]);
+  await waitFor(() => expect(release).toBeDefined());
+  fireEvent.click(screen.getByText('Project'));
+  const second = id.replace('11111111-', '22222222-');
+  localStorage.setItem(memory, second);
+  fireEvent(window, new StorageEvent('storage', { key: memory, newValue: second }));
+  await act(async () => release(Response.json({}, { status: 404 })));
+  expect(api.roz.openSession).not.toHaveBeenCalled();
+  expect(localStorage.getItem(memory)).toBe(second);
+  expect(entries()[0].getAttribute('href')).toBe('/roz?thread=' + second);
+});
+
+it('records a visible binding once and ignores later focus after a storage update', async () => {
+  let visibility: DocumentVisibilityState = 'hidden';
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  mount(url);
+  await screen.findByLabelText('side');
+  expect(localStorage.getItem(memory)).toBeNull();
+  visibility = 'visible';
+  fireEvent(document, new Event('visibilitychange'));
+  expect(localStorage.getItem(memory)).toBe(id);
+  localStorage.setItem(memory, 'main');
+  fireEvent(window, new StorageEvent('storage', { key: memory, newValue: 'main' }));
+  expect(entries()[0].getAttribute('href')).toBe('/roz');
+  expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
+  fireEvent.focus(window);
+  await waitFor(() => expect(api.roz.openSession).toHaveBeenCalledTimes(2));
+  expect(localStorage.getItem(memory)).toBe('main');
+});
+
+it('retains a usable target when writes are forbidden even with empty presence', async () => {
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+  vi.mocked(api.roz.presence).mockImplementation(async () => Response.json({ threads: [], latestId: 0 }));
+  mount(url);
+  await screen.findByLabelText('side');
+  fireEvent.click(screen.getByText('Project'));
+  expect(entries()[0].getAttribute('href')).toBe(url);
+  expect(localStorage.getItem(memory)).toBeNull();
+});
+
+it('keeps an explicit missing thread error in place without changing memory', async () => {
+  localStorage.setItem(memory, 'main');
+  vi.mocked(api.roz.thread).mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  mount(url);
+  await screen.findByRole('alert');
+  expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
+  expect(localStorage.getItem(memory)).toBe('main');
+  expect(api.roz.openSession).not.toHaveBeenCalled();
 });

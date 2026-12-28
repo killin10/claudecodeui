@@ -74,9 +74,12 @@
   }
 }
 @container (max-width: 540px) {
-  .roz-header .roz-brand, .roz-header .roz-running {
+  .roz-header .roz-brand-avatar, .roz-header .roz-running {
     display: none;
   }
+  .roz-header .roz-brand { gap: 4px; }
+  .roz-header .roz-brand h1 { max-width: min(22cqw, 6rem); }
+  .roz-header .roz-brand a { line-height: 32px; }
   .roz-header .roz-running-dot { display: block; }
   .roz-header .roz-task-badge {
     display: inline-flex;
@@ -90,6 +93,14 @@
     background: #b45309;
     color: white;
   }
+}
+@container (max-width: 380px) {
+  .roz-page .roz-header { gap: 2px; padding-inline: 4px; }
+  .roz-header .roz-followups { min-width: 28px; padding-inline: 4px; }
+  .roz-header .roz-followups span { display: none; }
+  .roz-header .roz-brand h1 { max-width: 16cqw; }
+  .roz-header .roz-switcher { gap: 2px; padding-inline: 2px; }
+  .roz-header nav a { padding-inline: 4px; }
 }
 @media (max-width: 700px) {
   .roz-thread-menu {

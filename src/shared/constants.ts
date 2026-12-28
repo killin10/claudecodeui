@@ -37,6 +37,13 @@ export const WORKSPACE_SPLIT_MEDIA = '(min-width: 1280px)';
 
 // ---------------------------
 
+//----------------- ROZ NAVIGATION ------------
+
+/** The same UUID format gates thread URLs and owner-local conversation memory. */
+export const ROZ_THREAD_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+// ---------------------------
+
 //----------------- ROZ TASK PRESENTATION ------------
 
 /** Translation keys shared by task badges and run history. */

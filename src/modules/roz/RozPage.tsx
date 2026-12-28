@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { CircleAlert, PanelsTopLeft, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff, X } from 'lucide-react';
 
 import '@/modules/roz/sideChat.css';
@@ -57,6 +57,7 @@ function listenWidth(listener: () => void) {
 }
 
 type RozSessionShellState = {
+  invalidRestore?: string;
   thread?: RozThreadDetail;
   threadId?: string;
   sessionId: string;
@@ -302,7 +303,7 @@ export function RozPage({
   const threadId = sessionState?.threadId;
   const thread = sessionState?.thread;
   const archived = !!thread?.archivedAt;
-  const { owner } = useMainPresence();
+  const { owner, conversation } = useMainPresence();
   // Main's unsent Follow-up remains frozen while other conversations own the composer.
   const savedReference = useState<Followup>();
   const [referenceOwner, setReferenceOwner] = useState(owner);
@@ -346,6 +347,36 @@ export function RozPage({
   const mobileInspector = (!wide || isMobile) && main && activeTab === 'chat' && (ready || archived);
   if (!mobileInspector && mobileSession) setMobileSession(undefined);
   const chatVisible = main && ready && activeTab === 'chat' && !mobileSession;
+  const visit = owner ? owner + ':' + location.key : '';
+  const rememberedVisit = useRef<string>();
+  const remember = conversation?.remember;
+  const forget = conversation?.forget;
+  const invalidRestore = sessionState?.invalidRestore;
+  useEffect(() => {
+    if (!main || !threadId) return;
+    if (archived || invalidRestore === threadId) {
+      if (archived) rememberedVisit.current = undefined;
+      forget?.(threadId);
+    }
+    if (invalidRestore === threadId) {
+      navigate('/roz', { replace: true, state: { rozFallback: threadId } });
+    }
+  }, [main, archived, invalidRestore, threadId, forget, navigate]);
+  useEffect(() => {
+    if (!visit || !chatVisible || !sessionState || sessionState.error || !remember || archived || invalidRestore || outputPath
+      || (threadId && thread?.id !== threadId) || rememberedVisit.current === visit) return;
+    const confirm = () => {
+      if (document.visibilityState !== 'visible' || rememberedVisit.current === visit) return;
+      rememberedVisit.current = visit;
+      // A late fallback must not replace a different conversation selected in another tab.
+      if (!location.state?.rozFallback || conversation?.last === 'main') remember(threadId);
+    };
+    confirm();
+    document.addEventListener('visibilitychange', confirm);
+    return () => document.removeEventListener('visibilitychange', confirm);
+  }, [chatVisible, sessionState, remember, archived, invalidRestore, outputPath, threadId, thread?.id,
+    visit, location.state, conversation?.last]);
+
   // Select Chat on arrival, not on every tab change while the hash stays in the URL.
   const lastNavigation = useRef<string>();
   useEffect(() => {
@@ -490,7 +521,8 @@ export function RozPage({
   const showReadyHint =
     statusChips.length === 0 && !overview.mainSessionRunning && overview.activeCount === 0 && !overview.paused;
 
-  const conversationUrl = threadId !== undefined ? '/roz?thread=' + encodeURIComponent(threadId) : '/roz';
+  const destination = main ? threadId : conversation?.workspace ?? conversation?.last;
+  const conversationUrl = destination && destination !== 'main' ? '/roz?thread=' + encodeURIComponent(destination) : '/roz';
   statusChips.reverse();
   const extraWaiting = (issues || overview.paused) && overview.pendingCount
     ? t('statusWaiting', { count: overview.pendingCount }) : '';
@@ -501,13 +533,18 @@ export function RozPage({
       saved={threadId === undefined ? savedReference : undefined}>
     <ThreadProvider thread={thread} threadId={threadId} retry={sessionState?.retry} onSelectChat={onSelectChat}
       tasks={[...overview.groups.attention, ...overview.groups.active]}>
-    {switcher => <main className="roz-page flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
+    {(switcher, select) => <main className="roz-page flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
       <header className="roz-header pwa-header-safe flex shrink-0 flex-nowrap items-center gap-1 whitespace-nowrap border-b border-border/60 bg-background/95 px-2 py-2 sm:px-4">
           {mobileMenu}
           <div className="roz-brand flex shrink-0 items-center gap-2">
-          <RozAvatar state={overview.visualState} size="sm" />
+          <span className="roz-brand-avatar"><RozAvatar state={overview.visualState} size="sm" /></span>
           <h1 title={overview.displayName} className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground max-sm:max-w-max max-sm:flex-1">
-            {overview.displayName}
+            <Link to="/roz" title={t('threadMain')} className="block truncate rounded hover:underline focus-visible:outline-offset-[-2px]"
+              onClick={event => {
+                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                select(undefined);
+              }}>{overview.displayName}</Link>
           </h1>
           <span aria-hidden="true" className="text-muted-foreground/60">/</span>
           </div>
@@ -576,14 +613,14 @@ export function RozPage({
                 aria-description={url === '/roz/tasks' ? statusLabel : undefined}
                 onClick={url === '/roz' ? onSelectChat : undefined}
                 className={({ isActive }) =>
-                  'relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-xs transition-all focus-visible:outline-offset-[-2px] [@container(min-width:40rem)]:px-3 [@container(min-width:40rem)]:text-sm ' +
+                  'relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-xs transition-all focus-visible:outline-offset-[-2px] [@container(min-width:48rem)]:px-3 [@container(min-width:48rem)]:text-sm ' +
                   (isActive
                     ? 'bg-background font-semibold text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground')
                 }
               >
                 <Icon aria-hidden="true" size={14} />
-                <span className="sr-only [@container(min-width:40rem)]:not-sr-only">{label}</span>
+                <span className="sr-only [@container(min-width:48rem)]:not-sr-only">{label}</span>
                 {url === '/roz' && !main && overview.mainSessionRunning && (
                   <span
                     role="img"

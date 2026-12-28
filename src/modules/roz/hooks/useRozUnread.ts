@@ -18,8 +18,9 @@ export function useRozUnread(owner: string) {
   const [cursors, setCursors] = useState(new Map<string, { latest: number; read: number }>());
   const observe = useCallback((snapshot: RozPresence) => {
     setCursors(previous => {
-      const next = new Map<string, { latest: number; read: number }>();
-      for (const { threadId, latestId } of [{ threadId: '', latestId: snapshot.latestId }, ...snapshot.threads]) {
+      // A legacy Main-only response has no authority over Side Chat watermarks.
+      const next = new Map<string, { latest: number; read: number }>(snapshot.threads ? undefined : previous);
+      for (const { threadId, latestId } of [{ threadId: '', latestId: snapshot.latestId }, ...(snapshot.threads ?? [])]) {
         const current = previous.get(threadId);
         next.set(threadId, {
           latest: Math.max(current?.latest ?? 0, latestId),

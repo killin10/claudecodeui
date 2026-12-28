@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useAuth } from '@/modules/auth';
 import { normalizeRozEventHash, parseRozReplyEventId } from '@/modules/roz/utils/rozNavigation';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import { api, readApiJson } from '@/shared/api';
+import { ROZ_THREAD_ID } from '@/shared/constants';
 import { createClientToken } from '@/shared/utils';
 import type { RozWorkspaceSelection, ChatExecutionOverride, Project, ServerEvent } from '@/shared/types';
 import type { RozEventLocation, RozExecution, RozThreadDetail } from '@shared/roz';
@@ -34,18 +35,17 @@ type RozSessionBinding =
   };
 
 type RozSessionState = RozSessionBinding & {
-  displayName: string; retry: () => void; thread?: RozThreadDetail; threadId?: string;
+  displayName: string; retry: () => void; thread?: RozThreadDetail; threadId?: string; invalidRestore?: string;
 };
 
 const empty: RozSessionBinding = { ready: false, id: '', error: '' };
-const validThread = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 /** Legacy anchors have no thread. Resolve before opening a binding or applying a reply transform. */
 function useThreadRoute(open: boolean, owner: string, attempt: number) {
   const { key, search, hash, state } = useLocation();
   const navigate = useNavigate();
   const ids = new URLSearchParams(search).getAll('thread');
-  const invalid = ids.length > 1 || (ids.length === 1 && !validThread.test(ids[0]));
+  const invalid = ids.length > 1 || (ids.length === 1 && !ROZ_THREAD_ID.test(ids[0]));
   const event = open && !ids.length
     ? parseRozReplyEventId(hash) ?? Number(/^#roz-event-(\d+)$/.exec(normalizeRozEventHash(hash))?.[1]) : 0;
   const visit = event ? owner + ':' + key : '';
@@ -57,7 +57,7 @@ function useThreadRoute(open: boolean, owner: string, attempt: number) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
     void api.roz.eventLocation(event, { signal }).then(readApiJson<RozEventLocation>).then(row => {
       if (signal.aborted) return;
-      if (row.eventId !== event || (row.threadId !== null && !validThread.test(row.threadId))) throw new Error();
+      if (row.eventId !== event || (row.threadId !== null && !ROZ_THREAD_ID.test(row.threadId))) throw new Error();
       if (row.threadId) navigate({ search: '?thread=' + row.threadId, hash }, { replace: true, state });
       else setLocation({ visit, failed: false });
     }).catch(() => { if (!controller.signal.aborted) setLocation({ visit, failed: true }); });
@@ -110,6 +110,23 @@ export function useRozSession(
     setBinding(empty);
     setThread(undefined);
   }
+  const { key, state } = useLocation();
+  const navigation = useNavigationType();
+  const restore = useRef<string>();
+  // Only the first detail resolution of a fresh entry click may redirect. POP includes reload.
+  const [failedVisit, setFailedVisit] = useState<string>();
+  const intent = state?.rozRestore;
+  const visit = open && !invalid && navigation !== 'POP' && owner && intent?.owner === owner
+    && threadId && intent.target === threadId ? JSON.stringify([key, owner, threadId]) : undefined;
+  useLayoutEffect(() => {
+    restore.current = visit;
+  }, [visit]);
+  // A same-address click on an already open conversation must not arm the next revalidation.
+  useLayoutEffect(() => {
+    if (binding.ready) restore.current = undefined;
+  }, [binding.ready, visit]);
+  const invalidRestore = visit && failedVisit === visit ? threadId : undefined;
+
   // A menu pick must finish saving before the workspace accepts the next message.
   const savingDefaults = useRef<AbortController>();
   // Retain idempotency only across retries of one conversation's defaults patch.
@@ -178,9 +195,23 @@ export function useRozSession(
     const { signal } = controller;
     async function bind() {
       if (threadId) {
-        const detail = await readApiJson<RozThreadDetail>(await api.roz.thread(threadId, { signal }));
-        if (!current) return;
+        const pending = restore.current;
+        const response = await api.roz.thread(threadId, { signal });
+        if (!current || signal.aborted) throw new Error();
+        if (response.status === 404 && pending && pending === restore.current) {
+          setFailedVisit(pending);
+          restore.current = undefined;
+          return;
+        }
+        const detail = await readApiJson<RozThreadDetail>(response);
+        if (!current || signal.aborted) throw new Error();
         if (detail.id !== threadId) throw new Error(t('messages.notFound'));
+        const restoring = pending && pending === restore.current;
+        restore.current = undefined;
+        if (detail.archivedAt && restoring) {
+          setFailedVisit(pending);
+          return;
+        }
         setThread(detail);
         if (detail.archivedAt) {
           setBinding(empty);
@@ -234,6 +265,7 @@ export function useRozSession(
       })
       .catch((cause: Error) => {
         if (!current || savingDefaults.current) return;
+        restore.current = undefined;
         const message = controller.signal.aborted || cause instanceof TypeError
           ? t('messages.networkError')
           : cause.message;
@@ -265,12 +297,12 @@ export function useRozSession(
   }, [open, retry, subscribe, threadId]);
 
   return useMemo<RozSessionState>(() => {
-    const base = { retry, displayName, threadId };
+    const base = { retry, displayName, threadId, invalidRestore };
     if (invalid) return { ...base, ...empty, error: t('messages.notFound') };
     if (route.locating) return { ...base, ...markNotReady(binding) };
     const state = { ...binding, ...base, thread };
     return binding.execution
       ? { ...state, execution: { ...binding.execution, displayTitle: displayName } }
       : state;
-  }, [binding, retry, displayName, thread, threadId, route.locating, invalid, t]);
+  }, [binding, retry, displayName, thread, threadId, route.locating, invalid, invalidRestore, t]);
 }

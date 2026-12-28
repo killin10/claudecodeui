@@ -511,12 +511,12 @@ export function FollowupsPanel({ onContinue }: { onContinue?: () => void }) {
           aria-expanded={panel}
           onClick={() => (panel ? setPanel(false) : show())}
           className={
-            'inline-flex h-8 min-w-10 shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium hover:bg-muted sm:px-2 ' +
+            'roz-followups inline-flex h-8 min-w-10 shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium hover:bg-muted sm:px-2 ' +
             (count ? 'text-teal-700 dark:text-teal-300' : 'text-muted-foreground')
           }
         >
           <Bookmark size={14} />
-          <span className="hidden lg:[@container(min-width:44rem)]:inline">{t('threadFollowups')}</span>
+          <span className="hidden lg:[@container(min-width:52rem)]:inline">{t('threadFollowups')}</span>
           <span className="rounded-md bg-muted px-1.5 py-0.5 tabular-nums">{count || items.length}</span>
         </button>
       )}

@@ -1,7 +1,8 @@
-import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, useInRouterContext } from 'react-router-dom';
 
+import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
+import { SidebarNewThread, SidebarThreads } from '@/modules/roz/SidebarThreads';
 import { RozMessageDot } from '@/modules/roz/RozMessageDot';
 import { RozAvatar, RozRobotIcon } from '@/modules/roz/RozAvatar';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
@@ -37,6 +38,15 @@ function presenceDescription(title: string, subtitle: string, overview: RozOverv
   return [...new Set(labels)].join(' · ');
 }
 
+function useReturnEntry() {
+  const { conversation, active } = useMainPresence();
+  const { t } = useTranslation('roz');
+  const id = conversation?.last;
+  const target = !id || id === 'main' ? t('threadMain')
+    : active?.items?.find(item => item.id === id)?.title ?? t('threadSide');
+  return { link: conversation?.entry ?? { to: ROZ_CONVERSATION_PATH }, target };
+}
+
 type RozSidebarCardProps = {
   variant?: 'expanded' | 'collapsed';
   className?: string;
@@ -51,21 +61,25 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
   const { t } = useTranslation('roz');
   const overview = useRozOverview();
 
+  const { link, target } = useReturnEntry();
+
   if (!inRouter) return null;
 
   const title = overview.displayName;
   const subtitle = resolveSubtitle(overview, t);
 
   const tooltip = presenceDescription(title, subtitle, overview, t);
-  const isWorking = !overview.paused && overview.visualState !== 'attention' && (overview.mainSessionRunning || overview.activeCount > 0);
+  const isWorking = !overview.paused && overview.visualState !== 'attention' && (overview.mainSessionRunning || overview.runningCount > 0);
   if (variant === 'collapsed') {
+    const description = [tooltip, t('threadReturn', { title: target }),
+      overview.pendingCount && t('statusWaiting', { count: overview.pendingCount }),
+      overview.runningCount && t('statusActive', { count: overview.runningCount })].filter(Boolean).join(' · ');
     return (
       <NavLink
-        to={ROZ_CONVERSATION_PATH}
-        state={{ rozSwitcher: true }}
-        title={tooltip}
+        {...link}
+        title={description}
         aria-label={title}
-        aria-description={tooltip}
+        aria-description={description}
         className={({ isActive }) =>
           `relative flex h-9 w-9 items-center justify-center rounded-xl transition-all ${
             isActive
@@ -99,50 +113,50 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
       : 'text-muted-foreground';
 
   return (
-    <NavLink
-      to={ROZ_CONVERSATION_PATH}
-      state={{ rozSwitcher: true }}
-      aria-label={title}
-      aria-description={tooltip}
-      title={tooltip}
-      className={({ isActive }) => {
-        const surface =
-          overview.visualState === 'attention'
-            ? isActive
-              ? 'border-amber-500/45 bg-gradient-to-br from-amber-500/[0.08] via-card to-card shadow-sm ring-1 ring-amber-500/15'
-              : 'border-amber-500/35 bg-gradient-to-br from-amber-500/[0.08] via-card/90 to-card hover:border-amber-500/50 hover:shadow-sm'
-            : isActive
-              ? 'border-teal-600/45 bg-gradient-to-br from-teal-500/[0.06] via-card to-card shadow-sm ring-1 ring-teal-600/15 dark:border-teal-400/45 dark:from-teal-400/10 dark:ring-teal-400/15'
-              : 'border-border/80 bg-card/65 hover:border-teal-600/30 hover:bg-card hover:shadow-sm dark:hover:border-teal-400/30';
-        return `group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-all duration-150 ${surface} ${className}`;
-      }}
-    >
-      <RozAvatar state={overview.visualState} size="md" />
-      <div className="min-w-0 flex-1 text-left">
-        <div className="flex items-center justify-between gap-1.5">
-          <span className="truncate text-sm font-semibold tracking-tight text-foreground">
-            {title}
-          </span>
-          {overview.unread && <RozMessageDot />}
-          {overview.pendingCount > 0 ? (
-            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-amber-500/15 px-1.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
-              {overview.pendingCount}
-            </span>
-          ) : !overview.unread && !isWorking ? (
-            <ChevronRight
-              aria-hidden="true"
-              className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
-            />
-          ) : null}
-        </div>
-        <p className={`mt-0.5 flex items-center gap-1.5 text-xs leading-tight ${subtitleTone}`}>
-          {isWorking && (
-            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85" />
-          )}
-          <span className={overview.visualState === 'paused' ? '[overflow-wrap:anywhere]' : 'truncate'}>{subtitle}</span>
-        </p>
+    <div className={className}>
+      <div className="relative">
+        <NavLink
+          {...link}
+          aria-label={title}
+          aria-description={tooltip}
+          title={tooltip}
+          className={({ isActive }) => {
+            const surface =
+              overview.visualState === 'attention'
+                ? isActive
+                  ? 'border-amber-500/45 bg-gradient-to-br from-amber-500/[0.08] via-card to-card shadow-sm ring-1 ring-amber-500/15'
+                  : 'border-amber-500/35 bg-gradient-to-br from-amber-500/[0.08] via-card/90 to-card hover:border-amber-500/50 hover:shadow-sm'
+                : isActive
+                  ? 'border-teal-600/45 bg-gradient-to-br from-teal-500/[0.06] via-card to-card shadow-sm ring-1 ring-teal-600/15 dark:border-teal-400/45 dark:from-teal-400/10 dark:ring-teal-400/15'
+                  : 'border-border/80 bg-card/65 hover:border-teal-600/30 hover:bg-card hover:shadow-sm dark:hover:border-teal-400/30';
+            return `group flex w-full items-center gap-2.5 rounded-xl border py-2 pe-11 ps-2.5 transition-all duration-150 ${surface}`;
+          }}
+        >
+          <RozAvatar state={overview.visualState} size="md" />
+          <div className="min-w-0 flex-1 text-left">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="truncate text-sm font-semibold tracking-tight text-foreground">
+                {title}
+              </span>
+              {overview.unread && <RozMessageDot />}
+              {overview.pendingCount > 0 ? (
+                <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-amber-500/15 px-1.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
+                  {overview.pendingCount}
+                </span>
+              ) : null}
+            </div>
+            <p className={`mt-0.5 flex items-center gap-1.5 text-xs leading-tight ${subtitleTone}`}>
+              {isWorking && (
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-teal-600/80 motion-safe:animate-pulse dark:bg-teal-400/85" />
+              )}
+              <span className={overview.visualState === 'paused' ? '[overflow-wrap:anywhere]' : 'truncate'}>{subtitle}</span>
+            </p>
+          </div>
+        </NavLink>
+        <SidebarNewThread />
       </div>
-    </NavLink>
+      <SidebarThreads />
+    </div>
   );
 }
 
@@ -154,6 +168,7 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
   const inRouter = useInRouterContext();
   const { t } = useTranslation('roz');
   const overview = useRozOverview();
+  const { link } = useReturnEntry();
 
   if (!inRouter) return null;
 
@@ -170,11 +185,11 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
       : overview.visualState === 'paused'
         ? 'text-muted-foreground'
         : 'text-teal-700 dark:text-teal-300';
-  const isWorking = !overview.paused && overview.visualState !== 'attention' && (overview.mainSessionRunning || overview.activeCount > 0);
+  const isWorking = !overview.paused && overview.visualState !== 'attention' && (overview.mainSessionRunning || overview.runningCount > 0);
 
   return (
     <NavLink
-      to={ROZ_CONVERSATION_PATH}
+      {...link}
       aria-label={title}
       aria-description={tooltip}
       title={chipTitle}

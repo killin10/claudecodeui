@@ -10,7 +10,7 @@ import { RozPresenceProvider } from '@/modules/roz/context/RozPresenceProvider';
 import type { ServerEvent } from '@/shared/types';
 
 const fixture = vi.hoisted(() => ({
-  latestId: 10, sessionId: 'main', busy: new Set<string>(), background: new Set<string>(),
+  owner: '7', titles: vi.fn(), latestId: 10, sessionId: 'main', busy: new Set<string>(), background: new Set<string>(),
   listeners: new Set<(event: ServerEvent) => void>(), presence: vi.fn(),
   tasks: [] as Array<Record<string, unknown>>,
   connectionStatus: 'connected' as 'connecting' | 'connected' | 'disconnected',
@@ -28,7 +28,7 @@ vi.mock('@/shared/context/WebSocketContext', () => ({
 }));
 const chime = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/spokenSessionNames', () => ({ playSessionNotification: chime }));
-vi.mock('@/modules/auth', () => ({ useAuth: () => ({ user: { id: 7 } }) }));
+vi.mock('@/modules/auth', () => ({ useAuth: () => ({ user: { id: fixture.owner } }) }));
 vi.mock('@/shared/context/SessionProtectionContext', () => ({
   useBusySessionIdSet: () => fixture.busy,
   useBackgroundSessionIdSet: () => fixture.background,
@@ -36,7 +36,7 @@ vi.mock('@/shared/context/SessionProtectionContext', () => ({
 vi.mock('@/shared/api', async (original) => ({
   ...await original<Record<string, unknown>>(),
   api: { roz: {
-    presence: fixture.presence,
+    presence: fixture.presence, threads: fixture.titles,
     tasks: async () => Response.json(fixture.tasks),
     settings: async () => Response.json({ paused: false, name: '小维' }),
   } },
@@ -64,7 +64,7 @@ function Workspace() {
   </RozPresenceProvider>;
 }
 const mount = (path = '/roz') => render(<MemoryRouter initialEntries={[path]}><Workspace /></MemoryRouter>);
-const conversation = () => within(screen.getByRole('navigation')).getByRole('link', { name: /conversation/ });
+const conversation = () => within(screen.getByRole('banner').querySelector('nav')!).getByRole('link', { name: /conversation/ });
 const dot = () => within(conversation()).queryByRole('img', { name: 'unread' });
 function emit(kind: string, eventId?: number) {
   if (eventId !== undefined) fixture.latestId = Math.max(fixture.latestId, eventId);
@@ -72,6 +72,8 @@ function emit(kind: string, eventId?: number) {
 }
 beforeEach(() => {
   localStorage.clear();
+  fixture.owner = '7';
+  fixture.titles.mockReset().mockImplementation(async () => Response.json({ items: [], nextOffset: null }));
   fixture.busy.clear();
   fixture.background.clear();
   fixture.sessionId = 'main';
@@ -108,7 +110,7 @@ it('shares one binding, pulses all entries and rebinds when another executor cre
   await screen.findByRole('status', { name: '' });
   await waitFor(() => expect(conversation().querySelector('[aria-label="replying"]')).toBeTruthy());
   expect(screen.getByRole('heading', { name: '小维' }).title).toBe('小维');
-  const entries = screen.getAllByRole('link', { name: '小维', description: '小维 · replying' });
+  const entries = screen.getAllByRole('link', { name: '小维', description: /小维 · replying/ });
   expect(entries).toHaveLength(3);
   for (const entry of entries) {
     expect(entry.title).toContain('replying');
@@ -129,7 +131,7 @@ it('requires a bottom acknowledgement rather than opening chat, tasks, or a back
   fireEvent.click(screen.getByText('Files'));
   emit('roz_task_event', 13);
   await waitFor(() => expect(dot()).toBeTruthy());
-  expect(screen.getAllByRole('link', { name: '小维', description: '小维 · unread' })).toHaveLength(3);
+  expect(screen.getAllByRole('link', { name: '小维', description: /小维 · unread/ })).toHaveLength(3);
   fireEvent.click(screen.getByText('Bottom'));
   expect(localStorage.getItem('roz.lastRead:7')).toBe('10');
   fireEvent.click(conversation());
@@ -200,7 +202,7 @@ it('avoids duplicate replying dots but shows active tasks only inside the header
   idle.unmount();
 
   const unselected = mount('/projects/demo');
-  await waitFor(() => expect(screen.getAllByRole('link', { name: '小维' })).toHaveLength(3));
+  await waitFor(() => expect(screen.getAllByRole('link', { name: '小维' }).filter(link => link.hasAttribute('aria-description'))).toHaveLength(3));
   const [unselectedCard] = screen.getAllByRole('link', { name: '小维' });
   expect(unselectedCard.className).not.toContain('border-teal-600/45');
   expect(unselectedCard.className).toContain('border-border/80');
@@ -241,4 +243,152 @@ it('avoids duplicate replying dots but shows active tasks only inside the header
   // The same overview remains available on other Roz pages.
   fireEvent.click(screen.getByRole('link', { name: 'common:navigation.settings' }));
   await screen.findByRole('button', { name: 'statusActive' });
+});
+
+const topics = Array.from({ length: 6 }, (_, i) => ({
+  id: '11111111-1111-4111-8111-11111111111' + i, title: 'Topic ' + i, version: 1,
+}));
+function active(count: number) {
+  const threads = topics.slice(0, count).map(({ id }, i) => ({
+    threadId: id, version: 1, latestId: i ? 0 : 2, pending: i ? 0 : 12, running: 1,
+  }));
+  fixture.presence.mockImplementation(async () => Response.json({ sessionId: 'main', latestId: 0, threads }));
+  fixture.titles.mockImplementation(async () => Response.json({ items: topics.slice(0, count), nextOffset: null }));
+  return threads;
+}
+
+it.each([0, 4, 6])('shows a compact sidebar for %i active topics', async count => {
+  active(count);
+  mount('/workspace');
+  await screen.findByRole('heading', { name: '小维' });
+  if (count) await screen.findByTitle('Topic 0');
+  expect(screen.queryAllByRole('link', { name: /Topic/ })).toHaveLength(Math.min(count, 4));
+  expect(fixture.titles).toHaveBeenCalledTimes(count ? 1 : 0);
+  expect(!!screen.queryByRole('navigation', { name: 'threadList' })).toBe(count > 0);
+  expect(!!screen.queryByText('threadExpand')).toBe(count > 4);
+  if (!count) return;
+  const first = within(screen.getByTitle('Topic 0'));
+  expect(first.getByRole('img', { name: 'statusWaiting' })).toBeTruthy();
+  expect(first.getByRole('img', { name: 'unread' })).toBeTruthy();
+  expect(first.queryByRole('img', { name: 'statusActive' })).toBeNull();
+  expect(within(screen.getByTitle('Topic 1')).getByRole('img', { name: 'statusActive' })).toBeTruthy();
+  expect(screen.getAllByText('9+').length).toBeGreaterThanOrEqual(2);
+  if (count > 4) {
+    fireEvent.click(screen.getByText('threadExpand'));
+    fireEvent.click(screen.getByTitle('Topic 5'));
+    expect(screen.getByTitle('Topic 5').getAttribute('aria-current')).toBe('page');
+  }
+});
+
+it('shares deduplicated pages with the menu, refreshes once and retains titles offline', async () => {
+  const rows = active(6);
+  fixture.titles.mockImplementationOnce(async () => Response.json({ items: topics.slice(0, 4), nextOffset: 100 }))
+    .mockImplementationOnce(async () => Response.json({ items: topics.slice(3), nextOffset: null }));
+  mount('/roz?thread=' + topics[5].id);
+  expect((await screen.findByTitle('Topic 5')).getAttribute('aria-current')).toBe('page');
+  expect(fixture.titles.mock.calls.map(call => call[1])).toEqual([0, 100]);
+  fireEvent.click(screen.getByRole('button', { name: /threadSwitch/ }));
+  const dialog = within(screen.getByRole('dialog'));
+  const sidebar = within(screen.getByRole('navigation', { name: 'threadList' }));
+  expect(dialog.getAllByRole('button', { name: /Topic/ })).toHaveLength(6);
+  rows[0].pending = 0;
+  emit('roz_task_event');
+  await waitFor(() => expect(within(sidebar.getByTitle('Topic 0')).queryByRole('img', { name: 'statusWaiting' })).toBeNull());
+  expect(fixture.titles).toHaveBeenCalledTimes(2);
+  fixture.titles.mockRejectedValueOnce(new Error('offline'));
+  emit('roz_thread_changed');
+  emit('roz_thread_changed');
+  await dialog.findByText('common:buttons.retry');
+  expect(fixture.titles).toHaveBeenCalledTimes(3);
+  expect(sidebar.getByTitle('Topic 5')).toBeTruthy();
+  fireEvent.click(dialog.getByText('common:buttons.retry'));
+  await waitFor(() => expect(dialog.queryByText('common:buttons.retry')).toBeNull());
+  expect(fixture.titles).toHaveBeenCalledTimes(4);
+});
+
+it.each(['initial', 'refresh'])('recovers a failed %s title read on reconnect without a version change', async phase => {
+  active(4);
+  const fail = () => fixture.titles.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  if (phase === 'initial') fail();
+  mount('/workspace');
+  if (phase === 'refresh') {
+    await screen.findByTitle('Topic 0');
+    fail();
+    emit('roz_thread_changed');
+  }
+  await screen.findByText('common:buttons.retry');
+  expect(!!screen.queryByTitle('Topic 0')).toBe(phase === 'refresh');
+  const reads = fixture.titles.mock.calls.length;
+  expect(fixture.presence).toHaveBeenCalledTimes(reads);
+  emit('websocket_reconnected');
+  await waitFor(() => expect(screen.queryByText('common:buttons.retry')).toBeNull());
+  expect(screen.getByTitle('Topic 0')).toBeTruthy();
+  expect(fixture.titles).toHaveBeenCalledTimes(reads + 1);
+  emit('websocket_reconnected');
+  await waitFor(() => expect(fixture.presence).toHaveBeenCalledTimes(reads + 2));
+  expect(fixture.titles).toHaveBeenCalledTimes(reads + 1);
+});
+
+it('isolates memory and aborts late title pages on account switch', async () => {
+  active(4);
+  let finish!: (response: Response) => void;
+  fixture.titles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const key = 'roz.lastConversation:v1:7';
+  localStorage.setItem(key, topics[2].id);
+  const view = mount('/workspace');
+  await waitFor(() => expect(finish).toBeDefined());
+  const target = () => screen.getAllByRole('link', { name: '小维' })[0].getAttribute('href');
+  expect(target()).toBe('/roz?thread=' + topics[2].id);
+  fireEvent(window, new StorageEvent('storage', { key, newValue: topics[1].id }));
+  expect(target()).toBe('/roz?thread=' + topics[1].id);
+  fixture.owner = 'a:b';
+  localStorage.setItem('roz.lastConversation:v1:a%3Ab', 'invalid');
+  active(0);
+  view.rerender(<MemoryRouter><Workspace /></MemoryRouter>);
+  expect(fixture.titles.mock.calls[0][2].signal.aborted).toBe(true);
+  await act(async () => finish(Response.json({ items: topics, nextOffset: null })));
+  expect(target()).toBe('/roz');
+  expect(screen.queryByTitle('Topic 0')).toBeNull();
+});
+
+it('coalesces invalidations during pagination, then recovers a missed rename on reconnect', async () => {
+  const rows = active(4);
+  let finish!: (response: Response) => void;
+  fixture.titles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  mount('/workspace');
+  await waitFor(() => expect(finish).toBeDefined());
+  emit('roz_thread_changed');
+  emit('roz_thread_changed');
+  await waitFor(() => expect(fixture.presence).toHaveBeenCalledTimes(2));
+  expect(fixture.titles).toHaveBeenCalledTimes(1);
+  await act(async () => finish(Response.json({ items: [], nextOffset: null })));
+  await screen.findByTitle('Topic 0');
+  expect(fixture.titles).toHaveBeenCalledTimes(2);
+  rows[0].version++;
+  fixture.titles.mockImplementationOnce(async () => Response.json({
+    items: [{ ...topics[0], title: 'Renamed', version: 2 }, ...topics.slice(1, 4)], nextOffset: null,
+  }));
+  emit('websocket_reconnected');
+  await screen.findByTitle('Renamed');
+  expect(fixture.titles).toHaveBeenCalledTimes(3);
+});
+
+it('discards the ongoing page immediately when an archive arrives', async () => {
+  const rows = active(4);
+  let finish!: (response: Response) => void;
+  mount('/workspace');
+  await screen.findByTitle('Topic 0');
+  fixture.titles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  emit('roz_thread_changed');
+  await waitFor(() => expect(finish).toBeDefined());
+  const [removed] = rows.splice(0, 1);
+  fixture.titles.mockImplementation(async () => Response.json({ items: topics.slice(1, 4), nextOffset: null }));
+  act(() => fixture.listeners.forEach(fn => fn({
+    kind: 'roz_thread_changed', threadId: removed.threadId, change: 'archive', version: 2,
+  })));
+  expect(screen.queryByTitle('Topic 0')).toBeNull();
+  expect(fixture.titles.mock.calls[1][2].signal.aborted).toBe(true);
+  await act(async () => finish(Response.json({ items: topics, nextOffset: null })));
+  await waitFor(() => expect(fixture.titles).toHaveBeenCalledTimes(3));
+  expect(screen.queryByTitle('Topic 0')).toBeNull();
 });

@@ -1814,7 +1814,7 @@ describe('roz UI', () => {
     expect(ui.queryByText(/statusScheduled|nextReminderSubtitle/)).toBeNull();
     expect(ui.getByText('ready')).toBeTruthy();
     expect(ui.getByText('standbySubtitle')).toBeTruthy();
-    for (const link of ui.getAllByRole('link', { name: 'Scheduler' })) {
+    for (const link of ui.getAllByRole('link', { name: 'Scheduler', description: /standbySubtitle/ })) {
       expect(link.getAttribute('aria-description')).toBe('Scheduler · standbySubtitle');
     }
     expect(ui.getByTitle(/0 21 \* \* 0/)).toBeTruthy();
@@ -2505,6 +2505,30 @@ describe('roz UI', () => {
     }
   });
 
+  it('confirms the same visible route once per owner even without remounting RozPage', async () => {
+    rozApi.tasks.mockImplementation(async () => Response.json([]));
+    rozApi.settings.mockImplementation(async () => Response.json({}));
+    rozApi.events.mockImplementation(async () => Response.json([]));
+    rozApi.archive.mockImplementation(async () => Response.json({ before: null, turns: [] }));
+    const remember = vi.fn();
+    const page = (owner: string) => <MemoryRouter initialEntries={['/roz']}>
+      <RozPresenceContext.Provider value={{ owner, mainSessionRunning: false, unread: false, conversation: {
+        last: 'main', workspace: undefined, remember: id => remember(owner, id), forget: vi.fn(),
+        entry: { to: '/roz', state: { rozChat: true, rozRestore: { owner, target: 'main' } } },
+      } }}>
+        <RozPage sessionState={{
+          sessionId: 'main-' + owner, hasSession: true, ready: true, error: '', retry: vi.fn(),
+          execution: { provider: 'pi', model: '', effort: '', permissionMode: 'default', updateDefaults: vi.fn() },
+        }}>chat</RozPage>
+      </RozPresenceContext.Provider>
+    </MemoryRouter>;
+    const view = render(page('7'));
+    view.rerender(page('8'));
+    view.rerender(page('8'));
+    view.rerender(page(''));
+    await waitFor(() => expect(remember.mock.calls).toEqual([['7', undefined], ['8', undefined]]));
+  });
+
   it('updates all Roz navigation labels on rename and reset without remounting', async () => {
     let name = '';
     rozApi.tasks.mockImplementation(async () => Response.json([]));
@@ -2530,7 +2554,9 @@ describe('roz UI', () => {
         expect(chip.textContent).toBe(expected);
         expect(back.title).toBe(expected);
         expect(ui.getByRole('navigation', { name: expected })).toBeTruthy();
-        expect(ui.getByRole('heading', { name: expected, level: 1 }).title).toBe(expected);
+        const brand = ui.getByRole('heading', { name: expected, level: 1 });
+        expect(brand.title).toBe(expected);
+        expect(brand.querySelector('a')?.getAttribute('href')).toBe('/roz');
       });
     }
   });

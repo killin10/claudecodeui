@@ -221,7 +221,8 @@ it('keeps Follow-ups before navigation in a single header as the workspace toolb
     expect(nav.previousElementSibling).toBe(trigger);
     expect(nav.closest('header')?.lastElementChild).toBe(nav);
     expect(nav.closest('header')?.className).not.toContain('flex-wrap');
-    expect(screen.getByRole('button', { name: 'Main' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Switch conversation.*Main/ })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).querySelector('a')?.getAttribute('href')).toBe('/roz');
   };
   checkHeader('/roz');
   for (const path of ['/roz/tasks', '/roz/settings', '/roz']) {
