@@ -20,6 +20,8 @@
 }
 .roz-page .chat-messages-pane :has(> .roz-open-side) {
   max-width: 100%;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 11px;
   margin-top: 4px;
 }
@@ -69,17 +71,6 @@
     text-align: center;
     padding-inline: 6px;
     font-size: 11px;
-  }
-  .roz-page .chat-messages-pane :has(> .roz-open-side) {
-    gap: 2px;
-    font-size: 11px;
-    flex-wrap: wrap;
-  }
-  .roz-page .chat-messages-pane :has(> .roz-open-side) > button {
-    padding-inline: 1px;
-  }
-  .roz-page .chat-messages-pane :has(> .roz-open-side) > button[data-quote-ignore] > svg {
-    display: none;
   }
 }
 @container (max-width: 540px) {

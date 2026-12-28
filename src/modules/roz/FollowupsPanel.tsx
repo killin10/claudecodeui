@@ -26,6 +26,10 @@ const action =
 const primaryTone = 'text-teal-700 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-950/60';
 const primary = action + ' ' + primaryTone;
 
+const FOOTER_ACTION =
+  'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium leading-[15px] transition-colors disabled:opacity-50';
+const FOOTER_TONE = 'text-muted-foreground hover:bg-muted hover:text-foreground';
+
 function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMessage }) {
   const state = useContext(Context);
   const { t } = useTranslation('roz');
@@ -39,7 +43,7 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
     : message?.hostEvent?.id || (nativeId ? state.resolved.get(nativeId)?.ref : undefined);
   const kind = event ? 'task_delivery' : 'main_message';
   const existing = state.items.find((i) => i.anchor.kind === kind && i.anchor.ref === ref);
-  const Icon = existing ? Check : Bookmark;
+  const sideLabel = t('threadOpen');
   const label = t(existing ? 'followupSaved' : 'followupSave');
   const open = (ref: string) => threads?.open({ kind, ref });
   return <>
@@ -48,10 +52,7 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
       data-quote-ignore="true"
       title={label}
       aria-label={label}
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium leading-[15px] transition-colors disabled:opacity-50',
-        existing ? primaryTone : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-      )}
+      className={cn(FOOTER_ACTION, existing ? primaryTone : FOOTER_TONE)}
       disabled={!!existing && state.busy(existing)}
       onClick={() => {
         if (existing) state.show(existing.id);
@@ -59,17 +60,20 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
         else if (message) void state.resolve(message.type, body, nativeId);
       }}
     >
-      <Icon size={14} className="hidden md:block" />
-      {label}
+      <Bookmark aria-hidden size={14} className={existing ? 'fill-current' : undefined} />
+      <span className="sr-only sm:not-sr-only">{label}</span>
     </button>}
     <button type="button" data-quote-ignore="true" disabled={threads?.busy}
-      className="roz-open-side inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium leading-[15px] text-muted-foreground hover:bg-muted hover:text-foreground"
+      title={sideLabel}
+      aria-label={sideLabel}
+      className={cn('roz-open-side', FOOTER_ACTION, FOOTER_TONE)}
       onClick={() => {
         if (ref) open(ref);
         else if (state.mode === 'off') threads?.missing();
         else if (message) void state.resolve(message.type, body, nativeId, undefined, open, threads?.missing);
       }}>
-      <MessagesSquare size={14} className="hidden md:block" />{t('threadOpen')}
+      <MessagesSquare aria-hidden size={14} />
+      <span className="sr-only sm:not-sr-only">{sideLabel}</span>
     </button>
   </>;
 }

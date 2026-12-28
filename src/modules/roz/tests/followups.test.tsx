@@ -93,6 +93,19 @@ function eventMessage(data: unknown): ChatMessage {
   return { type: 'assistant', content: 'Wrapper', timestamp: 1, hostEvent: { id: '99', anchorId: 'event', data } };
 }
 
+function expectFooterAction(button: HTMLElement, label: 'Follow-up' | 'In Follow-ups' | 'Open in Side Chat') {
+  expect(button.getAttribute('aria-label')).toBe(label);
+  expect(button.title).toBe(label);
+  const caption = within(button).getByText(label);
+  expect(caption.classList.contains('sr-only')).toBe(true);
+  expect(caption.classList.contains('sm:not-sr-only')).toBe(true);
+  const icon = label === 'Open in Side Chat' ? 'messages-square' : 'bookmark';
+  const glyph = button.querySelector(`svg.lucide-${icon}`);
+  expect(glyph?.getAttribute('aria-hidden')).toBe('true');
+  expect(glyph?.classList.contains('hidden')).toBe(false);
+  expect(glyph?.classList.contains('fill-current')).toBe(label === 'In Follow-ups');
+}
+
 test.each([false, true])('delivery keeps only task controls in the card (attachments: %s)', async (attached) => {
   vi.spyOn(api.roz, 'followups').mockImplementation(async () => response([]));
   const observation = createTaskObservation(new Map(), null, vi.fn());
@@ -115,6 +128,8 @@ test.each([false, true])('delivery keeps only task controls in the card (attachm
   ]);
   expect(reply.parentElement!.parentElement!.contains(bookmark)).toBe(false);
   const open = view.getByRole('button', { name: 'Open in Side Chat' });
+  expectFooterAction(bookmark, 'Follow-up');
+  expectFooterAction(open, 'Open in Side Chat');
   expect(bookmark.nextElementSibling).toBe(open);
   expect(reply.parentElement!.parentElement!.contains(open)).toBe(false);
   view.unmount();
@@ -139,19 +154,23 @@ test('delivery uses its own id, body and title even when a main message shares t
   const [bookmark, message, reply] = buttons;
   expect(bookmark.className).toBe(message.className);
   expect(bookmark.className).toBe(reply.className);
+  for (const button of buttons) expectFooterAction(button, 'Follow-up');
   expect(bookmark.classList.contains('sm:ms-auto')).toBe(false);
   fireEvent.click(bookmark);
   expect(create).toHaveBeenCalledWith(expect.objectContaining({
     anchor: { kind: 'task_delivery', ref: '7' }, title: 'Plan', point: 'Which plan?', refine: true,
   }));
   expect(await screen.findByRole('button', { name: 'In Follow-ups' })).toBe(bookmark);
+  expectFooterAction(bookmark, 'In Follow-ups');
   expect(bookmark.classList.contains('text-teal-700')).toBe(true);
+  expect(bookmark.classList.contains('dark:text-teal-300')).toBe(true);
   expect(message.textContent).toBe('Follow-up');
   fireEvent.click(message);
   expect(create).toHaveBeenLastCalledWith(expect.objectContaining({
     anchor: { kind: 'main_message', ref: '7' }, point: 'Next?',
   }));
-  await waitFor(() => expect(message.textContent).toBe('In Follow-ups'));
+  await waitFor(() => expect(message.getAttribute('aria-label')).toBe('In Follow-ups'));
+  expectFooterAction(message, 'In Follow-ups');
   expect(bookmark.className).toBe(message.className);
   expect(reply.textContent).toBe('Follow-up');
   view.unmount();

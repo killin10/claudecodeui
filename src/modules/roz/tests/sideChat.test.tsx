@@ -171,11 +171,14 @@ it('opens only the resolved Main message and excludes Main actions from Side Cha
     ...thread, source, material: { title: 'Original', excerpt: 'Selected message', href: '/roz?message=39', artifacts: [] },
   }));
   mount();
-  fireEvent.click(await screen.findByText('Open in Side Chat'));
+  const open = await screen.findByRole('button', { name: 'Open in Side Chat' });
+  expect(open.title).toBe('Open in Side Chat');
+  expect(open.getAttribute('aria-label')).toBe('Open in Side Chat');
+  fireEvent.click(open);
   await screen.findByLabelText('side');
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ source }), expect.anything());
   expect(screen.getByText('Selected message').closest('a')?.getAttribute('href')).toBe('/roz?message=39');
-  expect(screen.queryByText('Open in Side Chat')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open in Side Chat' })).toBeNull();
 });
 
 it('starts blank without sending, and reflects an archive in a second tab', async () => {
