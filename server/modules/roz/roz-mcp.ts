@@ -167,7 +167,7 @@ const mainTools = [
   }),
   tool(
     'reply_to_task',
-    'Deliver the user’s actual answer or new instructions. effective: steered means accepted by the running executor; next_run means saved for later execution. Omit unchanged fields. requiresApproval:true starts a fresh draft gate; false cannot waive a pending gate. Use approve:true only with the current questionId and explicit approval. Supplying review replaces the policy and resets its budget; enabled:false disables it.',
+    'Deliver the user’s actual answer or new instructions. effective: steered means accepted by the running executor; next_run means saved for later execution. Omit unchanged fields. requiresApproval:true starts a fresh draft gate; false cannot waive a pending gate. Use approve:true only with the current questionId and explicit approval. Each reply resets the round count for enabled review. Omit review to keep its settings. Supplying review replaces them; enabled:false disables review.',
     {
       ...stageFields,
       taskId: text,

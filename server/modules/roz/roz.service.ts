@@ -297,7 +297,7 @@ async function steerReply(target: NonNullable<ReturnType<typeof replyTarget>>, c
   const stage = { revision, title, criteria, approval, reviewPolicy };
   const message = [
     'Live correction from reply_to_task. Immediately stop work conflicting with this update.',
-    'Follow the full user message and latest task fields below. Earlier review approvals do not cover this revision.',
+    'Follow the full user message and latest task fields below. Earlier review approvals and change requests do not apply to this revision.',
     reviewPolicy?.enabled
       ? 'Request fresh review before deployment or commit. If request_review is not listed, use the supplied local reporting command.'
       : 'Review is disabled for this stage.',
@@ -314,7 +314,7 @@ async function steerReply(target: NonNullable<ReturnType<typeof replyTarget>>, c
     if (run.provider === 'codex') context.nativeReviewTools ??= Boolean(context.task.reviewPolicy?.enabled);
     Object.assign(context.task, stage);
     context.request = body;
-    if (context.review?.action === 'approve_review') delete context.review;
+    delete context.review;
     if (!rozDb.consumeSteeredReply(run, fallback, revision, serializeRozRunInput(context))) return false;
     if (commandKey) rozDb.markReplySteered(owner, commandKey);
     notifyTasksChanged(owner,id);
@@ -1159,7 +1159,10 @@ export const rozService = {
       guardScope(input,item.originThreadId);
       const title = input.title === undefined ? item.title : bounded(input.title, 'title', 200);
       const criteria = input.criteria === undefined ? item.criteria : bounded(input.criteria, 'criteria', 8000);
-      const policy = input.review === undefined ? undefined : reviewPolicy(input.review);
+      // A human reply starts a fresh review budget even when the configuration is unchanged.
+      const policy = input.review !== undefined
+        ? reviewPolicy(input.review)
+        : item.reviewPolicy?.enabled ? { ...item.reviewPolicy, round: 0 } : undefined;
       if (input.requiresApproval !== undefined && typeof input.requiresApproval !== 'boolean') invalid('requiresApproval');
       if ((input.approve !== undefined && typeof input.approve !== 'boolean') ||
           (input.reopen !== undefined && typeof input.reopen !== 'boolean') ||
@@ -1199,10 +1202,7 @@ export const rozService = {
       }
       const target = !beforeFirst && replyTarget(owner, item, approval, input);
       const stale = rozDb.supersedeReviewer(id, policy === undefined);
-      if (item.reviewPolicy) {
-        // Keep comments from a completed reviewer, never the handoff of a refunded round.
-        rozDb.cancelPendingReviews(id, { includeChanges: Boolean(stale) || policy !== undefined || criteria !== item.criteria });
-      }
+      if (item.reviewPolicy) rozDb.cancelPendingReviews(id, { includeChanges: true });
       if (stale) afterCommit(() => {
         // The dispatcher verifies submission ownership and publishes terminal.
         // A transient refusal leaves the run active for the worker to retry.
