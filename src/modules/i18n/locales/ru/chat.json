@@ -153,8 +153,17 @@
     "clickToChangeMode": "Нажмите для смены режима разрешений (или нажмите Tab в поле ввода)",
     "showAllCommands": "Показать все команды",
     "clearInput": "Очистить ввод",
-    "taskUpdates": "Обновления задач: {{count}}",
-    "taskQuestion": "Нужен ответ",
+    "taskNotifications": {
+      "error": "Ошибок в задачах: {{count}}",
+      "question": "Ждут ответа: {{count}}",
+      "delivery": "Сдано задач: {{count}}",
+      "progress": "Отчётов о ходе работ: {{count}}",
+      "mixed": {
+        "error": "Обновлений: {{count}} · Есть ошибка",
+        "question": "Обновлений: {{count}} · Нужен ответ",
+        "delivery": "Всего: {{count}} · Задача сдана"
+      }
+    },
     "viewUpdates": "Открыть",
     "scrollToBottom": "Прокрутить вниз",
     "queue": {

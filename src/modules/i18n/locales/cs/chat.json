@@ -178,8 +178,17 @@
     "clickToChangeMode": "Kliknutím změníte režim oprávnění (nebo stiskněte Tab ve vstupním poli)",
     "showAllCommands": "Zobrazit všechny příkazy",
     "clearInput": "Vymazat vstup",
-    "taskUpdates": "Aktualizace úkolů: {{count}}",
-    "taskQuestion": "Čeká na odpověď",
+    "taskNotifications": {
+      "error": "Chyby úloh: {{count}}",
+      "question": "Čeká na odpověď: {{count}}",
+      "delivery": "Odevzdané úlohy: {{count}}",
+      "progress": "Zprávy o průběhu: {{count}}",
+      "mixed": {
+        "error": "Aktualizace: {{count}} · Chyba",
+        "question": "Aktualizace: {{count}} · Nutná odpověď",
+        "delivery": "Aktualizace: {{count}} · Odevzdáno"
+      }
+    },
     "viewUpdates": "Zobrazit",
     "scrollToBottom": "Posunout na konec",
     "queue": {

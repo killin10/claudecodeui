@@ -260,6 +260,17 @@ describe('roz translations', () => {
   });
 });
 
+test.each(languages.map(({ value }) => value))('%s names task notification priorities without fallback', locale => {
+  const t = i18n.getFixedT(locale, 'chat');
+  for (const key of ['error', 'question', 'delivery', 'progress', 'mixed.error', 'mixed.question', 'mixed.delivery']) {
+    for (const count of key.startsWith('mixed.') ? [3] : [1, 2]) {
+      const label = t('input.taskNotifications.' + key, { count, fallbackLng: false });
+      expect(label).toContain(String(count));
+      expect(label).not.toContain('{{');
+    }
+  }
+});
+
 describe('shell provider interpolation', () => {
   test.each(languages.map(({ value }) => value))(
     '%s interpolates {{provider}} in shell.startSession and shell.startCli without hardcoding Claude',

@@ -141,8 +141,17 @@
     "clickToChangeMode": "Clicca per cambiare modalità permessi (o premi Tab nell'input)",
     "showAllCommands": "Mostra tutti i comandi",
     "clearInput": "Cancella input",
-    "taskUpdates": "Aggiornamenti attività: {{count}}",
-    "taskQuestion": "Risposta richiesta",
+    "taskNotifications": {
+      "error": "Errori attività: {{count}}",
+      "question": "Risposte richieste: {{count}}",
+      "delivery": "Attività consegnate: {{count}}",
+      "progress": "Avanzamento: {{count}}",
+      "mixed": {
+        "error": "{{count}} novità · Errore",
+        "question": "{{count}} novità · Risposta richiesta",
+        "delivery": "{{count}} novità · Attività consegnata"
+      }
+    },
     "viewUpdates": "Vedi",
     "scrollToBottom": "Scorri in basso",
     "queue": {

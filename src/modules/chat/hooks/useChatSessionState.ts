@@ -1236,13 +1236,13 @@ export function useChatSessionState({
   // the bottom of the view until the next row arrived. `chatMessages` changes
   // identity only when the transcript's data does, which is the signal here.
   //
-  // A new or wrapping pill also resizes the pane, even between stream ticks.
+  // Showing or hiding the single-line pill resizes the pane between stream ticks.
   // Pin before paint, unless another writer claimed the view during this commit.
   useLayoutEffect(() => {
     if (!isActive || isUserScrolledUp || pendingReading.current || !chatMessages.length) return;
     if (isLoadingMoreRef.current || pendingScrollRestoreRef.current) return;
     scrollToBottom();
-  }, [chatMessages, isActive, isUserScrolledUp, pending?.count, pending?.hasQuestion, pendingReading, scrollToBottom]);
+  }, [chatMessages, isActive, isUserScrolledUp, pending?.count, pending?.kind, pendingReading, scrollToBottom]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;

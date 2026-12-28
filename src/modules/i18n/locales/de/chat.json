@@ -141,8 +141,17 @@
     "clickToChangeMode": "Klicken, um den Berechtigungsmodus zu ändern (oder Tab in der Eingabe drücken)",
     "showAllCommands": "Alle Befehle anzeigen",
     "clearInput": "Eingabe leeren",
-    "taskUpdates": "Aufgabenupdates: {{count}}",
-    "taskQuestion": "Antwort nötig",
+    "taskNotifications": {
+      "error": "Aufgabenfehler: {{count}}",
+      "question": "Antworten nötig: {{count}}",
+      "delivery": "Aufgaben geliefert: {{count}}",
+      "progress": "Fortschrittsmeldungen: {{count}}",
+      "mixed": {
+        "error": "{{count}} Updates · Fehler",
+        "question": "{{count}} Updates · Antwort nötig",
+        "delivery": "{{count}} Updates · Aufgabe geliefert"
+      }
+    },
     "viewUpdates": "Ansehen",
     "scrollToBottom": "Nach unten scrollen",
     "queue": {

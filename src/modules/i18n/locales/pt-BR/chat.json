@@ -164,8 +164,17 @@
     "clickToChangeMode": "Clique para alterar modo de permissão (ou pressione Tab na entrada)",
     "showAllCommands": "Mostrar todos os comandos",
     "clearInput": "Limpar entrada",
-    "taskUpdates": "Atualizações de tarefas: {{count}}",
-    "taskQuestion": "Aguarda resposta",
+    "taskNotifications": {
+      "error": "Erros de tarefa: {{count}}",
+      "question": "Respostas pendentes: {{count}}",
+      "delivery": "Tarefas entregues: {{count}}",
+      "progress": "Informes de progresso: {{count}}",
+      "mixed": {
+        "error": "{{count}} atualizações · Erro",
+        "question": "{{count}} atualizações · Requer resposta",
+        "delivery": "{{count}} atualizações · Tarefa entregue"
+      }
+    },
     "viewUpdates": "Ver",
     "scrollToBottom": "Rolar para o final",
     "queue": {

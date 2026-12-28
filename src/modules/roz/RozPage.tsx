@@ -11,7 +11,7 @@ import { ThreadProvider } from '@/modules/roz/ThreadControls';
 import { ArchivedThread, ThreadSource } from '@/modules/roz/ThreadHistory';
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
-import type { ChatExecutionOverride, ChatHostExtension, ChatMessage } from '@/shared/types';
+import type { ChatExecutionOverride, ChatHostExtension, ChatHostNotification, ChatMessage } from '@/shared/types';
 import { Dialog, DialogContent } from '@/shared/ui/Dialog';
 import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
@@ -68,6 +68,14 @@ type RozSessionShellState = {
   execution?: ChatExecutionOverride;
   retry: () => void;
 };
+
+function taskNotification(event: RozTaskEvent, latestId?: number): ChatHostNotification | undefined {
+  if (event.deleted || event.kind === 'system') return undefined;
+  if (event.kind === 'issue') return 'error';
+  // Superseded questions still belong in the batch, but no longer need a reply.
+  if (event.kind === 'question' && event.id !== latestId) return 'progress';
+  return event.kind;
+}
 
 function RozChatHostBridge({
   replies,
@@ -131,8 +139,7 @@ function RozChatHostBridge({
       hostEvent: {
         id: String(event.id),
         anchorId: rozEventAnchorId(event.id),
-        notification: event.kind === 'system' || event.deleted ? undefined
-          : event.kind === 'question' && latestByTask.get(event.task) === event.id ? 'question' : 'update',
+        notification: taskNotification(event, latestByTask.get(event.task)),
         authorLabel: displayName,
         data: event,
       },

@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { useDeferredHostEvents } from '@/modules/chat/hooks/useDeferredHostEvents';
 import { useChatHostIntegration } from '@/modules/chat/hooks/useChatHostIntegration';
-import type { ChatHostExtension, ChatMessage } from '@/shared/types';
+import type { ChatHostExtension, ChatHostNotification, ChatMessage } from '@/shared/types';
 
 function makeMessage(id: string, timestamp: string): ChatMessage {
   return {
@@ -74,7 +74,7 @@ describe('useChatHostIntegration', () => {
     const user = { type: 'user', timestamp };
     const event: ChatMessage = {
       type: 'assistant', timestamp: eventTime,
-      hostEvent: { id: '1', anchorId: 'roz-event-1', notification: 'update', data: {} },
+      hostEvent: { id: '1', anchorId: 'roz-event-1', notification: 'progress', data: {} },
     };
     const messages = withAside ? [user, aside] : [user];
     const { result, rerender } = renderHook(({ cursor, busy }) => useDeferredHostEvents({
@@ -86,6 +86,52 @@ describe('useChatHostIntegration', () => {
     rerender({ cursor: 1, busy: false });
     expect(result.current.pending).toBeUndefined();
     expect(result.current.host?.timelineEvents).toEqual([event]);
+  });
+
+  it.each([
+    [['progress', 'progress'], 'progress', 0, false],
+    [['progress', 'delivery', 'progress'], 'delivery', 1, true],
+    [['delivery', 'question', 'progress'], 'question', 1, true],
+    [['question', 'delivery', 'error', 'error', 'progress'], 'error', 2, true],
+  ] as const)('reveals %j at the first highest-priority card while streaming', (kinds, kind, index, mixed) => {
+    const pane = document.createElement('div');
+    const rows = kinds.map((notification, i): ChatMessage => {
+      const id = String(i + 1);
+      const card = document.createElement('div');
+      card.id = 'event-' + id;
+      card.dataset.quoteHost = '';
+      card.scrollIntoView = vi.fn();
+      pane.append(card);
+      return { type: 'assistant', timestamp: i + 1, hostEvent: { id, anchorId: card.id, notification, data: {} } };
+    });
+    const { result, rerender } = renderHook((cursor: number) => useDeferredHostEvents({
+      timelineEventCursor: cursor, timelineEvents: rows.slice(0, cursor),
+    }, 'A', true, [], { current: pane }), { initialProps: 0 });
+    rerender(rows.length);
+    expect(result.current.pending).toEqual({ count: rows.length, kind, mixed });
+    expect(result.current.host?.timelineEvents).toEqual([]);
+    act(() => result.current.reveal());
+    expect(result.current.pending).toBeUndefined();
+    expect(result.current.host?.timelineEvents).toEqual(rows);
+    expect(pane.children[index].scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    rerender(rows.length);
+    expect(pane.children[index].scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('recomputes priority when a held question expires or a task is deleted on replay', () => {
+    const row = (id: string, notification?: ChatHostNotification): ChatMessage => ({
+      type: 'assistant', timestamp: 1, hostEvent: { id, anchorId: id, notification, data: {} },
+    });
+    const { result, rerender } = renderHook((rows: ChatMessage[]) => useDeferredHostEvents({
+      timelineEventCursor: rows.length, timelineEvents: rows,
+    }, 'A', true, [], { current: null }), { initialProps: [] as ChatMessage[] });
+    rerender([row('1', 'question')]);
+    expect(result.current.pending).toEqual({ count: 1, kind: 'question', mixed: false });
+    rerender([row('1', 'progress'), row('2', 'delivery')]);
+    expect(result.current.pending).toEqual({ count: 2, kind: 'delivery', mixed: true });
+    rerender([row('1', 'progress'), row('2')]);
+    expect(result.current.pending).toEqual({ count: 1, kind: 'progress', mixed: false });
+    expect(result.current.host?.timelineEvents).toEqual([row('2')]);
   });
 
   it('keeps an in-turn card at the streaming tail even after its user falls outside the display limit', () => {
@@ -112,7 +158,7 @@ describe('useChatHostIntegration', () => {
   it('ignores first replay and older pages, gates read receipts, and resets on Side Chat and session rotation', () => {
     const onBottom = vi.fn();
     const row = (id: number, timestamp = id): ChatMessage => ({
-      type: 'assistant', timestamp, hostEvent: { id: String(id), anchorId: 'event-' + id, data: {}, notification: 'update' },
+      type: 'assistant', timestamp, hostEvent: { id: String(id), anchorId: 'event-' + id, data: {}, notification: 'progress' },
     });
     const initialProps = {
       cursor: undefined as number | undefined, rows: [] as ChatMessage[], key: 'main', session: 'A',

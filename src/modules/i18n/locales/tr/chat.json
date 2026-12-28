@@ -181,8 +181,17 @@
     "clickToChangeMode": "İzin modunu değiştirmek için tıkla (veya girdide Tab tuşuna bas)",
     "showAllCommands": "Tüm komutları göster",
     "clearInput": "Girdiyi temizle",
-    "taskUpdates": "Görev güncellemeleri: {{count}}",
-    "taskQuestion": "Yanıt bekleniyor",
+    "taskNotifications": {
+      "error": "{{count}} görev hatası",
+      "question": "{{count}} yanıt bekleniyor",
+      "delivery": "{{count}} görev teslim edildi",
+      "progress": "{{count}} ilerleme bildirimi",
+      "mixed": {
+        "error": "{{count}} güncelleme · Hata var",
+        "question": "{{count}} güncelleme · Yanıt gerekli",
+        "delivery": "{{count}} güncelleme · Teslim var"
+      }
+    },
     "viewUpdates": "Görüntüle",
     "scrollToBottom": "En alta git",
     "queue": {

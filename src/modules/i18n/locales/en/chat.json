@@ -210,8 +210,21 @@
     "clickToChangeMode": "Click to change permission mode (or press Tab in input)",
     "showAllCommands": "Show all commands",
     "clearInput": "Clear input",
-    "taskUpdates": "Task updates: {{count}}",
-    "taskQuestion": "Needs your reply",
+    "taskNotifications": {
+      "error_one": "{{count}} task error",
+      "error_other": "{{count}} task errors",
+      "question_one": "{{count}} reply needed",
+      "question_other": "{{count}} replies needed",
+      "delivery_one": "{{count}} task delivered",
+      "delivery_other": "{{count}} tasks delivered",
+      "progress_one": "{{count}} progress update",
+      "progress_other": "{{count}} progress updates",
+      "mixed": {
+        "error": "{{count}} updates · Error",
+        "question": "{{count}} updates · Reply needed",
+        "delivery": "{{count}} updates · Task delivered"
+      }
+    },
     "viewUpdates": "View",
     "scrollToBottom": "Scroll to bottom",
     "queue": {

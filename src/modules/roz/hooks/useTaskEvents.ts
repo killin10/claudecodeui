@@ -4,6 +4,12 @@ import { api, readApiJson } from '@/shared/api';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import type { RozTaskEvent } from '@shared/roz';
 
+// The timeline contract calls failures "issue". Normalize alternate wire names
+// before either the notification or the expanded card looks up its styling.
+function normalizeEventKind(kind: RozTaskEvent['kind'] | 'alert' | 'error'): RozTaskEvent['kind'] {
+  return kind === 'alert' || kind === 'error' ? 'issue' : kind;
+}
+
 /** Each owner/thread/binding bridge owns one REST cursor. A replay never modifies either read watermark. */
 export function useTaskEvents(enabled: boolean, threadId?: string, latest = 0) {
   // Publish merged rows with the presence snapshot covered by a complete catch-up.
@@ -32,7 +38,8 @@ export function useTaskEvents(enabled: boolean, threadId?: string, latest = 0) {
           if (signal.aborted) return;
           const previous = cursor;
           for (const event of page) {
-            rows.set(event.id, event);
+            const kind = normalizeEventKind(event.kind);
+            rows.set(event.id, kind === event.kind ? event : { ...event, kind });
             cursor = Math.max(cursor, event.id);
           }
           if (page.length === 100) {

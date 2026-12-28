@@ -447,12 +447,17 @@ export type TranscriptReadingPosition = {
 
 // ---------------------------
 
+//----------------- CHAT HOST EVENTS ------------
+
+/** Category used to prioritize a host's deferred task cards during streaming. */
+export type ChatHostNotification = 'error' | 'question' | 'delivery' | 'progress';
+
 /** Synthetic timeline entry injected by an embedding host (such as Roz) without coupling Chat to feature domain types. */
 type ChatHostTimelineEvent = {
   id: string;
   anchorId: string;
   /** Only task notifications are eligible for deferral during a response. */
-  notification?: 'update' | 'question';
+  notification?: ChatHostNotification;
   /** Keep a located archive row visible without fetching unrelated native history. */
   revealed?: boolean;
   authorLabel?: string;

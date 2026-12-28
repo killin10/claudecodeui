@@ -173,8 +173,17 @@
     "clickToChangeMode": "点击更改权限模式（或在输入框中按 Tab）",
     "showAllCommands": "显示所有命令",
     "clearInput": "清空输入",
-    "taskUpdates": "收到 {{count}} 条任务更新",
-    "taskQuestion": "待确认",
+    "taskNotifications": {
+      "error": "{{count}} 条任务异常",
+      "question": "{{count}} 条待确认",
+      "delivery": "{{count}} 项任务已交付",
+      "progress": "{{count}} 条进展同步",
+      "mixed": {
+        "error": "{{count}} 条任务更新 · 含异常",
+        "question": "{{count}} 条任务更新 · 含待确认项",
+        "delivery": "{{count}} 条任务更新 · 含已交付任务"
+      }
+    },
     "viewUpdates": "查看",
     "scrollToBottom": "滚动到底部",
     "queue": {

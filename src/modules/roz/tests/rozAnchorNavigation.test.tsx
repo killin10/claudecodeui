@@ -155,12 +155,12 @@ it('holds only new cards, reveals a question smoothly without stopping, then flu
   await receive(40);
   expect(screen.queryByText('Update 40')).toBeNull();
   expect(screen.getByText('Question 30')).toBeTruthy();
-  expect(screen.getByRole('button', { name: /Task updates: 1/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '1 progress update View' })).toBeTruthy();
   await receive(41, 'question');
   expect(screen.queryByText('Update 41')).toBeNull();
   const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
   const sent = send.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: /Task updates: 2.*Needs your reply/ }));
+  fireEvent.click(screen.getByRole('button', { name: '2 updates · Reply needed View' }));
   expect(screen.getByText('Update 40')).toBeTruthy();
   expect(screen.getByText('Update 41')).toBeTruthy();
   const reply = pane.querySelector('[data-message-key="assistant:m39"]')!;
@@ -168,15 +168,34 @@ it('holds only new cards, reveals a question smoothly without stopping, then flu
   expect(centers.at(-1)).toBe('roz-event-41');
   expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }));
   expect(send.mock.calls.length).toBe(sent);
-  expect(screen.queryByRole('button', { name: /Task updates:/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^\d+ .* View$/ })).toBeNull();
   await receive(42);
   expect(screen.queryByText('Update 42')).toBeNull();
-  expect(screen.getByRole('button', { name: /Task updates: 1/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '1 progress update View' })).toBeTruthy();
   click('Finish response');
   expect(screen.getByText('Update 42')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: /Task updates:/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^\d+ .* View$/ })).toBeNull();
   expect([...pane.querySelectorAll('[data-quote-host]')].map(row => row.id))
     .toEqual(['roz-event-30', 'roz-event-40', 'roz-event-41', 'roz-event-42']);
+});
+
+it('upgrades the same streaming pill and reveals the first issue ahead of pending replies', async () => {
+  await mount();
+  click('Start response');
+  await receive(40, 'delivery');
+  const pill = screen.getByRole('button', { name: '1 task delivered View' });
+  await receive(41, 'question');
+  expect(screen.getByRole('button', { name: '2 updates · Reply needed View' })).toBe(pill);
+  await receive(42, 'issue');
+  await receive(43, 'progress');
+  expect(screen.getByRole('button', { name: '4 updates · Error View' })).toBe(pill);
+  expect(screen.queryByText('Update 42')).toBeNull();
+  const sent = send.mock.calls.length;
+  fireEvent.click(pill);
+  expect(centers.at(-1)).toBe('roz-event-42');
+  expect(send.mock.calls.length).toBe(sent);
+  expect(screen.getByText('Update 41')).toBeTruthy();
+  expect(screen.getByText('Update 43')).toBeTruthy();
 });
 
 it('lets a deep link reveal a deferred question without consuming another pending card', async () => {
@@ -190,7 +209,7 @@ it('lets a deep link reveal a deferred question without consuming another pendin
   expect(screen.queryByText('Update 40')).toBeNull();
   click('Return');
   expect(screen.getByText('Update 41')).toBeTruthy();
-  expect(screen.getByRole('button', { name: /Task updates: 1/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '1 progress update View' })).toBeTruthy();
 });
 
 it('waits for mobile chat visibility, then centers once per navigation, not per tab change', async () => {

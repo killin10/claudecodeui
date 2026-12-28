@@ -147,8 +147,17 @@
     "clickToChangeMode": "클릭하여 권한 모드 변경 (또는 입력창에서 Tab)",
     "showAllCommands": "모든 명령어 보기",
     "clearInput": "입력 지우기",
-    "taskUpdates": "작업 업데이트 {{count}}건",
-    "taskQuestion": "답변 필요",
+    "taskNotifications": {
+      "error": "작업 오류 {{count}}건",
+      "question": "답변 필요 {{count}}건",
+      "delivery": "작업 전달 완료 {{count}}건",
+      "progress": "진행 상황 공유 {{count}}건",
+      "mixed": {
+        "error": "업데이트 {{count}}건 · 오류 포함",
+        "question": "업데이트 {{count}}건 · 답변 필요",
+        "delivery": "업데이트 {{count}}건 · 작업 전달 완료"
+      }
+    },
     "viewUpdates": "보기",
     "scrollToBottom": "맨 아래로 스크롤",
     "queue": {

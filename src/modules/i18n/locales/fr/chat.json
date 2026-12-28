@@ -142,8 +142,17 @@
     "clickToChangeMode": "Cliquez pour changer le mode de permission (ou appuyez sur Tab dans la saisie)",
     "showAllCommands": "Afficher toutes les commandes",
     "clearInput": "Effacer la saisie",
-    "taskUpdates": "Mises à jour de tâches : {{count}}",
-    "taskQuestion": "Réponse attendue",
+    "taskNotifications": {
+      "error": "Erreurs de tâche : {{count}}",
+      "question": "Réponses attendues : {{count}}",
+      "delivery": "Tâches livrées : {{count}}",
+      "progress": "Points d’avancement : {{count}}",
+      "mixed": {
+        "error": "{{count}} mises à jour · Erreur",
+        "question": "{{count}} mises à jour · Réponse attendue",
+        "delivery": "{{count}} mises à jour · Tâche livrée"
+      }
+    },
     "viewUpdates": "Voir",
     "scrollToBottom": "Défiler vers le bas",
     "queue": {

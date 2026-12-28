@@ -192,8 +192,17 @@
     "clickToChangeMode": "クリックで権限モードを変更（または入力欄でTab）",
     "showAllCommands": "すべてのコマンドを表示",
     "clearInput": "入力をクリア",
-    "taskUpdates": "タスクの更新 {{count}} 件",
-    "taskQuestion": "要回答",
+    "taskNotifications": {
+      "error": "タスクエラー {{count}} 件",
+      "question": "要回答 {{count}} 件",
+      "delivery": "タスク納品済み {{count}} 件",
+      "progress": "進捗報告 {{count}} 件",
+      "mixed": {
+        "error": "更新 {{count}} 件 · エラーあり",
+        "question": "更新 {{count}} 件 · 要回答あり",
+        "delivery": "更新 {{count}} 件 · 納品あり"
+      }
+    },
     "viewUpdates": "表示",
     "scrollToBottom": "一番下へスクロール",
     "queue": {

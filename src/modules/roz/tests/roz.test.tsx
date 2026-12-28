@@ -1547,6 +1547,42 @@ describe('roz UI', () => {
     assert.equal(capturedExtension?.pendingComposerTransform, null);
   });
 
+  it('classifies task notifications by durable id and keeps error aliases renderable', async () => {
+    const base = { task: 't', title: 'Report', run: 'r', artifacts: [], time: 1000, body: 'Report body' };
+    const events = [
+      { ...base, id: 1, kind: 'question' },
+      { ...base, id: 2, kind: 'delivery' },
+      { ...base, id: 3, kind: 'issue' },
+      { ...base, id: 4, kind: 'error' },
+      { ...base, id: 5, kind: 'alert' },
+      { ...base, id: 6, kind: 'progress' },
+      { ...base, id: 7, kind: 'question' },
+      { ...base, id: 8, kind: 'system' },
+      { ...base, id: 9, task: 'deleted', kind: 'issue', deleted: 1 },
+    ];
+    rozApi.events.mockResolvedValue(Response.json(events.reverse()));
+    rozApi.settings.mockImplementation(async () => Response.json({}));
+    rozApi.tasks.mockImplementation(async () => Response.json([]));
+    function Timeline() {
+      const ext = useContext(ChatHostExtensionContext);
+      return ext?.timelineEvents?.map(row => (
+        <div key={row.hostEvent!.id} data-testid="event" data-notification={row.hostEvent!.notification}>
+          {ext.renderTimelineEvent?.(row, { quoteIntoComposer: vi.fn() })}
+        </div>
+      ));
+    }
+    const view = render(<MemoryRouter initialEntries={['/roz']}>
+      <RozPage sessionState={{
+        sessionId: 'main', hasSession: true, ready: true, error: '', retry: vi.fn(),
+        execution: { provider: 'pi', model: '', effort: '', permissionMode: 'default', updateDefaults: vi.fn() },
+      }}><Timeline /></RozPage>
+    </MemoryRouter>);
+    const rows = await view.findAllByTestId('event');
+    expect(rows.map(row => row.dataset.notification)).toEqual([
+      'progress', 'delivery', 'error', 'error', 'error', 'progress', 'question', undefined, undefined,
+    ]);
+  });
+
   it('folds only superseded progress by task and id, retaining accessible times and quote boundaries', async () => {
     const today = new Date();
     today.setHours(0, 5, 0, 0);

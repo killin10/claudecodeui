@@ -135,8 +135,17 @@
     "clickToChangeMode": "點擊變更權限模式（或在輸入框中按 Tab）",
     "showAllCommands": "顯示所有指令",
     "clearInput": "清空輸入",
-    "taskUpdates": "收到 {{count}} 則任務更新",
-    "taskQuestion": "待確認",
+    "taskNotifications": {
+      "error": "{{count}} 則任務異常",
+      "question": "{{count}} 則待確認",
+      "delivery": "{{count}} 項任務已交付",
+      "progress": "{{count}} 則進度更新",
+      "mixed": {
+        "error": "{{count}} 則任務更新 · 含異常",
+        "question": "{{count}} 則任務更新 · 含待確認項目",
+        "delivery": "{{count}} 則任務更新 · 含已交付任務"
+      }
+    },
     "viewUpdates": "查看",
     "scrollToBottom": "捲動到底部",
     "queue": {

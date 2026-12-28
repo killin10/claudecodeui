@@ -152,8 +152,17 @@
     "clickToChangeMode": "Klik untuk mengganti mode izin (atau tekan Tab di input)",
     "showAllCommands": "Tampilkan semua perintah",
     "clearInput": "Kosongkan input",
-    "taskUpdates": "Pembaruan tugas: {{count}}",
-    "taskQuestion": "Perlu jawaban",
+    "taskNotifications": {
+      "error": "Kesalahan tugas: {{count}}",
+      "question": "Perlu jawaban: {{count}}",
+      "delivery": "Tugas diserahkan: {{count}}",
+      "progress": "Laporan kemajuan: {{count}}",
+      "mixed": {
+        "error": "{{count}} pembaruan · Ada kesalahan",
+        "question": "{{count}} pembaruan · Perlu jawaban",
+        "delivery": "{{count}} pembaruan · Tugas diserahkan"
+      }
+    },
     "viewUpdates": "Lihat",
     "scrollToBottom": "Gulir ke bawah",
     "queue": {

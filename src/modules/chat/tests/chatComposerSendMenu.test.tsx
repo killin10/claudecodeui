@@ -102,6 +102,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test.each([
+  ['error', 1, false, '1 task error', 'triangle-alert', 'red'],
+  ['question', 1, false, '1 reply needed', 'message-circle-question', 'amber'],
+  ['delivery', 1, false, '1 task delivered', 'circle-check', 'emerald'],
+  ['progress', 2, false, '2 progress updates', 'bell', 'zinc'],
+  ['error', 3, true, '3 updates · Error', 'triangle-alert', 'red'],
+  ['question', 4, true, '4 updates · Reply needed', 'message-circle-question', 'amber'],
+  ['delivery', 2, true, '2 updates · Task delivered', 'circle-check', 'emerald'],
+] as const)('streaming task pill: %s, count %i, mixed %s', (kind, count, mixed, label, icon, color) => {
+  const onView = vi.fn();
+  const onAbortSession = vi.fn();
+  const taskUpdates = { kind, count, mixed, onView };
+  render(<UiPreferencesProvider><ChatComposer {...props({ isLoading: true, taskUpdates, onAbortSession })} /></UiPreferencesProvider>);
+
+  const pill = screen.getByRole('button', { name: label + ' View' });
+  assert.ok(pill.querySelector('.lucide-' + icon));
+  assert.ok(pill.classList.contains('bg-' + color + '-50'));
+  assert.ok(pill.classList.contains('dark:bg-' + color + '-950'));
+  assert.ok(pill.classList.contains('whitespace-nowrap'));
+  fireEvent.click(pill);
+  assert.equal(onView.mock.calls.length, 1);
+  assert.equal(onAbortSession.mock.calls.length, 0);
+});
+
 test('idle: the plain send button, and no send menu', () => {
   render(<UiPreferencesProvider><ChatComposer {...props({})} /></UiPreferencesProvider>);
 

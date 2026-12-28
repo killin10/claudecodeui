@@ -10,14 +10,28 @@ import type {
   RefObject,
   TouchEvent,
 } from 'react';
-import { Bell, MessageCircleQuestion, EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIcon } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCircle2, MessageCircleQuestion, EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIcon } from 'lucide-react';
 
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
 import { isOpenCodeFormPermissionRequest } from '@/modules/chat/utils/providerPermissionPolicy';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,LLMProvider,ProviderModelOption } from '@/shared/types';
+import type {
+  AttachmentRejection,
+  BackgroundSendChoice,
+  BackgroundSendPrompt,
+  ChatHostNotification,
+  LLMProvider,
+  PendingPermissionRequest,
+  PendingSteer,
+  PermissionMode,
+  ProviderModelOption,
+  QueuedDraft,
+  ScheduledMessage,
+  SessionActivity,
+  SlashCommand,
+} from '@/shared/types';
 import {
   PromptInput,
   PromptInputHeader,
@@ -61,7 +75,7 @@ type ChatComposerProps = {
   ) => void;
   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   activity: SessionActivity | null;
-  taskUpdates?: { count: number; hasQuestion: boolean; onView: () => void };
+  taskUpdates?: { count: number; kind: ChatHostNotification; mixed: boolean; onView: () => void };
   isLoading: boolean;
   onAbortSession: () => void;
   /** Whether the viewed session can currently be interrupted; threaded to the send menu's Stop row, which otherwise looks actionable while `onAbortSession` already no-ops. Defaults to true so existing callers and tests, which never had a non-interruptible turn, keep working. */
@@ -146,6 +160,44 @@ type ChatComposerProps = {
   isTextareaExpanded: boolean;
   sendByCtrlEnter?: boolean;
 };
+
+const NOTIFICATION_STYLES = {
+  error: {
+    Icon: AlertTriangle,
+    color: 'border-red-400/60 bg-red-50 text-red-900 hover:bg-red-100 dark:bg-red-950 dark:text-red-200 dark:hover:bg-red-900',
+  },
+  question: {
+    Icon: MessageCircleQuestion,
+    color: 'border-amber-400/60 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-200 dark:hover:bg-amber-900',
+  },
+  delivery: {
+    Icon: CheckCircle2,
+    color: 'border-emerald-400/60 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:bg-emerald-950 dark:text-emerald-200 dark:hover:bg-emerald-900',
+  },
+  progress: {
+    Icon: Bell,
+    color: 'border-zinc-300 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-900',
+  },
+};
+
+function TaskUpdatePill({ count, kind, mixed, onView }: NonNullable<ChatComposerProps['taskUpdates']>) {
+  const { t } = useTranslation('chat');
+  const { Icon, color } = NOTIFICATION_STYLES[kind];
+  const label = t(`input.taskNotifications.${mixed ? 'mixed.' : ''}${kind}`, { count });
+  return (
+    <div role="status" className="flex min-w-0 justify-center px-1 py-1.5">
+      <button
+        type="button"
+        onClick={onView}
+        className={`flex min-h-8 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium shadow-sm transition-colors ${color}`}
+      >
+        <Icon className="h-4 w-4 shrink-0" aria-hidden />
+        <span className="min-w-0 truncate" title={label}>{label}</span>
+        <span className="shrink-0 underline underline-offset-2">{t('input.viewUpdates')}</span>
+      </button>
+    </div>
+  );
+}
 
 /**
  * Rendered by chat's ChatInterface as the whole input area: textarea, pending
@@ -320,28 +372,7 @@ export default function ChatComposer({
     <div className={`chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6 ${
       hasPendingPermissions ? 'max-h-[max(8rem,calc(100dvh-var(--keyboard-height,0px)-8rem))] overflow-y-auto overscroll-contain' : ''
     }`}>
-      {taskUpdates && (
-        <div role="status" className="flex min-w-0 justify-center px-1 py-1.5">
-          <button
-            type="button"
-            onClick={taskUpdates.onView}
-            className={`flex min-h-8 max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium shadow-sm transition-colors ${
-              taskUpdates.hasQuestion
-                ? 'border-amber-400/60 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-200 dark:hover:bg-amber-900'
-                : 'border-border bg-card text-foreground hover:bg-accent'
-            }`}
-          >
-            {taskUpdates.hasQuestion
-              ? <MessageCircleQuestion className="h-4 w-4 shrink-0" aria-hidden />
-              : <Bell className="h-4 w-4 shrink-0 text-primary" aria-hidden />}
-            <span className="min-w-0 break-words">
-              {t('input.taskUpdates', { count: taskUpdates.count })}
-              {taskUpdates.hasQuestion && <strong> · {t('input.taskQuestion')}</strong>}
-            </span>
-            <span className="shrink-0 underline underline-offset-2">{t('input.viewUpdates')}</span>
-          </button>
-        </div>
-      )}
+      {taskUpdates && <TaskUpdatePill {...taskUpdates} />}
 
       {!hasPendingPermissions && (
         // The outer box is inset by the shell's horizontal padding so it matches the

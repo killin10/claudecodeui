@@ -1,8 +1,15 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
-import type { ChatHostExtension, ChatMessage } from '@/shared/types';
+import type { ChatHostExtension, ChatHostNotification, ChatMessage } from '@/shared/types';
 import { isChatTurnStart, readTimestampMs } from '@/shared/utils';
+
+const PRIORITY: Record<ChatHostNotification, number> = {
+  error: 4,
+  question: 3,
+  delivery: 2,
+  progress: 1,
+};
 
 /** Keep the first complete replay and historical pages visible. Only subsequent
  * task arrivals can be held, never native turns or archive rows. */
@@ -49,15 +56,29 @@ export function useDeferredHostEvents(
     setFeed({ sessionId, thread, cursor, held });
   }
 
-  const { visible, pending } = useMemo(() => {
-    const pending: ChatMessage[] = [];
-    if (!events || !feed.held.size) return { visible: events, pending };
-    const visible = events.filter(row => {
-      if (!row.hostEvent?.notification || !feed.held.has(row.hostEvent.anchorId)) return true;
-      pending.push(row);
-      return false;
-    });
-    return { visible, pending };
+  const { visible, pending, anchorId } = useMemo(() => {
+    if (!events || !feed.held.size) return { visible: events };
+    const visible: ChatMessage[] = [];
+    let count = 0;
+    let mixed = false;
+    let top: ChatHostNotification | undefined;
+    let anchorId: string | undefined;
+    for (const row of events) {
+      const event = row.hostEvent;
+      if (!event?.notification || !feed.held.has(event.anchorId)) {
+        visible.push(row);
+        continue;
+      }
+      count++;
+      const kind = event.notification;
+      if (top && kind !== top) mixed = true;
+      // Keep the first card on ties and never reorder the timeline.
+      if (!top || PRIORITY[kind] > PRIORITY[top]) {
+        top = kind;
+        anchorId = event.anchorId;
+      }
+    }
+    return { visible, pending: top && { count, kind: top, mixed }, anchorId };
   }, [events, feed.held]);
 
   useLayoutEffect(() => {
@@ -68,17 +89,15 @@ export function useDeferredHostEvents(
     row?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [pane, visible]);
 
-  const question = pending.find(row => row.hostEvent?.notification === 'question');
-  const first = question ?? pending[0];
   return {
-    host: first && host ? {
+    host: pending && host ? {
       ...host,
       timelineEvents: visible,
       readingHistory: host.readingHistory && { ...host.readingHistory, onBottom: undefined },
     } : host,
-    pending: first && { count: pending.length, hasQuestion: Boolean(question) },
+    pending,
     reveal() {
-      scroll.current = first?.hostEvent?.anchorId;
+      scroll.current = anchorId;
       setFeed({ ...feed, held: new Set() });
     },
   };

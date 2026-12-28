@@ -142,8 +142,17 @@
     "clickToChangeMode": "לחיצה להחלפת מצב ההרשאות (או Tab בשדה הקלט)",
     "showAllCommands": "הצגת כל הפקודות",
     "clearInput": "ניקוי הקלט",
-    "taskUpdates": "עדכוני משימות: {{count}}",
-    "taskQuestion": "נדרשת תשובה",
+    "taskNotifications": {
+      "error": "שגיאות במשימות: {{count}}",
+      "question": "ממתינות לתשובה: {{count}}",
+      "delivery": "משימות שנמסרו: {{count}}",
+      "progress": "עדכוני התקדמות: {{count}}",
+      "mixed": {
+        "error": "{{count}} עדכונים · יש שגיאה",
+        "question": "{{count}} עדכונים · נדרשת תשובה",
+        "delivery": "{{count}} עדכונים · משימה נמסרה"
+      }
+    },
     "viewUpdates": "הצגה",
     "scrollToBottom": "גלילה לסוף",
     "queue": {
