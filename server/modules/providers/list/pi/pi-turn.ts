@@ -4,7 +4,7 @@ import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifica
 import { ManagedTranscript } from '@/modules/providers/shared/managed-transcript.js';
 import { TurnPermissionGate, type TurnPermissionOutcome } from '@/modules/providers/shared/turn-permission-gate.js';
 import type { ChatAttachmentDescriptor } from '@/shared/image-attachments.js';
-import type { AnyRecord, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeWriter } from '@/shared/types.js';
+import type { AnyRecord, NormalizedMessage, ProviderPermissionDecision, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/types.js';
 import { createCompactionMessage, createNormalizedMessage, readCompactionDuration } from '@/shared/utils.js';
 
 import { buildPiPermissionRule, isPiToolCallApproved } from './pi-permissions.js';
@@ -152,6 +152,8 @@ export class PiTurn {
         },
       }));
     }
+    // These synthetic closing cards are not evidence that a tool failed.
+    if (this.runningTools.size || this.cancelled.signal.aborted) this.incomplete?.();
     for (const [toolCallId, normalizedName] of this.runningTools) {
       this.transcript.upsertTool({
         toolCallId,
@@ -276,6 +278,16 @@ export class PiTurn {
     }));
   }
 
+  private firstOutput?: () => void;
+  private incomplete?: () => void;
+
+  // Installed only after the tool probe and user-input preparation.
+  beginPrompt(timing: NonNullable<ProviderRuntimeContext['promptTiming']>) {
+    this.firstOutput = timing.output;
+    this.incomplete = timing.incomplete;
+    timing.sent();
+  }
+
   event(event: AnyRecord) {
     switch (event.type) {
       case 'extension_ui_request':
@@ -300,6 +312,13 @@ export class PiTurn {
         return;
       case 'message_update': {
         const update = event.assistantMessageEvent;
+        if (this.firstOutput && !this.cancelled.signal.aborted && !this.settled.signal.aborted &&
+            (update?.type === 'toolcall_start' ||
+             (['text_delta', 'thinking_delta', 'toolcall_delta'].includes(update?.type) &&
+              typeof update.delta === 'string' && update.delta.trim()))) {
+          this.firstOutput();
+          this.firstOutput = undefined;
+        }
         if (update?.type === 'text_delta' || update?.type === 'thinking_delta') {
           this.transcript.appendDelta(
             update.type === 'text_delta' ? 'text' : 'thinking',
@@ -326,7 +345,9 @@ export class PiTurn {
       case 'tool_execution_end': {
         const done = event.type === 'tool_execution_end';
         const result = event.result ?? event.partialResult;
-        const normalizedName = this.runningTools.get(event.toolCallId) ?? String(event.toolName ?? 'Tool');
+        const name = this.runningTools.get(event.toolCallId);
+        if (!done && !name) this.incomplete?.();
+        const normalizedName = name ?? String(event.toolName ?? 'Tool');
         if (done) this.runningTools.delete(event.toolCallId);
         this.transcript.upsertTool({
           toolCallId: event.toolCallId,

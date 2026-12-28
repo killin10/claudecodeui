@@ -966,6 +966,15 @@ export type ProviderRuntimePermissionGateway = {
  * adapters from importing services that resolve back through providerRegistry.
  */
 export type ProviderRuntimeContext = {
+  /** Optional, submission-local observer for unattended root prompts only. Mark
+   * dispatch before the actual prompt API, never on ACK. An early arrival may
+   * supply its performance.now() timestamp after the turn ID is confirmed. */
+  promptTiming?: {
+    sent(): void;
+    output(arrivedAt?: number): void;
+    /** Flag a missing or synthetic tool event rather than reporting precise failure counts. */
+    incomplete(): void;
+  };
   resolveProviderSessionId(sessionId: string | null | undefined): string | null;
   resolveResumeModel(
     sessionId: string | undefined,

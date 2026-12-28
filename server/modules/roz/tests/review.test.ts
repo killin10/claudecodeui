@@ -408,6 +408,88 @@ test('rolled back review activity does not broadcast or leave a task message', t
   assert.deepEqual(rozService.detail(1, id).messages, messages);
 });
 
+test('run observations use the active reviewer snapshot, survive rollback and add no settlement SQL', async t => {
+  const { createRozRuntimeInterceptor } = await import('../roz-runtime-interceptor.js');
+  const { runObservations } = await import('../roz-run-stats.js');
+  rozService.saveSettings(1, { reviewExecution: selection });
+  const id = create();
+  const first = start(id);
+  await call(first, 'request_review');
+  finish(first);
+  const reviewer = start(id);
+  await call(reviewer, 'approve_review');
+  const bound = () => rozDb.dispatchedTaskBinding(reviewer.session, reviewer.submission, 1);
+  assert.equal(bound()?.recovered, 0);
+  assert.equal(rozDb.dispatchedTaskBinding(reviewer.session, 'stale', 1)?.runId, null);
+  assert.throws(() => runCommittedTransaction(() => {
+    db.prepare("UPDATE roz_runs SET input=json_set(input, '$.restartInstruction', 'resume') WHERE id=?").run(reviewer.id);
+    assert.equal(bound()?.recovered, 1);
+    throw new Error('rollback');
+  }), /rollback/);
+  const prepare = t.mock.method(db, 'prepare');
+  const statements = () => prepare.mock.calls.map(c => String(c.arguments[0]).trim());
+  function settleAndUndo() {
+    prepare.mock.resetCalls();
+    assert.throws(() => runCommittedTransaction(() => {
+      settle(reviewer, 'succeeded', '');
+      throw new Error('rollback');
+    }), /rollback/);
+    return statements();
+  }
+  const baseline = settleAndUndo();
+  const interceptor = createRozRuntimeInterceptor(async (_, _owner, _text, output, run) => run(output, selection));
+  const forwarded: unknown[] = [];
+  const output = {
+    userId: 1,
+    send(value: unknown) { assert.equal(this, output); forwarded.push(value); },
+    setSessionId() { assert.equal(this, output); },
+  };
+  const frames = ['in_progress', 'error'].map(status => ({ kind: 'tool_use', status,
+    toolName: 'secret/path', toolInput: 'private', toolId: 'opaque' }));
+  type Provider = Parameters<typeof interceptor>[0];
+  const run: Provider['runtime']['run'] = async (_, _options, writer, context) => {
+    assert.ok(context.promptTiming);
+    context.promptTiming.sent();
+    context.promptTiming.output();
+    writer.setSessionId?.('native');
+    prepare.mock.resetCalls();
+    frames.forEach(frame => writer.send(frame));
+    assert.equal(prepare.mock.callCount(), 0);
+  };
+  await dispatchIdentity.run(reviewer.submission, () => interceptor(
+    { id: 'pi', runtime: { run } } as Provider, '', { sessionId: reviewer.session }, output,
+    () => ({} as Parameters<typeof run>[3])));
+  assert.deepEqual(forwarded, frames);
+  assert.equal(runObservations.peek(reviewer)?.reviewRound, 1);
+  const measured = settleAndUndo();
+  assert.deepEqual(measured, baseline);
+  assert.equal(measured.filter(sql => /^UPDATE roz_runs\s+SET state = \?/.test(sql)).length, 1);
+  assert.equal(runObservations.peek(reviewer)?.reviewRound, 1);
+  finish(reviewer);
+  assert.equal(runObservations.peek(reviewer), undefined);
+  prepare.mock.resetCalls();
+  const [successor, row] = rozDb.listTaskRuns(1, id);
+  assert.equal(prepare.mock.callCount(), 1);
+  assert.equal(row.id, reviewer.id);
+  assert.ok(row.finishedAt);
+  assert.deepEqual(rozDb.listTaskRuns(1, id, { beforeRun: successor.id, limit: 1 }), [row]);
+  assert.equal(row.runStats?.reviewRound, 1);
+  assert.equal(row.runStats?.failed, 1);
+  assert.equal(row.runStats?.top?.[0][0], '其他工具');
+  assert.doesNotMatch(JSON.stringify(row), /private|opaque|secret|statsJson|tokens_used|cost_usd/);
+  assert.doesNotMatch(JSON.stringify(rozDb.readRunIndex(1, id, { limit: 30 })), /runStats|其他工具/);
+  const raw = db.prepare('SELECT run_stats_json FROM roz_runs WHERE id=?').pluck().get(row.id) as string;
+  assert.ok(Buffer.byteLength(raw) <= 512);
+  assert.deepEqual(JSON.parse(raw), row.runStats);
+  for (const invalid of ['{', ' '.repeat(513) + raw, ...[
+    { v: 2 }, { calls: -1 }, { calls: 257 }, { failed: 2 }, { ttftMs: null }, { reviewRound: 4 },
+    { command: 'private' }, { top: [['private', 8]] }, { coverage: 'partial' },
+  ].map(patch => JSON.stringify({ ...row.runStats, ...patch }))]) {
+    db.prepare('UPDATE roz_runs SET run_stats_json=? WHERE id=?').run(invalid, row.id);
+    assert.equal(rozDb.listTaskRuns(1, id)[1].runStats, undefined);
+  }
+});
+
 test('two rounds serialize by task, reuse separate sessions and unlock dependencies only on settled delivery', async () => {
   const id = create();
   const child = create({ enabled: true }, [id]);

@@ -13,6 +13,55 @@ const active = new Map<string, CodexRun>();
 const MAX_RUN_MS = 4 * 60 * 60 * 1000;
 // Native agents can deliver their answer in a new parent turn after becoming idle.
 const BACKGROUND_DELIVERY_GRACE_MS = 5000;
+
+// Notifications and RPC requests can beat the turn/start response. Hold only
+// first arrival times until the ACK identifies the actual root turn.
+class CodexPromptTiming {
+  private readonly early = new Map<string, number>();
+  private turnId?: string;
+  private done = false;
+
+  constructor(private timing: NonNullable<ProviderRuntimeContext['promptTiming']>, private root: string) {
+    timing.sent();
+  }
+
+  confirm(id: unknown) {
+    if (typeof id !== 'string' || !id) {
+      this.done = true;
+      return;
+    }
+    this.turnId = id;
+    const at = this.early.get(id);
+    if (at !== undefined) {
+      this.timing.output(at);
+      this.done = true;
+    }
+    this.early.clear();
+  }
+
+  event(method: string, params: AnyRecord, request: boolean) {
+    if (params.threadId !== this.root) return;
+    // Dynamic RPC tools are not projected as normalized cards.
+    if (method === 'item/tool/call' && request) this.timing.incomplete();
+    const id = params.turnId;
+    if (this.done || typeof id !== 'string' || !id || id.length > 128 || (this.turnId && this.turnId !== id)) return;
+    if (request) {
+      if (method !== 'item/tool/call' || !params.tool) return;
+    } else if (method === 'item/started') {
+      if (!params.item?.id || !['commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall',
+        'webSearch', 'collabAgentToolCall', 'imageView', 'imageGeneration'].includes(params.item.type)) return;
+    } else if (!['item/agentMessage/delta', 'item/reasoning/summaryTextDelta', 'item/plan/delta'].includes(method)
+      || typeof params.delta !== 'string' || !params.delta.trim()) return;
+    if (this.turnId) {
+      this.timing.output();
+      this.done = true;
+    } else if (!this.early.has(id)) {
+      if (this.early.size === 4) this.done = true; // Never time a later delta after losing an arrival.
+      else this.early.set(id, performance.now());
+    }
+  }
+}
+
 /** One owned thread tree; kept alive through background work and its delivery turns. */
 class CodexRun {
   connection?: CodexRpcConnection;
@@ -90,8 +139,12 @@ class CodexRun {
           this.fail(error);
         }
       });
+      let timing: CodexPromptTiming | undefined;
       this.connection.onMessage(message => {
         try {
+          if (timing && !this.stopped && message.method && message.params) {
+            timing.event(message.method, message.params, message.id !== undefined);
+          }
           if (message.method && message.id !== undefined) {
             if (this.roz && message.method === 'item/tool/call' && message.params?.tool?.startsWith('roz_')) {
               this.handleRozRequest(message.id, message.method, message.params ?? {});
@@ -116,7 +169,9 @@ class CodexRun {
       reconciliation = setInterval(() => {
         void this.reconcileChildren();
       }, 2000);
-      await this.connection.call('turn/start', turn);
+      if (this.context.promptTiming) timing = new CodexPromptTiming(this.context.promptTiming, this.threadId);
+      const started = await this.connection.call('turn/start', turn);
+      timing?.confirm(started?.turn?.id);
       await completed;
       if (this.failure) {
         throw this.failure;

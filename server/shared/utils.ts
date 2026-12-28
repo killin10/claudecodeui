@@ -736,6 +736,21 @@ export function createCompleteMessage(opts: {
 }
 
 // ---------------------------
+//----------------- RUN OBSERVATIONS ------------
+/** Roz collection and database projection share this closed vocabulary. Never retain
+ * provider-supplied commands, paths or arbitrary MCP identifiers as display names. */
+export function safeRunToolName(name: unknown): string {
+  switch (name) {
+    case 'bash': case 'Bash': return 'Bash';
+    case 'read': case 'Read': return 'Read';
+    case 'grep': case 'Grep': return 'Grep';
+    case 'edit': case 'Edit': return 'Edit';
+    case 'write': case 'Write': return 'Write';
+    default: return '其他工具';
+  }
+}
+
+// ---------------------------
 //----------------- SUBAGENT TIMELINE UTILITIES ------------
 /**
  * Longest tool output kept on one subagent activity.

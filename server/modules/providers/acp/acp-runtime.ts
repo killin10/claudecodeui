@@ -45,6 +45,7 @@ type ActiveTurn = {
   nativeId: string | null;
   cancelled: boolean;
   prompt?: Promise<unknown>;
+  firstOutput?: () => void;
   input: AcpTurnBinding;
 };
 
@@ -304,7 +305,7 @@ export class AcpRuntime implements IProviderRuntime {
   }
 
   async run(command: string, options: AnyRecord, writer: ProviderRuntimeWriter,
-    context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId'>) {
+    context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId' | 'promptTiming'>) {
     const sessionId = options.sessionId;
     const base = { provider: this.provider, sessionId };
     if (this.stopped) throw new Error('ACP runtime stopped.');
@@ -398,7 +399,7 @@ export class AcpRuntime implements IProviderRuntime {
   }
 
   private async prompt(turn: ActiveTurn, sessionId: string, options: AnyRecord, transcript: AcpTranscript,
-    writer: ProviderRuntimeWriter, context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId'>) {
+    writer: ProviderRuntimeWriter, context: Pick<ProviderRuntimeContext, 'resolveProviderSessionId' | 'promptTiming'>) {
     let nativeId = turn.nativeId;
     let prepared;
     if (nativeId) {
@@ -429,11 +430,21 @@ export class AcpRuntime implements IProviderRuntime {
     if (turn.cancelled || !prepared) return;
     const { images, files, input } = prepared;
     const { request, promptPrefix } = turn.input;
-    this.bindHandlers(turn, sessionId, writer, transcript);
+    this.bindHandlers(turn, sessionId, writer, transcript, context.promptTiming);
     transcript.user(request, images, files);
-    const prompt = turn.client.prompt(nativeId, [...promptPrefix, ...input]);
-    turn.prompt = prompt;
-    const { stopReason } = await prompt;
+    const blocks = [...promptPrefix, ...input];
+    if (context.promptTiming) {
+      turn.firstOutput = context.promptTiming.output;
+      context.promptTiming.sent();
+    }
+    let stopReason;
+    try {
+      const prompt = turn.client.prompt(nativeId, blocks);
+      turn.prompt = prompt;
+      ({ stopReason } = await prompt);
+    } finally {
+      turn.firstOutput = undefined;
+    }
     if (turn.cancelled) return;
     if (stopReason !== 'end_turn') throw new Error(`ACP turn stopped: ${stopReason}`);
     const denied = turn.approvals.unresolvedDenial;
@@ -511,11 +522,22 @@ export class AcpRuntime implements IProviderRuntime {
     return turn;
   }
 
-  private bindHandlers(turn: ActiveTurn, sessionId: string, writer: ProviderRuntimeWriter, transcript: AcpTranscript) {
+  private bindHandlers(turn: ActiveTurn, sessionId: string, writer: ProviderRuntimeWriter, transcript: AcpTranscript,
+    timing?: ProviderRuntimeContext['promptTiming']) {
     const { approvals } = turn;
     turn.client.setHandlers({
       update: ({ sessionId: native, update }) => {
         if (turn.cancelled || native !== turn.nativeId) return;
+        if (timing && update.sessionUpdate === 'tool_call_update' && !transcript.hasTool(update.toolCallId)) {
+          timing.incomplete();
+        }
+        if (turn.firstOutput && (
+          (update.sessionUpdate === 'tool_call' && update.toolCallId) ||
+          ((update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk')
+            && update.content.type === 'text' && update.content.text.trim()))) {
+          turn.firstOutput();
+          turn.firstOutput = undefined;
+        }
         if (update.sessionUpdate === 'usage_update') {
           const { used, size, cost } = update;
           if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(size) || size <= 0) return;

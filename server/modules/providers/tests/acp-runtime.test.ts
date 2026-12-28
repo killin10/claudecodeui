@@ -110,6 +110,18 @@ function fixture(
     requests: () => readFileSync(path.join(cwd, 'requests'), 'utf8').trim().split('\n') };
 }
 
+test('ACP prompt timing excludes load replay, usage, wrong sessions and tool progress', async t => {
+  for (const mode of ['warm-timing', 'warm-timing-empty']) {
+    const f = fixture(t, mode, 'native-fixture-id');
+    const marks: string[] = [];
+    Object.assign(f.context, { promptTiming: {
+      sent: () => marks.push('sent'), output: () => marks.push('first'), incomplete() {},
+    } });
+    await f.run();
+    assert.deepEqual(marks, mode === 'warm-timing' ? ['sent', 'first'] : ['sent']);
+  }
+});
+
 function exited(pid: number) {
   try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
 }

@@ -38,6 +38,7 @@ import {
   type RozTaskRunInput,
 } from './roz.service.js';
 import { filterRetiredOutputs, rozOutputText, settle } from './roz-results.js';
+import { runObservations } from './roz-run-stats.js';
 import { extractRunUsage } from './roz-run-usage.js';
 import { registerRozWorkerWaker } from './roz-wake.js';
 
@@ -393,7 +394,9 @@ function tick() {
   );
   maintainRozBackgroundHosts(activeReportingProviders);
   let claimed = 0;
-  for (const run of eligible()) {
+  const runs = eligible();
+  runObservations.sweep(runs);
+  for (const run of runs) {
     if (run.state === 'queued' && claimed >= CLAIM_BATCH_SIZE) continue;
     if (busy.has(run.id)) continue;
     if (!runCommittedTransaction(() => claim(run))) continue;

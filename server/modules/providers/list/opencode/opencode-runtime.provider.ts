@@ -664,9 +664,11 @@ class OpenCodeRun {
       this.events.resetForeground();
       this.preparingContinuation = false;
     }
-    await withOpenCodeStage('prompt', () => roz
-      ? client.session.prompt(input, { signal }).then(() => undefined)
-      : sendOpenCodeInput(client, this.directory, input, signal));
+    await withOpenCodeStage('prompt', () => {
+      if (!roz) return sendOpenCodeInput(client, this.directory, input, signal);
+      if (this.context.promptTiming) this.events.beginPrompt(this.context.promptTiming);
+      return client.session.prompt(input, { signal }).then(() => undefined);
+    });
   }
 
   private async cleanup(): Promise<void> {

@@ -197,6 +197,7 @@ export type {
   RozMessage,
   RozOutputFile,
   RozRun,
+  RozRunStats,
   RozSettings,
   RozStatus,
   RozTask,

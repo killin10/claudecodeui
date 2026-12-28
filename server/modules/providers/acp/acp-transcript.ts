@@ -55,6 +55,11 @@ export class AcpTranscript {
     this.transcript.user(content, images, files);
   }
 
+  /** ACP runtime distinguishes live starts from progress with a missing start. */
+  hasTool(id: string) {
+    return this.tools.has(id);
+  }
+
   update(update: SessionUpdate) {
     switch (update.sessionUpdate) {
       case 'agent_message_chunk':

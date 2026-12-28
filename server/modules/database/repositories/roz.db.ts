@@ -112,6 +112,7 @@ const ROZ_RUNS_TABLE_COLUMNS_SQL = `
   scheduled_for TEXT,
   tokens_used INTEGER,
   cost_usd REAL,
+  run_stats_json TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   started_at TEXT,
   finished_at TEXT
@@ -568,6 +569,9 @@ function migrateLegacyTriggersAndInteractions(db: Database): void {
   }
 
   const runCols = getColumnNames(db, 'roz_runs');
+  if (!runCols.includes('run_stats_json')) {
+    db.exec('ALTER TABLE roz_runs ADD COLUMN run_stats_json TEXT');
+  }
   if (!runCols.includes('priority')) {
     db.exec('ALTER TABLE roz_runs ADD COLUMN priority INTEGER NOT NULL DEFAULT 50');
     db.exec("UPDATE roz_runs SET priority = 100 WHERE kind = 'main'");

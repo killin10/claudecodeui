@@ -160,6 +160,18 @@ for await (const line of createInterface({ input: process.stdin })) {
         size: 2048,
         ...(mode === 'usage-cost' ? { cost: { amount: 0.42, currency: 'USD' } } : {}),
       });
+      if (mode.startsWith('warm-timing')) {
+        chunk(' ');
+        send({ method: 'session/update', params: { sessionId: 'child',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'other' } } } });
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'progress', status: 'in_progress' });
+        if (mode === 'warm-timing') {
+          update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } });
+          chunk('later');
+        }
+        finish('end_turn');
+        break;
+      }
       chunk('Hello');
       chunk(' world');
       update({ sessionUpdate: 'tool_call', toolCallId: 'edit', title: 'Edit note', kind: 'edit', status: 'pending' });

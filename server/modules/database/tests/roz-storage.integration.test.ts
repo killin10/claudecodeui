@@ -62,6 +62,19 @@ async function withLegacyStore(run: (root: string) => Promise<void>) {
   }
 }
 
+test('run summary column migrates once without filling historical rows', async () => {
+  await withLegacyStore(async () => {
+    await initializeDatabase();
+    const db = getConnection();
+    db.exec('ALTER TABLE roz_runs DROP COLUMN run_stats_json');
+    await initializeDatabase();
+    await initializeDatabase();
+    assert.equal(db.prepare("SELECT run_stats_json FROM roz_runs WHERE id='run'").pluck().get(), null);
+    assert.deepEqual(db.prepare("SELECT type, dflt_value FROM pragma_table_info('roz_runs') WHERE name='run_stats_json'").all(),
+      [{ type: 'TEXT', dflt_value: null }]);
+  });
+});
+
 test('upgrades the eed4f0ac store without breaking references, search or command replay', async () => {
   await withLegacyStore(async root => {
     const db = getConnection();

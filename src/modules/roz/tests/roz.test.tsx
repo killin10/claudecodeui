@@ -1348,6 +1348,34 @@ describe('roz UI', () => {
     expect(run.disabled).toBe(true);
   });
 
+  it('renders run facts, expands single-call durations locally and degrades old and partial runs', () => {
+    const base = { id: 'review', state: 'succeeded' as const, revision: 2, session: '', submission: '', error: '',
+      model: 'model', provider: 'pi' as const, effort: '', permissionMode: 'default',
+      startedAt: '2026-01-02T10:03:00Z', finishedAt: '2026-01-02T10:05:18Z' };
+    const view = render(<MemoryRouter><TaskDetailView detail={{ task: recurring, artifacts: [], messages: [],
+      serverNow: Date.parse('2026-01-02T10:05:18Z'),
+      runs: [{ ...base, role: 'reviewer', runStats: { v: 1, coverage: 'complete', calls: 12, failed: 1,
+        ttftMs: 1200, reviewRound: 2, top: [['Bash', 38400], ['Bash', 2000], ['Read', 500]] } },
+      { ...base, id: 'partial', finishedAt: 'invalid', runStats: { v: 1, coverage: 'partial', calls: 2 } },
+      { ...base, id: 'old' }, { ...base, id: 'active', state: 'active', finishedAt: null },
+      { ...base, id: 'negative', finishedAt: '2026-01-02T09:00:00Z' }] }} refresh={async () => {}} /></MemoryRouter>);
+    const history = view.getByText('runHistory').closest('section')!;
+    const rows = history.querySelectorAll(':scope > ol > li');
+    const summary = rows[0].querySelector('summary')!;
+    expect(summary.textContent).toMatch(/2 min 18 sec.*TTFT 1.2 sec.*runCalls.*runFailures.*Bash.*38.4 sec/);
+    expect(rows[0].textContent).toContain('runReviewRound');
+    fireEvent.click(summary);
+    expect(rows[0].querySelector('details')?.open).toBe(true);
+    expect(rows[0].querySelectorAll('details li')).toHaveLength(3);
+    expect(rows[1].textContent).toContain('runAtLeast');
+    expect(rows[1].textContent).not.toMatch(/TTFT|runFailures|Invalid|NaN|runSlowest/);
+    expect(rows[2].textContent).toContain('2 min 18 sec');
+    expect(rows[2].textContent).not.toMatch(/TTFT|runCalls|runFailures|runReviewRound/);
+    expect(rows[3].textContent).toContain('runElapsed');
+    expect(rows[4].textContent).not.toMatch(/sec|min|runElapsed/);
+    expect(rozApi.taskDetail).not.toHaveBeenCalled();
+  });
+
   it('loads older runs on demand without replacing live state or changing run numbers', async () => {
     const latest = { id: 'new', state: 'failed' as const, revision: 2, session: '', submission: '', error: 'new error',
       model: 'model', provider: 'pi' as const, effort: '', permissionMode: 'default',

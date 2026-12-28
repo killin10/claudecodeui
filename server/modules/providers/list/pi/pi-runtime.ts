@@ -369,6 +369,7 @@ async function execute(
 
     turn.transcript.user(binding.request, prepared.images, prepared.files);
 
+    if (context.promptTiming) turn.beginPrompt(context.promptTiming);
     const accepted = await rpc.request('prompt', {
       message: prepared.message,
       ...(prepared.rpcImages.length > 0 ? { images: prepared.rpcImages } : {}),

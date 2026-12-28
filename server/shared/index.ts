@@ -1,5 +1,5 @@
 export { appendFilesInputTag, buildCodexInputItems, normalizeImageDescriptors } from './image-attachments.js';
-export { createCompleteMessage, createNormalizedMessage, isAssistantReply, redactSessionText } from './utils.js';
+export { safeRunToolName, createCompleteMessage, createNormalizedMessage, isAssistantReply, redactSessionText } from './utils.js';
 export type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from './types.js';
 
 // The top-level CLI uses shared environment, output and version checks.
@@ -35,6 +35,7 @@ export type {
   RozMessage,
   RozOutputFile,
   RozRun,
+  RozRunStats,
   RozSettings,
   RozStatus,
   RozTask,

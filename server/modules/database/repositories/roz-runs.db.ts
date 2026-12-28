@@ -1,5 +1,6 @@
 import { getConnection } from '@/modules/database/connection.js';
-import type { RozDetail, RozExecution, RozRun } from '@/shared/index.js';
+import { safeRunToolName } from '@/shared/index.js';
+import type { RozDetail, RozExecution, RozRun, RozRunStats } from '@/shared/index.js';
 
 import { rozThreadsDb } from './roz-threads.db.js';
 import { hasRozSessionsTable, liveRozRunId } from './roz-session.db.js';
@@ -25,6 +26,48 @@ type RozRunRow = {
   capability: string | null;
   reported: number;
 };
+
+// Treat persisted observations as untrusted. Reject rather than pass through
+// additional fields, unknown labels, or a precise ranking on a partial trace.
+function parseStats(raw: unknown): RozRunStats | undefined {
+  if (typeof raw !== 'string' || raw.length > 512 || Buffer.byteLength(raw) > 512) return;
+  const valid = (n: number, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+  try {
+    const stats = JSON.parse(raw);
+    if (stats?.v !== 1 || Object.keys(stats).some(k =>
+      !['v', 'coverage', 'calls', 'failed', 'top', 'ttftMs', 'reviewRound'].includes(k))) return;
+    const { calls, failed, top, ttftMs, reviewRound } = stats;
+    if (ttftMs !== undefined && !valid(ttftMs)) return;
+    if (reviewRound !== undefined && (!valid(reviewRound, 3) || !reviewRound)) return;
+    if (calls !== undefined && !valid(calls, 256)) return;
+    if (stats.coverage === 'partial') {
+      if (failed !== undefined || top !== undefined || calls === 0 ||
+          (calls === undefined && ttftMs === undefined && reviewRound === undefined)) return;
+    } else if (stats.coverage === 'complete') {
+      if (calls === undefined || !valid(failed, calls) || !Array.isArray(top) ||
+          top.length > Math.min(3, calls) || (calls && !top.length)) return;
+      let previous = Number.MAX_SAFE_INTEGER;
+      for (const pair of top) {
+        if (!Array.isArray(pair) || pair.length !== 2 ||
+            safeRunToolName(pair[0]) !== pair[0] || !valid(pair[1], previous)) return;
+        previous = pair[1];
+      }
+    } else return;
+    return stats;
+  } catch {
+    return;
+  }
+}
+
+function serializeStats(stats?: RozRunStats): string | null {
+  if (!stats) return null;
+  try {
+    const raw = JSON.stringify(stats);
+    return parseStats(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
 
 function refundReviewRounds(taskId: string, count: number) {
   if (count) getConnection().prepare(`UPDATE roz_tasks SET review_policy = json_set(review_policy, '$.round',
@@ -496,11 +539,17 @@ export const rozRunsDb = {
       .prepare(
         `SELECT id, (SELECT role FROM roz_sessions WHERE id = roz_runs.roz_session_id) AS role, state, provider, model, effort, permission_mode AS permissionMode, revision,
                 COALESCE(session_id, '') AS session, COALESCE(submission_id, '') AS submission, error,
-                created_at AS createdAt, started_at AS startedAt, scheduled_for AS scheduledFor, end_requested AS endRequested
+                created_at AS createdAt, started_at AS startedAt, finished_at AS finishedAt,
+                run_stats_json AS statsJson, scheduled_for AS scheduledFor, end_requested AS endRequested
          ${sql}`,
       )
-      .all(...args) as Array<RozDetail['runs'][number] & { endRequested?: number }>;
-    return rows.map(({ endRequested, ...rest }) => (endRequested ? { ...rest, endRequested: true } : rest));
+      .all(...args) as Array<Omit<RozDetail['runs'][number], 'runStats' | 'endRequested'> & {
+        statsJson: string | null; endRequested: number;
+      }>;
+    return rows.map(({ statsJson, endRequested, ...rest }) => {
+      const runStats = parseStats(statsJson);
+      return { ...rest, ...(runStats && { runStats }), ...(endRequested && { endRequested: true }) };
+    });
   },
 
   reassignPendingRunsRozSession(newRozSessionId: string, oldRozSessionId: string) {
@@ -725,13 +774,22 @@ export const rozRunsDb = {
 
   /** Runtime interceptor checks the actual dispatch, not a newer run in a reused session. */
   dispatchedTaskBinding(session: string, submission: string, owner: number) {
-    return getConnection().prepare(`SELECT b.task_id AS task, b.cwd,
+    return getConnection().prepare(`SELECT b.task_id AS task, b.cwd, b.role, r.id AS runId,
+      CASE WHEN b.role='reviewer' AND json_extract(r.input, '$.review.action')='request_review'
+        AND json_extract(r.input, '$.task.reviewPolicy.enabled')=1
+        AND json_extract(r.input, '$.task.reviewPolicy.round') BETWEEN 1 AND json_extract(r.input, '$.task.reviewPolicy.maxRounds')
+        THEN json_extract(r.input, '$.task.reviewPolicy.round') END AS reviewRound,
+      json_extract(r.input, '$.restartInstruction') IS NOT NULL OR
+        json_extract(r.input, '$.restartRecoveryCount') IS NOT NULL AS recovered,
       json_extract(r.input, '$.task.cwd') AS inputCwd,
       json_extract(r.input, '$.task.worktree.generation') AS generation
       FROM roz_sessions b LEFT JOIN roz_runs r ON r.roz_session_id=b.id AND r.owner=b.owner
         AND r.task_id=b.task_id AND r.session_id=b.session_id AND r.submission_id=? AND r.state='active'
       WHERE b.owner=? AND b.session_id=? AND b.task_id IS NOT NULL`)
-      .get(submission, owner, session) as { task: string; cwd: string; inputCwd: string | null; generation: number | null } | undefined;
+      .get(submission, owner, session) as {
+        task: string; cwd: string; inputCwd: string | null; generation: number | null;
+        role: RozRun['role']; runId: string | null; reviewRound: number | null; recovered: number;
+      } | undefined;
   },
 
   getActiveRunExecutionSnapshot(sessionId: string, submissionId: string, owner: number): RozExecution | undefined {
@@ -869,19 +927,20 @@ export const rozRunsDb = {
     state: string,
     error: string,
     usage?: { tokensUsed?: number | null; costUsd?: number | null },
+    stats?: RozRunStats,
   ): boolean {
     const db = getConnection();
     const nowIso = new Date().toISOString();
     const settled = db
       .prepare(
         `UPDATE roz_runs
-         SET state = ?, capability = NULL, error = ?, finished_at = ?,
+         SET state = ?, capability = NULL, error = ?, finished_at = ?, run_stats_json = ?,
              tokens_used = COALESCE(?, tokens_used),
              cost_usd = COALESCE(?, cost_usd)
          WHERE id = ? AND state = 'active'
          RETURNING trigger_id`,
       )
-      .get(state, error, nowIso, usage?.tokensUsed ?? null, usage?.costUsd ?? null, runId) as
+      .get(state, error, nowIso, serializeStats(stats), usage?.tokensUsed ?? null, usage?.costUsd ?? null, runId) as
       | { trigger_id: string | null }
       | undefined;
     if (!settled) return false;

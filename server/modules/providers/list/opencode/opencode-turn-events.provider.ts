@@ -330,8 +330,46 @@ export class OpenCodeTurnEvents {
     }
   };
 
+  private firstOutput?: () => void;
+
+  beginPrompt(timing: NonNullable<ProviderRuntimeContext['promptTiming']>) {
+    this.firstOutput = timing.output;
+    timing.sent();
+  }
+
+  // Run synchronously at subscription ingress, before any ancestry lookup,
+  // snapshot read or projector. Do not carry an empty turn into auto-replies.
+  private observePrompt(event: OpenCodeEvent) {
+    if ((event.data as AnyRecord)?.sessionID !== this.host.providerSessionId) return;
+    switch (event.type) {
+      case 'session.text.delta':
+      case 'session.reasoning.delta':
+      case 'session.tool.input.delta':
+        if (typeof event.data.delta !== 'string' || !event.data.delta.trim()) return;
+        break;
+      case 'session.tool.input.started':
+      case 'session.tool.called':
+        if (!event.data.id) return;
+        break;
+      case 'session.execution.succeeded':
+      case 'session.execution.failed':
+      case 'session.execution.interrupted':
+      case 'session.idle':
+        if (this.sawBusy) this.firstOutput = undefined;
+        return;
+      case 'session.status':
+        if (this.sawBusy && event.data.status.type === 'idle') this.firstOutput = undefined;
+        return;
+      default: return;
+    }
+    if (!this.sawBusy || !event.data.assistantMessageID) return;
+    this.firstOutput?.();
+    this.firstOutput = undefined;
+  }
+
   handleEvent = async (event: OpenCodeEvent) => {
     if (this.context.finished() || this.host.aborted) return;
+    if (this.firstOutput) this.observePrompt(event);
     if (event.type === 'session.created') {
       if (event.data.parentID && await this.ownsSession(event.data.parentID)) this.ownedSessions.add(event.data.sessionID);
       return;

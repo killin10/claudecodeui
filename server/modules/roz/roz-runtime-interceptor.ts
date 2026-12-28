@@ -21,6 +21,7 @@ import type {
 } from '@/shared/index.js';
 
 import { requireReadyWorktree } from './roz-worktree.js';
+import { runObservations } from './roz-run-stats.js';
 import { rozContext } from './roz-context-store.js';
 
 type RozChatRunner = (
@@ -147,10 +148,26 @@ export function createRozRuntimeInterceptor(runChat: RozChatRunner): RuntimeRunI
         permissionMode: selection.permissionMode,
         permissionModeExplicit: true,
       };
-      return provider.runtime.run(command, scoped, output, {
+      const context = {
         ...createRuntimeContext(provider, scoped),
         resolveResumeModel: async () => model || undefined,
-      });
+      };
+      const submission = dispatchIdentity.getStore();
+      if (!binding?.runId || !submission || binding.recovered ||
+          (binding.role !== 'executor' && binding.role !== 'reviewer')) {
+        return provider.runtime.run(command, scoped, output, context);
+      }
+      const sample = runObservations.begin({ owner, id: binding.runId, submission }, provider.id, output,
+        binding.reviewRound ?? undefined);
+      if (!sample) return provider.runtime.run(command, scoped, output, context);
+      try {
+        return await provider.runtime.run(command, scoped, sample.writer, { ...context, promptTiming: sample.timing });
+      } catch (error) {
+        sample.timing.incomplete();
+        throw error;
+      } finally {
+        sample.seal();
+      }
     }, rozMessageReply);
   };
 }

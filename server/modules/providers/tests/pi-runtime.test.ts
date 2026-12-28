@@ -69,6 +69,27 @@ import { createProviderModelsService } from '../services/provider-models.service
 import { createProviderTokenUsageService } from '../services/provider-token-usage.service.js';
 import { searchConversations } from '../services/session-conversations-search.service.js';
 
+test('Pi prompt timing excludes tool checks, empty deltas and tool execution', () => {
+  for (const first of [{ type: 'thinking_delta', delta: 'think' }, { type: 'text_delta', delta: 'answer' },
+    { type: 'toolcall_start' }, { type: 'toolcall_delta', delta: '{' }]) {
+    const marks: string[] = [];
+    const turn = new PiTurn('app', { send() {} });
+    const emit = (assistantMessageEvent: unknown) => turn.event({ type: 'message_update', assistantMessageEvent });
+    emit(first);
+    turn.beginPrompt({ sent: () => marks.push('sent'), output: () => marks.push('first'),
+      incomplete: () => marks.push('partial') });
+    emit({ type: 'text_delta', delta: '  ' });
+    emit({ type: 'toolcall_delta', delta: '' });
+    turn.event({ type: 'tool_execution_start', toolName: 'read', toolCallId: 'abc', args: {} });
+    assert.deepEqual(marks, ['sent']);
+    emit(first);
+    emit({ type: 'text_delta', delta: 'later' });
+    assert.deepEqual(marks, ['sent', 'first']);
+    turn.finish();
+    assert.equal(marks.at(-1), 'partial', 'synthetic failures on teardown are not provider results');
+  }
+});
+
 test('Pi waits across low-level agent_end and retries, and propagates an unexpected process exit', async () => {
   const turn = new PiTurn('app', { send() {} }, () => {});
   const child = new AbortController();

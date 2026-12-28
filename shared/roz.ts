@@ -364,7 +364,19 @@ export type RozRun = RozExecution & {
   error: string;
 };
 export type RozOutputFile = { path: string; change: 'created' | 'modified'; unavailable?: 'Worktree 已清理' };
+/** Login-only run history. Coverage describes tools, independently of first output and review. */
+export type RozRunStats = {
+  v: 1;
+  ttftMs?: number;
+  reviewRound?: number;
+} & (
+  | { coverage: 'complete'; calls: number; failed: number; top: [string, number][] }
+  | { coverage: 'partial'; calls?: number; failed?: never; top?: never }
+);
+
 export type RozDetail = {
+  /** Same server clock as startedAt, sampled on the existing detail refresh. */
+  serverNow?: number;
   /** The next history page starts strictly before this run id. Omitted on the last page. */
   beforeRun?: string;
   /** Includes runs outside the visible history page. */
@@ -385,6 +397,8 @@ export type RozDetail = {
   > & {
     createdAt?: string;
     startedAt?: string | null;
+    finishedAt?: string | null;
+    runStats?: RozRunStats;
     endRequested?: boolean;
   })[];
 };

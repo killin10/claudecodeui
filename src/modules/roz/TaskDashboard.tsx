@@ -1,5 +1,5 @@
-import { ArrowUpRight, Clock, History, Settings2 } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowUpRight, ChevronDown, Clock, History, Settings2, Timer } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
@@ -13,7 +13,7 @@ import { TaskPathCopy } from '@/modules/roz/TaskPathCopy';
 import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
 import { api, readApiJson } from '@/shared/api';
 import { ROZ_TASK_STATUS_KEYS } from '@/shared/constants';
-import { formatDateTime24 } from '@/shared/utils';
+import { formatDateTime24, parseSessionActivity } from '@/shared/utils';
 import type { RozDetail, RozExecution, RozRunState, RozTask } from '@shared/roz';
 
 const RUN_BADGES: Record<RozRunState, [string, string]> = {
@@ -25,8 +25,72 @@ const RUN_BADGES: Record<RozRunState, [string, string]> = {
   cancelled: ['cancelled', 'bg-muted text-muted-foreground'],
 };
 
+function durationFormatter(language: string) {
+  const format = (unit: string) => new Intl.NumberFormat(language, {
+    style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: 1,
+  }).format;
+  const minutes = format('minute');
+  const seconds = format('second');
+  const milliseconds = format('millisecond');
+  return (ms: number) => {
+    if (ms < 1000) return milliseconds(ms);
+    if (ms < 60_000) return seconds(ms / 1000);
+    const rest = Math.floor(ms / 1000) % 60;
+    return [minutes(Math.floor(ms / 60_000)), rest && seconds(rest)].filter(Boolean).join(' ');
+  };
+}
+
+function RunSummary({ run, duration, serverNow }: {
+  serverNow?: number;
+  run: RozDetail['runs'][number];
+  duration: (ms: number) => string;
+}) {
+  const { t } = useTranslation('roz');
+  const active = run.state === 'active';
+  const start = run.startedAt && parseSessionActivity(run.startedAt);
+  const end = active ? serverNow : run.finishedAt && parseSessionActivity(run.finishedAt);
+  const elapsed = typeof start === 'number' && typeof end === 'number' && end >= start ? end - start : undefined;
+  const stats = run.runStats;
+  const top = stats?.top;
+  const tool = (name: string) => name === '其他工具' ? t('runOtherTool') : name;
+  if (elapsed === undefined && stats?.ttftMs === undefined && stats?.calls === undefined) return null;
+  const facts = (
+    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 font-medium tabular-nums">
+      {elapsed !== undefined && <span className="inline-flex items-center gap-1">
+        <Timer aria-hidden size={13} />{active ? t('runElapsed', { time: duration(elapsed) }) : duration(elapsed)}
+      </span>}
+      {stats?.ttftMs !== undefined && <span className="text-teal-700 dark:text-teal-300" title={t('runFirstOutput')}>
+        TTFT {duration(stats.ttftMs)}
+      </span>}
+      {stats?.calls !== undefined && <span>{t(stats.coverage === 'partial' ? 'runAtLeast' : 'runCalls', { count: stats.calls })}</span>}
+      {stats?.failed !== undefined && <span className={stats.failed ? 'text-red-700 dark:text-red-300' : 'text-muted-foreground'}>
+        {t('runFailures', { count: stats.failed })}
+      </span>}
+      {top?.length ? <span>{t('runSlowest')} <code>{tool(top[0][0])}</code> {duration(top[0][1])}</span> : null}
+    </span>
+  );
+  if (!top?.length) return <div className="py-1">{facts}</div>;
+  return (
+    <details className="group">
+      <summary className="flex cursor-pointer list-none items-center gap-1 rounded py-1 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        {facts}
+        <ChevronDown aria-hidden size={14} className="shrink-0 text-muted-foreground group-open:rotate-180" />
+      </summary>
+      <ol className="mt-1 space-y-1 rounded-md bg-muted/60 px-2.5 py-2" aria-label={t('runSlowest')}>
+        {top.map(([name, ms], index) => (
+          <li className="flex items-center gap-2 tabular-nums" key={index}>
+            <span className="text-muted-foreground">{index + 1}.</span>
+            <code>{tool(name)}</code><span className="ms-auto">{duration(ms)}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function RunHistory({ detail }: { detail: RozDetail }) {
   const { t, i18n } = useTranslation('roz');
+  const duration = useMemo(() => durationFormatter(i18n.language), [i18n.language]);
   type Page = Pick<RozDetail, 'runs' | 'beforeRun'>;
   // Polling owns the head. Keep only explicitly requested older pages for this cursor.
   const [older, setOlder] = useState<Page>({ runs: [], beforeRun: detail.beforeRun });
@@ -59,13 +123,15 @@ function RunHistory({ detail }: { detail: RozDetail }) {
       {!runs.length && <p className="px-4 py-3 text-xs text-muted-foreground">{t('digestEmpty')}</p>}
       <ol className="divide-y max-lg:max-h-96 max-lg:overflow-y-auto">
         {runs.map((run, index) => {
-          const times = [['plannedTime', run.scheduledFor], ['queuedAt', run.createdAt], ['startedAt', run.startedAt]] as const;
+          const times = [['plannedTime', run.scheduledFor], ['queuedAt', run.createdAt], ['startedAt', run.startedAt], ['finishedAt', run.finishedAt]] as const;
           const [label, color] = RUN_BADGES[run.state];
           return (
             <li key={run.id} className="space-y-1.5 px-4 py-3 text-xs">
               <div className="flex flex-wrap items-center gap-1.5">
                 <strong className="font-mono">#{total - index}</strong>
-                <span className="rounded border bg-muted/40 px-1.5 py-0.5">{t(run.role === 'reviewer' ? 'reviewerRole' : 'executorRole')}</span>
+                <span className="rounded border bg-muted/40 px-1.5 py-0.5">{run.role === 'reviewer' && run.runStats?.reviewRound
+                  ? t('runReviewRound', { count: run.runStats.reviewRound })
+                  : t(run.role === 'reviewer' ? 'reviewerRole' : 'executorRole')}</span>
                 <span className={`inline-flex items-center gap-1.5 rounded-full px-1.5 py-0.5 font-medium ${color}`}>
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />{t(label)}
                 </span>
@@ -76,10 +142,11 @@ function RunHistory({ detail }: { detail: RozDetail }) {
               <div className="flex items-center justify-between gap-2 text-muted-foreground">
                 <TaskExecutionLabel provider={run.provider} model={run.model} fallbackModel={t('defaultModel')} />
               </div>
-              {times.map(([key, value]) => value && (
+              <RunSummary run={run} duration={duration} serverNow={detail.serverNow} />
+              {times.map(([key, value]) => value && Number.isFinite(parseSessionActivity(value)) && (
                 <div key={key} className="flex flex-wrap justify-between gap-x-2 text-muted-foreground">
                   <span>{t(key)}</span>
-                  <time dateTime={value} className="tabular-nums">{formatDateTime24(new Date(value), i18n.language, { timeZone: detail.task.trackingZone || undefined })}</time>
+                  <time dateTime={value} className="tabular-nums">{formatDateTime24(new Date(parseSessionActivity(value)), i18n.language, { timeZone: detail.task.trackingZone || undefined })}</time>
                 </div>
               ))}
               {run.error && <p className="whitespace-pre-wrap rounded-md border border-red-500/30 bg-red-500/10 p-2 text-red-700 dark:text-red-300">

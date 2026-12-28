@@ -11,6 +11,7 @@ import { parseRozChoices, type RozChoices } from '../../../shared/roz.js';
 import { outputFileView } from './roz-paths.js';
 import { recordTaskActivity, recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
+import { runObservations } from './roz-run-stats.js';
 import type { RozRunUsage } from './roz-run-usage.js';
 import { followups } from './roz-followups.service.js';
 import { wakeRozWorker } from './roz-wake.js';
@@ -311,7 +312,10 @@ export function settle(
     }
     const ok = state === 'succeeded';
     const ending = rozDb.isRunEndRequested(run.id);
-    if (!rozDb.settleActiveRun(run.id, state, ok ? '' : output, usage)) return;
+    const stats = run.task && state !== 'cancelled' && state !== 'interrupted'
+      ? runObservations.peek(run) : undefined;
+    if (!rozDb.settleActiveRun(run.id, state, ok ? '' : output, usage, stats)) return;
+    if (run.task) afterCommit(() => runObservations.release(run));
     if (!run.task) {
       const threadId = rozDb.bindingThread(run.owner,run.rozSessionId);
       const eventId = rozDb.insertMessage(run.owner, '', ok ? 'assistant' : 'error', output, '', run.id,threadId);

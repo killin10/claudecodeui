@@ -124,6 +124,7 @@ async function waitForExit(pid: number): Promise<boolean> {
 }
 
 type TurnOptions = {
+  promptTiming?: ProviderRuntimeContext['promptTiming'];
   logPath?: string;
   projectPath?: string;
   scenario: Record<string, unknown>;
@@ -176,6 +177,7 @@ async function runTurn(options: TurnOptions) {
     },
   };
   const context: ProviderRuntimeContext = {
+    promptTiming: options.promptTiming,
     resolveProviderSessionId: () => options.resumeSessionId ?? null,
     resolveResumeModel: async (_sessionId, requestedModel) => requestedModel || undefined,
     getProviderModels: async () => ({ OPTIONS: [], DEFAULT: '' }),
@@ -397,6 +399,34 @@ test('local OpenCode startup timeout is distinguished from an interrupted connec
     ['Transport: fetch failed', /local OpenCode.*startup.*interrupted/i],
   ] as const) {
     await assert.rejects(withOpenCodeStage('startup', async () => { throw new Error(message); }), expected);
+  }
+});
+
+test('OpenCode prompt timing accepts only live root output, not child or empty deltas', async t => {
+  const url = 'http://127.0.0.1:1234/roz';
+  const { registerRozProviderHooks } = await import('../services/roz-mcp-bridge.service.js');
+  t.after(() => registerRozProviderHooks(null));
+  registerRozProviderHooks({
+    getMcpEndpointUrl: () => url,
+    resolveActiveContext: () => ({ owner: 1, task: '', capability: 'test', reportToken: 'test', context: null }),
+    handleMcp: async () => ({ status: 200, payload: { result: { tools: [] } } }),
+  });
+  for (const output of [true, false]) {
+    const marks: string[] = [];
+    const data = { sessionID: 'ses_fake_new', assistantMessageID: 'msg_stream', ordinal: 0 };
+    const turn = await runTurn({ appSessionId: 'app-timing-' + output, promptTiming: {
+      sent: () => marks.push('sent'), output: () => marks.push('first'), incomplete() {},
+    }, scenario: { steps: [], configEntries: [{ type: 'document', info: {
+      mcp: { servers: { cloudcli_roz: { type: 'remote', url } } },
+    } }], events: [
+      { type: 'session.text.delta', data: { ...data, sessionID: 'child', delta: 'child' } },
+      { type: 'session.reasoning.delta', data: { ...data, delta: ' ' } },
+      { type: 'session.step.streamed', data },
+      ...(output ? [{ type: 'session.tool.input.started', data: { ...data, id: 't', name: 'read' } },
+        { type: 'session.text.delta', data: { ...data, delta: 'later' } }] : []),
+    ] } });
+    assert.equal(turn.error, null);
+    assert.deepEqual(marks, output ? ['sent', 'first'] : ['sent']);
   }
 });
 

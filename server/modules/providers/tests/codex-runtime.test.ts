@@ -45,6 +45,7 @@ function fakeConnection(script?: (rpc: ReturnType<typeof fakeConnection>) => voi
       if (method === 'turn/start') {
         rpc.emit('turn/started', { threadId: 'native-thread', turn: { id: 'turn' } });
         if (script) script(rpc); else rpc.complete();
+        return { turn: { id: 'turn' } };
       }
       return {};
     },
@@ -55,6 +56,30 @@ function fakeConnection(script?: (rpc: ReturnType<typeof fakeConnection>) => voi
   };
   return rpc;
 }
+
+test('Codex prompt timing checks root and delayed ACK before accepting RPC or delta arrivals', async t => {
+  for (const method of ['item/tool/call', 'item/agentMessage/delta', 'item/reasoning/summaryTextDelta', 'none']) {
+    const marks: number[] = [];
+    let last = 0;
+    const { run, context } = fixture(t, rpc => {
+      const base = { threadId: 'native-thread', turnId: 'turn' };
+      assert.equal(marks.length, 1);
+      rpc.emit('item/agentMessage/delta', { ...base, delta: ' ' });
+      rpc.emit('item/agentMessage/delta', { ...base, threadId: 'child', delta: 'child' });
+      rpc.emit('item/agentMessage/delta', { ...base, turnId: 'prev', delta: 'history' });
+      rpc.emit('item/commandExecution/outputDelta', { ...base, delta: 'log' });
+      rpc.emit('turn/plan/updated', base);
+      if (method !== 'none') rpc.emit(method, { ...base, tool: 'read', callId: 'c', delta: 'a' },
+        method === 'item/tool/call' ? 4 : undefined);
+      last = performance.now();
+      rpc.complete();
+    });
+    context.promptTiming = { sent: () => marks.push(performance.now()), output: at => marks.push(at!), incomplete() {} };
+    await run();
+    assert.equal(marks.length, method === 'none' ? 1 : 2);
+    if (marks.length === 2) assert.ok(marks[1] >= marks[0] && marks[1] <= last);
+  }
+});
 
 for (const resumed of [false, true]) {
   const mode = resumed ? 'plan' : 'bypassPermissions';
