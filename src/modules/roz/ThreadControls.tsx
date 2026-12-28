@@ -70,16 +70,23 @@ function ThreadList({ archived, change, close }: { archived: boolean; change: (m
     return <button key={id ?? 'main'} className={row + (current ? ' bg-muted font-medium' : '')}
       aria-current={current || undefined} onClick={() => select(id)}>
       <Icon size={15} className="shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 py-2 [overflow-wrap:anywhere]">
-        <bdi className="font-medium">{title}</bdi>
-        {!!updated && <time className="block pt-1 text-xs text-muted-foreground">
-          {new Date(updated).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-        </time>}
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-2">
+        <span className="min-w-0 grow basis-36 [overflow-wrap:anywhere]">
+          <bdi className="font-medium">{title}</bdi>
+          {!!updated && <time className="block pt-1 text-xs text-muted-foreground">
+            {new Date(updated).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+          </time>}
+        </span>
+        <span className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 whitespace-nowrap text-xs empty:hidden">
+          {!!status?.running && <span className="shrink-0 text-muted-foreground">{t('statusActive', { count: status.running })}</span>}
+          {unreadIds?.has(id ?? '') && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal-500/[0.12] px-2 py-0.5 font-medium text-teal-800 dark:text-teal-300">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-teal-600 dark:bg-teal-400" />
+            {t('unread')}
+          </span>}
+          {!!status?.pending && <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300">
+            {t('statusWaiting', { count: status.pending })}</span>}
+        </span>
       </span>
-      {unreadIds?.has(id ?? '') && <RozMessageDot />}
-      {!!status?.running && <span className="text-xs text-muted-foreground">{t('statusActive', { count: status.running })}</span>}
-      {!!status?.pending && <span className="rounded-full bg-amber-500/15 px-2 text-xs text-amber-700 dark:text-amber-300">
-        {t('statusWaiting', { count: status.pending })}</span>}
       {current && <Check size={16} className="shrink-0 text-primary" />}
     </button>;
   }

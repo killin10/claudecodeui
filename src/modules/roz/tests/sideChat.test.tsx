@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useContext } from 'react';
+import type { ContextType } from 'react';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -34,13 +35,13 @@ function Probe() {
     {host?.messageAction?.({ type: 'user', timestamp: 2, content: 'Selected message', id: 'native' })}
   </>;
 }
-function Workspace() {
+function Workspace({ presence }: { presence?: Partial<ContextType<typeof RozPresenceContext>> }) {
   const roz = useRozSession(true, subscribe);
   const { search, hash } = useLocation();
   return <>
     <Link to="/roz">Home</Link><Link to={url}>Side</Link>
     <output data-testid="url">{search}{hash}</output>
-    <RozPresenceContext.Provider value={{ owner: '7', unread: false, mainSessionRunning: false }}>
+    <RozPresenceContext.Provider value={{ owner: '7', unread: false, mainSessionRunning: false, ...presence }}>
     <RozPage sessionState={{ ...roz, sessionId: roz.id, hasSession: !!roz.selection }}>
       <Probe /><textarea aria-label={roz.id} />
     </RozPage>
@@ -58,6 +59,24 @@ beforeEach(() => {
   vi.spyOn(api.roz, 'openSession').mockImplementation(async options => session(options?.threadId ? 'side' : 'main'));
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('labels unread messages separately from task counts on the matching Side Chat', async () => {
+  render(<MemoryRouter initialEntries={['/roz']}><Workspace presence={{
+    unread: true, unreadIds: new Set([id]),
+    threads: [{ threadId: id, version: 3, latestId: 8, running: 2, pending: 1 }],
+  }} /></MemoryRouter>);
+  await screen.findByLabelText('main');
+  const trigger = screen.getByRole('button', { name: 'Main' });
+  expect(within(trigger).getByRole('img', { name: 'New message' })).toBeTruthy();
+  fireEvent.click(trigger);
+  const menu = within(await screen.findByRole('dialog'));
+  const side = within(await menu.findByRole('button', { name: /Capacity/ }));
+  const badge = side.getByText('New message');
+  expect(badge.querySelector('[aria-hidden="true"]')).toBeTruthy();
+  expect(badge.contains(side.getByText('2 active'))).toBe(false);
+  expect(side.getByText('1 waiting')).toBeTruthy();
+  expect(menu.getByRole('button', { name: 'Main' })).toBeTruthy();
+});
 
 it('keeps the switcher open while a newly selected thread finishes binding', async () => {
   let release!: (response: Response) => void;
