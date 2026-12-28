@@ -172,16 +172,17 @@ export function useChatProviderState({
   // render after navigation and saves a selection under the wrong one.
   const provider = selectedSession?.__provider ?? storedProvider;
   const effectiveProvider = rozExecution?.provider ?? provider;
-  const permissionScope = `${provider}:${selectedProject?.projectId ?? ''}:${selectedSession?.id ?? `draft-${newSessionTrigger ?? ''}`}`;
-  // Preserve an explicit choice within the current scope visit through preference/capability
-  // hydration, resetting on scope exit so returning later does not resurrect an earlier pick.
+  const permissionScope = JSON.stringify([selectedProject?.projectId, selectedProject?.fullPath,
+    selectedSession ? [provider, selectedSession.id] : newSessionTrigger]);
+  // Keep each provider's draft pick in this tab only. Leaving the chat ends
+  // the scope so a late save failure cannot undo a pick in another chat.
   const [explicitPermissionChoice, setExplicitPermissionChoice] = useState<{
     scope: string;
-    mode: PermissionMode | null;
-  }>({ scope: permissionScope, mode: null });
+    modes: Partial<Record<LLMProvider, PermissionMode>>;
+  }>({ scope: permissionScope, modes: {} });
   useEffect(() => {
     setExplicitPermissionChoice((current) => (
-      current.scope === permissionScope ? current : { scope: permissionScope, mode: null }
+      current.scope === permissionScope ? current : { scope: permissionScope, modes: {} }
     ));
   }, [permissionScope]);
   // Every provider's chosen model, not just the active one: switching provider
@@ -225,6 +226,7 @@ export function useChatProviderState({
   // `provider:field` pairs the user picked in this new chat, with the picked
   // value (null: cleared), which a project selection arriving afterwards keeps.
   const pickedProjectFieldsRef = useRef(new Map<string, string | null>());
+
 
   /** Drops one project value once the user picks that field themselves. */
   const clearProjectSelectionField = useCallback((targetProvider: LLMProvider, field: ProjectSelectionField) => {
@@ -787,8 +789,9 @@ export function useChatProviderState({
     () => readProviderConfiguredPermissionMode(provider),
   );
   const { nativeAgent: openCodeNativeAgent } = useOpenCodeAgentMode(provider, rozExecution ? undefined : (selectedSessionId ?? undefined));
-  const hasExplicitScopeChoice = explicitPermissionChoice.scope === permissionScope && explicitPermissionChoice.mode !== null;
-  const scopedExplicitChoiceMode = hasExplicitScopeChoice ? explicitPermissionChoice.mode ?? undefined : undefined;
+  const scopedExplicitChoiceMode = explicitPermissionChoice.scope === permissionScope
+    ? explicitPermissionChoice.modes[provider] : undefined;
+  const hasExplicitScopeChoice = scopedExplicitChoiceMode !== undefined;
   const resolvedPermissionMode = resolveEffectivePermissionMode({
     provider,
     selectedSessionId,
@@ -823,9 +826,11 @@ export function useChatProviderState({
       return;
     }
     const trackedExplicitChoice = shouldTrackExplicitPermissionChoice(provider, Boolean(composerSessionRef.current));
-    const previousExplicitMode = hasExplicitScopeChoice ? explicitPermissionChoice.mode : null;
     if (trackedExplicitChoice) {
-      setExplicitPermissionChoice({ scope: permissionScope, mode: nextMode });
+      setExplicitPermissionChoice((current) => ({
+        scope: permissionScope,
+        modes: { ...(current.scope === permissionScope ? current.modes : {}), [provider]: nextMode },
+      }));
     }
     // A new chat that already has its id but no selected session yet records
     // the pick on that session, so it is not reverted once it is selected.
@@ -841,6 +846,7 @@ export function useChatProviderState({
     if (supportsLastPermissionModeFallback(provider)) localStorage.setItem(lastModeKey, nextMode);
     setPermissionModeRevision((revision) => revision + 1);
     clearProjectSelectionField(provider, 'permissionMode');
+
     if (!target) {
       return;
     }
@@ -878,11 +884,12 @@ export function useChatProviderState({
       }
       if (trackedExplicitChoice) {
         setExplicitPermissionChoice((current) =>
-          current.scope === permissionScope && current.mode === nextMode
-            ? { scope: permissionScope, mode: previousExplicitMode }
+          current.scope === permissionScope && current.modes[provider] === nextMode
+            ? { ...current, modes: { ...current.modes, [provider]: scopedExplicitChoiceMode } }
             : current,
         );
       }
+
       setSessionSelection((current) => (
         current?.sessionId === target.sessionId && current.permissionMode === nextMode
           ? { ...current, permissionMode: previousMode }
@@ -907,7 +914,7 @@ export function useChatProviderState({
           if (permissionPickRef.current.get(target.sessionId) === pick) permissionPickRef.current.delete(target.sessionId);
         }),
     );
-  }, [rozExecution, clearProjectSelectionField, explicitPermissionChoice, hasExplicitScopeChoice, isComposerTarget, provider, trackSessionSave, permissionScope]);
+  }, [rozExecution, clearProjectSelectionField, scopedExplicitChoiceMode, isComposerTarget, provider, trackSessionSave, permissionScope]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(effectiveProvider);

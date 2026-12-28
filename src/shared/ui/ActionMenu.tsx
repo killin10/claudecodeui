@@ -66,7 +66,7 @@ export function ActionMenu({
   // The trigger and portal share a single disclosure state.
   const [isOpen, setIsOpen] = React.useState(false);
   // Anchor the portal to the trigger even in clipped scroll containers.
-  const [portalPosition, setPortalPosition] = React.useState<{ top: number; left: number } | null>(null);
+  const [portalPosition, setPortalPosition] = React.useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
@@ -123,19 +123,23 @@ export function ActionMenu({
     }
 
     const anchor = triggerRef.current?.getBoundingClientRect();
-    const closeOnViewportChange = (event: Event) => {
-      // A queued scroll event from bringing the trigger into view can arrive after opening.
-      if (event.type === 'scroll') {
-        const current = triggerRef.current?.getBoundingClientRect();
-        if (anchor && current?.top === anchor.top && current.left === anchor.left) return;
+    const closeOnViewportChange = () => setMenuOpen(false);
+    // The page moving under a fixed menu leaves it beside the wrong trigger.
+    // The menu's own list scrolling, when it is taller than the screen, does not.
+    const closeOnPageScroll = (event: Event) => {
+      // Opening the menu can queue a scroll without actually moving the trigger.
+      const current = triggerRef.current?.getBoundingClientRect();
+      if (event.target !== document && anchor && current?.top === anchor.top && current.left === anchor.left) return;
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) {
+        return;
       }
       setMenuOpen(false);
     };
     window.addEventListener('resize', closeOnViewportChange);
-    window.addEventListener('scroll', closeOnViewportChange, true);
+    window.addEventListener('scroll', closeOnPageScroll, true);
     return () => {
       window.removeEventListener('resize', closeOnViewportChange);
-      window.removeEventListener('scroll', closeOnViewportChange, true);
+      window.removeEventListener('scroll', closeOnPageScroll, true);
     };
   }, [isOpen, portal, setMenuOpen]);
 
@@ -145,7 +149,7 @@ export function ActionMenu({
     const height = menuRef.current.offsetHeight;
     const top = rect.bottom + height + 6 <= window.innerHeight - 8
       ? rect.bottom + 6 : Math.max(8, rect.top - height - 6);
-    setPortalPosition(position => position && { ...position, top });
+    setPortalPosition(position => position && { ...position, top, maxHeight: Math.max(0, window.innerHeight - top - 8) });
   }, [isOpen, portal, portalWidth, items.length]);
 
   // Move focus into the menu on open and back to the trigger on a keyboard or
@@ -193,11 +197,15 @@ export function ActionMenu({
       const menuWidth = portalWidth ?? 260;
       const estimatedHeight = (header ? 52 : 0)
         + items.reduce((height, item) => height + (item.description ? 58 : 40) + (item.showDividerBefore ? 9 : 0), 12);
+      const top = rect.bottom + 6 + estimatedHeight <= window.innerHeight - 8
+        ? rect.bottom + 6
+        : Math.max(8, rect.top - estimatedHeight - 6);
       setPortalPosition({
-        top: rect.bottom + 6 + estimatedHeight <= window.innerHeight - 8
-          ? rect.bottom + 6
-          : Math.max(8, rect.top - estimatedHeight - 6),
+        top,
         left: Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)),
+        // A menu longer than the screen (a phone on its side) scrolls inside
+        // itself instead of running off the bottom, where the page cannot follow.
+        maxHeight: Math.max(0, window.innerHeight - top - 8),
       });
     }
     setMenuOpen(true);
@@ -212,7 +220,7 @@ export function ActionMenu({
       tabIndex={-1}
       data-escape-layer
       className={cn(
-        portal ? 'fixed z-[70]' : 'absolute top-full z-50 mt-2',
+        portal ? 'fixed z-[70] overflow-y-auto overscroll-contain' : 'absolute top-full z-50 mt-2',
         'min-w-[220px] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg',
         'animate-in fade-in-0 zoom-in-95',
         !portal && (align === 'right' ? 'right-0' : 'left-0'),

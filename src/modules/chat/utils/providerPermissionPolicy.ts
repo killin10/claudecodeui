@@ -143,6 +143,9 @@ export function resolveEffectivePermissionMode(input: {
   const savedMode = [
     explicitChoiceMode,
     sessionSavedMode,
+    // Codex writes "default" even when saving unrelated settings. Only an
+    // actual choice takes priority over the project's most recent session.
+    provider === 'codex' && configuredMode !== 'default' ? configuredMode : null,
     projectPermissionMode,
     configuredMode,
     effectiveLastMode,

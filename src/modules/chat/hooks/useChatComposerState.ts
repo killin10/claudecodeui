@@ -20,6 +20,7 @@ import {
   MAX_CHAT_ATTACHMENT_SIZE_BYTES,
   PI_ROZ_EXCLUDED_COMMANDS,
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
+  SAFARI_IME_RACE_WINDOW_MS,
 } from '@/shared/constants';
 import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { readUserPreference } from '@/shared/userSettings';
@@ -228,18 +229,6 @@ const getNotificationSessionSummary = (
 
   return normalizedFallback.length > 80 ? `${normalizedFallback.slice(0, 77)}...` : normalizedFallback;
 };
-
-/**
- * Enter that CONFIRMS an IME candidate must not also submit.
- *
- * `event.isComposing` alone is not enough: Safari fires `compositionend` BEFORE the confirming
- * Enter's `keydown`, so the flag is already `false` by the time the handler runs. Chrome and
- * Firefox fire it after, which is why the naive guard looks correct on those two and the bug
- * reads as Safari-only. A tight window after `compositionend` covers it — that sequence is
- * synchronous (microseconds), while a human pressing Enter a second time takes >= 100ms and
- * never lands inside it.
- */
-const SAFARI_IME_RACE_WINDOW_MS = 30;
 
 /**
  * A phone or tablet types through an on-screen keyboard: its return key is

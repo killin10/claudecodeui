@@ -1,6 +1,5 @@
 import fsSync from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import { spawn } from 'cross-spawn';
 import { rgPath } from '@vscode/ripgrep';
@@ -8,7 +7,7 @@ import { rgPath } from '@vscode/ripgrep';
 import { LLM_PROVIDER_LABELS, readJsonlLines, resolveCodexRollout } from '@/shared/index.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type { LLMProvider } from '@/shared/types.js';
-import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js';
+import { isClaudeNonTurnMessageRow, readNewlineDelimitedLines, stripAnsiSequences } from '@/shared/utils.js';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 
@@ -905,10 +904,7 @@ async function parseClaudeSessionMatches(
     let currentSessionId: string | null = null;
 
     try {
-      const fileStream = fsSync.createReadStream(session.jsonl_path);
-      const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-      for await (const line of rl) {
+      for await (const line of readNewlineDelimitedLines(fsSync.createReadStream(session.jsonl_path))) {
         if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) {
           break;
         }

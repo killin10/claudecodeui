@@ -7,6 +7,7 @@ import remarkMath from 'remark-math';
 
 import { remarkDiagramFences } from '@/shared/utils';
 import MarkdownCodeBlock from '@/modules/code-editor/markdown/MarkdownCodeBlock';
+import { normalizeLatexDelimiters } from '@/shared/latexDelimiters';
 
 type MarkdownPreviewProps = {
   content: string;
@@ -45,6 +46,10 @@ const markdownPreviewComponents: Components = {
 export default function MarkdownPreview({ content }: MarkdownPreviewProps) {
   const remarkPlugins = useMemo(() => [remarkGfm, remarkDiagramFences, [remarkMath, { singleDollarTextMath: false }]] as any, []);
   const rehypePlugins = useMemo(() => [rehypeKatex], []);
+  // remark-math only knows `$$`. The TeX delimiters `\(…\)` and `\[…\]` are
+  // rewritten to it first, the same way chat messages are, so a file reads the
+  // same in the preview as it does when an agent quotes it.
+  const source = useMemo(() => normalizeLatexDelimiters(content), [content]);
 
   return (
     <ReactMarkdown
@@ -52,7 +57,7 @@ export default function MarkdownPreview({ content }: MarkdownPreviewProps) {
       rehypePlugins={rehypePlugins}
       components={markdownPreviewComponents}
     >
-      {content}
+      {source}
     </ReactMarkdown>
   );
 }

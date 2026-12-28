@@ -14,7 +14,7 @@ import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRende
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
-import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
+import { normalizeLatexDelimiters } from '@/shared/latexDelimiters';
 import { MarkdownDiff } from '@/shared/ui';
 import { MarkdownLink } from '@/shared/ui/MarkdownLink';
 import { copyTextToClipboard, isDiffFence, markdownUrlTransform, remarkDiagramFences } from '@/shared/utils';

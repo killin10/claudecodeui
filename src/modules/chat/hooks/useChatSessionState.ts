@@ -34,6 +34,13 @@ const SEARCH_TARGET_CONTEXT_MESSAGES = 20;
 const SEARCH_SCROLL_RETRIES = 20;
 const SEARCH_SCROLL_RETRY_DELAY_MS = 150;
 
+/**
+ * How far above the bottom edge still counts as resting on it. Scroll offsets
+ * are fractional on scaled displays while the heights they are compared with
+ * are rounded, so "at the bottom" is never an exact zero.
+ */
+const BOTTOM_REST_TOLERANCE_PX = 2;
+
 /** Stable empty list so `chatMessages` keeps its identity while no session is selected. */
 const NO_MESSAGES: NormalizedMessage[] = [];
 
@@ -541,6 +548,20 @@ export function useChatSessionState({
     }
   }, [allMessagesLoaded, setIsUserScrolledUp, scrollToBottom]);
 
+  // Scrolls a row to the middle of the pane, for every jump to a message.
+  // Jumping to an earlier row leaves the bottom on purpose, so it stops the
+  // following at once: the smooth scroll reports its first movement only a
+  // frame or two later, and text streaming in before that would pin the view
+  // back and cancel it.
+  const jumpToRow = useCallback((container: HTMLDivElement, row: HTMLElement) => {
+    const paneTop = container.getBoundingClientRect().top;
+    const rowBox = row.getBoundingClientRect();
+    const rowOffset = rowBox.top + rowBox.height / 2 - paneTop - container.clientHeight / 2;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    setScrolledUp(distanceFromBottom - rowOffset > BOTTOM_REST_TOLERANCE_PX);
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [setScrolledUp]);
+
   const isNearBottom = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return false;
@@ -633,8 +654,36 @@ export function useChatSessionState({
     const nearBottom = isNearBottom();
     if (observer && !nearBottom && !isUserScrolledUpRef.current
       && (upwardFrom.current === null || container.scrollTop >= upwardFrom.current)) return;
-    setScrolledUp(!nearBottom);
-    if (!event) record(container, nearBottom);
+    // The 50px band around the bottom is too coarse to read intent while a
+    // reply streams in: the view is re-pinned ten times a second, so a slow
+    // upward drag never covers 50px between two pins and could not get away.
+    // Direction settles it instead. Moving up off the bottom edge stops the
+    // following at once, and only moving back down (or landing on the edge)
+    // resumes it. A shrinking transcript also lowers scrollTop, as does the
+    // rebound of an overscroll, and neither is the reader moving up: the first
+    // is told apart by the height, the second by ending on the edge.
+    const previousPosition = scrollPositionRef.current;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const movedUp = container.scrollTop < previousPosition.top
+      && container.scrollHeight >= previousPosition.height;
+    const movedDown = container.scrollTop > previousPosition.top;
+    const restsOnBottom = distanceFromBottom <= BOTTOM_REST_TOLERANCE_PX;
+    // Rows also grow after they are on screen (highlighting, fonts, images), and
+    // the browser's scroll anchoring then shifts the view down by part of that
+    // growth and reports it as a scroll. That leaves a gap below, but the reader
+    // has not moved, so it must not stop the following. Without a recorded
+    // position there is no growth to speak of, and the scroll is the reader's.
+    const grewBy = container.scrollHeight - previousPosition.height;
+    const shiftedBy = container.scrollTop - previousPosition.top;
+    const isLayoutShift = previousPosition.height > 0 && grewBy > 0 && shiftedBy >= 0 && shiftedBy <= grewBy;
+    let scrolledUp = isUserScrolledUpRef.current;
+    if (!isLayoutShift || restsOnBottom) {
+      if (!nearBottom || (movedUp && !restsOnBottom)) scrolledUp = true;
+      // The first pixel of a smooth jump must not hand control back to the stream.
+      else if (movedDown || (restsOnBottom && !movedUp)) scrolledUp = false;
+    }
+    setScrolledUp(scrolledUp);
+    if (!event) record(container, !scrolledUp);
     scrollPositionRef.current = {
       height: container.scrollHeight,
       top: container.scrollTop,
@@ -1178,6 +1227,19 @@ export function useChatSessionState({
     }
   }, [chatMessages.length, hostTailId, isActive, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
 
+  // Follows a row that grows in place. A streamed reply is one row rewritten on
+  // every tick, and a tool result lands inside the row of its call, so neither
+  // changes the row count the effect above waits for: the newest text ran off
+  // the bottom of the view until the next row arrived. `chatMessages` changes
+  // identity only when the transcript's data does, which is the signal here.
+  //
+  // Pin before paint, unless another writer claimed the view during this commit.
+  useLayoutEffect(() => {
+    if (!isActive || isUserScrolledUp || pendingReading.current || !chatMessages.length) return;
+    if (isLoadingMoreRef.current || pendingScrollRestoreRef.current) return;
+    scrollToBottom();
+  }, [chatMessages, isActive, isUserScrolledUp, pendingReading, scrollToBottom]);
+
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
@@ -1325,8 +1387,8 @@ export function useChatSessionState({
       if (requestedSession !== activeSessionIdRef.current) return;
       const container = scrollContainerRef.current;
       const element = container ? findRenderedMessageElement(container, key) : null;
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (container && element) {
+        jumpToRow(container, element);
         return;
       }
       if (remaining > 0) {
@@ -1334,7 +1396,7 @@ export function useChatSessionState({
       }
     };
     requestAnimationFrame(() => attempt(10));
-  }, [chatMessages, jump]);
+  }, [chatMessages, jump, jumpToRow]);
 
   // Scrolls to the reply a quote in a later turn was taken from, and flashes
   // it. Goes through the search jump because it needs the same things: the
