@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
+import { Maximize2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
-import type { CodeEditorFile,PreviewKind } from '@/shared/types';
+import type { CodeEditorFile, PreviewKind } from '@/shared/types';
+import { Dialog, DialogTrigger } from '@/shared/ui/Dialog';
+import { ImageLightbox } from '@/shared/ui/ImageLightbox';
+import { ZoomableImageStage } from '@/shared/ui/ZoomableImageStage';
 import { getPreviewMimeType } from '@/modules/code-editor/utils/previewableFile';
 
 type CodeEditorMediaPreviewProps = {
@@ -45,6 +50,7 @@ export default function CodeEditorMediaPreview({
   onToggleFullscreen,
   labels,
 }: CodeEditorMediaPreviewProps) {
+  const { t } = useTranslation('codeEditor');
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,6 +84,7 @@ export default function CodeEditorMediaPreview({
         // Fetching a blob (rather than streaming) also lets <video>/<audio> seek.
         const response = await api.readFileBlob(projectId, file.path, { signal: controller.signal });
 
+        if (controller.signal.aborted) return;
         if (!response.ok) {
           if (onRestoreFailure) return onRestoreFailure(response.status);
           throw new Error(`Request failed with status ${response.status}`);
@@ -120,7 +127,7 @@ export default function CodeEditorMediaPreview({
         setUrl(objectUrl);
         setLoadedKey(sourceKey);
       } catch (loadError: unknown) {
-        if (loadError instanceof Error && loadError.name === 'AbortError') {
+        if (controller.signal.aborted || (loadError instanceof Error && loadError.name === 'AbortError')) {
           return;
         }
         if (onRestoreFailure) {
@@ -130,7 +137,7 @@ export default function CodeEditorMediaPreview({
         console.error('Error loading preview:', loadError);
         setError(labels.error);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
@@ -159,13 +166,7 @@ export default function CodeEditorMediaPreview({
     if (!currentUrl) return null;
     switch (kind) {
       case 'image':
-        return (
-          <img
-            src={currentUrl}
-            alt={file.name}
-            className="max-h-full max-w-full object-contain"
-          />
-        );
+        return <ZoomableImageStage src={currentUrl} alt={file.name} />;
       case 'pdf':
         // Not sandboxed on purpose: the browser's built-in PDF viewer refuses to
         // load inside a sandboxed frame (any `sandbox` value yields a broken
@@ -193,7 +194,7 @@ export default function CodeEditorMediaPreview({
   };
 
   const previewBody = (
-    <div className="relative flex h-full w-full flex-col items-center justify-center bg-muted/30 p-2">
+    <div className={`relative flex w-full flex-col items-center justify-center ${kind === 'image' ? 'min-h-0 flex-1' : 'h-full bg-muted/30 p-2'}`}>
       {loading && (
         <div className="text-sm text-muted-foreground">{labels.loading}</div>
       )}
@@ -224,6 +225,20 @@ export default function CodeEditorMediaPreview({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
           </svg>
         </a>
+      )}
+      {isSidebar && kind === 'image' && currentUrl && (
+        <Dialog key={currentUrl}>
+          <DialogTrigger
+            className="flex items-center justify-center rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label={t('filePreview.expandImage')}
+            title={t('filePreview.expandImage')}
+          >
+            <Maximize2 className="size-4" />
+          </DialogTrigger>
+          <ImageLightbox name={file.name}>
+            <ZoomableImageStage src={currentUrl} alt={file.name} />
+          </ImageLightbox>
+        </Dialog>
       )}
       {!isSidebar && (
         <button

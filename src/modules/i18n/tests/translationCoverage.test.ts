@@ -51,7 +51,10 @@ const gitBundles = {
   'zh-TW': zhTWGit,
 } as const;
 
-test.each(languages.map(language => language.value))('%s registers diagram controls without fallback', locale => {
+test.each(languages.map(language => language.value))('%s registers diagram and image controls without fallback', locale => {
+  for (const key of ['expandImage', 'actualSize', 'loading', 'error']) {
+    expect(i18n.getResource(locale, 'codeEditor', 'filePreview.' + key)?.trim()).toBeTruthy();
+  }
   for (const key of ['chart', 'source', 'copy', 'copied', 'zoomIn', 'zoomOut', 'fit', 'preview', 'edit']) {
     expect(i18n.getResource(locale, 'codeEditor', 'diagram.' + key)?.trim()).toBeTruthy();
   }

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
-import { Button } from '@/shared/ui';
 import { api } from '@/shared/api';
 import type { FileTreeImageSelection } from '@/shared/types';
+import { Dialog } from '@/shared/ui/Dialog';
+import { ImageLightbox } from '@/shared/ui/ImageLightbox';
+import { ZoomableImageStage } from '@/shared/ui/ZoomableImageStage';
 
 type ImageViewerProps = {
   file: FileTreeImageSelection;
@@ -12,87 +14,60 @@ type ImageViewerProps = {
 
 /** Rendered by FileTree to preview an image file picked in the tree. */
 export default function ImageViewer({ file, onClose }: ImageViewerProps) {
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
+  // FileTree removes the dialog on close instead of leaving a mounted trigger.
   useEffect(() => {
-    let objectUrl: string | null = null;
-    const controller = new AbortController();
-
-    const loadImage = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        setImageUrl(null);
-
-        const response = await api.readFileBlob(file.projectId, file.path, {
-          signal: controller.signal,
-        });
-
-        if (!response.ok) {
-          throw new Error(`Request failed with status ${response.status}`);
-        }
-
-        const blob = await response.blob();
-        objectUrl = URL.createObjectURL(blob);
-        setImageUrl(objectUrl);
-      } catch (loadError: unknown) {
-        if (loadError instanceof Error && loadError.name === 'AbortError') {
-          return;
-        }
-        console.error('Error loading image:', loadError);
-        setError('Unable to load image');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadImage();
-
+    const previous = document.activeElement;
     return () => {
-      controller.abort();
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
     };
-  }, [file.projectId, file.path]);
+  }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-      <div className="mx-4 max-h-[90vh] w-full max-w-4xl overflow-hidden rounded-lg bg-white shadow-xl dark:bg-gray-800">
-        <div className="flex items-center justify-between border-b p-4">
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-white">{file.name}</h3>
-          <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0">
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
+    <Dialog defaultOpen onOpenChange={open => { if (!open) onClose(); }}>
+      <ImageLightbox name={file.name} path={file.path}>
+        <TreeImage key={`${file.projectId}:${file.path}`} file={file} />
+      </ImageLightbox>
+    </Dialog>
+  );
+}
 
-        <div className="flex min-h-[400px] items-center justify-center bg-gray-50 p-4 dark:bg-gray-900">
-          {loading && (
-            <div className="text-center text-gray-500 dark:text-gray-400">
-              <p>Loading image...</p>
-            </div>
-          )}
-          {!loading && imageUrl && (
-            <img
-              src={imageUrl}
-              alt={file.name}
-              className="max-h-[70vh] max-w-full rounded-lg object-contain shadow-md"
-            />
-          )}
-          {!loading && !imageUrl && (
-            <div className="text-center text-gray-500 dark:text-gray-400">
-              <p>{error || 'Unable to load image'}</p>
-              <p className="mt-2 break-all text-sm">{file.path}</p>
-            </div>
-          )}
-        </div>
+function TreeImage({ file }: { file: FileTreeImageSelection }) {
+  const { t } = useTranslation('codeEditor');
+  // The dialog stays dismissible while authenticated bytes load or after a failure.
+  const [url, setUrl] = useState<string | null>(null);
+  // Distinguish a failed request from one that has not yet returned.
+  const [failed, setFailed] = useState(false);
 
-        <div className="border-t bg-gray-50 p-4 dark:bg-gray-800">
-          <p className="text-sm text-gray-600 dark:text-gray-400">{file.path}</p>
-        </div>
-      </div>
-    </div>
+  useEffect(() => {
+    let objectUrl: string | undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function loadImage() {
+      try {
+        const response = await api.readFileBlob(file.projectId, file.path, { signal });
+        if (!response.ok) throw new Error(String(response.status));
+        const blob = await response.blob();
+        if (signal.aborted) return;
+        const generic = !blob.type || blob.type === 'application/octet-stream';
+        const image = generic && /\.svg$/i.test(file.name) ? new Blob([blob], { type: 'image/svg+xml' }) : blob;
+        objectUrl = URL.createObjectURL(image);
+        setUrl(objectUrl);
+      } catch {
+        if (!signal.aborted) setFailed(true);
+      }
+    }
+
+    void loadImage();
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [file.projectId, file.path, file.name]);
+
+  return url ? <ZoomableImageStage src={url} alt={file.name} /> : (
+    <p className="m-auto p-4 text-center text-sm text-muted-foreground">
+      {failed ? t('filePreview.error') : t('filePreview.loading')}
+    </p>
   );
 }

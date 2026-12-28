@@ -15,6 +15,13 @@
     "preview": "Aperçu Mermaid",
     "edit": "Modifier Mermaid"
   },
+  "filePreview": {
+    "expandImage": "Agrandir l’aperçu",
+    "actualSize": "Taille réelle (1:1)",
+    "loading": "Chargement de l’aperçu…",
+    "error": "Impossible d’afficher ce fichier.",
+    "openInNewTab": "Ouvrir dans un nouvel onglet"
+  },
   "toolbar": {
     "changes": "modifications",
     "previousChange": "Modification précédente",

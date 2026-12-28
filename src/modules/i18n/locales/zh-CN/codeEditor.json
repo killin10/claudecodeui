@@ -56,6 +56,8 @@
     "downloadFailed": "无法下载文件，请重试。"
   },
   "filePreview": {
+    "expandImage": "弹窗放大",
+    "actualSize": "原始比例（1:1）",
     "loading": "正在加载预览...",
     "error": "无法显示此文件。",
     "openInNewTab": "在新标签页中打开"

@@ -15,6 +15,13 @@
     "preview": "Предпросмотр Mermaid",
     "edit": "Изменить Mermaid"
   },
+  "filePreview": {
+    "expandImage": "Открыть увеличенный просмотр",
+    "actualSize": "Исходный размер (1:1)",
+    "loading": "Загрузка предпросмотра…",
+    "error": "Не удалось отобразить файл.",
+    "openInNewTab": "Открыть в новой вкладке"
+  },
   "toolbar": {
     "changes": "изменения",
     "previousChange": "Предыдущее изменение",

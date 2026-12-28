@@ -56,6 +56,8 @@
     "downloadFailed": "ファイルをダウンロードできませんでした。もう一度お試しください。"
   },
   "filePreview": {
+    "expandImage": "拡大プレビューを開く",
+    "actualSize": "原寸大（1:1）",
     "loading": "プレビューを読み込んでいます...",
     "error": "このファイルを表示できません。",
     "openInNewTab": "新しいタブで開く"

@@ -53,6 +53,8 @@
     "message": "Soubor „{{fileName}}“ nelze zobrazit v textovém editoru, protože je binární."
   },
   "filePreview": {
+    "expandImage": "Otevřít větší náhled",
+    "actualSize": "Skutečná velikost (1:1)",
     "loading": "Načítání náhledu...",
     "error": "Tento soubor nelze zobrazit.",
     "openInNewTab": "Otevřít na nové kartě"

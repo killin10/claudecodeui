@@ -53,6 +53,8 @@
     "message": "File \"{{fileName}}\" tidak dapat ditampilkan di editor teks karena merupakan file biner."
   },
   "filePreview": {
+    "expandImage": "Buka pratinjau lebih besar",
+    "actualSize": "Ukuran asli (1:1)",
     "loading": "Memuat pratinjau...",
     "error": "File ini tidak dapat ditampilkan.",
     "openInNewTab": "Buka di tab baru"

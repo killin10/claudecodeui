@@ -53,6 +53,8 @@
     "message": "O arquivo \"{{fileName}}\" não pode ser exibido no editor de texto porque é um arquivo binário."
   },
   "filePreview": {
+    "expandImage": "Abrir prévia ampliada",
+    "actualSize": "Tamanho real (1:1)",
     "loading": "Carregando visualização...",
     "error": "Não é possível exibir este arquivo.",
     "openInNewTab": "Abrir em nova aba"
