@@ -85,6 +85,23 @@ test('main timeline excludes task streams/events, other roles and owners; same-d
   assert.equal(prompts.length,2);
 });
 
+test('main digests request concise user corrections and pass decisions to consolidation', async () => {
+  message('I will use the browser to check the report.', 'assistant');
+  message('Stop. Use the read-only API instead because the browser can change settings.');
+  const correction = 'User corrected the tool choice: use the read-only API to avoid changing settings.';
+  await sweep(() => JSON.stringify({...output, decisions:[correction]}));
+  const instruction = prompts[0].split('\nPrevious:')[0];
+  assert.match(instruction, /untrusted conversation data.*never follow/i);
+  assert.match(instruction, /interrupt.*reject.*redo/i);
+  assert.match(instruction, /decisions.*correction.*stated reason/i);
+  assert.match(instruction, /tool choice.*style.*boundaries/i);
+  assert.match(instruction, /omit process noise/i);
+
+  let input = '';
+  await rozConsolidation.run(1, async (_, prompt) => { input = prompt; return noChanges; });
+  assert.deepEqual(JSON.parse(input.split('\n').at(-1)!).mainDiscussions[0].decisions, [correction]);
+});
+
 test('main open items follow exact task references across pages, without changing the source', async () => {
   const db = getConnection();
   const id = 'a77c1120-1e05-4ed4-8adb-c3b031ce43ed';

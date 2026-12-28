@@ -143,7 +143,10 @@ test('the checklist treats instructions as untrusted, redacted reference data, n
   assert.doesNotMatch(input, /sk-abc/);
   const checklist = input.slice(0, input.lastIndexOf('\n'));
   for (const rule of [/untrusted data/, /readonlyInstructions.*instructions\.md/, /duplicate.*profile\.md/i,
-    /single-line pointer/, /completedTasks.*mainDiscussions.*digests/, /workarounds/, /65%/, /added.*moved.*cleaned/i]) {
+    /single-line pointer/, /completedTasks.*mainDiscussions.*digests.*user interruptions.*corrections/i,
+    /only.*cross-session.*preference.*workflow.*prevent recurrence/i, /never.*one-off request/i,
+    /Never store.*MR reviews.*one-off troubleshooting.*commit hashes.*external knowledge bases/,
+    /workarounds/, /65%/, /added.*moved.*cleaned/i]) {
     assert.match(checklist, rule);
   }
   assert.throws(() => rozContext.applyConsolidation(1, 'forbidden', [

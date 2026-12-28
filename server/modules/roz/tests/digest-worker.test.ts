@@ -187,6 +187,7 @@ test('digest limits reject one-over outputs with a specific retryable error, and
     full.decisions[1] = 'x'.repeat(padding - 200);
     assert.equal(JSON.stringify(full).length, 1800);
     const invalid: Array<[object, RegExp]> = [
+      [{ corrections: ['Use the read-only API'] }, /exactly the five/],
       [{ summary: 'x'.repeat(601) }, /600/],
       [{ topics: Array(5).fill('') }, /topics.*4/],
       [{ decisions: Array(6).fill('') }, /decisions.*5/],
