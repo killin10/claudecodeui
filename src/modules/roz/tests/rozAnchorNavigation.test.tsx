@@ -4,7 +4,7 @@ import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/modules/i18n';
-import { rozTurnKey, type Followup, type FollowupSource } from '@shared/roz';
+import { rozTurnKey, type Followup, type FollowupSource, type RozThreadDetail } from '@shared/roz';
 import { ChatHostExtensionContext, ChatInterface } from '@/modules/chat';
 import { RozPage } from '@/modules/roz/RozPage';
 import { useRozSession } from '@/modules/roz/hooks/useRozSession';
@@ -166,17 +166,42 @@ it.each(['single', 'multiple'])('sends the last %s question once and only collap
   await waitFor(() => expect(screen.queryByLabelText('Additional details')).toBeNull());
 });
 
-it.each(['single', 'multiple'])('scopes %s choices, edits and acknowledgements to the current Side Chat', async mode => {
+function renderSideChat(transcript: typeof messages, detail: Partial<RozThreadDetail> = {}) {
   const id = '11111111-1111-4111-8111-111111111111';
-  vi.spyOn(api.roz, 'thread').mockImplementation(async () => Response.json({ id, title: 'Side', version: 1 }));
+  vi.spyOn(api.roz, 'thread').mockImplementation(async () => Response.json({ id, title: 'Side', version: 1, ...detail }));
   vi.spyOn(api.roz, 'openSession').mockImplementation(async () => Response.json({
     sessionId: 'side', execution: { provider: 'claude', model: 'default', permissionMode: 'default' },
     details: { project: { projectId: 'p', displayName: 'test', path: '/test', fullPath: '/test' } },
   }));
   vi.spyOn(api.providers, 'sessionMessages').mockImplementation(async () => Response.json({
-    messages: choiceTranscript(mode).slice(-2).map(m => ({ ...m, sessionId: 'side' })), total: 2, hasMore: false,
+    messages: transcript.map(m => ({ ...m, sessionId: 'side' })), total: transcript.length, hasMore: false,
   }));
-  renderWorkspace('/roz?thread=' + id, true);
+  return renderWorkspace('/roz?thread=' + id, true);
+}
+
+it.each([false, true])('places one source above the scrolling Side Chat transcript (has messages: %s)', async populated => {
+  vi.mocked(api.roz.events).mockImplementation(async () => Response.json([]));
+  const table = '| Region | Cost |\n| --- | --- |\n' + '| West | 123 |\n'.repeat(50);
+  const transcript = populated ? [messages[0], { ...messages[1], role: 'assistant', content: table }, messages[2]] : [];
+  const { container } = renderSideChat(transcript, {
+    source: { kind: 'task_delivery', ref: '39' },
+    material: { title: 'Original', excerpt: 'Source excerpt', href: '/roz#roz-event-39',
+      taskId: 'one', artifacts: [{ id: 'report', version: 1, title: 'Cost report' }] },
+  });
+  const source = await screen.findByText('Source excerpt');
+  if (populated) await screen.findByRole('table');
+  else await screen.findByText(i18n.t('chat:session.continue.title'));
+  const content = container.querySelector('.chat-messages-pane .chat-content-width')!;
+  expect(content.firstElementChild?.contains(source)).toBe(true);
+  expect(content.firstElementChild?.contains(screen.getByText('Cost report'))).toBe(true);
+  expect(content.querySelectorAll('[data-message-key]')).toHaveLength(transcript.length);
+  fireEvent.click(source);
+  expect(screen.getByTestId('route').textContent).toBe('chat#roz-event-39');
+  await waitFor(() => expect(screen.queryByText('Source excerpt')).toBeNull());
+});
+
+it.each(['single', 'multiple'])('scopes %s choices, edits and acknowledgements to the current Side Chat', async mode => {
+  renderSideChat(choiceTranscript(mode).slice(-2));
   const note = await screen.findByLabelText('Additional details');
   fireEvent.change(note, { target: { value: 'side note' } });
   await act(async () => listeners.forEach(fn => fn({ kind: 'roz_message_reply_accepted', ...{ sessionId: 'main', eventId: 42 } })));

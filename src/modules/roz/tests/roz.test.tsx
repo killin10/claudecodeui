@@ -303,6 +303,29 @@ describe('roz UI', () => {
     expect(select).toHaveBeenLastCalledWith('exec', task);
   });
 
+  it.each([
+    { wide: false, mobile: false, split: false },
+    { wide: true, mobile: true, split: false },
+    { wide: true, mobile: false, split: true },
+  ])('offers task card actions for the available split (wide: $wide, mobile: $mobile)', ({ wide, mobile, split }) => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: wide, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+    const event = { id: 42, task: 'one', title: 'Report', kind: 'progress', body: 'Update',
+      sessionId: 'original', artifacts: [], run: 'run', time: 1 } satisfies RozTaskEvent;
+    const reply = vi.fn();
+    const view = render(<MemoryRouter initialEntries={['/roz']}>
+      <RozPage isMobile={mobile}><RozTaskEventCard event={event} onReply={reply} /></RozPage>
+    </MemoryRouter>);
+    const controls = view.container.querySelector('.roz-card-controls')!;
+    expect(Array.from(controls.children, child => child.textContent)).toEqual(split
+      ? ['roz:reply', 'roz:inspectOnRight', 'roz:fullPage']
+      : ['roz:reply', 'roz:openSession']);
+    expect(controls.querySelector('a')?.getAttribute('href')).toBe('/session/original');
+    fireEvent.click(view.getByRole('button', { name: 'roz:reply' }));
+    expect(reply).toHaveBeenCalledWith(42, 'Report');
+  });
+
   it('follows live task roles and native replacements unless the inspector pins a session', async () => {
     const wide = vi.spyOn(window, 'matchMedia').mockReturnValue({
       matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),

@@ -12,7 +12,6 @@ import { ArchivedThread, ThreadSource } from '@/modules/roz/ThreadHistory';
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatHostNotification, ChatMessage, RozChoiceDraft } from '@/shared/types';
-import { Dialog, DialogContent } from '@/shared/ui/Dialog';
 import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import { applyRozReplyPrefix, isCliDefaultSentinel } from '@/shared/utils';
@@ -99,7 +98,6 @@ function useChatChoices(scope: string) {
 function RozChatHostBridge({
   choices,
   replies,
-  threadId,
   chatVisible,
   displayName,
   sessionId,
@@ -110,7 +108,6 @@ function RozChatHostBridge({
 }: {
   choices: ReturnType<typeof useChatChoices>;
   replies: ReturnType<typeof useReplyDrafts>;
-  threadId?: string;
   chatVisible: boolean;
   displayName: string;
   sessionId: string;
@@ -124,7 +121,7 @@ function RozChatHostBridge({
   const hash = normalizeRozEventHash(locationHash || window.location.hash);
   const navigate = useNavigate();
   const { owner, acknowledge, cursors } = useMainPresence();
-  const obscured = useThreads()?.obscured;
+  const { thread, threadId, obscured } = useThreads()!;
   const cursor = cursors?.get(threadId ?? '');
   const { events, loaded, through, refreshQuestions, syncing } = useTaskEvents(Boolean(execution), threadId, cursor?.latest);
   const history = useArchivedMainTurns(sessionId, threadId);
@@ -254,6 +251,7 @@ function RozChatHostBridge({
         loadOlder: !failed && archive.before !== null ? loadOlder : undefined,
       },
       assistantAuthorLabel: displayName,
+      transcriptHeader: thread?.source && chatVisible && <ThreadSource thread={thread} />,
       historyControl: (failed || archive.before !== null) && (
         <div className="py-2 text-center text-sm">
           {failed && <span role="alert" className="mr-2">{t('common:messages.networkError')}</span>}
@@ -284,6 +282,7 @@ function RozChatHostBridge({
       sessionId,
       choices,
       owner,
+      thread,
       threadId,
       onBottom,
       unreadThrough,
@@ -372,8 +371,6 @@ export function RozPage({
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   // Keep a native fallback for historical links and tasks outside the overview's first page.
   const [selection, setSelection] = useState<{ id: string; taskId?: string; pinned: boolean } | null>(null);
-  // A phone inspector is explicit and temporary. It must never replace the saved desktop split.
-  const [mobileSession, setMobileSession] = useState<string>();
   const tasksById = useMemo(() => new Map(overview.sessionTasks.map(task => [task.id, task])),
     [overview.sessionTasks]);
   // Hand off a one-shot draft edit to the existing left composer without touching the URL.
@@ -387,7 +384,6 @@ export function RozPage({
   const [panel, setPanel] = useState({ key: panelKey, sessionId, generation: 0 });
   if (panel.key !== panelKey) {
     setPanel({ key: panelKey, sessionId, generation: 0 });
-    setMobileSession(undefined);
     setSelection(null);
     setQuote(null);
   } else if (sessionId && panel.sessionId !== sessionId) {
@@ -398,9 +394,7 @@ export function RozPage({
   const outputPath = readRozOutputPath(location.state);
   const outputLine = location.state?.rozOutputLine;
   const requestedSession = typeof location.state?.rozObserveSessionId === 'string' ? location.state.rozObserveSessionId : '';
-  const mobileInspector = (!wide || isMobile) && main && activeTab === 'chat' && (ready || archived);
-  if (!mobileInspector && mobileSession) setMobileSession(undefined);
-  const chatVisible = main && ready && activeTab === 'chat' && !mobileSession;
+  const chatVisible = main && ready && activeTab === 'chat';
   const visit = owner ? owner + ':' + location.key : '';
   const rememberedVisit = useRef<string>();
   const remember = conversation?.remember;
@@ -519,10 +513,9 @@ export function RozPage({
 
   const host = useMemo(() => ({
     toolbar, unread: overview.unread, selected,
-    inspectMobile: mobileInspector ? setMobileSession : undefined,
     observation: createTaskObservation(tasksById, selected, enabled ? observe : undefined),
     close, panelKey, explicitOpen: Boolean(outputPath || (enabled && requestedSession)),
-  }), [toolbar, overview.unread, mobileInspector, selected, tasksById, enabled, observe, close, panelKey, outputPath, requestedSession]);
+  }), [toolbar, overview.unread, selected, tasksById, enabled, observe, close, panelKey, outputPath, requestedSession]);
   function quoteTask(task: RozTaskSessionContext, origin: RozTask) {
     const event = task.questionEvent ?? task.conversationEvent;
     if ((origin.originThreadId ?? undefined) !== threadId) {
@@ -726,7 +719,6 @@ export function RozPage({
             {sessionState.hasSession && (
               <RozChatHostBridge
                 key={panelKey + ':' + sessionState.sessionId}
-                threadId={threadId}
                 replies={replies}
                 choices={choices}
                 chatVisible={chatVisible}
@@ -736,10 +728,7 @@ export function RozPage({
                 sessionId={sessionState.sessionId}
                 execution={sessionState.execution}
               >
-                <div className={ready ? 'flex h-full flex-col' : 'hidden'}>
-                  {thread?.source && chatVisible && <ThreadSource thread={thread} />}
-                  <div className="min-h-0 flex-1">{children}</div>
-                </div>
+                <div className={ready ? 'h-full' : 'hidden'}>{children}</div>
               </RozChatHostBridge>
             )}
             {!ready && (
@@ -771,12 +760,6 @@ export function RozPage({
           children
         )}
       </div>
-      {mobileSession && <Dialog open onOpenChange={open => { if (!open) setMobileSession(undefined); }}>
-        <DialogContent aria-label={t('taskSession')} className="h-dvh max-w-none overflow-hidden rounded-none border-none p-0">
-          <SessionInspector compact sessionId={mobileSession} tasks={overview.sessionTasks}
-            onSelectSession={setMobileSession} onClose={() => setMobileSession(undefined)} />
-        </DialogContent>
-      </Dialog>}
       {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks}
         onSelectSession={observe} onClose={close} onQuote={archived ? undefined : quoteTask} onResolved={resolved} />}
       </div>

@@ -35,6 +35,7 @@ const session = (sessionId: string) => Response.json({
 function Probe() {
   const host = useContext(ChatHostExtensionContext);
   return <>
+    {host?.transcriptHeader}
     <output data-testid="draft">{host?.draftScope}|{host?.readingHistory?.key}</output>
     <output data-testid="feed">{host?.timelineEvents?.map(message => message.content).join('|')}</output>
     {host?.draftReference?.bar}
@@ -385,7 +386,11 @@ it('shows blocking tasks without issuing a task command', async () => {
 });
 
 it('reads all archive pages in order without binding and restores only on request', async () => {
-  const old = { ...thread, archivedAt: 123, digest: { summary: 'Final summary' } };
+  const old = {
+    ...thread, archivedAt: 123, digest: { summary: 'Final summary' },
+    source: { kind: 'main_message', ref: '39' },
+    material: { title: 'Original', excerpt: 'Source excerpt', href: '/roz?message=39', artifacts: [] },
+  };
   vi.mocked(api.roz.thread).mockImplementationOnce(async () => Response.json(old));
   const delivery = { id: 8, task: 't', title: 'Work', kind: 'delivery', body: 'Last report', time: 8, artifacts: [] };
   vi.spyOn(api.roz, 'threadHistory').mockImplementation(async (_, before) => Response.json(before
@@ -393,8 +398,12 @@ it('reads all archive pages in order without binding and restores only on reques
     : { before: 6, entries: [{ id: 6, role: 'user', body: 'Please revise' }, delivery] }));
   const restore = vi.spyOn(api.roz, 'restoreThread').mockResolvedValue(Response.json(thread));
   mount(url);
-  await screen.findByText('First report');
-  expect(document.body.textContent).toMatch(/Final summary.*First report.*Please revise.*Last report/);
+  const first = await screen.findByText('First report');
+  const source = screen.getByText('Source excerpt');
+  expect(source.closest('a')?.getAttribute('href')).toBe('/roz?message=39');
+  const scroll = first.closest('.overflow-y-auto');
+  expect(scroll?.contains(source)).toBe(true);
+  expect(scroll?.textContent).toMatch(/Final summary.*Source excerpt.*First report.*Please revise.*Last report/);
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByRole('button', { name: /reply/i })).toBeNull();
   expect(api.roz.openSession).not.toHaveBeenCalled();

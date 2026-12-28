@@ -517,6 +517,8 @@ export type ChatHostExtension = {
   execution?: ChatExecutionOverride;
   /** Localized reply author; does not replace provider or model metadata. */
   assistantAuthorLabel?: string;
+  /** Host content that scrolls before pagination and messages, even in an empty transcript. */
+  transcriptHeader?: ReactNode;
   /** Optional host-owned pagination/retry control for read-only transcript rows. */
   historyControl?: ReactNode;
   /** Logical transcript identity and archive readiness independent of the current native session. */

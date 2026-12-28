@@ -175,7 +175,7 @@ function ChatMessagesPane({
   selectedProject,
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
-  const historyControl = useContext(ChatHostExtensionContext)?.historyControl;
+  const host = useContext(ChatHostExtensionContext);
   const lazyRows = useLazyRowObserver(scrollContainerRef);
   const groupedVisibleMessages = useMemo(
     () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
@@ -289,7 +289,8 @@ function ChatMessagesPane({
         </div>
       )}
       <div className="mx-auto w-full chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4">
-      {!hasMoreMessages && chatMessages.length <= visibleMessageCount && historyControl}
+      {host?.transcriptHeader}
+      {!hasMoreMessages && chatMessages.length <= visibleMessageCount && host?.historyControl}
       {onRetryHistory && !isLoadingSessionMessages && chatMessages.length === 0 && visibleMessages.length === 0 ? (
         <div className="mt-8 text-center">
           <button type="button" className="underline" onClick={onRetryHistory}>{t('session.loading.retryHistory')}</button>

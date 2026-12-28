@@ -250,14 +250,12 @@ export function RozTaskEventCard({
 }: RozTaskEventCardProps) {
   const { t } = useTranslation('chat');
   const location = useLocation();
-  const workspace = useRozWorkspace();
-  const observation = workspace?.observation;
+  const observation = useRozWorkspace()?.observation;
   const conversation = useThreads();
   // A notification keeps its original full-page link, but inspection follows the task.
   const target = observation?.target(event.task, event.sessionId);
   const observed = target?.selected;
-  const sessionId = event.sessionId;
-  const inspect = target?.open ?? (sessionId && workspace?.inspectMobile ? () => workspace.inspectMobile?.(sessionId) : undefined);
+  const inspect = target?.open;
   const cardRef = useRef<HTMLDivElement>(null);
   const anchorHash = rozEventHash(event.id);
   const style = event.kind === 'system' ? EVENT_STYLES.progress : EVENT_STYLES[event.kind];
@@ -360,7 +358,7 @@ export function RozTaskEventCard({
       )}
       {!event.deleted && event.kind === 'question' && !conversation?.thread?.archivedAt &&
         <TaskQuestion key={'question:' + event.id} event={event} disabled={!chatVisible || syncing} onRefresh={onRefresh} />}
-      {!event.deleted && (onReply || target?.open || event.sessionId) && (
+      {!event.deleted && (onReply || inspect || event.sessionId) && (
         <div data-quote-ignore="true" className="roz-card-controls flex flex-nowrap items-center gap-2 border-t border-border/50 pt-2.5">
           {onReply && <button
             type="button"
@@ -373,7 +371,7 @@ export function RozTaskEventCard({
             className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent"
             onClick={inspect}>{t(observed ? 'roz:observing' : 'roz:inspectOnRight')}</button>}
           {event.sessionId && <Link className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-accent" to={rozSessionLink(event.sessionId)}>
-            {t(observation ? 'roz:fullPage' : 'roz:openSession')}
+            {t(inspect ? 'roz:fullPage' : 'roz:openSession')}
           </Link>}
         </div>
       )}
