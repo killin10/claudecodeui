@@ -139,6 +139,109 @@ async function mount(mobile = false, path = '/roz', transcript = messages) {
   return { pane, fullLoads, ready };
 }
 
+const choiceText = (mode: string) => 'Choose now?\n\n```roz-choices\nv1 ' + mode + '\n- [推荐] Alpha | Reason\n- Beta\n```';
+const choiceTranscript = (mode: string) => messages.map((m, i) => i === 38 || i === 39
+  ? { ...m, role: 'assistant', content: choiceText(mode) } : m);
+
+it.each(['single', 'multiple'])('sends the last %s question once and only collapses on acceptance', async mode => {
+  await mount(false, '/roz', choiceTranscript(mode));
+  const note = await screen.findByLabelText('Additional details');
+  expect(screen.getAllByLabelText('Additional details')).toHaveLength(1);
+  fireEvent.change(note, { target: { value: 'Context' } });
+  if (mode === 'multiple') {
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(boxes.every(box => !box.checked)).toBe(true);
+    fireEvent.click(boxes[1]);
+    fireEvent.click(boxes[0]);
+    expect(send.mock.calls.some(([m]) => m.type === 'chat.send')).toBe(false);
+    fireEvent.submit(note.closest('form')!);
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: /Alpha/ }));
+  }
+  await waitFor(() => expect(send.mock.calls.filter(([m]) => m.type === 'chat.send').map(([m]) => m.content))
+    .toEqual([mode === 'multiple' ? 'Alpha、Beta\nContext' : 'Alpha\nContext']));
+  expect(document.body.contains(note)).toBe(true);
+  expect(note.closest('fieldset')?.disabled).toBe(true);
+  await act(async () => listeners.forEach(fn => fn({ kind: 'roz_message_reply_accepted', ...{ sessionId: 'main', eventId: 80 } })));
+  await waitFor(() => expect(screen.queryByLabelText('Additional details')).toBeNull());
+});
+
+it.each(['single', 'multiple'])('scopes %s choices, edits and acknowledgements to the current Side Chat', async mode => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  vi.spyOn(api.roz, 'thread').mockImplementation(async () => Response.json({ id, title: 'Side', version: 1 }));
+  vi.spyOn(api.roz, 'openSession').mockImplementation(async () => Response.json({
+    sessionId: 'side', execution: { provider: 'claude', model: 'default', permissionMode: 'default' },
+    details: { project: { projectId: 'p', displayName: 'test', path: '/test', fullPath: '/test' } },
+  }));
+  vi.spyOn(api.providers, 'sessionMessages').mockImplementation(async () => Response.json({
+    messages: choiceTranscript(mode).slice(-2).map(m => ({ ...m, sessionId: 'side' })), total: 2, hasMore: false,
+  }));
+  renderWorkspace('/roz?thread=' + id, true);
+  const note = await screen.findByLabelText('Additional details');
+  fireEvent.change(note, { target: { value: 'side note' } });
+  await act(async () => listeners.forEach(fn => fn({ kind: 'roz_message_reply_accepted', ...{ sessionId: 'main', eventId: 42 } })));
+  expect(screen.getByDisplayValue('side note')).toBe(note);
+  if (mode === 'single') fireEvent.click(screen.getByRole('button', { name: /Beta/ }));
+  else {
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    fireEvent.keyDown(note, { key: 'Enter', ctrlKey: true });
+  }
+  await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'chat.send', sessionId: 'side', content: 'Beta\nside note',
+  })));
+  await act(async () => listeners.forEach(fn => fn({ kind: 'roz_message_reply_accepted', ...{ sessionId: 'side', eventId: 43 } })));
+  await waitFor(() => expect(screen.queryByLabelText('Additional details')).toBeNull());
+});
+
+it('preserves selection and note after a refused socket write, without a user echo', async () => {
+  await mount(false, '/roz', choiceTranscript('multiple'));
+  const note = await screen.findByLabelText('Additional details');
+  fireEvent.change(note, { target: { value: 'retry' } });
+  fireEvent.click(screen.getAllByRole('checkbox')[0]);
+  send.mockReturnValueOnce(false);
+  fireEvent.submit(note.closest('form')!);
+  await screen.findByText('Could not send. Please retry.');
+  expect(screen.getByDisplayValue('retry')).toBe(note);
+  expect((screen.getAllByRole('checkbox')[0] as HTMLInputElement).checked).toBe(true);
+  expect(screen.queryByText('Alpha retry')).toBeNull();
+});
+
+it('does not revive a stored question on reconnect or after a newer native user message', async () => {
+  const transcript = choiceTranscript('single');
+  transcript.push({ ...messages[0], id: 'new', content: 'ordinary answer' });
+  await mount(false, '/roz', transcript);
+  expect(screen.queryByLabelText('Additional details')).toBeNull();
+  await act(async () => listeners.forEach(fn => fn({ kind: 'websocket_reconnected' })));
+  expect(screen.queryByLabelText('Additional details')).toBeNull();
+});
+
+it('keeps a composer draft intact and closes the choices when an ordinary reply is accepted', async () => {
+  await mount(false, '/roz', choiceTranscript('single'));
+  const button = await screen.findByRole('button', { name: /Alpha/ });
+  const input = document.querySelector<HTMLTextAreaElement>('.chat-composer-shell textarea')!;
+  fireEvent.change(input, { target: { value: 'typed instead' } });
+  fireEvent.click(button);
+  await screen.findByText('Send or clear your current draft first.');
+  expect(input.value).toBe('typed instead');
+  fireEvent.submit(input.closest('form')!);
+  await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'chat.send', content: 'typed instead' })));
+  await act(async () => listeners.forEach(fn => fn({ kind: 'roz_message_reply_accepted', ...{ sessionId: 'main', eventId: 81 } })));
+  await waitFor(() => expect(screen.queryByLabelText('Additional details')).toBeNull());
+});
+
+it('refreshes a pending card behind the event cursor after a text reply', async () => {
+  const form = { purpose: 'draft', revision: 3, questionId: 'run' };
+  let answered = false;
+  vi.mocked(api.roz.events).mockImplementation(async (after, options) => Response.json(
+    !after ? [events[0], { ...events[1], form }] : options?.through === 30 ? [{ ...events[1], answered }] : []));
+  await mount();
+  await screen.findByText('Approve draft');
+  answered = true;
+  await act(async () => listeners.forEach(fn => fn({ kind: 'roz_task_event' })));
+  await screen.findByText('Replied');
+  expect(screen.queryByText('Approve draft')).toBeNull();
+});
+
 async function receive(id: number, kind = 'progress') {
   vi.mocked(api.roz.events).mockResolvedValueOnce(Response.json([
     { ...events[1], id, kind, task: 't' + id, title: 'Task ' + id, body: 'Update ' + id, time: start + id * 1000 },

@@ -484,8 +484,20 @@ type ChatHostComposerTransform = {
   apply: (current: string) => string;
 };
 
+/** A single Roz conversation's unsubmitted choice selection and optional note. */
+export type RozChoiceDraft = { selected: string[]; text: string };
+
+/** Only the current native assistant row receives this composer-bound plain-text capability. */
+export type ChatAssistantReply = {
+  message: ChatMessage;
+  busy: boolean;
+  sendText: (text: string) => Promise<'sent' | 'draft' | 'failed'>;
+};
+
 /** Generic host-extension contract allowing outer feature modules to extend Chat without reverse imports. */
 export type ChatHostExtension = {
+  /** Hosts can split a completed assistant body while preserving Markdown, copy and footer actions. */
+  renderAssistantBody?: (content: string, reply?: ChatAssistantReply) => { body: string; after?: ReactNode } | undefined;
   messageAction?: (message: ChatMessage) => ReactNode;
   messageHeader?: (message: ChatMessage) => ReactNode;
   /** Restore host metadata when the user edits a queued draft back into the composer. */

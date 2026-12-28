@@ -113,6 +113,27 @@ async function turn(thread: string, message = 'user turn', inspect?: (token: str
   return { run, id, session, token, context };
 }
 
+test('native tail follows actual acceptance and settlement, not task activity or older pages', async () => {
+  const { archivedMainTurns } = await import('../roz-events.js');
+  const { rozChoiceSuffix } = await import('../../../../shared/roz.js');
+  const thread = create().id;
+  const { run, session } = await turn(thread);
+  const page = () => archivedMainTurns(owner, session, Number.MAX_SAFE_INTEGER, 10);
+  assert.equal(page().tail?.id, run.revision);
+  assert.equal(page().tail?.suffix, undefined);
+  const question = 'Which?\n```roz-choices\nv1 single\n- A\n- B\n```';
+  settle(run, 'succeeded', 'Earlier prose\n' + question);
+  assert.equal(page().tail?.suffix, rozChoiceSuffix(question));
+  assert.equal(archivedMainTurns(owner, session, run.revision, 10).tail, undefined);
+  await runRozChat(session, owner, 'B', { userId: owner, send() {} }, async writer => {
+    assert.ok(page().tail!.id > run.revision);
+    assert.equal(page().tail?.suffix, undefined);
+    writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
+  });
+  const next = rozDb.listEligibleRuns().find(r => r.session === session)!;
+  settle(next, 'succeeded', 'Done');
+});
+
 test('message replies preserve code points, reject foreign targets and restore the reply header', async () => {
   const { archivedMainTurns, quotedMessage } = await import('../roz-events.js');
   const thread = create().id;
@@ -325,10 +346,10 @@ test('real interactive credential scopes tools, writes and reads, with a single 
   await assert.rejects(runRozChat(session, owner, 'old', { userId: owner, send() {} }, async () => assert.fail()));
 });
 
-async function createSideTask() {
+async function createSideTask(requiresApproval = false) {
   const thread = create().id;
   const first = await turn(thread);
-  const task = rozService.create(owner, execution, args, first.run.id);
+  const task = rozService.create(owner, execution, { ...args, requiresApproval }, first.run.id);
   settle(first.run, 'succeeded', 'accepted');
   const run = rozDb.listEligibleRuns().find(r => r.task === task.id)!;
   return { thread, first, task, run };
@@ -531,6 +552,29 @@ test('HTTP lifecycle is owner scoped and listing 50 Side Chats allocates no sess
   assert.equal((await post('/session', { threadId: id })).status, 409);
   assert.equal((await fetch(base + '/threads/' + id + '/history')).status, 200);
   assert.equal(count(), before);
+
+  const { thread, task, run } = await createSideTask(true);
+  assert.ok(rozDb.claimQueuedRun(run.id, run.input, randomUUID()));
+  reportResult(run, 'draft', { outcome: 'completed', summary: 'draft', artifacts: [] });
+  settle(run, 'succeeded', '');
+  const { revision, questionId } = rozService.task(owner, task.id);
+  const url = '/tasks/' + task.id + '/commands';
+  const approval = { action: 'approve_draft', requestId: randomUUID(), revision, questionId, approve: true };
+  const event = taskEvents(owner, 0, thread).at(-1)!;
+  const query = '/events?threadId=' + thread + '&after=' + (event.id - 1) + '&through=' + event.id;
+  assert.deepEqual(await (await fetch(base + query)).json(), [event]);
+  assert.equal(event.form?.purpose, 'draft');
+  assert.equal((await post(url, { ...approval, approve: 'true' })).status, 400);
+  assert.equal((await post(url, { ...approval, threadId: thread })).status, 400);
+  db.prepare('UPDATE roz_threads SET archived_at=1 WHERE id=?').run(thread);
+  assert.equal((await post(url, approval)).status, 409);
+  assert.equal(taskEvents(owner, 0, thread).at(-1)?.form, undefined);
+  db.prepare('UPDATE roz_threads SET archived_at=NULL WHERE id=?').run(thread);
+  assert.equal((await post(url, approval)).status, 200);
+  assert.equal((await post(url, approval)).status, 200);
+  assert.equal(rozService.task(owner, task.id).approval, 0);
+  assert.equal(rozDb.listMessages(owner, task.id, 1e9, 20).at(-1)?.body, '评审通过，批准当前草稿。');
+  assert.equal(taskEvents(owner, 0, thread).at(-1)?.answered, true);
 });
 
 test('restart consumes an excess interactive reservation without resuming it or blocking archive', async (t) => {

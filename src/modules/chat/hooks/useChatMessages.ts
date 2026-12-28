@@ -464,6 +464,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
             if (taskNotif.result) {
               converted.push({
                 type: 'assistant',
+                taskResult: true,
                 content: formatUsageLimitText(taskNotif.result),
                 timestamp: msg.timestamp,
                 ...sharedMetadata,

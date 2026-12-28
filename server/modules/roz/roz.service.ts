@@ -173,7 +173,7 @@ export function afterCommit(effect: () => void): void {
 
 function notifyTasksChanged(owner: number, taskId: string, titleChanged = false) {
   const threadId = rozDb.getTask(owner,taskId)?.originThreadId;
-  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', ...(threadId && {threadId,taskId}), titleChanged: titleChanged || undefined }), owner));
+  afterCommit(() => broadcastToConnectedClients(JSON.stringify({ kind: 'roz_task_event', taskId, threadId: threadId ?? null, titleChanged: titleChanged || undefined }), owner));
 }
 
 /** Retains the newest command receipts per owner so `idempotency_receipts` stays bounded. Used by `roz-worker.ts` and tests. */

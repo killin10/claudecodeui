@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router-dom';
 
 import { ArtifactReader } from '@/modules/roz/ArtifactReader';
+import { TaskQuestion } from '@/modules/roz/TaskQuestion';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import {
   normalizeRozEventHash,
@@ -226,6 +227,8 @@ function EventBody({ event, targeted }: { event: RozTaskEvent; targeted: boolean
 type RozTaskEventCardProps = {
   chatVisible?: boolean;
   collapsedByDefault?: boolean;
+  onRefresh?: () => void;
+  syncing?: boolean;
   event: RozTaskEvent;
   onFileOpen?: (filePath: string) => void;
   onReply?: (id: number, title: string) => void;
@@ -240,6 +243,8 @@ export function RozTaskEventCard({
   chatVisible = true,
   event,
   collapsedByDefault = false,
+  onRefresh,
+  syncing,
   onFileOpen,
   onReply,
 }: RozTaskEventCardProps) {
@@ -353,6 +358,8 @@ export function RozTaskEventCard({
       {event.files && event.files.length > 0 && (
         <DeliveredFiles key={'files:'+event.id} files={event.files} onFileOpen={onFileOpen} />
       )}
+      {!event.deleted && event.kind === 'question' && !conversation?.thread?.archivedAt &&
+        <TaskQuestion key={'question:' + event.id} event={event} disabled={!chatVisible || syncing} onRefresh={onRefresh} />}
       {!event.deleted && (onReply || target?.open || event.sessionId) && (
         <div data-quote-ignore="true" className="roz-card-controls flex flex-nowrap items-center gap-2 border-t border-border/50 pt-2.5">
           {onReply && <button

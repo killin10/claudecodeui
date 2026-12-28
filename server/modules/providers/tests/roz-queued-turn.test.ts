@@ -81,7 +81,13 @@ for (const provider of ['pi', 'antigravity', 'codex'] as const) {
       assert.equal(ids.length, 2, 'the queued turn reached its own authorized provider call');
       assert.notEqual(ids[0], ids[1]);
       const receipts = frames.filter(frame => frame.kind === 'roz_message_reply_accepted');
-      assert.deepEqual(receipts, [{ kind: 'roz_message_reply_accepted', sessionId }]);
+      // Only admission, not saving the queued draft, acknowledges either user turn.
+      const revisions = getConnection().prepare('SELECT revision FROM roz_runs WHERE session_id=? ORDER BY seq')
+        .pluck().all(sessionId);
+      assert.deepEqual(receipts, [
+        { kind: 'roz_message_reply_accepted', sessionId, eventId: revisions[0], quoted: false },
+        { kind: 'roz_message_reply_accepted', sessionId, eventId: revisions[1], quoted: true },
+      ]);
       const starts = frames.filter(frame => frame.kind === 'chat_detached_started');
       assert.deepEqual(starts.map(frame => frame.prompt?.content), [undefined, 'second']);
       assert.deepEqual(frames.filter(frame => frame.kind === 'chat_detached_settled').map(frame => frame.runId), [starts[0].runId]);

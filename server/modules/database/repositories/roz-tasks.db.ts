@@ -17,7 +17,13 @@ import type {
 import { rozThreadsDb } from './roz-threads.db.js';
 
 /** Raw task event row before service-layer attachment of artifact paths and output files. */
-type RozTaskEventRow = Omit<RozTaskEvent, 'artifacts' | 'files'>;
+type RozTaskEventRow = Omit<RozTaskEvent, 'artifacts' | 'files'> & {
+  interactionStatus: string | null;
+  formJson: string | null;
+  revision: number;
+  sourceRevision: number;
+  gated: number;
+};
 
 type TaskContextEvent = {
   id: number;
@@ -790,7 +796,12 @@ export const rozTasksDb = {
       JOIN roz_runs r ON r.id=i.run_id AND r.task_id=i.task_id
       JOIN roz_sessions s ON s.id=r.roz_session_id
       WHERE i.task_id=? AND i.id=? AND i.status='pending' AND s.role='executor'
-        AND json_extract(r.input, '$.task.approval')=1`).get(taskId, questionId));
+        AND json_extract(r.input, '$.task.approval')=1
+        AND CASE WHEN json_valid(i.payload_json) THEN
+          json_extract(i.payload_json, '$.escalation') IS NOT 1 AND
+          (json_type(i.payload_json, '$.form') IS NULL OR
+            (json_extract(i.payload_json, '$.form.version')=1 AND json_extract(i.payload_json, '$.form.purpose')='draft'))
+          ELSE i.payload_json IS NULL END`).get(taskId, questionId));
   },
 
   updateTaskAfterReply(id: string, status: string, updated: number, stage: Pick<RozTask, 'title' | 'criteria' | 'approval' | 'reviewPolicy'>) {
@@ -973,6 +984,15 @@ export const rozTasksDb = {
         AND e.subject_task_id IS NULL AND instr(e.body,?) AND instr(e.body,?) LIMIT 2`)
       .pluck().all(owner, binding, head, tail) as number[];
     return rows.length === 1 ? rows[0] : undefined;
+  },
+
+  // The latest admitted user message supersedes the previous question even before a reply settles.
+  nativeTail(owner: number, binding: string) {
+    return getConnection().prepare(`SELECT r.revision AS id, e.body
+      FROM roz_runs r LEFT JOIN roz_timeline_entries e ON e.run_id=r.id AND e.owner=r.owner
+        AND e.entry_kind='message' AND e.role='assistant' AND e.stream_task_id IS NULL
+      WHERE r.owner=? AND r.roz_session_id=? AND r.kind='main' AND r.task_id IS NULL
+      ORDER BY r.seq DESC LIMIT 1`).get(owner, binding) as { id: number; body: string | null } | undefined;
   },
 
   // Native history has provider-specific ids. Only load the current binding, never another thread.
@@ -1158,6 +1178,15 @@ export const rozTasksDb = {
            m.files_reported AS filesReported,
            m.role AS kind,
            i.prompt AS question,
+           i.status AS interactionStatus, CASE WHEN i.status='pending' THEN t.revision ELSE 0 END AS revision,
+           r.revision AS sourceRevision,
+           CASE WHEN i.status='pending' AND t.deletion=0 AND t.status='waiting'
+             AND i.task_id=t.id AND i.timeline_entry_id=m.id AND i.run_id=r.id AND i.kind='question'
+             AND EXISTS (SELECT 1 FROM roz_sessions s WHERE s.id=r.roz_session_id AND s.role='executor')
+             AND i.id=(SELECT q.id FROM roz_interactions q WHERE q.task_id=t.id AND q.status='pending' ORDER BY q.rowid DESC LIMIT 1)
+             AND json_valid(i.payload_json) THEN json_extract(i.payload_json, '$.form') END AS formJson,
+           CASE WHEN i.status='pending' AND t.approval=1 AND json_valid(r.input)
+             THEN json_extract(r.input, '$.task.approval')=1 ELSE 0 END AS gated,
            m.body,
            m.event_time AS time,
            ${TIMELINE_RUN_REF_SQL} AS run,

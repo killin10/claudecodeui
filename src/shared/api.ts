@@ -744,8 +744,8 @@ export const api = {
     },
     archive: (session: string, before?: number, options: ApiRequestOptions = {}) =>
       get(`/api/roz/sessions/${encodeURIComponent(session)}/archive${query({ before })}`, options),
-    events: (after = 0, { threadId, ...options }: ApiRequestOptions & { threadId?: string } = {}) =>
-      get('/api/roz/events' + query({ after, threadId }), options),
+    events: (after = 0, { threadId, through, ...options }: ApiRequestOptions & { threadId?: string; through?: number } = {}) =>
+      get('/api/roz/events' + query({ after, threadId, through }), options),
     workspace: (options: ApiRequestOptions = {}) =>
       get('/api/roz/workspace', options),
     previewWorkspaceMove: (target: string, options: ApiRequestOptions = {}) =>

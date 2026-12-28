@@ -166,6 +166,9 @@ test('draft gates survive supplements and end-without-delivery; only an approved
   reply({ questionId: task(id).questionId, body: 'Approved' });
   assert.equal(JSON.parse(queued(id).input).approvalQuestion, pending.question);
   deliver('approved');
+  assert.equal(task(id).status, 'waiting');
+  reply({ questionId: task(id).questionId, approve: true });
+  deliver('approved');
   assert.equal(task(id).status, 'completed');
   reply();
   assert.equal(JSON.parse(queued(id).input).task.approval, 0);

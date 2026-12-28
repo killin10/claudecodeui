@@ -11,7 +11,7 @@ import { ThreadProvider } from '@/modules/roz/ThreadControls';
 import { ArchivedThread, ThreadSource } from '@/modules/roz/ThreadHistory';
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
-import type { ChatExecutionOverride, ChatHostExtension, ChatHostNotification, ChatMessage } from '@/shared/types';
+import type { ChatExecutionOverride, ChatHostExtension, ChatHostNotification, ChatMessage, RozChoiceDraft } from '@/shared/types';
 import { Dialog, DialogContent } from '@/shared/ui/Dialog';
 import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
@@ -21,6 +21,8 @@ import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { activeRozSessionId, createTaskObservation, RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { TaskGroupChip } from '@/modules/roz/TaskGroupChip';
+import { ChatChoices } from '@/modules/roz/ChatChoices';
+import { parseChatChoices } from '@/modules/roz/utils/chatChoices';
 import { useMessageReply, useReplyDrafts } from '@/modules/roz/hooks/useMessageReply';
 import { FollowupsPanel, FollowupsProvider } from '@/modules/roz/FollowupsPanel';
 import { useFollowupNavigation } from '@/modules/roz/hooks/useFollowupNavigation';
@@ -47,8 +49,8 @@ import {
   parseRozReplyEventId,
   readRozOutputPath,
 } from '@/modules/roz/utils/rozNavigation';
-import { taskDisplayStatus } from '@shared/roz';
-import type { Followup, RozTask, RozTaskEvent, RozTaskSessionContext, RozThreadDetail } from '@shared/roz';
+import { rozChoiceSuffix, taskDisplayStatus } from '@shared/roz';
+import type { Followup, RozArchivedMainPage, RozTask, RozTaskEvent, RozTaskSessionContext, RozThreadDetail } from '@shared/roz';
 
 const wideSnapshot = () => window.matchMedia(WORKSPACE_SPLIT_MEDIA).matches;
 function listenWidth(listener: () => void) {
@@ -73,11 +75,29 @@ function taskNotification(event: RozTaskEvent, latestId?: number): ChatHostNotif
   if (event.deleted || event.kind === 'system') return undefined;
   if (event.kind === 'issue') return 'error';
   // Superseded questions still belong in the batch, but no longer need a reply.
-  if (event.kind === 'question' && event.id !== latestId) return 'progress';
+  if (event.kind === 'question' && (event.answered || event.id !== latestId)) return 'progress';
   return event.kind;
 }
 
+/** RozPage keeps one in-memory draft per logical conversation, never shared between owners or bindings. */
+function useChatChoices(scope: string) {
+  const drafts = useRef(new Map<string, { key: string; draft: RozChoiceDraft }>());
+  return useCallback((session: string, tail: RozArchivedMainPage['tail'], accepted: number, ready: boolean):
+    NonNullable<ChatHostExtension['renderAssistantBody']> => (content, reply) => {
+    const parsed = parseChatChoices(content);
+    if (!parsed) return;
+    const { body, choices } = parsed;
+    const suffix = rozChoiceSuffix(content);
+    if (!reply || !ready || accepted > (tail?.id ?? 0) || (tail && tail.suffix !== suffix)) return { body };
+    const key = JSON.stringify([session, reply.message.id, suffix]);
+    const saved = drafts.current.get(scope);
+    return { body, after: <ChatChoices key={key} choices={choices} reply={reply}
+      saved={saved?.key === key ? saved.draft : undefined} save={draft => drafts.current.set(scope, { key, draft })} /> };
+  }, [scope]);
+}
+
 function RozChatHostBridge({
+  choices,
   replies,
   threadId,
   chatVisible,
@@ -88,6 +108,7 @@ function RozChatHostBridge({
   clearQuote,
   children,
 }: {
+  choices: ReturnType<typeof useChatChoices>;
   replies: ReturnType<typeof useReplyDrafts>;
   threadId?: string;
   chatVisible: boolean;
@@ -105,7 +126,7 @@ function RozChatHostBridge({
   const { owner, acknowledge, cursors } = useMainPresence();
   const obscured = useThreads()?.obscured;
   const cursor = cursors?.get(threadId ?? '');
-  const { events, loaded, through } = useTaskEvents(Boolean(execution), threadId, cursor?.latest);
+  const { events, loaded, through, refreshQuestions, syncing } = useTaskEvents(Boolean(execution), threadId, cursor?.latest);
   const history = useArchivedMainTurns(sessionId, threadId);
   const unreadThrough = cursor && cursor.read < cursor.latest && through === cursor.latest ? through : 0;
   const onBottom = useCallback(() => {
@@ -193,6 +214,8 @@ function RozChatHostBridge({
         <RozTaskEventCard
           chatVisible={chatVisible}
           event={event}
+          onRefresh={refreshQuestions}
+          syncing={syncing}
           collapsedByDefault={event.kind === 'progress' && event.id < (latestByTask.get(event.task) ?? 0)}
           onFileOpen={onFileOpen ? (filePath) => onFileOpen(filePath) : undefined}
           onReply={(eventId, title) =>
@@ -201,7 +224,7 @@ function RozChatHostBridge({
         />
       );
     },
-    [chatVisible, latestByTask, t],
+    [chatVisible, latestByTask, refreshQuestions, syncing, t],
   );
   const effectiveExecution = useMemo<ChatExecutionOverride | undefined>(
     () => (execution ? { ...execution, displayTitle: displayName } : undefined),
@@ -217,6 +240,7 @@ function RozChatHostBridge({
   const extension = useMemo<ChatHostExtension>(
     () => ({
       execution: effectiveExecution,
+      renderAssistantBody: effectiveExecution && choices(sessionId, archive.tail, history.accepted, chatVisible && !loading && !failed),
       messageAction,
       messageHeader,
       restoreReference,
@@ -255,6 +279,10 @@ function RozChatHostBridge({
       messageJump,
       chatVisible,
       archive.before,
+      archive.tail,
+      history.accepted,
+      sessionId,
+      choices,
       owner,
       threadId,
       onBottom,
@@ -355,6 +383,7 @@ export function RozPage({
   // Selection and pending quotes may not follow a different owner or conversation.
   const sessionId = sessionState?.sessionId;
   const replies = useReplyDrafts(panelKey);
+  const choices = useChatChoices(panelKey);
   const [panel, setPanel] = useState({ key: panelKey, sessionId, generation: 0 });
   if (panel.key !== panelKey) {
     setPanel({ key: panelKey, sessionId, generation: 0 });
@@ -699,6 +728,7 @@ export function RozPage({
                 key={panelKey + ':' + sessionState.sessionId}
                 threadId={threadId}
                 replies={replies}
+                choices={choices}
                 chatVisible={chatVisible}
                 displayName={overview.displayName}
                 quote={quote}

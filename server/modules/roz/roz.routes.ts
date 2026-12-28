@@ -89,7 +89,8 @@ export function rozRouter() {
   }
   router.get('/presence',(req,res)=>res.json(rozThreads.presence(owner(req))));
   router.get('/events/:id/location',(req,res)=>res.json(rozThreads.location(owner(req),positive(req.params.id,0))));
-  router.get('/events',(req,res)=>res.json(taskEvents(owner(req),positive(req.query.after,0),thread(req.query.threadId))));
+  router.get('/events', (req, res) => res.json(taskEvents(owner(req), positive(req.query.after, 0),
+    thread(req.query.threadId), positive(req.query.through, Number.MAX_SAFE_INTEGER))));
   router.get('/sessions/:session/task', (req, res) => res.json(
     rozService.taskSession(owner(req), req.params.session, req.query.optional === '1'),
   ));

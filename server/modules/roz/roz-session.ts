@@ -291,7 +291,7 @@ export async function runRozChat(
     updatedAt: now,
   };
   const runId = randomUUID();
-  runCommittedTransaction(() => {
+  const eventId = runCommittedTransaction(() => {
     if (threadId) {
       const binding = rozDb.findMainRozSessionByRuntimeId(sessionId,owner);
       if (!binding?.current || binding.id!==rozSession.id || sessionsDb.getSessionById(sessionId)?.isArchived!==0)
@@ -332,15 +332,13 @@ export async function runRozChat(
       effort,
       permissionMode: selection.permissionMode,
     });
+    return revision;
   });
-  // Native providers can replace the optimistic bubble before the response settles.
-  // Invalidate only this owner's metadata, never broadcast quoted text.
-  if (reply !== undefined) {
-    try {
-      broadcastToConnectedClients(JSON.stringify({ kind: 'roz_message_reply_accepted', sessionId }), owner);
-    } catch {
-      console.warn('Roz reply notification unavailable');
-    }
+  // Every accepted user turn retires the previous question. Never broadcast reply text.
+  try {
+    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_message_reply_accepted', sessionId, eventId, quoted: reply !== undefined }), owner);
+  } catch {
+    console.warn('Roz reply notification unavailable');
   }
   // The outer dispatcher already tracks queued and scheduled turns.
   if (existing) return run(writer, selection);

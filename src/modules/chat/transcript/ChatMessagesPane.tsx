@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { memo, useCallback, useContext, useMemo, useState } from 'react';
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 
-import type { BackgroundTaskSummary,
+import type { BackgroundTaskSummary, ChatAssistantReply,
   ChatMessage,
   Project,
   ProjectSession,
@@ -94,6 +94,7 @@ type ChatMessagesPaneProps = ((ComposerPaneProps & { readOnly?: boolean }) |
   /** Fetches the whole transcript for an export, which otherwise only sees the loaded page. */
   onLoadFullTranscript?: () => Promise<ChatMessage[]>;
   /** Optional renderer injected by an embedding host for synthetic timeline entries. */
+  assistantReply?: ChatAssistantReply;
   renderHostEvent?: (message: ChatMessage) => ReactNode;
   /** Starts a new session with the selected text quoted in its composer; absent when one cannot be started from here. */
   onQuoteInNewSession?: (selectedText: string) => void;
@@ -161,6 +162,7 @@ function ChatMessagesPane({
   onEditMessage,
   onForkFromMessage,
   onLoadFullTranscript,
+  assistantReply,
   renderHostEvent,
   onQuoteInReply,
   onQuoteInNewSession,
@@ -433,6 +435,7 @@ function ChatMessagesPane({
                   <MessageComponent
                     toolAnchors={toolAnchors}
                     message={item}
+                    assistantReply={assistantReply?.message === item ? assistantReply : undefined}
                     prevMessage={messagePrevMessage}
                     createDiff={createDiff}
                     onFileOpen={onFileOpen}

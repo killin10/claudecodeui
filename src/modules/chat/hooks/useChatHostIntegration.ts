@@ -1,13 +1,15 @@
-import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { mergeHostTimelineEvents } from '@/modules/chat/utils/hostTimelineMerge';
 import { findRenderedMessageElement, highlightTranscriptTarget, isChatTurnStart, transcriptRowKeys } from '@/shared/utils';
 import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
-import type { ChatExecutionOverride, ChatMessage } from '@/shared/types';
+import type { ChatAssistantReply, ChatExecutionOverride, ChatMessage } from '@/shared/types';
 
 type UseChatHostIntegrationParams = {
+  sendHostText?: ChatAssistantReply['sendText'];
+  processing?: boolean;
   visibleMessages: ChatMessage[];
   timelineEvents?: ChatMessage[];
   chatMessages: ChatMessage[];
@@ -25,6 +27,24 @@ type UseChatHostIntegrationParams = {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onFileOpen?: (filePath: string) => void;
 };
+
+function replyTarget(chatMessages: ChatMessage[]) {
+  let optimistic = false;
+  let failed = false;
+  for (let i = chatMessages.length - 1; i >= 0; i--) {
+    const row = chatMessages[i];
+    if (row.hostEvent || row.sideQuestion || row.isTaskNotification || row.taskResult || row.isThinking ||
+        row.isToolUse || row.toolResult || row.isSubagentContainer || row.isLocalCommand || row.isLocalCommandStdout) continue;
+    if (row.type === 'error') failed = true;
+    if (row.type === 'user') {
+      if (!String(row.id).startsWith('local_') || String(row.id).startsWith('local_detached_')) return;
+      optimistic = true;
+    }
+    if (row.type !== 'assistant') continue;
+    if (row.isStreaming || !row.id || row.compact || row.isCompactSummary) return;
+    return { message: row, busy: optimistic && !failed };
+  }
+}
 
 /**
  * Resolves the active host execution override from `ChatHostExtensionContext`
@@ -44,6 +64,8 @@ export function useChatHostExecution(): ChatExecutionOverride | undefined {
  * applies pending host composer transforms.
  */
 export function useChatHostIntegration({
+  sendHostText,
+  processing,
   visibleMessages,
   timelineEvents,
   chatMessages,
@@ -62,6 +84,24 @@ export function useChatHostIntegration({
   onFileOpen,
 }: UseChatHostIntegrationParams) {
   const hostExtension = useContext(ChatHostExtensionContext);
+
+  // Inspect the complete native tail, not a paged or host-augmented render window.
+  // Local echoes lock a question until the host acknowledges it or the send fails.
+  const hasSlot = !!hostExtension?.renderAssistantBody;
+  const target = useMemo(() => {
+    if (!hasSlot || !sendHostText || historyFailed || !historySettled || isLoadingSessionMessages) return;
+    const row = replyTarget(chatMessages);
+    if (row) return { message: row.message, busy: !!processing || row.busy, sendHostText };
+  }, [chatMessages, historyFailed, historySettled, hasSlot, isLoadingSessionMessages, processing, sendHostText]);
+  const latest = useRef(target);
+  useLayoutEffect(() => {
+    latest.current = target;
+    return () => { latest.current = undefined; };
+  }, [target]);
+  const assistantReply = useMemo<ChatAssistantReply | undefined>(() => target && ({
+    message: target.message, busy: target.busy,
+    sendText: async text => latest.current === target && !target.busy ? target.sendHostText(text) : 'failed',
+  }), [target]);
 
   const reference = hostExtension?.draftReference;
   // Cards, inspector quotes and task deep links all enter the composer here.
@@ -229,6 +269,7 @@ export function useChatHostIntegration({
 
   return {
     timeline,
+    assistantReply,
     applyQuotePrefix: hostExtension?.applyQuotePrefix,
     replaceReference,
     renderHostEvent: hostRenderTimelineEvent ? renderHostTimelineEvent : undefined,

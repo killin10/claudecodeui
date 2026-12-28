@@ -47,6 +47,33 @@ const aside: ChatMessage = {
 };
 
 describe('useChatHostIntegration', () => {
+  it('binds inline replies to the complete native tail and revokes stale send callbacks', async () => {
+    const question = { ...makeMessage('question', ''), id: 'answer' };
+    const sendHostText = vi.fn(async () => 'sent' as const);
+    const params = {
+      sendHostText, visibleMessages: [question], chatMessages: [question, aside, makeHostEvent('notice', ''),
+        { ...question, isToolUse: true }, { ...question, taskResult: true }],
+      hasMoreMessages: true, allMessagesLoaded: false, isLoadingAllMessages: false, isLoadingSessionMessages: false,
+      historySettled: true, isLoadingMoreMessages: false, loadOlderMessages: vi.fn(), setInput: vi.fn(), textareaRef: { current: null },
+    };
+    const { result, rerender } = renderWithExtension({ renderAssistantBody: () => undefined }, params);
+    const current = result.current.assistantReply!;
+    expect(current.message).toBe(question);
+    const optimistic = { ...question, type: 'user', id: 'local_echo' };
+    rerender({ ...params, chatMessages: [question, optimistic] });
+    expect(result.current.assistantReply?.busy).toBe(true);
+    expect(await current.sendText('stale')).toBe('failed');
+    expect(sendHostText).not.toHaveBeenCalled();
+    rerender({ ...params, chatMessages: [question, optimistic, { type: 'error', timestamp: '' }] });
+    expect(result.current.assistantReply?.busy).toBe(false);
+    for (const newer of [{ ...optimistic, id: 'server' }, { ...question, isStreaming: true }]) {
+      rerender({ ...params, chatMessages: [question, newer] });
+      expect(result.current.assistantReply).toBeUndefined();
+    }
+    rerender({ ...params, historySettled: false });
+    expect(result.current.assistantReply).toBeUndefined();
+  });
+
   it.each([0, 1])('finds the real turn start when /btw is %i rows before the display window', offset => {
     const user = { ...makeMessage('u', '2026-12-10T10:00:00Z'), type: 'user' };
     const event = makeHostEvent('roz-event-1', '2026-12-10T10:01:00Z');

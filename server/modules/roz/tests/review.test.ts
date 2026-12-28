@@ -18,6 +18,7 @@ const { referencedEvent, taskContext, taskEvents } = await import('../roz-events
 const { reviewResult, settle } = await import('../roz-results.js');
 const { rozWorker } = await import('../roz-worker.js');
 const { handleRozMcpJsonRpc: rpc, requiredRozTools } = await import('../roz-mcp.js');
+const { executeTaskCommand } = await import('../roz-actions.js');
 const { rozInstructions } = await import('../roz-report.js');
 const { resumeRozRun } = await import('../roz-session.js');
 const { createSubmissionResult, sessionControlService, submissionDispatcher, registerRozRestartResumer, resumeSessionsAfterRestart } = await import('@/modules/session-control/index.js');
@@ -485,6 +486,109 @@ test('answering a business question cannot substitute for a review verdict', asy
   assert.equal(task(id).status, 'completed');
 });
 
+test('question commands validate choices, isolate approvals and deduplicate by content', async () => {
+  const id = rozService.create(1, selection, {
+    title: 'Draft', requirement: 'Draft', criteria: 'Confirm', requiresApproval: true,
+  }).id;
+  const first = start(id);
+  const items = [{ id: 'a', label: 'A', description: 'hidden' }, { id: 'b', label: 'B', recommended: true }];
+  const choices = { mode: 'multiple', items };
+  const ask = { question: 'Which?', choices };
+  for (const bad of [{ approve: true }, { purpose: 'publish' }, { choices: { ...choices, tool: 'go' } },
+    { choices: { ...choices, items: [...items, items[0]] } }, { choices: { ...choices, items: [{ ...items[0], url: 'x' }, items[1]] } }]) {
+    await call(first, 'ask_user', { ...ask, ...bad }, true);
+  }
+  assert.equal(taskEvents(1, 0).length, 0);
+  const receipt = await call(first, 'ask_user', ask);
+  assert.equal(await call(first, 'ask_user', ask), receipt);
+  finish(first);
+  const { revision, questionId } = task(id);
+  const event = taskEvents(1, 0)[0];
+  const stored = db.prepare('SELECT payload_json FROM roz_interactions WHERE id=?').pluck().get(questionId);
+  assert.deepEqual(JSON.parse(String(stored)).form, { version: 1, purpose: 'clarify', sourceRevision: first.revision, choices });
+  assert.deepEqual(event.form, { purpose: 'clarify', revision, questionId, choices });
+  assert.doesNotMatch(JSON.stringify(event), /payload|summaryMessageId|resolution/i);
+  assert.throws(() => rozService.reply(1, id, { revision, questionId, body: 'approved', approve: true }), { statusCode: 409 });
+  db.exec('SAVEPOINT damaged');
+  for (const payload of ['bad json', '{}', '{"form":{"version":2}}', '{"form":{"version":1,"sourceRevision":1,"purpose":"draft","approve":true}}']) {
+    db.prepare('UPDATE roz_interactions SET payload_json=? WHERE id=?').run(payload, questionId);
+    assert.equal(taskEvents(1, 0)[0].form, undefined);
+  }
+  db.exec('ROLLBACK TO damaged; RELEASE damaged');
+  const answer = { action: 'answer_question', revision, questionId, requestId: 'answer', selectedIds: ['b', 'a'], text: '通过' };
+  const approve = { action: 'approve_draft', revision, questionId, requestId: 'approve', approve: true };
+  await assert.rejects(executeTaskCommand(1, id, approve));
+  await assert.rejects(executeTaskCommand(2, id, answer));
+  for (const invalid of [{ approve: false }, { requiresApproval: true }, { selectedIds: ['a','a'] },
+    { selectedIds: ['x'] }, { text: 'x'.repeat(2001) }, { revision: revision - 1 }, { selectedIds: [], text: '' }]) {
+    await assert.rejects(executeTaskCommand(1, id, { ...answer, ...invalid }));
+  }
+  const accepted = await executeTaskCommand(1, id, answer);
+  assert.deepEqual(await executeTaskCommand(1, id, answer), accepted);
+  await assert.rejects(executeTaskCommand(1, id, { ...answer, text: 'different' }));
+  assert.equal(task(id).approval, 1);
+  assert.equal(taskEvents(1, 0)[0].answered, true);
+  const next = start(id);
+  assert.equal(JSON.parse(next.input).request, 'A、B\n通过');
+  await call(next, 'ask_user', { ...ask, purpose: 'draft', choices: { ...choices, mode: 'single' } });
+  finish(next);
+  const draft = taskEvents(1, 0)[1].form!;
+  assert.equal(draft.purpose, 'draft');
+  const command = { ...approve, questionId: draft.questionId, revision: draft.revision, body: '通过，附言' };
+  for (const bad of [{ approve: 1 }, { selectedIds: [] }, { body: 'x'.repeat(2001) }, { action: 'answer_question' }]) {
+    await assert.rejects(executeTaskCommand(1, id, { ...command, ...bad }));
+  }
+  await assert.rejects(executeTaskCommand(1, id, { ...answer, requestId: 'single', revision: draft.revision, questionId: draft.questionId }));
+  const ok = await executeTaskCommand(1, id, command);
+  assert.deepEqual(await executeTaskCommand(1, id, command), ok);
+  assert.equal(task(id).approval, 0);
+  const final = start(id);
+  assert.equal(JSON.parse(final.input).request, command.body);
+  await call(final, 'ask_user', { ...ask, purpose: 'draft' }, true);
+  await call(final, 'deliver_result');
+  finish(final);
+  assert.equal(task(id).status, 'completed');
+});
+
+test('free-text draft feedback cannot approve or be replayed against a replacement draft', async () => {
+  const { id } = rozService.create(1, selection, {
+    title: 'Draft', requirement: 'Draft', criteria: 'Confirm', requiresApproval: true,
+  });
+  const first = start(id);
+  await call(first, 'ask_user', { purpose: 'draft', question: 'Approve?' });
+  finish(first);
+  const { revision, questionId } = task(id);
+  const feedback = { action: 'answer_question', text: '通过', requestId: 'feedback', revision, questionId };
+  await executeTaskCommand(1, id, feedback);
+  assert.equal(task(id).approval, 1);
+  const next = start(id);
+  assert.equal(JSON.parse(next.input).request, '通过');
+  await call(next, 'deliver_result', { approvalDecision: 'approved' });
+  finish(next);
+  assert.equal(task(id).status, 'waiting');
+  assert.notEqual(task(id).questionId, questionId);
+  await assert.rejects(executeTaskCommand(1, id, {
+    action: 'approve_draft', approve: true, revision: task(id).revision, questionId, requestId: 'late',
+  }), { statusCode: 409 });
+  assert.equal(task(id).approval, 1);
+});
+
+test('explicit conversational approval preserves the full body, never an option or executor decision', async () => {
+  const { id } = rozService.create(1, selection, {
+    title: 'Draft', requirement: 'Draft', criteria: 'Confirm', requiresApproval: true,
+  });
+  const run = start(id);
+  await call(run, 'ask_user', { purpose: 'draft', question: 'Approve?' });
+  finish(run);
+  const body = '通过，发的时候顺便抄送一下某某';
+  const send = mainReply(id, { body, questionId: task(id).questionId, approve: true });
+  const receipt = await send();
+  assert.equal(receipt.accepted, true);
+  assert.equal(task(id).approval, 0);
+  assert.equal(taskEvents(1, 0)[0].answered, true);
+  assert.equal(JSON.parse(start(id).input).request, body);
+});
+
 test('review approval alone cannot release a draft and its human answer does not re-enter review', async () => {
   const id = rozService.create(1, selection, {
     title: 'Draft', requirement: 'Draft', criteria: 'Confirm', requiresApproval: true, review: { enabled: true },
@@ -503,6 +607,13 @@ test('review approval alone cannot release a draft and its human answer does not
   const final = start(id);
   await call(final, 'deliver_result', { approvalDecision: 'approved' });
   finish(final);
+  assert.equal(task(id).status, 'waiting');
+  assert.equal(taskEvents(1, 0).at(-1)?.form?.purpose, 'draft');
+  rozService.reply(1, id, { revision: task(id).revision, questionId: task(id).questionId, approve: true, body: 'Approved' });
+  assert.equal(taskEvents(1, 0).at(-1)?.answered, true);
+  const approved = start(id);
+  await call(approved, 'deliver_result');
+  finish(approved);
   assert.equal(task(id).status, 'completed');
 });
 
@@ -1647,6 +1758,24 @@ test('Codex schema changes retire only affected native roles and preserve compat
   const flags = () => keys.map(key => rozDb.getRozSessionRuntimeAndLegacy(key)!.legacyTools);
   syncCodexToolVersions();
   assert.deepEqual(flags(), [0, 0, 0, 0, 0, 0]);
+  // Frozen immediately before adding choices to ask_user (bf4f2c8a).
+  const prior = {
+    main: 'b952f7c9c414b80c04550d8619d049cbb5abc6bb34266724bbc1b95a60084126',
+    side: '4bedd7564977452349deeed08d0fe6b4cc7fcf2d050df2b3615a76fcdfa03be3',
+    executor: '1288a02330d438c48f36a6722d459690d3a58d5940295bb971505b0865baa3bb',
+    handoff: '2dcbe1eead20e7245dd4e03afb27a6e5837b6c24ebe2b6691cc08aa3a4ece1ce',
+    reviewer: '583c4d7c4234a727a150d9107ec1031985952cad08170919c16a21e076faef78',
+  };
+  for (const [role, value] of Object.entries(prior)) {
+    db.prepare('UPDATE app_config SET value=? WHERE key=?').run(value, 'roz.codex-tools.' + role);
+  }
+  syncCodexToolVersions();
+  assert.deepEqual(flags(), [0, 1, 0, 1, 0, 0]);
+  assert.equal(db.prepare("SELECT value FROM app_config WHERE key='roz.codex-tools.side'").pluck().get(), prior.side);
+  db.exec("UPDATE roz_sessions SET legacy_tools=0; DELETE FROM app_config WHERE key LIKE 'roz.codex-tools.%'");
+  syncCodexToolVersions();
+  assert.deepEqual(flags(), [1, 1, 0, 1, 0, 0]);
+  db.exec('UPDATE roz_sessions SET legacy_tools=0');
   const stale = db.prepare("UPDATE app_config SET value='old' WHERE key=?");
   for (const [index, role] of ['main', 'executor', 'reviewer', 'handoff'].entries()) {
     assert.equal(stale.run('roz.codex-tools.' + role).changes, 1);

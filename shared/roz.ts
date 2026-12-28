@@ -434,7 +434,57 @@ export type RozArchivedMainTurn = {
 };
 
 /** Ascending turns; before is the exclusive cursor for the next older page, or null at the beginning. */
-export type RozArchivedMainPage = { turns: RozArchivedMainTurn[]; before: number | null; native?: RozNativeTurn[] };
+export type RozArchivedMainPage = {
+  turns: RozArchivedMainTurn[];
+  before: number | null;
+  native?: RozNativeTurn[];
+  /** Latest accepted native turn. A missing suffix means there is no completed question to answer. */
+  tail?: { id: number; suffix?: string };
+};
+
+/** Match the last part even when a provider rendered preceding prose as separate tool-delimited rows. */
+export function rozChoiceSuffix(content: string) {
+  const start = content.lastIndexOf('```roz-choices');
+  return start < 0 ? undefined : rozTurnKey(content.slice(start));
+}
+
+/** Text only. Option IDs never name commands and descriptions are never sent as answers. */
+export type RozChoices = {
+  mode: 'single' | 'multiple';
+  items: { id: string; label: string; description?: string; recommended?: boolean }[];
+};
+
+/** Validate both untrusted report data and readable chat fences without silently dropping fields. */
+export function parseRozChoices(raw: unknown): RozChoices | undefined {
+  const record = (v: unknown, keys: string[]): v is Record<string, unknown> =>
+    !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every(key => keys.includes(key));
+  const line = (v: unknown, max: number): v is string =>
+    typeof v === 'string' && !!v.trim() && Array.from(v.trim()).length <= max &&
+    !/[\p{Cc}\p{Cf}\u2028\u2029<>|]/u.test(v) && !/(?:https?:\/\/|javascript:|data:|\]\()/i.test(v);
+  if (!record(raw, ['mode', 'items']) || (raw.mode !== 'single' && raw.mode !== 'multiple') ||
+      !Array.isArray(raw.items) || raw.items.length < 2 || raw.items.length > 6 ||
+      new TextEncoder().encode(JSON.stringify(raw)).length > 4096) return;
+  const items: RozChoices['items'] = [];
+  for (const item of raw.items) {
+    if (!record(item, ['id', 'label', 'description', 'recommended']) ||
+        typeof item.id !== 'string' || !/^[\w-]{1,32}$/.test(item.id) || !line(item.label, 40) ||
+        ('description' in item && !line(item.description, 100)) ||
+        ('recommended' in item && typeof item.recommended !== 'boolean')) return;
+    const label = item.label.trim();
+    if (items.some(other => other.id === item.id || other.label === label || (item.recommended && other.recommended))) return;
+    items.push({ id: item.id, label,
+      ...(typeof item.description === 'string' && { description: item.description.trim() }),
+      ...(typeof item.recommended === 'boolean' && { recommended: item.recommended }),
+    });
+  }
+  return { mode: raw.mode, items };
+}
+
+/** Chat and task replies send only selected labels in display order, followed by free text once. */
+export function rozChoiceAnswer(choices: RozChoices | undefined, selected: string[], text: string) {
+  const labels = choices?.items.filter(item => selected.includes(item.id)).map(item => item.label);
+  return [labels?.join('、'), text.trim()].filter(Boolean).join('\n');
+}
 
 /** Durable messages from background work shown in the Roz conversation. */
 export type RozTaskEvent = {
@@ -444,6 +494,9 @@ export type RozTaskEvent = {
   deleted?: number;
   /** Original interaction prompt, distinct from the full question card with its draft. */
   question?: string | null;
+  /** Only projected for the current, writable version of an executor question. */
+  form?: { questionId: string; revision: number; purpose: 'clarify' | 'draft'; choices?: RozChoices };
+  answered?: boolean;
   filesReported?: number;
   files?: RozOutputFile[];
   artifacts: { id: string; title: string; version?: number; path?: string }[];

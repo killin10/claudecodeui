@@ -4,7 +4,7 @@ import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
 
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { formatTime24, isGroupedChatMessage } from '@/shared/utils';
-import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider, DiffLine, Project, QuoteReference } from '@/shared/types';
+import type { ChatAssistantReply, ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider, DiffLine, Project, QuoteReference } from '@/shared/types';
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
 import { ToolRenderer, ToolErrorDisplay, SubagentPanel, WorkflowPanel, shouldHideToolResult } from '@/modules/chat/tools';
 import { Shimmer } from '@/shared/ui';
@@ -28,6 +28,7 @@ type MessageComponentProps = {
   /** An expanded tool group already shows the author above its toggle. */
   hideAuthor?: boolean;
   children?: React.ReactNode;
+  assistantReply?: ChatAssistantReply;
   message: ChatMessage;
   prevMessage: ChatMessage | null;
   createDiff: (oldStr: string, newStr: string) => DiffLine[];
@@ -77,7 +78,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
+const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, assistantReply, message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   const isGrouped = isGroupedChatMessage(message, prevMessage);
   const toolAnchor = toolAnchors && message.toolId ? `tool-result-${message.toolId}` : undefined;
@@ -494,12 +495,19 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
                   // Normal rendering for non-JSON content
                   // One component for both states on purpose: swapping element
                   // types here remounted the whole reply the instant it finished.
+                  const split = message.type === 'assistant' && !isExporting && !message.hostEvent &&
+                    !message.isStreaming && !message.sideQuestion && !message.isTaskNotification && !message.taskResult &&
+                    !message.isLocalCommand && !message.isLocalCommandStdout && !message.toolResult && !message.isSubagentContainer
+                    ? host?.renderAssistantBody?.(content, assistantReply) : undefined;
                   return message.type === 'assistant' ? (
-                    <StreamingMarkdown
-                      content={content}
-                      isStreaming={Boolean(message.isStreaming)}
-                      className="prose prose-sm prose-gray max-w-none font-chat dark:prose-invert"
-                    />
+                    <>
+                      <StreamingMarkdown
+                        content={split?.body ?? content}
+                        isStreaming={Boolean(message.isStreaming)}
+                        className="prose prose-sm prose-gray max-w-none font-chat dark:prose-invert"
+                      />
+                      {split?.after}
+                    </>
                   ) : (
                     <div className="whitespace-pre-wrap">
                       {content}

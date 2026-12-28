@@ -191,7 +191,19 @@ const reportFields = {
 };
 const reportTools = [
   tool('notify_user', 'Report progress to the main conversation while continuing the task.', { message: text, eventKey: reportFields.eventKey }, ['message','eventKey']),
-  tool('ask_user', 'Ask the user a question and wait for feedback in the main conversation.', { ...reportFields, question: text }, ['eventKey','summary','question']),
+  tool('ask_user', 'Ask the user a question and wait for feedback in the main conversation.', {
+    ...reportFields, question: text, purpose: { type: 'string', enum: ['clarify', 'draft'] },
+    choices: { type: 'object', required: ['mode', 'items'], additionalProperties: false, properties: {
+      mode: { type: 'string', enum: ['single', 'multiple'] },
+      items: { type: 'array', minItems: 2, maxItems: 6, items: {
+        type: 'object', additionalProperties: false, required: ['id', 'label'], properties: {
+          id: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$' },
+          label: { type: 'string', minLength: 1, maxLength: 40 },
+          description: { type: 'string', maxLength: 100 }, recommended: { type: 'boolean' },
+        },
+      } },
+    } },
+  }, ['eventKey','summary','question']),
   tool('deliver_result', 'Send the finished result to the main conversation and complete the task.', {
     ...reportFields, digest: { type: 'string', maxLength: 400 }, approvalDecision: text,
     decision: {
@@ -319,6 +331,10 @@ async function report(run: AuthenticatedRun, input: RozRunInput, name: string, a
     }
     if (review) return reviewResult(run, id, name, args, reviewer);
     if (name === 'notify_user') return { eventId: recordTaskEvent(run, 'progress', message) };
+    if (name === 'ask_user' && Object.keys(args).some(key =>
+      !Object.hasOwn(reportFields, key) && !['question', 'purpose', 'choices'].includes(key))) {
+      throw new RozError('invalidResult');
+    }
     const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
     return reportResult(run, id, { ...args, artifacts: args.artifacts ?? [],
       outcome: question ? 'waiting' : 'completed', question },

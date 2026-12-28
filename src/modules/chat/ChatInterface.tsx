@@ -318,6 +318,7 @@ function ChatInterface({
     isDragActive,
     openAttachmentPicker,
     handleSubmit,
+    sendHostText,
     handleSendMenuChoice,
     backgroundSendPrompt,
     resolveBackgroundSendPrompt,
@@ -626,7 +627,9 @@ function ChatInterface({
       defaultValue: PROVIDER_DISPLAY_NAMES[provider as LLMProvider] ?? provider,
     });
 
-  const { timeline, renderHostEvent, applyQuotePrefix, replaceReference } = useChatHostIntegration({
+  const { timeline, assistantReply, renderHostEvent, applyQuotePrefix, replaceReference } = useChatHostIntegration({
+    sendHostText: !composerReplacement && isActive && isConnected ? sendHostText : undefined,
+    processing: isProcessing,
     visibleMessages,
     timelineEvents,
     chatMessages,
@@ -733,6 +736,7 @@ function ChatInterface({
               onEditMessage={!composerReplacement && supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsMessageForking ? handleForkFromMessage : undefined}
               onLoadFullTranscript={loadFullTranscript}
+              assistantReply={assistantReply}
               renderHostEvent={renderHostEvent}
               onQuoteInReply={handleQuoteInReply}
               onQuoteInNewSession={onStartNewSession && !hostExecution ? handleQuoteInNewSession : undefined}

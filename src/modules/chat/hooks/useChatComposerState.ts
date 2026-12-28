@@ -128,6 +128,8 @@ type CommandExecutionResult = {
 
 
 type SubmitOptions = {
+  /** An inline host reply never consumes the user's own draft, references or files. */
+  hostReply?: { text: string; sent: boolean };
   /**
    * Send the text as a chat message even when it starts with "/" (or is
    * "help"). Set only for the re-submit of a custom command's expanded body:
@@ -1297,7 +1299,10 @@ export function useChatComposerState({
     ) => {
       event.preventDefault();
       const sendNewSessionTrigger = newSessionTriggerRef.current;
-      const currentInput = queuedSubmission?.content ?? inputValueRef.current;
+      const inline = submitOptions?.hostReply;
+      if (inline && (!sessionKey || !isConnected || isLoading || sessionKeyRef.current !== sessionKey ||
+          draftScopeRef.current !== draftScope)) return;
+      const currentInput = inline?.text ?? queuedSubmission?.content ?? inputValueRef.current;
       const currentAttachments = queuedSubmission?.attachments ?? attachedFiles;
       const previouslyUploadedAttachments = queuedSubmission?.uploadedAttachments ?? [];
       if (
@@ -1549,6 +1554,8 @@ export function useChatComposerState({
       // replace the process running these tasks. Keep the safe queue option.
       const backgroundActivity = processingSessionsRef.current?.get(targetSessionId);
       if (backgroundActivity?.background && preservesBackgroundWorkOnNewTurn !== true) {
+        // Never convert a host click into a queued draft or a side question.
+        if (inline) return;
         const work = ownBackgroundTasks(backgroundActivity.tasks ?? [])
           .map((task) => describeBackgroundTask(task, t));
         const choice = submitOptions?.presetBackgroundChoice ?? await askBeforeSendingOverBackgroundWork(work);
@@ -1605,7 +1612,11 @@ export function useChatComposerState({
       };
       // Host validation can outlast a connection. A refused socket write must not
       // clear the draft, echo it, or mark the session as processing.
-      if (reference) {
+      if (inline) {
+        const sent: unknown = sendMessage(frame);
+        if (sent === false) return;
+        inline.sent = true;
+      } else if (reference) {
         try {
           const sent: unknown = reference.dispatch
             ? await reference.dispatch(extra => sendMessage({ ...frame, options: { ...frame.options, ...extra } }))
@@ -1638,6 +1649,7 @@ export function useChatComposerState({
       // One message shape for every provider. The backend resolves the
       // provider, project path, and provider-native resume id from the
       // session row; `options` only carries composer-level preferences.
+      if (inline) return;
       if (!reference) sendMessage(frame);
       // Only this send's edit: an edit begun in another chat during the upload stays.
       setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
@@ -1663,6 +1675,7 @@ export function useChatComposerState({
     },
     [
       selectedSession,
+      draftScope,
       logicalScope,
       draftReference,
       askBeforeSendingOverBackgroundWork,
@@ -1673,6 +1686,7 @@ export function useChatComposerState({
       currentSessionId,
       editingAnchorId,
       executeCommand,
+      isConnected,
       isLoading,
       onSessionProcessing,
       onSessionEstablished,
@@ -1727,6 +1741,13 @@ export function useChatComposerState({
     },
     [submitMessage],
   );
+
+  const sendHostText = useCallback(async (text: string) => {
+    if (inputValueRef.current || attachedFiles.length || referenceRef.current || editingAnchorId) return 'draft' as const;
+    const hostReply = { text, sent: false };
+    await handleSubmit(createFakeSubmitEvent(), undefined, { hostReply, skipCommandInterception: true });
+    return hostReply.sent ? 'sent' as const : 'failed' as const;
+  }, [attachedFiles.length, editingAnchorId, handleSubmit]);
 
   // The send menu's entry point: side question never becomes a turn, so it never goes
   // through `submitMessage`; Queue and Send anyway answer the background-work
@@ -2164,6 +2185,7 @@ export function useChatComposerState({
     isDragActive,
     openAttachmentPicker: open,
     handleSubmit,
+    sendHostText,
     handleSendMenuChoice,
     backgroundSendPrompt,
     resolveBackgroundSendPrompt,

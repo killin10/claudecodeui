@@ -65,7 +65,9 @@ test('background reports stay quiet and scannable without changing the reporting
     assert.doesNotMatch(prompt, /native question tools|AskUserQuestion|requestUserInput|\bask_user\b/);
   }
   assert.match(rozInstructions(''), /reply_to_task.*requiresApproval.*stage/);
-  assert.match(task, /task\.approval.*approvalQuestion.*approvalDecision/);
+  assert.match(task, /task\.approval.*purpose.*draft/);
+  assert.doesNotMatch(task, /approvalDecision/);
+  for (const side of [true, false]) assert.match(rozInstructions('', false, side), /roz-choices/);
   assert.match(task, /recurring automation.*task\.trackingCron.*task\.requirement.*standing authorization.*scope.*gates.*receipt/i);
   assert.match(task, /outside.*scope.*draft.*recipient.*exact content/i);
   assert.match(rozInstructions(''), /cron.*first scheduled time/i);
@@ -121,7 +123,8 @@ test('background readability rules leave the main prompt byte-for-byte unchanged
   // Pin the main prompt including thin-index guidance, independent of opt-in Worktree instructions.
   const main = rozInstructions('');
   assert.match(main, /worktree:true.*worktreeBranchMode:create/);
-  const previous = main.replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
+  const previous = main.replace(/For an ordinary question,[\s\S]*?Never use choices for approval or commands\. /, '')
+    .replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
   assert.equal(createHash('sha256').update(previous).digest('hex'),
     '990574b438d0817d2eb338a16a7bdf467514e27191f35bc515f0a49e4594b878');
 });

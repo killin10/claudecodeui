@@ -3,7 +3,7 @@ import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifica
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozArtifact, RozRun, RozTaskEvent, RozArchivedMainPage } from '@/shared/index.js';
 
-import { rozReplyBody, rozTurnKey, type RozMessageReply, type RozNativeTurn } from '../../../shared/roz.js';
+import { parseRozChoices, rozChoiceSuffix, rozReplyBody, rozTurnKey, type RozMessageReply, type RozNativeTurn } from '../../../shared/roz.js';
 
 import { rozThreads } from './roz-threads.service.js';
 import { followups } from './roz-followups.service.js';
@@ -91,9 +91,25 @@ export function mainPresence(owner: number) {
   };
 }
 
+// Unknown versions, stale runs and malformed descriptors degrade to the original text.
+function questionForm(json: string | null, questionId: string, revision: number, sourceRevision: number, gated: number): RozTaskEvent['form'] {
+  if (!json || revision !== sourceRevision + 1) return;
+  try {
+    const value = JSON.parse(json);
+    if (value?.version !== 1 || value.sourceRevision !== sourceRevision ||
+        Object.keys(value).some(key => !['version', 'sourceRevision', 'purpose', 'choices'].includes(key)) ||
+        (value.purpose !== 'clarify' && !(value.purpose === 'draft' && gated))) return;
+    const choices = parseRozChoices(value.choices);
+    if (value.choices !== undefined && !choices) return;
+    return { questionId, revision, purpose: value.purpose, ...(choices && { choices }) };
+  } catch {
+    return;
+  }
+}
+
 /** The native chat fetches events in id order and can catch up after a disconnect. Used by `roz.routes.ts`. */
 export function taskEvents(owner: number, after: number, threadId: string | null = null, through?: number): RozTaskEvent[] {
-  if (threadId) rozDb.thread(owner,threadId);
+  const archived = threadId && rozDb.thread(owner,threadId).archivedAt;
   const rows = rozDb.listRawTaskEvents(owner, after,threadId,through);
   if (!rows.length) return [];
   const workspaceMoving = rozDb.isWorkspaceMoving(owner);
@@ -119,11 +135,16 @@ export function taskEvents(owner: number, after: number, threadId: string | null
     list.push(outputFileView(file));
     filesByEntry.set(file.timelineEntryId, list);
   }
-  return rows.map((row) => ({
-    ...row,
-    artifacts: ['question', 'delivery'].includes(row.kind) ? (artifactsByEntry.get(row.id) ?? []) : [],
-    files: filesByEntry.get(row.id) ?? [],
-  }));
+  return rows.map(({ interactionStatus, formJson, revision, sourceRevision, gated, ...row }) => {
+    const form = !archived && row.kind === 'question' && questionForm(formJson, row.run, revision, sourceRevision, gated);
+    return {
+      ...row,
+      ...(form && { form }),
+      ...((interactionStatus === 'answered' || interactionStatus === 'approved') && { answered: true }),
+      artifacts: ['question', 'delivery'].includes(row.kind) ? (artifactsByEntry.get(row.id) ?? []) : [],
+      files: filesByEntry.get(row.id) ?? [],
+    };
+  });
 }
 
 /** Roz session dispatch accepts only the clicked part, never client-supplied roles or trust flags. */
@@ -188,9 +209,11 @@ export function archivedMainTurns(owner: number, session: string, before: number
   const rows = rozDb.listArchivedMainTurns(owner, binding.generation, before, limit + 1,binding.threadId);
   const turns = rows.slice(0, limit).reverse();
   attachReplies(owner, binding.threadId, turns);
+  const tail = before === Number.MAX_SAFE_INTEGER && rozDb.nativeTail(owner, binding.id);
   return {
     turns,
     before: rows.length > limit ? turns[0].id : null,
+    ...(tail && { tail: { id: tail.id, suffix: rozChoiceSuffix(tail.body ?? '') } }),
     ...(before === Number.MAX_SAFE_INTEGER && { native: nativeTurns(owner, binding.id, binding.threadId) }),
   };
 }

@@ -6,6 +6,8 @@ import { rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { isAssistantReply, redactSessionText, type RozExecution, type RozRun, type RozStatus, type NormalizedMessage } from '@/shared/index.js';
 
+import { parseRozChoices, type RozChoices } from '../../../shared/roz.js';
+
 import { outputFileView } from './roz-paths.js';
 import { recordTaskActivity, recordTaskEvent } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
@@ -65,7 +67,8 @@ type ReportPayload = {
   summary?: unknown;
   digest?: unknown;
   question?: unknown;
-  approvalDecision?: unknown;
+  purpose?: unknown;
+  choices?: unknown;
   artifacts?: unknown;
   files?: unknown;
 };
@@ -75,6 +78,8 @@ type ValidatedReport = {
   summary: string;
   digest: string;
   question: string;
+  purpose: 'clarify' | 'draft';
+  choices?: RozChoices;
   artifacts: Array<{ title: string; body: string }>;
   files: Array<{ path: string; change: 'created' | 'modified' }> | null;
 };
@@ -92,10 +97,18 @@ function validateReport(origin: RozRun, result: ReportPayload): ValidatedReport 
   const current = rozService.task(origin.owner, origin.task);
   const input = parseRozRunInput(origin.input);
   // A later reply may re-arm the gate while an answer is still running.
-  const approved = isTaskRunInput(input) && input.task.approval === current.approval && (
-    current.approval === 0 ||
-    (current.revision === origin.revision && Boolean(input.approvalQuestion) && result.approvalDecision === 'approved')
-  );
+  // Only the human reply transaction can release a gate, never the executor's verdict.
+  const approved = isTaskRunInput(input) && input.task.approval === current.approval && current.approval === 0;
+  const gated = origin.role === 'executor' && isTaskRunInput(input) && input.task.approval === 1 && current.approval === 1;
+  const purpose = result.purpose === undefined
+    ? (result.outcome === 'completed' && gated ? 'draft' : 'clarify') : result.purpose;
+  const choices = parseRozChoices(result.choices);
+  if ((purpose !== 'draft' && purpose !== 'clarify') ||
+      (result.outcome !== 'waiting' && (result.choices !== undefined || result.purpose !== undefined)) ||
+      (result.choices !== undefined && !choices) ||
+      (result.purpose === 'draft' && (!gated || origin.revision !== current.revision))) {
+    throw new RozError('invalidResult');
+  }
   const waiting = result.outcome === 'waiting' || !approved;
   const question = waiting ? bounded(result.question || rozStrings(origin.owner).reviewDraft, 'question', 8000) : '';
   const artifacts: Array<{ title: string; body: string }> = [];
@@ -116,7 +129,7 @@ function validateReport(origin: RozRun, result: ReportPayload): ValidatedReport 
       files.push({ path: location, change: file.change });
     }
   }
-  return { status: waiting ? 'waiting' : 'completed', summary, digest, question, artifacts, files };
+  return { status: waiting ? 'waiting' : 'completed', summary, digest, question, purpose, choices, artifacts, files };
 }
 
 function persistArtifacts(origin: RozRun, reportId: string, eventId: number, artifacts: ValidatedReport['artifacts']) {
@@ -165,7 +178,7 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
   const report = { summary: args.summary, artifacts: args.artifacts ?? [], outcome: 'waiting' };
   if (action === 'escalate_to_user' || (action === 'request_review' && policy.round >= policy.maxRounds)) {
     const question = action === 'escalate_to_user' ? bounded(args.question, 'question', 8000) : strings.reviewLimit;
-    return reportResult(run, id, { ...report, question }, true);
+    return reportResult(run, id, { ...report, question }, 'escalation');
   }
   if (action !== 'request_review' && action !== 'request_changes' && action !== 'approve_review')
     throw new RozError('invalidResult');
@@ -194,7 +207,8 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
 }
 
 /** Apply a model's explicit task report in the MCP command receipt transaction. */
-export function reportResult(origin: RozRun, reportId: string, result: Record<string, unknown>, reviewQuestion = false) {
+export function reportResult(origin: RozRun, reportId: string, result: Record<string, unknown>, reviewQuestion: boolean | 'escalation' = false) {
+  const escalation = reviewQuestion === 'escalation';
   rozDb.taskOrigin(origin.owner,origin.task);
   const validated = validateReport(origin, result);
   const { status, summary, artifacts, files } = validated;
@@ -232,7 +246,13 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
         timelineEntryId: eventId,
         kind: 'question',
         prompt: question,
-        payloadJson: JSON.stringify({ summaryMessageId, ...(reviewQuestion && { source: 'review' }) }),
+        payloadJson: JSON.stringify({
+          summaryMessageId, ...(reviewQuestion && { source: 'review' }),
+          ...(!escalation && origin.role === 'executor' && { form: {
+            version: 1, sourceRevision: origin.revision, purpose: validated.purpose, choices: validated.choices,
+          } }),
+          ...(escalation && { escalation: true }),
+        }),
       });
     }
   }
@@ -330,7 +350,7 @@ export function settle(
         ? rozOutputParts(reviewReplies).reverse().find(text => text.trim()) ?? output
         : output;
       const question = reviewFailureQuestion(run.owner, diagnostic, Boolean(reported));
-      reportResult(run, 'failed-review:' + run.id, { outcome: 'waiting', summary: question, question, artifacts: [] }, true);
+      reportResult(run, 'failed-review:' + run.id, { outcome: 'waiting', summary: question, question, artifacts: [] }, 'escalation');
       return;
     }
     if (reported && current.status !== 'stopping') {

@@ -5,13 +5,13 @@ import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import type { RozArchivedMainPage } from '@shared/roz';
 
 function mergePage(previous: RozArchivedMainPage, page: RozArchivedMainPage, older: boolean): RozArchivedMainPage {
-  if (older) return { native: previous.native, before: page.before, turns: [...page.turns, ...previous.turns] };
+  if (older) return { tail: previous.tail, native: previous.native, before: page.before, turns: [...page.turns, ...previous.turns] };
   // A late settlement from an old executor can change the newest archive page.
   // Preserve paged-in rows only when the two windows overlap (never leave a gap).
   const first = page.turns[0]?.id;
   const overlap = previous.turns.findIndex(turn => turn.id === first);
   if (overlap < 0 || page.before === null) return page;
-  return { native: page.native, before: previous.before, turns: [...previous.turns.slice(0, overlap), ...page.turns] };
+  return { tail: page.tail, native: page.native, before: previous.before, turns: [...previous.turns.slice(0, overlap), ...page.turns] };
 }
 
 /** The bridge is keyed by native session. Archive pages never enter the chat store. */
@@ -68,10 +68,16 @@ export function useArchivedMainTurns(session: string, threadId?: string) {
     };
   }, [request, session]);
 
+  // Do not let a late archive read resurrect an already accepted question.
+  const [accepted, setAccepted] = useState(0);
   useRealtimePolling({
     onRefresh: () => setRequest({}),
     disconnectedPollMs: 30_000,
     onEvent(event, refresh) {
+      if (event.kind === 'roz_message_reply_accepted' && event.sessionId === session && typeof event.eventId === 'number') {
+        setAccepted(previous => Math.max(previous, Number(event.eventId)));
+        if (!event.quoted) return;
+      }
       if (event.kind === 'websocket_reconnected' || event.kind === 'roz_followups_changed' ||
           (event.kind === 'roz_message_reply_accepted' && event.sessionId === session) ||
           (event.kind === 'roz_main_turn_settled' && (event.threadId === undefined || event.threadId === (threadId ?? null)))) refresh();
@@ -85,5 +91,5 @@ export function useArchivedMainTurns(session: string, threadId?: string) {
       setRequest({ before: failed ? request.before : archive.before ?? undefined, signal });
     }
   }, [archive.before, failed, loading, request.before]);
-  return { archive, failed, loading, loadOlder };
+  return { archive, failed, loading, loadOlder, accepted };
 }

@@ -4,6 +4,9 @@ import { sessionControlService } from '@/modules/session-control/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozExecution, RozTask } from '@/shared/index.js';
 
+import { rozChoiceAnswer } from '../../../shared/roz.js';
+
+import { taskEvents } from './roz-events.js';
 import { validateAuxiliary } from './roz-digest-settings.js';
 import { cleanWorktree } from './roz-cleanup.js';
 import { replacementBase } from './roz-worktree.js';
@@ -145,12 +148,44 @@ export async function saveValidatedSettings(
   return saved;
 }
 
+// Re-read exactly the same projection the card showed, inside the command receipt transaction.
+function replyFromCard(owner: number, taskId: string, input: Record<string, unknown>) {
+  const approve = input.action === 'approve_draft';
+  const fields = ['action', 'requestId', 'revision', 'questionId', ...(approve ? ['approve', 'body'] : ['selectedIds', 'text'])];
+  if (Object.keys(input).some(key => !fields.includes(key)) || (approve && input.approve !== true)) {
+    throw new RozError('invalidResult');
+  }
+  const item = rozDb.getTaskForDisplay(owner, taskId);
+  if (!item) throw new RozError('taskMissing', 404);
+  const { questionEvent, questionId, revision } = item;
+  if (!questionEvent || !questionId || questionId !== input.questionId || revision !== input.revision)
+    throw new RozError('taskChanged', 409);
+  const event = taskEvents(owner, questionEvent - 1, item.originThreadId ?? null, questionEvent)[0];
+  const form = event?.form;
+  if (!form || event.task !== taskId || form.questionId !== questionId || form.revision !== revision ||
+      (approve && form.purpose !== 'draft')) throw new RozError('taskChanged', 409);
+
+  const raw = approve ? input.body : input.text;
+  if (raw !== undefined && typeof raw !== 'string') throw new RozError('invalidResult');
+  const text = bounded(raw, 'text', 2000, true);
+  const ids = input.selectedIds === undefined ? [] : input.selectedIds;
+  if (!Array.isArray(ids) || ids.length > (form.choices?.mode === 'multiple' ? 6 : 1) ||
+      new Set(ids).size !== ids.length || ids.some(id => !form.choices?.items.some(item => item.id === id)))
+    throw new RozError('invalidResult');
+  const body = approve ? text || '评审通过，批准当前草稿。' : rozChoiceAnswer(form.choices, ids, text);
+  rozService.reply(owner, taskId, { revision, questionId, body, ...(approve && { approve: true }) });
+  return rozService.task(owner, taskId);
+}
+
 /** Resolves task directory/model overrides and executes an idempotent task state command. Used by `roz.routes.ts`. */
 export async function executeTaskCommand(
   owner: number,
   taskId: string,
   body: Record<string, unknown>,
 ) {
+  if (body.action === 'answer_question' || body.action === 'approve_draft') {
+    return runWebCommand(owner, `task.command:${taskId}`, body, () => replyFromCard(owner, taskId, body));
+  }
   if (body.action === 'rotate_session') {
     return rozService.rotateSessionCommand(owner, taskId, body, 'web:' + bounded(body.requestId, 'requestId', 128));
   }
