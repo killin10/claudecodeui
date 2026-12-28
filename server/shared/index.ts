@@ -33,6 +33,7 @@ export type {
   RozDetail,
   RozExecution,
   RozMessage,
+  RozMemoryTask,
   RozOutputFile,
   RozRun,
   RozRunStats,

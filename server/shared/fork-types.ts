@@ -211,6 +211,12 @@ export type {
 } from '../../shared/roz.js';
 
 /**
+ * Owner-scoped projection shared by Database and Roz to verify the source of a task turn.
+ * Never forward this internal binding to a provider as memory metadata.
+ */
+export type RozMemoryTask = Pick<import('../../shared/roz.js').RozTask, 'id' | 'cwd' | 'worktree' | 'status' | 'deletion'>;
+
+/**
  * Persisted workspace relocation row in `roz_profiles`, shared between
  * Database and Roz modules.
  */

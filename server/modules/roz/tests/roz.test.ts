@@ -145,6 +145,62 @@ test('memory summaries use top-level single-line frontmatter or the first body l
   assert.equal(summary('# ' + 'a'.repeat(130)), 'a'.repeat(120));
 });
 
+test('workspace memory rejects malformed rules without exposing them in fallback summaries', async () => {
+  const { memoryRule, summarizeMemoryTopic } = await import('../../../../shared/roz.js');
+  const header = (value: string) => `---\nroz_path: ${value}\n---\n# Body`;
+  for (const value of ['/', '///', 'relative', '/inc/../other', '/a,', '/a,,/b', '/a,/b,/c,/d', '/$HOME',
+    '/x/*', '/x/?', '/x/[ab]', '~user/a', '/a\nroz_mode: unknown', '/x\nroz_path: /y', '/x\nroz_mode: off\nroz_mode: required',
+    'x'.repeat(512).padStart(513, '/'), '|\n  /path', '[/a]', '/a\nbroken', '/a\ntitle: "unterminated', '/a\ntitle: one\ntitle: two']) {
+    assert.equal(memoryRule(header(value)).policy, 'invalid', value);
+  }
+  assert.equal(memoryRule('---\nroz_path: /x').policy, 'invalid');
+  assert.equal(memoryRule('---\nmeta:\n  nested: value\n---\nBody').policy, undefined);
+  assert.equal(memoryRule(header('~/project/, /a, /b')).policy, 'summary');
+  assert.equal(memoryRule(header('/x\nroz_mode: off')).policy, 'off');
+  assert.equal(memoryRule('---\nroz_mode: required\n---').policy, undefined);
+  assert.equal(summarizeMemoryTopic('roz_path: /secret\n# Body'), 'Body');
+});
+
+test('workspace memory is ranked, bounded, role-aware and absent from plain indexes', async () => {
+  const { rozContext } = await import('../roz-context-store.js');
+  const owner = Number(getConnection().prepare("INSERT INTO users(username,password_hash) VALUES ('memory-rank','unused')").run().lastInsertRowid);
+  const put = (topic: string, rule: string, mode = '', body = topic) =>
+    rozContext.update(owner, 'memory', { topic, mode: 'replace', summary: 'test',
+      content: `---\nroz_path: ${rule}\n${mode ? 'roz_mode: ' + mode + '\n' : ''}---\n${body}\nPrivate` });
+  put('base', '/inc/', 'required');
+  put('z', '/inc/claudecodeui', 'required');
+  put('a', '/other, /inc/claudecodeui/', 'required');
+  put('deep', '/inc/claudecodeui/src');
+  put('ignored', '/inc/claudecodeui/src', 'off');
+  const plain = rozContext.task(owner);
+  assert.deepEqual(rozContext.read(owner), { memoryTopics: plain.memoryTopics });
+  assert.deepEqual(rozContext.settings(owner).memoryTopics, plain.memoryTopics);
+  assert.doesNotMatch(JSON.stringify(plain), /inc|Private|policy|priority/);
+  assert.equal(rozService.settings(owner, true).memoryTopics?.[0].policy, 'required');
+  const view = (cwd: string, role: 'executor' | 'reviewer' = 'executor', request = '') =>
+    JSON.parse(rozContext.refreshTask(owner, { ...plain, request }, cwd, role));
+  const marked = (cwd: string, role?: 'reviewer') => view(cwd, role).memoryTopics
+    .filter((entry: { priority?: string }) => entry.priority)
+    .map(({ topic, priority }: { topic: string; priority: string }) => [topic, priority]);
+  assert.deepEqual(marked('/inc'), [['base','required']]);
+  assert.deepEqual(marked('/inc/claudecodeui-old'), [['base','required']]);
+  for (const cwd of ['/inc-backup', '/INC', '', '/elsewhere/claudecodeui']) assert.deepEqual(marked(cwd), []);
+  const cwd = '/inc/claudecodeui/src/sub';
+  assert.deepEqual(marked(cwd), [['deep','summary'], ['a','required'], ['z','summary']]);
+  assert.deepEqual(marked(cwd, 'reviewer'), [['deep','summary'], ['a','summary'], ['z','summary']]);
+  assert.equal(view(cwd).memoryTopics.length, 5);
+  const unmarked = view('');
+  const request = 'x'.repeat(1000000 - JSON.stringify(unmarked).length);
+  assert.deepEqual(view(cwd, 'executor', request).memoryTopics, unmarked.memoryTopics);
+  // Escaped control characters can exceed 2 KiB even after the Unicode summary cap.
+  const summary = '😀'.repeat(109) + '\u0001'.repeat(21);
+  for (const letter of ['b', 'c', 'd']) put(letter.repeat(64), '/budget', 'required', summary);
+  const highlighted = view('/budget').memoryTopics.filter((entry: { priority?: string }) => entry.priority);
+  assert.equal(highlighted.length, 2);
+  assert.ok(Buffer.byteLength(JSON.stringify(highlighted)) <= 2048);
+  assert.equal(Array.from(highlighted[0].summary).length, 120);
+});
+
 test('main and topic reads guard externally edited files and never index credentials', async () => {
   const fs = await import('node:fs/promises');
   const { rozContext } = await import('../roz-context-store.js');
@@ -715,7 +771,14 @@ test('file authority, migration, rolling backups, credential and link guards, se
   assert.equal((await request(topic, { content: 'Hello' })).status, 200);
   const note = await (await request(topic)).json() as { version: string; content: string };
   assert.equal(note.content, 'Hello');
-  assert.equal((await request(topic, { content: 'changed' })).status, 200);
+  const content = '---\nroz_path: ~/work, /opt/example\nroz_mode: required\n---\nchanged';
+  assert.equal((await request(topic, { content, version: note.version })).status, 200);
+  assert.equal((await request(topic, { content: 'stale', version: note.version })).status, 409);
+  assert.equal((await request(topic, { content: content.replace('~/work', '../bad') })).status, 400);
+  assert.equal((await request(topic)).status, 200);
+  const settings = await (await request()).json() as ReturnType<typeof rozService.settings>;
+  assert.deepEqual(settings.memoryTopics, [{ topic: 'topic', filename: 'topic.md', summary: 'changed', policy: 'required' }]);
+  assert.deepEqual(rozService.settings(owner).memoryTopics, [{ topic: 'topic', filename: 'topic.md', summary: 'changed' }]);
   assert.equal((await request(topic, { version: note.version }, 'DELETE')).status, 409);
   assert.equal((await request(topic, {}, 'DELETE')).status, 200);
   for (let i = 0; i < 23; i++) rozService.saveSettings(owner, { profile: String(i) });

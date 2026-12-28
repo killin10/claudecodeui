@@ -79,6 +79,48 @@ async function waitFor(check: () => boolean) {
 const queued = (id: string) => rozDb.listEligibleRuns().find(r => r.task === id)!;
 const submitted = (id: string) => Boolean(rozService.detail(1, id).runs[0]?.submission);
 
+for (const worktree of [false, true]) {
+  test(`workspace memory follows verified submission and refreshed context (worktree=${worktree})`, async t => {
+    const { rozContext } = await import('../roz-context-store.js');
+    const { resolveRozActiveContext } = await import('../roz-runtime-interceptor.js');
+    const { dispatchIdentity } = await import('@/shared/index.js');
+    const item = await create({ worktree });
+    const topic = 'workspace';
+    const write = (mode: string) => rozContext.update(1, 'memory', { topic, mode: 'replace', summary: 'test',
+      content: `---\nroz_path: /unrelated, ~/${path.basename(repo)}/\nroz_mode: ${mode}\n---\n# Rules\nPrivate` });
+    write('required');
+    t.after(() => rozContext.update(1, 'memory', { topic, mode: 'delete', summary: 'cleanup' }));
+    rozWorker.start();
+    await waitFor(() => submitted(item.id));
+    const active = queued(item.id);
+    const target = worktree ? path.join(managed, item.id, 'api') : item.cwd;
+    const input = JSON.parse(active.input);
+    assert.equal(input.task.cwd, target);
+    assert.equal(input.memoryTopics[0].priority, 'required');
+    sessionControlDb.transition(active.submission, ['queued'], 'running');
+    const refresh = () => dispatchIdentity.run(active.submission, () => {
+      const bound = resolveRozActiveContext(target, active.session, true)!;
+      assert.doesNotMatch(JSON.stringify(bound), /unrelated|Private|memoryTask/);
+      return JSON.parse(bound.context!);
+    });
+    assert.equal(refresh().memoryTopics[0].priority, 'required');
+    write('off');
+    assert.equal(refresh().memoryTopics[0].priority, undefined);
+    write('summary');
+    assert.equal(refresh().memoryTopics[0].priority, 'summary');
+    if (worktree) {
+      const current = ready(item.id);
+      rozDb.saveWorktree(1, item.id, { ...current, generation: current.generation + 1 });
+      assert.equal(refresh().memoryTopics[0].priority, undefined);
+    } else {
+      rmSync(item.cwd, { recursive: true });
+      symlinkSync(repo, item.cwd);
+      assert.equal(refresh().memoryTopics[0].priority, undefined);
+    }
+    assert.equal(refresh().task.cwd, target);
+  });
+}
+
 test('create_task rejects illegal combinations, ambiguous names, non-repos and mutable schedules', async () => {
   for (const invalid of [{ worktree: false, worktreeBranch: 'foo' }, { worktree: 'true' }, { cwd: '' }, { cwd: root },
     { worktreeBranchMode: 'create' }, { worktreeBranch: 'x', worktreeBranchMode: 'other' },

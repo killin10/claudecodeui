@@ -7,11 +7,13 @@ import { getConnection, getDatabasePath, rozDb, rozWorktreeRoot } from '@/module
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, canonicalFuturePath, redactSessionText, type RozWorkspaceRow } from '@/shared/index.js';
 
-import { summarizeMemoryTopic, type RozContextSnapshot } from '../../../shared/roz.js';
+import { memoryRule, summarizeMemoryTopic, type RozContextSnapshot, type RozSessionRole } from '../../../shared/roz.js';
 
 import { RozError } from './roz-i18n.js';
+import type { RozRunInput } from './roz.service.js';
 import { ROZ_META_DIR as META } from './roz-paths.js';
 
+const INPUT_LIMIT = 1_000_000;
 const fields = ['instructions', 'profile', 'memory'] as const;
 const topicPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -181,10 +183,55 @@ function topicFiles(root: string) {
   });
 }
 
-function topics(root: string) {
-  return topicFiles(root).map(({topic,content}) => ({
-    topic, filename: topic + '.md', summary: summarizeMemoryTopic(content),
+type Topic = { topic: string; filename: string; summary: string };
+type Match = { entry: Topic; specificity: number; required: boolean };
+
+function specificity(cwd: string, paths: string[]) {
+  let best = 0;
+  for (const raw of paths) {
+    const expanded = raw.startsWith('~/') ? os.homedir() + raw.slice(1) : raw;
+    const rule = expanded.replace(/\/+$/, '');
+    if (rule && (cwd === rule || cwd.startsWith(rule + '/'))) best = Math.max(best, rule.length);
+  }
+  return best;
+}
+
+function topics(root: string, settings = false, cwd = '', matches?: Match[]) {
+  return topicFiles(root).map(({ topic, content }) => {
+    const entry = { topic, filename: topic + '.md', summary: summarizeMemoryTopic(content) };
+    if (!settings && !cwd) return entry;
+    const { paths, policy } = memoryRule(content);
+    if (settings) return policy ? { ...entry, policy } : entry;
+    if (matches && (policy === 'summary' || policy === 'required')) {
+      const score = specificity(cwd, paths);
+      if (score) matches.push({ entry, specificity: score, required: policy === 'required' });
+    }
+    return entry;
+  });
+}
+
+function prioritize(index: Topic[], matches: Match[], reviewer: boolean) {
+  // Stable ties retain the file index's topic order. All matching paths are prefixes of the same cwd.
+  matches.sort((a, b) => b.specificity - a.specificity);
+  const firstRequired = reviewer ? undefined : matches.find(match => match.required);
+  const selected = matches.slice(0, 3).map(match => ({
+    ...match.entry, priority: match === firstRequired ? 'required' : 'summary',
   }));
+  // Three fixed ASCII markers add at most 66 bytes. Limit the full highlighted region separately.
+  while (selected.length && Buffer.byteLength(JSON.stringify(selected)) > 2048) selected.pop();
+  return [...selected, ...index.filter(item => !selected.some(hit => hit.topic === item.topic))];
+}
+
+function taskContext(owner: number, cwd = '', matches?: Match[]) {
+  const root = workspace(owner);
+  const memoryTopics = topics(root, false, cwd, matches);
+  return {
+    instructions: read(path.join(root, 'instructions.md'), 8192) ?? '',
+    profile: read(path.join(root, 'profile.md'), 8192) ?? '',
+    memory: '',
+    // Overwrite stale indexes on recovery; JSON omits an empty index.
+    memoryTopics: memoryTopics.length ? memoryTopics : undefined,
+  };
 }
 
 function mainFiles(root: string) {
@@ -294,6 +341,9 @@ function prepare(root: string, field: 'profile' | 'memory', args: Record<string,
     after = before.replace(oldText, () => newText);
     validate(after, limitFor(field));
   } else return reject('Expected replace + content, patch + oldText/newText or delete of an existing topic.');
+  if (topic !== undefined && after !== null && memoryRule(after).policy === 'invalid') {
+    reject('Invalid memory workspace rule. Check roz_path and roz_mode.');
+  }
   return { file, before, after: before === null && topic === undefined && after === '' ? null : after, summary };
 }
 
@@ -317,20 +367,29 @@ function contextChanged(owner: number) {
 /** File authority for settings, scoped Roz tools, run inputs and relocation. */
 export const rozContext = {
   initialize, checkPath,
-  settings(owner: number) {
+  settings(owner: number, includePolicy = false) {
     const workspacePath = workspace(owner);
-    return { workspacePath, ...mainFiles(workspacePath), memoryTopics: topics(workspacePath) };
+    return { workspacePath, ...mainFiles(workspacePath), memoryTopics: topics(workspacePath, includePolicy) };
   },
+  inputLimit: INPUT_LIMIT,
   task(owner: number) {
-    const root = workspace(owner);
-    const memoryTopics = topics(root);
-    return {
-      instructions: read(path.join(root, 'instructions.md'), 8192) ?? '',
-      profile: read(path.join(root, 'profile.md'), 8192) ?? '',
-      memory: '',
-      // Overwrite stale indexes on recovery; JSON omits an empty index.
-      memoryTopics: memoryTopics.length ? memoryTopics : undefined,
-    };
+    return taskContext(owner);
+  },
+  // Called at dispatch and again by turn-scoped providers. Never trust a previous index or its flags.
+  refreshTask(owner: number, input: RozRunInput, cwd = '', role: RozSessionRole = 'executor') {
+    const matches: Match[] = [];
+    const fresh = taskContext(owner, cwd, matches);
+    Object.assign(input, fresh);
+    if ('workingMemory' in input) delete input.workingMemory;
+    if (fresh.memoryTopics && matches.length) {
+      input.memoryTopics = prioritize(fresh.memoryTopics, matches, role === 'reviewer');
+      const marked = JSON.stringify(input);
+      if (marked.length <= INPUT_LIMIT) return marked;
+      input.memoryTopics = fresh.memoryTopics;
+    }
+    const raw = JSON.stringify(input);
+    if (raw.length > INPUT_LIMIT) throw new RozError('inputLimit');
+    return raw;
   },
   save(owner: number, input: Record<string, unknown>) {
     const root = workspace(owner, true);

@@ -1,18 +1,37 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
-import { rozDb } from '@/modules/database/index.js';
+import { isRozWorktree, rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { managedWorktrees } from '@/modules/worktrees/index.js';
-import type { RozRun, RozTask, RozWorktree } from '@/shared/index.js';
+import type { RozMemoryTask, RozRun, RozTask, RozWorktree } from '@/shared/index.js';
 
 import { RozError } from './roz-i18n.js';
 import { checkWorktreePath, effectiveCwd } from './roz-paths.js';
 import { afterCommit, runCommittedTransaction } from './roz.service.js';
 
+/** Worker and provider refresh compare the live owner-scoped task with the bound turn. No Git discovery. */
+export function memorySource(task: RozMemoryTask | undefined, snapshot: RozTask | undefined, cwd?: string) {
+  if (!task || !snapshot || !cwd || task.id !== snapshot.id || snapshot.cwd !== cwd || task.deletion
+    || !path.isAbsolute(task.cwd) || task.cwd.split(path.sep).includes('..')) return;
+  const source = task.cwd.replace(/\/+$/, '');
+  try {
+    if (task.worktree) {
+      const ready = requireReadyWorktree(task, cwd);
+      const saved = snapshot.worktree;
+      if (saved?.state !== 'ready' || saved.generation !== ready.generation || saved.repoRoot !== ready.repoRoot
+        || saved.worktreePath !== ready.worktreePath || saved.relativeDir !== ready.relativeDir) return;
+    } else if (snapshot.worktree || cwd !== task.cwd || isRozWorktree(cwd)) return;
+    if (source && realpathSync.native(source) === source && statSync(source).isDirectory()) return source;
+  } catch {
+    // Ownership is optional for ranking only. Dispatch still enforces its own mandatory worktree checks.
+    return;
+  }
+}
+
 /** Worker and runtime interceptor check the durable binding, not the original cwd or the model's snapshot. */
-export function requireReadyWorktree(task: RozTask, cwd: string) {
+export function requireReadyWorktree(task: RozMemoryTask, cwd: string) {
   const w = task.worktree;
   if (w?.state === 'removed') throw new Error('Worktree 已清理。');
   if (w?.state !== 'ready' || w.blockedRunId || cwd !== effectiveCwd(task) || task.deletion

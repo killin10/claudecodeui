@@ -111,7 +111,7 @@ export function rozRouter() {
         : (() => { throw new RozError('invalidField', 400, { name: 'renames', max: 50000 }); })();
     res.json(await rozWorkspace.request(owner(req), body.target, body.source, renames));
   }));
-  router.get('/settings', (req, res) => res.json(rozService.settings(owner(req))));
+  router.get('/settings', (req, res) => res.json(rozService.settings(owner(req), true)));
   router.get('/consolidation/status', (req,res) => res.json(rozDigestWorker.consolidationStatus(owner(req))));
   router.post('/consolidation/run', asyncHandler(async (req,res) => {
     await rozDigestWorker.runNow(owner(req));

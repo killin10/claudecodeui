@@ -749,6 +749,47 @@ describe('roz UI', () => {
     expect(view.getByDisplayValue('draft')).toBeTruthy();
   });
 
+  it('edits only workspace headers and keeps the original version and draft on conflict', async () => {
+    const content = "---\r\n# note\r\nother:  2\r\nroz_path: '/old' # keep\r\n---\r\nBody\n";
+    rozApi.settings.mockResolvedValue(Response.json({ profile: '', memory: '', instructions: '',
+      memoryTopics: [{ topic: 'work', filename: 'work.md', summary: 'Body', policy: 'summary' }] }));
+    rozApi.memoryTopic.mockResolvedValueOnce(Response.json({ content, version: 'v1' }));
+    rozApi.saveMemoryTopic.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    const view = renderSettings();
+    fireEvent.click(await view.findByText('topicSummary'));
+    const input = await view.findByLabelText('topicPaths');
+    fireEvent.change(input, { target: { value: '~/inc, /opt/team' } });
+    fireEvent.change(view.getByLabelText('topicMode'), { target: { value: 'required' } });
+    fireEvent.click(view.getByText('common:buttons.save'));
+    await view.findByText('contextConflict');
+    const expected = content.replace('/old', '~/inc, /opt/team').replace('---\r\nBody', 'roz_mode: required\r\n---\r\nBody');
+    expect(rozApi.saveMemoryTopic).toHaveBeenCalledWith('work', expected, 'v1');
+    expect((input as HTMLInputElement).value).toBe('~/inc, /opt/team');
+    expect(view.getByText('reloadContext')).toBeTruthy();
+    expect(rozApi.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it('validates the full Markdown draft and leaves ambiguous headers to the raw editor', async () => {
+    rozApi.settings.mockResolvedValue(Response.json({ profile: '', memory: '', instructions: '', memoryTopics: [] }));
+    const view = renderSettings();
+    fireEvent.click(await view.findByText('newTopic'));
+    const change = (label: string, value: string) => fireEvent.change(view.getByLabelText(label), { target: { value } });
+    const disabled = () => (view.getByText('common:buttons.save').closest('button') as HTMLButtonElement).disabled;
+    change('topicName', 'work');
+    change('topicBody', '文'.repeat(5458));
+    change('topicPaths', '~/inc');
+    expect(disabled()).toBe(true);
+    change('topicBody', 'Body');
+    change('topicPaths', '/a,/b,/c,/d');
+    expect(disabled()).toBe(true);
+    change('topicPaths', '~/inc');
+    expect(disabled()).toBe(false);
+    expect((view.getByLabelText('topicBody') as HTMLTextAreaElement).value).toBe('---\nroz_path: ~/inc\n---\nBody');
+    change('topicBody', '---\nroz_path: /a\nroz_path: /b\n---\nBody');
+    expect(view.queryByLabelText('topicPaths')).toBeNull();
+    expect(disabled()).toBe(true);
+  });
+
   it('creates, reads, updates and deletes topics without saving the main form', async () => {
     rozApi.settings.mockResolvedValue(Response.json({ profile: '', memory: '', instructions: '', memoryTopics: [] }));
     rozApi.saveMemoryTopic.mockResolvedValueOnce(Response.json({ version: '1' })).mockResolvedValueOnce(Response.json({ version: '2' }));

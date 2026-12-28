@@ -20,7 +20,7 @@ import type {
   RuntimeRunInterceptor,
 } from '@/shared/index.js';
 
-import { requireReadyWorktree } from './roz-worktree.js';
+import { memorySource, requireReadyWorktree } from './roz-worktree.js';
 import { runObservations } from './roz-run-stats.js';
 import { rozContext } from './roz-context-store.js';
 
@@ -71,10 +71,9 @@ export function resolveRozActiveContext(
   // Recovered active runs can still contain pre-upgrade serialized context.
   if (context.task && context.context) {
     const input = JSON.parse(context.context);
-    Object.assign(input, rozContext.task(context.owner));
-    input.memory = '';
-    delete input.workingMemory;
-    return { ...context, context: JSON.stringify(input) };
+    const { memoryTask, ...credentials } = context;
+    const source = memorySource(memoryTask, input.task, directory);
+    return { ...credentials, context: rozContext.refreshTask(context.owner, input, source, context.role) };
   }
   if (context.context && process.env.ROZ_FOLLOWUPS_MODE === 'off') {
     const input = JSON.parse(context.context);

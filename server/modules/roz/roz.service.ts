@@ -350,8 +350,8 @@ function preferences(owner: number): RozSettings {
   };
 }
 
-function settings(owner: number): RozSettings {
-  return { ...preferences(owner), ...rozContext.settings(owner) };
+function settings(owner: number, includePolicy = false): RozSettings {
+  return { ...preferences(owner), ...rozContext.settings(owner, includePolicy) };
 }
 
 function displayName(owner: number, name = preferences(owner).name): string {
@@ -1092,7 +1092,7 @@ export const rozService = {
       rozDb.saveGovernance(owner, governance);
       afterCommit(() => wakeRozWorker());
     });
-    return { ...persisted, ...governance, ...rozContext.settings(owner) };
+    return { ...persisted, ...governance, ...rozContext.settings(owner, true) };
   },
   create(owner: number, selection: RozExecution, args: Record<string, unknown>, createdByRunId?: string | null,
     plan?: Awaited<ReturnType<typeof planTaskWorktree>>) {

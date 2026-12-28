@@ -162,7 +162,8 @@ const WORKTREE_CLOCK = `CASE WHEN json_valid(worktree) THEN CASE
     THEN json_set(worktree,'$.terminalAt',CAST(@updated AS INTEGER))
   ELSE worktree END ELSE worktree END`;
 
-function decodeWorktree(raw: string | null): RozTask['worktree'] {
+/** Shared by task reads and the active Roz session binding. Damaged records never become ordinary tasks. */
+export function decodeWorktree(raw: string | null): RozTask['worktree'] {
   if (raw === null) return null;
   const invalid = { state: 'invalid' as const, reason: 'Worktree 记录损坏，已阻止运行。' };
   try {

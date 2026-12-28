@@ -125,12 +125,107 @@ export function hasAuxiliaryModel(value?: RozAuxiliary): value is RozAuxiliary {
 /** Maximum number of Unicode code points in a trimmed Roz name. */
 export const ROZ_NAME_LIMIT = 40;
 
+/** The settings list shows only policy, never the local directory values. */
+export type MemoryPolicy = 'summary' | 'required' | 'off' | 'invalid';
+
+type RuleKey = 'roz_path' | 'roz_mode';
+type RuleLine = { index: number; prefix: string; value: string; suffix: string };
+
+function headerEnd(lines: string[]) {
+  return lines[0].trimEnd() === '---'
+    ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---')
+    : -1;
+}
+
+function validDirectory(value: string) {
+  return (value.startsWith('/') || value.startsWith('~/')) && Array.from(value).length <= 512
+    && !/[\x00-\x1f$*?[\]{}\\]/.test(value) && !value.split('/').includes('..')
+    && !value.split('/').includes('.') && !/^\/+$/.test(value);
+}
+
+// Preserve the delimiters, quoting, inline comments and line endings of existing fields.
+function ruleLine(line: string, index: number): RuleLine | undefined {
+  const match = /^(roz_(?:mode|path)[ \t]*:[ \t]+)(.*)$/.exec(line);
+  if (!match) return;
+  const [, prefix, raw] = match;
+  if (/^["']/.test(raw)) {
+    const quoted = /^(["'])(.*?)\1([ \t]+#.*|[ \t]*)$/.exec(raw);
+    if (!quoted || quoted[2].includes(quoted[1])) return;
+    return { index, prefix: prefix + quoted[1], value: quoted[2], suffix: quoted[1] + quoted[3] };
+  }
+  if (/^[|>[\]{}!&*#]/.test(raw)) return;
+  const comment = raw.search(/[ \t]+#/);
+  return { index, prefix, value: comment < 0 ? raw : raw.slice(0, comment), suffix: comment < 0 ? '' : raw.slice(comment) };
+}
+
+function parseRuleHeader(lines: string[], end: number) {
+  const fields: Partial<Record<RuleKey, RuleLine>> = {};
+  const seen = new Set<string>();
+  if (end < 0 && lines[0].trimEnd() === '---') return;
+  for (let i = 1; i < end; i++) {
+    const line = lines[i].replace(/\r$/, '');
+    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    // Never interpret a line inside an unfinished scalar or nested mapping as a rule.
+    const pair = /^([^\s:#'"][^:]*):(?:[ \t]+(.*))?$/.exec(line);
+    if (!pair) return;
+    const key = pair[1].trimEnd();
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (key !== 'roz_path' && key !== 'roz_mode') {
+      const raw = pair[2] ?? '';
+      if (/^["']/.test(raw) && !/^(["']).*\1(?:\s+#.*)?\s*$/.test(raw)) return;
+      if (/^[{[]/.test(raw) && !/[\]}](?:\s+#.*)?\s*$/.test(raw)) return;
+      continue;
+    }
+    const field = ruleLine(line, i);
+    if (!field) return;
+    fields[key] = field;
+  }
+  return fields;
+}
+
+/** Shared by the settings editor and the server. Only the server expands a leading ~/. */
+export function memoryRule(content: string) {
+  const lines = content.split('\n');
+  const end = headerEnd(lines);
+  const fields = parseRuleHeader(lines, end);
+  // Legacy complex headers without rules remain manually editable and need no warning badge.
+  const brokenRule = !fields && lines.slice(1, end < 0 ? undefined : end)
+    .some(line => /^\s*["']?roz_(path|mode)\b/.test(line));
+  const path = fields?.roz_path?.value ?? '';
+  const paths = fields?.roz_path ? path.split(',').map(part => part.trim()) : [];
+  const mode = fields?.roz_mode?.value.trim() ?? 'summary';
+  let policy: MemoryPolicy | undefined;
+  if (brokenRule || paths.length > 3 || !paths.every(validDirectory)
+    || (mode !== 'summary' && mode !== 'required' && mode !== 'off')) policy = 'invalid';
+  else if (paths.length) policy = mode;
+  return { path, paths, mode, policy, editable: !!fields };
+}
+
+/** Patch one supported field in the same Markdown draft, without reformatting unrelated lines. */
+export function editMemoryRule(content: string, key: RuleKey, value: string) {
+  const lines = content.split('\n');
+  const end = headerEnd(lines);
+  const fields = parseRuleHeader(lines, end);
+  if (!fields || /[\r\n]/.test(value)) return content;
+  const field = fields[key];
+  const cr = lines[0].endsWith('\r') ? '\r' : '';
+  const next = key + ': ' + value;
+  if (field) {
+    const { index, prefix, suffix } = field;
+    const ending = lines[index].endsWith('\r') ? '\r' : '';
+    if (value) lines[index] = prefix + value + suffix + ending;
+    else if (suffix.includes('#')) lines[index] = suffix.slice(suffix.indexOf('#')) + ending;
+    else lines.splice(index, 1);
+  } else if (value && end >= 0) lines.splice(end, 0, next + cr);
+  else if (value) lines.unshift('---' + cr, next + cr, '---' + cr);
+  return lines.join('\n');
+}
+
 /** Shared by Roz's file index and settings editor. Only top-level, single-line YAML values are indexed. */
 export function summarizeMemoryTopic(content: string): string {
   const lines = content.split(/\r?\n/);
-  const end = lines[0].trimEnd() === '---'
-    ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---')
-    : -1;
+  const end = headerEnd(lines);
   let title = '';
   let description = '';
   for (let i = 1; i < end; i++) {
@@ -149,7 +244,8 @@ export function summarizeMemoryTopic(content: string): string {
     else description = value;
   }
   const summary = [title, description].filter(Boolean).join(' · ')
-    || lines.slice(end + 1).find(line => line.trim())?.trim().replace(/^#{1,6}\s+/, '')
+    || lines.slice(end + 1).find(line => line.trim() && !/^\s*(?:#{1,6}\s+)?["']?roz_(path|mode)\b/.test(line))
+      ?.trim().replace(/^#{1,6}\s+/, '')
     || '';
   return Array.from(summary).slice(0, 120).join('');
 }
@@ -168,7 +264,7 @@ export type RozSettings = RozExecution & {
   /** Local Markdown source and optimistic concurrency token returned by the settings API. */
   workspacePath?: string;
   contextVersion?: string;
-  memoryTopics?: { topic: string; filename: string; summary: string }[];
+  memoryTopics?: { topic: string; filename: string; summary: string; policy?: MemoryPolicy }[];
   instructions: string;
   profile: string;
   memory: string;

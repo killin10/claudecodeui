@@ -14,7 +14,7 @@ import { managedWorktrees } from '@/modules/worktrees/index.js';
 import { rozProviders, type RozRun } from '@/shared/index.js';
 
 import { recoverWorktrees, sweepWorktrees } from './roz-cleanup.js';
-import { blockWorktree, prepareWorktree, requireReadyWorktree } from './roz-worktree.js';
+import { blockWorktree, memorySource, prepareWorktree, requireReadyWorktree } from './roz-worktree.js';
 import { effectiveCwd } from './roz-paths.js';
 import { readReviewGit } from './review-git.js';
 import { rozDigestWorker } from './roz-digest-worker.js';
@@ -145,7 +145,7 @@ function claim(run: RozRun): boolean {
 
 async function submit(run: RozRun) {
   const context = run.task ? parseRozRunInput(run.input) : undefined;
-  const task = run.task ? rozService.task(run.owner, run.task) : undefined;
+  let task = run.task ? rozService.task(run.owner, run.task) : undefined;
   let baseSha: string | undefined;
   if (task?.worktree) {
     try {
@@ -155,7 +155,7 @@ async function submit(run: RozRun) {
       if (!running || current.deletion || current.status === 'stopping') return;
       if (JSON.stringify(current.worktree) !== JSON.stringify(ready)) throw new Error('Worktree 记录已改变。');
       if (runCommittedTransaction(() => skipStaleReview(run, context, 'active'))) return;
-      context.memoryTopics = undefined;
+      task = current;
       refreshTaskInput(run, context, current);
       context.task.cwd = effectiveCwd(current);
       context.task.worktree = ready;
@@ -167,9 +167,9 @@ async function submit(run: RozRun) {
   }
   if (context) {
     // An active run recovered before enqueue may predate the queue filter.
-    Object.assign(context, rozContext.task(run.owner));
+    const binding = rozDb.getRozSessionForEnsure(run.owner, run.rozSessionId);
+    const cwd = binding?.directory;
     if (run.role === 'reviewer' && isTaskRunInput(context)) {
-      const cwd = rozDb.getRozSessionForEnsure(run.owner, run.rozSessionId)?.directory;
       if (task?.worktree && cwd !== context.task.cwd) {
         blockWorktree(run, new Error('Worktree 评审目录已改变。'));
         return;
@@ -177,8 +177,8 @@ async function submit(run: RozRun) {
       if (!cwd) throw new RozError('denied');
       context.reviewGit = await readReviewGit(cwd, baseSha);
     }
-    context.memory = '';
-    run.input = serializeRozRunInput(context);
+    const source = binding?.task === run.task ? memorySource(task, context.task, cwd) : undefined;
+    run.input = rozContext.refreshTask(run.owner, context, source, run.role);
   } else {
     // A recovered, unsubmitted claim may have been rebound to a fresh main session.
     const main = parseRozRunInput(run.input);
@@ -191,7 +191,7 @@ async function submit(run: RozRun) {
       .slice(-16);
     run.input = serializeRozRunInput(main);
   }
-  if (run.input.length > 1000000) throw new RozError('inputLimit');
+  if (run.input.length > rozContext.inputLimit) throw new RozError('inputLimit');
   const rozSession = rozDb.getRozSessionRuntimeAndLegacy(run.rozSessionId);
   if (rozSession?.session) {
     const session = sessionsDb.getSessionById(rozSession.session);
