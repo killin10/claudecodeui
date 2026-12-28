@@ -109,6 +109,14 @@ test('reviewers must request a specific rewrite when readability impairs underst
   assert.match(review, /obscures meaning, call request_changes.*what to rewrite and how/);
 });
 
+test('Side Chat links task receipts without granting Main-only operations', () => {
+  const prompt = rozInstructions('', false, true);
+  assert.ok(prompt.includes('Tell the user what was accepted and when it takes effect. Link tasks using [title](/roz/tasks/id) with the receipt ID.'));
+  assert.match(prompt, /Only manage tasks from this Side Chat/);
+  assert.match(prompt, /Scheduling, deletion, Follow-up creation and writing shared instructions, profile or memory are unavailable/);
+  assert.doesNotMatch(prompt, /cron|runAt|delete_task|create_followup|update_profile|update_memory/);
+});
+
 test('background readability rules leave the main prompt byte-for-byte unchanged', () => {
   // Pin the main prompt including thin-index guidance, independent of opt-in Worktree instructions.
   const main = rozInstructions('');
