@@ -21,6 +21,8 @@ export type UserPreferences = {
   userLanguage: string;
   tasksEnabled: boolean;
   projectSortOrder: 'name' | 'date';
+  /** Project chosen by the last explicit New Session action, or empty if unset. */
+  lastNewSessionProjectId: string;
   claudePermissions: unknown;
   cursorPermissions: unknown;
   codexPermissions: unknown;
@@ -63,6 +65,7 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   userLanguage: 'userLanguage',
   tasksEnabled: 'tasks-enabled',
   projectSortOrder: 'claude-settings',
+  lastNewSessionProjectId: '',
   claudePermissions: 'claude-settings',
   cursorPermissions: 'cursor-tools-settings',
   codexPermissions: 'codex-settings',
@@ -84,7 +87,8 @@ const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];
 type PreferenceRecord = Partial<Record<UserPreferenceKey, unknown>>;
 
 const pendingImmediateWrites = new Map<UserPreferenceKey, unknown>();
-let confirmedRevisions: Partial<Record<UserPreferenceKey, number>> = {};
+// Explicit choices that must survive an earlier preferences GET arriving late.
+let choiceRevisions: Partial<Record<UserPreferenceKey, number>> = {};
 let accountEpoch = 0;
 
 const listeners = new Set<() => void>();
@@ -206,7 +210,7 @@ export async function saveUserPreferenceImmediate<K extends UserPreferenceKey>(
       throw new Error(`Preference "${key}" was not saved`);
     }
     if (epoch === accountEpoch) {
-      confirmedRevisions[key] = (confirmedRevisions[key] ?? 0) + 1;
+      choiceRevisions[key] = (choiceRevisions[key] ?? 0) + 1;
       preferences = { ...preferences, [key]: value };
       writeMirror();
     }
@@ -220,7 +224,11 @@ export async function saveUserPreferenceImmediate<K extends UserPreferenceKey>(
 
 /** Writes one preference through to the mirror, the listeners and the server. */
 export function writeUserPreference(key: UserPreferenceKey, value: unknown): void {
-  if (JSON.stringify(preferences[key]) === JSON.stringify(value)) {
+  // A manual pick during startup supersedes a pending GET, even if it matches
+  // this device's mirror. Unlike theme initialization it is never an automatic write.
+  if (key === 'lastNewSessionProjectId' && !hasHydrated) {
+    choiceRevisions[key] = (choiceRevisions[key] ?? 0) + 1;
+  } else if (JSON.stringify(preferences[key]) === JSON.stringify(value)) {
     return;
   }
 
@@ -341,7 +349,7 @@ function readLegacyCodeEditorSettings(): unknown {
  */
 export async function hydrateUserPreferences(): Promise<void> {
   const epochAtRequest = accountEpoch;
-  const revisionsAtRequest = { ...confirmedRevisions };
+  const revisionsAtRequest = { ...choiceRevisions };
   let serverPreferences: PreferenceRecord = {};
 
   try {
@@ -372,17 +380,15 @@ export async function hydrateUserPreferences(): Promise<void> {
     }
   }
 
-  // Anything still queued for a key the server just answered for was computed
-  // from pre-hydrate state and is now stale. Letting it flush would push this
-  // device's start-up value over the one that was just fetched — the exact
-  // shape of a preference silently resetting itself on a second device.
+  // Discard stale startup writes (e.g. the system theme) so they cannot
+  // reset another device's settings. Keep explicit choices made during the GET.
   for (const key of Object.keys(serverPreferences) as UserPreferenceKey[]) {
-    delete pendingServerWrites[key];
+    if (choiceRevisions[key] === revisionsAtRequest[key]) delete pendingServerWrites[key];
   }
 
-  // A preferences GET may finish after a newer immediate save has been acknowledged.
-  for (const key of Object.keys(confirmedRevisions) as UserPreferenceKey[]) {
-    if (confirmedRevisions[key] !== revisionsAtRequest[key]) serverPreferences[key] = preferences[key];
+  // Preserve newer manual picks and acknowledged immediate saves.
+  for (const key of Object.keys(choiceRevisions) as UserPreferenceKey[]) {
+    if (choiceRevisions[key] !== revisionsAtRequest[key]) serverPreferences[key] = preferences[key];
   }
   preferences = { ...serverPreferences, ...migrated };
   hasHydrated = true;
@@ -408,7 +414,7 @@ export function resetUserPreferences(): void {
   accountEpoch += 1;
   preferences = {};
   pendingImmediateWrites.clear();
-  confirmedRevisions = {};
+  choiceRevisions = {};
   pendingServerWrites = {};
   hasHydrated = false;
   if (serverWriteTimer !== null) {

@@ -103,6 +103,34 @@ test('a value written in one page load is readable synchronously in the next', a
   assert.equal(second.readUserPreference('theme', 'light'), 'dark');
 });
 
+test('the manual project is mirrored for first paint and follows a later server change', async () => {
+  const store = await loadStore();
+  assert.equal(store.readUserPreference('lastNewSessionProjectId', ''), '');
+  store.writeUserPreference('lastNewSessionProjectId', 'local');
+  await vi.advanceTimersByTimeAsync(500);
+  assert.deepEqual(saved, [{ lastNewSessionProjectId: 'local' }]);
+  const next = await loadStore();
+  assert.equal(next.readUserPreference('lastNewSessionProjectId', ''), 'local');
+  const changed = vi.fn();
+  window.addEventListener(next.USER_PREFERENCES_CHANGED_EVENT, changed, { once: true });
+  serverPreferences = { lastNewSessionProjectId: 'remote' };
+  await next.hydrateUserPreferences();
+  expect(changed).toHaveBeenCalledOnce();
+  assert.equal(next.readUserPreference('lastNewSessionProjectId', ''), 'remote');
+});
+
+test.each(['', 'picked'])('a slow initial fetch cannot undo a manual pick (mirror: "%s")', async mirror => {
+  localStorage.setItem('user-preferences', JSON.stringify({ lastNewSessionProjectId: mirror }));
+  serverPreferences = { lastNewSessionProjectId: 'old' };
+  const store = await loadStore();
+  const loading = store.hydrateUserPreferences();
+  store.writeUserPreference('lastNewSessionProjectId', 'picked');
+  await loading;
+  assert.equal(store.readUserPreference('lastNewSessionProjectId', ''), 'picked');
+  await vi.advanceTimersByTimeAsync(500);
+  assert.deepEqual(saved, [{ lastNewSessionProjectId: 'picked' }]);
+});
+
 test('hydrate adopts the server copy over the local mirror', async () => {
   const store = await loadStore();
   store.writeUserPreference('theme', 'dark');

@@ -14,6 +14,7 @@ import type { RozWorkspaceSelection, ServerEvent,
   ProjectSession,IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
+import { writeUserPreference } from '@/shared/userSettings';
 
 type UseProjectsStateArgs = {
   autoSelectSingleProject?: boolean;
@@ -1186,6 +1187,8 @@ export function useProjectsState({
   const handleNewSession = useCallback(
     (project: Project) => {
       if (!canSelectDraft(project)) return;
+      // Only explicit New Session actions reach here, not selection or background session updates.
+      writeUserPreference('lastNewSessionProjectId', project.projectId);
       setSelectedProject(project);
       setSelectedSession(null);
       setActiveTab('chat');

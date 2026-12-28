@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { TFunction } from 'i18next';
-import { test } from 'vitest';
+import { afterEach, test } from 'vitest';
 
+import { resetUserPreferences, writeUserPreference } from '@/shared/userSettings';
 import { WorkspaceHostContext } from '@/shared/context/WorkspaceHostContext';
 import type { Project, RecentConversationListItem } from '@/shared/types';
 import SidebarNewConversation from '@/modules/sidebar/SidebarNewConversation';
@@ -50,6 +51,52 @@ const renderRow = (overrides: Partial<Parameters<typeof SidebarNewConversation>[
   );
   return started;
 };
+
+afterEach(() => {
+  act(() => resetUserPreferences());
+});
+
+test('orders open, last manual, recent and remaining projects without duplicates', () => {
+  writeUserPreference('lastNewSessionProjectId', web.projectId);
+  renderRow({
+    selectedProject: docs,
+    projects: [project('star', 'starred'), api, web, docs, project('other', 'other')],
+    recentConversations: [conversation('auto', 'p-api'), conversation('older', 'p-web')],
+  });
+  assert.ok(startButton('docs'));
+  fireEvent.click(screen.getByRole('button', { name: 'New Session in another project' }));
+  assert.deepEqual(screen.getAllByRole('menuitem').map(item => item.textContent), ['web', 'api', 'starred', 'other']);
+});
+
+test('Roz shows the remembered project before recents load and follows preference changes', () => {
+  writeUserPreference('lastNewSessionProjectId', web.projectId);
+  render(
+    <WorkspaceHostContext.Provider value={{ mode: 'roz' }}>
+      <SidebarNewConversation projects={[api, web, docs]} selectedProject={project('private', 'Roz')}
+        recentConversations={[]} hasLoadedRecentConversations={false}
+        onNewSession={() => {}} onShowAllProjects={() => {}} t={t} />
+    </WorkspaceHostContext.Provider>,
+  );
+  assert.ok(startButton('web'));
+  act(() => writeUserPreference('lastNewSessionProjectId', docs.projectId));
+  assert.ok(startButton('docs'));
+  act(() => writeUserPreference('lastNewSessionProjectId', 'deleted'));
+  assert.equal(screen.queryByTestId('conversations-new-session'), null);
+});
+
+test('a newer automatic conversation cannot displace a manual pick unless it leaves the active list', () => {
+  writeUserPreference('lastNewSessionProjectId', web.projectId);
+  const props = {
+    selectedProject: null, recentConversations: [conversation('auto', 'p-docs')], hasLoadedRecentConversations: true,
+    onNewSession: () => {}, onShowAllProjects: () => {}, t,
+  };
+  const { rerender } = render(<SidebarNewConversation {...props} projects={[api, web, docs]} />);
+  assert.ok(startButton('web'));
+  rerender(<SidebarNewConversation {...props} projects={[api, { ...web, isArchived: true }, docs]} />);
+  assert.ok(startButton('docs'));
+  rerender(<SidebarNewConversation {...props} projects={[api, docs]} />);
+  assert.ok(startButton('docs'));
+});
 
 test('starts a chat in the open project with one click', () => {
   const started = renderRow({ selectedProject: web, recentConversations: [conversation('s1', 'p-docs')] });

@@ -105,6 +105,12 @@ const readPreferenceUpdates = (body: unknown): Record<string, unknown> => {
         statusCode: 400,
       });
     }
+    if (key === 'lastNewSessionProjectId' && typeof updates[key] !== 'string') {
+      throw new AppError('Last new session project ID must be a string', {
+        code: 'INVALID_PREFERENCE_VALUE',
+        statusCode: 400,
+      });
+    }
     if (INTERNAL_USER_PREFERENCE_KEYS.has(key)) {
       throw new AppError(`Preference key "${key}" is reserved for internal use`, {
         code: 'INVALID_PREFERENCE_KEY',

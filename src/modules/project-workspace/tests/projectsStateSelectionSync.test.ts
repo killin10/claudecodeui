@@ -84,6 +84,31 @@ afterEach(() => {
   vi.resetModules();
 });
 
+test('only explicit new sessions remember a project, not selection or background activity', async () => {
+  const { readUserPreference, resetUserPreferences } = await import('@/shared/userSettings');
+  const manual = buildProject();
+  const other = buildProject({ projectId: 'other', fullPath: '/other' });
+  respondWith([manual, other]);
+  const { result } = await renderProjectsState();
+  await waitFor(() => assert.equal(result.current.projects.length, 2));
+  try {
+    act(() => result.current.sidebarSharedProps.onNewSession(manual));
+    assert.equal(readUserPreference('lastNewSessionProjectId', ''), manual.projectId);
+    act(() => result.current.handleProjectSelect(other));
+    const delta = {
+      kind: 'session_upserted', sessionId: 'auto', provider: 'pi', project: other,
+      session: { id: 'auto', lastActivity: '2026-09-22 09:30:01' },
+    };
+    act(() => emit(delta));
+    assert.equal(result.current.projects.find(p => p.projectId === 'other')?.sessions?.[0].id, 'auto');
+    assert.equal(readUserPreference('lastNewSessionProjectId', ''), manual.projectId);
+    act(() => result.current.sidebarSharedProps.onNewSession(other));
+    assert.equal(readUserPreference('lastNewSessionProjectId', ''), other.projectId);
+  } finally {
+    resetUserPreferences();
+  }
+});
+
 test('the project page keeps the same UTC activity order as recent conversations', async () => {
   const project = buildProject({ sessions: [{ id: 'iso', lastActivity: '2026-09-22T09:30:00Z' }] });
   respondWith([project]);

@@ -1,8 +1,10 @@
+import { useSyncExternalStore } from 'react';
 import { ChevronDown, Folder, FolderOpen, Plus } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { ActionMenu } from '@/shared/ui';
+import { readUserPreference, subscribeToUserPreferences } from '@/shared/userSettings';
 import type { Project, RecentConversationListItem } from '@/shared/types';
 
 // How many other projects the menu offers. It lists them most recently used
@@ -27,14 +29,16 @@ type SidebarNewConversationProps = {
 
 /**
  * Orders the projects by how likely a new chat belongs in them: the open one,
- * then the ones the recent conversations are in, newest first, then the rest.
+ * the last manual choice, recent conversations (newest first), then sidebar order.
  */
 function orderProjectsForNewSession(
   projects: Project[],
   selectedProject: Project | null,
+  lastNewSessionProjectId: string,
   recentConversations: RecentConversationListItem[],
 ): Project[] {
-  const byId = new Map(projects.map((project) => [project.projectId, project]));
+  const activeProjects = projects.filter((project) => !project.isArchived);
+  const byId = new Map(activeProjects.map((project) => [project.projectId, project]));
   // The open project comes first also when it is not listed: the project of
   // an archived session is open without being among the active ones, and a
   // new session there is what brings it back.
@@ -44,8 +48,9 @@ function orderProjectsForNewSession(
   const ordered = new Map<string, Project>();
   const candidateIds = [
     selectedProject?.projectId,
+    lastNewSessionProjectId,
     ...recentConversations.map((conversation) => conversation.projectId),
-    ...projects.map((project) => project.projectId),
+    ...activeProjects.map((project) => project.projectId),
   ];
   for (const projectId of candidateIds) {
     const project = projectId ? byId.get(projectId) : undefined;
@@ -71,18 +76,21 @@ export default function SidebarNewConversation({
   onShowAllProjects,
   t,
 }: SidebarNewConversationProps) {
-  // Roz binds a private project for its transcript, not an ordinary project
-  // selection. Fall back to the most recent visible conversation there.
+  // Roz's private transcript project is not an ordinary selection.
   const selectedProject = useWorkspaceHost().mode === 'roz' ? null : openProject;
-  const [target, ...others] = orderProjectsForNewSession(projects, selectedProject, recentConversations);
+  const lastNewSessionProjectId = useSyncExternalStore(
+    subscribeToUserPreferences,
+    () => readUserPreference<string>('lastNewSessionProjectId', ''),
+  );
+  const [target, ...others] = orderProjectsForNewSession(
+    projects, selectedProject, lastNewSessionProjectId, recentConversations,
+  );
   // No project yet: the header's "new project" is the first step, not this.
   if (!target) {
     return null;
   }
-  // With no project open the target is the one used last, and that is not
-  // known before the conversations have loaded: shown now, the button would
-  // name the first project and change under the pointer a moment later.
-  if (!selectedProject && !hasLoadedRecentConversations) {
+  // Only wait if recents can still change the target under the pointer.
+  if (!selectedProject && target.projectId !== lastNewSessionProjectId && !hasLoadedRecentConversations) {
     return null;
   }
 

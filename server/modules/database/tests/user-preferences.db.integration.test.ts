@@ -60,12 +60,13 @@ test('preferences round-trip every JSON shape a setting can take', async () => {
 
 test('saving preferences merge-patches instead of replacing the whole set', async () => {
   await withDatabase(() => {
-    userPreferencesDb.savePreferences(USER_ID, { theme: 'dark', userLanguage: 'de' });
+    userPreferencesDb.savePreferences(USER_ID, { theme: 'dark', userLanguage: 'de', lastNewSessionProjectId: 'p-web' });
     userPreferencesDb.savePreferences(USER_ID, { theme: 'light' });
 
     assert.deepEqual(userPreferencesDb.getPreferences(USER_ID), {
       theme: 'light',
       userLanguage: 'de',
+      lastNewSessionProjectId: 'p-web',
     });
   });
 });

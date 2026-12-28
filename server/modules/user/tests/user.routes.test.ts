@@ -154,6 +154,20 @@ test('GET /preferences returns stored preferences with no-store cache headers', 
   });
 });
 
+test('preferences accept a manual project ID or empty string and reject non-string updates atomically', async () => {
+  await withUserServer(async (baseUrl) => {
+    const url = `${baseUrl}/api/user/preferences`;
+    const save = (lastNewSessionProjectId: unknown) => send(url, 'PATCH', { lastNewSessionProjectId });
+    assert.equal((await save('project-1')).status, 200);
+    const invalid = await send(url, 'POST', { theme: 'dark', lastNewSessionProjectId: ['project-2'] });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await (await fetch(url)).json(), {
+      success: true, preferences: { theme: 'light', lastNewSessionProjectId: 'project-1' },
+    });
+    assert.equal((await save('')).status, 200);
+  });
+});
+
 for (const method of ['POST', 'PATCH'] as const) {
   test(`${method} /preferences saves updates and disables caching`, async () => {
     await withUserServer(async (baseUrl, calls) => {
